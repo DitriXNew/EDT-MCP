@@ -34,10 +34,10 @@ public class GetServerStatusToolTest
     @Test public void reportsExplicitHostKind() {
         String previous = System.getProperty("eclipse.application");
         try {
-            for (String application : new String[]{"org.eclipse.ui.ide.workbench", com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID}) {
+            for (String application : new String[]{"org.eclipse.ui.ide.workbench", com.ditrix.edt.mcp.server.host.HostKind.APPLICATION_ID}) {
                 System.setProperty("eclipse.application", application);
                 JsonObject result = JsonParser.parseString(new GetServerStatusTool().execute(java.util.Map.of())).getAsJsonObject();
-                assertEquals(application.equals(com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID) ? "HEADLESS" : "WINDOWED", result.get("hostKind").getAsString());
+                assertEquals(application.equals(com.ditrix.edt.mcp.server.host.HostKind.APPLICATION_ID) ? "HEADLESS" : "WINDOWED", result.get("hostKind").getAsString());
             }
         }
         finally {
@@ -137,7 +137,6 @@ public class GetServerStatusToolTest
     {
         // The description is the tool's self-advertised diagnostic vocabulary; pin the
         // form-render flags and the never-leaks contract it promises.
-        String desc = new GetServerStatusTool().getDescription();
         assertTrue(new GetServerStatusTool().getGuide().contains("nativeFormBufferedLayoutRender")); //$NON-NLS-1$
         assertTrue(new GetServerStatusTool().getGuide().contains("nativeFormLayoutRender")); //$NON-NLS-1$
         assertTrue(new GetServerStatusTool().getGuide().toLowerCase().contains("plaintextmode")); //$NON-NLS-1$

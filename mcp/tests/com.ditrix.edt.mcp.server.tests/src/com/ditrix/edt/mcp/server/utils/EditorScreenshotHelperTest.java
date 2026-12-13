@@ -237,7 +237,7 @@ public class EditorScreenshotHelperTest
     public void testFqnMatchesRussianFormsSeparator()
     {
         // The owner/forms separator of an object form may itself be Russian (Форма / Формы), not only
-        // the type segment. isFormsSeparator (FormElementWriter.isFormToken) must accept those so a
+        // the type segment. isFormsSeparator (FormMemberAddress.isFormToken) must accept those so a
         // Russian-separated FQN matches the English-separated requested path.
         assertTrue("Russian singular form separator must match the English request", //$NON-NLS-1$
             EditorScreenshotHelper.fqnMatchesFormPath(
@@ -335,7 +335,8 @@ public class EditorScreenshotHelperTest
         // refresh=false contract unchanged: a pre-existing non-empty image on the identity-verified
         // representation is accepted directly, without triggering any rebuild.
         FakeRepresentation rep = new FakeRepresentation();
-        rep.formImageData = nonEmptyImage();
+        ImageData original = nonEmptyImage();
+        rep.formImageData = original;
         AtomicInteger rebuilds = new AtomicInteger();
         rep.onRebuild = rebuilds::incrementAndGet;
 
@@ -343,6 +344,7 @@ public class EditorScreenshotHelperTest
             EditorScreenshotHelper.ensureRenderedFormImage(rep, SHORT_TIMEOUT_MS, false));
         assertEquals("refresh=false must not trigger a rebuild when an image already exists", //$NON-NLS-1$
             0, rebuilds.get());
+        assertSame(original, rep.formImageData);
     }
 
     @Test
@@ -492,6 +494,7 @@ public class EditorScreenshotHelperTest
         private void rebuildInternal(Object renderedForm, FakeCommandInterfaceMapping mapping,
             FakeNativeRenderEvent event, boolean updateOnly)
         {
+            assertSame(form, renderedForm);
             lastEvent = event;
             lastUpdateOnly = Boolean.valueOf(updateOnly);
             formImageData = nonEmptyImage();
@@ -538,6 +541,7 @@ public class EditorScreenshotHelperTest
 
         assertTrue("the synchronous render path must run and produce the image", //$NON-NLS-1$
             EditorScreenshotHelper.ensureRenderedFormImage(rep, SHORT_TIMEOUT_MS, false));
+        assertNotNull(rep.formImageData);
         assertSame("the mapping root must be requested with rebuildInternal's parameter type [1]", //$NON-NLS-1$
             FakeCommandInterfaceMapping.class, rep.controller.requestedMappingClass);
         assertTrue("the render event must be built via parameter type [2]'s static buildUpdateEvent", //$NON-NLS-1$
@@ -570,6 +574,7 @@ public class EditorScreenshotHelperTest
 
         assertTrue("the async fallback must still produce the image", //$NON-NLS-1$
             EditorScreenshotHelper.ensureRenderedFormImage(rep, SHORT_TIMEOUT_MS, false));
+        assertNotNull(rep.formImageData);
         assertTrue("a rebuildInternal of a foreign shape must route to the async fallback", //$NON-NLS-1$
             rep.asyncRebuilds.get() >= 1);
     }

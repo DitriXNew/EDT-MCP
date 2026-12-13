@@ -76,8 +76,55 @@ public class DcsWriterValueSlotCoverageTest
     {
         Set<EReference> result = new LinkedHashSet<>();
         for (Class<?> writer : new Class<?>[] {DcsSettingsWriter.class, DcsWriter.class,
-            DcsSchemaWriter.class, DcsDynamicListWriter.class, DcsFormAppearanceContent.class,
-            DcsPresentationParser.class, DcsTemplateBody.class, DcsTemplateWriter.class})
+            DcsSettingsScope.class, DcsSettingsInput.class, DcsSettingsValues.class,
+            DcsAppearanceWriter.class, DcsSettingsSections.class, DcsParameterChecks.class,
+            DcsPlatformParameters.class, DcsSchemaApplication.class, DcsSchemaPlan.class,
+            DcsStructureWriter.class, DcsSelectionWriter.class, DcsFilterWriter.class,
+            DcsOrderWriter.class, DcsConditionalAppearanceWriter.class, DcsParameterWriter.class,
+            DcsFilterItems.class, DcsOrderItems.class, DcsSelectionItems.class,
+            DcsSelectedFieldProperties.class, DcsConditionalRules.class, DcsConditionalFields.class,
+            DcsUserFieldWriter.class, DcsUserFieldItems.class, DcsUserFieldVariants.class,
+            DcsUserFieldRemoval.class, DcsSettingsValueWriter.class,
+            DcsSettingsScaffold.class, DcsSettingsFilterScaffold.class, DcsAxisScaffold.class,
+            DcsAxisGroupWriter.class, DcsAxisGroups.class, DcsAxisHolders.class,
+            DcsAxisWriter.class, DcsDataSetDefaults.class, DcsDataSetPayload.class,
+            DcsDataSetUpdates.class, DcsExpressionPayload.class, DcsFieldDefaults.class,
+            DcsFieldFolderPlanner.class, DcsFieldFolderWriter.class, DcsFieldPayload.class,
+            DcsGroupFieldWriter.class, DcsGroupingHolders.class, DcsGroupingPath.class,
+            DcsGroupingWriter.class, DcsLineValueWriter.class, DcsParameterPresentation.class,
+            DcsPeriodValueWriter.class, DcsSchemaKeys.class, DcsSchemaStrings.class,
+            DcsStructureItems.class, DcsValueListWriter.class,
+            DcsAdditionalProperties.class, DcsAppearanceBody.class, DcsAppearanceItems.class,
+            DcsAppearanceKeys.class, DcsAppearanceStorage.class, DcsDataSetFields.class,
+            DcsDataSetIdentity.class, DcsDataSetWriter.class, DcsDynamicItemDefaults.class,
+            DcsDynamicItemKeys.class, DcsDynamicItems.class, DcsListSettings.class,
+            DcsSchemaDuplicates.class, DcsSchemaExpressions.class, DcsSchemaJson.class,
+            DcsSchemaModel.class, DcsSchemaParameters.class, DcsSchemaSettings.class,
+            DcsSchemaTokens.class, DcsSettingsBody.class, DcsSettingsChanges.class,
+            DcsSettingsCommit.class, DcsSettingsEnums.class, DcsSettingsHolders.class,
+            DcsSettingsMembers.class, DcsSettingsPath.class, DcsSettingsProjection.class,
+            DcsSettingsReferences.class, DcsSettingsRemoval.class, DcsSettingsValueGuard.class,
+            DcsTemplateAppearance.class, DcsTypedBodies.class, DcsValueListProjection.class,
+            DcsVariantTargets.class, DcsVariantWriter.class,
+            DcsSchemaMutation.class, DcsSchemaLinks.class, DcsSchemaIdentity.class,
+            DcsSchemaRename.class, DcsSchemaSelectors.class, DcsSchemaReferences.class,
+            DcsSchemaReplacement.class, DcsSchemaRemoval.class, DcsSchemaTargets.class,
+            DcsSchemaLookup.class, DcsSchemaPaths.class, DcsSchemaRetention.class,
+            DcsSchemaFields.class, DcsDataSetParser.class, DcsDataSetLinkParser.class,
+            DcsFieldParser.class, DcsExpressionParser.class, DcsParameterParser.class,
+            DcsDynamicListScalars.class, DcsDynamicListPayload.class,
+            DcsSchemaWriter.class, DcsQueryAutoFill.class, DcsQueryDefaults.class,
+            DcsSchemaPayload.class, DcsSchemaParser.class,
+            DcsMemberResolver.class, DcsMemberValues.class, DcsDeclaredValues.class,
+            DcsInputParameters.class, DcsMemberExpressions.class, DcsFieldMembers.class,
+            DcsDynamicListWriter.class, DcsFormAppearanceContent.class,
+            DcsPresentationParser.class, DcsTemplateBody.class, DcsTemplateWriter.class,
+            DcsTemplateGrid.class, DcsTemplateCellPatch.class, DcsTemplateFields.class,
+            DcsTemplateParameters.class, DcsTemplateAppearanceEntries.class, DcsTemplateItems.class,
+            DcsTemplateBindingBody.class, DcsTemplateRestatement.class, DcsTemplateCellRestatement.class,
+            DcsTemplateBindingRestatement.class, DcsTemplateJson.class,
+            DcsTemplateBindings.class, DcsTemplateChanges.class, DcsTemplateChecks.class, DcsTemplateRequest.class,
+            DcsSchemaContent.class, DcsFieldFolders.class})
         {
             discover(writer, result);
         }
@@ -87,6 +134,10 @@ public class DcsWriterValueSlotCoverageTest
     /** Only reads JVM constant-pool member references; it never runs a writer or loads EDT. */
     private static void discover(Class<?> writer, Set<EReference> slots) throws Exception
     {
+        for (Class<?> nested : writer.getDeclaredClasses())
+        {
+            discover(nested, slots);
+        }
         String resource = "/" + writer.getName().replace('.', '/') + ".class";
         try (var raw = writer.getResourceAsStream(resource))
         {

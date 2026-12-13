@@ -7,6 +7,10 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.*;
 
+import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
+import com.ditrix.edt.mcp.server.tools.rename.RenameDeadline;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.Map;
@@ -75,7 +79,7 @@ public class RenamePreviewPlaceTest
             try
             {
                 RenameMetadataObjectTool tool = tool(jobs);
-                RenameMetadataObjectTool.IRenameAction blocked = blocked(release);
+                HostedRename.IRenameAction blocked = blocked(release);
                 String first = jobId(start(tool, RUSSIAN_FIELD, "Cost", 0, 5_000L, blocked));
                 assertEquals(first, jobId(start(tool, RUSSIAN_FIELD, "Cost", 0, 5_000L, blocked)));
                 // The service echoes a Russian type token as the English one, so both answers match.
@@ -97,7 +101,7 @@ public class RenamePreviewPlaceTest
             try
             {
                 RenameMetadataObjectTool tool = tool(jobs);
-                RenameMetadataObjectTool.IRenameAction blocked = blocked(release);
+                HostedRename.IRenameAction blocked = blocked(release);
                 String first = jobId(start(tool, "Catalog.Products", "Goods", 0, 5_000L, blocked));
                 String longer = jobId(start(tool, "Catalog.Products", "Goods", 0, 6_000L, blocked));
                 assertNotEquals("A call must not run under another caller's timeout", first, longer);
@@ -122,7 +126,7 @@ public class RenamePreviewPlaceTest
             RenameMetadataObjectTool tool = tool(jobs);
             try
             {
-                RenameMetadataObjectTool.IRenameAction stuck = blocked(release);
+                HostedRename.IRenameAction stuck = blocked(release);
                 String first = jobId(start(tool, "Catalog.Products", "Goods", 0, 500L, stuck));
                 String second = jobId(start(tool, "Catalog.Other", "Items", 0, 500L, stuck));
                 for (String id : new String[] {first, second})
@@ -386,7 +390,7 @@ public class RenamePreviewPlaceTest
         AtomicInteger ended = new AtomicInteger();
         try
         {
-            String answer = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", false,
+            String answer = RenameDeadline.runRenameBounded("Catalog.Products", "Goods", false,
                 300L, blocked(release), ended::incrementAndGet);
             assertTrue("The wait times out while EDT still builds: " + answer,
                 ToolResult.isErrorPayload(answer));
@@ -611,7 +615,7 @@ public class RenamePreviewPlaceTest
         }
     }
 
-    private static RenameMetadataObjectTool.IRenameAction blocked(CountDownLatch release)
+    private static HostedRename.IRenameAction blocked(CountDownLatch release)
     {
         return (progress, monitor) -> {
             await(release);
@@ -625,29 +629,29 @@ public class RenamePreviewPlaceTest
     }
 
     private static RenameMetadataObjectTool tool(BackgroundJobs jobs,
-        RenameMetadataObjectTool.CascadeSettler settler) throws Exception
+        RenamePreflight.CascadeSettler settler) throws Exception
     {
         Constructor<RenameMetadataObjectTool> ctor = RenameMetadataObjectTool.class.getDeclaredConstructor(
-            RenameMetadataObjectTool.CascadeSettler.class, BackgroundJobs.class);
+            RenamePreflight.CascadeSettler.class, BackgroundJobs.class);
         ctor.setAccessible(true);
         return ctor.newInstance(settler, jobs);
     }
 
     private static String start(RenameMetadataObjectTool tool, String fqn, String name, int wait,
-        long timeoutMs, RenameMetadataObjectTool.IRenameAction action) throws Exception
+        long timeoutMs, HostedRename.IRenameAction action) throws Exception
     {
         Method method = RenameMetadataObjectTool.class.getDeclaredMethod("startOrAttachJob",
             String.class, String.class, String.class, boolean.class, int.class, int.class, long.class,
-            RenameMetadataObjectTool.IRenameAction.class);
+            HostedRename.IRenameAction.class);
         method.setAccessible(true);
         return (String)method.invoke(tool, "Demo", fqn, name, false, 20, wait, timeoutMs, action);
     }
 
     private static int heldPlaces(RenameMetadataObjectTool tool) throws Exception
     {
-        Method method = RenameMetadataObjectTool.class.getDeclaredMethod("heldPreviewPlaces");
+        Method method = RenamePreviewJobs.class.getDeclaredMethod("heldPreviewPlaces");
         method.setAccessible(true);
-        return ((Integer)method.invoke(tool)).intValue();
+        return ((Integer)method.invoke(tool.previews)).intValue();
     }
 
     private static String jobId(String answer)

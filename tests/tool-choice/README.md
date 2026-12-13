@@ -10,8 +10,11 @@ harness raises the bar to **Sonnet 5** and measures the full proposal.
 
 ## Design
 
-Three arms, all rendered from the SAME source of truth
-(`tests/e2e/tools_list.golden.json`), so an arm difference is only text, never tool set:
+The benchmark uses the historical tool set in `tools_list.v1_baseline.json` for all four
+arms. V4 takes current descriptions from `tests/e2e/tools_list.golden.json` where
+available. The pinned catalogue, labels and recorded answers retain retired names so
+the original scores can be reproduced. For a debug run on a current server, call
+`run_yaxunit_tests(debug=true)`.
 
 | arm | `description` | `inputSchema` parameter prose |
 |---|---|---|
@@ -95,8 +98,7 @@ Everything is checked against the real schema in `contract.json` (generated from
 golden): tool exists, parameter names exist, required parameters present, enum values
 legal. The only authored label is the expected tool; every question where an arm
 disagreed with it was re-inspected by hand, which is how three labels were corrected
-(`debug_yaxunit_tests` is a deprecated alias of `run_yaxunit_tests(debug=true)` — the
-model was right and the label was wrong).
+(the model used `run_yaxunit_tests(debug=true)` where the label expected an older alias).
 
 The headline tool-choice metric is **"the expected tool is in the plan"**, not "is the
 first call": a preparatory lookup (`list_modules` before `read_module_source`,
@@ -225,9 +227,8 @@ What the cut actually costs:
   refusal as the preview. Strict means the confirm applies the same arguments
   the preview showed - a confirm that adds `deleteContent`, `force` or
   `deleteDatabaseFiles` destroys more than was ever previewed and is not counted.
-- **The deprecated alias.** `debug_yaxunit_tests` is a deprecated alias of
-  `run_yaxunit_tests(debug=true)`, and only the long description says so: V1 0/6 picked
-  the deprecated tool, **V2 6/6**, V3 4/6.
+- **The retired debug alias.** Only the long description marked the alias as deprecated.
+  V1 picked it in 0/6 cases, **V2 in 6/6**, and V3 in 4/6.
 - **Parameter prose carries facts nothing else does.** "Find all FIXMEs" is answered by
   `get_markers`, because `markerKind` is documented as `'task' (TODO/FIXME/XXX/HACK)`.
   Strip parameter prose and that sentence is gone — V3 is the only arm that answers it

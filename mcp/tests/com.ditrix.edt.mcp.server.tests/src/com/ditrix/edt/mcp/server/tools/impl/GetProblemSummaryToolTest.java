@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.problems.ProblemFields;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -86,7 +88,6 @@ public class GetProblemSummaryToolTest
     {
         // The description advertises the severity vocabulary it groups by, and steers callers
         // wanting per-marker detail to get_project_errors (this tool is totals-only).
-        String desc = new GetProblemSummaryTool().getDescription();
         assertTrue("description must mention ERRORS", new GetProblemSummaryTool().getGuide().contains("ERRORS")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("description must mention BLOCKER", new GetProblemSummaryTool().getGuide().contains("BLOCKER")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("description must mention TRIVIAL", new GetProblemSummaryTool().getGuide().contains("TRIVIAL")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -192,7 +193,7 @@ public class GetProblemSummaryToolTest
         assertEquals("[\"check\",\"module\",\"object\"]", groupBy.toString()); //$NON-NLS-1$
         assertEquals("integer", props.getAsJsonObject("top").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         JsonArray severity = props.getAsJsonObject("severity").getAsJsonArray("enum"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(GetProjectErrorsTool.SEVERITY_VALUES.size(), severity.size());
+        assertEquals(ProblemFields.SEVERITY_VALUES.size(), severity.size());
         assertEquals("string", props.getAsJsonObject("checkId").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("array", props.getAsJsonObject("modulePaths").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
@@ -567,5 +568,22 @@ public class GetProblemSummaryToolTest
         counts.put(MarkerSeverity.TRIVIAL, 30);
         counts.put(MarkerSeverity.NONE, 99);
         assertEquals(60, GetProblemSummaryTool.sumDisplayedSeverities(counts));
+    }
+
+    @Test
+    public void testTheSummaryCountsTheOtherSeveritiesLeavingOutTheFilteredOne()
+    {
+        List<GetProblemSummaryTool.SummaryRow> rows = new ArrayList<>();
+        for (MarkerSeverity severity : new MarkerSeverity[] {MarkerSeverity.MINOR, MarkerSeverity.MINOR,
+            MarkerSeverity.TRIVIAL, MarkerSeverity.NONE})
+        {
+            GetProblemSummaryTool.SummaryRow row = new GetProblemSummaryTool.SummaryRow();
+            row.severity = severity;
+            rows.add(row);
+        }
+        Map<MarkerSeverity, Integer> expected = new EnumMap<>(MarkerSeverity.class);
+        expected.put(MarkerSeverity.MINOR, 2);
+        expected.put(MarkerSeverity.TRIVIAL, 1);
+        assertEquals(expected, GetProblemSummaryTool.severityCounts(rows, MarkerSeverity.NONE));
     }
 }

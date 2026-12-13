@@ -204,7 +204,7 @@ public class CommandInterfaceMainSectionAdditionTest
         IBmTransaction tx = mock(IBmTransaction.class);
         when(tx.toTransactionObject(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        CommandInterfaceSupport.applyCustomizations(tx, null, MdClassFactory.eINSTANCE.createConfiguration(),
+        CommandCustomization.applyCustomizations(tx, null, MdClassFactory.eINSTANCE.createConfiguration(),
             ci, planned.plan);
 
         assertEquals(2, ci.getCommandsOrder().getOrderFragments().size());
@@ -222,7 +222,7 @@ public class CommandInterfaceMainSectionAdditionTest
         group.items.add(item);
         CommandInterfaceSection section = new CommandInterfaceSection("Configuration", //$NON-NLS-1$
             "Configuration.MainSectionCommandInterface", Collections.singletonList(group)); //$NON-NLS-1$
-        CommandInterfaceSupport.prepareMainSection(section, MdClassFactory.eINSTANCE.createConfiguration(), ci);
+        MainSectionCommands.prepareMainSection(section, MdClassFactory.eINSTANCE.createConfiguration(), ci);
         assertTrue(section.mainSectionPlacements.contains(item));
         assertFalse(item.groupCustomized);
     }
@@ -249,7 +249,7 @@ public class CommandInterfaceMainSectionAdditionTest
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
         IBmTransaction tx = mock(IBmTransaction.class);
         when(tx.toTransactionObject(any())).thenAnswer(inv -> inv.getArgument(0));
-        CommandInterfaceSupport.applyCustomizations(tx, null, config, ci, planned.plan);
+        CommandCustomization.applyCustomizations(tx, null, config, ci, planned.plan);
         assertEquals(Arrays.asList(a, b), ci.getCommandsOrder().getOrderFragments().get(0).getCommands());
         assertFalse(ci.getCommandsVisibility().getVisibilityFragments().get(0).getVisible().isCommon());
         assertSame(a, ci.getCommandsPlacement().getPlacementFragments().get(0).getCommands().get(0));

@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /**
  * A single outstanding platform probe, including after its caller's deadline. No cancellation or
@@ -145,7 +145,7 @@ public final class BoundedProbe
             }
             catch (Throwable e) // NOSONAR one failed cleanup must not abandon the remaining owners
             {
-                Activator.logError("Error cleaning platform probe resources", e); //$NON-NLS-1$
+                Log.error("Error cleaning platform probe resources", e); //$NON-NLS-1$
             }
         }
     }

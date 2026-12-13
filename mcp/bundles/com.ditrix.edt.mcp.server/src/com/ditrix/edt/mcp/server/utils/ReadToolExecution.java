@@ -15,8 +15,7 @@ import java.util.Map;
 import org.eclipse.core.resources.IProject;
 
 import com._1c.g5.v8.bm.integration.IBmModel;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /** Shared host dispatch and BM read boundary; UI linkage stays in the windowed branch. */
@@ -324,7 +323,7 @@ public final class ReadToolExecution
         Map<IProject, IBmModel> active = READ_SCOPES.get();
         IBmModel captured = active == null ? null : active.get(project);
         if (captured != null) return work.apply(captured);
-        var manager = Activator.getDefault().getBmModelManager();
+        var manager = EdtAccess.projects().getBmModelManager();
         var model = BmModelResolver.resolve(project, manager).getModel();
         if (model == null)
         {

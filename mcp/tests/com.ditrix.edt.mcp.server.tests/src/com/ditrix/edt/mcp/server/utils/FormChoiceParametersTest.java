@@ -23,11 +23,11 @@ import com.google.gson.*;
 
 public class FormChoiceParametersTest
 {
-    private final Supplier<IDataSourceInfoAssociationService> saved = FormElementWriter.dataSourcesSource;
+    private final Supplier<IDataSourceInfoAssociationService> saved = FormDataServices.dataSourcesSource;
     private final IDataSourceInfoAssociationService service = mock(IDataSourceInfoAssociationService.class);
     private static JsonElement json(String text) { return JsonParser.parseString(text); }
 
-    @After public void restore() { FormElementWriter.dataSourcesSource = saved; }
+    @After public void restore() { FormDataServices.dataSourcesSource = saved; }
 
     private static FormField input()
     {
@@ -65,7 +65,7 @@ public class FormChoiceParametersTest
                 default -> null;
             };
         });
-        FormElementWriter.dataSourcesSource = () -> service;
+        FormDataServices.dataSourcesSource = () -> service;
     }
 
     @Test public void everyScalarAndNestedArrayIsWrappedAndRoundTripsWithoutEditingOnRead()
@@ -162,7 +162,7 @@ public class FormChoiceParametersTest
         when(service.findPropertyInfo(any(Form.class), any(AbstractDataPath.class))).thenAnswer(call ->
             "K.Settings.ConditionalAppearance[0].Filter.Use".equals(
                 String.join(".", ((AbstractDataPath)call.getArgument(1)).getSegments())) ? indexed : null);
-        FormElementWriter.dataSourcesSource = () -> service;
+        FormDataServices.dataSourcesSource = () -> service;
         FormField field = input();
         JsonElement raw = json("[{name:'Filter.X',dataPath:'K.Settings.ConditionalAppearance[0].Filter.Use',changeMode:'Clear'}]");
         FormChoiceParameters.prepare(null, field, "choiceParameterLinks", raw).apply(ext(field), null);

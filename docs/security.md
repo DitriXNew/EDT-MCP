@@ -113,7 +113,7 @@ fsmonitor and implicit bare repository discovery. For diff, log and show it disa
 text conversion. Git can still execute configured filters, merge drivers, credential helpers and SSH commands.
 
 **Writing modules and launching is code execution.** `write_module_source` changes BSL without
-asking, and `launch` (like `run_yaxunit_tests` and `debug_yaxunit_tests`) starts the application
+asking, and `launch` (like `run_yaxunit_tests`) starts the application
 without asking. A client that writes a start-up handler — in the managed application module, the
 session module or a common module they call — and then launches runs any BSL it wrote, and BSL can
 start operating-system processes. Asking on every code edit would break the agent's main workflow,

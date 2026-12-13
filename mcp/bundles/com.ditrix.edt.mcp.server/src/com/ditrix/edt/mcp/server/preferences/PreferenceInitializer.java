@@ -9,7 +9,10 @@ package com.ditrix.edt.mcp.server.preferences;
 import org.eclipse.core.runtime.preferences.AbstractPreferenceInitializer;
 import org.eclipse.jface.preference.IPreferenceStore;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.utils.ToolPreferences;
 import com.ditrix.edt.mcp.server.history.HistoryConfig;
 
 /**
@@ -20,15 +23,15 @@ public class PreferenceInitializer extends AbstractPreferenceInitializer
     @Override
     public void initializeDefaultPreferences()
     {
-        IPreferenceStore store = Activator.getDefault().getPreferenceStore();
+        IPreferenceStore store = PluginState.current().getPreferenceStore();
         store.setDefault(PreferenceConstants.PREF_PORT, PreferenceConstants.DEFAULT_PORT);
         store.setDefault(PreferenceConstants.PREF_HTTP_ENABLED, PreferenceConstants.DEFAULT_HTTP_ENABLED);
         store.setDefault(PreferenceConstants.PREF_AUTO_START, PreferenceConstants.DEFAULT_AUTO_START);
-        store.setDefault(PreferenceConstants.PREF_ALLOWED_ROOTS, PreferenceConstants.DEFAULT_ALLOWED_ROOTS);
-        store.setDefault(PreferenceConstants.PREF_CHECKS_FOLDER, PreferenceConstants.DEFAULT_CHECKS_FOLDER);
+        store.setDefault(ToolPreferences.PREF_ALLOWED_ROOTS, ToolPreferences.DEFAULT_ALLOWED_ROOTS);
+        store.setDefault(ToolPreferences.PREF_CHECKS_FOLDER, ToolPreferences.DEFAULT_CHECKS_FOLDER);
         store.setDefault(PreferenceConstants.PREF_PLAIN_TEXT_MODE, PreferenceConstants.DEFAULT_PLAIN_TEXT_MODE);
-        store.setDefault(PreferenceConstants.PREF_ALLOW_UI_NAVIGATION,
-            PreferenceConstants.DEFAULT_ALLOW_UI_NAVIGATION);
+        store.setDefault(ToolPreferences.PREF_ALLOW_UI_NAVIGATION,
+            ToolPreferences.DEFAULT_ALLOW_UI_NAVIGATION);
 
         // Navigator tree contributions
         store.setDefault(PreferenceConstants.PREF_ENHANCE_NAVIGATOR,
@@ -59,12 +62,12 @@ public class PreferenceInitializer extends AbstractPreferenceInitializer
             PreferenceConstants.DEFAULT_AUTH_TOKEN);
 
         // Destructive-operation consent (default: always ask)
-        store.setDefault(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_LEVEL,
-            PreferenceConstants.DEFAULT_DESTRUCTIVE_CONSENT_LEVEL);
-        store.setDefault(PreferenceConstants.PREF_DESTRUCTIVE_ALLOWED_TOOLS,
-            PreferenceConstants.DEFAULT_DESTRUCTIVE_ALLOWED_TOOLS);
-        store.setDefault(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS,
-            PreferenceConstants.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
+        store.setDefault(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_LEVEL,
+            ToolPreferences.DEFAULT_DESTRUCTIVE_CONSENT_LEVEL);
+        store.setDefault(ToolPreferences.PREF_DESTRUCTIVE_ALLOWED_TOOLS,
+            ToolPreferences.DEFAULT_DESTRUCTIVE_ALLOWED_TOOLS);
+        store.setDefault(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS,
+            ToolPreferences.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
 
         // MCP request/response history recorder (record ON by default; file log OFF for privacy)
         HistoryConfig.initializeDefaults(store);

@@ -6,36 +6,33 @@
 
 package com.ditrix.edt.mcp.server.utils.git;
 
+import static com.ditrix.edt.mcp.server.utils.git.GitCheckoutRefresh.concludeLateCheckout;
+import static com.ditrix.edt.mcp.server.utils.git.GitCheckoutRefresh.projectsToRefresh;
+import static com.ditrix.edt.mcp.server.utils.git.GitCheckoutRefresh.refreshAfterCheckout;
+import static com.ditrix.edt.mcp.server.utils.git.GitCheckoutRefresh.refreshNeeded;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.IResource;
-import org.eclipse.core.runtime.CoreException;
-import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
-import org.eclipse.egit.core.op.BranchOperation;
 import org.eclipse.jgit.api.CheckoutResult;
 import org.eclipse.jgit.lib.Repository;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
 import com.ditrix.edt.mcp.server.utils.CheckoutReloads;
 import com.ditrix.edt.mcp.server.utils.McpJobs;
-import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 
 /**
- * Runs a headless EGit checkout ({@link BranchOperation}) on a bounded background
+ * Runs a headless EGit checkout ({@code BranchOperation}) on a bounded background
  * {@link Job}, then, in a second bounded Job, unconditionally refreshes the project and the
- * other projects checked out with the repository's work tree ({@link #projectsToRefresh}) - the shared mechanics
+ * other projects checked out with the repository's work tree ({@link GitCheckoutRefresh#projectsToRefresh}) - the shared mechanics
  * behind {@code switch_git_branch} and {@code create_git_branch}'s optional
  * checkout (issue #281 phase 2). Extracted from the original {@code
  * SwitchGitBranchTool} implementation so both callers run the SAME Job /
@@ -58,7 +55,7 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
  * post-checkout refresh exists because on the {@link GitRepositoryResolver}
  * discovery-fallback path (project not EGit-shared) there is no other guarantee
  * the workspace notices the checkout at all - native-hook workspace auto-refresh
- * defaults OFF; on the EGit-mapped resolution path {@link BranchOperation}
+ * defaults OFF; on the EGit-mapped resolution path {@code BranchOperation}
  * already refreshes affected projects itself, so the refresh here is then a cheap
  * near no-op.
  */
@@ -72,12 +69,6 @@ public final class GitCheckoutSupport
 
     /** How long the post-checkout workspace refresh is waited for before it becomes a note (#922). */
     public static final long REFRESH_TIMEOUT_SECONDS = 120;
-
-    /**
-     * How long a successful checkout waits for EDT to load the checked-out files into the refreshed projects'
-     * models before it answers (#922) - the export barrier's own budget ({@code WriteExportBarrier.DEADLINE_MS}).
-     */
-    public static final long MODEL_RELOAD_WAIT_SECONDS = 60;
 
     private GitCheckoutSupport()
     {
@@ -97,7 +88,7 @@ public final class GitCheckoutSupport
      * as running until it ends ({@link BranchBindingLock#awaitOrTrack});</li>
      * <li>{@link #interrupted()} - the waiting thread was interrupted (the interrupt
      * flag has already been restored on it); the Job may still be running, recorded as above;</li>
-     * <li>{@link #jobError()} - the checkout itself threw a {@link CoreException};</li>
+     * <li>{@link #jobError()} - the checkout itself threw a {@link org.eclipse.core.runtime.CoreException};</li>
      * <li>{@link #busy()} - another infobase-binding change or checkout held
      * {@link BranchBindingLock} for the whole wait, so nothing was checked out.</li>
      * </ul>
@@ -174,7 +165,7 @@ public final class GitCheckoutSupport
 
         /**
          * @return the projects the post-checkout refresh covered - the addressed one and every other project in the
-         *         repository's work tree ({@link GitCheckoutSupport#projectsToRefresh}); empty when no refresh ran
+         *         repository's work tree ({@link GitCheckoutRefresh#projectsToRefresh}); empty when no refresh ran
          */
         public List<IProject> refreshedProjects()
         {
@@ -216,8 +207,8 @@ public final class GitCheckoutSupport
      * did inline before this extraction. On a successful
      * ({@link CheckoutResult.Status#OK}) checkout, a SEPARATE bounded Job
      * ({@link #REFRESH_TIMEOUT_SECONDS}) unconditionally refreshes {@code project} and every
-     * other project checked out with the repository's work tree ({@link #projectsToRefresh},
-     * {@link WorkTreeProjects#checkedOutWith}, {@link IResource#DEPTH_INFINITE}), after those
+     * other project checked out with the repository's work tree ({@link GitCheckoutRefresh#projectsToRefresh},
+     * {@link WorkTreeProjects#checkedOutWith}, {@link org.eclipse.core.resources.IResource#DEPTH_INFINITE}), after those
      * projects are registered as reloading ({@link CheckoutReloads}); a refresh failure, or a
      * refresh that outlives its wait, is surfaced via {@link CheckoutOutcome#refreshWarning()}
      * rather than failing the already-successful checkout.
@@ -251,15 +242,14 @@ public final class GitCheckoutSupport
     }
 
     /** {@link #checkout} under {@link BranchBindingLock}. */
-    private static CheckoutOutcome checkoutLocked(IProject project, Repository repo, String fullRef)
+    static CheckoutOutcome checkoutLocked(IProject project, Repository repo, String fullRef)
     {
-        BranchOperation op = new BranchOperation(repo, fullRef);
-        AtomicReference<Exception> jobError = new AtomicReference<>();
+        EGitCheckoutJob checkout = new EGitCheckoutJob(repo, fullRef);
         // Registered BEFORE the checkout starts (#922): metadata writers do not take BranchBindingLock, so a write that
         // arrived between the checkout's end and a later registration would land in the previous branch's model.
         BranchChange change = BranchChange.begin(
             projectsToRefresh(project, WorkTreeProjects.checkedOutWith(repo.getWorkTree())));
-        return change.run(() -> checkoutRegistered(op, jobError, project, repo, fullRef, change.projects(),
+        return change.run(() -> checkoutRegistered(checkout, project, repo, change.projects(),
             change.registration()));
     }
 
@@ -322,7 +312,7 @@ public final class GitCheckoutSupport
 
         /**
          * Refreshes the projects after the change and waits at most {@code timeoutMillis} for it; the refresh's end
-         * concludes the registration ({@link GitCheckoutSupport#concludeRefresh}).
+         * concludes the registration ({@link GitCheckoutRefresh#concludeRefresh}).
          *
          * @param timeoutMillis how long to wait for the refresh
          * @return a note when the refresh failed or outlived the wait, otherwise {@code null}
@@ -367,34 +357,13 @@ public final class GitCheckoutSupport
     }
 
     /** {@link #checkoutLocked} once its projects are registered; every path ends with one verdict on {@code reload}. */
-    private static CheckoutOutcome checkoutRegistered(BranchOperation op, AtomicReference<Exception> jobError,
-        IProject project, Repository repo, String fullRef, List<IProject> projects,
-        CheckoutReloads.Registration reload)
+    static CheckoutOutcome checkoutRegistered(EGitCheckoutJob checkoutJob, IProject project,
+        Repository repo, List<IProject> projects, CheckoutReloads.Registration reload)
     {
-        AtomicBoolean entered = new AtomicBoolean();
-        Job checkoutJob = new Job("Checkout git branch: " + fullRef) //$NON-NLS-1$
-        {
-            @Override
-            protected IStatus run(IProgressMonitor monitor)
-            {
-                entered.set(true);
-                try
-                {
-                    op.execute(monitor);
-                }
-                catch (CoreException e)
-                {
-                    jobError.set(e);
-                }
-                return Status.OK_STATUS;
-            }
-        };
-        checkoutJob.setUser(false);
-        checkoutJob.setSystem(true);
         // A checkout that outlives the wait is concluded when it ends, by the same verdict the wait would have given
         // it - a late success is refreshed, so the model does not stay on the previous branch (#922).
-        LateConclusion late = new LateConclusion(() -> concludeLateCheckout(entered.get(), jobError.get(),
-            statusOf(op, repo), projects, reload));
+        LateConclusion late = new LateConclusion(() -> concludeLateCheckout(checkoutJob.entered(), checkoutJob.failure(),
+            checkoutJob.lateStatus(), projects, reload));
         checkoutJob.addJobChangeListener(new JobChangeAdapter()
         {
             @Override
@@ -412,11 +381,11 @@ public final class GitCheckoutSupport
             return unfinished;
         }
 
-        CheckoutResult result = op.getResult(repo);
+        CheckoutResult result = checkoutJob.checkoutResult();
         CheckoutResult.Status status = result == null ? null : result.getStatus();
-        if (!refreshNeeded(entered.get(), jobError.get(), status, reload))
+        if (!refreshNeeded(checkoutJob.entered(), checkoutJob.failure(), status, reload))
         {
-            return jobError.get() != null ? new CheckoutOutcome(null, null, false, false, jobError.get(), false)
+            return checkoutJob.failure() != null ? new CheckoutOutcome(null, null, false, false, checkoutJob.failure(), false)
                 : new CheckoutOutcome(result, null, false, false, null, false);
         }
         // Unconditional refresh (see class javadoc): on the EGit-mapped path BranchOperation already refreshed the
@@ -489,238 +458,6 @@ public final class GitCheckoutSupport
     }
 
     /**
-     * After a successful checkout: waits, bounded by {@link #MODEL_RELOAD_WAIT_SECONDS}, until EDT has loaded the
-     * checked-out files into the model of every refreshed project ({@link ProjectStateChecker#awaitModelReload}),
-     * and words what is still loading.
-     * <p>
-     * Issue #922: the checkout returned while Eclipse's automatic refresh was still taking up the rewritten files -
-     * EDT registers their import inside that refresh, and imports them after it - so a metadata write sent right
-     * after the switch landed in the previous branch's model, answered {@code persisted: true}, and its export wrote
-     * that model back over the checked-out file. The write gate now refuses until the import is done; this wait
-     * makes the switch itself answer only once the new branch is in the model, or say plainly that it is not yet.
-     * Runs outside {@link BranchBindingLock}.
-     *
-     * @param outcome the checkout outcome ({@link CheckoutOutcome#refreshedProjects()} names the projects)
-     * @return a short note naming the projects still loading, or {@code null} when every project settled
-     */
-    public static String awaitModelReload(CheckoutOutcome outcome)
-    {
-        return modelReloadNote(ProjectStateChecker.awaitModelReload(outcome.refreshedProjects(),
-            TimeUnit.SECONDS.toMillis(MODEL_RELOAD_WAIT_SECONDS)));
-    }
-
-    /**
-     * The note for projects whose model had not taken in the checkout when the wait ended.
-     *
-     * @param stillLoading the names of those projects
-     * @return the note, or {@code null} when there are none
-     */
-    static String modelReloadNote(List<String> stillLoading)
-    {
-        if (stillLoading == null || stillLoading.isEmpty())
-        {
-            return null;
-        }
-        return "EDT had not finished loading the checked-out files into the model of " //$NON-NLS-1$
-            + String.join(", ", stillLoading) + " within " + MODEL_RELOAD_WAIT_SECONDS //$NON-NLS-1$ //$NON-NLS-2$
-            + " seconds: until it has, reads may still show the previous branch and metadata writes are " //$NON-NLS-1$
-            + "refused as 'Project is building'. Retry when list_projects shows the project ready."; //$NON-NLS-1$
-    }
-
-    /**
-     * Joins two optional notes with a space.
-     *
-     * @return {@code null} when both are {@code null}
-     */
-    public static String joinNotes(String first, String second)
-    {
-        if (first == null)
-        {
-            return second;
-        }
-        return second == null ? first : first + " " + second; //$NON-NLS-1$
-    }
-
-    /**
-     * The projects a successful checkout must refresh: the addressed {@code project} first, then every other
-     * project in the repository's work tree, each once.
-     * <p>
-     * Issue #922: a checkout runs from the work tree's ROOT, so it rewrites the files of every project in it. Only
-     * the addressed project used to be refreshed. A sibling that is not shared with EGit (its
-     * {@link BranchOperation} then refreshes nothing) depended on Eclipse's automatic refresh to notice the
-     * change at all - which EDT turns on but a bare Eclipse leaves off - and kept the previous branch in its model
-     * until then; the write gate cannot see a change no refresh has reported. The {@code git} tool refreshes the
-     * same set after its own branch-changing commands ({@link WorkTreeProjects}).
-     *
-     * @param addressed the project the checkout was requested for
-     * @param inWorkTree the open projects inside the repository's work tree
-     * @return the projects to refresh, the addressed one first, without duplicates (never {@code null})
-     */
-    static List<IProject> projectsToRefresh(IProject addressed, Collection<IProject> inWorkTree)
-    {
-        List<IProject> projects = new ArrayList<>();
-        List<String> names = new ArrayList<>();
-        if (addressed != null)
-        {
-            projects.add(addressed);
-            names.add(addressed.getName());
-        }
-        for (IProject project : inWorkTree)
-        {
-            if (project != null && !names.contains(project.getName()))
-            {
-                projects.add(project);
-                names.add(project.getName());
-            }
-        }
-        return projects;
-    }
-
-    /**
-     * Refreshes {@code projects} ({@code IResource.DEPTH_INFINITE}) after a successful checkout, in its own Job that
-     * the caller - holding {@link BranchBindingLock} - waits for at most {@code timeoutMillis}. Never fails the
-     * checkout: a refresh failure is caught, logged and worded; a refresh that outlives the wait is recorded as a
-     * branch change still running ({@link BranchBindingLock#awaitOrTrack}) and worded as well.
-     *
-     * @param projects the projects to refresh ({@link #projectsToRefresh})
-     * @param timeoutMillis how long to wait for the refresh
-     * @return a short note for {@link CheckoutOutcome#refreshWarning()}, or {@code null} when the refresh ended cleanly
-     */
-    private static String refreshAfterCheckout(List<IProject> projects, long timeoutMillis,
-        CheckoutReloads.Registration reload)
-    {
-        AtomicReference<String> failure = new AtomicReference<>();
-        Job refresh = scheduleRefresh(projects, reload, failure);
-        return awaitRefresh(refresh, timeoutMillis, () -> WorkTreeProjects.names(projects), failure);
-    }
-
-    /**
-     * Schedules the post-checkout refresh of {@code projects}; its end concludes {@code reload}
-     * ({@link #concludeRefresh}). Does not wait.
-     *
-     * @param failure receives the refresh's failure note
-     * @return the scheduled Job
-     */
-    private static Job scheduleRefresh(List<IProject> projects, CheckoutReloads.Registration reload,
-        AtomicReference<String> failure)
-    {
-        AtomicBoolean ran = new AtomicBoolean();
-        Job refresh = new Job("Refresh projects after a git checkout") //$NON-NLS-1$
-        {
-            @Override
-            protected IStatus run(IProgressMonitor monitor)
-            {
-                failure.set(refreshAll(projects, monitor));
-                ran.set(true);
-                return Status.OK_STATUS;
-            }
-        };
-        refresh.setUser(false);
-        refresh.setSystem(true);
-        // The projects count as reloading until this refresh has ENDED, not merely until its wait ran out: a refresh
-        // that is still scanning has not reported the rewritten files yet, so no other signal shows the reload (#922).
-        refresh.addJobChangeListener(new JobChangeAdapter()
-        {
-            @Override
-            public void done(IJobChangeEvent event)
-            {
-                concludeRefresh(reload, ran.get(), failure.get());
-            }
-        });
-        McpJobs.schedule(refresh);
-        return refresh;
-    }
-
-    /**
-     * The verdict of a checkout Job that has ended, for every outcome that needs no refresh (#922): a Job that never
-     * ran its body rewrote nothing and releases; one that threw is pinned; a status that did not move HEAD releases
-     * when JGit left the tree untouched and pins otherwise. Package-visible for tests.
-     *
-     * @param entered whether the Job's body started
-     * @param jobError what the body threw, or {@code null}
-     * @param status JGit's status, or {@code null}
-     * @param reload the checkout's registration
-     * @return {@code true} when HEAD moved and the caller must refresh (which concludes the registration)
-     */
-    static boolean refreshNeeded(boolean entered, Exception jobError, CheckoutResult.Status status,
-        CheckoutReloads.Registration reload)
-    {
-        if (!entered)
-        {
-            reload.release();
-            return false;
-        }
-        if (jobError != null)
-        {
-            reload.pin();
-            return false;
-        }
-        if (changesBranch(status))
-        {
-            return true;
-        }
-        if (leavesTreeUntouched(status))
-        {
-            reload.release();
-        }
-        else
-        {
-            reload.pin();
-        }
-        return false;
-    }
-
-    /** JGit's status of {@code op} in {@code repo}, or {@code null} when it has none (or cannot be read). */
-    private static CheckoutResult.Status statusOf(BranchOperation op, Repository repo)
-    {
-        try
-        {
-            CheckoutResult result = op.getResult(repo);
-            return result == null ? null : result.getStatus();
-        }
-        catch (RuntimeException e) // NOSONAR an unreadable status is concluded as unknown (pinned)
-        {
-            Activator.logError("git checkout: the result of a late checkout could not be read", e); //$NON-NLS-1$
-            return null;
-        }
-    }
-
-    /**
-     * Concludes a checkout that ended after its wait ran out (#922): the same verdict as {@link #refreshNeeded}, and a
-     * late success is refreshed - the refresh is the only thing that tells EDT about the checkout on the
-     * discovery-fallback path - recorded as a branch change still running until it ends
-     * ({@link BranchBindingLock#awaitOrTrack}, waiting not at all: this runs in the checkout Job's {@code done}).
-     * Package-visible for tests.
-     *
-     * @return the scheduled refresh, or {@code null} when none was needed
-     */
-    static Job concludeLateCheckout(boolean entered, Exception jobError, CheckoutResult.Status status,
-        List<IProject> projects, CheckoutReloads.Registration reload)
-    {
-        try
-        {
-            if (!refreshNeeded(entered, jobError, status, reload))
-            {
-                return null;
-            }
-            Job refresh = scheduleRefresh(projects, reload, new AtomicReference<>());
-            BranchBindingLock.awaitOrTrack(refresh, 0L, () -> WorkTreeProjects.names(projects));
-            return refresh;
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-            return null;
-        }
-        catch (RuntimeException e) // NOSONAR runs in a Job listener: logged, and the registration is held
-        {
-            reload.pin();
-            Activator.logError("git checkout: concluding a late checkout failed", e); //$NON-NLS-1$
-            return null;
-        }
-    }
-
-    /**
      * Hands a checkout Job's conclusion to whichever side comes last: the waiter that gave up on it
      * ({@link #handOff}) or the Job's own end ({@link #jobEnded}). The conclusion runs at most once, and only when the
      * waiter gave up - a Job that ended within the wait is concluded by the waiter itself. Package-visible for tests.
@@ -773,28 +510,6 @@ public final class GitCheckoutSupport
     }
 
     /**
-     * What the end of the post-checkout refresh means for the reload registration (#922). A refresh that ran and
-     * refreshed every project lets the projects settle once they are seen idle; a refresh that failed for a project,
-     * or never ran (cancelled), told EDT nothing about the rewritten files, so no later signal would show the stale
-     * model - the projects stay registered until the expiry. Package-visible for tests.
-     *
-     * @param reload the checkout's registration
-     * @param ran whether the refresh ran to its end
-     * @param failure the refresh's failure note, or {@code null}
-     */
-    static void concludeRefresh(CheckoutReloads.Registration reload, boolean ran, String failure)
-    {
-        if (ran && failure == null)
-        {
-            reload.done();
-        }
-        else
-        {
-            reload.pin();
-        }
-    }
-
-    /**
      * Whether a JGit checkout status means HEAD moved to the new branch: {@code OK}, and {@code NONDELETED} (switched,
      * but some paths could not be removed). Package-visible for tests.
      *
@@ -804,84 +519,6 @@ public final class GitCheckoutSupport
     public static boolean changesBranch(CheckoutResult.Status status)
     {
         return status == CheckoutResult.Status.OK || status == CheckoutResult.Status.NONDELETED;
-    }
-
-    /**
-     * Whether a JGit checkout status guarantees the work tree was not touched: {@code NOT_TRIED} and {@code CONFLICTS}
-     * (JGit checks for conflicts before writing anything). {@code ERROR} and an absent status are not known to have
-     * left the tree alone. Package-visible for tests.
-     *
-     * @param status the status, or {@code null}
-     * @return {@code true} when nothing was rewritten
-     */
-    static boolean leavesTreeUntouched(CheckoutResult.Status status)
-    {
-        return status == CheckoutResult.Status.NOT_TRIED || status == CheckoutResult.Status.CONFLICTS;
-    }
-
-    /**
-     * Waits for the post-checkout refresh Job and words its end (#922). Package-visible for tests.
-     *
-     * @param refresh the scheduled refresh Job
-     * @param timeoutMillis how long to wait for it
-     * @param projects names the projects it refreshes, recorded while it outlives the wait
-     * @param failure the refresh's own failure note, read once it has ended
-     * @return the note, or {@code null} when the refresh ended within the wait without a failure
-     */
-    static String awaitRefresh(Job refresh, long timeoutMillis, Supplier<? extends Collection<String>> projects,
-        AtomicReference<String> failure)
-    {
-        try
-        {
-            if (BranchBindingLock.awaitOrTrack(refresh, timeoutMillis, projects))
-            {
-                return failure.get();
-            }
-            return "The workspace refresh after the checkout did not finish within " //$NON-NLS-1$
-                + TimeUnit.MILLISECONDS.toSeconds(timeoutMillis) + " seconds and is still running; until it ends " //$NON-NLS-1$
-                + "the EDT model may still show the previous branch. The checkout itself succeeded."; //$NON-NLS-1$
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-            return "Waiting for the workspace refresh after the checkout was interrupted; it is still running, " //$NON-NLS-1$
-                + "and until it ends the EDT model may still show the previous branch. The checkout itself " //$NON-NLS-1$
-                + "succeeded."; //$NON-NLS-1$
-        }
-    }
-
-    /** Refreshes each existing project; returns a failure note or {@code null}. */
-    private static String refreshAll(List<IProject> projects, IProgressMonitor monitor)
-    {
-        List<String> failed = new ArrayList<>();
-        String firstFailure = null;
-        for (IProject project : projects)
-        {
-            if (!project.exists())
-            {
-                continue;
-            }
-            try
-            {
-                project.refreshLocal(IResource.DEPTH_INFINITE, monitor);
-            }
-            catch (CoreException | RuntimeException e) // NOSONAR logged here, or it is lost in the Job
-            {
-                Activator.logError("git checkout: post-checkout workspace refresh failed for project '" //$NON-NLS-1$
-                    + project.getName() + "'", e); //$NON-NLS-1$
-                failed.add(project.getName());
-                if (firstFailure == null)
-                {
-                    firstFailure = e.getMessage();
-                }
-            }
-        }
-        if (failed.isEmpty())
-        {
-            return null;
-        }
-        return "Workspace refresh after the checkout failed for " + String.join(", ", failed) //$NON-NLS-1$ //$NON-NLS-2$
-            + " (" + firstFailure + "); the EDT model may be stale until a manual refresh."; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

@@ -21,7 +21,7 @@ import org.eclipse.ui.IEditorSite;
 import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.part.EditorPart;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.pictures.CommonPicturesGalleryRenderer;
 import com.ditrix.edt.mcp.server.pictures.CommonPicturesGalleryRenderer.RenderedPage;
 
@@ -149,7 +149,7 @@ public final class CommonPicturesGalleryEditor extends EditorPart
             }
             catch (Exception e) // NOSONAR a disposed browser / SWT failure must not crash the Job thread
             {
-                Activator.logError("Could not update the Common Pictures gallery browser", e); //$NON-NLS-1$
+                Log.error("Could not update the Common Pictures gallery browser", e); //$NON-NLS-1$
             }
         });
     }

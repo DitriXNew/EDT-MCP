@@ -56,7 +56,7 @@ public class MetadataNodeResolverFormNodeTest
 
     private static String path(String fqn)
     {
-        return FormElementWriter.parseFormPath(MetadataTypeUtils.normalizeFqn(fqn));
+        return FormMemberAddress.parseFormPath(MetadataTypeUtils.normalizeFqn(fqn));
     }
 
     @Test

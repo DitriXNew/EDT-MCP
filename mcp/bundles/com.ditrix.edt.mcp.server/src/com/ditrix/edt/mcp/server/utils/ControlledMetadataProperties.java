@@ -50,8 +50,8 @@ public final class ControlledMetadataProperties
     public static Row compareType(IProject project, MdObject owner)
     {
         TypeControl control = typeControl(owner, ProjectContext.platformVersion(project));
-        BaseValue<BaseRead> base = AdoptedPropertyRouter.readBaseValue(project, owner,
-            source -> AdoptedPropertyRouter.snapshotType((TypeDescription)source.eGet(BASIC_FEATURE_TYPE)));
+        BaseValue<BaseRead> base = AdoptedBaseReads.readBaseValue(project, owner,
+            source -> AdoptedBaseReads.snapshotType((TypeDescription)source.eGet(BASIC_FEATURE_TYPE)));
         return compareType(control, base);
     }
 
@@ -77,12 +77,12 @@ public final class ControlledMetadataProperties
         {
             return unavailable;
         }
-        BaseValue<List<Row>> read = AdoptedPropertyRouter.readBaseValue(project, owner, source ->
+        BaseValue<List<Row>> read = AdoptedBaseReads.readBaseValue(project, owner, source ->
         {
             List<Row> rows = new ArrayList<>();
             if (control != null)
             {
-                BaseRead baseType = AdoptedPropertyRouter.snapshotType((TypeDescription)source.eGet(BASIC_FEATURE_TYPE));
+                BaseRead baseType = AdoptedBaseReads.snapshotType((TypeDescription)source.eGet(BASIC_FEATURE_TYPE));
                 Row type = compareType(control, new BaseValue<>(BaseRead.Status.FOUND, null, baseType));
                 if (type.status() == Status.MISMATCH || type.status() == Status.UNAVAILABLE)
                 {
@@ -149,12 +149,12 @@ public final class ControlledMetadataProperties
         String extensionText = AdoptedTypeCell.typeExtensionText(owner.getExtension(), BASIC_FEATURE_TYPE);
         boolean nativeChecked = !multiState && AdoptedPropertyRouter.stateOf(owner, BASIC_FEATURE_TYPE) == MdPropertyState.CHECKED;
         String controlled = extensionText != null ? extensionText : nativeChecked
-            ? MetadataPropertyIntrospector.formatTypeDescription(nativeType) + " (Checked)" : AdoptedTypeCell.NOT_STORED;
+            ? MetadataTypeLabels.formatTypeDescription(nativeType) + " (Checked)" : AdoptedTypeCell.NOT_STORED;
         boolean refreshable = version != null && (multiState || nativeChecked
             || version.isGreaterThan(Version.V8_3_17)
-                && AdoptedPropertyRouter.levelOf(owner.eClass(), version) != AdoptedPropertyRouter.Level.ONE_STATUS_ONLY);
+                && AdoptedStatePolicy.levelOf(owner.eClass(), version) != AdoptedPropertyRouter.Level.ONE_STATUS_ONLY);
         return new TypeControl(controlled,
-            nativeChecked ? AdoptedPropertyRouter.snapshotType(nativeType) : checkedTypes(extension),
+            nativeChecked ? AdoptedBaseReads.snapshotType(nativeType) : checkedTypes(extension),
             multiState, nativeChecked, refreshable);
     }
 
@@ -190,7 +190,7 @@ public final class ControlledMetadataProperties
                 {
                     continue;
                 }
-                String name = AdoptedPropertyRouter.typeName(type.getType());
+                String name = AdoptedTypes.typeName(type.getType());
                 if (name == null)
                 {
                     return BaseRead.unavailable("a checked type cannot be resolved");
@@ -204,23 +204,23 @@ public final class ControlledMetadataProperties
 
     private static boolean matches(BaseRead stored, BaseRead source, boolean multiState)
     {
-        Set<String> expected = AdoptedPropertyRouter.typeKeys(stored);
-        Set<String> actual = AdoptedPropertyRouter.typeKeys(source);
-        if (AdoptedPropertyRouter.isCompositeReference(source)
-            && (expected.equals(Set.of(AdoptedPropertyRouter.typeKey("AnyRef", true)))
-                || expected.equals(Set.of(AdoptedPropertyRouter.typeKey("Arbitrary", true)))))
+        Set<String> expected = AdoptedTypes.typeKeys(stored);
+        Set<String> actual = AdoptedTypes.typeKeys(source);
+        if (AdoptedTypes.isCompositeReference(source)
+            && (expected.equals(Set.of(AdoptedTypes.typeKey("AnyRef", true)))
+                || expected.equals(Set.of(AdoptedTypes.typeKey("Arbitrary", true)))))
         {
             return true;
         }
         return (multiState ? actual.containsAll(expected) : actual.equals(expected))
             && stored.typeNames.stream().allMatch(name ->
-                MetadataPropertyIntrospector.formatQualifiedType(name, stored.qualifiers)
-                    .equals(MetadataPropertyIntrospector.formatQualifiedType(name, source.qualifiers)));
+                MetadataTypeLabels.formatQualifiedType(name, stored.qualifiers)
+                    .equals(MetadataTypeLabels.formatQualifiedType(name, source.qualifiers)));
     }
 
     static String render(BaseRead type)
     {
         return type.typeNames.isEmpty() ? "(empty)" : String.join(", ", type.typeNames.stream()
-            .map(name -> MetadataPropertyIntrospector.formatQualifiedType(name, type.qualifiers)).toList());
+            .map(name -> MetadataTypeLabels.formatQualifiedType(name, type.qualifiers)).toList());
     }
 }

@@ -31,12 +31,12 @@ function main() {
     process.exit(0); // never block on parse failure
   }
 
-  const input = data.tool_input || {};
+  const input = data?.tool_input || {};
   // Edit/Write use file_path; some tools may carry path/notebook_path.
   const raw = input.file_path || input.path || input.notebook_path || '';
   if (!raw) process.exit(0);
 
-  const p = String(raw).replace(/\\/g, '/'); // normalize Windows separators
+  const p = '/' + String(raw).replace(/\\/g, '/'); // normalize Windows separators
   const base = p.split('/').pop() || '';
 
   const tips = [];
@@ -54,11 +54,15 @@ function main() {
     /Translation/.test(base);
   const isBslCode =
     /(Module|Method|Symbol|Reference|Definition|ContentAssist|SearchInCode|Query|CallHierarchy|Bsl)/.test(base);
-  const inAssociations = /\/(tags|groups)\//.test(p);
+  const inAssociations = /\/(tags|groups|navigator)\//.test(p);
+  const isArchitecture = /\/tools\/arch-check\//.test(p) ||
+    /\/server\/(host|settings|dispatch|execution|transport|ipc|tools\/(base|registry))\//.test(p) ||
+    /^(Activator|EdtServices|McpServer|EdtAccess|Toolsets|HostToolCapabilities)\.java$/.test(base) ||
+    /\/server\/utils\/(Form|Metadata|Predefined|Dcs)\w*\.java$/.test(p);
   const inE2eTests = /\/tests\/e2e\//.test(p);
   // Adding/removing a tool touches the registrar and (for new EDT API) the MANIFEST — the
   // strongest, lowest-noise signal that the full add-a-tool checklist applies.
-  const isToolWiring = /^BuiltInToolRegistrar\.java$/.test(base) || /^MANIFEST\.MF$/.test(base);
+  const isToolWiring = /^(BuiltInToolRegistrar|\w+ToolCatalogue)\.java$/.test(base) || /^MANIFEST\.MF$/.test(base);
   const isYaxunit = /yaxunit/i.test(base);
   const isBuild = /^(compile\.sh|pom\.xml)$/.test(base);
 
@@ -78,7 +82,7 @@ function main() {
     review.push('a hand-rolled once/release guard? reuse BoundedJob.DeferredCleanup, Runnables.once or SharedRelease (sections 1, 3)');
   }
   if (isJavaMain && /\b(Integer\.parseInt|Long\.parseLong|new BigDecimal)\s*\(/.test(added) && /\b(Json\w*|getAsString)\b/.test(added)) {
-    review.push('integer from JSON: JsonUtils.parseIntegralInt / parseIntegralLong (section 1)');
+    review.push('integer from JSON: JsonNumbers.parseIntegralInt / parseIntegralLong (section 1)');
   }
   if (isJavaMain && /\/tools\//.test(p) && /\bInvocationTargetException\b/.test(added) && /getStackTrace|getCause\(\)/.test(added)) {
     review.push('recognising a platform exception signature: add a PlatformFailures.isXxx(Throwable) (section 4)');
@@ -99,14 +103,17 @@ function main() {
     if (isMetadata || isBslCode) {
       tips.push('1C ru/en correctness — use /edt-mcp-bilingual (synonym keyed by language CODE, resolve by Name, dialect-aware vs literal)');
     }
+    if (isArchitecture) {
+      tips.push('architecture — use /edt-mcp-architecture and references/checks.md. Check domain owners, caller imports, ArchUnit and PMD across all affected classes.');
+    }
     if (inAssociations) {
-      tips.push('tags/* and groups/* must share a common base, not diverge — change both in sync until the shared base exists; see /edt-mcp-architecture');
+      tips.push('keep tags/ and groups/ independent. Shared selection and folder contracts belong in navigator/. See /edt-mcp-architecture.');
     }
     if (isToolWiring) {
-      tips.push('adding/removing a tool? follow the WHOLE checklist — use /edt-mcp-new-tool (class+schema+getGuide, registry, MANIFEST Import-Package, the unit + e2e coverage ratchets, golden regen, README, and the compile→Opus→redeploy→live contour)');
+      tips.push('for tool additions, removals or alias retirement, use /edt-mcp-new-tool. Check the domain catalogue, host capability, groups, toolsets, guides, MANIFEST, coverage, golden snapshot and live tools/list.');
     }
     if (isYaxunit) {
-      tips.push('YAXUnit run/debug — use /edt-mcp-yaxunit (the YAxUnit.cfe engine must be loaded in the infobase; the "tests" extension; applicationId fallback, confirm-preview update_database, jobId polling)');
+      tips.push('YAXUnit — use /edt-mcp-yaxunit. Use run_yaxunit_tests for reports and debug=true for a launch handle. Poll Pending by jobId and call wait_for_break after the handle arrives.');
     }
     if (isBuild) {
       tips.push('build & validate locally — use /edt-mcp-build-test (compile.sh with JDK 25 + Maven 3.9.x; tests need the p2 target platform; verify the DEPLOYED jar actually carries your change)');
@@ -120,8 +127,7 @@ function main() {
   if (tips.length === 0) process.exit(0);
 
   const msg =
-    'EDT-MCP convention reminder for ' + base + ':\n- ' + tips.join('\n- ') +
-    '\nDescribe target architecture, not the current duplicated state (refactor in progress; see .devtool/features/).';
+    'EDT-MCP convention reminder for ' + base + ':\n- ' + tips.join('\n- ');
 
   process.stdout.write(
     JSON.stringify({

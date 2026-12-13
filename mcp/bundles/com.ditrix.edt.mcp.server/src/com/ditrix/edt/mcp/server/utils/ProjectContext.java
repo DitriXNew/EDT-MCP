@@ -19,10 +19,10 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.Path;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.platform.version.Version;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /**
@@ -103,7 +103,7 @@ public final class ProjectContext
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Could not check '" + path + "' in '" + projectName + "'", e); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Log.error("Could not check '" + path + "' in '" + projectName + "'", e); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             return null;
         }
     }
@@ -229,7 +229,7 @@ public final class ProjectContext
     public static Version platformVersion(IProject project)
     {
         if (project == null) return null;
-        var plugin = Activator.getDefault();
+        EdtAccess.Projects plugin = EdtAccess.projects();
         var manager = plugin == null ? null : plugin.getV8ProjectManager();
         var v8Project = manager == null ? null : manager.getProject(project);
         return v8Project == null ? null : v8Project.getVersion();
@@ -335,7 +335,7 @@ public final class ProjectContext
 
     private ConfigurationResult resolveRootInBoundary(boolean allowNoConfiguration)
     {
-        IConfigurationProvider configProvider = Activator.getDefault().getConfigurationProvider();
+        IConfigurationProvider configProvider = EdtAccess.projects().getConfigurationProvider();
         if (configProvider == null)
         {
             return new ConfigurationResult(project, null, null,

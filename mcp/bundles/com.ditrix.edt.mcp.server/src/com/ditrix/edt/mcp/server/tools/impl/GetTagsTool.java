@@ -11,7 +11,7 @@ import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -89,7 +89,7 @@ public class GetTagsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error getting tags for project: " + projectName, e); //$NON-NLS-1$
+            Log.error("Error getting tags for project: " + projectName, e); //$NON-NLS-1$
             return ToolResult.error("Error getting tags: " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }

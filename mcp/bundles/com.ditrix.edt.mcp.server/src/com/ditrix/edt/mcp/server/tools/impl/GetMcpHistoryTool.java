@@ -19,6 +19,7 @@ import com.ditrix.edt.mcp.server.history.StatsAggregator;
 import com.ditrix.edt.mcp.server.history.StatsAggregator.StatsResult;
 import com.ditrix.edt.mcp.server.history.ToolStats;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -252,9 +253,9 @@ public class GetMcpHistoryTool implements IMcpTool
         String toolFilterLc = toolRaw == null || toolRaw.isBlank() ? null
             : toolRaw.trim().toLowerCase(Locale.ROOT);
 
-        long minDurationMs = Math.max(0L, JsonUtils.extractLongArgument(params, KEY_MIN_DURATION_MS, 0L));
-        long sinceMs = JsonUtils.extractLongArgument(params, KEY_SINCE_MS, Long.MIN_VALUE);
-        long untilMs = JsonUtils.extractLongArgument(params, KEY_UNTIL_MS, Long.MAX_VALUE);
+        long minDurationMs = Math.max(0L, JsonNumbers.extractLongArgument(params, KEY_MIN_DURATION_MS, 0L));
+        long sinceMs = JsonNumbers.extractLongArgument(params, KEY_SINCE_MS, Long.MIN_VALUE);
+        long untilMs = JsonNumbers.extractLongArgument(params, KEY_UNTIL_MS, Long.MAX_VALUE);
 
         int limit = Pagination.clampLimit(
             JsonUtils.extractIntArgument(params, McpKeys.LIMIT, Pagination.DEFAULT_LIMIT),

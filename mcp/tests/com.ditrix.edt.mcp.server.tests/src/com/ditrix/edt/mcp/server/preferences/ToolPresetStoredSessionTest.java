@@ -21,6 +21,9 @@ import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Label;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
+
 /** Exercises the tab model constructor, comparison and save path without native SWT controls. */
 public class ToolPresetStoredSessionTest extends ToolPresetSessionTestSupport
 {

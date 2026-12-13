@@ -119,7 +119,7 @@ public class SpreadsheetCellValuesTest
               "valueType":null,"format":null}]}
             """).error);
         assertTrue(format(doc, 0).isContainsValue());
-        assertTrue(MetadataTypeBuilder.describesSameType(before.getValueType(), format(doc, 0).getValueType()));
+        assertTrue(MetadataTypeComparison.describesSameType(before.getValueType(), format(doc, 0).getValueType()));
         assertNull(apply(doc, "{\"cells\":[{\"row\":0,\"col\":0,\"format\":\"\"}]}").error); //$NON-NLS-1$
         assertEquals("", format(doc, 0).getDataFormat().getContent().get("en")); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull(apply(doc, "{\"cells\":[{\"row\":0,\"col\":0,\"replace\":true}]}").error); //$NON-NLS-1$

@@ -52,8 +52,8 @@ public class GitCloneTargetStagingTest
     public void testAMarkerReplacedByALinkIsNotFollowed() throws Exception
     {
         Path parent = freeFolder();
-        GitCloneTarget.Staging staging = GitCloneTarget.createStaging(checked(parent.resolve("repo"))); //$NON-NLS-1$
-        Path marker = staging.path().resolve(GitCloneTarget.Staging.MARKER);
+        GitCloneStaging.Staging staging = GitCloneStaging.createStaging(checked(parent.resolve("repo"))); //$NON-NLS-1$
+        Path marker = staging.path().resolve(GitCloneStaging.Staging.MARKER);
         Path outside = parent.resolve("outside-token.txt"); //$NON-NLS-1$
         Files.copy(marker, outside); // the right token, but in a file elsewhere
         Files.delete(marker);
@@ -76,11 +76,11 @@ public class GitCloneTargetStagingTest
     {
         Path parent = freeFolder();
         Path big = Files.write(parent.resolve("big"), new byte[4096]); //$NON-NLS-1$
-        assertNull(GitCloneTarget.readMarker(big));
+        assertNull(GitCloneStaging.readMarker(big));
         Path dir = Files.createDirectory(parent.resolve("dir")); //$NON-NLS-1$
-        assertNull(GitCloneTarget.readMarker(dir));
+        assertNull(GitCloneStaging.readMarker(dir));
         Path small = Files.write(parent.resolve("small"), "token".getBytes(StandardCharsets.US_ASCII)); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("token", GitCloneTarget.readMarker(small)); //$NON-NLS-1$
+        assertEquals("token", GitCloneStaging.readMarker(small)); //$NON-NLS-1$
     }
 
     /** Codex P2 on #944 (round 2): a container whose marker could not be written is not left behind. */
@@ -91,7 +91,7 @@ public class GitCloneTargetStagingTest
         GitCloneTarget.Checked checked = checked(parent.resolve("repo")); //$NON-NLS-1$
         try
         {
-            GitCloneTarget.createStaging(checked, (marker, token) -> {
+            GitCloneStaging.createStaging(checked, (marker, token) -> {
                 Files.write(marker, "half".getBytes(StandardCharsets.US_ASCII)); //$NON-NLS-1$
                 throw new IOException("disk full"); //$NON-NLS-1$
             });
@@ -104,7 +104,7 @@ public class GitCloneTargetStagingTest
         try (Stream<Path> left = Files.list(parent))
         {
             assertFalse("no half-made staging directory is left", //$NON-NLS-1$
-                left.anyMatch(p -> p.getFileName().toString().startsWith(GitCloneTarget.STAGING_PREFIX)));
+                left.anyMatch(p -> p.getFileName().toString().startsWith(GitCloneStaging.STAGING_PREFIX)));
         }
     }
 
@@ -118,7 +118,7 @@ public class GitCloneTargetStagingTest
     {
         Assume.assumeTrue("an open file blocks a delete only on Windows", java.io.File.separatorChar == '\\'); //$NON-NLS-1$
         Path parent = freeFolder();
-        GitCloneTarget.Staging staging = GitCloneTarget.createStaging(checked(parent.resolve("repo"))); //$NON-NLS-1$
+        GitCloneStaging.Staging staging = GitCloneStaging.createStaging(checked(parent.resolve("repo"))); //$NON-NLS-1$
         Path held = Files.createDirectories(staging.repository()).resolve("held.pack"); //$NON-NLS-1$
         Files.write(held, "x".getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$
         RandomAccessFile lock = new RandomAccessFile(held.toFile(), "rw"); //$NON-NLS-1$
@@ -159,7 +159,7 @@ public class GitCloneTargetStagingTest
     {
         Assume.assumeTrue("an open file blocks a delete only on Windows", java.io.File.separatorChar == '\\'); //$NON-NLS-1$
         Path parent = freeFolder();
-        GitCloneTarget.Staging staging = GitCloneTarget.createStaging(checked(parent.resolve("repo"))); //$NON-NLS-1$
+        GitCloneStaging.Staging staging = GitCloneStaging.createStaging(checked(parent.resolve("repo"))); //$NON-NLS-1$
         Path held = Files.createDirectories(staging.repository()).resolve("held.pack"); //$NON-NLS-1$
         Files.write(held, "x".getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$
         AtomicBoolean provedAtRetry = new AtomicBoolean();
@@ -194,11 +194,11 @@ public class GitCloneTargetStagingTest
         Path outside = Files.createDirectory(parent.resolve("outside")); //$NON-NLS-1$
         try
         {
-            GitCloneTarget.createStaging(checked(parent.resolve("repo")), created -> swapForLink(created, outside), //$NON-NLS-1$
+            GitCloneStaging.createStaging(checked(parent.resolve("repo")), created -> swapForLink(created, outside), //$NON-NLS-1$
                 (marker, token) -> Files.write(marker, token.getBytes(StandardCharsets.US_ASCII)));
             fail("a swapped container must be refused"); //$NON-NLS-1$
         }
-        catch (GitCloneTarget.StagingReplacedException e)
+        catch (GitCloneStaging.StagingReplacedException e)
         {
             assertTrue(e.getMessage(), e.getMessage().contains("was replaced")); //$NON-NLS-1$
         }
@@ -218,11 +218,11 @@ public class GitCloneTargetStagingTest
     {
         Path parent = freeFolder();
         Path outside = Files.createDirectory(parent.resolve("outside")); //$NON-NLS-1$
-        Path theirMarker = Files.write(outside.resolve(GitCloneTarget.Staging.MARKER),
+        Path theirMarker = Files.write(outside.resolve(GitCloneStaging.Staging.MARKER),
             "another clone's token".getBytes(StandardCharsets.US_ASCII)); //$NON-NLS-1$
         try
         {
-            GitCloneTarget.createStaging(checked(parent.resolve("repo")), created -> { }, (marker, token) -> { //$NON-NLS-1$
+            GitCloneStaging.createStaging(checked(parent.resolve("repo")), created -> { }, (marker, token) -> { //$NON-NLS-1$
                 swapForLink(marker.getParent(), outside);
                 Files.write(marker, token.getBytes(StandardCharsets.US_ASCII),
                     java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE);
@@ -232,7 +232,7 @@ public class GitCloneTargetStagingTest
         catch (IOException e)
         {
             // the replaced container is reported, nothing removed
-            assertTrue(e.getClass().getName(), e instanceof GitCloneTarget.StagingReplacedException);
+            assertTrue(e.getClass().getName(), e instanceof GitCloneStaging.StagingReplacedException);
         }
         assertEquals("another program's marker is untouched", "another clone's token", //$NON-NLS-1$ //$NON-NLS-2$
             new String(Files.readAllBytes(theirMarker), StandardCharsets.US_ASCII));
@@ -246,7 +246,7 @@ public class GitCloneTargetStagingTest
     public void testTheEmptiedContainerIsDeletedOnceWithoutRetry() throws Exception
     {
         Path parent = freeFolder();
-        GitCloneTarget.Staging staging = GitCloneTarget.createStaging(checked(parent.resolve("repo"))); //$NON-NLS-1$
+        GitCloneStaging.Staging staging = GitCloneStaging.createStaging(checked(parent.resolve("repo"))); //$NON-NLS-1$
         java.util.concurrent.atomic.AtomicInteger tries = new java.util.concurrent.atomic.AtomicInteger();
         staging.containerDelete = container -> {
             tries.incrementAndGet();
@@ -265,7 +265,7 @@ public class GitCloneTargetStagingTest
         Path outside = Files.createDirectory(parent.resolve("outside")); //$NON-NLS-1$
         try
         {
-            GitCloneTarget.createStaging(checked(parent.resolve("repo")), created -> { }, (marker, token) -> { //$NON-NLS-1$
+            GitCloneStaging.createStaging(checked(parent.resolve("repo")), created -> { }, (marker, token) -> { //$NON-NLS-1$
                 Files.write(marker, token.getBytes(StandardCharsets.US_ASCII));
                 // ...and the container, marker included, is moved away and a link to elsewhere put there.
                 Files.copy(marker, outside.resolve(marker.getFileName()));
@@ -273,12 +273,12 @@ public class GitCloneTargetStagingTest
             });
             fail("a container swapped during the marker write must be refused"); //$NON-NLS-1$
         }
-        catch (GitCloneTarget.StagingReplacedException e)
+        catch (GitCloneStaging.StagingReplacedException e)
         {
             assertTrue(e.getMessage(), e.getMessage().contains("was replaced")); //$NON-NLS-1$
         }
         assertTrue("nothing where the link points is removed", //$NON-NLS-1$
-            Files.exists(outside.resolve(GitCloneTarget.Staging.MARKER)));
+            Files.exists(outside.resolve(GitCloneStaging.Staging.MARKER)));
     }
 
     /**
@@ -292,11 +292,11 @@ public class GitCloneTargetStagingTest
         Path outside = Files.createDirectory(parent.resolve("outside")); //$NON-NLS-1$
         Path theirs = Files.write(outside.resolve("theirs.txt"), "theirs".getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$ //$NON-NLS-2$
         GitCloneTarget.Checked checked = checked(parent.resolve("repo")); //$NON-NLS-1$
-        GitCloneTarget.Staging staging = GitCloneTarget.createStaging(checked);
+        GitCloneStaging.Staging staging = GitCloneStaging.createStaging(checked);
         Files.createDirectories(staging.repository());
         swapForLink(staging.repository(), outside);
 
-        GitCloneTarget.Installed installed = GitCloneTarget.install(staging, checked);
+        GitCloneStaging.Installed installed = GitCloneStaging.install(staging, checked);
 
         assertFalse(installed.ok());
         assertTrue(installed.refusal(), installed.refusal().contains("no longer a plain directory")); //$NON-NLS-1$
@@ -313,13 +313,13 @@ public class GitCloneTargetStagingTest
     {
         Path parent = freeFolder();
         GitCloneTarget.Checked checked = checked(parent.resolve("repo")); //$NON-NLS-1$
-        GitCloneTarget.Staging staging = GitCloneTarget.createStaging(checked);
+        GitCloneStaging.Staging staging = GitCloneStaging.createStaging(checked);
         Files.createDirectories(staging.repository().resolve(".git")); //$NON-NLS-1$
         staging.containerDelete = container -> {
             throw new IOException("busy"); //$NON-NLS-1$
         };
 
-        GitCloneTarget.Installed installed = GitCloneTarget.install(staging, checked);
+        GitCloneStaging.Installed installed = GitCloneStaging.install(staging, checked);
 
         assertTrue("the clone is in place", installed.ok()); //$NON-NLS-1$
         assertTrue(Files.isDirectory(checked.real().resolve(".git"))); //$NON-NLS-1$
@@ -334,13 +334,13 @@ public class GitCloneTargetStagingTest
     public void testAnUnreadableStagingIsNotReportedAsRemoved() throws Exception
     {
         Path parent = freeFolder();
-        GitCloneTarget.Staging staging = GitCloneTarget.createStaging(checked(parent.resolve("repo"))); //$NON-NLS-1$
+        GitCloneStaging.Staging staging = GitCloneStaging.createStaging(checked(parent.resolve("repo"))); //$NON-NLS-1$
         staging.presence = path -> null; // access denied, an unreadable parent: cannot tell
         assertFalse("cannot tell is not removed", staging.remove()); //$NON-NLS-1$
         assertTrue("and nothing was deleted", staging.unchanged()); //$NON-NLS-1$
 
-        assertEquals(Boolean.FALSE, GitCloneTarget.presenceOf(parent.resolve("never-there"))); //$NON-NLS-1$
-        assertEquals(Boolean.TRUE, GitCloneTarget.presenceOf(staging.path()));
+        assertEquals(Boolean.FALSE, GitCloneStaging.presenceOf(parent.resolve("never-there"))); //$NON-NLS-1$
+        assertEquals(Boolean.TRUE, GitCloneStaging.presenceOf(staging.path()));
     }
 
     /**
@@ -352,11 +352,11 @@ public class GitCloneTargetStagingTest
     {
         Path parent = freeFolder();
         GitCloneTarget.Checked checked = checked(parent.resolve("repo")); //$NON-NLS-1$
-        GitCloneTarget.Staging staging = GitCloneTarget.createStaging(checked);
+        GitCloneStaging.Staging staging = GitCloneStaging.createStaging(checked);
         Files.createDirectories(staging.repository().resolve(".git")); //$NON-NLS-1$
         Path theirs = Files.createDirectory(checked.real());
 
-        GitCloneTarget.Installed installed = GitCloneTarget.install(staging, checked);
+        GitCloneStaging.Installed installed = GitCloneStaging.install(staging, checked);
 
         assertFalse("an existing target is never replaced", installed.ok()); //$NON-NLS-1$
         try (Stream<Path> inside = Files.list(theirs))
@@ -375,9 +375,9 @@ public class GitCloneTargetStagingTest
     {
         Path parent = freeFolder();
         GitCloneTarget.Checked checked = checked(parent.resolve("repo")); //$NON-NLS-1$
-        GitCloneTarget.Staging staging = GitCloneTarget.createStaging(checked);
+        GitCloneStaging.Staging staging = GitCloneStaging.createStaging(checked);
         Files.createDirectories(staging.repository().resolve(".git")); //$NON-NLS-1$
-        Path theirMarker = staging.path().resolve(GitCloneTarget.Staging.MARKER);
+        Path theirMarker = staging.path().resolve(GitCloneStaging.Staging.MARKER);
         staging.afterInstallMove = () -> {
             try
             {
@@ -391,7 +391,7 @@ public class GitCloneTargetStagingTest
             }
         };
 
-        GitCloneTarget.Installed installed = GitCloneTarget.install(staging, checked);
+        GitCloneStaging.Installed installed = GitCloneStaging.install(staging, checked);
 
         assertTrue(installed.ok());
         assertEquals("the replaced container is reported", staging.path(), installed.stagingLeftover()); //$NON-NLS-1$
@@ -405,11 +405,11 @@ public class GitCloneTargetStagingTest
     {
         Path parent = freeFolder();
         GitCloneTarget.Checked checked = checked(parent.resolve("repo")); //$NON-NLS-1$
-        GitCloneTarget.Staging staging = GitCloneTarget.createStaging(checked);
+        GitCloneStaging.Staging staging = GitCloneStaging.createStaging(checked);
         Files.createDirectories(staging.repository().resolve(".git")); //$NON-NLS-1$
         staging.afterInstallMove = () -> deleteQuietlyForTest(staging.path());
 
-        GitCloneTarget.Installed installed = GitCloneTarget.install(staging, checked);
+        GitCloneStaging.Installed installed = GitCloneStaging.install(staging, checked);
 
         assertTrue(installed.ok());
         assertNull("nothing is left over", installed.stagingLeftover()); //$NON-NLS-1$
@@ -421,11 +421,11 @@ public class GitCloneTargetStagingTest
     {
         Path parent = freeFolder();
         GitCloneTarget.Checked checked = checked(parent.resolve("repo")); //$NON-NLS-1$
-        GitCloneTarget.Staging staging = GitCloneTarget.createStaging(checked);
+        GitCloneStaging.Staging staging = GitCloneStaging.createStaging(checked);
         Files.createDirectories(staging.repository().resolve(".git")); //$NON-NLS-1$
         staging.beforeEmptyCheck = () -> deleteQuietlyForTest(staging.path());
 
-        GitCloneTarget.Installed installed = GitCloneTarget.install(staging, checked);
+        GitCloneStaging.Installed installed = GitCloneStaging.install(staging, checked);
 
         assertTrue(installed.ok());
         assertNull("a NoSuchFileException there means already removed", installed.stagingLeftover()); //$NON-NLS-1$
@@ -439,11 +439,11 @@ public class GitCloneTargetStagingTest
     public void testAPathInsideAStagingDirectoryIsNeverATarget() throws Exception
     {
         Path parent = freeFolder();
-        Path stagingLike = Files.createDirectory(parent.resolve(GitCloneTarget.STAGING_PREFIX + "abcd1234-repo")); //$NON-NLS-1$
+        Path stagingLike = Files.createDirectory(parent.resolve(GitCloneStaging.STAGING_PREFIX + "abcd1234-repo")); //$NON-NLS-1$
         String inside = GitCloneTarget.check(stagingLike.resolve("other"), List.of()).refusal(); //$NON-NLS-1$
         assertNotNull(inside);
         assertTrue(inside, inside.contains("staging directory")); //$NON-NLS-1$
-        String itself = GitCloneTarget.check(parent.resolve(GitCloneTarget.STAGING_PREFIX + "new"), List.of()).refusal(); //$NON-NLS-1$
+        String itself = GitCloneTarget.check(parent.resolve(GitCloneStaging.STAGING_PREFIX + "new"), List.of()).refusal(); //$NON-NLS-1$
         assertTrue(String.valueOf(itself), String.valueOf(itself).contains("staging directory")); //$NON-NLS-1$
 
         Path target = parent.resolve("repo"); //$NON-NLS-1$
@@ -513,7 +513,7 @@ public class GitCloneTargetStagingTest
         Path folder = Files.createTempDirectory("git-clone-staging").toRealPath(); //$NON-NLS-1$
         folders.add(folder);
         Assume.assumeTrue("the temporary directory lies inside a git repository on this machine", //$NON-NLS-1$
-            GitRepositoryResolver.existingRepositoryRefusal(folder.toFile(), "scratch") == null); //$NON-NLS-1$
+            GitRepositoryBoundary.existingRepositoryRefusal(folder.toFile(), "scratch") == null); //$NON-NLS-1$
         return folder;
     }
 

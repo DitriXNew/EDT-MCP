@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit;
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.SseStreamRegistry;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
 
 /**
  * Tests for {@link ToolSettingsService} static utility methods.
@@ -671,12 +672,7 @@ public class ToolSettingsServiceTest
 
         ToolSettingsService.ensureMigratedForTest(store);
 
-        // The version 5 rename is orthogonal to shape recognition and applies to any stored list,
-        // so the expectation is the SAME selection spelled with the current tool name - not a free
-        // pass for version 4 to add anything.
         Set<String> expected = new HashSet<>(overlap);
-        expected.remove("debug_launch"); //$NON-NLS-1$
-        expected.add("launch"); //$NON-NLS-2$
         expected.add("get_form_screenshot"); // The universal v15 opt-in migration.
         assertEquals(expected, disabledTools(store));
     }
@@ -1040,6 +1036,8 @@ public class ToolSettingsServiceTest
         assertEquals("the version-8 fixture membership must remain frozen for " + preset, //$NON-NLS-1$
             pinnedFixtureDigest, fixtureDigest(frozenDisabledTools));
         Set<String> expectedDisabledTools = new TreeSet<>(frozenDisabledTools);
+        // The v8 fixture stays byte-for-byte intact, but retired tools cannot belong to a live preset.
+        assertTrue(expectedDisabledTools.remove("debug_yaxunit_tests"));
         migrations.entrySet().stream()
             .filter(entry -> entry.getKey() > frozenAtVersion)
             .map(Map.Entry::getValue)
@@ -1112,47 +1110,36 @@ public class ToolSettingsServiceTest
         }
     }
 
-    /*
-     * Version 5 - the debug_launch -> launch rename. A deliberate disable is a user decision, so it
-     * has to survive a rename of the tool it names; without the migration the stored old name stops
-     * matching any lookup and the tool silently comes back ON.
-     */
-
     @Test
-    public void testVersion5RenamesADeliberatelyDisabledDebugLaunch()
+    public void testUnknownStoredNamesNeverChangeLaunchOrYaxunitChoices()
     {
-        PreferenceStore store = storedDisabledTools(
-            Set.of("debug_launch", "git", "ask_workmate"), 4); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-
-        ToolSettingsService.ensureMigratedForTest(store);
-
-        Set<String> disabled = disabledTools(store);
-        assertTrue("the disable must follow the rename: " + disabled,
-            disabled.contains("launch")); //$NON-NLS-1$
-        assertFalse("the stale name must not survive: " + disabled,
-            disabled.contains("debug_launch")); //$NON-NLS-1$
-        assertEquals(PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION,
-            store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
+        for (Set<String> choices : java.util.List.of(Set.<String>of(), Set.of("launch"),
+            Set.of("run_yaxunit_tests"), Set.of("launch", "run_yaxunit_tests")))
+        {
+            Set<String> selection = new HashSet<>(choices);
+            selection.addAll(Set.of("debug_launch", "debug_yaxunit_tests", "unknown_tool", "git", "ask_workmate"));
+            PreferenceStore store = storedDisabledTools(selection, 4);
+            ToolSettingsService.ensureMigratedForTest(store);
+            selection.add("get_form_screenshot");
+            assertEquals(selection, disabledTools(store));
+            assertEquals(PreferenceConstants.TOOL_PREFS_MIGRATION_VERSION,
+                store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
+        }
     }
 
     @Test
-    public void testVersion5RenameKeepsAHistoricalCodeReviewStoreRecognized()
+    public void testHistoricalCodeReviewStoreRetainsUnknownNamesAndSafetyAdditions()
     {
-        // A first-release store spells the tool the old way, and the frozen recognition shape spells
-        // it the new way. This passes only because the rename runs BEFORE the shape check.
         Set<String> historical = new HashSet<>(FIRST_RELEASE_CODE_REVIEW_SHAPE);
-        historical.add("git"); //$NON-NLS-1$
+        historical.add("git");
         PreferenceStore store = storedDisabledTools(historical, 1);
 
         ToolSettingsService.ensureMigratedForTest(store);
 
         Set<String> disabled = disabledTools(store);
-        assertTrue("the renamed entry must be present: " + disabled,
-            disabled.contains("launch")); //$NON-NLS-1$
-        assertFalse("the stale name must not survive: " + disabled,
-            disabled.contains("debug_launch")); //$NON-NLS-1$
-        assertTrue("the store must still be recognized as Code Review: " + disabled,
-            disabled.containsAll(CODE_REVIEW_V4_ADDITIONS));
+        assertTrue(disabled.containsAll(historical));
+        assertFalse(disabled.contains("launch"));
+        assertTrue(disabled.containsAll(CODE_REVIEW_V4_ADDITIONS));
     }
 
     @Test
@@ -1234,13 +1221,13 @@ public class ToolSettingsServiceTest
     }
 
     @Test
-    public void testVersion5DoesNotDisableLaunchForAStoreThatNeverDisabledIt()
+    public void testMigrationDoesNotDisableLaunchForAStoreThatNeverDisabledIt()
     {
         PreferenceStore store = storedDisabledTools(Set.of("git", "ask_workmate"), 4); //$NON-NLS-1$ //$NON-NLS-2$
 
         ToolSettingsService.ensureMigratedForTest(store);
 
-        assertFalse("the rename must not invent a disable: " + disabledTools(store),
+        assertFalse("migration must not invent a disable: " + disabledTools(store),
             disabledTools(store).contains("launch")); //$NON-NLS-1$
     }
 

@@ -315,7 +315,7 @@ public class ProjectChecksRoundSixTest
             Future<String> first = workers.submit(() -> invoke("switch", "Review", null));
             assertTrue(writing.await(10, TimeUnit.SECONDS));
             Future<?> second = workers.submit(() ->
-                com.ditrix.edt.mcp.server.utils.ProjectCheckSettingsSupport.switchProfile(
+                com.ditrix.edt.mcp.server.utils.CheckProfileMutation.switchProfile(
                     repo, other, "Default", "Other"));
             second.get(10, TimeUnit.SECONDS);
             verify(repo).setActiveSettingsProfile("Other", List.of(), other);

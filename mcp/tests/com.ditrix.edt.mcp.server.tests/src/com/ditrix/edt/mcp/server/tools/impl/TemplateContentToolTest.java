@@ -290,7 +290,7 @@ public class TemplateContentToolTest
             finally { active[0] = false; }
         });
         var target = new com.ditrix.edt.mcp.server.utils.SpreadsheetContentTarget.Identity(17L,
-            com.ditrix.edt.mcp.server.utils.FormElementWriter.parse("CommonForm.F.Attribute.Sheet"), //$NON-NLS-1$
+            com.ditrix.edt.mcp.server.utils.FormMemberAddress.parse("CommonForm.F.Attribute.Sheet"), //$NON-NLS-1$
             "CommonForm.F.Attribute.Sheet"); //$NON-NLS-1$
         var result = json(TemplateContentTool.readFormSpreadsheetContent(model, target, Map.of(), null, null));
         assertTrue(result.get("success").getAsBoolean()); //$NON-NLS-1$

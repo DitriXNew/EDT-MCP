@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.compare.core.ComparisonContext;
 import com._1c.g5.v8.dt.compare.core.ComparisonProcessHandle;
 import com._1c.g5.v8.dt.compare.core.PotentialMergeProblemDescription;
@@ -20,14 +21,15 @@ import com._1c.g5.v8.dt.compare.model.ComparisonSide;
 import com._1c.g5.v8.dt.compare.model.IComparedObjects;
 import com._1c.g5.v8.dt.compare.model.SymlinkComparisonNode;
 import com._1c.g5.v8.dt.compare.model.TopComparisonNode;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonEngine;
+import com.ditrix.edt.mcp.server.utils.compare.ComparisonReadFailures;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonFailures;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonNodeRenderer;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonScopeBuilder;
@@ -56,7 +58,7 @@ import com.ditrix.edt.mcp.server.utils.compare.PlatformAnswer;
  * comparison genuinely has no such node. It never renders "no differences" over an uncompared
  * subtree, and never calls a valid object nonexistent because nobody had compared it yet.</li>
  * <li><b>Nodes live in the comparison's OWN BM store.</b> Every node read therefore happens inside
- * {@code ComparisonEngine.read(...)} (which wraps
+ * {@code ComparisonEngine.inspection().read(...)} (which wraps
  * {@code IComparisonSession.runComparisonTreeReadonlyTask}), never inside a project transaction -
  * CLAUDE.md don't #1 applies to the wrong store just as much as to no store at all. No comparison
  * node object is allowed to escape that boundary: the first read returns node IDs, the second read
@@ -458,7 +460,7 @@ public class GetComparisonNodeTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Activator.logError("get_comparison_node failed", e); //$NON-NLS-1$
+            Log.error("get_comparison_node failed", e); //$NON-NLS-1$
             // ComparisonFailures.describe, not getMessage(): EMF/BM routinely throw with a null
             // message, which would render the literal "Could not expand the comparison node:
             // null.", and the raw message can carry an implementation object's identity.
@@ -814,7 +816,7 @@ public class GetComparisonNodeTool implements IMcpTool
         {
             // Not an integer literal. It may still be the double-shaped rendering of one.
         }
-        Long value = JsonUtils.parseExactDecimalLong(text);
+        Long value = JsonNumbers.parseExactDecimalLong(text);
         return value == null || Math.abs(value.longValue()) >= EXACT_IN_DOUBLE ? null : value;
     }
 
@@ -1143,13 +1145,13 @@ public class GetComparisonNodeTool implements IMcpTool
         @Override
         public boolean isKnown(String comparisonId)
         {
-            return ComparisonSessionRegistry.shared().handle(comparisonId) != null;
+            return ComparisonSessionRegistry.shared().lookup().handle(comparisonId) != null;
         }
 
         @Override
         public List<String> knownComparisonIds()
         {
-            return ComparisonSessionRegistry.shared().ids();
+            return ComparisonSessionRegistry.shared().lookup().ids();
         }
 
         @Override
@@ -1158,7 +1160,7 @@ public class GetComparisonNodeTool implements IMcpTool
             ComparisonEngine engine = ComparisonEngine.get().orElse(null);
             // No facade means the bundle is not started or the service is not registered, which
             // is precisely "could not be asked" - not "no comparison is running".
-            return engine == null ? PlatformAnswer.unavailable() : engine.hasActiveComparison();
+            return engine == null ? PlatformAnswer.unavailable() : engine.inspection().hasActiveComparison();
         }
 
         @Override
@@ -1166,7 +1168,7 @@ public class GetComparisonNodeTool implements IMcpTool
         {
             ComparisonEngine engine = ComparisonEngine.get().orElse(null);
             try (ComparisonSessionRegistry.Lease lease =
-                ComparisonSessionRegistry.shared().lease(comparisonId))
+                ComparisonSessionRegistry.shared().lookup().lease(comparisonId))
             {
                 // A prioritisation is a HINT and its absence costs the caller nothing but a
                 // slower expansion, so the two answers are collapsed here on purpose: neither
@@ -1175,7 +1177,7 @@ public class GetComparisonNodeTool implements IMcpTool
                 ComparisonView view = viewOf(engine, lease).orElse(null);
                 if (engine != null && view != null)
                 {
-                    engine.prioritize(view, nodeIds);
+                    engine.inspection().prioritize(view, nodeIds);
                 }
             }
         }
@@ -1191,7 +1193,7 @@ public class GetComparisonNodeTool implements IMcpTool
          * {@link PlatformAnswer#unavailable()}, so the caller was told to check its id or start a
          * new comparison while the id was alive, the lease was open and its nodeIds still
          * resolved. Going through the attached facade lets the READ answer for itself: the
-         * platform's three answers reach {@code ComparisonFailures.unreadableTree}, and a
+         * platform's three answers reach {@code ComparisonReadFailures.unreadableTree}, and a
          * momentary gap comes back as the retryable "could not be asked just now".
          */
         @Override
@@ -1204,7 +1206,7 @@ public class GetComparisonNodeTool implements IMcpTool
             // underneath the transaction walking it. The lease also carries the handle, so
             // liveness is asked once instead of twice with two answers that can disagree.
             try (ComparisonSessionRegistry.Lease lease =
-                ComparisonSessionRegistry.shared().lease(comparisonId))
+                ComparisonSessionRegistry.shared().lookup().lease(comparisonId))
             {
                 if (!lease.held())
                 {
@@ -1224,7 +1226,7 @@ public class GetComparisonNodeTool implements IMcpTool
                 // lease still held and the nodeIds still resolving, while "EDT no longer knows
                 // this handle" is a fact about the comparison. This site used to report the
                 // second when the first happened.
-                ToolResult refusal = ComparisonFailures.unreadableTree(answer, comparisonId);
+                ToolResult refusal = ComparisonReadFailures.unreadableTree(answer, comparisonId);
                 if (refusal != null)
                 {
                     throw new ComparisonUnreadableException(refusal);
@@ -1233,7 +1235,7 @@ public class GetComparisonNodeTool implements IMcpTool
                 // not carry a view, and an absent facade is one of them.
                 ComparisonView view = answer.orElse(null);
                 // The comparison's OWN read boundary - the tree is in its private BM store.
-                return engine.read(view, "Read comparison node", (transaction, monitor) -> { //$NON-NLS-1$
+                return engine.inspection().read(view, "Read comparison node", (transaction, monitor) -> { //$NON-NLS-1$
                     // The boundary's own transaction is NOT handed to the context: the factory
                     // that takes one puts it into the MAIN SIDE's slot and turns on the platform's
                     // merge mode. See ComparisonView.readContext().
@@ -1356,26 +1358,26 @@ public class GetComparisonNodeTool implements IMcpTool
         @Override
         public ComparisonNode topNode(String symlink, ComparisonSide side)
         {
-            return symlink == null ? null : view.topNode(symlink, side);
+            return symlink == null ? null : view.nodes().topNode(symlink, side);
         }
 
         @Override
         public ComparisonNode node(long nodeId)
         {
-            return view.node(context, nodeId);
+            return view.nodes().node(context, nodeId);
         }
 
         @Override
         public ComparisonNodeStatus topNodeStatus(long topNodeId)
         {
-            return view.topNodeStatus(topNodeId);
+            return view.nodes().topNodeStatus(topNodeId);
         }
 
         @Override
         public boolean wholeConfigurationRun()
         {
             // The session's OWN saved answer, computed once in its constructor - the same value
-            // that decided mergeObjectsContent at launch. It used to ask view.inScope(node) as
+            // that decided mergeObjectsContent at launch. It used to ask view.matches().inScope(node) as
             // well, to narrow the claim to this node; that predicate answers a DIFFERENT question
             // from the one the exclusion is decided by and was wrong in both directions, so the
             // node is no longer consulted at all. The reasoning is in
@@ -1386,25 +1388,25 @@ public class GetComparisonNodeTool implements IMcpTool
         @Override
         public ComparisonNodeStatus treeStatus()
         {
-            ComparisonNode root = view.rootNode();
-            return root == null ? null : view.topNodeStatus(root.bmGetId());
+            ComparisonNode root = view.nodes().rootNode();
+            return root == null ? null : view.nodes().topNodeStatus(root.bmGetId());
         }
 
         @Override
         public IComparedObjects<?> comparedObjects(ComparisonNode node)
         {
-            return node == null ? null : view.comparedObjects(node, context);
+            return node == null ? null : view.matches().comparedObjects(node, context);
         }
 
         @Override
         public List<PotentialMergeProblemDescription> potentialProblems(long nodeId)
         {
-            if (!view.hasPotentialProblems(nodeId))
+            if (!view.merge().hasPotentialProblems(nodeId))
             {
                 return Collections.emptyList();
             }
             List<PotentialMergeProblemDescription> problems =
-                view.potentialProblems(nodeId, context);
+                view.merge().potentialProblems(nodeId, context);
             return problems == null ? Collections.emptyList() : problems;
         }
     }

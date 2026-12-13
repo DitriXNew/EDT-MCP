@@ -26,6 +26,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.Activator;
 
 /** The Progressive disclosure checkbox on the real Tools tab: shown, pending until OK, reset by defaults. */

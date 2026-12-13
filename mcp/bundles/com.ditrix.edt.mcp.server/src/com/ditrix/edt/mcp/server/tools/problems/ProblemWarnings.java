@@ -1,0 +1,124 @@
+﻿/**
+ * MCP Server for EDT
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.server.tools.problems;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+
+/** Renders scope and presentation warnings for project problem reports. */
+final class ProblemWarnings
+{
+    private ProblemWarnings()
+    {
+    }
+
+    /**
+     * Appends the human-readable {@code objectsNotFound} block to {@code md} when at least one
+     * requested {@code objectFqns} address was PROVEN to resolve to nothing (see
+     * {@link AddressLookup#resolveAddresses}). The same list travels back
+     * machine-readably in {@code structuredContent}; this block is the mirror for a human reader.
+     * Nothing is appended for an empty list, so a report where every address resolved keeps its
+     * shape exactly.
+     *
+     * @param md the Markdown builder to append to
+     * @param objectsNotFound the requested addresses that resolve to nothing, may be
+     *     {@code null}/empty
+     */
+    static void appendObjectsNotFoundWarning(StringBuilder md, List<String> objectsNotFound)
+    {
+        if (objectsNotFound == null || objectsNotFound.isEmpty())
+        {
+            return;
+        }
+        md.append("\n> ⚠️ objectsNotFound: ") //$NON-NLS-1$
+          .append(String.join(", ", objectsNotFound)) //$NON-NLS-1$
+          .append(" — these addresses match no object in the project(s), so they filtered nothing. ") //$NON-NLS-1$
+          .append("Check the name/type token, or list objects with get_metadata_objects."); //$NON-NLS-1$
+    }
+
+    /**
+     * Appends the PARTIAL-ANSWER warning: addresses that resolved while some project that could hold
+     * them could not be consulted, so the rows below are not the whole story.
+     *
+     * <p>Without this the caller cannot tell a complete report from one missing a whole project's
+     * problems - and "looks complete" is precisely the failure this input exists to remove.</p>
+     *
+     * @param md the Markdown builder to append to
+     * @param incompleteFor address -&gt; the projects that could not be consulted about it
+     */
+    static void appendIncompleteScopeWarning(StringBuilder md, Map<String, Set<String>> incompleteFor)
+    {
+        if (incompleteFor == null || incompleteFor.isEmpty())
+        {
+            return;
+        }
+        for (Map.Entry<String, Set<String>> entry : incompleteFor.entrySet())
+        {
+            md.append("\n> ⚠️ Partial answer for ") //$NON-NLS-1$
+              .append(entry.getKey())
+              .append(": could not consult ") //$NON-NLS-1$
+              .append(String.join(", ", entry.getValue())) //$NON-NLS-1$
+              .append(" (closed, still indexing, or unreadable), so problems this address may have") //$NON-NLS-1$
+              .append(" there are NOT in this report. Open/await that project, or name an indexed") //$NON-NLS-1$
+              .append(" one with projectName, to get a complete answer."); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Appends the human-readable {@code objectsUnsupported} block to {@code md} - the addresses
+     * this filter cannot scope at all, each with the reason (see
+     * {@link ProblemObjectScope#unsupportedAddressReason(String)}). Kept apart from {@code objectsNotFound} because
+     * the two are different facts: "this member does not exist" versus "no marker can ever carry
+     * this address". The same entries travel back machine-readably in {@code structuredContent}.
+     *
+     * @param md the Markdown builder to append to
+     * @param objectsUnsupported the {@code fqn} / {@code reason} entries, may be {@code null}/empty
+     */
+    static void appendObjectsUnsupportedWarning(StringBuilder md,
+        List<Map<String, String>> objectsUnsupported)
+    {
+        if (objectsUnsupported == null || objectsUnsupported.isEmpty())
+        {
+            return;
+        }
+        for (Map<String, String> entry : objectsUnsupported)
+        {
+            md.append("\n> ⚠️ objectsUnsupported: ") //$NON-NLS-1$
+              .append(entry.get("fqn")) //$NON-NLS-1$
+              .append(" — ") //$NON-NLS-1$
+              .append(entry.get("reason")); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Surfaces unresolved markers explicitly instead of silently dropping them, appending the
+     * two distinct warning blocks to {@code md} when their counters are positive. They are
+     * reported separately so each warning matches reality.
+     *
+     * @param md the Markdown builder to append to
+     * @param unresolvedShown count of markers reported with a placeholder location
+     * @param unresolvedFilteredOut count of markers excluded by an active object filter
+     */
+    static void appendUnresolvedWarnings(StringBuilder md, int[] unresolvedShown,
+        int[] unresolvedFilteredOut)
+    {
+        if (unresolvedShown[0] > 0)
+        {
+            md.append("\n> ⚠️ ").append(unresolvedShown[0]) //$NON-NLS-1$
+              .append(" marker(s) could not be resolved and are shown with a placeholder location. ") //$NON-NLS-1$
+              .append("Run clean_project / revalidate_objects to refresh them."); //$NON-NLS-1$
+        }
+        if (unresolvedFilteredOut[0] > 0)
+        {
+            md.append("\n> ⚠️ ").append(unresolvedFilteredOut[0]) //$NON-NLS-1$
+              .append(" marker(s) were excluded from the object filter because their location could not be resolved. ") //$NON-NLS-1$
+              .append("Run clean_project / revalidate_objects, or drop the object filter, to include them."); //$NON-NLS-1$
+        }
+    }
+}

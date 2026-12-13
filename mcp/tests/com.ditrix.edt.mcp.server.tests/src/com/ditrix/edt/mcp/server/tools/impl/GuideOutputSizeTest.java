@@ -22,14 +22,14 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.tools.BuiltInToolRegistrar;
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.utils.GuideLoader;
-import com.ditrix.edt.mcp.server.utils.GuideRenderer;
+import com.ditrix.edt.mcp.server.tools.GuideRenderer;
 import com.ditrix.edt.mcp.server.utils.GuideSections;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
-import com.ditrix.edt.mcp.server.utils.OutputSizeGuard;
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 
 /**
  * A default {@code get_tool_guide} call returns {@link GuideRenderer#renderDefault}, and the protocol

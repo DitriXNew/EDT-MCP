@@ -5,18 +5,21 @@ package com.ditrix.edt.mcp.server.utils;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.any;
+
 import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.Map;
+
+import org.mockito.stubbing.Stubber;
+
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.*;
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import org.mockito.stubbing.Stubber;
 
 /** Real workspace files and metadata formatters, with a checked BM transaction executor. */
 public final class HeadlessReadFixture implements AutoCloseable

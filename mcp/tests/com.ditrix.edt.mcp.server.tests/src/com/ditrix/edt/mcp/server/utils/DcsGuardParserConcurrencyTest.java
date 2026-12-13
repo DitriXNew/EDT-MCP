@@ -32,6 +32,7 @@ public class DcsGuardParserConcurrencyTest
     public void testNoNewStaticMutableParserScratchFields()
     {
         for (Class<?> type : List.of(DcsSettingsWriter.class, DcsWriter.class,
+            DcsSettingsScope.class, DcsSettingsInput.class, DcsSettingsValues.class,
             DcsPresentationParser.class, DcsDynamicListWriter.class))
         {
             assertNoStaticMutableFields(type);

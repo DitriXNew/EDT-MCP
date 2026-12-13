@@ -6,6 +6,8 @@ import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneVerification;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneProblems;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,7 +31,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.CloneCallEvidence;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
 import com.ditrix.edt.mcp.server.utils.CommittedCloneInventory;
@@ -57,7 +59,7 @@ public class CloneRecoveryInventoryTest
     }
 
     /** Only platform edges are mocked; all verification decisions run in production code. */
-    private static final class Fixture implements CloneMetadataObjectTool.Verification
+    private static final class Fixture implements CloneVerification.Verification
     {
         final Exit exit;
         final boolean set;
@@ -168,8 +170,8 @@ public class CloneRecoveryInventoryTest
                 case WORKSPACE_RELEASE_THREW, DD_CLEANUP_THREW -> throw new IllegalStateException(exit.name());
                 case EXPORT_REFUSED, EXPORT_SUBMISSION_THREW, COMMITTED_ERROR_PENDING,
                     COMMITTED_ERROR_UNOBSERVABLE, COMMITTED_ERROR_BARRIER_THREW -> set
-                    ? CloneMetadataObjectTool.partialSet(List.of(), exit.name(), null, false).toJson()
-                    : CloneMetadataObjectTool.partial(null, exit.name());
+                    ? CloneProblems.partialSet(List.of(), exit.name(), null, false).toJson()
+                    : CloneProblems.partial(null, exit.name());
                 case IDENTITY_AND_MANIFEST_REPLACED -> ToolResult.error(exit.name())
                     .put("fqns", List.of("Wrong.Fqn")).put("resources", List.of()).toJson();
                 case NULL_RESULT -> null;
@@ -224,7 +226,7 @@ public class CloneRecoveryInventoryTest
             { return fixture.execute(evidence); }
             @Override protected IExportEnvironment exportEnvironment()
             { return (project, timeout) -> fixture.export(); }
-            @Override protected Verification cloneVerification(String name)
+            @Override protected CloneVerification.Verification cloneVerification(String name)
             {
                 if (fixture.exit == Exit.CALLBACK_THREW) throw new IllegalStateException(fixture.exit.name());
                 return fixture;
@@ -243,7 +245,7 @@ public class CloneRecoveryInventoryTest
             { return fixture.execute(evidence); }
             @Override protected IExportEnvironment exportEnvironment()
             { return (project, timeout) -> fixture.export(); }
-            @Override protected CloneMetadataObjectTool.Verification cloneVerification(String name)
+            @Override protected CloneVerification.Verification cloneVerification(String name)
             {
                 if (fixture.exit == Exit.CALLBACK_THREW) throw new IllegalStateException(fixture.exit.name());
                 return fixture;

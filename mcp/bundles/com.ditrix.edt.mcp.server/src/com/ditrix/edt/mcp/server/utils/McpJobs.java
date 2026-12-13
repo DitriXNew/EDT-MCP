@@ -6,13 +6,14 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
-import com.ditrix.edt.mcp.server.HeadlessLifetime;
-import com.ditrix.edt.mcp.server.HostKind;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
-
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.ui.progress.IProgressConstants;
+
+import com.ditrix.edt.mcp.server.host.Runnables;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 /**
  * Schedules the background {@link Job}s this server runs on the caller's behalf.
@@ -42,7 +43,7 @@ public final class McpJobs
      * from a tool call's own thread is that call's work: the headless host stays up for it until the job has
      * ended, and the call keeps its execution permit until the job has ended - whether or not the tool waits
      * that long. A job that never ends keeps that permit; that is why the tools that end or inspect a job
-     * ({@code McpServer.CONTROL_TOOLS}) have slots of their own. A job scheduled from any other thread - a job's
+     * ({@code ServerTiming.CONTROL_TOOLS}) have slots of their own. A job scheduled from any other thread - a job's
      * own thread, a listener of a job's end - belongs to no call and keeps no permit.
      *
      * @param job the job to schedule (never {@code null})

@@ -4,7 +4,6 @@ package com.ditrix.edt.mcp.server.tools.rename;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
-import static org.mockito.ArgumentMatchers.*;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -13,6 +12,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.MdClassDelete;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmTask;
@@ -21,9 +21,10 @@ import com._1c.g5.v8.dt.form.model.FormFactory;
 import com._1c.g5.v8.dt.md.refactoring.core.IMdRefactoringService;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteMetadataTool;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
 import com.ditrix.edt.mcp.server.utils.ReadBoundaryAssertions;
@@ -55,7 +56,7 @@ public class RefactoringEntryBoundaryTest
                 entries[0]++;
                 throw new IllegalStateException("Target removed after preparation");
             });
-            String result = new MetadataRenameService(false, ignored -> null).prepareMdClassRename(fixture.project(),
+            String result = new MdClassRename(new MetadataRenameService(false, ignored -> null)).prepareMdClassRename(fixture.project(),
                 "CommonModule.EnglishName", "Renamed", fixture.config.getCommonModules().get(0),
                 false, null, null, 0, null, service, BmModelResolver.resolve(fixture.project()));
             assertEquals(1, entries[0]);
@@ -78,11 +79,11 @@ public class RefactoringEntryBoundaryTest
                 entries[0]++;
                 throw new IllegalStateException("Target removed after preparation");
             });
-            Method prepare = DeleteMetadataTool.class.getDeclaredMethod("prepareMdClassDelete",
+            Method prepare = MdClassDelete.class.getDeclaredMethod("prepareMdClassDelete",
                 org.eclipse.core.resources.IProject.class, String.class,
                 com._1c.g5.v8.dt.metadata.mdclass.MdObject.class, String.class, boolean.class,
                 boolean.class, IMdRefactoringService.class, BmModelResolver.Resolution.class);
-            String result = (String)invoke(prepare, new DeleteMetadataTool(), fixture.project(),
+            String result = (String)invoke(prepare, new MdClassDelete(new DeleteMetadataTool()), fixture.project(),
                 "CommonModule.EnglishName", fixture.config.getCommonModules().get(0), "Configuration",
                 false, false, service, BmModelResolver.resolve(fixture.project()));
             assertEquals(1, entries[0]);
@@ -130,15 +131,15 @@ public class RefactoringEntryBoundaryTest
                 assertNull("The target was removed after its preparation read", group.eContainer());
                 throw new IllegalStateException("Target removed after preparation");
             });
-            Method rename = MetadataRenameService.class.getDeclaredMethod("renameFormMember",
+            Method rename = FormRename.class.getDeclaredMethod("renameFormMember",
                 org.eclipse.core.resources.IProject.class,
                 com.ditrix.edt.mcp.server.utils.MetadataScope.class, String.class, String.class,
                 boolean.class, DisableRequest.class, String.class, int.class,
                 RenameProgress.class, FormElementWriter.FormMemberRef.class);
             String fqn = "CommonForm.BoundaryForm.Group.Before";
-            String result = (String)invoke(rename, new MetadataRenameService(false, ignored -> null), fixture.project(),
+            String result = (String)invoke(rename, new FormRename(new MetadataRenameService(false, ignored -> null)), fixture.project(),
                 com.ditrix.edt.mcp.server.utils.MetadataScope.ofConfiguration(fixture.config), fqn, "After", false,
-                null, null, 0, null, FormElementWriter.parse(fqn));
+                null, null, 0, null, FormMemberAddress.parse(fqn));
             assertEquals(1, entries[0]);
             assertTrue(result, result.contains(fqn));
             assertTrue(result, result.contains("Nothing was renamed"));

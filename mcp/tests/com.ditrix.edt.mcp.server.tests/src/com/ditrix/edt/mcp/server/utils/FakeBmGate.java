@@ -35,6 +35,15 @@ public final class FakeBmGate
         }
     }
 
+    /** Expected snapshot read directly from the fixture, independently of the reflective reader. */
+    static BmActivity.GateCounters expectedCounters(Object platform)
+    {
+        SynchronizedPlatformOrchestrator gate = (SynchronizedPlatformOrchestrator)((FakePlatform)platform).orchestrator;
+        return new BmActivity.GateCounters(gate.activeTransactionCount, gate.serviceOperationRunning,
+            gate.waitingServiceOperationCount, gate.uninterruptableOperations.size(), null, null,
+            System.identityHashCode(gate.lock));
+    }
+
     private FakeBmGate()
     {
         // Utility class

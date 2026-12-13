@@ -6,14 +6,13 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
-import java.util.ArrayList;
-import java.util.Iterator;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlChunkValidation.integral;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlChunkValidation.shapeError;
+import static com.ditrix.edt.mcp.server.utils.DcsXmlChunkValidation.uploadIdOf;
+
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -21,7 +20,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
-import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -60,7 +58,7 @@ public final class DcsXmlChunkUpload
     /** Server-issued id that ties the chunks of one document together; omitted on a new first chunk. */
     public static final String KEY_UPLOAD_ID = "uploadId"; //$NON-NLS-1$
 
-    private static final String KEY_XML = "xml"; //$NON-NLS-1$
+    static final String KEY_XML = "xml"; //$NON-NLS-1$
     private static final String KEY_BODY = "body"; //$NON-NLS-1$
 
     /**
@@ -78,20 +76,13 @@ public final class DcsXmlChunkUpload
     /** An upload that receives no chunk for this long is dropped on the next access. */
     public static final long IDLE_EXPIRY_MINUTES = 10;
 
-    private static final long IDLE_EXPIRY_NANOS = TimeUnit.MINUTES.toNanos(IDLE_EXPIRY_MINUTES);
-    private static final Pattern HASH = Pattern.compile("[0-9a-f]{20}"); //$NON-NLS-1$
     private static final Pattern HASH_HEADER = Pattern.compile("\\A\\*\\*Hash:\\*\\* `([0-9a-f]{20})`"); //$NON-NLS-1$
-    private static final int MAX_ECHO_CHARS = 80;
-    private static final String RESTART = "Start again at body.offset=0 without uploadId."; //$NON-NLS-1$
-    private static final Set<String> CHUNK_MEMBERS =
-        Set.of(KEY_CHUNK, KEY_OFFSET, KEY_TOTAL_CHARS, KEY_UPLOAD_ID);
+    static final String RESTART = "Start again at body.offset=0 without uploadId."; //$NON-NLS-1$
 
     /** The staging every {@code dcs} call shares. */
     public static final DcsXmlChunkUpload SHARED = new DcsXmlChunkUpload(System::nanoTime);
 
-    private final LongSupplier clock;
-    private final Supplier<String> ids;
-    private final Map<String, Staging> uploads = new LinkedHashMap<>();
+    private final DcsUploadStore store;
 
     /** @param clock monotonic nanoseconds; tests drive expiry through it */
     public DcsXmlChunkUpload(LongSupplier clock)
@@ -105,8 +96,7 @@ public final class DcsXmlChunkUpload
      */
     DcsXmlChunkUpload(LongSupplier clock, Supplier<String> ids)
     {
-        this.clock = clock;
-        this.ids = ids;
+        this.store = new DcsUploadStore(clock, ids);
     }
 
     /**
@@ -198,7 +188,7 @@ public final class DcsXmlChunkUpload
         private final String response;
         private final String xml;
 
-        private Step(String response, String xml)
+        Step(String response, String xml)
         {
             this.response = response;
             this.xml = xml;
@@ -237,7 +227,7 @@ public final class DcsXmlChunkUpload
         }
     }
 
-    private static final class Staging
+    static final class Staging
     {
         final String projectName;
         final String target;
@@ -259,7 +249,7 @@ public final class DcsXmlChunkUpload
         }
     }
 
-    private record Chunk(String uploadId, String text, int offset, int totalChars)
+    record Chunk(String uploadId, String text, int offset, int totalChars)
     {
     }
 
@@ -277,14 +267,14 @@ public final class DcsXmlChunkUpload
         String shapeError = shapeError(request);
         if (shapeError != null)
         {
-            return refuse(uploadId, shapeError);
+            return store.refuse(uploadId, shapeError);
         }
         Chunk chunk = new Chunk(uploadId, request.body().get(KEY_CHUNK).getAsString(),
             integral(request.body().get(KEY_OFFSET)).intValue(),
             integral(request.body().get(KEY_TOTAL_CHARS)).intValue());
         if ((long)chunk.offset() + chunk.text().length() > chunk.totalChars())
         {
-            return refuse(uploadId, "body.xmlChunk ends at character " //$NON-NLS-1$
+            return store.refuse(uploadId, "body.xmlChunk ends at character " //$NON-NLS-1$
                 + ((long)chunk.offset() + chunk.text().length()) + ", past body.totalChars=" //$NON-NLS-1$
                 + chunk.totalChars() + ". totalChars must be the length of the whole document."); //$NON-NLS-1$
         }
@@ -292,7 +282,7 @@ public final class DcsXmlChunkUpload
         {
             return start(request, chunk, probe);
         }
-        return append(request, chunk);
+        return store.append(request, chunk);
     }
 
     /**
@@ -323,7 +313,7 @@ public final class DcsXmlChunkUpload
         }
         if (parsed.isJsonObject())
         {
-            discard(uploadIdOf(parsed.getAsJsonObject()));
+            store.discard(uploadIdOf(parsed.getAsJsonObject()));
         }
     }
 
@@ -334,350 +324,47 @@ public final class DcsXmlChunkUpload
         {
             // Claim and remove in one step: of two simultaneous completing restarts only one commits,
             // and only to the target the upload is bound to.
-            Step refused = chunk.uploadId() == null ? null : claimRestart(request, chunk);
+            Step refused = chunk.uploadId() == null ? null : store.claimRestart(request, chunk);
             return refused != null ? refused : new Step(null, chunk.text());
         }
-        long observedVersion = -1;
-        Staging observedStaging = null;
+        DcsUploadStore.Observation observed = new DcsUploadStore.Observation();
         if (chunk.uploadId() != null)
         {
-            synchronized (this)
-            {
-                sweep(clock.getAsLong());
-                observedStaging = uploads.get(chunk.uploadId());
-                if (observedStaging == null)
-                {
-                    return unknownUpload(chunk);
-                }
-                // The target binding is final; the identity and version check below keeps it the same staging.
-                String switched = targetMismatch(observedStaging, request, chunk.uploadId());
-                if (switched != null)
-                {
-                    return boundElsewhere(chunk.uploadId(), switched);
-                }
-                observedVersion = observedStaging.version;
-            }
+            Step error = store.observe(request, chunk, observed);
+            if (error != null) return error;
         }
         // The probe reads the model on the UI thread; never hold the staging lock across it.
-        ProbeResult current = probe.currentHash();
+        Step failure = checkHash(request, chunk, probe.currentHash());
+        if (failure != null) return failure;
+        return store.stage(request, chunk, observed.staging, observed.version);
+    }
+
+    private Step checkHash(Request request, Chunk chunk, ProbeResult current)
+    {
         if (current.errorJson != null)
         {
-            discard(chunk.uploadId());
+            store.discard(chunk.uploadId());
             return new Step(current.errorJson, null);
         }
         if (!request.expectedHash().equals(current.hash))
         {
-            return refuse(chunk.uploadId(), "expectedHash '" + request.expectedHash() //$NON-NLS-1$
+            return store.refuse(chunk.uploadId(), "expectedHash '" + request.expectedHash() //$NON-NLS-1$
                 + "' does not match current hash '" + current.hash + "' for '" + request.target() //$NON-NLS-1$ //$NON-NLS-2$
                 + "'. Re-run dcs action='get', rebuild the document from it, and start again at " //$NON-NLS-1$
                 + "body.offset=0 with the new expectedHash and no uploadId."); //$NON-NLS-1$
         }
-        synchronized (this)
-        {
-            long now = clock.getAsLong();
-            sweep(now);
-            String uploadId = chunk.uploadId();
-            if (uploadId != null)
-            {
-                Staging live = uploads.get(uploadId);
-                if (live == null)
-                {
-                    // It ended while the hash was being read.
-                    return unknownUpload(chunk);
-                }
-                if (live != observedStaging || live.version != observedVersion)
-                {
-                    // Another call restarted or continued it meanwhile: neither prefix may be continued.
-                    uploads.remove(uploadId);
-                    return new Step(ToolResult.error("Upload '" + uploadId + "' changed while this restart " //$NON-NLS-1$ //$NON-NLS-2$
-                        + "was being checked: another call restarted or continued it at the same time. " //$NON-NLS-1$
-                        + "Upload '" + uploadId + "' was discarded; " + RESTART + " Nothing was written.") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                        .toJson(), null);
-                }
-            }
-            if (uploadId == null && uploads.size() >= MAX_UPLOADS)
-            {
-                // The ids are capabilities: never list another caller's upload here.
-                return new Step(ToolResult.error(MAX_UPLOADS + " chunked uploads are already in progress. " //$NON-NLS-1$
-                    + "Finish one, restart one of your own at body.offset=0 with its uploadId, or retry " //$NON-NLS-1$
-                    + "after one has been idle for " + IDLE_EXPIRY_MINUTES + " minutes. Nothing was " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "staged or written.").toJson(), null); //$NON-NLS-1$
-            }
-            if (uploadId == null)
-            {
-                uploadId = ids.get();
-            }
-            Staging staging = new Staging(request.projectName(), request.target(), request.expectedHash(),
-                chunk.totalChars(), now);
-            staging.received.append(chunk.text());
-            // An offset-0 chunk with an active uploadId restarts that upload; only its holder knows the id.
-            uploads.remove(uploadId);
-            uploads.put(uploadId, staging);
-            return staged(request, uploadId, staging);
-        }
-    }
-
-    private synchronized Step append(Request request, Chunk chunk)
-    {
-        long now = clock.getAsLong();
-        sweep(now);
-        Staging staging = uploads.get(chunk.uploadId());
-        if (staging == null)
-        {
-            return unknownUpload(chunk);
-        }
-        String mismatch = mismatch(staging, request, chunk);
-        if (mismatch != null)
-        {
-            return boundElsewhere(chunk.uploadId(), mismatch);
-        }
-        staging.received.append(chunk.text());
-        staging.lastTouched = now;
-        staging.version++;
-        if (staging.received.length() == staging.totalChars)
-        {
-            uploads.remove(chunk.uploadId());
-            return new Step(null, staging.received.toString());
-        }
-        return staged(request, chunk.uploadId(), staging);
-    }
-
-    private static Step unknownUpload(Chunk chunk)
-    {
-        return new Step(ToolResult.error("Upload '" + chunk.uploadId() + "' is not in progress " //$NON-NLS-1$ //$NON-NLS-2$
-            + "(body.offset=" + chunk.offset() + "): it was committed, refused or idle for " //$NON-NLS-1$ //$NON-NLS-2$
-            + IDLE_EXPIRY_MINUTES + " minutes, or this server never issued it. " + RESTART //$NON-NLS-1$
-            + " Nothing was written by this call. After a lost answer to a final chunk, re-run dcs " //$NON-NLS-1$
-            + "action='get' first: a changed hash means that replace was applied.").toJson(), null); //$NON-NLS-1$
-    }
-
-    /**
-     * Claims a completing restart: the upload must be active and bound to this call's project and
-     * target; it is removed in the same step, so it commits at most once.
-     *
-     * @return {@code null} when claimed, else the refusal
-     */
-    private synchronized Step claimRestart(Request request, Chunk chunk)
-    {
-        sweep(clock.getAsLong());
-        Staging staging = uploads.get(chunk.uploadId());
-        if (staging == null)
-        {
-            return unknownUpload(chunk);
-        }
-        String switched = targetMismatch(staging, request, chunk.uploadId());
-        if (switched != null)
-        {
-            return boundElsewhere(chunk.uploadId(), switched);
-        }
-        uploads.remove(chunk.uploadId());
         return null;
-    }
-
-    /** Ends {@code uploadId} because a call disagreed with what it is bound to. Caller holds the lock. */
-    private Step boundElsewhere(String uploadId, String mismatch)
-    {
-        uploads.remove(uploadId);
-        return new Step(ToolResult.error(mismatch + " Upload '" + uploadId //$NON-NLS-1$
-            + "' was discarded; " + RESTART + " Nothing was written.").toJson(), null); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /**
-     * What a restart must keep: the project and target the upload was started for. A restart is a
-     * new document of that target, so its expectedHash and totalChars may change.
-     */
-    private static String targetMismatch(Staging staging, Request request, String uploadId)
-    {
-        if (!staging.projectName.equals(request.projectName()))
-        {
-            return "projectName '" + request.projectName() + "' differs from '" + staging.projectName //$NON-NLS-1$ //$NON-NLS-2$
-                + "', which started upload '" + uploadId + "'."; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        if (!staging.target.equals(request.target()))
-        {
-            return "fqn '" + request.target() + "' differs from '" + staging.target //$NON-NLS-1$ //$NON-NLS-2$
-                + "', which started upload '" + uploadId + "'."; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        return null;
-    }
-
-    private static String uploadIdOf(JsonObject body)
-    {
-        JsonElement id = body.get(KEY_UPLOAD_ID);
-        return id != null && id.isJsonPrimitive() && id.getAsJsonPrimitive().isString()
-            && id.getAsString().length() <= MAX_ECHO_CHARS ? id.getAsString() : null;
-    }
-
-    private static String mismatch(Staging staging, Request request, Chunk chunk)
-    {
-        String switched = targetMismatch(staging, request, chunk.uploadId());
-        if (switched != null)
-        {
-            return switched;
-        }
-        if (!staging.expectedHash.equals(request.expectedHash()))
-        {
-            return "expectedHash '" + request.expectedHash() + "' differs from '" + staging.expectedHash //$NON-NLS-1$ //$NON-NLS-2$
-                + "', which started upload '" + chunk.uploadId() + "'."; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        if (staging.totalChars != chunk.totalChars())
-        {
-            return "body.totalChars=" + chunk.totalChars() + " differs from " + staging.totalChars //$NON-NLS-1$ //$NON-NLS-2$
-                + ", which started upload '" + chunk.uploadId() + "'."; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        if (staging.received.length() != chunk.offset())
-        {
-            return "body.offset=" + chunk.offset() + " is not where upload '" + chunk.uploadId() //$NON-NLS-1$ //$NON-NLS-2$
-                + "' continues: " + staging.received.length() + " characters were received, so the " //$NON-NLS-1$ //$NON-NLS-2$
-                + "next chunk must start at body.offset=" + staging.received.length() + "."; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        return null;
-    }
-
-    private static Step staged(Request request, String uploadId, Staging staging)
-    {
-        int received = staging.received.length();
-        return new Step("**Action:** `replace` (chunk staged, not written)" //$NON-NLS-1$
-            + "\n\n**Target:** `" + request.target() + "`" //$NON-NLS-1$ //$NON-NLS-2$
-            + "\n\n**Upload id:** `" + uploadId + "`" //$NON-NLS-1$ //$NON-NLS-2$
-            + "\n\n**Received:** `" + received + "` of `" + staging.totalChars + "` characters" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + "\n\n**Next offset:** `" + received + "`" //$NON-NLS-1$ //$NON-NLS-2$
-            + "\n\nNothing was written. Send the next chunk with body.offset=" + received //$NON-NLS-1$
-            + ", body.uploadId=\"" + uploadId + "\" (this server issued it; send it with every later " //$NON-NLS-1$ //$NON-NLS-2$
-            + "chunk) and the same totalChars and expectedHash; the chunk that reaches totalChars " //$NON-NLS-1$
-            + "replaces the schema. Staging expires after " + IDLE_EXPIRY_MINUTES //$NON-NLS-1$
-            + " idle minutes.", null); //$NON-NLS-1$
-    }
-
-    private Step refuse(String uploadId, String message)
-    {
-        boolean discarded = uploadId != null && discard(uploadId);
-        return new Step(ToolResult.error(message + (discarded
-            ? " Upload '" + uploadId + "' was discarded; " + RESTART + " Nothing was written." //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            : " Nothing was staged or written.")).toJson(), null); //$NON-NLS-1$
-    }
-
-    private synchronized boolean discard(String uploadId)
-    {
-        return uploadId != null && uploads.remove(uploadId) != null;
-    }
-
-    private void sweep(long now)
-    {
-        for (Iterator<Staging> it = uploads.values().iterator(); it.hasNext();)
-        {
-            if (now - it.next().lastTouched >= IDLE_EXPIRY_NANOS)
-            {
-                it.remove();
-            }
-        }
     }
 
     /** @return the ids staged right now, oldest first (expired ones swept) */
-    public synchronized List<String> uploadIds()
+    public List<String> uploadIds()
     {
-        sweep(clock.getAsLong());
-        return new ArrayList<>(uploads.keySet());
+        return store.uploadIds();
     }
 
     /** @return the characters staged under {@code uploadId}, or {@code -1} when none */
-    public synchronized int receivedChars(String uploadId)
+    public int receivedChars(String uploadId)
     {
-        sweep(clock.getAsLong());
-        Staging staging = uploads.get(uploadId);
-        return staging == null ? -1 : staging.received.length();
-    }
-
-    private static String shapeError(Request request)
-    {
-        JsonObject body = request.body();
-        if (body.has(KEY_XML))
-        {
-            return "body.xmlChunk and body.xml are mutually exclusive. Send the whole document as " //$NON-NLS-1$
-                + "body={\"xml\":\"...\"}, or send it in parts as body={\"xmlChunk\":\"...\",\"offset\":0," //$NON-NLS-1$
-                + "\"totalChars\":N} (later chunks add the uploadId the first answer returns)."; //$NON-NLS-1$
-        }
-        Set<String> extra = new LinkedHashSet<>(body.keySet());
-        extra.removeAll(CHUNK_MEMBERS);
-        if (!extra.isEmpty())
-        {
-            return "body.xmlChunk accepts only offset, totalChars and uploadId beside it, but the body " //$NON-NLS-1$
-                + "also contains: " + String.join(", ", extra) + ". Remove them."; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        if (!"replace".equals(request.action()) || !"schema".equals(request.type()) || request.pointer()) //$NON-NLS-1$ //$NON-NLS-2$
-        {
-            return "body.xmlChunk is not allowed with action='" + request.action() + "', type='" //$NON-NLS-1$ //$NON-NLS-2$
-                + request.type() + "', fqn='" + request.target() + "'. Use it only with " //$NON-NLS-1$ //$NON-NLS-2$
-                + "action='replace', type='schema', and a bare root FQN without a '#/...' fragment."; //$NON-NLS-1$
-        }
-        if (request.pagingParameters())
-        {
-            return "limit/offset apply only to action='get' or action='options'. A chunk's position " //$NON-NLS-1$
-                + "goes in body.offset; omit the top-level limit and offset."; //$NON-NLS-1$
-        }
-        if (request.expectedHash() == null)
-        {
-            return "expectedHash is required for a chunked replace of '" + request.target() //$NON-NLS-1$
-                + "'. Re-run dcs action='get' and pass its current hash with every chunk."; //$NON-NLS-1$
-        }
-        if (!HASH.matcher(request.expectedHash()).matches())
-        {
-            return "expectedHash '" + request.expectedHash() //$NON-NLS-1$
-                + "' is invalid. Re-run dcs action='get' and copy its 20-character lowercase hash."; //$NON-NLS-1$
-        }
-        JsonElement id = body.get(KEY_UPLOAD_ID);
-        if (id != null && uploadIdOf(body) == null)
-        {
-            return "body.uploadId " + describe(id) + " is not an upload id this server issued. Omit it on " //$NON-NLS-1$ //$NON-NLS-2$
-                + "a new first chunk and send the uploadId returned by that chunk's answer with every later chunk."; //$NON-NLS-1$
-        }
-        JsonElement text = body.get(KEY_CHUNK);
-        if (!text.isJsonPrimitive() || !text.getAsJsonPrimitive().isString() || text.getAsString().isEmpty())
-        {
-            return "body.xmlChunk " + describe(text) + " must be a non-empty string: the next part of " //$NON-NLS-1$ //$NON-NLS-2$
-                + "the complete DataCompositionSchema XML."; //$NON-NLS-1$
-        }
-        Integer offset = integral(body.get(KEY_OFFSET));
-        if (offset == null || offset.intValue() < 0)
-        {
-            return "body.offset " + describe(body.get(KEY_OFFSET)) + " must be a whole number >= 0: " //$NON-NLS-1$ //$NON-NLS-2$
-                + "the character position of this chunk in the whole document (0 for the first)."; //$NON-NLS-1$
-        }
-        if (offset.intValue() > 0 && id == null)
-        {
-            return "body.uploadId is required for body.offset=" + offset + ": send the uploadId returned by " //$NON-NLS-1$ //$NON-NLS-2$
-                + "the first chunk's answer. " + RESTART; //$NON-NLS-1$
-        }
-        Integer total = integral(body.get(KEY_TOTAL_CHARS));
-        if (total == null || total.intValue() < 1)
-        {
-            return "body.totalChars " + describe(body.get(KEY_TOTAL_CHARS)) + " must be a whole number >= 1: " //$NON-NLS-1$ //$NON-NLS-2$
-                + "the character length of the whole document, the same on every chunk."; //$NON-NLS-1$
-        }
-        if (total.intValue() > MAX_TOTAL_CHARS)
-        {
-            return "body.totalChars=" + total + " exceeds the chunked-upload limit of " + MAX_TOTAL_CHARS //$NON-NLS-1$ //$NON-NLS-2$
-                + " characters. A document that large cannot be replaced through dcs."; //$NON-NLS-1$
-        }
-        return null;
-    }
-
-    private static Integer integral(JsonElement value)
-    {
-        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())
-        {
-            return null;
-        }
-        return JsonUtils.parseIntegralInt(value.getAsString());
-    }
-
-    private static String describe(JsonElement value)
-    {
-        if (value == null)
-        {
-            return "(missing)"; //$NON-NLS-1$
-        }
-        String text = value.toString();
-        return "'" + (text.length() > MAX_ECHO_CHARS ? text.substring(0, MAX_ECHO_CHARS) + "..." : text) + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return store.receivedChars(uploadId);
     }
 }

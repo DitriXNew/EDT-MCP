@@ -60,6 +60,11 @@ public final class BackgroundJobRenderer
         result.append(MarkdownUtils.keyValueTable("Field", "Value", summary)); //$NON-NLS-1$ //$NON-NLS-2$
 
         result.append("\n## Progress\n\n"); //$NON-NLS-1$
+        return appendProgress(job, workmateResponse, result);
+    }
+
+    private static String appendProgress(JobSnapshot job, WorkmateResponse workmateResponse, StringBuilder result)
+    {
         for (ProgressEntry entry : job.getProgress())
         {
             result.append("- `") //$NON-NLS-1$

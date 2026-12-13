@@ -3,7 +3,6 @@
 package com.ditrix.edt.mcp.server.utils.techlog;
 
 import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
@@ -13,16 +12,11 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.zip.ZipFile;
-
-import com.google.gson.stream.JsonReader;
-import com.google.gson.stream.JsonToken;
-import java.io.StringReader;
 
 /** JSON-lines reader with bounded expanded-byte/time budgets and physical occurrence pointers. */
 public final class TechLogReader
@@ -30,12 +24,7 @@ public final class TechLogReader
     public static final int MAX_EVENTS = 200_000;
     /** Upper bounds of the caller-chosen read budgets. */
     public static final int MAX_BUDGET_MB = 512, MAX_BUDGET_SECONDS = 30;
-    private static final int MAX_LINE = 4 * 1024 * 1024;
-    private static final long CACHE_WEIGHT = 256L * 1024 * 1024;
-    private static final java.util.Set<String> IDENTITY_KEYS = java.util.Set.of("ts", "duration", "name", "depth", "level", "process");
-    private static final Map<String, Index> CACHE = new LinkedHashMap<>(8, .75f, true);
-    /** Bumped by {@link #forget} under the cache lock; a scan caches its index only if it did not move. */
-    private static long forgotten;
+    static final long CACHE_WEIGHT = 256L * 1024 * 1024;
 
     private TechLogReader() { }
 
@@ -115,44 +104,7 @@ public final class TechLogReader
 
     public static Map<String, String> parse(String line)
     {
-        if (line.startsWith("\ufeff")) line = line.substring(1);
-        // Both text-format shapes start with a digit; a JSON line never does.
-        if (!line.isEmpty() && line.charAt(0) >= '0' && line.charAt(0) <= '9'
-            && (line.matches("\\d{2}:\\d{2}\\..*") || line.matches("\\d{4}-\\d{2}-\\d{2}T[^,]+,.*")))
-            throw new TextFormatException();
-        Map<String, String> values = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        try (JsonReader reader = new JsonReader(new StringReader(line)))
-        {
-            reader.setLenient(false);
-            reader.beginObject();
-            while (reader.hasNext())
-            {
-                String key = reader.nextName();
-                if (reader.peek() != JsonToken.STRING)
-                    throw new IllegalArgumentException("Expected string value for " + key);
-                String value = reader.nextString();
-                // The platform repeats some keys (SDBL "Func":"Transaction","Func":"CommitTransaction"; CONN t:clientID).
-                // Identity keys stay strict: a second ts/duration/name would make the event ambiguous.
-                String previous = values.get(key);
-                if (previous != null && IDENTITY_KEYS.contains(key.toLowerCase(java.util.Locale.ROOT)))
-                    throw new IllegalArgumentException("Duplicate property " + key);
-                if (previous == null) values.put(key, value);
-                else if (!previous.equals(value)) values.put(key, previous + ", " + value);
-            }
-            reader.endObject();
-            if (reader.peek() != JsonToken.END_DOCUMENT) throw new RejectedLine("Trailing JSON data");
-        }
-        catch (IOException e) { throw new IllegalArgumentException("Invalid JSON: " + e.getMessage(), e); }
-        if (!values.containsKey("ts") || get(values, "name").isBlank())
-            throw new RejectedLine("Expected JSON ts and name properties");
-        time(get(values, "ts"));
-        long duration = number(values, "duration");
-        if (duration < 0 || duration > Long.MAX_VALUE / 1000)
-            throw new RejectedLine("Invalid duration in microseconds");
-        // Validate aggregation fields before publishing the event or any group mutations.
-        if (get(values, "name").equalsIgnoreCase("CALL")) number(values, "MemoryPeak");
-        number(values, "depth");
-        return values;
+        return TechLogRecord.parse(line);
     }
 
     public static String get(Map<String, String> values, String name) { return values.getOrDefault(name, ""); }
@@ -180,233 +132,32 @@ public final class TechLogReader
     }
 
     public static List<Source> sources(Path path) throws IOException
-    { return sources(path, path, Long.MAX_VALUE); }
+    { return TechLogSources.sources(path, path, Long.MAX_VALUE); }
 
-    /** {@code named}: the file as the caller gave it, whose name says its format when {@code path} is its real path. */
-    private static List<Source> sources(Path path, Path named, long deadline) throws IOException
-    {
-        if (!path.isAbsolute() || !Files.exists(path))
-            throw new IOException("Path '" + path + "' must be an existing absolute file or directory; pass path again.");
-        List<Path> files;
-        if (Files.isDirectory(path))
-        {
-            try (var walk = Files.walk(path))
-            {
-                List<Path> found = new ArrayList<>();
-                var iterator = walk.iterator();
-                while (iterator.hasNext())
-                {
-                    checkDiscovery(path, deadline, found.size());
-                    Path entry = iterator.next();
-                    if (Files.isSymbolicLink(entry) && isLog(entry))
-                        throw new IOException("Linked log entries are not supported. Pass a regular file or directory.");
-                    if (Files.isRegularFile(entry, java.nio.file.LinkOption.NOFOLLOW_LINKS) && isLog(entry))
-                        found.add(entry);
-                }
-                found.sort(Comparator.naturalOrder()); files = found;
-            }
-        }
-        else files = List.of(path);
-        List<Source> result = new ArrayList<>();
-        for (Path file : files)
-        {
-            if (Files.isDirectory(path)) checkDiscovery(path, deadline, result.size());
-            long size = Files.size(file), mtime = Files.getLastModifiedTime(file).toMillis();
-            if ((Files.isDirectory(path) ? file : named).toString().endsWith(".zip"))
-            {
-                try (ZipFile zip = new ZipFile(file.toFile()))
-                {
-                    zipSources(path, file, size, mtime, deadline, zip.entries(), result);
-                }
-            }
-            else result.add(new Source(file, "", size, mtime, size));
-        }
-        result.sort(Comparator.comparing(s -> s.file() + "!" + s.member()));
-        return result;
-    }
-
-    private static void zipSources(Path path, Path file, long size, long mtime, long deadline,
+    static void zipSources(Path path, Path file, long size, long mtime, long deadline,
         java.util.Enumeration<? extends java.util.zip.ZipEntry> entries, List<Source> result) throws IOException
     {
         int members = 0;
         while (entries.hasMoreElements())
         {
             // Bound enumeration itself, including directories and non-log members, before fetching another entry.
-            checkDiscovery(path, deadline, Math.max(members, result.size()));
+            TechLogSources.checkDiscovery(path, deadline, Math.max(members, result.size()));
             var entry = entries.nextElement();
             members++;
-            if (!entry.isDirectory() && isLog(entry.getName()))
+            if (!entry.isDirectory() && TechLogSources.isLog(entry.getName()))
                 result.add(new Source(file, entry.getName(), size, mtime, entry.getSize()));
-        }
-    }
-
-    private static void checkDiscovery(Path path, long deadline, int found) throws IOException
-    {
-        if (System.nanoTime() >= deadline || found >= 50_000 || Thread.currentThread().isInterrupted())
-            throw new IOException("File discovery budget reached at '" + path + "' after " + found
-                + " log files/members; total MB is not yet known and no complete index was produced. "
-                + "Use a file/subdirectory or a larger readBudgetSeconds (up to 30).");
-    }
-
-    private static boolean isLog(Path path)
-    { return isLog(path.getFileName().toString()); }
-
-    private static boolean isLog(String fileName)
-    {
-        String name = fileName.toLowerCase(java.util.Locale.ROOT);
-        return name.matches(".*\\.log(?:\\.\\d+)?(?:\\.zip)?");
-    }
-
-    /**
-     * Drops the cached indexes that read {@code file} (as {@link Source#file()} records it) and keeps a scan
-     * already running from caching its index: the file's size and time no longer tell that it changed.
-     */
-    static void forget(Path file)
-    {
-        synchronized (CACHE)
-        {
-            forgotten++;
-            CACHE.values().removeIf(index -> index.sources.stream().anyMatch(s -> s.file().equals(file)));
         }
     }
 
     public static Index read(Path named, int budgetMb, int budgetSeconds, String from, String to) throws IOException
     {
-        // The real path is read and keys the cache; the caller's name says the format and where the manifest lies.
-        Path path = named;
-        if (named.isAbsolute() && Files.exists(named))
-        {
-            try
-            {
-                path = named.toRealPath();
-            }
-            catch (java.nio.file.NoSuchFileException e) // NOSONAR gone meanwhile: sources() refuses it as on master
-            {
-                path = named;
-            }
-        }
-        long deadline = System.nanoTime() + budgetSeconds * 1_000_000_000L;
-        List<Source> sources = sources(path, named, deadline);
-        LocalDateTime lower = from == null || from.isBlank() ? LocalDateTime.MIN : time(from);
-        LocalDateTime upper = to == null || to.isBlank() ? LocalDateTime.MAX : time(to);
-        if (lower.isAfter(upper)) throw new IllegalArgumentException("from must be <= to; use ISO date-times.");
-        String signature = path + sources.toString() + budgetMb + ":" + budgetSeconds + ":" + from + ":" + to;
-        Index cached;
-        long generation;
-        synchronized (CACHE)
-        {
-            cached = CACHE.get(signature);
-            generation = forgotten;
-        }
-        if (cached != null) return cached.with(capture(named));
-        Index index = new Index(); index.sources = List.copyOf(sources); index.budgetSeconds = budgetSeconds;
-        index.weight = sources.size() * 1024L;
-        index.totalBytes = sources.stream().mapToLong(Source::expanded).sum();
-        index.files = (int)sources.stream().map(Source::file).distinct().count();
-        long budget = budgetMb * 1024L * 1024;
-        for (Source source : sources)
-        {
-            if (index.limited) break;
-            if (endsBefore(source, lower)) { index.skippedFiles++; continue; }
-            try (var zip = source.member().isEmpty() ? null : new ZipFile(source.file().toFile());
-                InputStream input = new BufferedInputStream(zip == null ? Files.newInputStream(source.file())
-                    : zip.getInputStream(zip.getEntry(source.member()))))
-            {
-                scan(input, source, index, budget, deadline, lower, upper);
-            }
-        }
-        if (!index.limited && !sources.equals(sources(path, named, deadline)))
-        {
-            index.limited = true;
-            index.limitReason = "Log files changed during the scan; repeat summary after stopping capture";
-        }
-        synchronized (CACHE)
-        {
-            // Partial scans are not cached: a subsequent call can use its full time budget.
-            if (!index.limited && generation == forgotten) CACHE.put(signature, index);
-            long weight = CACHE.values().stream().mapToLong(i -> i.weight).sum();
-            while (CACHE.size() > 4 || weight > CACHE_WEIGHT)
-            {
-                var first = CACHE.entrySet().iterator();
-                weight -= first.next().getValue().weight; first.remove();
-            }
-        }
-        return index.with(capture(named));
-    }
-
-    private static final java.util.regex.Pattern TS = java.util.regex.Pattern.compile("\"ts\"\\s*:\\s*\"([^\"]+)\"");
-
-    /** The platform's hourly file name, yyMMddHH.log, in the producer's local clock. */
-    private static final java.util.regex.Pattern HOUR_FILE = java.util.regex.Pattern.compile(
-        "(\\d{2})(\\d{2})(\\d{2})(\\d{2})\\.log", java.util.regex.Pattern.CASE_INSENSITIVE);
-
-    /**
-     * A plain file of an hour that ended by 'from' holds no event of the window, so its bytes cost no budget.
-     * The platform files each event under the hour it ends in (the text format stores only minutes and
-     * seconds, so the name is the event's own hour), in the same clock as 'ts'. Any line order is covered.
-     * A file whose tail holds an event outside its named hour does not follow that layout and is read.
-     */
-    static boolean endsBefore(Source source, LocalDateTime lower)
-    {
-        if (LocalDateTime.MIN.equals(lower) || !source.member().isEmpty()) return false;
-        LocalDateTime hour = namedHour(source.file().getFileName().toString());
-        if (hour == null || hour.plusHours(1).isAfter(lower)) return false;
-        try (RandomAccessFile file = new RandomAccessFile(source.file().toFile(), "r"))
-        {
-            long start = Math.max(0, file.length() - 65536);
-            byte[] tail = new byte[(int)(file.length() - start)];
-            file.seek(start); file.readFully(tail);
-            String[] lines = new String(tail, StandardCharsets.UTF_8).split("\n");
-            boolean seen = false;
-            // The first line of a mid-file tail is partial.
-            for (int i = start == 0 ? 0 : 1; i < lines.length; i++)
-            {
-                var match = TS.matcher(lines[i]);
-                if (!match.find()) continue;
-                try
-                {
-                    LocalDateTime end = time(match.group(1));
-                    if (end.isBefore(hour) || !end.isBefore(hour.plusHours(1))) return false;
-                    seen = true;
-                }
-                catch (RuntimeException e) { return false; }
-            }
-            return seen;
-        }
-        catch (IOException e) { return false; }
+        return TechLogIndexCache.read(named, budgetMb, budgetSeconds, from, to);
     }
 
     /** The hour a platform log file is named after, or null for any other name. */
     public static LocalDateTime namedHour(String fileName)
     {
-        var match = HOUR_FILE.matcher(fileName);
-        if (!match.matches()) return null;
-        try
-        {
-            return LocalDateTime.of(2000 + Integer.parseInt(match.group(1)), Integer.parseInt(match.group(2)),
-                Integer.parseInt(match.group(3)), Integer.parseInt(match.group(4)), 0);
-        }
-        catch (java.time.DateTimeException e) { return null; }
-    }
-
-    private static Capture capture(Path path)
-    {
-        Path manifest = (Files.isDirectory(path) ? path : path.getParent()).resolve("edt-mcp-capture.json");
-        if (!Files.isRegularFile(manifest, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return Capture.NONE;
-        String unreadable = "Unreadable capture manifest " + manifest;
-        try
-        {
-            if (Files.size(manifest) > 1024 * 1024) return new Capture(null, unreadable + " (exceeds 1 MB); coverage unknown.");
-            var parsed = com.google.gson.JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
-            var own = TechLogCapture.Manifest.parse(parsed, manifest.getParent());
-            return new Capture(own, own != null ? "Capture manifest: " + manifest : "Capture manifest " + manifest
-                + " is not one manage_tech_log wrote, or its events disagree with its settings; coverage unknown.");
-        }
-        catch (Exception e)
-        {
-            // The parser quotes the file (a key path, a token).
-            return new Capture(null, unreadable + " (" + e.getClass().getSimpleName() + "); coverage unknown.");
-        }
+        return TechLogHours.namedHour(fileName);
     }
 
     /** Names the limit that stopped the scan and the remedy that can lift it; the fixed caps cannot be raised.
@@ -426,136 +177,6 @@ public final class TechLogReader
             return "Time budget reached; " + (index.budgetSeconds < MAX_BUDGET_SECONDS
                 ? "raise get_tech_log readBudgetSeconds (up to " + MAX_BUDGET_SECONDS + ") or " : "") + narrow;
         return "Read stopped early; " + narrow;
-    }
-
-    private static void scan(InputStream input, Source source, Index index, long budget, long deadline,
-        LocalDateTime lower, LocalDateTime upper) throws IOException
-    {
-        long position = 0;
-        // Chunked reads with one reused line buffer: a per-byte read and a fresh buffer per line dominated the scan.
-        byte[] buffer = new byte[65536];
-        int pos = 0, limit = 0;
-        ByteArrayOutputStream line = new ByteArrayOutputStream(4096);
-        while (true)
-        {
-            if (index.bytesRead >= budget || System.nanoTime() >= deadline || index.events.size() >= MAX_EVENTS
-                || index.weight >= CACHE_WEIGHT / 2 || Thread.currentThread().isInterrupted())
-            {
-                index.limited = true;
-                index.limitReason = limitReason(index, budget, deadline);
-                return;
-            }
-            long offset = position;
-            line.reset();
-            boolean newline = false, oversized = false;
-            while (true)
-            {
-                if (pos == limit)
-                {
-                    limit = Math.max(0, input.read(buffer, 0, buffer.length));
-                    pos = 0;
-                    if (limit == 0) break;
-                }
-                int end = pos;
-                while (end < limit && buffer[end] != '\n') end++;
-                int keep = Math.min(end - pos, MAX_LINE - line.size());
-                line.write(buffer, pos, keep);
-                if (keep < end - pos) oversized = true;
-                position += end - pos; index.bytesRead += end - pos;
-                if (end < limit) { position++; index.bytesRead++; pos = end + 1; newline = true; break; }
-                pos = limit;
-                if (index.bytesRead >= budget || System.nanoTime() >= deadline || Thread.currentThread().isInterrupted())
-                { index.limited = true; index.limitReason = limitReason(index, budget, deadline); return; }
-            }
-            if (position == offset) break;
-            String text = line.toString(StandardCharsets.UTF_8);
-            // A freshly created log holds only its BOM; that is an empty file, not an unfinished record.
-            if (text.replace("\ufeff", "").isBlank()) continue;
-            try
-            {
-                if (oversized) throw new RejectedLine("Line exceeds 4 MB; narrow capture properties");
-                Map<String, String> props = parse(text);
-                index.readEvents++;
-                LocalDateTime end = time(get(props, "ts"));
-                // Include intersecting intervals, including long parents ending after 'to'.
-                LocalDateTime start = end.minusNanos(Math.multiplyExact(number(props, "duration"), 1000));
-                if (end.isBefore(lower) || start.isAfter(upper)) continue;
-                Event event = new Event(new Pointer(source, offset, line.size()), end, number(props, "duration"),
-                    get(props, "name").toUpperCase(java.util.Locale.ROOT), get(props, "process"),
-                    nodeScope(source), processId(source, props),
-                    get(props, "p:processName"), get(props, "SessionID"), get(props, "t:connectID"),
-                    get(props, "OSThread"), get(props, "Regions"), get(props, "WaitConnections"), get(props, "dbpid"),
-                    get(props, "lkaid"), get(props, "lkpid"), get(props, "lksrc"), (int)number(props, "depth"));
-                index.events.add(event);
-                String ib = get(props, "IB"), processName = get(props, "p:processName");
-                if (!ib.isBlank() && index.infobases.add(ib)) index.weight += 64L + ib.length() * 2L;
-                if (!processName.isBlank() && index.processNames.add(processName)) index.weight += 64L + processName.length() * 2L;
-                index.kinds.merge(event.name(), 1, Integer::sum);
-                index.weight += 512L + text.length() / 8;
-                TechLogAnalysis.aggregate(index, event, props);
-            }
-            catch (TextFormatException e) { throw e; }
-            catch (RuntimeException e)
-            {
-                if (!newline && !oversized && isIncomplete(e)) index.incompleteTail++;
-                else
-                {
-                    index.rejected++;
-                    if (index.errors.size() < 3) index.errors.add(source.file()
-                        + (source.member().isEmpty() ? "" : "!" + source.member()) + ":" + offset + " " + reason(e));
-                }
-            }
-        }
-    }
-
-    /**
-     * Why a line was rejected, without anything read from it: the path may name any file, and parser messages quote
-     * its keys and values (a JSON path, {@code For input string}, {@code Text '...' could not be parsed}).
-     */
-    static String reason(RuntimeException e)
-    {
-        return e instanceof RejectedLine ? e.getMessage()
-            : "not a JSON technological-log record (" + e.getClass().getSimpleName() + ")";
-    }
-
-    private static boolean isIncomplete(Throwable failure)
-    {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause())
-            if (cause instanceof java.io.EOFException || cause.getMessage() != null
-                && (cause.getMessage().contains("Unterminated") || cause.getMessage().contains("End of input"))) return true;
-        return false;
-    }
-
-    /** A member under directories is its own log (a zipped capture); a root member is a rotation in the zip's directory. */
-    private static Path logical(Source source)
-    {
-        String member = source.member().replace('\\', '/');
-        if (!member.contains("/")) return source.file();
-        Path path = source.file().resolveSibling(source.file().getFileName() + "!");
-        for (String part : member.split("/")) if (!part.isEmpty()) path = path.resolve(part);
-        return path;
-    }
-
-    private static String nodeScope(Source source)
-    {
-        Path parent = logical(source).getParent();
-        if (parent.getFileName() != null && parent.getFileName().toString().matches("[A-Za-z0-9]+_\\d+") && parent.getParent() != null)
-            parent = parent.getParent();
-        return parent.toString();
-    }
-
-    private static final java.util.regex.Pattern PRODUCER_PID = java.util.regex.Pattern.compile("^[A-Za-z0-9]+_(\\d+)(?:_|\\.log|$)");
-
-    private static String processId(Source source, Map<String, String> properties)
-    {
-        // Plain files and size rotations encode producer PID; folders do so in the parent name.
-        Path file = logical(source);
-        for (String name : List.of(file.getFileName().toString(), file.getParent().toString().replace('\\', '/').replaceAll(".*/", "")))
-        {
-            var match = PRODUCER_PID.matcher(name);
-            if (match.find()) return match.group(1);
-        }
-        return !get(properties, "PID").isBlank() ? get(properties, "PID") : source.file().getFileName().toString();
     }
 
     public static Map<String, String> reread(Pointer pointer) throws IOException
@@ -580,42 +201,49 @@ public final class TechLogReader
         {
             check(0);
             Source next = pointer.source();
+            open(next, pointer.offset());
+            byte[] buffer = new byte[pointer.length()];
+            if (plain != null)
+            { check(buffer.length); plain.seek(pointer.offset()); plain.readFully(buffer); bytes += buffer.length; }
+            else readMember(pointer, buffer);
+            try { return parse(new String(buffer, StandardCharsets.UTF_8)); }
+            catch (RuntimeException e)
+            {
+                TechLogIndexCache.forget(source.file());
+                throw new IOException("Log record changed at " + source.file()
+                    + (source.member().isEmpty() ? "" : "!" + source.member()) + ":" + pointer.offset() + " ("
+                    + TechLogRecord.reason(e) + "). Repeat summary and use its current occurrence ids.");
+            }
+        }
+
+        private void open(Source next, long offset) throws IOException
+        {
             if (Files.size(next.file()) != next.size() || Files.getLastModifiedTime(next.file()).toMillis() != next.mtime())
                 throw new IOException("Log changed: " + next.file() + ". Repeat summary and use its current occurrence ids.");
-            if (!next.equals(source) || !next.member().isEmpty() && pointer.offset() < position)
+            if (!next.equals(source) || !next.member().isEmpty() && offset < position)
             {
                 close(); source = next; position = 0;
                 if (source.member().isEmpty()) plain = new RandomAccessFile(source.file().toFile(), "r");
                 else { zip = new ZipFile(source.file().toFile()); input = new BufferedInputStream(zip.getInputStream(zip.getEntry(source.member()))); }
             }
-            byte[] buffer = new byte[pointer.length()];
-            if (plain != null)
-            { check(buffer.length); plain.seek(pointer.offset()); plain.readFully(buffer); bytes += buffer.length; }
-            else
+        }
+
+        private void readMember(Pointer pointer, byte[] buffer) throws IOException
+        {
+            byte[] discard = new byte[8192];
+            while (position < pointer.offset())
             {
-                byte[] discard = new byte[8192];
-                while (position < pointer.offset())
-                {
-                    int want = (int)Math.min(discard.length, pointer.offset() - position); check(want);
-                    int read = input.read(discard, 0, want);
-                    if (read < 0) throw new IOException("Truncated zip member; repeat summary: " + source.file());
-                    position += read; bytes += read;
-                }
-                for (int at = 0; at < buffer.length;)
-                {
-                    int want = Math.min(8192, buffer.length - at); check(want);
-                    int read = input.read(buffer, at, want);
-                    if (read < 0) throw new IOException("Truncated pointed line; repeat summary: " + source.file());
-                    at += read; position += read; bytes += read;
-                }
+                int want = (int)Math.min(discard.length, pointer.offset() - position); check(want);
+                int read = input.read(discard, 0, want);
+                if (read < 0) throw new IOException("Truncated zip member; repeat summary: " + source.file());
+                position += read; bytes += read;
             }
-            try { return parse(new String(buffer, StandardCharsets.UTF_8)); }
-            catch (RuntimeException e)
+            for (int at = 0; at < buffer.length;)
             {
-                forget(source.file());
-                throw new IOException("Log record changed at " + source.file()
-                    + (source.member().isEmpty() ? "" : "!" + source.member()) + ":" + pointer.offset() + " ("
-                    + reason(e) + "). Repeat summary and use its current occurrence ids.");
+                int want = Math.min(8192, buffer.length - at); check(want);
+                int read = input.read(buffer, at, want);
+                if (read < 0) throw new IOException("Truncated pointed line; repeat summary: " + source.file());
+                at += read; position += read; bytes += read;
             }
         }
 

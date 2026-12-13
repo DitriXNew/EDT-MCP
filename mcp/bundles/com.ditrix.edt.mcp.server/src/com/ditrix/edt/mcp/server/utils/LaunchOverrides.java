@@ -18,7 +18,7 @@ import org.eclipse.debug.core.ILaunchConfigurationWorkingCopy;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.platform.services.core.dump.IExternalObjectDumpSupport;
-import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /**
@@ -209,7 +209,7 @@ public final class LaunchOverrides
      */
     static String displayedPort(String raw)
     {
-        return JsonUtils.canonicalIntegerText(raw);
+        return JsonNumbers.canonicalIntegerText(raw);
     }
 
     /**
@@ -238,6 +238,11 @@ public final class LaunchOverrides
                 "Unknown automatedTestingMode value: '" + automatedTestingMode //$NON-NLS-1$
                     + "'. Accepted values: TESTCLIENT, TESTMANAGER.").toJson()); //$NON-NLS-1$
         }
+        return validateAutomatedTesting(automatedTestingPortInput);
+    }
+
+    private Prepared validateAutomatedTesting(String automatedTestingPortInput)
+    {
         if (automatedTestingPort != null)
         {
             if (automatedTestingPort < 1 || automatedTestingPort > 65535)
@@ -447,23 +452,7 @@ public final class LaunchOverrides
         int dot = externalObjectName.indexOf('.');
         if (dot > 0)
         {
-            String token = externalObjectName.substring(0, dot);
-            String bare = externalObjectName.substring(dot + 1);
-            if (MetadataScope.externalEClassName(token) == null)
-            {
-                return Resolution.error(ToolResult.error("'" + token + "' is not an external " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "object kind. Qualify the name with ExternalDataProcessor or ExternalReport " //$NON-NLS-1$
-                    + "(the Russian tokens work too), or pass the bare name when only one object " //$NON-NLS-1$
-                    + "bears it.").toJson()); //$NON-NLS-1$
-            }
-            MdObject qualified = scope.findObject(token, bare);
-            if (qualified == null)
-            {
-                return Resolution.error(ToolResult.error("External object not found: '" + bare //$NON-NLS-1$
-                    + "' of kind '" + token + "' in project '" + externalObjectProjectName //$NON-NLS-1$ //$NON-NLS-2$
-                    + "'." + availableSuffix(namesOf(scope))).toJson()); //$NON-NLS-1$
-            }
-            return Resolution.ok(qualified);
+            return resolveQualifiedName(scope, dot);
         }
 
         List<MdObject> matches = new ArrayList<>();
@@ -500,6 +489,27 @@ public final class LaunchOverrides
                 + "are launched differently. Qualify it: " + qualifiedForms(matches) + ".").toJson()); //$NON-NLS-1$
         }
         return Resolution.ok(matches.get(0));
+    }
+
+    private Resolution resolveQualifiedName(MetadataScope scope, int dot)
+    {
+        String token = externalObjectName.substring(0, dot);
+        String bare = externalObjectName.substring(dot + 1);
+        if (MetadataScope.externalEClassName(token) == null)
+        {
+            return Resolution.error(ToolResult.error("'" + token + "' is not an external " //$NON-NLS-1$ //$NON-NLS-2$
+                + "object kind. Qualify the name with ExternalDataProcessor or ExternalReport " //$NON-NLS-1$
+                + "(the Russian tokens work too), or pass the bare name when only one object " //$NON-NLS-1$
+                + "bears it.").toJson()); //$NON-NLS-1$
+        }
+        MdObject qualified = scope.findObject(token, bare);
+        if (qualified == null)
+        {
+            return Resolution.error(ToolResult.error("External object not found: '" + bare //$NON-NLS-1$
+                + "' of kind '" + token + "' in project '" + externalObjectProjectName //$NON-NLS-1$ //$NON-NLS-2$
+                + "'." + availableSuffix(namesOf(scope))).toJson()); //$NON-NLS-1$
+        }
+        return Resolution.ok(qualified);
     }
 
     /**

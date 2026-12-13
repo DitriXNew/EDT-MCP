@@ -51,7 +51,7 @@ public class CommandInterfaceOwnershipTest
 
     private static SectionOwnership classify(String fqn, ObjectBelonging rootBelonging, Subsystem subsystem)
     {
-        return CommandInterfaceSupport.classify(CommandInterfaceAddress.parse(fqn), root(rootBelonging), subsystem);
+        return CommandSnapshots.classify(CommandInterfaceAddress.parse(fqn), root(rootBelonging), subsystem);
     }
 
     @Test
@@ -107,8 +107,8 @@ public class CommandInterfaceOwnershipTest
         own.setObjectBelonging(ObjectBelonging.NATIVE);
         CommonCommand adopted = MdClassFactory.eINSTANCE.createCommonCommand();
         adopted.setObjectBelonging(ObjectBelonging.ADOPTED);
-        assertTrue(CommandInterfaceSupport.ownedByExtension(own));
-        assertFalse(CommandInterfaceSupport.ownedByExtension(adopted));
+        assertTrue(CommandSnapshots.ownedByExtension(own));
+        assertFalse(CommandSnapshots.ownedByExtension(adopted));
     }
 
     @Test
@@ -122,8 +122,8 @@ public class CommandInterfaceOwnershipTest
         when(ofNative.eContainer()).thenReturn(nativeCatalog);
         StandardCommand ofAdopted = mock(StandardCommand.class);
         when(ofAdopted.eContainer()).thenReturn(adoptedCatalog);
-        assertTrue(CommandInterfaceSupport.ownedByExtension(ofNative));
-        assertFalse(CommandInterfaceSupport.ownedByExtension(ofAdopted));
+        assertTrue(CommandSnapshots.ownedByExtension(ofNative));
+        assertFalse(CommandSnapshots.ownedByExtension(ofAdopted));
     }
 
     @Test
@@ -134,14 +134,14 @@ public class CommandInterfaceOwnershipTest
         Catalog adoptedCatalog = MdClassFactory.eINSTANCE.createCatalog();
         adoptedCatalog.setObjectBelonging(ObjectBelonging.ADOPTED);
         adoptedCatalog.getCommands().add(command);
-        assertTrue(CommandInterfaceSupport.ownedByExtension(command));
+        assertTrue(CommandSnapshots.ownedByExtension(command));
     }
 
     @Test
     public void testUnresolvedAndMissingCommandsAreNotOwn()
     {
-        assertFalse(CommandInterfaceSupport.ownedByExtension(mock(UnresolvedCommand.class)));
-        assertFalse(CommandInterfaceSupport.ownedByExtension(null));
+        assertFalse(CommandSnapshots.ownedByExtension(mock(UnresolvedCommand.class)));
+        assertFalse(CommandSnapshots.ownedByExtension(null));
     }
     @Test
     public void testMainSectionCandidatesResolveBilingualNamesButRejectSynonymsAndForeignCommands()
@@ -163,11 +163,11 @@ public class CommandInterfaceOwnershipTest
         foreign.setObjectBelonging(ObjectBelonging.ADOPTED);
         config.getCommonCommands().add(foreign);
         org.junit.Assert.assertSame(own,
-            CommandInterfaceSupport.resolveMainSectionCommand(config, "CommonCommand.Печать")); //$NON-NLS-1$
+            MainSectionCommands.resolveMainSectionCommand(config, "CommonCommand.Печать")); //$NON-NLS-1$
         org.junit.Assert.assertSame(own,
-            CommandInterfaceSupport.resolveMainSectionCommand(config, "ОбщаяКоманда.Печать")); //$NON-NLS-1$
+            MainSectionCommands.resolveMainSectionCommand(config, "ОбщаяКоманда.Печать")); //$NON-NLS-1$
         org.junit.Assert.assertNull(
-            CommandInterfaceSupport.resolveMainSectionCommand(config, "CommonCommand.Print label")); //$NON-NLS-1$
+            MainSectionCommands.resolveMainSectionCommand(config, "CommonCommand.Print label")); //$NON-NLS-1$
         CommandInterfaceAddress address = CommandInterfaceAddress.parse(
             "Configuration.MainSectionCommandInterface"); //$NON-NLS-1$
         CommandInterfaceSection section = new CommandInterfaceSection(
@@ -176,17 +176,17 @@ public class CommandInterfaceOwnershipTest
         java.util.List<com.google.gson.JsonObject> entries = new java.util.ArrayList<>();
         com.google.gson.JsonParser.parseString("[{command:'ОбщаяКоманда.Печать', mainSection:'add'}]") //$NON-NLS-1$
             .getAsJsonArray().forEach(e -> entries.add(e.getAsJsonObject()));
-        CommandInterfaceSupport.addMainSectionCandidates(section, config, entries);
+        MainSectionCommands.addMainSectionCandidates(section, config, entries);
         CommandInterfaceSection.PlanResult ownPlan = section.plan(entries, ref -> null,
-            CommandInterfaceSupport.adoptedPolicy(address));
+            CommandPlanning.adoptedPolicy(address));
         org.junit.Assert.assertNull(ownPlan.error, ownPlan.error);
         assertEquals(1, ownPlan.plan.mainSection().size());
         entries.clear();
         com.google.gson.JsonParser.parseString("[{command:'CommonCommand.Base', mainSection:'add'}]") //$NON-NLS-1$
             .getAsJsonArray().forEach(e -> entries.add(e.getAsJsonObject()));
-        CommandInterfaceSupport.addMainSectionCandidates(section, config, entries);
+        MainSectionCommands.addMainSectionCandidates(section, config, entries);
         CommandInterfaceSection.PlanResult refused = section.plan(entries, ref -> null,
-            CommandInterfaceSupport.adoptedPolicy(address));
+            CommandPlanning.adoptedPolicy(address));
         org.junit.Assert.assertNull(refused.plan);
         assertTrue(refused.error, refused.error.contains("CommonCommand.Base")); //$NON-NLS-1$
         assertTrue(refused.error, refused.error.contains("only its own commands")); //$NON-NLS-1$

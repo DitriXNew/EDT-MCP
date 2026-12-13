@@ -109,7 +109,8 @@ public class WorkspaceProjectImportTest
     {
         wire();
         when(project.exists()).thenReturn(true);
-        when(project.getLocation()).thenReturn(IPath.fromOSString("/elsewhere/Fixture"));
+        IPath otherLocation = IPath.fromOSString("/elsewhere/Fixture");
+        when(project.getLocation()).thenReturn(otherLocation);
         try
         {
             WorkspaceProjectImport.register(workspace, folder, "Fixture", null);
@@ -117,7 +118,7 @@ public class WorkspaceProjectImportTest
         }
         catch (WorkspaceProjectImport.DescriptorChangedException e)
         {
-            assertTrue(e.getStatus().getMessage(), e.getStatus().getMessage().contains("/elsewhere/Fixture"));
+            assertTrue(e.getStatus().getMessage(), e.getStatus().getMessage().contains(otherLocation.toOSString()));
         }
         verify(project, never()).open(any());
         verify(project, never()).create(any(IProjectDescription.class), any());

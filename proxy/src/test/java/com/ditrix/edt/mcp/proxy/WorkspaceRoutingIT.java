@@ -40,15 +40,19 @@ public class WorkspaceRoutingIT
     @Before
     public void setUp() throws Exception
     {
-        ports = reserveFreePorts(3);
-        first = new FakeBackend(ports[0], List.of("ERP", "Unique"));
+        // Keep every scan to three ports, including the slot for the late workspace.
+        List<FakeBackend> started = FakeBackend.startAdjacent(
+            port -> new FakeBackend(port, List.of("ERP", "Unique")),
+            port -> new FakeBackend(port, List.of("ERP")),
+            port -> new FakeBackend(port, List.of("Third")));
+        first = started.get(0);
+        second = started.get(1);
+        third = started.get(2);
+        ports = new int[] {first.getPort(), second.getPort(), third.getPort()};
         first.setWorkspacePath(FIRST);
-        first.start();
-        second = new FakeBackend(ports[1], List.of("ERP"));
         second.setWorkspacePath(SECOND);
-        second.start();
         proxy = new ProxyFixture(ports[0], ports[2], 1);
-        proxy.start();
+        proxy.start(third::stop);
         client = new McpTestClient(proxy.port());
         client.handshake();
     }
@@ -327,7 +331,6 @@ public class WorkspaceRoutingIT
     {
         scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
         proxy.startPeriodicRefresh(scheduler);
-        third = new FakeBackend(ports[2], List.of("Third"));
         third.setWorkspacePath("/work/third");
         third.start();
         awaitBackendCount(3);

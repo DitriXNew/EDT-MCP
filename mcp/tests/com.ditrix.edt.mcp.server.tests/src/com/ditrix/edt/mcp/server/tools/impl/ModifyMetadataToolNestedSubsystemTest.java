@@ -24,6 +24,7 @@ import org.eclipse.emf.common.util.EList;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModificationTarget;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
@@ -79,7 +80,7 @@ public class ModifyMetadataToolNestedSubsystemTest
         return MetadataScope.ofConfiguration(configuration);
     }
 
-    // ---- the reflective view of ModifyMetadataTool.resolveModifyTarget ----------------------------
+    // ---- the reflective view of ModificationTarget.resolveModifyTarget ----------------------------
 
     private Resolved resolve(String fqn)
     {
@@ -92,7 +93,7 @@ public class ModifyMetadataToolNestedSubsystemTest
     {
         try
         {
-            Method method = ModifyMetadataTool.class.getDeclaredMethod(name, types);
+            Method method = ModificationTarget.class.getDeclaredMethod(name, types);
             method.setAccessible(true);
             return method.invoke(null, arguments);
         }

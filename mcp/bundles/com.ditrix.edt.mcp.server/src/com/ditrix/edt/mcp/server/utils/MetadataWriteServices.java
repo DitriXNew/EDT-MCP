@@ -3,13 +3,13 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import org.eclipse.core.resources.IProject;
+
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.platform.version.Version;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /** Service admission for metadata writes. */
@@ -36,9 +36,9 @@ public final class MetadataWriteServices
 
     public static MetadataWriteServices resolve(IProject project)
     {
-        IBmModelManager bmModelManager = Activator.getDefault().getBmModelManager();
-        IModelObjectFactory factory = Activator.getDefault().getModelObjectFactory();
-        IV8ProjectManager v8ProjectManager = Activator.getDefault().getV8ProjectManager();
+        IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
+        IModelObjectFactory factory = EdtAccess.projects().getModelObjectFactory();
+        IV8ProjectManager v8ProjectManager = EdtAccess.projects().getV8ProjectManager();
         if (bmModelManager == null || factory == null || v8ProjectManager == null)
         {
             return new MetadataWriteServices(null, null, null, ToolResult.error("The metadata write services " //$NON-NLS-1$

@@ -22,11 +22,11 @@ import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
-import org.eclipse.swt.widgets.Display;
 import org.eclipse.xtext.nodemodel.ILeafNode;
 import org.eclipse.xtext.nodemodel.INode;
 import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.bsl.model.DeclareStatement;
 import com._1c.g5.v8.dt.bsl.model.ExplicitVariable;
 import com._1c.g5.v8.dt.bsl.model.Function;
@@ -35,14 +35,18 @@ import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.model.Pragma;
 import com._1c.g5.v8.dt.bsl.model.RegionPreprocessor;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
+import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
+import com.ditrix.edt.mcp.server.utils.BslModuleModels;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslPreamble;
+import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.BslDuplicateMethods;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
@@ -148,7 +152,7 @@ public class GetModuleStructureTool implements IMcpTool
                     resultRef.set(ToolResult.error(refusal).toJson());
                     return;
                 }
-                Activator.logError("Error getting module structure via EMF", e); //$NON-NLS-1$
+                Log.error("Error getting module structure via EMF", e); //$NON-NLS-1$
                 resultRef.set(null); // Signal to try fallback
             }
         });
@@ -173,7 +177,7 @@ public class GetModuleStructureTool implements IMcpTool
         }
         IProject project = ctx.project();
 
-        Module module = BslModuleUtils.loadModule(project, modulePath);
+        Module module = BslModuleModels.loadModule(project, modulePath);
         if (module == null)
         {
             return ToolResult.error("BSL model is not available for '" + modulePath + "'\n" + //$NON-NLS-1$ //$NON-NLS-2$
@@ -501,7 +505,7 @@ public class GetModuleStructureTool implements IMcpTool
                 {
                     RegionInfo info = new RegionInfo();
                     info.name = region.getName();
-                    info.startLine = BslModuleUtils.getStartLine(region);
+                    info.startLine = BslSourceLocations.getStartLine(region);
                     info.endLine = computeRegionEndLine(sourceLines, info.startLine);
                     if (info.name != null && !info.name.isEmpty() && info.startLine > 0)
                     {
@@ -512,7 +516,7 @@ public class GetModuleStructureTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error collecting regions", e); //$NON-NLS-1$
+            Log.error("Error collecting regions", e); //$NON-NLS-1$
         }
 
         return regions;
@@ -592,14 +596,14 @@ public class GetModuleStructureTool implements IMcpTool
                     IFile file = ProjectContext.workspaceFile(new Path(platformString));
                     if (file != null && file.exists())
                     {
-                        return BslModuleUtils.readFileLines(file);
+                        return BslModuleText.readFileLines(file);
                     }
                 }
             }
         }
         catch (Exception e)
         {
-            Activator.logWarning("Failed to load source lines: " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("Failed to load source lines: " + e.getMessage()); //$NON-NLS-1$
         }
         return null; // NOSONAR null is a deliberate signal (omit/sentinel), not an empty collection
     }
@@ -616,11 +620,11 @@ public class GetModuleStructureTool implements IMcpTool
                 info.name = method.getName();
                 info.isFunction = method instanceof Function;
                 info.isExport = method.isExport();
-                info.startLine = BslModuleUtils.getStartLine(method);
-                info.endLine = BslModuleUtils.getEndLine(method);
+                info.startLine = BslSourceLocations.getStartLine(method);
+                info.endLine = BslSourceLocations.getEndLine(method);
 
                 // Collect parameters via shared utility
-                info.paramsString = BslModuleUtils.buildParamsString(method);
+                info.paramsString = BslMethodDescription.buildParamsString(method);
 
                 // Collect execution context from pragmas
                 info.executionContext = collectPragmas(method);
@@ -638,7 +642,7 @@ public class GetModuleStructureTool implements IMcpTool
             }
             catch (Exception e)
             {
-                Activator.logError("Error processing method: " + method.getName(), e); //$NON-NLS-1$
+                Log.error("Error processing method: " + method.getName(), e); //$NON-NLS-1$
             }
         }
 
@@ -768,7 +772,7 @@ public class GetModuleStructureTool implements IMcpTool
                         VariableInfo info = new VariableInfo();
                         info.name = var.getName();
                         info.isExport = var.isExport();
-                        info.line = BslModuleUtils.getStartLine(var);
+                        info.line = BslSourceLocations.getStartLine(var);
                         info.region = findContainingRegion(info.line, regions);
                         variables.add(info);
                     }
@@ -777,7 +781,7 @@ public class GetModuleStructureTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error collecting variables", e); //$NON-NLS-1$
+            Log.error("Error collecting variables", e); //$NON-NLS-1$
         }
         return variables;
     }
@@ -819,7 +823,7 @@ public class GetModuleStructureTool implements IMcpTool
         // Delegate to the shared helper, which uses the ADJACENCY policy:
         // the doc-comment block must be contiguous and immediately precede the
         // declaration; a blank line ends the block.
-        return BslModuleUtils.extractDocCommentText(sourceLines, methodStartLine);
+        return BslPreamble.extractDocCommentText(sourceLines, methodStartLine);
     }
 
     /**

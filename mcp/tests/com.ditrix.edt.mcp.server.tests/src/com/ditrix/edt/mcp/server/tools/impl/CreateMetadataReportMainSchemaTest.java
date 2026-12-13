@@ -17,6 +17,11 @@ import java.util.List;
 import org.eclipse.emf.ecore.EReference;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreationProperties;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreationPropertyTargets;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreationResult;
+import com.ditrix.edt.mcp.server.tools.metadata.write.MemberInitialization;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService;
 import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
 import com._1c.g5.v8.dt.metadata.mdclass.DataProcessor;
@@ -91,7 +96,7 @@ public class CreateMetadataReportMainSchemaTest
 
     @Test public void testSetAsDefaultRefusesACommonTemplate()
     {
-        String error = CreateMetadataTool.prepareMainSchema(null, MdClassPackage.Literals.COMMON_TEMPLATE,
+        String error = CreationPropertyTargets.prepareMainSchema(null, MdClassPackage.Literals.COMMON_TEMPLATE,
             "CommonTemplate.Shared919", props(true, null), null, Version.LATEST);
         assertNotNull(error);
         assertTrue(error, error.contains("Omit setAsDefault"));
@@ -128,7 +133,7 @@ public class CreateMetadataReportMainSchemaTest
     @Test public void testSetAsDefaultIsIgnoredForANonTemplateCreate()
     {
         CreateMetadataTool.Props props = props(true, null);
-        assertNull(CreateMetadataTool.prepareMainSchema(report(), MdClassPackage.Literals.REPORT_ATTRIBUTE,
+        assertNull(CreationPropertyTargets.prepareMainSchema(report(), MdClassPackage.Literals.REPORT_ATTRIBUTE,
             "Report.Sales919.Attribute.Amount", props, null, Version.LATEST));
         assertNull(props.templateType);
     }
@@ -149,7 +154,7 @@ public class CreateMetadataReportMainSchemaTest
         ExternalReport owner = MdClassFactory.eINSTANCE.createExternalReport();
         owner.setName("Ext919"); //$NON-NLS-1$
         EReference feature = (EReference)owner.eClass().getEStructuralFeature("templates"); //$NON-NLS-1$
-        BasicTemplate created = (BasicTemplate)CreateMetadataTool.createMemberChild(new CreateMetadataTool.MemberChildSpec(
+        BasicTemplate created = (BasicTemplate)MemberInitialization.createMemberChild(new MemberInitialization.MemberChildSpec(
             mock(IModelObjectFactory.class), feature.getEReferenceType(), owner, Version.LATEST, "Main", //$NON-NLS-1$
             props(true, TemplateType.DATA_COMPOSITION_SCHEMA), null, feature, null));
         assertSame(created, owner.getMainDataCompositionSchema());
@@ -200,7 +205,7 @@ public class CreateMetadataReportMainSchemaTest
 
     @Test public void testMessageNamesTheTemplateTypeAndTheMainSchema()
     {
-        String note = CreateMetadataTool.templateNote(MdClassPackage.Literals.TEMPLATE,
+        String note = CreationResult.templateNote(MdClassPackage.Literals.TEMPLATE,
             props(true, TemplateType.DATA_COMPOSITION_SCHEMA), "Report.Sales919.Template.Main");
         assertEquals(" (templateType DataCompositionSchema), set as the main data composition schema of Report.Sales919",
             note);
@@ -208,13 +213,13 @@ public class CreateMetadataReportMainSchemaTest
 
     @Test public void testMessageNamesTheSilentSpreadsheetDefault()
     {
-        assertEquals(" (templateType SpreadsheetDocument)", CreateMetadataTool.templateNote(
+        assertEquals(" (templateType SpreadsheetDocument)", CreationResult.templateNote(
             MdClassPackage.Literals.COMMON_TEMPLATE, props(false, null), "CommonTemplate.Shared919"));
     }
 
     @Test public void testMessageIsUnchangedForANonTemplate()
     {
-        assertEquals("", CreateMetadataTool.templateNote(MdClassPackage.Literals.REPORT, props(true, null),
+        assertEquals("", CreationResult.templateNote(MdClassPackage.Literals.REPORT, props(true, null),
             "Report.Sales919"));
     }
 
@@ -223,7 +228,7 @@ public class CreateMetadataReportMainSchemaTest
         JsonObject property = new JsonObject();
         property.addProperty("name", "type"); //$NON-NLS-1$ //$NON-NLS-2$
         property.addProperty("value", "DataCompositionSchema"); //$NON-NLS-1$ //$NON-NLS-2$
-        Method parse = CreateMetadataTool.class.getDeclaredMethod("parseProperties", List.class,
+        Method parse = CreateMetadataService.class.getDeclaredMethod("parseProperties", List.class,
             CreateMetadataTool.Props.class, MdNameNormalizer.Report.class);
         parse.setAccessible(true);
         CreateMetadataTool.Props templateProps = new CreateMetadataTool.Props();
@@ -240,7 +245,7 @@ public class CreateMetadataReportMainSchemaTest
         JsonObject property = new JsonObject();
         property.addProperty("name", "type"); //$NON-NLS-1$ //$NON-NLS-2$
         property.addProperty("value", "Color"); //$NON-NLS-1$ //$NON-NLS-2$
-        Method parse = CreateMetadataTool.class.getDeclaredMethod("parseProperties", List.class,
+        Method parse = CreateMetadataService.class.getDeclaredMethod("parseProperties", List.class,
             CreateMetadataTool.Props.class, MdNameNormalizer.Report.class);
         parse.setAccessible(true);
         String error = (String)parse.invoke(new CreateMetadataTool(), List.of(property),
@@ -252,18 +257,18 @@ public class CreateMetadataReportMainSchemaTest
 
     @Test public void testTemplateFqnDetectionIsBilingual()
     {
-        assertTrue(CreateMetadataTool.isTemplateFqn("Report.Sales.Template.Main")); //$NON-NLS-1$
-        assertTrue(CreateMetadataTool.isTemplateFqn("CommonTemplate.Print")); //$NON-NLS-1$
-        assertTrue(CreateMetadataTool.isTemplateFqn("Отчет.Sales.Макет.Main")); //$NON-NLS-1$
-        assertTrue(CreateMetadataTool.isTemplateFqn("ОбщийМакет.Print")); //$NON-NLS-1$
-        assertFalse(CreateMetadataTool.isTemplateFqn("StyleItem.Accent")); //$NON-NLS-1$
-        assertFalse(CreateMetadataTool.isTemplateFqn("Catalog.Template")); //$NON-NLS-1$
-        assertFalse(CreateMetadataTool.isTemplateFqn("Catalog.Goods.Attribute.Template")); //$NON-NLS-1$
+        assertTrue(CreationProperties.isTemplateFqn("Report.Sales.Template.Main")); //$NON-NLS-1$
+        assertTrue(CreationProperties.isTemplateFqn("CommonTemplate.Print")); //$NON-NLS-1$
+        assertTrue(CreationProperties.isTemplateFqn("Отчет.Sales.Макет.Main")); //$NON-NLS-1$
+        assertTrue(CreationProperties.isTemplateFqn("ОбщийМакет.Print")); //$NON-NLS-1$
+        assertFalse(CreationProperties.isTemplateFqn("StyleItem.Accent")); //$NON-NLS-1$
+        assertFalse(CreationProperties.isTemplateFqn("Catalog.Template")); //$NON-NLS-1$
+        assertFalse(CreationProperties.isTemplateFqn("Catalog.Goods.Attribute.Template")); //$NON-NLS-1$
     }
 
     @Test public void testRefusalOfAnotherPropertyCarriesNoTemplateHint()
     {
-        assertEquals("", CreateMetadataTool.templateTypeHint("fillChecking")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("", CreationProperties.templateTypeHint("fillChecking")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test public void testSchemaDescribesTheMainSchemaUseOfSetAsDefault()
@@ -306,14 +311,14 @@ public class CreateMetadataReportMainSchemaTest
 
     private static String prepare(org.eclipse.emf.ecore.EObject owner, String fqn, CreateMetadataTool.Props props)
     {
-        return CreateMetadataTool.prepareMainSchema(owner, MdClassPackage.Literals.TEMPLATE, fqn, props, null,
+        return CreationPropertyTargets.prepareMainSchema(owner, MdClassPackage.Literals.TEMPLATE, fqn, props, null,
             Version.LATEST);
     }
 
     private static BasicTemplate createTemplate(Report owner, CreateMetadataTool.Props props)
     {
         EReference feature = (EReference)owner.eClass().getEStructuralFeature("templates"); //$NON-NLS-1$
-        return (BasicTemplate)CreateMetadataTool.createMemberChild(new CreateMetadataTool.MemberChildSpec(
+        return (BasicTemplate)MemberInitialization.createMemberChild(new MemberInitialization.MemberChildSpec(
             mock(IModelObjectFactory.class), feature.getEReferenceType(), owner, Version.LATEST, "Main", //$NON-NLS-1$
             props, null, feature, null));
     }

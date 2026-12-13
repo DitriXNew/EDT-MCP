@@ -17,8 +17,8 @@ import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Text;
 
-import com.ditrix.edt.mcp.server.UserSignal;
-import com.ditrix.edt.mcp.server.UserSignal.SignalType;
+import com.ditrix.edt.mcp.server.execution.UserSignal;
+import com.ditrix.edt.mcp.server.execution.UserSignal.SignalType;
 
 /**
  * Dialog for sending a signal to the agent with preview and custom message option.

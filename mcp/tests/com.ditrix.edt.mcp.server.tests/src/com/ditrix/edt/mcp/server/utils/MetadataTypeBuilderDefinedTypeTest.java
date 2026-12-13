@@ -201,7 +201,7 @@ public class MetadataTypeBuilderDefinedTypeTest
         assertEquals(List.of("DynamicList"), asked); //$NON-NLS-1$
 
         TypeDescription form = McoreFactory.eINSTANCE.createTypeDescription();
-        String formError = MetadataTypeBuilder.addType(form, kind("DynamicList"), "DynamicList", provider, //$NON-NLS-1$ //$NON-NLS-2$
+        String formError = MetadataTypeDispatch.addType(form, kind("DynamicList"), "DynamicList", provider, //$NON-NLS-1$ //$NON-NLS-2$
             config, false, MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
         assertNotNull("a form attribute still refuses a list without its query", formError); //$NON-NLS-1$
         assertTrue(formError, formError.contains("queryText")); //$NON-NLS-1$
@@ -589,12 +589,12 @@ public class MetadataTypeBuilderDefinedTypeTest
             "Chart", named("Chart"))); //$NON-NLS-1$ //$NON-NLS-2$
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
 
-        String stored = MetadataTypeBuilder.addType(McoreFactory.eINSTANCE.createTypeDescription(),
+        String stored = MetadataTypeDispatch.addType(McoreFactory.eINSTANCE.createTypeDescription(),
             kind("SpreadsheetDocument"), "SpreadsheetDocument", provider, config, false, //$NON-NLS-1$ //$NON-NLS-2$
             MetadataTypeBuilder.TypeTarget.METADATA);
-        String dcsValue = MetadataTypeBuilder.addType(McoreFactory.eINSTANCE.createTypeDescription(),
+        String dcsValue = MetadataTypeDispatch.addType(McoreFactory.eINSTANCE.createTypeDescription(),
             kind("Chart"), "Chart", provider, config, false, MetadataTypeBuilder.TypeTarget.DCS_PARAMETER); //$NON-NLS-1$ //$NON-NLS-2$
-        String dcsCollection = MetadataTypeBuilder.addType(McoreFactory.eINSTANCE.createTypeDescription(),
+        String dcsCollection = MetadataTypeDispatch.addType(McoreFactory.eINSTANCE.createTypeDescription(),
             kind("ValueTable"), "ValueTable", provider, config, false, //$NON-NLS-1$ //$NON-NLS-2$
             MetadataTypeBuilder.TypeTarget.DCS_PARAMETER);
 

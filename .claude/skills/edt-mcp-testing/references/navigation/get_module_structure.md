@@ -4,7 +4,7 @@
 
 **Preconditions.**
 - Project open and fully indexed in EDT (workspace `D:\WS\EDT`, MCP on `:8765`). Test project: `TestConfiguration`.
-- No open editor / cursor position required — the tool loads the `Module` from the BSL EMF model via `BslModuleUtils.loadModule(project, modulePath)`, not from an editor. It does run on the SWT UI thread (`display.syncExec`), so avoid hammering other UI-thread tools concurrently.
+- No open editor / cursor position required — the tool loads the `Module` from the BSL EMF model via `BslModuleModels.loadModule(project, modulePath)`, not from an editor. It does run on the SWT UI thread (`display.syncExec`), so avoid hammering other UI-thread tools concurrently.
 - `modulePath` is `src/`-relative, forward-slashed, and ends at the `.bsl` file, e.g. `CommonModules/MyModule/Module.bsl` or `Configuration/ManagedApplicationModule.bsl`.
 - Does NOT mutate — no revert needed.
 

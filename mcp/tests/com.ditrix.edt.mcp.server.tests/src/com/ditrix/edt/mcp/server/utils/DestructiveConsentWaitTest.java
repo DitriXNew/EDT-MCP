@@ -20,8 +20,6 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.ConsentSettingsService;
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
 import com.ditrix.edt.mcp.server.preferences.PreferenceInitializer;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentArbiter;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
@@ -58,8 +56,8 @@ public class DestructiveConsentWaitTest
     @Test
     public void theDefaultWaitIs45Seconds()
     {
-        assertEquals(45, PreferenceConstants.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
-        assertEquals(45, store.getDefaultInt(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS));
+        assertEquals(45, ToolPreferences.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
+        assertEquals(45, store.getDefaultInt(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS));
         assertEquals(45, ConsentSettingsService.getInstance().getPromptWaitSeconds());
         assertEquals(45, DestructiveConsentGate.promptWaitSeconds());
     }
@@ -67,7 +65,7 @@ public class DestructiveConsentWaitTest
     @Test
     public void theGateWaitsWhatThePreferenceSays()
     {
-        store.setValue(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 90);
+        store.setValue(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 90);
         assertEquals(90, ConsentSettingsService.getInstance().getPromptWaitSeconds());
         assertEquals(90, DestructiveConsentGate.promptWaitSeconds());
     }
@@ -75,19 +73,19 @@ public class DestructiveConsentWaitTest
     @Test
     public void aStoredWaitIsClampedToItsBounds()
     {
-        store.setValue(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 10);
+        store.setValue(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 10);
         assertEquals(15, DestructiveConsentGate.promptWaitSeconds());
-        store.setValue(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 9999);
-        assertEquals(PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS,
+        store.setValue(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 9999);
+        assertEquals(ToolPreferences.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS,
             DestructiveConsentGate.promptWaitSeconds());
-        store.setValue(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, "garbage"); //$NON-NLS-1$
+        store.setValue(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, "garbage"); //$NON-NLS-1$
         assertEquals(45, DestructiveConsentGate.promptWaitSeconds());
     }
 
     @Test
     public void theClampKeepsInRangeValuesAndMovesTheRestToTheNearerBound()
     {
-        int max = PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS;
+        int max = ToolPreferences.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS;
         assertEquals(15, ConsentSettingsService.clampPromptWaitSeconds("15")); //$NON-NLS-1$
         assertEquals(30, ConsentSettingsService.clampPromptWaitSeconds(" 30 ")); //$NON-NLS-1$
         assertEquals(max, ConsentSettingsService.clampPromptWaitSeconds("600")); //$NON-NLS-1$

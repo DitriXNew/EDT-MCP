@@ -14,12 +14,12 @@ import java.util.function.Supplier;
 
 import org.eclipse.core.runtime.Adapters;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAccessManager;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAccessSettings;
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAccessSettings;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseAccess;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
-import com.ditrix.edt.mcp.server.Activator;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.infobases.IInfobaseApplication;
 
@@ -420,7 +420,7 @@ public final class InfobaseAccessSupport
             }
             catch (Exception e) // NOSONAR EDT model access — degrade to "no reference", never crash the caller
             {
-                Activator.logError("resolve infobase reference: getInfobase() failed for " + application.getId(), //$NON-NLS-1$
+                Log.error("resolve infobase reference: getInfobase() failed for " + application.getId(), //$NON-NLS-1$
                     e);
                 return null;
             }
@@ -471,7 +471,7 @@ public final class InfobaseAccessSupport
         }
         catch (Exception e) // NOSONAR credential lookup is optional; the command may not require auth
         {
-            Activator.logWarning("infobase access: stored credentials could not be read for " //$NON-NLS-1$
+            Log.warning("infobase access: stored credentials could not be read for " //$NON-NLS-1$
                 + application.getId() + ": " + PlatformFailures.describe(e)); //$NON-NLS-1$
             return NO_CREDENTIALS;
         }
@@ -610,7 +610,7 @@ public final class InfobaseAccessSupport
                     // Keep the platform diagnosis, cause chain and original stack frames in the EDT
                     // log. A scrubbed copy is attached because logging the original throwable would
                     // render its unsanitized messages again after the log line itself was scrubbed.
-                    Activator.logError("set credentials: updateSettings failed: " //$NON-NLS-1$
+                    Log.error("set credentials: updateSettings failed: " //$NON-NLS-1$
                         + diagnostic, scrubCredentialFailureForLog(e, requestedPassword));
                     return StoreResult.failed(message, ref);
                 }
@@ -629,7 +629,7 @@ public final class InfobaseAccessSupport
         catch (Exception e) // NOSONAR the completed write remains valid when verification cannot run
         {
             String failureType = e.getClass().getSimpleName();
-            Activator.logError("set credentials: resolveSettings failed after the write (" //$NON-NLS-1$
+            Log.error("set credentials: resolveSettings failed after the write (" //$NON-NLS-1$
                 + failureType + ")", null); //$NON-NLS-1$
             return StoreResult.notVerifiable(
                 "The settings were stored, but EDT could not read them back for verification (" //$NON-NLS-1$
@@ -653,7 +653,7 @@ public final class InfobaseAccessSupport
         catch (RuntimeException e)
         {
             String failureType = e.getClass().getSimpleName();
-            Activator.logError("set credentials: reading resolved settings failed (" //$NON-NLS-1$
+            Log.error("set credentials: reading resolved settings failed (" //$NON-NLS-1$
                 + failureType + ")", null); //$NON-NLS-1$
             return StoreResult.notVerifiable(
                 "The settings were stored, but EDT could not inspect their read-back (" //$NON-NLS-1$
@@ -882,7 +882,7 @@ public final class InfobaseAccessSupport
         }
         catch (Exception e) // NOSONAR probe must never crash the tool
         {
-            Activator.logError("infobase access: could not resolve IInfobaseAccessManager " //$NON-NLS-1$
+            Log.error("infobase access: could not resolve IInfobaseAccessManager " //$NON-NLS-1$
                 + "(a 1C platform may not be registered in EDT)", e); //$NON-NLS-1$
             return null;
         }

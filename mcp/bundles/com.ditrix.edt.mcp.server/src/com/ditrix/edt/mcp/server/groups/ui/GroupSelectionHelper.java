@@ -21,10 +21,10 @@ import org.eclipse.jface.viewers.TreeSelection;
 import org.eclipse.jface.viewers.TreeViewer;
 import org.eclipse.swt.widgets.Display;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.groups.GroupServices;
 import com.ditrix.edt.mcp.server.groups.IGroupService;
 import com.ditrix.edt.mcp.server.groups.model.Group;
-import com.ditrix.edt.mcp.server.tags.TagUtils;
+import com.ditrix.edt.mcp.server.navigator.NavigatorObjects;
 
 /**
  * Helper that restores selection for objects inside groups after search filter is cleared.
@@ -103,7 +103,7 @@ public class GroupSelectionHelper implements ISelectionChangedListener {
             return;
         }
         
-        IGroupService groupService = Activator.getGroupServiceStatic();
+        IGroupService groupService = GroupServices.current();
         if (groupService == null) {
             return;
         }
@@ -131,8 +131,8 @@ public class GroupSelectionHelper implements ISelectionChangedListener {
             Object element = it.next();
 
             if (element instanceof EObject eObject) {
-                IProject project = TagUtils.extractProject(eObject);
-                String fqn = TagUtils.extractFqn(eObject);
+                IProject project = NavigatorObjects.extractProject(eObject);
+                String fqn = NavigatorObjects.extractFqn(eObject);
 
                 if (project != null && fqn != null) {
                     Group group = groupService.findGroupForObject(project, fqn);
@@ -159,7 +159,7 @@ public class GroupSelectionHelper implements ISelectionChangedListener {
             return;
         }
         
-        IGroupService groupService = Activator.getGroupServiceStatic();
+        IGroupService groupService = GroupServices.current();
         if (groupService == null) {
             return;
         }
@@ -213,8 +213,8 @@ public class GroupSelectionHelper implements ISelectionChangedListener {
         if (!(element instanceof EObject eObject)) {
             return null;
         }
-        IProject project = TagUtils.extractProject(eObject);
-        String fqn = TagUtils.extractFqn(eObject);
+        IProject project = NavigatorObjects.extractProject(eObject);
+        String fqn = NavigatorObjects.extractFqn(eObject);
         if (project == null || fqn == null) {
             return null;
         }

@@ -6,14 +6,19 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import static com.ditrix.edt.mcp.server.utils.DcsTemplateAddresses.bindings;
+import static com.ditrix.edt.mcp.server.utils.DcsTemplateSummary.UNSET;
+import static com.ditrix.edt.mcp.server.utils.DcsTemplateSummary.count;
+import static com.ditrix.edt.mcp.server.utils.DcsTemplateSummary.groupFields;
+import static com.ditrix.edt.mcp.server.utils.DcsTemplateSummary.nameOf;
+import static com.ditrix.edt.mcp.server.utils.DcsTemplateSummary.orUnset;
+
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 import org.eclipse.emf.ecore.EObject;
-import org.eclipse.emf.ecore.EStructuralFeature;
 
-import com._1c.g5.v8.dt.dcs.model.core.DataCompositionField;
+import com.ditrix.edt.mcp.server.utils.DcsTemplateSummary.Body;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchema;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaGroupTemplate;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaTemplateDescription;
@@ -34,8 +39,6 @@ public final class DcsTemplateProjection
     static final String TEMPLATES = "templates"; //$NON-NLS-1$
     static final String GROUP_TEMPLATES = "groupTemplates"; //$NON-NLS-1$
     static final String GROUP_HEADER_TEMPLATES = "groupHeaderTemplates"; //$NON-NLS-1$
-
-    private static final String UNSET = "(unset)"; //$NON-NLS-1$
 
     private DcsTemplateProjection()
     {
@@ -80,7 +83,7 @@ public final class DcsTemplateProjection
             || namedCount(schema, name) != 1 ? Integer.toString(index) : name;
     }
 
-    private static int namedCount(DataCompositionSchema schema, String name)
+    static int namedCount(DataCompositionSchema schema, String name)
     {
         if (schema == null) return 1;
         int count = 0;
@@ -95,13 +98,13 @@ public final class DcsTemplateProjection
     static List<String> templateRows(DataCompositionSchema schema, String schemaAddress)
     {
         List<String> rows = new ArrayList<>();
-        String collection = DcsReadProjection.child(schemaAddress, TEMPLATES);
+        String collection = DcsReadFeatures.child(schemaAddress, TEMPLATES);
         for (int i = 0; i < schema.getTemplates().size(); i++)
         {
             DataCompositionSchemaTemplateDescription template = schema.getTemplates().get(i);
-            String address = DcsReadProjection.child(collection, templateSelector(schema, template, i));
+            String address = DcsReadFeatures.child(collection, templateSelector(schema, template, i));
             rows.add(MarkdownUtils.tableRow(
-                DcsReadProjection.boundedTableCell(nameOf(template), address), summary(template),
+                DcsCollectionPages.boundedTableCell(nameOf(template), address), summary(template),
                 address));
         }
         return rows;
@@ -113,12 +116,12 @@ public final class DcsTemplateProjection
     {
         List<DataCompositionSchemaGroupTemplate> bindings = bindings(schema, collectionName);
         List<String> rows = new ArrayList<>();
-        String collection = DcsReadProjection.child(schemaAddress, collectionName);
+        String collection = DcsReadFeatures.child(schemaAddress, collectionName);
         for (int i = 0; i < bindings.size(); i++)
         {
-            String address = DcsReadProjection.child(collection, Integer.toString(i));
+            String address = DcsReadFeatures.child(collection, Integer.toString(i));
             rows.add(MarkdownUtils.tableRow(address,
-                DcsReadProjection.boundedTableCell(binding(bindings.get(i)), address)));
+                DcsCollectionPages.boundedTableCell(binding(bindings.get(i)), address)));
         }
         return rows;
     }
@@ -142,297 +145,5 @@ public final class DcsTemplateProjection
         }
         return grouping + " · " + (binding.getTemplateType() == null ? UNSET //$NON-NLS-1$
             : binding.getTemplateType().getLiteral()) + " → " + orUnset(binding.getTemplate()); //$NON-NLS-1$
-    }
-
-    /**
-     * Appends the template or binding page sections after the node's property table.
-     *
-     * @param result the node page being rendered
-     * @param node a template description or a grouping binding
-     * @param nodeAddress the node's canonical address
-     * @param schemaAddress the canonical address of the schema that contains it
-     */
-    static void appendNode(StringBuilder result, EObject node, String nodeAddress,
-        String schemaAddress)
-    {
-        EObject owner = node.eContainer();
-        DataCompositionSchema schema = owner instanceof DataCompositionSchema
-            ? (DataCompositionSchema)owner : null;
-        if (node instanceof DataCompositionSchemaTemplateDescription)
-        {
-            appendTemplate(result, (DataCompositionSchemaTemplateDescription)node, schema,
-                nodeAddress, schemaAddress);
-        }
-        else if (node instanceof DataCompositionSchemaGroupTemplate)
-        {
-            appendBinding(result, (DataCompositionSchemaGroupTemplate)node, schema, nodeAddress,
-                schemaAddress);
-        }
-    }
-
-    private static void appendTemplate(StringBuilder result,
-        DataCompositionSchemaTemplateDescription template, DataCompositionSchema schema,
-        String nodeAddress, String schemaAddress)
-    {
-        Body body = Body.of(template);
-        result.append("## Template\n\n") //$NON-NLS-1$
-            .append("The area body (rows, cells, their items and appearance) is summarised here and ") //$NON-NLS-1$
-            .append("printed under Body; the stored XML is read with format='xml' on the bare schema ") //$NON-NLS-1$
-            .append("root `").append(schemaAddress).append("`.\n\n") //$NON-NLS-1$ //$NON-NLS-2$
-            .append(MarkdownUtils.tableHeader("Property", "Value")) //$NON-NLS-1$ //$NON-NLS-2$
-            .append(MarkdownUtils.tableRow("Body", //$NON-NLS-1$
-                body.node == null ? "(none)" : body.node.eClass().getName())) //$NON-NLS-1$
-            .append(MarkdownUtils.tableRow("Rows", Integer.toString(body.rows))) //$NON-NLS-1$
-            .append(MarkdownUtils.tableRow("Cells", Integer.toString(body.cells))) //$NON-NLS-1$
-            .append(MarkdownUtils.tableRow("Parameters", Integer.toString(body.parameters.size()))) //$NON-NLS-1$
-            .append('\n');
-
-        result.append("## Template parameters\n\n"); //$NON-NLS-1$
-        if (body.parameters.isEmpty())
-        {
-            result.append("_(no parameters)_\n\n"); //$NON-NLS-1$
-        }
-        else
-        {
-            result.append(MarkdownUtils.tableHeader("Name", "Kind", "Expression")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            for (Object item : body.parameters)
-            {
-                EObject parameter = asEObject(item);
-                if (parameter == null) continue;
-                result.append(MarkdownUtils.tableRow(
-                    DcsReadProjection.boundedTableCell(orUnset(string(parameter, "name")), nodeAddress), //$NON-NLS-1$
-                    parameter.eClass().getName(),
-                    DcsReadProjection.boundedTableCell(parameterExpression(parameter), nodeAddress)));
-            }
-            result.append('\n');
-        }
-
-        appendBody(result, template);
-
-        result.append("## Grouping bindings\n\n"); //$NON-NLS-1$
-        List<String> bound = new ArrayList<>();
-        String name = template.getName();
-        if (schema != null && name != null && !name.isEmpty())
-        {
-            for (String collectionName : List.of(GROUP_TEMPLATES, GROUP_HEADER_TEMPLATES))
-            {
-                List<DataCompositionSchemaGroupTemplate> bindings = bindings(schema, collectionName);
-                String collection = DcsReadProjection.child(schemaAddress, collectionName);
-                for (int i = 0; i < bindings.size(); i++)
-                {
-                    DataCompositionSchemaGroupTemplate binding = bindings.get(i);
-                    if (name.equals(binding.getTemplate()))
-                    {
-                        String address = DcsReadProjection.child(collection, Integer.toString(i));
-                        bound.add(MarkdownUtils.tableRow(address,
-                            DcsReadProjection.boundedTableCell(binding(binding), address)));
-                    }
-                }
-            }
-        }
-        if (bound.isEmpty())
-        {
-            result.append("_(no grouping binds this template)_\n"); //$NON-NLS-1$
-            return;
-        }
-        int namesakes = namedCount(schema, name);
-        if (namesakes > 1)
-        {
-            // A binding names its template, so it cannot tell same-named templates apart.
-            result.append(MarkdownUtils.escapeMarkdown(ambiguity(namesakes, name)))
-                .append(", so these bindings do not tell them apart.\n\n"); //$NON-NLS-1$
-        }
-        result.append(MarkdownUtils.tableHeader("Address", "Binding")); //$NON-NLS-1$ //$NON-NLS-2$
-        bound.forEach(result::append);
-    }
-
-    /**
-     * The node's body as the writer accepts it: what {@code replace} restates and what
-     * {@code rows}/{@code parameters} replace. A member with no body form is shown as
-     * {@code {"unsupported": ...}}; the write that would discard it is refused.
-     */
-    private static void appendBody(StringBuilder result, EObject node)
-    {
-        DcsTemplateBody.Restatement restated = DcsTemplateBody.restate(node);
-        String json = DcsTemplateBody.json(restated.body);
-        String fence = fence(json);
-        result.append("## Body\n\n") //$NON-NLS-1$
-            .append("The body action='replace' accepts here, and the form rows/parameters take in ") //$NON-NLS-1$
-            .append("an update. A value shown as {\"unsupported\": ...} has no body form.\n\n") //$NON-NLS-1$
-            .append(fence).append("json\n").append(json).append('\n').append(fence).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /** A code fence longer than any backtick run inside {@code text}. */
-    private static String fence(String text)
-    {
-        int longest = 0;
-        int run = 0;
-        for (int i = 0; i < text.length(); i++)
-        {
-            run = text.charAt(i) == '`' ? run + 1 : 0;
-            longest = Math.max(longest, run);
-        }
-        return "`".repeat(Math.max(3, longest + 1)); //$NON-NLS-1$
-    }
-
-    private static void appendBinding(StringBuilder result,
-        DataCompositionSchemaGroupTemplate binding, DataCompositionSchema schema,
-        String nodeAddress, String schemaAddress)
-    {
-        String fields = groupFields(binding);
-        result.append("## Grouping binding\n\n") //$NON-NLS-1$
-            .append(MarkdownUtils.tableHeader("Property", "Value")) //$NON-NLS-1$ //$NON-NLS-2$
-            .append(MarkdownUtils.tableRow("Group fields", //$NON-NLS-1$
-                DcsReadProjection.boundedTableCell(fields.isEmpty() ? "(none)" : fields, nodeAddress))) //$NON-NLS-1$
-            .append(MarkdownUtils.tableRow("Template address", //$NON-NLS-1$
-                DcsReadProjection.boundedTableCell(templateAddress(binding.getTemplate(), schema,
-                    schemaAddress), nodeAddress)))
-            .append('\n');
-        appendBody(result, binding);
-    }
-
-    /** The area body of one template and the counts a read reports for it. */
-    private static final class Body
-    {
-        final EObject node;
-        final int rows;
-        final int cells;
-        final List<?> parameters;
-
-        private Body(EObject node, int rows, int cells, List<?> parameters)
-        {
-            this.node = node;
-            this.rows = rows;
-            this.cells = cells;
-            this.parameters = parameters;
-        }
-
-        static Body of(EObject template)
-        {
-            EObject node = asEObject(feature(template, "template")); //$NON-NLS-1$
-            int rows = 0;
-            int cells = 0;
-            for (Object item : list(node, "items")) //$NON-NLS-1$
-            {
-                rows++;
-                cells += list(asEObject(item), "cells").size(); //$NON-NLS-1$
-            }
-            return new Body(node, rows, cells, list(template, "parameters")); //$NON-NLS-1$
-        }
-    }
-
-    private static String templateAddress(String name, DataCompositionSchema schema,
-        String schemaAddress)
-    {
-        if (name == null || name.isEmpty())
-        {
-            return UNSET;
-        }
-        List<String> matches = namedAddresses(name, schema, schemaAddress);
-        if (matches.isEmpty())
-        {
-            return "(no template named '" + name + "' in this schema)"; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        return matches.size() == 1 ? matches.get(0)
-            : "(ambiguous: " + ambiguity(matches.size(), name) + ": " //$NON-NLS-1$ //$NON-NLS-2$
-                + String.join(", ", matches) + ")"; //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /** The addresses of every template whose name is exactly {@code name}, in model order. */
-    private static List<String> namedAddresses(String name, DataCompositionSchema schema,
-        String schemaAddress)
-    {
-        List<String> result = new ArrayList<>();
-        if (schema == null) return result;
-        String collection = DcsReadProjection.child(schemaAddress, TEMPLATES);
-        for (int i = 0; i < schema.getTemplates().size(); i++)
-        {
-            DataCompositionSchemaTemplateDescription template = schema.getTemplates().get(i);
-            if (name.equals(template.getName()))
-            {
-                result.add(DcsReadProjection.child(collection, templateSelector(schema, template, i)));
-            }
-        }
-        return result;
-    }
-
-    private static String ambiguity(int count, String name)
-    {
-        return count + " templates are named '" + name + "'"; //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    private static String parameterExpression(EObject parameter)
-    {
-        EStructuralFeature expression = parameter.eClass().getEStructuralFeature("expression"); //$NON-NLS-1$
-        if (expression != null)
-        {
-            Object value = parameter.eGet(expression);
-            return value == null ? "" : value.toString(); //$NON-NLS-1$
-        }
-        EStructuralFeature fields = parameter.eClass().getEStructuralFeature("fieldExpression"); //$NON-NLS-1$
-        if (fields != null)
-        {
-            return "(details: " + count(list(parameter, "fieldExpression").size(), //$NON-NLS-1$ //$NON-NLS-2$
-                "field expression") + ")"; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        return ""; //$NON-NLS-1$
-    }
-
-    @SuppressWarnings("unchecked")
-    private static List<DataCompositionSchemaGroupTemplate> bindings(DataCompositionSchema schema,
-        String collectionName)
-    {
-        Object value = feature(schema, collectionName);
-        return value instanceof List<?> ? (List<DataCompositionSchemaGroupTemplate>)value
-            : Collections.<DataCompositionSchemaGroupTemplate> emptyList();
-    }
-
-    private static String groupFields(DataCompositionSchemaGroupTemplate binding)
-    {
-        List<String> values = new ArrayList<>();
-        for (DataCompositionField field : binding.getGroupFields())
-        {
-            values.add(field == null || field.getValue() == null ? UNSET : field.getValue());
-        }
-        return String.join(", ", values); //$NON-NLS-1$
-    }
-
-    private static String nameOf(DataCompositionSchemaTemplateDescription template)
-    {
-        return orUnset(template.getName());
-    }
-
-    private static String orUnset(String value)
-    {
-        return value == null || value.isEmpty() ? UNSET : value;
-    }
-
-    private static String count(int count, String noun)
-    {
-        return count + " " + noun + (count == 1 ? "" : "s"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-    }
-
-    private static Object feature(EObject object, String name)
-    {
-        if (object == null) return null;
-        EStructuralFeature feature = object.eClass().getEStructuralFeature(name);
-        return feature == null ? null : object.eGet(feature);
-    }
-
-    private static String string(EObject object, String name)
-    {
-        Object value = feature(object, name);
-        return value == null ? "" : value.toString(); //$NON-NLS-1$
-    }
-
-    private static List<?> list(EObject object, String name)
-    {
-        Object value = feature(object, name);
-        return value instanceof List<?> ? (List<?>)value : Collections.emptyList();
-    }
-
-    private static EObject asEObject(Object value)
-    {
-        return value instanceof EObject ? (EObject)value : null;
     }
 }

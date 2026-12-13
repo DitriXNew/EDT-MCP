@@ -32,13 +32,12 @@ import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.junit.Test;
-
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings.ParameterDef;
-import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
 
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings.ParameterDef;
+import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanCollection;

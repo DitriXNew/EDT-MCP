@@ -33,7 +33,7 @@ import org.eclipse.ui.navigator.INavigatorFilterService;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 
 /**
  * Unit tests for the workbench-free Navigator content/filter seam.
@@ -59,7 +59,7 @@ public class NavigatorEnhancementManagerTest
         assertTrue("Enhance Navigator must default to true", //$NON-NLS-1$
             PreferenceConstants.DEFAULT_ENHANCE_NAVIGATOR);
         assertTrue("an uninitialized preference store must use the true default", //$NON-NLS-1$
-            NavigatorEnhancementManager.isEnabled(store));
+            NavigatorGroupPreferences.isEnabled(store));
 
         INavigatorActivationService activationService = mock(INavigatorActivationService.class);
         INavigatorFilterService filterService = mock(INavigatorFilterService.class);
@@ -86,7 +86,7 @@ public class NavigatorEnhancementManagerTest
         when(filterService.getVisibleFilters(true))
             .thenReturn(new ViewerFilter[] { groupedObjectsFilter });
 
-        NavigatorEnhancementManager.applyPreference(store, contentService, viewer);
+        NavigatorGroupPreferences.applyPreference(store, contentService, viewer);
 
         ArgumentCaptor<String[]> contentIds = ArgumentCaptor.forClass(String[].class);
         verify(activationService).activateExtensions(contentIds.capture(), eq(false));
@@ -116,7 +116,7 @@ public class NavigatorEnhancementManagerTest
             PreferenceConstants.DEFAULT_ENHANCE_NAVIGATOR);
         store.setValue(PreferenceConstants.PREF_ENHANCE_NAVIGATOR, false);
         assertFalse("the stored false value must override the true default", //$NON-NLS-1$
-            NavigatorEnhancementManager.isEnabled(store));
+            NavigatorGroupPreferences.isEnabled(store));
 
         INavigatorActivationService activationService = mock(INavigatorActivationService.class);
         INavigatorFilterService filterService = mock(INavigatorFilterService.class);
@@ -144,7 +144,7 @@ public class NavigatorEnhancementManagerTest
         when(filterService.getVisibleFilters(true))
             .thenReturn(new ViewerFilter[] { groupedObjectsFilter });
 
-        NavigatorEnhancementManager.applyPreference(store, contentService, viewer);
+        NavigatorGroupPreferences.applyPreference(store, contentService, viewer);
 
         ArgumentCaptor<String[]> contentIds = ArgumentCaptor.forClass(String[].class);
         verify(activationService).deactivateExtensions(contentIds.capture(), eq(false));
@@ -189,7 +189,7 @@ public class NavigatorEnhancementManagerTest
         when(filterService.getViewerFilter(groupedObjectsDescriptor))
             .thenReturn(groupedObjectsFilter);
 
-        NavigatorEnhancementManager.applyPreference(store, contentService, viewer);
+        NavigatorGroupPreferences.applyPreference(store, contentService, viewer);
 
         verify(filterService, never()).setActiveFilterIds(any(String[].class));
         verify(viewer).removeFilter(groupedObjectsFilter);
@@ -220,7 +220,7 @@ public class NavigatorEnhancementManagerTest
         when(filterService.getVisibleFilterDescriptors())
             .thenReturn(new ICommonFilterDescriptor[] { edtDescriptor });
 
-        NavigatorEnhancementManager.applyPreference(store, contentService, viewer);
+        NavigatorGroupPreferences.applyPreference(store, contentService, viewer);
 
         verify(activationService, never()).activateExtensions(any(String[].class), anyBoolean());
         verify(activationService, never()).deactivateExtensions(any(String[].class), anyBoolean());
@@ -237,7 +237,7 @@ public class NavigatorEnhancementManagerTest
         when(filterService.getViewerFilter(groupedObjectsDescriptor))
             .thenReturn(groupedObjectsFilter);
 
-        NavigatorEnhancementManager.applyPreference(store, contentService, viewer);
+        NavigatorGroupPreferences.applyPreference(store, contentService, viewer);
 
         ArgumentCaptor<String[]> contentIds = ArgumentCaptor.forClass(String[].class);
         verify(activationService).deactivateExtensions(contentIds.capture(), eq(false));

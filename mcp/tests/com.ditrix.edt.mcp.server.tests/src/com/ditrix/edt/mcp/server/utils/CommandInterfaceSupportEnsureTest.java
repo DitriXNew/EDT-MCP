@@ -61,7 +61,7 @@ public class CommandInterfaceSupportEnsureTest
     @Test
     public void testBothCommandInterfacesAreAttachedOnceUnderThePlatformsFqns()
     {
-        CommandInterfaceSupport.Ensured ensured = CommandInterfaceSupport.ensureConfigurationCommandInterfaces(tx,
+        CommandInterfaceSupport.Ensured ensured = CommandInitialization.ensureConfigurationCommandInterfaces(tx,
             generator);
 
         assertNull(ensured.skipped);
@@ -78,7 +78,7 @@ public class CommandInterfaceSupportEnsureTest
     {
         when(tx.getTopObjectByFqn(CI_FQN)).thenReturn((IBmObject)CmiFactory.eINSTANCE.createCommandInterface());
 
-        CommandInterfaceSupport.Ensured ensured = CommandInterfaceSupport.ensureConfigurationCommandInterfaces(tx,
+        CommandInterfaceSupport.Ensured ensured = CommandInitialization.ensureConfigurationCommandInterfaces(tx,
             generator);
 
         assertEquals("both are reported, so both are exported", Arrays.asList(CI_FQN, MAIN_FQN), ensured.fqns); //$NON-NLS-1$
@@ -92,7 +92,7 @@ public class CommandInterfaceSupportEnsureTest
     {
         IBmTransaction early = mock(IBmTransaction.class);
 
-        CommandInterfaceSupport.Ensured ensured = CommandInterfaceSupport.ensureConfigurationCommandInterfaces(early,
+        CommandInterfaceSupport.Ensured ensured = CommandInitialization.ensureConfigurationCommandInterfaces(early,
             generator);
 
         assertNotNull("a slow create can reach this before EDT attached the root", ensured.skipped); //$NON-NLS-1$
@@ -104,7 +104,7 @@ public class CommandInterfaceSupportEnsureTest
     @Test
     public void testAMissingFqnGeneratorIsSkippedNotThrown()
     {
-        CommandInterfaceSupport.Ensured ensured = CommandInterfaceSupport.ensureConfigurationCommandInterfaces(tx,
+        CommandInterfaceSupport.Ensured ensured = CommandInitialization.ensureConfigurationCommandInterfaces(tx,
             null);
 
         assertNotNull(ensured.skipped);

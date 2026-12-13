@@ -15,7 +15,7 @@ import org.eclipse.core.resources.IResource;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.AdoptedModuleState;
-import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.BslSyntaxDiagnostics;
 import com.ditrix.edt.mcp.server.utils.BslSyntaxDiagnostics.Check;
 import com.ditrix.edt.mcp.server.utils.BslSyntaxDiagnostics.Error;
@@ -71,7 +71,7 @@ public class WriteModuleSourceSyntaxErrorsTest
             assertTrue(committed.get());
             assertArrayEquals(output, module.disk);
             assertEquals(ContentHash.of(badLine + "\r\n"), hash.get()); //$NON-NLS-1$
-            var report = check.finish(BslModuleUtils.decodeWrittenText(module.file(), module.disk));
+            var report = check.finish(BslModuleText.decodeWrittenText(module.file(), module.disk));
             assertNull(report.failure());
             assertEquals(List.of(error), report.errors());
             assertTrue(response(false, report).contains("1 new syntax error")); //$NON-NLS-1$
@@ -97,7 +97,7 @@ public class WriteModuleSourceSyntaxErrorsTest
             new AtomicBoolean(), committed, new AtomicReference<>());
         assertTrue(committed.get());
         assertArrayEquals(output, module.disk);
-        assertTrue(check.finish(BslModuleUtils.decodeWrittenText(module.file(), module.disk)).errors().isEmpty());
+        assertTrue(check.finish(BslModuleText.decodeWrittenText(module.file(), module.disk)).errors().isEmpty());
     }
 
     @Test

@@ -27,7 +27,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.DataProcessor;
 import com._1c.g5.v8.dt.moxel.MoxelFactory;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringSettings;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringOperationDescriptor;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 public class SpreadsheetRenameRepairTest
 {

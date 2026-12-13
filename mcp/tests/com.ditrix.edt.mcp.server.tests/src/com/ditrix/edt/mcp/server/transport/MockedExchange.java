@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.Headers;

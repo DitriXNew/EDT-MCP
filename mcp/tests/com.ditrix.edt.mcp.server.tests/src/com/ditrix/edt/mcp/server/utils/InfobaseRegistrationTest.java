@@ -20,7 +20,6 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseManager;
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationContext;
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationSettings;
 import com._1c.g5.v8.dt.platform.services.model.ModelFactory;
-import com.ditrix.edt.mcp.server.utils.git.BranchContexts;
 
 public class InfobaseRegistrationTest
 {
@@ -71,9 +70,11 @@ public class InfobaseRegistrationTest
         var reference = new ServerInfobaseTarget("host", "base").reference("test"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         var context = BranchContexts.toContext("feat/original"); //$NON-NLS-1$
         when(infobases.getLoadStatus()).thenReturn(org.eclipse.core.runtime.Status.OK_STATUS);
-        when(infobases.findInfobaseByUuid(reference.getUuid())).thenReturn(
-            java.util.Optional.of(reference), java.util.Optional.of(reference),
-            java.util.Optional.of(reference), java.util.Optional.empty());
+        when(infobases.findInfobaseByUuid(reference.getUuid()))
+            .thenReturn(java.util.Optional.of(reference))
+            .thenReturn(java.util.Optional.of(reference))
+            .thenReturn(java.util.Optional.of(reference))
+            .thenReturn(java.util.Optional.empty());
         doThrow(new IllegalStateException("secret")).when(associations).dissociate(project, reference, context); //$NON-NLS-1$
         boolean[] cleared = {false};
         var result = InfobaseRegistration.rollback(associations, infobases, project, reference, context,
@@ -152,8 +153,9 @@ public class InfobaseRegistrationTest
         when(manager.getAll()).thenReturn(List.of());
         when(manager.getLoadStatus()).thenReturn(org.eclipse.core.runtime.Status.OK_STATUS);
         doThrow(new IllegalStateException("listener failed")).when(manager).add(reference, null); //$NON-NLS-1$
-        when(manager.findInfobaseByUuid(reference.getUuid())).thenReturn(
-            java.util.Optional.of(loaded), java.util.Optional.empty());
+        when(manager.findInfobaseByUuid(reference.getUuid()))
+            .thenReturn(java.util.Optional.of(loaded))
+            .thenReturn(java.util.Optional.empty());
         var error = InfobaseRegistration.add(manager, reference);
         assertNotNull(error);
         assertTrue(error, error.contains("entry removed")); //$NON-NLS-1$

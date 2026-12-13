@@ -12,7 +12,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-import com.ditrix.edt.mcp.server.utils.DaemonThreads;
+import com.ditrix.edt.mcp.server.host.DaemonThreads;
 
 /**
  * The two-thread race of the tests: two steps that start together, released by one barrier, as often as

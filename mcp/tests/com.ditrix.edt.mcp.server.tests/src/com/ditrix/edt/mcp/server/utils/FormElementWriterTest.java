@@ -15,14 +15,12 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.core.runtime.IStatus;
@@ -59,7 +57,7 @@ import com.ditrix.edt.mcp.server.utils.FormElementWriter.FormObjectRef;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter.Kind;
 
 /**
- * Tests the pure, model-independent logic of {@link FormElementWriter}: the bilingual kind-token map,
+ * Tests form writers against a dynamic model, including the bilingual kind-token map,
  * the form-member FQN parser, and the reflective EMF write path (button/command creation, the
  * AutoCommandBar parent, the command Action handler) against a dynamic EMF model shaped like a managed
  * form. The behaviour on the real {@code com._1c.g5.v8.dt.form.model} package is covered by the e2e
@@ -78,17 +76,17 @@ public class FormElementWriterTest
     @Test
     public void testKindForEnglishTokens()
     {
-        assertEquals(Kind.ATTRIBUTE, FormElementWriter.kindForToken("Attribute")); //$NON-NLS-1$
-        assertEquals(Kind.ATTRIBUTE, FormElementWriter.kindForToken("attributes")); //$NON-NLS-1$
-        assertEquals(Kind.COMMAND, FormElementWriter.kindForToken("Command")); //$NON-NLS-1$
-        assertEquals(Kind.GROUP, FormElementWriter.kindForToken("group")); //$NON-NLS-1$
-        assertEquals(Kind.DECORATION, FormElementWriter.kindForToken("Decoration")); //$NON-NLS-1$
-        assertEquals(Kind.FIELD, FormElementWriter.kindForToken("Field")); //$NON-NLS-1$
-        assertEquals(Kind.BUTTON, FormElementWriter.kindForToken("Button")); //$NON-NLS-1$
-        assertEquals(Kind.TABLE, FormElementWriter.kindForToken("Table")); //$NON-NLS-1$
+        assertEquals(Kind.ATTRIBUTE, FormKindTokens.kindForToken("Attribute")); //$NON-NLS-1$
+        assertEquals(Kind.ATTRIBUTE, FormKindTokens.kindForToken("attributes")); //$NON-NLS-1$
+        assertEquals(Kind.COMMAND, FormKindTokens.kindForToken("Command")); //$NON-NLS-1$
+        assertEquals(Kind.GROUP, FormKindTokens.kindForToken("group")); //$NON-NLS-1$
+        assertEquals(Kind.DECORATION, FormKindTokens.kindForToken("Decoration")); //$NON-NLS-1$
+        assertEquals(Kind.FIELD, FormKindTokens.kindForToken("Field")); //$NON-NLS-1$
+        assertEquals(Kind.BUTTON, FormKindTokens.kindForToken("Button")); //$NON-NLS-1$
+        assertEquals(Kind.TABLE, FormKindTokens.kindForToken("Table")); //$NON-NLS-1$
         // The form PARAMETER - singular and plural, like every other kind (issue #396).
-        assertEquals(Kind.PARAMETER, FormElementWriter.kindForToken("Parameter")); //$NON-NLS-1$
-        assertEquals(Kind.PARAMETER, FormElementWriter.kindForToken("parameters")); //$NON-NLS-1$
+        assertEquals(Kind.PARAMETER, FormKindTokens.kindForToken("Parameter")); //$NON-NLS-1$
+        assertEquals(Kind.PARAMETER, FormKindTokens.kindForToken("parameters")); //$NON-NLS-1$
     }
 
     /**
@@ -101,47 +99,47 @@ public class FormElementWriterTest
     {
         String ruSingular = fromCp(0x043f, 0x0430, 0x0440, 0x0430, 0x043c, 0x0435, 0x0442, 0x0440);
         String ruPlural = fromCp(0x043f, 0x0430, 0x0440, 0x0430, 0x043c, 0x0435, 0x0442, 0x0440, 0x044b);
-        assertEquals(Kind.PARAMETER, FormElementWriter.kindForToken(ruSingular));
-        assertEquals(Kind.PARAMETER, FormElementWriter.kindForToken(ruPlural));
+        assertEquals(Kind.PARAMETER, FormKindTokens.kindForToken(ruSingular));
+        assertEquals(Kind.PARAMETER, FormKindTokens.kindForToken(ruPlural));
         // Case-insensitively, as every other kind token resolves.
-        assertEquals(Kind.PARAMETER, FormElementWriter.kindForToken("PARAMETER")); //$NON-NLS-1$
+        assertEquals(Kind.PARAMETER, FormKindTokens.kindForToken("PARAMETER")); //$NON-NLS-1$
         assertEquals(Kind.PARAMETER,
-            FormElementWriter.kindForToken(ruSingular.toUpperCase(java.util.Locale.ROOT)));
+            FormKindTokens.kindForToken(ruSingular.toUpperCase(java.util.Locale.ROOT)));
 
         // All four spellings are EXPORTED too, so the marker-location filter and the shared
         // nested-kind catalogue see the same set the resolver accepts.
-        List<String> tokens = FormElementWriter.tokensForKind(Kind.PARAMETER);
+        List<String> tokens = FormKindTokens.tokensForKind(Kind.PARAMETER);
         assertTrue(tokens.toString(), tokens.contains("parameter")); //$NON-NLS-1$
         assertTrue(tokens.toString(), tokens.contains("parameters")); //$NON-NLS-1$
         assertTrue(tokens.toString(), tokens.contains(ruSingular));
         assertTrue(tokens.toString(), tokens.contains(ruPlural));
 
         // A parameter is NOT an attribute: the two nearest data kinds must stay distinct.
-        assertNotSame(Kind.ATTRIBUTE, FormElementWriter.kindForToken("parameter")); //$NON-NLS-1$
+        assertNotSame(Kind.ATTRIBUTE, FormKindTokens.kindForToken("parameter")); //$NON-NLS-1$
     }
 
     @Test
     public void testKindForRussianTokens()
     {
         // rekvizit -> ATTRIBUTE
-        assertEquals(Kind.ATTRIBUTE, FormElementWriter.kindForToken(
+        assertEquals(Kind.ATTRIBUTE, FormKindTokens.kindForToken(
             fromCp(0x0440, 0x0435, 0x043a, 0x0432, 0x0438, 0x0437, 0x0438, 0x0442)));
         // komanda -> COMMAND
-        assertEquals(Kind.COMMAND, FormElementWriter.kindForToken(
+        assertEquals(Kind.COMMAND, FormKindTokens.kindForToken(
             fromCp(0x043a, 0x043e, 0x043c, 0x0430, 0x043d, 0x0434, 0x0430)));
         // gruppa -> GROUP
-        assertEquals(Kind.GROUP, FormElementWriter.kindForToken(
+        assertEquals(Kind.GROUP, FormKindTokens.kindForToken(
             fromCp(0x0433, 0x0440, 0x0443, 0x043f, 0x043f, 0x0430)));
         // dekoraciya -> DECORATION
-        assertEquals(Kind.DECORATION, FormElementWriter.kindForToken(
+        assertEquals(Kind.DECORATION, FormKindTokens.kindForToken(
             fromCp(0x0434, 0x0435, 0x043a, 0x043e, 0x0440, 0x0430, 0x0446, 0x0438, 0x044f)));
         // pole -> FIELD
-        assertEquals(Kind.FIELD, FormElementWriter.kindForToken(fromCp(0x043f, 0x043e, 0x043b, 0x0435)));
+        assertEquals(Kind.FIELD, FormKindTokens.kindForToken(fromCp(0x043f, 0x043e, 0x043b, 0x0435)));
         // knopka -> BUTTON
-        assertEquals(Kind.BUTTON, FormElementWriter.kindForToken(
+        assertEquals(Kind.BUTTON, FormKindTokens.kindForToken(
             fromCp(0x043a, 0x043d, 0x043e, 0x043f, 0x043a, 0x0430)));
         // tablica -> TABLE
-        assertEquals(Kind.TABLE, FormElementWriter.kindForToken(
+        assertEquals(Kind.TABLE, FormKindTokens.kindForToken(
             fromCp(0x0442, 0x0430, 0x0431, 0x043b, 0x0438, 0x0446, 0x0430)));
     }
 
@@ -152,24 +150,24 @@ public class FormElementWriterTest
         // element. A consumer that only asks "is it non-null" therefore accepts 'Button.Price' for
         // the FIELD Price - and then filters markers by a kind segment no location carries.
         EObject form = newFormWithPriceAttribute();
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "Price", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "Price", null, //$NON-NLS-1$
             "PriceAttr", null, null, false, new String[1])); //$NON-NLS-1$
-        EObject field = FormElementWriter.findFormItem(form, "Price"); //$NON-NLS-1$
+        EObject field = FormMemberLookup.findFormItem(form, "Price"); //$NON-NLS-1$
         assertNotNull(field);
         assertEquals("FormField", field.eClass().getName()); //$NON-NLS-1$
 
         assertTrue("the requested kind IS the element's kind", //$NON-NLS-1$
-            FormElementWriter.matchesRequestedKind(field, ref("Field", "Price"))); //$NON-NLS-1$ //$NON-NLS-2$
+            FormMemberKinds.matchesRequestedKind(field, ref("Field", "Price"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("a FIELD must not answer to a Button address", //$NON-NLS-1$
-            FormElementWriter.matchesRequestedKind(field, ref("Button", "Price"))); //$NON-NLS-1$ //$NON-NLS-2$
+            FormMemberKinds.matchesRequestedKind(field, ref("Button", "Price"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("nor to a Group / Decoration / Table address", //$NON-NLS-1$
-            FormElementWriter.matchesRequestedKind(field, ref("Group", "Price")) //$NON-NLS-1$
-                || FormElementWriter.matchesRequestedKind(field, ref("Decoration", "Price")) //$NON-NLS-1$ //$NON-NLS-2$
-                || FormElementWriter.matchesRequestedKind(field, ref("Table", "Price"))); //$NON-NLS-1$
+            FormMemberKinds.matchesRequestedKind(field, ref("Group", "Price")) //$NON-NLS-1$
+                || FormMemberKinds.matchesRequestedKind(field, ref("Decoration", "Price")) //$NON-NLS-1$ //$NON-NLS-2$
+                || FormMemberKinds.matchesRequestedKind(field, ref("Table", "Price"))); //$NON-NLS-1$
         // pole / knopka - the same verdicts through the Russian tokens.
-        assertTrue(FormElementWriter.matchesRequestedKind(field,
+        assertTrue(FormMemberKinds.matchesRequestedKind(field,
             ref(fromCp(0x043f, 0x043e, 0x043b, 0x0435), "Price"))); //$NON-NLS-1$
-        assertFalse(FormElementWriter.matchesRequestedKind(field,
+        assertFalse(FormMemberKinds.matchesRequestedKind(field,
             ref(fromCp(0x043a, 0x043d, 0x043e, 0x043f, 0x043a, 0x0430), "Price"))); //$NON-NLS-1$
     }
 
@@ -179,48 +177,48 @@ public class FormElementWriterTest
         // 'Fielld' denotes no kind at all, and resolveFormMember falls back to the by-name search
         // for ANY token - so without this check a misspelt token resolves to the real element.
         EObject form = newFormWithPriceAttribute();
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "Price", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "Price", null, //$NON-NLS-1$
             "PriceAttr", null, null, false, new String[1])); //$NON-NLS-1$
-        EObject field = FormElementWriter.findFormItem(form, "Price"); //$NON-NLS-1$
+        EObject field = FormMemberLookup.findFormItem(form, "Price"); //$NON-NLS-1$
         assertFalse("an unrecognized kind token can be the kind of nothing", //$NON-NLS-1$
-            FormElementWriter.matchesRequestedKind(field, ref("Fielld", "Price"))); //$NON-NLS-1$ //$NON-NLS-2$
+            FormMemberKinds.matchesRequestedKind(field, ref("Fielld", "Price"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("a missing element never matches", //$NON-NLS-1$
-            FormElementWriter.matchesRequestedKind(null, ref("Field", "Price"))); //$NON-NLS-1$ //$NON-NLS-2$
+            FormMemberKinds.matchesRequestedKind(null, ref("Field", "Price"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testMatchesRequestedKindAcceptsEveryOwnKindAndTheTokenlessElements()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "PrintButton", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "PrintButton", null, //$NON-NLS-1$
             "Print", null, null, false, new String[1])); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "Main", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "Main", null, null, //$NON-NLS-1$
             null, null, false, new String[1]));
-        assertNull(FormElementWriter.createMember(form, Kind.DECORATION, "Hint", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.DECORATION, "Hint", null, null, //$NON-NLS-1$
             null, null, false, new String[1]));
-        assertNull(FormElementWriter.createMember(form, Kind.TABLE, "Lines", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.TABLE, "Lines", null, //$NON-NLS-1$
             "Object.Lines", null, null, false, new String[1])); //$NON-NLS-1$
 
-        assertTrue(FormElementWriter.matchesRequestedKind(
-            FormElementWriter.findFormItem(form, "PrintButton"), ref("Button", "PrintButton"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertTrue(FormElementWriter.matchesRequestedKind(
-            FormElementWriter.findFormItem(form, "Main"), ref("Group", "Main"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertTrue(FormElementWriter.matchesRequestedKind(
-            FormElementWriter.findFormItem(form, "Hint"), ref("Decoration", "Hint"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertTrue(FormElementWriter.matchesRequestedKind(
-            FormElementWriter.findFormItem(form, "Lines"), ref("Table", "Lines"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(FormMemberKinds.matchesRequestedKind(
+            FormMemberLookup.findFormItem(form, "PrintButton"), ref("Button", "PrintButton"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(FormMemberKinds.matchesRequestedKind(
+            FormMemberLookup.findFormItem(form, "Main"), ref("Group", "Main"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(FormMemberKinds.matchesRequestedKind(
+            FormMemberLookup.findFormItem(form, "Hint"), ref("Decoration", "Hint"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(FormMemberKinds.matchesRequestedKind(
+            FormMemberLookup.findFormItem(form, "Lines"), ref("Table", "Lines"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // An ATTRIBUTE / COMMAND is resolved from its OWN containment, so its kind is already
         // guaranteed by the lookup and must not be second-guessed here.
-        assertTrue(FormElementWriter.matchesRequestedKind(
-            FormElementWriter.findFormCommand(form, "Print"), ref("Command", "Print"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(FormMemberKinds.matchesRequestedKind(
+            FormMemberLookup.findFormCommand(form, "Print"), ref("Command", "Print"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // The auto command bar is an element NO kind token denotes: it stays addressable by name,
         // exactly as before, so the check must not narrow the supported addresses.
-        EObject bar = FormElementWriter.findFormItem(form, "FormCommandBar"); //$NON-NLS-1$
+        EObject bar = FormMemberLookup.findFormItem(form, "FormCommandBar"); //$NON-NLS-1$
         assertNotNull(bar);
         assertTrue("an element no kind token denotes must stay addressable", //$NON-NLS-1$
-            FormElementWriter.matchesRequestedKind(bar, ref("Group", "FormCommandBar"))); //$NON-NLS-1$ //$NON-NLS-2$
+            FormMemberKinds.matchesRequestedKind(bar, ref("Group", "FormCommandBar"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** A form carrying one form attribute, so a bound FIELD can be created on it. */
@@ -237,7 +235,7 @@ public class FormElementWriterTest
     private static FormMemberRef ref(String kindToken, String name)
     {
         FormMemberRef parsed =
-            FormElementWriter.parse("Catalog.Products.Form.ItemForm." + kindToken + "." + name); //$NON-NLS-1$ //$NON-NLS-2$
+            FormMemberAddress.parse("Catalog.Products.Form.ItemForm." + kindToken + "." + name); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull("the probe FQN must parse as a form member", parsed); //$NON-NLS-1$
         return parsed;
     }
@@ -246,9 +244,9 @@ public class FormElementWriterTest
     public void testCreateTableWithColumns()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createTable(form, "Goods", null, "Object.Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormTableWriter.createTable(form, "Goods", null, "Object.Goods", //$NON-NLS-1$ //$NON-NLS-2$
             java.util.Arrays.asList("Product", "Quantity"), null, null, false, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
-        EObject table = FormElementWriter.findFormItem(form, "Goods"); //$NON-NLS-1$
+        EObject table = FormMemberLookup.findFormItem(form, "Goods"); //$NON-NLS-1$
         assertNotNull(table);
         assertEquals("Table", table.eClass().getName()); //$NON-NLS-1$
         // The table carries its OWN command bar (a normal item, not the form-root -1 sentinel).
@@ -261,10 +259,10 @@ public class FormElementWriterTest
         EObject lineNo = (EObject)columns.get(0);
         assertEquals("GoodsLineNumber", lineNo.eGet(feature(lineNo, "name"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("InputField", literalOf(lineNo, "type")); //$NON-NLS-1$ //$NON-NLS-2$
-        EObject productCol = FormElementWriter.findFormItem(form, "GoodsProduct"); //$NON-NLS-1$
+        EObject productCol = FormMemberLookup.findFormItem(form, "GoodsProduct"); //$NON-NLS-1$
         assertNotNull(productCol);
         assertEquals("InputField", literalOf(productCol, "type")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNotNull(FormElementWriter.findFormItem(form, "GoodsQuantity")); //$NON-NLS-1$
+        assertNotNull(FormMemberLookup.findFormItem(form, "GoodsQuantity")); //$NON-NLS-1$
         // Each column carries the designer auto-children with an allocated (nonzero) id.
         EObject menu = (EObject)productCol.eGet(feature(productCol, "contextMenu")); //$NON-NLS-1$
         assertNotNull(menu);
@@ -279,9 +277,9 @@ public class FormElementWriterTest
         // left un-enabled the open form editor renders them grey/read-only - the exact symptom that a
         // designer-created table never shows. They must be created enabled, like the table and its columns.
         EObject form = newForm();
-        assertNull(FormElementWriter.createTable(form, "Goods", null, "Object.Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormTableWriter.createTable(form, "Goods", null, "Object.Goods", //$NON-NLS-1$ //$NON-NLS-2$
             java.util.Arrays.asList("Product", "Quantity"), null, null, false, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
-        EObject table = FormElementWriter.findFormItem(form, "Goods"); //$NON-NLS-1$
+        EObject table = FormMemberLookup.findFormItem(form, "Goods"); //$NON-NLS-1$
         assertNotNull(table);
         for (String additionFeature : new String[] {"searchStringAddition", "viewStatusAddition", //$NON-NLS-1$ //$NON-NLS-2$
             "searchControlAddition"}) //$NON-NLS-1$
@@ -306,9 +304,9 @@ public class FormElementWriterTest
         // ru report_variant.form template: СтрокаПоиска / СостояниеПросмотра / УправлениеПоиском. An
         // English suffix here (e.g. "TSearchString") would break byte-identity with the designer.
         EObject form = newForm();
-        assertNull(FormElementWriter.createTable(form, "T", null, "Object.Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormTableWriter.createTable(form, "T", null, "Object.Goods", //$NON-NLS-1$ //$NON-NLS-2$
             java.util.Collections.emptyList(), null, null, true, new String[1]));
-        EObject table = FormElementWriter.findFormItem(form, "T"); //$NON-NLS-1$
+        EObject table = FormMemberLookup.findFormItem(form, "T"); //$NON-NLS-1$
         assertNotNull(table);
         // СтрокаПоиска / СостояниеПросмотра / УправлениеПоиском, built independently from code points.
         String searchString = fromCp(0x0421, 0x0442, 0x0440, 0x043e, 0x043a, 0x0430, 0x041f, 0x043e,
@@ -334,7 +332,7 @@ public class FormElementWriterTest
     public void testCreateTableRequiresDataPath()
     {
         EObject form = newForm();
-        String err = FormElementWriter.createTable(form, "T", null, null, //$NON-NLS-1$
+        String err = FormTableWriter.createTable(form, "T", null, null, //$NON-NLS-1$
             java.util.Collections.emptyList(), null, null, false, new String[1]);
         assertNotNull(err);
         assertTrue(err.contains("dataPath")); //$NON-NLS-1$
@@ -345,9 +343,9 @@ public class FormElementWriterTest
     {
         // Through createMember (no metadata) a table gets only the standard LineNumber column.
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.TABLE, "Lines", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.TABLE, "Lines", null, //$NON-NLS-1$
             "Object.Lines", null, null, false, new String[1])); //$NON-NLS-1$
-        EObject table = FormElementWriter.findFormItem(form, "Lines"); //$NON-NLS-1$
+        EObject table = FormMemberLookup.findFormItem(form, "Lines"); //$NON-NLS-1$
         assertNotNull(table);
         assertEquals(1, ((List<?>)table.eGet(feature(table, "items"))).size()); //$NON-NLS-1$
     }
@@ -355,14 +353,14 @@ public class FormElementWriterTest
     @Test
     public void testKindForUnknownAndNull()
     {
-        assertNull(FormElementWriter.kindForToken("Nonsense")); //$NON-NLS-1$
-        assertNull(FormElementWriter.kindForToken(null));
+        assertNull(FormKindTokens.kindForToken("Nonsense")); //$NON-NLS-1$
+        assertNull(FormKindTokens.kindForToken(null));
     }
 
     @Test
     public void testParseManagedFormMember()
     {
-        FormMemberRef ref = FormElementWriter.parse("Catalog.Products.Form.ItemForm.Command.Refresh"); //$NON-NLS-1$
+        FormMemberRef ref = FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Command.Refresh"); //$NON-NLS-1$
         assertNotNull(ref);
         // The form path is normalized to the 'forms' shape resolveMdForm expects.
         assertEquals("Catalog.Products.forms.ItemForm", ref.formPath); //$NON-NLS-1$
@@ -376,7 +374,7 @@ public class FormElementWriterTest
         // "Форма" (forma) as the form token is accepted and normalized to 'forms'.
         String fqn = "Catalog.Products." + fromCp(0x0444, 0x043e, 0x0440, 0x043c, 0x0430) //$NON-NLS-1$
             + ".ItemForm.Attribute.A"; //$NON-NLS-1$
-        FormMemberRef ref = FormElementWriter.parse(fqn);
+        FormMemberRef ref = FormMemberAddress.parse(fqn);
         assertNotNull(ref);
         assertEquals("Catalog.Products.forms.ItemForm", ref.formPath); //$NON-NLS-1$
         assertEquals("Attribute", ref.kindToken); //$NON-NLS-1$
@@ -386,22 +384,22 @@ public class FormElementWriterTest
     @Test
     public void testIsHandlerToken()
     {
-        assertEquals(Boolean.TRUE, Boolean.valueOf(FormElementWriter.isHandlerToken("Handler"))); //$NON-NLS-1$
-        assertEquals(Boolean.TRUE, Boolean.valueOf(FormElementWriter.isHandlerToken("handler"))); //$NON-NLS-1$
+        assertEquals(Boolean.TRUE, Boolean.valueOf(FormKindTokens.isHandlerToken("Handler"))); //$NON-NLS-1$
+        assertEquals(Boolean.TRUE, Boolean.valueOf(FormKindTokens.isHandlerToken("handler"))); //$NON-NLS-1$
         // obrabotchik -> handler
-        assertEquals(Boolean.TRUE, Boolean.valueOf(FormElementWriter.isHandlerToken(
+        assertEquals(Boolean.TRUE, Boolean.valueOf(FormKindTokens.isHandlerToken(
             fromCp(0x043e, 0x0431, 0x0440, 0x0430, 0x0431, 0x043e, 0x0442, 0x0447, 0x0438, 0x043a))));
-        assertEquals(Boolean.FALSE, Boolean.valueOf(FormElementWriter.isHandlerToken("Command"))); //$NON-NLS-1$
-        assertEquals(Boolean.FALSE, Boolean.valueOf(FormElementWriter.isHandlerToken(null)));
+        assertEquals(Boolean.FALSE, Boolean.valueOf(FormKindTokens.isHandlerToken("Command"))); //$NON-NLS-1$
+        assertEquals(Boolean.FALSE, Boolean.valueOf(FormKindTokens.isHandlerToken(null)));
         // a Handler token is NOT a member Kind (it routes to the handler path, not createMember)
-        assertNull(FormElementWriter.kindForToken("Handler")); //$NON-NLS-1$
+        assertNull(FormKindTokens.kindForToken("Handler")); //$NON-NLS-1$
     }
 
     @Test
     public void testParseHandlerFqnRoutesAsHandler()
     {
         // Form-level handler: leaf is the event name; the token routes to the handler path.
-        FormMemberRef ref = FormElementWriter.parse("Catalog.Products.Form.ItemForm.Handler.OnOpen"); //$NON-NLS-1$
+        FormMemberRef ref = FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Handler.OnOpen"); //$NON-NLS-1$
         assertNotNull(ref);
         assertEquals("Catalog.Products.forms.ItemForm", ref.formPath); //$NON-NLS-1$
         assertEquals("Handler", ref.kindToken); //$NON-NLS-1$
@@ -417,7 +415,7 @@ public class FormElementWriterTest
         // Item-level handler: ItemKind.ItemName.Handler.Event (the leaf is the event, the item carries
         // the owning element name).
         FormMemberRef ref =
-            FormElementWriter.parse("Catalog.Products.Form.ItemForm.Field.Price.Handler.OnChange"); //$NON-NLS-1$
+            FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Field.Price.Handler.OnChange"); //$NON-NLS-1$
         assertNotNull(ref);
         assertEquals("Catalog.Products.forms.ItemForm", ref.formPath); //$NON-NLS-1$
         assertEquals("Handler", ref.kindToken); //$NON-NLS-1$
@@ -431,7 +429,7 @@ public class FormElementWriterTest
     public void testParseItemLevelHandlerCommonForm()
     {
         FormMemberRef ref =
-            FormElementWriter.parse("CommonForm.MyForm.Field.Price.Handler.OnChange"); //$NON-NLS-1$
+            FormMemberAddress.parse("CommonForm.MyForm.Field.Price.Handler.OnChange"); //$NON-NLS-1$
         assertNotNull(ref);
         assertEquals("CommonForm.MyForm", ref.formPath); //$NON-NLS-1$
         assertEquals("Handler", ref.kindToken); //$NON-NLS-1$
@@ -445,15 +443,15 @@ public class FormElementWriterTest
     public void testParseItemLevelNonHandlerReturnsNull()
     {
         // A 4-token remainder whose third token is NOT a handler token is not a recognized form member.
-        assertNull(FormElementWriter.parse("Catalog.Products.Form.ItemForm.Field.Price.Command.X")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Field.Price.Command.X")); //$NON-NLS-1$
         // A 3-token remainder (odd length) is not a recognized form member either.
-        assertNull(FormElementWriter.parse("Catalog.Products.Form.ItemForm.Field.Price.Handler")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Field.Price.Handler")); //$NON-NLS-1$
     }
 
     @Test
     public void testParseCommonFormMember()
     {
-        FormMemberRef ref = FormElementWriter.parse("CommonForm.MyForm.Attribute.Field1"); //$NON-NLS-1$
+        FormMemberRef ref = FormMemberAddress.parse("CommonForm.MyForm.Attribute.Field1"); //$NON-NLS-1$
         assertNotNull(ref);
         assertEquals("CommonForm.MyForm", ref.formPath); //$NON-NLS-1$
         assertEquals("Attribute", ref.kindToken); //$NON-NLS-1$
@@ -466,37 +464,37 @@ public class FormElementWriterTest
         // A managed-form FQN (Type.Object.Form.FormName) normalizes to the 'forms' shape resolveMdForm
         // expects; the form token is bilingual.
         assertEquals("Catalog.Products.forms.ItemForm", //$NON-NLS-1$
-            FormElementWriter.parseFormPath("Catalog.Products.Form.ItemForm")); //$NON-NLS-1$
+            FormMemberAddress.parseFormPath("Catalog.Products.Form.ItemForm")); //$NON-NLS-1$
         assertEquals("Catalog.Products.forms.ItemForm", //$NON-NLS-1$
-            FormElementWriter.parseFormPath("Catalog.Products.Forms.ItemForm")); //$NON-NLS-1$
+            FormMemberAddress.parseFormPath("Catalog.Products.Forms.ItemForm")); //$NON-NLS-1$
         // Russian "Форма" (forma) form token.
         String ru = "Catalog.Products." + fromCp(0x0444, 0x043e, 0x0440, 0x043c, 0x0430) + ".ItemForm"; //$NON-NLS-1$
-        assertEquals("Catalog.Products.forms.ItemForm", FormElementWriter.parseFormPath(ru)); //$NON-NLS-1$
+        assertEquals("Catalog.Products.forms.ItemForm", FormMemberAddress.parseFormPath(ru)); //$NON-NLS-1$
         // A CommonForm (2 parts) IS a form.
-        assertEquals("CommonForm.MyForm", FormElementWriter.parseFormPath("CommonForm.MyForm")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("CommonForm.MyForm", FormMemberAddress.parseFormPath("CommonForm.MyForm")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testParseFormPathRejectsNonForm()
     {
         // A plain top object is NOT a form FQN (must fall through to the normal object path).
-        assertNull(FormElementWriter.parseFormPath("Catalog.Products")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseFormPath("Catalog.Products")); //$NON-NLS-1$
         // A 4-part mdclass member (no form token at position 2) is not a form FQN.
-        assertNull(FormElementWriter.parseFormPath("Catalog.Products.Attribute.Weight")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseFormPath("Catalog.Products.Attribute.Weight")); //$NON-NLS-1$
         // A nested member FQN is not a form FQN.
-        assertNull(FormElementWriter.parseFormPath("Catalog.Products.TabularSection.Lines.Attribute.Qty")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parseFormPath(null));
+        assertNull(FormMemberAddress.parseFormPath("Catalog.Products.TabularSection.Lines.Attribute.Qty")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseFormPath(null));
     }
 
     @Test
     public void testParseNonFormFqnReturnsNull()
     {
         // A plain mdclass member (no form token at position 2) is NOT a form member.
-        assertNull(FormElementWriter.parse("Catalog.Products.Attribute.Weight")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parse("Catalog.Products.TabularSection.Lines.Attribute.Qty")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse("Catalog.Products.Attribute.Weight")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse("Catalog.Products.TabularSection.Lines.Attribute.Qty")); //$NON-NLS-1$
         // A top object / too-short FQN is not a form member.
-        assertNull(FormElementWriter.parse("Catalog.Products")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parse(null));
+        assertNull(FormMemberAddress.parse("Catalog.Products")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse(null));
     }
 
     // ---- form-OBJECT create FQN parse ------------------------------------------------------------
@@ -505,7 +503,7 @@ public class FormElementWriterTest
     public void testParseFormObjectCreateManaged()
     {
         // A 4-part form FQN addresses the FORM OBJECT to create (owner type/name + form name).
-        FormObjectRef ref = FormElementWriter.parseFormObjectCreate("Catalog.Products.Form.ItemForm"); //$NON-NLS-1$
+        FormObjectRef ref = FormMemberAddress.parseFormObjectCreate("Catalog.Products.Form.ItemForm"); //$NON-NLS-1$
         assertNotNull(ref);
         assertEquals("Catalog", ref.ownerType); //$NON-NLS-1$
         assertEquals("Products", ref.ownerName); //$NON-NLS-1$
@@ -518,24 +516,24 @@ public class FormElementWriterTest
     {
         // The form token is bilingual: "Форма" (forma) and "Forms" are both accepted.
         String ru = "Catalog.Products." + fromCp(0x0444, 0x043e, 0x0440, 0x043c, 0x0430) + ".F"; //$NON-NLS-1$
-        FormObjectRef ref = FormElementWriter.parseFormObjectCreate(ru);
+        FormObjectRef ref = FormMemberAddress.parseFormObjectCreate(ru);
         assertNotNull(ref);
         assertEquals("F", ref.formName); //$NON-NLS-1$
-        assertNotNull(FormElementWriter.parseFormObjectCreate("Document.Inv.Forms.MainForm")); //$NON-NLS-1$
+        assertNotNull(FormMemberAddress.parseFormObjectCreate("Document.Inv.Forms.MainForm")); //$NON-NLS-1$
     }
 
     @Test
     public void testParseFormObjectCreateRejectsNonFormObject()
     {
         // A form MEMBER FQN (6 parts) is NOT a form-object create (it routes to parse()).
-        assertNull(FormElementWriter.parseFormObjectCreate("Catalog.Products.Form.ItemForm.Attribute.A")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseFormObjectCreate("Catalog.Products.Form.ItemForm.Attribute.A")); //$NON-NLS-1$
         // A 4-part mdclass member (no form token at position 2) is not a form-object create.
-        assertNull(FormElementWriter.parseFormObjectCreate("Catalog.Products.Attribute.Weight")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseFormObjectCreate("Catalog.Products.Attribute.Weight")); //$NON-NLS-1$
         // A CommonForm (2 parts) IS a top object - created via the normal top-level path, not here.
-        assertNull(FormElementWriter.parseFormObjectCreate("CommonForm.MyForm")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseFormObjectCreate("CommonForm.MyForm")); //$NON-NLS-1$
         // A plain top object / null is not a form-object create.
-        assertNull(FormElementWriter.parseFormObjectCreate("Catalog.Products")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parseFormObjectCreate(null));
+        assertNull(FormMemberAddress.parseFormObjectCreate("Catalog.Products")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseFormObjectCreate(null));
     }
 
     // ---- form-token predicate (shared with MetadataPathResolver) ---------------------------------
@@ -543,22 +541,22 @@ public class FormElementWriterTest
     @Test
     public void testIsFormTokenAcceptsEnglishAndRussianSingularPlural()
     {
-        assertTrue(FormElementWriter.isFormToken("Form")); //$NON-NLS-1$
-        assertTrue(FormElementWriter.isFormToken("forms")); //$NON-NLS-1$
-        assertTrue(FormElementWriter.isFormToken("FORMS")); //$NON-NLS-1$
+        assertTrue(FormMemberAddress.isFormToken("Form")); //$NON-NLS-1$
+        assertTrue(FormMemberAddress.isFormToken("forms")); //$NON-NLS-1$
+        assertTrue(FormMemberAddress.isFormToken("FORMS")); //$NON-NLS-1$
         // Forma (capital F-cyrillic, the predicate lowercases) -> accepted.
-        assertTrue(FormElementWriter.isFormToken(fromCp(0x0424, 0x043e, 0x0440, 0x043c, 0x0430)));
+        assertTrue(FormMemberAddress.isFormToken(fromCp(0x0424, 0x043e, 0x0440, 0x043c, 0x0430)));
         // Formy (plural) -> accepted.
-        assertTrue(FormElementWriter.isFormToken(fromCp(0x0424, 0x043e, 0x0440, 0x043c, 0x044b)));
+        assertTrue(FormMemberAddress.isFormToken(fromCp(0x0424, 0x043e, 0x0440, 0x043c, 0x044b)));
     }
 
     @Test
     public void testIsFormTokenRejectsOthers()
     {
-        assertFalse(FormElementWriter.isFormToken("Template")); //$NON-NLS-1$
-        assertFalse(FormElementWriter.isFormToken("CommonForm")); //$NON-NLS-1$
-        assertFalse(FormElementWriter.isFormToken("")); //$NON-NLS-1$
-        assertFalse(FormElementWriter.isFormToken(null));
+        assertFalse(FormMemberAddress.isFormToken("Template")); //$NON-NLS-1$
+        assertFalse(FormMemberAddress.isFormToken("CommonForm")); //$NON-NLS-1$
+        assertFalse(FormMemberAddress.isFormToken("")); //$NON-NLS-1$
+        assertFalse(FormMemberAddress.isFormToken(null));
     }
 
     // ---- move / reorder position resolution ------------------------------------------------------
@@ -569,38 +567,38 @@ public class FormElementWriterTest
     public void testPositionLastAndDefault()
     {
         // null / blank / "last" -> the end (the dest list already EXCLUDES the moved item).
-        assertEquals(3, FormElementWriter.resolveMovePosition(null, SIBLINGS, "X")); //$NON-NLS-1$
-        assertEquals(3, FormElementWriter.resolveMovePosition("", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(3, FormElementWriter.resolveMovePosition("last", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(3, FormElementWriter.resolveMovePosition("LAST", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(3, FormMovePosition.resolveMovePosition(null, SIBLINGS, "X")); //$NON-NLS-1$
+        assertEquals(3, FormMovePosition.resolveMovePosition("", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(3, FormMovePosition.resolveMovePosition("last", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(3, FormMovePosition.resolveMovePosition("LAST", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testPositionFirst()
     {
-        assertEquals(0, FormElementWriter.resolveMovePosition("first", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(0, FormElementWriter.resolveMovePosition("First", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(0, FormMovePosition.resolveMovePosition("first", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(0, FormMovePosition.resolveMovePosition("First", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testPositionBeforeAndAfter()
     {
         // before:<name> = the sibling's own index; after:<name> = its index + 1 (case-insensitive).
-        assertEquals(0, FormElementWriter.resolveMovePosition("before:A", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(1, FormElementWriter.resolveMovePosition("before:B", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(1, FormElementWriter.resolveMovePosition("after:A", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(3, FormElementWriter.resolveMovePosition("after:C", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(2, FormElementWriter.resolveMovePosition("BEFORE:c", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(0, FormMovePosition.resolveMovePosition("before:A", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, FormMovePosition.resolveMovePosition("before:B", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, FormMovePosition.resolveMovePosition("after:A", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(3, FormMovePosition.resolveMovePosition("after:C", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(2, FormMovePosition.resolveMovePosition("BEFORE:c", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testPositionInteger()
     {
         // A plain integer is the desired FINAL 0-based index as-is (no off-by-one compensation).
-        assertEquals(0, FormElementWriter.resolveMovePosition("0", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(2, FormElementWriter.resolveMovePosition(" 2 ", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(0, FormMovePosition.resolveMovePosition("0", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(2, FormMovePosition.resolveMovePosition(" 2 ", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
         // An index beyond the list end is returned verbatim; moveItem() then clamps it to the end.
-        assertEquals(9, FormElementWriter.resolveMovePosition("9", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(9, FormMovePosition.resolveMovePosition("9", SIBLINGS, "X")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -630,16 +628,16 @@ public class FormElementWriterTest
     {
         // Into an empty group both first and last resolve to index 0.
         List<String> empty = Collections.emptyList();
-        assertEquals(0, FormElementWriter.resolveMovePosition("first", empty, "X")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(0, FormElementWriter.resolveMovePosition("last", empty, "X")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(0, FormElementWriter.resolveMovePosition(null, empty, "X")); //$NON-NLS-1$
+        assertEquals(0, FormMovePosition.resolveMovePosition("first", empty, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(0, FormMovePosition.resolveMovePosition("last", empty, "X")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(0, FormMovePosition.resolveMovePosition(null, empty, "X")); //$NON-NLS-1$
     }
 
     private static void assertMoveError(String position, List<String> dest, String moved, String fragment)
     {
         try
         {
-            FormElementWriter.resolveMovePosition(position, dest, moved);
+            FormMovePosition.resolveMovePosition(position, dest, moved);
             fail("expected a RuntimeException for position '" + position + "'"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         catch (RuntimeException e)
@@ -660,9 +658,9 @@ public class FormElementWriterTest
     public void testCreateCommandSetsUseAndCurrentRowUse()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
-        EObject command = FormElementWriter.findFormCommand(form, "Print"); //$NON-NLS-1$
+        EObject command = FormMemberLookup.findFormCommand(form, "Print"); //$NON-NLS-1$
         assertNotNull(command);
         // The platform factory's defaults: use=AdjustableBoolean(common=true), currentRowUse=Auto.
         EObject use = (EObject)command.eGet(feature(command, "use")); //$NON-NLS-1$
@@ -675,13 +673,13 @@ public class FormElementWriterTest
     public void testCreateButtonAtRootIsEnabledUsualButton()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
         String[] createdKind = new String[1];
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "PrintButton", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "PrintButton", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, createdKind));
         assertEquals("Button", createdKind[0]); //$NON-NLS-1$
-        EObject button = FormElementWriter.findFormItem(form, "PrintButton"); //$NON-NLS-1$
+        EObject button = FormMemberLookup.findFormItem(form, "PrintButton"); //$NON-NLS-1$
         assertNotNull(button);
         // Issue #138 bug 3: the model default of 'enabled' is FALSE - a created button must be
         // explicitly enabled (and visible), like a designer-created one.
@@ -703,13 +701,13 @@ public class FormElementWriterTest
         EObject standard = newStandardCommand("SaveValues", "СохранитьЗначения"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "commands", standard); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "SaveEn", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "SaveEn", null, //$NON-NLS-1$
             "SaveValues", null, null, false, null)); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "SaveRu", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "SaveRu", null, //$NON-NLS-1$
             "СохранитьЗначения", null, null, false, null)); //$NON-NLS-1$
 
-        assertSame(standard, buttonCommand(FormElementWriter.findFormItem(form, "SaveEn"))); //$NON-NLS-1$
-        assertSame(standard, buttonCommand(FormElementWriter.findFormItem(form, "SaveRu"))); //$NON-NLS-1$
+        assertSame(standard, buttonCommand(FormMemberLookup.findFormItem(form, "SaveEn"))); //$NON-NLS-1$
+        assertSame(standard, buttonCommand(FormMemberLookup.findFormItem(form, "SaveRu"))); //$NON-NLS-1$
     }
 
     @Test
@@ -718,9 +716,9 @@ public class FormElementWriterTest
         EObject form = newForm();
         EObject save = newStandardCommand("SaveValues", "СохранитьЗначения"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "commands", save); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "QualifiedRoot", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "QualifiedRoot", null, //$NON-NLS-1$
             "StandardCommand.SaveValues", null, null, false, null)); //$NON-NLS-1$
-        assertSame(save, buttonCommand(FormElementWriter.findFormItem(form, "QualifiedRoot"))); //$NON-NLS-1$
+        assertSame(save, buttonCommand(FormMemberLookup.findFormItem(form, "QualifiedRoot"))); //$NON-NLS-1$
 
         EObject table = newObject(MODEL.table);
         table.eSet(feature(table, "name"), "ListTable"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -733,24 +731,24 @@ public class FormElementWriterTest
         EObject filter = newStandardCommand("AddFilterItem", "ДобавитьЭлементОтбора"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(table, "commands", filter); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "QualifiedItemLong", //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "QualifiedItemLong", //$NON-NLS-1$
             "ListTable.AutoCommandBar", "Item.ListTable.StandardCommand.AddFilterItem", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "QualifiedItemShort", //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "QualifiedItemShort", //$NON-NLS-1$
             "ListTable.AutoCommandBar", "ListTable.StandardCommand.ДобавитьЭлементОтбора", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
         assertSame(filter,
-            buttonCommand(FormElementWriter.findFormItem(form, "QualifiedItemLong"))); //$NON-NLS-1$
+            buttonCommand(FormMemberLookup.findFormItem(form, "QualifiedItemLong"))); //$NON-NLS-1$
         assertSame(filter,
-            buttonCommand(FormElementWriter.findFormItem(form, "QualifiedItemShort"))); //$NON-NLS-1$
+            buttonCommand(FormMemberLookup.findFormItem(form, "QualifiedItemShort"))); //$NON-NLS-1$
 
         // Naming the source explicitly is what the qualified spelling is FOR: this button sits at
         // the form ROOT, not inside the table, and still binds the table's command - the shape the
         // designer produces when a filter button lives beside its list rather than in its own bar.
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "QualifiedFromOutside", //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "QualifiedFromOutside", //$NON-NLS-1$
             null, "Item.ListTable.StandardCommand.AddFilterItem", null, null, false, null)); //$NON-NLS-1$
         assertSame(filter,
-            buttonCommand(FormElementWriter.findFormItem(form, "QualifiedFromOutside"))); //$NON-NLS-1$
+            buttonCommand(FormMemberLookup.findFormItem(form, "QualifiedFromOutside"))); //$NON-NLS-1$
     }
 
     @Test
@@ -769,7 +767,7 @@ public class FormElementWriterTest
         button.eSet(feature(button, "name"), "Probe"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(bar, "items", button); //$NON-NLS-1$
 
-        String error = FormElementWriter.rebindButtonCommand(form, button, "NoSuchCommand"); //$NON-NLS-1$
+        String error = FormButtonWriter.rebindButtonCommand(form, button, "NoSuchCommand"); //$NON-NLS-1$
 
         assertNotNull(error);
         assertTrue(error, error.contains("NoSuchCommand")); //$NON-NLS-1$
@@ -802,16 +800,16 @@ public class FormElementWriterTest
 
     private static EObject addCustomCommand(EObject form, String name)
     {
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, name, null, null, null, null,
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, name, null, null, null, null,
             false, null));
-        return FormElementWriter.findFormCommand(form, name);
+        return FormMemberLookup.findFormCommand(form, name);
     }
 
     private static void assertButtonBinds(EObject form, String buttonName, String command, EObject expected)
     {
-        assertNull(command, FormElementWriter.createMember(form, Kind.BUTTON, buttonName, null, command,
+        assertNull(command, FormMemberCreation.createMember(form, Kind.BUTTON, buttonName, null, command,
             null, null, false, null));
-        assertSame(command, expected, buttonCommand(FormElementWriter.findFormItem(form, buttonName)));
+        assertSame(command, expected, buttonCommand(FormMemberLookup.findFormItem(form, buttonName)));
     }
 
     @Test
@@ -839,12 +837,12 @@ public class FormElementWriterTest
             "ExternalDataSource.Products.Table.X.Form.ItemForm.Command.Refresh", //$NON-NLS-1$
             "Catalog.Other.Form.ItemForm.Command."}) //$NON-NLS-1$
         {
-            String error = FormElementWriter.createMember(form, Kind.BUTTON, "Foreign", null, foreign, //$NON-NLS-1$
+            String error = FormMemberCreation.createMember(form, Kind.BUTTON, "Foreign", null, foreign, //$NON-NLS-1$
                 null, null, false, null);
             assertNotNull(foreign, error);
             assertTrue(error, error.contains("not the form being edited")); //$NON-NLS-1$
             assertTrue(error, error.contains("Form commands: Refresh")); //$NON-NLS-1$
-            assertNull(foreign, FormElementWriter.findFormItem(form, "Foreign")); //$NON-NLS-1$
+            assertNull(foreign, FormMemberLookup.findFormItem(form, "Foreign")); //$NON-NLS-1$
         }
     }
 
@@ -853,7 +851,7 @@ public class FormElementWriterTest
     {
         EObject form = newForm();
         addCustomCommand(form, "Refresh"); //$NON-NLS-1$
-        String error = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, //$NON-NLS-1$
+        String error = FormMemberCreation.createMember(form, Kind.BUTTON, "B", null, //$NON-NLS-1$
             "Catalog.Products.Form.ItemForm.Command.Refresh", null, null, false, null); //$NON-NLS-1$
         assertNotNull(error);
         assertTrue(error, error.contains("could not be determined")); //$NON-NLS-1$
@@ -870,16 +868,16 @@ public class FormElementWriterTest
         f.table.eSet(f.table.eClass().getEStructuralFeature("parentDataSource"), null); //$NON-NLS-1$
         EObject form = newFormOf(mdForm);
         addCustomCommand(form, "Refresh"); //$NON-NLS-1$
-        String error = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, //$NON-NLS-1$
+        String error = FormMemberCreation.createMember(form, Kind.BUTTON, "B", null, //$NON-NLS-1$
             "ExternalDataSource.Eds.Table.T.Form.TF.Command.Refresh", null, null, false, null); //$NON-NLS-1$
         assertNotNull(error);
         assertTrue(error, error.contains("could not be determined")); //$NON-NLS-1$
-        assertNull(FormElementWriter.findFormItem(form, "B")); //$NON-NLS-1$
+        assertNull(FormMemberLookup.findFormItem(form, "B")); //$NON-NLS-1$
     }
 
     private static void assertBareNameStillWorks(EObject form)
     {
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "Bare", null, "Refresh", null, //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "Bare", null, "Refresh", null, //$NON-NLS-1$ //$NON-NLS-2$
             null, false, null));
     }
 
@@ -914,7 +912,7 @@ public class FormElementWriterTest
         addCustomCommand(form, "Refresh"); //$NON-NLS-1$
         addCustomCommand(form, "Print"); //$NON-NLS-1$
 
-        String missing = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, "Form.Command.Nope", //$NON-NLS-1$ //$NON-NLS-2$
+        String missing = FormMemberCreation.createMember(form, Kind.BUTTON, "B", null, "Form.Command.Nope", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null);
         assertNotNull(missing);
         assertTrue(missing, missing.contains("Form commands: Refresh, Print")); //$NON-NLS-1$
@@ -922,7 +920,7 @@ public class FormElementWriterTest
         assertTrue(missing, missing.contains("create it first with create_metadata")); //$NON-NLS-1$
 
         // A bare-looking dotted value whose leaf names an existing command must not say "create first".
-        String existing = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, "Wrong.Refresh", //$NON-NLS-1$ //$NON-NLS-2$
+        String existing = FormMemberCreation.createMember(form, Kind.BUTTON, "B", null, "Wrong.Refresh", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null);
         assertNotNull(existing);
         assertTrue(existing, existing.contains("A form command named 'Refresh' exists")); //$NON-NLS-1$
@@ -937,7 +935,7 @@ public class FormElementWriterTest
         {
             addCustomCommand(form, "Cmd" + i); //$NON-NLS-1$
         }
-        String error = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, "Missing", null, //$NON-NLS-1$ //$NON-NLS-2$
+        String error = FormMemberCreation.createMember(form, Kind.BUTTON, "B", null, "Missing", null, //$NON-NLS-1$ //$NON-NLS-2$
             null, false, null);
         assertTrue(error, error.contains("(+5 more)")); //$NON-NLS-1$
         assertFalse(error, error.contains("Cmd24")); //$NON-NLS-1$
@@ -950,13 +948,13 @@ public class FormElementWriterTest
         EObject command = addCustomCommand(form, "Refresh"); //$NON-NLS-1$
         EObject other = addCustomCommand(form, "Print"); //$NON-NLS-1$
         assertButtonBinds(form, "B", "Print", other); //$NON-NLS-1$ //$NON-NLS-2$
-        EObject button = FormElementWriter.findFormItem(form, "B"); //$NON-NLS-1$
-        assertNull(FormElementWriter.rebindButtonCommand(form, button, "Form.Command.Refresh")); //$NON-NLS-1$
+        EObject button = FormMemberLookup.findFormItem(form, "B"); //$NON-NLS-1$
+        assertNull(FormButtonWriter.rebindButtonCommand(form, button, "Form.Command.Refresh")); //$NON-NLS-1$
         assertSame(command, buttonCommand(button));
-        assertNull(FormElementWriter.rebindButtonCommand(form, button,
+        assertNull(FormButtonWriter.rebindButtonCommand(form, button,
             "Catalog.Products.Form.ItemForm.Command.Print")); //$NON-NLS-1$
         assertSame(other, buttonCommand(button));
-        String foreign = FormElementWriter.rebindButtonCommand(form, button,
+        String foreign = FormButtonWriter.rebindButtonCommand(form, button,
             "Catalog.Products.Form.OtherForm.Command.Refresh"); //$NON-NLS-1$
         assertNotNull(foreign);
         assertSame(other, buttonCommand(button));
@@ -968,7 +966,7 @@ public class FormElementWriterTest
         EObject form = newOwnedForm();
         addCustomCommand(form, "Delete"); //$NON-NLS-1$
 
-        String typo = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, //$NON-NLS-1$ //$NON-NLS-2$
+        String typo = FormMemberCreation.createMember(form, Kind.BUTTON, "B", null, //$NON-NLS-1$ //$NON-NLS-2$
             "Item.ListTabl.StandardCommand.Delete", null, null, false, null); //$NON-NLS-1$
         assertNotNull(typo);
         assertTrue(typo, typo.contains("Form commands: Delete")); //$NON-NLS-1$
@@ -990,7 +988,7 @@ public class FormElementWriterTest
         assertButtonBinds(form, "En", "CommonForm.F.Command.X", command); //$NON-NLS-1$ //$NON-NLS-2$
         assertButtonBinds(form, "Ru", //$NON-NLS-1$
             RU_COMMON_FORM + ".F." + RU_COMMAND + ".X", command); //$NON-NLS-1$ //$NON-NLS-2$
-        String other = FormElementWriter.createMember(form, Kind.BUTTON, "Other", null, //$NON-NLS-1$ //$NON-NLS-2$
+        String other = FormMemberCreation.createMember(form, Kind.BUTTON, "Other", null, //$NON-NLS-1$ //$NON-NLS-2$
             "CommonForm.G.Command.X", null, null, false, null); //$NON-NLS-1$
         assertNotNull(other);
     }
@@ -1012,18 +1010,18 @@ public class FormElementWriterTest
         assertButtonBinds(form, "FqnRu", ruOwnFqn + "." + RU_COMMAND + ".Refresh", command); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertButtonBinds(form, "FqnCase", ownFqn.toLowerCase() + ".command.refresh", command); //$NON-NLS-1$ //$NON-NLS-2$
         // A rebind goes through the same resolver and stores the command, not the typed spelling.
-        EObject button = FormElementWriter.findFormItem(form, "Bare"); //$NON-NLS-1$
-        assertNull(FormElementWriter.rebindButtonCommand(form, button, ownFqn + ".Command.Refresh")); //$NON-NLS-1$
+        EObject button = FormMemberLookup.findFormItem(form, "Bare"); //$NON-NLS-1$
+        assertNull(FormButtonWriter.rebindButtonCommand(form, button, ownFqn + ".Command.Refresh")); //$NON-NLS-1$
         assertSame(command, buttonCommand(button));
         for (String other : foreign)
         {
-            String error = FormElementWriter.createMember(form, Kind.BUTTON, "Foreign", null, other, //$NON-NLS-1$
+            String error = FormMemberCreation.createMember(form, Kind.BUTTON, "Foreign", null, other, //$NON-NLS-1$
                 null, null, false, null);
             assertNotNull(other, error);
             assertTrue(error, error.contains("not the form being edited")); //$NON-NLS-1$
             assertTrue(error, error.contains(ownFqn + ".Command.<Name>")); //$NON-NLS-1$
-            assertNull(other, FormElementWriter.findFormItem(form, "Foreign")); //$NON-NLS-1$
-            assertNotNull(other, FormElementWriter.rebindButtonCommand(form, button, other));
+            assertNull(other, FormMemberLookup.findFormItem(form, "Foreign")); //$NON-NLS-1$
+            assertNotNull(other, FormButtonWriter.rebindButtonCommand(form, button, other));
             assertSame(command, buttonCommand(button));
         }
     }
@@ -1108,13 +1106,13 @@ public class FormElementWriterTest
     {
         EObject[] fixture = newFormWithItemNamedForm(true);
         EObject form = fixture[0];
-        String error = FormElementWriter.createMember(form, Kind.BUTTON, "B", null, //$NON-NLS-1$
+        String error = FormMemberCreation.createMember(form, Kind.BUTTON, "B", null, //$NON-NLS-1$
             "Form.StandardCommand.X", null, null, false, null); //$NON-NLS-1$
         assertNotNull(error);
         assertTrue(error, error.contains("ambiguous")); //$NON-NLS-1$
         assertTrue(error, error.contains("'StandardCommand.X'")); //$NON-NLS-1$
         assertTrue(error, error.contains("'Item.Form.StandardCommand.X'")); //$NON-NLS-1$
-        assertNull(FormElementWriter.findFormItem(form, "B")); //$NON-NLS-1$
+        assertNull(FormMemberLookup.findFormItem(form, "B")); //$NON-NLS-1$
         // The unambiguous spellings bind each reading.
         assertButtonBinds(form, "Root", "StandardCommand.X", fixture[1]); //$NON-NLS-1$ //$NON-NLS-2$
         assertButtonBinds(form, "Item", "Item.Form.StandardCommand.X", fixture[2]); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1140,27 +1138,27 @@ public class FormElementWriterTest
     public void testCustomFormCommandBindingStillWinsAndWorksUnchanged()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Refresh", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Refresh", null, null, //$NON-NLS-1$
             null, null, false, null));
-        EObject custom = FormElementWriter.findFormCommand(form, "Refresh"); //$NON-NLS-1$
+        EObject custom = FormMemberLookup.findFormCommand(form, "Refresh"); //$NON-NLS-1$
         addTo(form, "commands", newStandardCommand("Refresh", "Обновить")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "RefreshButton", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "RefreshButton", null, //$NON-NLS-1$
             "Refresh", null, null, false, null)); //$NON-NLS-1$
 
         assertSame(custom,
-            buttonCommand(FormElementWriter.findFormItem(form, "RefreshButton"))); //$NON-NLS-1$
+            buttonCommand(FormMemberLookup.findFormItem(form, "RefreshButton"))); //$NON-NLS-1$
     }
 
     @Test
     public void testCreateButtonInAutoCommandBar()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
         // Issue #138 bug 2: 'AutoCommandBar' addresses the form's command bar (a containment OUTSIDE
         // the items tree).
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "PrintButton", //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "PrintButton", //$NON-NLS-1$
             "AutoCommandBar", "Print", null, null, false, null)); //$NON-NLS-1$ //$NON-NLS-2$
         EObject bar = (EObject)form.eGet(feature(form, "autoCommandBar")); //$NON-NLS-1$
         List<?> barItems = (List<?>)bar.eGet(feature(bar, "items")); //$NON-NLS-1$
@@ -1172,8 +1170,8 @@ public class FormElementWriterTest
         assertEquals(Boolean.TRUE, button.eGet(feature(button, "enabled"))); //$NON-NLS-1$
         // The bar's subtree is part of the form-wide item namespace: the button is findable and a
         // duplicate name is rejected.
-        assertNotNull(FormElementWriter.findFormItem(form, "PrintButton")); //$NON-NLS-1$
-        String dup = FormElementWriter.createMember(form, Kind.BUTTON, "PrintButton", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull(FormMemberLookup.findFormItem(form, "PrintButton")); //$NON-NLS-1$
+        String dup = FormMemberCreation.createMember(form, Kind.BUTTON, "PrintButton", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null);
         assertNotNull(dup);
         assertTrue(dup.contains("already exists")); //$NON-NLS-1$
@@ -1187,7 +1185,7 @@ public class FormElementWriterTest
         // Simulate the BM integration (attachTopObject + fillDefaultReferences) resetting the
         // predefined bar's id back to the model default (0) - the regression behind issue #189.
         bar.eSet(feature(bar, "id"), Integer.valueOf(0)); //$NON-NLS-1$
-        FormElementWriter.enforceAutoCommandBarIdSentinel(form);
+        FormContentWriter.enforceAutoCommandBarIdSentinel(form);
         // The bar carries the -1 sentinel again, matching a designer-built form (<id>-1</id>), which
         // serializes as <id>-1</id> instead of being dropped (a dropped id resolves to 0 -> invalid).
         assertEquals(Integer.valueOf(-1), bar.eGet(feature(bar, "id"))); //$NON-NLS-1$
@@ -1198,7 +1196,7 @@ public class FormElementWriterTest
     {
         // A form with no command bar (an ordinary/legacy form) must not fail.
         EObject form = newObject(MODEL.form);
-        FormElementWriter.enforceAutoCommandBarIdSentinel(form);
+        FormContentWriter.enforceAutoCommandBarIdSentinel(form);
         assertNull(form.eGet(feature(form, "autoCommandBar"))); //$NON-NLS-1$
     }
 
@@ -1206,12 +1204,12 @@ public class FormElementWriterTest
     public void testCreateButtonParentToleratesDottedPathAndChildItems()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
         // The reported parent shapes: 'Form.X.AutoCommandBar' and '...AutoCommandBar.ChildItems'.
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "B1", //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "B1", //$NON-NLS-1$
             "Form.MyForm.AutoCommandBar", "Print", null, null, false, null)); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "B2", //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "B2", //$NON-NLS-1$
             "Form.MyForm.AutoCommandBar.ChildItems", "Print", null, null, false, null)); //$NON-NLS-1$ //$NON-NLS-2$
         EObject bar = (EObject)form.eGet(feature(form, "autoCommandBar")); //$NON-NLS-1$
         assertEquals(2, ((List<?>)bar.eGet(feature(bar, "items"))).size()); //$NON-NLS-1$
@@ -1224,7 +1222,7 @@ public class FormElementWriterTest
         // (here a table with its OWN bar): the segment before the bar in a form path is the form
         // name, which legitimately may coincide with an item name.
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
         EObject table = newObject(MODEL.table);
         table.eSet(feature(table, "name"), "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1232,13 +1230,13 @@ public class FormElementWriterTest
         tableBar.eSet(feature(tableBar, "name"), "MyFormCommandBar"); //$NON-NLS-1$ //$NON-NLS-2$
         table.eSet(feature(table, "autoCommandBar"), tableBar); //$NON-NLS-1$
         addTo(form, "items", table); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "B1", //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "B1", //$NON-NLS-1$
             "Form.MyForm.AutoCommandBar", "Print", null, null, false, null)); //$NON-NLS-1$ //$NON-NLS-2$
         EObject formBar = (EObject)form.eGet(feature(form, "autoCommandBar")); //$NON-NLS-1$
         assertEquals(1, ((List<?>)formBar.eGet(feature(formBar, "items"))).size()); //$NON-NLS-1$
         assertEquals(0, ((List<?>)tableBar.eGet(feature(tableBar, "items"))).size()); //$NON-NLS-1$
         // Without the form token the owner probe targets the named item's OWN bar.
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "B2", //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "B2", //$NON-NLS-1$
             "MyForm.AutoCommandBar", "Print", null, null, false, null)); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(1, ((List<?>)tableBar.eGet(feature(tableBar, "items"))).size()); //$NON-NLS-1$
     }
@@ -1249,12 +1247,12 @@ public class FormElementWriterTest
         // 'SomeGroup.AutoCommandBar' where the group has no bar of its own resolves the form's bar
         // rather than failing.
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
         EObject group = newObject(MODEL.formGroup);
         group.eSet(feature(group, "name"), "SomeGroup"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "items", group); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "B1", //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "B1", //$NON-NLS-1$
             "SomeGroup.AutoCommandBar", "Print", null, null, false, null)); //$NON-NLS-1$ //$NON-NLS-2$
         EObject formBar = (EObject)form.eGet(feature(form, "autoCommandBar")); //$NON-NLS-1$
         assertEquals(1, ((List<?>)formBar.eGet(feature(formBar, "items"))).size()); //$NON-NLS-1$
@@ -1264,16 +1262,16 @@ public class FormElementWriterTest
     public void testCreateButtonInPopupGroupIsCommandBarButton()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
         // A group typed Popup hosts command-bar buttons (the platform's isCommandBarButtonSupport).
         EObject group = newObject(MODEL.formGroup);
         group.eSet(feature(group, "name"), "Menu"); //$NON-NLS-1$ //$NON-NLS-2$
         setLiteral(group, "type", "Popup"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "items", group); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "MenuButton", "Menu", "Print", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "MenuButton", "Menu", "Print", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             null, null, false, null));
-        EObject button = FormElementWriter.findFormItem(form, "MenuButton"); //$NON-NLS-1$
+        EObject button = FormMemberLookup.findFormItem(form, "MenuButton"); //$NON-NLS-1$
         assertEquals("CommandBarButton", literalOf(button, "type")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -1281,9 +1279,9 @@ public class FormElementWriterTest
     public void testCreateButtonUnknownParentError()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
-        String err = FormElementWriter.createMember(form, Kind.BUTTON, "B", "NoSuchParent", "Print", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String err = FormMemberCreation.createMember(form, Kind.BUTTON, "B", "NoSuchParent", "Print", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             null, null, false, null);
         assertNotNull(err);
         assertTrue(err.contains("NoSuchParent")); //$NON-NLS-1$
@@ -1294,13 +1292,13 @@ public class FormElementWriterTest
     public void testCreateCommandActionHandler()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
-        EObject command = FormElementWriter.findFormCommand(form, "Print"); //$NON-NLS-1$
+        EObject command = FormMemberLookup.findFormCommand(form, "Print"); //$NON-NLS-1$
         // Issue #138 bug 1: ...Command.Print.Handler.Action binds the command's action; the BSL
         // procedure name defaults to the COMMAND name (the EDT UI suggestion).
         String[] createdKind = new String[1];
-        assertNull(FormElementWriter.createHandler(command, "Action", null, null, "en", createdKind)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormHandlerWriter.createHandler(command, "Action", null, null, "en", createdKind)); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("CommandHandler", createdKind[0]); //$NON-NLS-1$
         EObject action = (EObject)command.eGet(feature(command, "action")); //$NON-NLS-1$
         assertNotNull(action);
@@ -1308,9 +1306,9 @@ public class FormElementWriterTest
         assertNotNull(handler);
         assertEquals("Print", handler.eGet(feature(handler, "name"))); //$NON-NLS-1$ //$NON-NLS-2$
         // The bound handler resolves for delete_metadata (the action containment is the target).
-        assertEquals(action, FormElementWriter.findFormHandler(command, "Action")); //$NON-NLS-1$
+        assertEquals(action, FormEventBinding.findFormHandler(command, "Action")); //$NON-NLS-1$
         // A second Action on the same command is rejected.
-        String dup = FormElementWriter.createHandler(command, "Action", null, null, "en", null); //$NON-NLS-1$ //$NON-NLS-2$
+        String dup = FormHandlerWriter.createHandler(command, "Action", null, null, "en", null); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(dup);
         assertTrue(dup.contains("already exists")); //$NON-NLS-1$
     }
@@ -1319,12 +1317,12 @@ public class FormElementWriterTest
     public void testCreateCommandActionExplicitProcedureAndRussianToken()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
-        EObject command = FormElementWriter.findFormCommand(form, "Print"); //$NON-NLS-1$
+        EObject command = FormMemberLookup.findFormCommand(form, "Print"); //$NON-NLS-1$
         // Russian leaf 'Действие' (Dejstvie) + an explicit 'procedure' property value.
         String ruAction = fromCp(0x0414, 0x0435, 0x0439, 0x0441, 0x0442, 0x0432, 0x0438, 0x0435);
-        assertNull(FormElementWriter.createHandler(command, ruAction, "PrintHandler", null, "ru", null)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormHandlerWriter.createHandler(command, ruAction, "PrintHandler", null, "ru", null)); //$NON-NLS-1$ //$NON-NLS-2$
         EObject action = (EObject)command.eGet(feature(command, "action")); //$NON-NLS-1$
         EObject handler = (EObject)action.eGet(feature(action, "handler")); //$NON-NLS-1$
         assertEquals("PrintHandler", handler.eGet(feature(handler, "name"))); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1334,10 +1332,10 @@ public class FormElementWriterTest
     public void testCreateCommandActionWrongEventListsAction()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
-        EObject command = FormElementWriter.findFormCommand(form, "Print"); //$NON-NLS-1$
-        String err = FormElementWriter.createHandler(command, "OnChange", null, null, "en", null); //$NON-NLS-1$ //$NON-NLS-2$
+        EObject command = FormMemberLookup.findFormCommand(form, "Print"); //$NON-NLS-1$
+        String err = FormHandlerWriter.createHandler(command, "OnChange", null, null, "en", null); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(err);
         // The advisory lists the single available command "event".
         assertTrue(err.contains("Available events: Action")); //$NON-NLS-1$
@@ -1347,12 +1345,12 @@ public class FormElementWriterTest
     public void testCallTypeRejectedOnCommandAction()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
-        EObject command = FormElementWriter.findFormCommand(form, "Print"); //$NON-NLS-1$
+        EObject command = FormMemberLookup.findFormCommand(form, "Print"); //$NON-NLS-1$
         // callType is form-EVENT interception only (a form:EventHandlerExtension on a form item); a
         // form command action has no call type, so the new 7-arg overload rejects it.
-        String err = FormElementWriter.createHandler(command, "Action", null, null, "en", "After", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String err = FormHandlerWriter.createHandler(command, "Action", null, null, "en", "After", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             new String[1]);
         assertNotNull(err);
         assertTrue(err.contains("command action")); //$NON-NLS-1$
@@ -1367,9 +1365,9 @@ public class FormElementWriterTest
     private static EObject newPrintCommand()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
-        return FormElementWriter.findFormCommand(form, "Print"); //$NON-NLS-1$
+        return FormMemberLookup.findFormCommand(form, "Print"); //$NON-NLS-1$
     }
 
     /** The procedure name the command's single action handler is bound to. */
@@ -1409,10 +1407,10 @@ public class FormElementWriterTest
     public void testASecondActionNamesTheBoundProcedureAndTheRebindRoute()
     {
         EObject command = newPrintCommand();
-        assertNull(FormElementWriter.createHandler(command, "Action", "PrintNow", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(FormHandlerWriter.createHandler(command, "Action", "PrintNow", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             new String[1], PRINT_ACTION_FQN));
 
-        String dup = FormElementWriter.createHandler(command, "Action", "PrintLater", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String dup = FormHandlerWriter.createHandler(command, "Action", "PrintLater", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             new String[1], PRINT_ACTION_FQN);
 
         assertNotNull(dup);
@@ -1433,10 +1431,10 @@ public class FormElementWriterTest
     public void testWithoutAnAddressTheRouteIsTheSameHandlerFqn()
     {
         EObject command = newPrintCommand();
-        assertNull(FormElementWriter.createHandler(command, "Action", "PrintNow", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(FormHandlerWriter.createHandler(command, "Action", "PrintNow", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             new String[1]));
 
-        String dup = FormElementWriter.createHandler(command, "Action", null, null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$
+        String dup = FormHandlerWriter.createHandler(command, "Action", null, null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$
             new String[1]);
 
         assertNotNull(dup);
@@ -1451,12 +1449,12 @@ public class FormElementWriterTest
     public void testAnActionWithoutAProcedureNameSaysSo()
     {
         EObject command = newPrintCommand();
-        assertNull(FormElementWriter.createHandler(command, "Action", null, null, "en", null)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormHandlerWriter.createHandler(command, "Action", null, null, "en", null)); //$NON-NLS-1$ //$NON-NLS-2$
         EObject action = (EObject)command.eGet(feature(command, "action")); //$NON-NLS-1$
         EObject handler = (EObject)action.eGet(feature(action, "handler")); //$NON-NLS-1$
         handler.eSet(feature(handler, "name"), ""); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String dup = FormElementWriter.commandActionExistsRefusal(command, PRINT_ACTION_FQN);
+        String dup = FormCommandAction.commandActionExistsRefusal(command, PRINT_ACTION_FQN);
 
         assertTrue(dup, dup.contains("it is bound to a handler with no procedure name")); //$NON-NLS-1$
         assertFalse(dup, dup.contains("procedure ''")); //$NON-NLS-1$
@@ -1464,7 +1462,7 @@ public class FormElementWriterTest
 
     /**
      * The route the refusal names really rebinds a command's action: modify_metadata on that FQN with
-     * a {@code procedure} reaches {@link FormElementWriter#rebindHandler}, which renames the bound
+     * a {@code procedure} reaches {@link FormEventBinding#rebindHandler}, which renames the bound
      * procedure - addressed by the English leaf and by the Russian one alike. Green before #628 too: it
      * guards the promise the new text makes, so a refusal can never send a caller down a dead route.
      */
@@ -1472,14 +1470,14 @@ public class FormElementWriterTest
     public void testTheRouteTheRefusalNamesRebindsTheCommandAction()
     {
         EObject command = newPrintCommand();
-        assertNull(FormElementWriter.createHandler(command, "Action", "PrintNow", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(FormHandlerWriter.createHandler(command, "Action", "PrintNow", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             new String[1], PRINT_ACTION_FQN));
 
-        assertNull(FormElementWriter.rebindHandler(command, "Action", "PrintLater")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormEventBinding.rebindHandler(command, "Action", "PrintLater")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("PrintLater", actionProcedureOf(command)); //$NON-NLS-1$
 
         String ruAction = fromCp(0x0414, 0x0435, 0x0439, 0x0441, 0x0442, 0x0432, 0x0438, 0x0435);
-        assertNull(FormElementWriter.rebindHandler(command, ruAction, "PrintAgain")); //$NON-NLS-1$
+        assertNull(FormEventBinding.rebindHandler(command, ruAction, "PrintAgain")); //$NON-NLS-1$
         assertEquals("PrintAgain", actionProcedureOf(command)); //$NON-NLS-1$
     }
 
@@ -1488,14 +1486,14 @@ public class FormElementWriterTest
     public void testBoundHandlersReadsBothActionShapes()
     {
         EObject single = newPrintCommand();
-        assertNull(FormElementWriter.createHandler(single, "Action", "OnPrint", null, "en", null)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        List<String[]> one = FormElementWriter.boundHandlers(single);
+        assertNull(FormHandlerWriter.createHandler(single, "Action", "OnPrint", null, "en", null)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        List<String[]> one = FormHandlerSummary.boundHandlers(single);
         assertEquals(1, one.size());
         assertEquals("OnPrint", one.get(0)[1]); //$NON-NLS-1$
 
         EObject extended = newPrintCommand();
         interceptAction(extended, "BeforePrint", "AfterPrint"); //$NON-NLS-1$ //$NON-NLS-2$
-        List<String[]> many = FormElementWriter.boundHandlers(extended);
+        List<String[]> many = FormHandlerSummary.boundHandlers(extended);
         assertEquals(2, many.size());
         assertEquals("BeforePrint", many.get(0)[1]); //$NON-NLS-1$
         assertEquals("AfterPrint", many.get(1)[1]); //$NON-NLS-1$
@@ -1513,7 +1511,7 @@ public class FormElementWriterTest
         EObject command = newPrintCommand();
         EObject action = interceptAction(command, "BeforePrint", "AfterPrint"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String dup = FormElementWriter.createHandler(command, "Action", null, null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$
+        String dup = FormHandlerWriter.createHandler(command, "Action", null, null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$
             new String[1], PRINT_ACTION_FQN);
 
         assertNotNull(dup);
@@ -1536,7 +1534,7 @@ public class FormElementWriterTest
         EObject command = newPrintCommand();
         EObject action = interceptAction(command, "BeforePrint", "AfterPrint"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String err = FormElementWriter.rebindHandler(command, "Action", "PrintLater"); //$NON-NLS-1$ //$NON-NLS-2$
+        String err = FormEventBinding.rebindHandler(command, "Action", "PrintLater"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertNotNull(err);
         assertTrue(err, err.contains("holds extension interception handlers ('BeforePrint, AfterPrint')")); //$NON-NLS-1$
@@ -1556,12 +1554,12 @@ public class FormElementWriterTest
     public void testRebindingAnActionWithoutAHandlerRoutesThroughDelete()
     {
         EObject command = newPrintCommand();
-        assertTrue(FormElementWriter.rebindHandler(command, "Action", "PrintLater") //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(FormEventBinding.rebindHandler(command, "Action", "PrintLater") //$NON-NLS-1$ //$NON-NLS-2$
             .contains("Use create_metadata on the handler FQN to bind it first")); //$NON-NLS-1$
 
         command.eSet(feature(command, "action"), //$NON-NLS-1$
             newObject(modelClass("FormCommandHandlerContainer"))); //$NON-NLS-1$
-        String err = FormElementWriter.rebindHandler(command, "Action", "PrintLater"); //$NON-NLS-1$ //$NON-NLS-2$
+        String err = FormEventBinding.rebindHandler(command, "Action", "PrintLater"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertNotNull(err);
         assertFalse(err, err.contains("bind it first")); //$NON-NLS-1$
@@ -1584,7 +1582,7 @@ public class FormElementWriterTest
         command.eSet(feature(command, "action"), //$NON-NLS-1$
             newObject(modelClass("FormCommandHandlerContainer"))); //$NON-NLS-1$
 
-        String dup = FormElementWriter.createHandler(command, "Action", "PrintNow", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String dup = FormHandlerWriter.createHandler(command, "Action", "PrintNow", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             new String[1], PRINT_ACTION_FQN);
 
         assertNotNull(dup);
@@ -1597,7 +1595,7 @@ public class FormElementWriterTest
 
     /**
      * The delete route the refusals name works on an action of EVERY shape: delete_metadata resolves
-     * the handler FQN through {@link FormElementWriter#findFormHandler}, which hands it the command's
+     * the handler FQN through {@link FormEventBinding#findFormHandler}, which hands it the command's
      * action itself, and removes that - after which the create binds a fresh action. Green before
      * #628 too: it guards the promise the texts make, as the rebind guard above does for the rebind.
      */
@@ -1605,7 +1603,7 @@ public class FormElementWriterTest
     public void testTheDeleteRouteRemovesAnActionOfEveryShape()
     {
         EObject single = newPrintCommand();
-        assertNull(FormElementWriter.createHandler(single, "Action", "PrintNow", null, "en", null)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(FormHandlerWriter.createHandler(single, "Action", "PrintNow", null, "en", null)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         EObject empty = newPrintCommand();
         empty.eSet(feature(empty, "action"), newObject(modelClass("FormCommandHandlerContainer"))); //$NON-NLS-1$ //$NON-NLS-2$
         EObject intercepted = newPrintCommand();
@@ -1614,10 +1612,10 @@ public class FormElementWriterTest
         for (EObject command : new EObject[] { single, empty, intercepted })
         {
             EObject action = (EObject)command.eGet(feature(command, "action")); //$NON-NLS-1$
-            assertSame(action, FormElementWriter.findFormHandler(command, "Action")); //$NON-NLS-1$
-            FormElementWriter.removeFormMember(command.eContainer(), action);
+            assertSame(action, FormEventBinding.findFormHandler(command, "Action")); //$NON-NLS-1$
+            FormDataPathUsage.removeFormMember(command.eContainer(), action);
             assertNull("the action is gone", command.eGet(feature(command, "action"))); //$NON-NLS-1$ //$NON-NLS-2$
-            assertNull(FormElementWriter.createHandler(command, "Action", "PrintAgain", null, "en", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertNull(FormHandlerWriter.createHandler(command, "Action", "PrintAgain", null, "en", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 null, new String[1], PRINT_ACTION_FQN));
             assertEquals("PrintAgain", actionProcedureOf(command)); //$NON-NLS-1$
         }
@@ -1633,10 +1631,10 @@ public class FormElementWriterTest
     {
         HandlerModel m = newHandlerModel(false);
         String fqn = "Catalog.C.Form.F.Field.Price.Handler.OnChange"; //$NON-NLS-1$
-        assertNull(FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "PriceOnChange", null, new String[1], fqn)); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String dup = FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        String dup = FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "Other", null, new String[1], fqn); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertNotNull(dup);
@@ -1644,14 +1642,14 @@ public class FormElementWriterTest
         assertTrue(dup, dup.contains("it is bound to procedure 'PriceOnChange'")); //$NON-NLS-1$
         assertTrue(dup, dup.contains("call modify_metadata on '" + fqn + "' with a 'procedure' property")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(dup, dup.contains("call delete_metadata on it")); //$NON-NLS-1$
-        String withoutAddress = FormElementWriter.bindEventHandler(m.container, m.handlersFeat,
+        String withoutAddress = FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat,
             m.event, "OnChange", "Other", null, new String[1]); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(withoutAddress, withoutAddress.contains(
             "call modify_metadata on this same handler FQN with a 'procedure' property")); //$NON-NLS-1$
         List<?> handlers = (List<?>)m.container.eGet(m.handlersFeat);
         assertEquals("nothing is appended by a refused duplicate", 1, handlers.size()); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.rebindHandler(m.container, "OnChange", "PriceChanged")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormEventBinding.rebindHandler(m.container, "OnChange", "PriceChanged")); //$NON-NLS-1$ //$NON-NLS-2$
         EObject handler = (EObject)handlers.get(0);
         assertEquals("PriceChanged", handler.eGet(feature(handler, "name"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -1665,15 +1663,15 @@ public class FormElementWriterTest
     public void testAnEventFirstBoundByAnInterceptionIsNotOfferedTheRouteThatMissesIt()
     {
         HandlerModel m = newHandlerModel(true);
-        assertNull(FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "ext_OnChangeAfter", "After", new String[1])); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertNull(FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "BaseOnChange", null, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
         EObject interception = (EObject)((List<?>)m.container.eGet(m.handlersFeat)).get(0);
         assertSame("the handler FQN resolves to the interception handler", interception, //$NON-NLS-1$
-            FormElementWriter.findFormHandler(m.container, "OnChange")); //$NON-NLS-1$
+            FormEventBinding.findFormHandler(m.container, "OnChange")); //$NON-NLS-1$
 
-        String dup = FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        String dup = FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "Other", null, new String[1], "Catalog.C.Form.F.Field.Price.Handler.OnChange"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertNotNull(dup);
@@ -1691,7 +1689,7 @@ public class FormElementWriterTest
         // linked - the derive-from-type path (generalized groupExtInfoClassifierFor).
         EObject group = newObject(MODEL.formGroup);
         setLiteral(group, "type", "UsualGroup"); //$NON-NLS-1$ //$NON-NLS-2$
-        EObject extInfo = FormElementWriter.ensureExtInfo(newForm(), group);
+        EObject extInfo = FormItemPairing.ensureExtInfo(newForm(), group);
         assertNotNull(extInfo);
         assertEquals("UsualGroupExtInfo", extInfo.eClass().getName()); //$NON-NLS-1$
         // It is actually attached to the group's extInfo reference.
@@ -1705,10 +1703,10 @@ public class FormElementWriterTest
         EObject form = newForm();
         EObject group = newObject(MODEL.formGroup);
         setLiteral(group, "type", "UsualGroup"); //$NON-NLS-1$ //$NON-NLS-2$
-        EObject first = FormElementWriter.ensureExtInfo(form, group);
+        EObject first = FormItemPairing.ensureExtInfo(form, group);
         setLiteral(first, "group", "AlwaysHorizontal"); //$NON-NLS-1$ //$NON-NLS-2$
         first.eSet(feature(first, "united"), Boolean.TRUE); //$NON-NLS-1$
-        EObject second = FormElementWriter.ensureExtInfo(form, group);
+        EObject second = FormItemPairing.ensureExtInfo(form, group);
         assertSame(first, second);
         assertEquals("AlwaysHorizontal", literalOf(second, "group")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(Boolean.TRUE, second.eGet(feature(second, "united"))); //$NON-NLS-1$
@@ -1724,7 +1722,7 @@ public class FormElementWriterTest
         EObject preset = newObject(MODEL.usualGroupExtInfo);
         setLiteral(preset, "group", "Horizontal"); //$NON-NLS-1$ //$NON-NLS-2$
         group.eSet(feature(group, "extInfo"), preset); //$NON-NLS-1$
-        EObject ensured = FormElementWriter.ensureExtInfo(newForm(), group);
+        EObject ensured = FormItemPairing.ensureExtInfo(newForm(), group);
         assertSame(preset, ensured);
         assertEquals("Horizontal", literalOf(ensured, "group")); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -1739,13 +1737,13 @@ public class FormElementWriterTest
         EObject form = newForm();
         EObject group = newObject(MODEL.formGroup);
         setLiteral(group, "type", "UsualGroup"); //$NON-NLS-1$ //$NON-NLS-2$
-        EObject usual = FormElementWriter.ensureExtInfo(form, group);
+        EObject usual = FormItemPairing.ensureExtInfo(form, group);
         assertEquals("UsualGroupExtInfo", usual.eClass().getName()); //$NON-NLS-1$
         // Change the classifier: the UsualGroupExtInfo is now stale for a Pages group.
         setLiteral(group, "type", "Pages"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("the type is authoritative - resolveExtInfoEClass reports the NEW type's class", //$NON-NLS-1$
-            "PagesGroupExtInfo", FormElementWriter.resolveExtInfoEClass(group).getName()); //$NON-NLS-1$
-        EObject replaced = FormElementWriter.ensureExtInfo(form, group);
+            "PagesGroupExtInfo", FormItemExtInfo.resolveExtInfoEClass(group).getName()); //$NON-NLS-1$
+        EObject replaced = FormItemPairing.ensureExtInfo(form, group);
         assertEquals("ensureExtInfo recreates the extInfo for the new type", //$NON-NLS-1$
             "PagesGroupExtInfo", replaced.eClass().getName()); //$NON-NLS-1$
         assertNotSame("the stale UsualGroupExtInfo must be replaced, not reused", usual, replaced); //$NON-NLS-1$
@@ -1757,8 +1755,8 @@ public class FormElementWriterTest
     {
         // A form root (mdclass-like: no extInfo feature) is a no-op - null, nothing set.
         EObject form = newForm();
-        assertNull(FormElementWriter.ensureExtInfo(form, form));
-        assertNull(FormElementWriter.resolveExtInfoEClass(form));
+        assertNull(FormItemPairing.ensureExtInfo(form, form));
+        assertNull(FormItemExtInfo.resolveExtInfoEClass(form));
     }
 
     @Test
@@ -1768,12 +1766,12 @@ public class FormElementWriterTest
         // instance (the extInfo slot stays empty).
         EObject group = newObject(MODEL.formGroup);
         setLiteral(group, "type", "UsualGroup"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertSame(MODEL.usualGroupExtInfo, FormElementWriter.resolveExtInfoEClass(group));
+        assertSame(MODEL.usualGroupExtInfo, FormItemExtInfo.resolveExtInfoEClass(group));
         assertNull(group.eGet(feature(group, "extInfo"))); //$NON-NLS-1$
         // A different group type resolves its own concrete extInfo (generalized mapping).
         EObject popup = newObject(MODEL.formGroup);
         setLiteral(popup, "type", "Popup"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertSame(modelClass("PopupGroupExtInfo"), FormElementWriter.resolveExtInfoEClass(popup)); //$NON-NLS-1$
+        assertSame(modelClass("PopupGroupExtInfo"), FormItemExtInfo.resolveExtInfoEClass(popup)); //$NON-NLS-1$
     }
 
     @Test
@@ -1784,7 +1782,7 @@ public class FormElementWriterTest
         EClass inputExtInfo = modelClass("InputFieldExtInfo"); //$NON-NLS-1$
         EObject field = newObject(modelClass("FormField")); //$NON-NLS-1$
         field.eSet(feature(field, "extInfo"), newObject(inputExtInfo)); //$NON-NLS-1$
-        assertSame(inputExtInfo, FormElementWriter.resolveExtInfoEClass(field));
+        assertSame(inputExtInfo, FormItemExtInfo.resolveExtInfoEClass(field));
     }
 
     @Test
@@ -1844,14 +1842,14 @@ public class FormElementWriterTest
     {
         EClass ehExt = syntheticEventHandlerExtensionType();
         // Before / After resolve to their own literals (case-insensitively, tolerating whitespace).
-        assertEquals("Before", FormElementWriter.resolveEventCallType(ehExt, "Before").getName()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("After", FormElementWriter.resolveEventCallType(ehExt, "after").getName()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("After", FormElementWriter.resolveEventCallType(ehExt, "  After  ").getName()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Before", FormEventCallType.resolveEventCallType(ehExt, "Before").getName()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("After", FormEventCallType.resolveEventCallType(ehExt, "after").getName()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("After", FormEventCallType.resolveEventCallType(ehExt, "  After  ").getName()); //$NON-NLS-1$ //$NON-NLS-2$
         // The 1C UI label "Instead" (Вместо) maps to the EMF enum literal "Override".
-        assertEquals("Override", FormElementWriter.resolveEventCallType(ehExt, "Instead").getName()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Override", FormElementWriter.resolveEventCallType(ehExt, "instead").getName()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Override", FormEventCallType.resolveEventCallType(ehExt, "Instead").getName()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Override", FormEventCallType.resolveEventCallType(ehExt, "instead").getName()); //$NON-NLS-1$ //$NON-NLS-2$
         // The raw literal "Override" is also accepted.
-        assertEquals("Override", FormElementWriter.resolveEventCallType(ehExt, "Override").getName()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Override", FormEventCallType.resolveEventCallType(ehExt, "Override").getName()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -1859,11 +1857,11 @@ public class FormElementWriterTest
     {
         EClass ehExt = syntheticEventHandlerExtensionType();
         // ChangeAndValidate is a METHOD call type, never valid for a form event (both spellings).
-        assertNull(FormElementWriter.resolveEventCallType(ehExt, "ChangeAndValidate")); //$NON-NLS-1$
-        assertNull(FormElementWriter.resolveEventCallType(ehExt, "CHANGE_AND_VALIDATE")); //$NON-NLS-1$
+        assertNull(FormEventCallType.resolveEventCallType(ehExt, "ChangeAndValidate")); //$NON-NLS-1$
+        assertNull(FormEventCallType.resolveEventCallType(ehExt, "CHANGE_AND_VALIDATE")); //$NON-NLS-1$
         // Unknown / empty tokens resolve to null (the caller then errors loudly).
-        assertNull(FormElementWriter.resolveEventCallType(ehExt, "Nonsense")); //$NON-NLS-1$
-        assertNull(FormElementWriter.resolveEventCallType(ehExt, "")); //$NON-NLS-1$
+        assertNull(FormEventCallType.resolveEventCallType(ehExt, "Nonsense")); //$NON-NLS-1$
+        assertNull(FormEventCallType.resolveEventCallType(ehExt, "")); //$NON-NLS-1$
     }
 
     @Test
@@ -1874,7 +1872,7 @@ public class FormElementWriterTest
         bare.setName("EventHandlerExtension"); //$NON-NLS-1$
         try
         {
-            FormElementWriter.resolveEventCallType(bare, "Before"); //$NON-NLS-1$
+            FormEventCallType.resolveEventCallType(bare, "Before"); //$NON-NLS-1$
             fail("a model lacking callType must raise, not answer null"); //$NON-NLS-1$
         }
         catch (IllegalStateException expected)
@@ -1908,7 +1906,7 @@ public class FormElementWriterTest
     public void testCreateHandlerOnAnElementPublishingNoEventsIsARefusal()
     {
         // Every mapped type resolved (there is none) and none publishes an event: the caller's choice.
-        String err = FormElementWriter.createHandler(syntheticElement("NoEventsItem", true), "OnClick", //$NON-NLS-1$ //$NON-NLS-2$
+        String err = FormHandlerWriter.createHandler(syntheticElement("NoEventsItem", true), "OnClick", //$NON-NLS-1$ //$NON-NLS-2$
             "Proc", Version.LATEST, "en", null, null); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(err);
         assertTrue(err, err.contains("publishes no events")); //$NON-NLS-1$
@@ -1923,7 +1921,7 @@ public class FormElementWriterTest
         {
             try
             {
-                String err = FormElementWriter.createHandler(typedElement("FormGroup", "Pages", ext, true), //$NON-NLS-1$ //$NON-NLS-2$
+                String err = FormHandlerWriter.createHandler(typedElement("FormGroup", "Pages", ext, true), //$NON-NLS-1$ //$NON-NLS-2$
                     "NoSuchEvent", "Proc", Version.LATEST, "en", null, null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 fail("a stale ext-info (" + ext + ") must raise, not refuse: " + err); //$NON-NLS-1$ //$NON-NLS-2$
             }
@@ -1940,7 +1938,7 @@ public class FormElementWriterTest
         // A form ROOT always holds handlers, so a missing list is the model's shape, not a refusal.
         try
         {
-            FormElementWriter.createHandler(syntheticElement("Form", false), "OnOpen", "Proc", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FormHandlerWriter.createHandler(syntheticElement("Form", false), "OnOpen", "Proc", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 Version.LATEST, "en", null, null); //$NON-NLS-1$
             fail("a form root without handlers must raise"); //$NON-NLS-1$
         }
@@ -1949,7 +1947,7 @@ public class FormElementWriterTest
             assertTrue(expected.getMessage(), expected.getMessage().contains("Form.handlers")); //$NON-NLS-1$
         }
         // An ITEM without handlers is still the caller's refusal.
-        assertTrue(FormElementWriter.createHandler(syntheticElement("SomeDecoration", false), "OnClick", //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(FormHandlerWriter.createHandler(syntheticElement("SomeDecoration", false), "OnClick", //$NON-NLS-1$ //$NON-NLS-2$
             "Proc", Version.LATEST, "en", null, null).contains("cannot hold event handlers")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -1959,7 +1957,7 @@ public class FormElementWriterTest
     /** The shipped form EPackage, reached the way the writer reaches it (no compile-time import). */
     private static EPackage realFormPackage()
     {
-        return FormElementWriter.contentFormEClass().getEPackage();
+        return FormContentWriter.contentFormEClass().getEPackage();
     }
 
     /** A fresh instance of the named classifier of the shipped form EPackage, named {@code name}. */
@@ -1988,7 +1986,7 @@ public class FormElementWriterTest
         for (String name : new String[] { "Form", "FormGroup", "Table", "AutoCommandBar", "ContextMenu" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         {
             EClass eClass = (EClass)pkg.getEClassifier(name);
-            assertTrue(name, FormElementWriter.isOrInherits(eClass, "FormItemContainer")); //$NON-NLS-1$
+            assertTrue(name, FormMemberKinds.isOrInherits(eClass, "FormItemContainer")); //$NON-NLS-1$
             EStructuralFeature items = eClass.getEStructuralFeature("items"); //$NON-NLS-1$
             assertTrue(name, items instanceof EReference && items.isMany());
         }
@@ -1996,7 +1994,7 @@ public class FormElementWriterTest
             "InputFieldExtInfo", "LabelDecorationExtInfo" }) //$NON-NLS-1$ //$NON-NLS-2$
         {
             EClass eClass = (EClass)pkg.getEClassifier(name);
-            assertTrue(name, FormElementWriter.isOrInherits(eClass, "EventHandlerContainer")); //$NON-NLS-1$
+            assertTrue(name, FormMemberKinds.isOrInherits(eClass, "EventHandlerContainer")); //$NON-NLS-1$
             EStructuralFeature handlers = eClass.getEStructuralFeature("handlers"); //$NON-NLS-1$
             assertTrue(name, handlers instanceof EReference && handlers.isMany());
         }
@@ -2004,9 +2002,9 @@ public class FormElementWriterTest
         assertTrue(button.getEStructuralFeature("commandName") instanceof EReference); //$NON-NLS-1$
         for (String leaf : new String[] { "Button", "FormField", "Decoration" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
-            assertFalse(leaf, FormElementWriter.isOrInherits((EClass)pkg.getEClassifier(leaf), "FormItemContainer")); //$NON-NLS-1$
+            assertFalse(leaf, FormMemberKinds.isOrInherits((EClass)pkg.getEClassifier(leaf), "FormItemContainer")); //$NON-NLS-1$
         }
-        assertFalse(FormElementWriter.isOrInherits(button, "EventHandlerContainer")); //$NON-NLS-1$
+        assertFalse(FormMemberKinds.isOrInherits(button, "EventHandlerContainer")); //$NON-NLS-1$
     }
 
     /**
@@ -2071,10 +2069,10 @@ public class FormElementWriterTest
     public void testMoveIntoADeclaredItemContainerWithoutItsListRaises()
     {
         EObject form = driftedItemsForm(true);
-        EObject probe = FormElementWriter.findFormItem(form, "P"); //$NON-NLS-1$
+        EObject probe = FormMemberLookup.findFormItem(form, "P"); //$NON-NLS-1$
         try
         {
-            String err = FormElementWriter.moveItem(form, probe, "G"); //$NON-NLS-1$
+            String err = FormItemMove.moveItem(form, probe, "G"); //$NON-NLS-1$
             fail("a FormGroup without items is the model's shape and must raise, not refuse: " + err); //$NON-NLS-1$
         }
         catch (IllegalStateException e)
@@ -2088,12 +2086,12 @@ public class FormElementWriterTest
     {
         // P sits in group G; the ROOT lost its list, and a blank parent targets that root.
         EObject group = driftedItemsForm(false);
-        EObject probe = FormElementWriter.findFormItem(group, "P"); //$NON-NLS-1$
+        EObject probe = FormMemberLookup.findFormItem(group, "P"); //$NON-NLS-1$
         EPackage pkg = group.eClass().getEPackage();
         EObject rootWithoutItems = pkg.getEFactoryInstance().create((EClass)pkg.getEClassifier("Form")); //$NON-NLS-1$
         try
         {
-            String err = FormElementWriter.moveItem(rootWithoutItems, probe, null);
+            String err = FormItemMove.moveItem(rootWithoutItems, probe, null);
             fail("a form root without items must raise, not refuse: " + err); //$NON-NLS-1$
         }
         catch (IllegalStateException e)
@@ -2105,14 +2103,14 @@ public class FormElementWriterTest
     @Test
     public void testMoveIntoALeafTheCallerChoseStaysARefusalOnTheShippedModel()
     {
-        EObject form = FormElementWriter.createContentForm(null, null, null, false);
+        EObject form = FormContentWriter.createContentForm(null, null, null, false);
         EObject field = realFormObject("FormField", "F"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject decoration = realFormObject("Decoration", "D"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "items", field); //$NON-NLS-1$
         addTo(form, "items", decoration); //$NON-NLS-1$
 
         assertEquals("The parent 'F' (FormField) cannot hold nested items.", //$NON-NLS-1$
-            FormElementWriter.moveItem(form, decoration, "F")); //$NON-NLS-1$
+            FormItemMove.moveItem(form, decoration, "F")); //$NON-NLS-1$
     }
 
     /** A drifted element: {@code className} declares EventHandlerContainer, which lost {@code handlers}. */
@@ -2167,7 +2165,7 @@ public class FormElementWriterTest
             EObject element = driftedHandlerElement(one[0], one[1]);
             try
             {
-                String err = FormElementWriter.createHandler(element, "OnChange", "Proc", //$NON-NLS-1$ //$NON-NLS-2$
+                String err = FormHandlerWriter.createHandler(element, "OnChange", "Proc", //$NON-NLS-1$ //$NON-NLS-2$
                     Version.LATEST, "en", null, null); //$NON-NLS-1$
                 fail(one[0] + ": createHandler must raise, not refuse: " + err); //$NON-NLS-1$
             }
@@ -2177,7 +2175,7 @@ public class FormElementWriterTest
             }
             try
             {
-                String err = FormElementWriter.rebindHandler(element, "OnChange", "Proc"); //$NON-NLS-1$ //$NON-NLS-2$
+                String err = FormEventBinding.rebindHandler(element, "OnChange", "Proc"); //$NON-NLS-1$ //$NON-NLS-2$
                 fail(one[0] + ": rebindHandler must raise, not refuse: " + err); //$NON-NLS-1$
             }
             catch (IllegalStateException e)
@@ -2193,9 +2191,9 @@ public class FormElementWriterTest
         // A real Button holds no handlers and has no ext-info: the caller picked the wrong element.
         EObject button = realFormObject("Button", "B"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("The form element 'Button' cannot hold event handlers.", //$NON-NLS-1$
-            FormElementWriter.createHandler(button, "OnClick", "Proc", Version.LATEST, "en", null, null)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FormHandlerWriter.createHandler(button, "OnClick", "Proc", Version.LATEST, "en", null, null)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("The form element 'Button' cannot hold event handlers.", //$NON-NLS-1$
-            FormElementWriter.rebindHandler(button, "OnClick", "Proc")); //$NON-NLS-1$ //$NON-NLS-2$
+            FormEventBinding.rebindHandler(button, "OnClick", "Proc")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -2204,7 +2202,7 @@ public class FormElementWriterTest
         EObject button = syntheticElement("Button", false); //$NON-NLS-1$
         try
         {
-            String err = FormElementWriter.rebindButtonCommand(button, button, "Refresh"); //$NON-NLS-1$
+            String err = FormButtonWriter.rebindButtonCommand(button, button, "Refresh"); //$NON-NLS-1$
             fail("a Button without commandName is the model's shape and must raise: " + err); //$NON-NLS-1$
         }
         catch (IllegalStateException e)
@@ -2216,11 +2214,11 @@ public class FormElementWriterTest
     @Test
     public void testRebindCommandOnANonButtonStaysARefusalOnTheShippedModel()
     {
-        EObject form = FormElementWriter.createContentForm(null, null, null, false);
+        EObject form = FormContentWriter.createContentForm(null, null, null, false);
         EObject field = realFormObject("FormField", "F"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "items", field); //$NON-NLS-1$
         assertEquals("The form item 'FormField' has no 'commandName' reference; only a Button runs a " //$NON-NLS-1$
-            + "form command.", FormElementWriter.rebindButtonCommand(form, field, "Refresh")); //$NON-NLS-1$ //$NON-NLS-2$
+            + "form command.", FormButtonWriter.rebindButtonCommand(form, field, "Refresh")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -2228,7 +2226,7 @@ public class FormElementWriterTest
      * {@code FormField} container with a {@code handlers} containment list typed to base
      * {@code EventHandler} (which has {@code event} + {@code name}), and (optionally) the
      * {@code EventHandlerExtension} subtype with a {@code callType} EEnum. Lets {@link
-     * FormElementWriter#bindEventHandler} be exercised headlessly, without the real form package.
+     * FormEventHandlerBinding#bindEventHandler} be exercised headlessly, without the real form package.
      */
     private static final class HandlerModel
     {
@@ -2316,12 +2314,12 @@ public class FormElementWriterTest
         HandlerModel m = newHandlerModel(true);
         String[] baseKind = new String[1];
         // Base handler (no callType).
-        assertNull(FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "OnChange", null, baseKind)); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("EventHandler", baseKind[0]); //$NON-NLS-1$
         // Extension After handler on the SAME event coexists with the base handler.
         String[] extKind = new String[1];
-        assertNull(FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "ext_OnChangeAfter", "After", extKind)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("EventHandlerExtension", extKind[0]); //$NON-NLS-1$
         List<?> handlers = (List<?>)m.container.eGet(m.handlersFeat);
@@ -2338,19 +2336,19 @@ public class FormElementWriterTest
     public void testBindEventHandlerBaseIsAllowedAfterAnExtension()
     {
         HandlerModel m = newHandlerModel(true);
-        assertNull(FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "ext_OnChangeAfter", "After", new String[1])); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         String[] baseKind = new String[1];
         assertNull("the base handler must not be refused because an extension came first", //$NON-NLS-1$
-            FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event, "OnChange", //$NON-NLS-1$
+            FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event, "OnChange", //$NON-NLS-1$
                 "OnChange", null, baseKind)); //$NON-NLS-1$
         assertEquals("EventHandler", baseKind[0]); //$NON-NLS-1$
         assertEquals("extension + base handler must coexist", 2, //$NON-NLS-1$
             ((List<?>)m.container.eGet(m.handlersFeat)).size());
 
         // ... and the base rule itself still holds: a SECOND base handler is a duplicate.
-        String dup = FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        String dup = FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "another", null, new String[1]); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(dup);
         assertTrue(dup.contains("already exists")); //$NON-NLS-1$
@@ -2367,7 +2365,7 @@ public class FormElementWriterTest
     public void testADuplicateIsCaughtEvenWhenTheEventObjectIsADifferentInstance()
     {
         HandlerModel m = newHandlerModel(true);
-        assertNull(FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "OnChange", null, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
 
         // The same event, resolved from another type: a different EObject carrying the same name.
@@ -2375,7 +2373,7 @@ public class FormElementWriterTest
             .create(m.event.eClass());
         sameEventOtherInstance.eSet(m.event.eClass().getEStructuralFeature("name"), "OnChange"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String dup = FormElementWriter.bindEventHandler(m.container, m.handlersFeat,
+        String dup = FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat,
             sameEventOtherInstance, "OnChange", "second", null, new String[1]); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull("a second base handler for the same event must be refused", dup); //$NON-NLS-1$
         assertTrue(dup.contains("already exists")); //$NON-NLS-1$
@@ -2386,7 +2384,7 @@ public class FormElementWriterTest
         EObject otherEvent = m.event.eClass().getEPackage().getEFactoryInstance()
             .create(m.event.eClass());
         otherEvent.eSet(m.event.eClass().getEStructuralFeature("name"), "OnOpen"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(FormElementWriter.bindEventHandler(m.container, m.handlersFeat, otherEvent,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, otherEvent,
             "OnOpen", "OnOpen", null, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -2394,15 +2392,15 @@ public class FormElementWriterTest
     public void testBindEventHandlerDuplicateCallTypeRejectedOtherwiseCoexists()
     {
         HandlerModel m = newHandlerModel(true);
-        assertNull(FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "a", "After", new String[1])); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // A second After extension handler on the same event is a duplicate.
-        String dup = FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        String dup = FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "b", "After", new String[1]); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNotNull(dup);
         assertTrue(dup.contains("already exists")); //$NON-NLS-1$
         // A DIFFERENT call type (Before) on the same event is allowed (coexists).
-        assertNull(FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "c", "Before", new String[1])); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals(2, ((List<?>)m.container.eGet(m.handlersFeat)).size());
     }
@@ -2411,7 +2409,7 @@ public class FormElementWriterTest
     public void testBindEventHandlerInsteadMapsToOverrideLiteral()
     {
         HandlerModel m = newHandlerModel(true);
-        assertNull(FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "ext_OnChangeInstead", "Instead", new String[1])); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         List<?> handlers = (List<?>)m.container.eGet(m.handlersFeat);
         assertEquals(1, handlers.size());
@@ -2430,7 +2428,7 @@ public class FormElementWriterTest
         HandlerModel m = newHandlerModel(false);
         try
         {
-            FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+            FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
                 "OnChange", "x", "After", new String[1]); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             fail("a model that cannot represent an extension handler must raise, not answer"); //$NON-NLS-1$
         }
@@ -2445,7 +2443,7 @@ public class FormElementWriterTest
             assertSame("...and its stack", e, Refusals.statusFor("ctx", e).getException()); //$NON-NLS-1$ //$NON-NLS-2$
         }
         // The base path still works on the same model.
-        assertNull(FormElementWriter.bindEventHandler(m.container, m.handlersFeat, m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
             "OnChange", "x", null, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -2453,27 +2451,27 @@ public class FormElementWriterTest
     public void testResolveHandlerContainerByKind()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "PrintButton", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "PrintButton", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
         // ...Command.Print.Handler.Action resolves the COMMAND (not an items-tree lookup).
         FormMemberRef commandRef =
-            FormElementWriter.parse("CommonForm.F.Command.Print.Handler.Action"); //$NON-NLS-1$
-        assertEquals(FormElementWriter.findFormCommand(form, "Print"), //$NON-NLS-1$
-            FormElementWriter.resolveHandlerContainer(form, commandRef));
+            FormMemberAddress.parse("CommonForm.F.Command.Print.Handler.Action"); //$NON-NLS-1$
+        assertEquals(FormMemberLookup.findFormCommand(form, "Print"), //$NON-NLS-1$
+            FormHandlerWriter.resolveHandlerContainer(form, commandRef));
         // An item kind still resolves through the items tree.
         FormMemberRef itemRef =
-            FormElementWriter.parse("CommonForm.F.Button.PrintButton.Handler.Click"); //$NON-NLS-1$
-        assertEquals(FormElementWriter.findFormItem(form, "PrintButton"), //$NON-NLS-1$
-            FormElementWriter.resolveHandlerContainer(form, itemRef));
+            FormMemberAddress.parse("CommonForm.F.Button.PrintButton.Handler.Click"); //$NON-NLS-1$
+        assertEquals(FormMemberLookup.findFormItem(form, "PrintButton"), //$NON-NLS-1$
+            FormHandlerWriter.resolveHandlerContainer(form, itemRef));
         // A form-level ref resolves to the form root itself.
-        FormMemberRef formRef = FormElementWriter.parse("CommonForm.F.Handler.OnOpen"); //$NON-NLS-1$
-        assertEquals(form, FormElementWriter.resolveHandlerContainer(form, formRef));
+        FormMemberRef formRef = FormMemberAddress.parse("CommonForm.F.Handler.OnOpen"); //$NON-NLS-1$
+        assertEquals(form, FormHandlerWriter.resolveHandlerContainer(form, formRef));
         // A missing owner resolves to null (the caller reports not-found).
         FormMemberRef missingRef =
-            FormElementWriter.parse("CommonForm.F.Command.NoSuch.Handler.Action"); //$NON-NLS-1$
-        assertNull(FormElementWriter.resolveHandlerContainer(form, missingRef));
+            FormMemberAddress.parse("CommonForm.F.Command.NoSuch.Handler.Action"); //$NON-NLS-1$
+        assertNull(FormHandlerWriter.resolveHandlerContainer(form, missingRef));
     }
 
     // ---- issue #343: the KIND segment is part of the resolution, not a hint --------------------
@@ -2501,32 +2499,32 @@ public class FormElementWriterTest
     {
         // A typed group carrying exactly its own node: the one state that is provably whole.
         assertTrue("a Pages group carrying PagesGroupExtInfo publishes a known set", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet( //$NON-NLS-1$
+            FormPairingRules.publishesKnownEventSet( //$NON-NLS-1$
                 typedElement("FormGroup", "Pages", "PagesGroupExtInfo"))); //$NON-NLS-1$ //$NON-NLS-2$
 
         // STALE: the node is mapped, but it is the previous type's, so the events are the wrong
         // ones. Mapped is not the question - REQUIRED is.
         assertFalse("a Pages group still carrying UsualGroupExtInfo publishes the wrong events", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet( //$NON-NLS-1$
+            FormPairingRules.publishesKnownEventSet( //$NON-NLS-1$
                 typedElement("FormGroup", "Pages", "UsualGroupExtInfo"))); //$NON-NLS-1$ //$NON-NLS-2$
 
         // MISSING though required: base-only union while the element still publishes the rest.
         assertFalse("a Pages group with no node at all is missing the events it calls for", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet( //$NON-NLS-1$
+            FormPairingRules.publishesKnownEventSet( //$NON-NLS-1$
                 typedElement("FormGroup", "Pages", null))); //$NON-NLS-1$ //$NON-NLS-2$
 
         // A tooltip requires its pinned label node even when its type says something else.
         assertFalse("an ExtendedTooltip without LabelDecorationExtInfo is missing events", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(
+            FormPairingRules.publishesKnownEventSet(
                 formLikeObject("ExtendedTooltip"))); //$NON-NLS-1$
 
         // An element with no ext-info feature can carry no node, so none is missing.
         assertTrue("a Button has no ext-info feature, so its base-only set is whole", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(bareElement("Button"))); //$NON-NLS-1$
+            FormPairingRules.publishesKnownEventSet(bareElement("Button"))); //$NON-NLS-1$
 
         // A bare Table has no dataPath; an auto table derives that binding elsewhere.
         assertFalse("a Table with an empty dataPath has an unreadable ext-info requirement", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(bareElement("Table"))); //$NON-NLS-1$
+            FormPairingRules.publishesKnownEventSet(bareElement("Table"))); //$NON-NLS-1$
     }
 
     /** The platform creates a Table ext-info if and only if the resolved category is DynamicList. */
@@ -2539,38 +2537,38 @@ public class FormElementWriterTest
         setContainedClassifier(dynamicListTable, "extInfo", //$NON-NLS-1$
             "DynamicListTableExtInfo"); //$NON-NLS-1$
         assertTrue("a dynamic-list table carrying its required node publishes a known set", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(dynamicListTable));
+            FormPairingRules.publishesKnownEventSet(dynamicListTable));
 
         // The handler list lives on the Table, so losing only this node must suppress event judgment.
         dynamicListTable.eUnset(feature(dynamicListTable, "extInfo")); //$NON-NLS-1$
         assertFalse("a dynamic-list table missing its required node has an incomplete set", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(dynamicListTable));
+            FormPairingRules.publishesKnownEventSet(dynamicListTable));
 
         list.eUnset(feature(list, "extInfo")); //$NON-NLS-1$
         FormElementWriter.ExtInfoRequirement declaredDynamicList =
-            FormElementWriter.extInfoRequirement(dynamicListTable);
+            FormPairingRules.extInfoRequirement(dynamicListTable);
         assertEquals("the declared type still requires the table node when the attribute lost its own", //$NON-NLS-1$
             "DynamicListTableExtInfo", declaredDynamicList.classifier()); //$NON-NLS-1$
         assertFalse("the missing attribute node must not turn the table requirement into NONE", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(dynamicListTable));
+            FormPairingRules.publishesKnownEventSet(dynamicListTable));
 
         newCollectionAttribute(form, "Rows"); //$NON-NLS-1$
         assertTrue("a ValueTable table requires no node and publishes a known set", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(boundTable(form, "Rows"))); //$NON-NLS-1$
+            FormPairingRules.publishesKnownEventSet(boundTable(form, "Rows"))); //$NON-NLS-1$
         EObject rowTable = boundTable(form, "Rows", "QueryField"); //$NON-NLS-1$ //$NON-NLS-2$
         FormElementWriter.ExtInfoRequirement rowRequirement =
-            FormElementWriter.extInfoRequirement(rowTable);
+            FormPairingRules.extInfoRequirement(rowTable);
         assertFalse("a dotted path is unreadable because its metadata leaf is unresolved", //$NON-NLS-1$
             rowRequirement.readable());
         assertFalse("an unreadable dotted table cannot publish a provably complete set", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(rowTable));
+            FormPairingRules.publishesKnownEventSet(rowTable));
 
         EObject valueList = formLikeObject("FormAttribute"); //$NON-NLS-1$
         valueList.eSet(feature(valueList, "name"), "Choices"); //$NON-NLS-1$ //$NON-NLS-2$
         setFormLikeValueType(valueList, "ValueList"); //$NON-NLS-1$
         addTo(form, "attributes", valueList); //$NON-NLS-1$
         assertTrue("a ValueList table requires no node and publishes a known set", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(
+            FormPairingRules.publishesKnownEventSet(
                 boundTable(form, "Choices"))); //$NON-NLS-1$
 
         EObject staleDynamicList = formLikeObject("FormAttribute"); //$NON-NLS-1$
@@ -2580,12 +2578,12 @@ public class FormElementWriterTest
         addTo(form, "attributes", staleDynamicList); //$NON-NLS-1$
         EObject scalarTable = boundTable(form, "StaleList"); //$NON-NLS-1$
         FormElementWriter.ExtInfoRequirement scalarRequirement =
-            FormElementWriter.extInfoRequirement(scalarTable);
+            FormPairingRules.extInfoRequirement(scalarTable);
         assertTrue("the scalar declaration is readable despite its stale attribute node", //$NON-NLS-1$
             scalarRequirement.readable());
         assertNull("a scalar declaration requires no table ext-info", scalarRequirement.classifier()); //$NON-NLS-1$
         assertTrue("a scalar table carrying no node publishes a known set", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(scalarTable));
+            FormPairingRules.publishesKnownEventSet(scalarTable));
 
         EObject multi = formLikeObject("FormAttribute"); //$NON-NLS-1$
         multi.eSet(feature(multi, "name"), "Choice"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2593,13 +2591,13 @@ public class FormElementWriterTest
         addTo(form, "attributes", multi); //$NON-NLS-1$
         EObject multiTable = boundTable(form, "Choice"); //$NON-NLS-1$
         FormElementWriter.ExtInfoRequirement multiRequirement =
-            FormElementWriter.extInfoRequirement(multiTable);
+            FormPairingRules.extInfoRequirement(multiTable);
         assertTrue("the platform gives a multi-typed attribute a readable no-node answer", //$NON-NLS-1$
             multiRequirement.readable());
         assertNull("a multi-typed attribute requires no table ext-info", //$NON-NLS-1$
             multiRequirement.classifier());
         assertTrue("a multi-typed table carrying no node publishes a known set", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(multiTable));
+            FormPairingRules.publishesKnownEventSet(multiTable));
 
         EObject object = form.eClass().getEPackage().getEFactoryInstance()
             .create(MODEL.formAttribute);
@@ -2608,17 +2606,17 @@ public class FormElementWriterTest
         addTo(form, "attributes", object); //$NON-NLS-1$
         EObject dottedTable = boundTable(form, "Object.Goods"); //$NON-NLS-1$
         FormElementWriter.ExtInfoRequirement dottedRequirement =
-            FormElementWriter.extInfoRequirement(dottedTable);
+            FormPairingRules.extInfoRequirement(dottedTable);
         assertFalse("a dotted path's metadata leaf cannot be read from the form model", //$NON-NLS-1$
             dottedRequirement.readable());
         assertFalse("an unresolved metadata leaf cannot prove a complete event set", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(dottedTable));
+            FormPairingRules.publishesKnownEventSet(dottedTable));
         assertFalse("split segments still form an unreadable dotted path", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(
+            FormPairingRules.publishesKnownEventSet(
                 boundTable(form, "Object", "Goods"))); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("a table naming no form attribute has an unreadable pairing", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(
+            FormPairingRules.publishesKnownEventSet(
                 boundTable(form, "NoSuchAttribute"))); //$NON-NLS-1$
     }
 
@@ -2627,50 +2625,48 @@ public class FormElementWriterTest
     {
         EObject dynamicForm = newForm();
         newDynamicListAttribute(dynamicForm, "List"); //$NON-NLS-1$
-        assertNull(FormElementWriter.createTable(dynamicForm, "ListTable", null, "List", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormTableWriter.createTable(dynamicForm, "ListTable", null, "List", //$NON-NLS-1$ //$NON-NLS-2$
             Collections.emptyList(), null, null, false, new String[1]));
-        EObject dynamicTable = FormElementWriter.findFormItem(dynamicForm, "ListTable"); //$NON-NLS-1$
-        EObject dynamicExtInfo = FormElementWriter.extInfoInstance(dynamicTable);
+        EObject dynamicTable = FormMemberLookup.findFormItem(dynamicForm, "ListTable"); //$NON-NLS-1$
+        EObject dynamicExtInfo = FormItemExtInfo.extInfoInstance(dynamicTable);
         assertNotNull("a DynamicList table must carry its platform-created ext-info", dynamicExtInfo); //$NON-NLS-1$
         assertEquals("DynamicListTableExtInfo", dynamicExtInfo.eClass().getName()); //$NON-NLS-1$
         assertTrue("the written pairing must make the table's event union whole", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(dynamicTable));
+            FormPairingRules.publishesKnownEventSet(dynamicTable));
 
         EObject collectionForm = newForm();
         newCollectionAttribute(collectionForm, "Rows"); //$NON-NLS-1$
-        assertNull(FormElementWriter.createTable(collectionForm, "RowsTable", null, "Rows", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormTableWriter.createTable(collectionForm, "RowsTable", null, "Rows", //$NON-NLS-1$ //$NON-NLS-2$
             Collections.emptyList(), null, null, false, new String[1]));
-        EObject collectionTable = FormElementWriter.findFormItem(collectionForm, "RowsTable"); //$NON-NLS-1$
+        EObject collectionTable = FormMemberLookup.findFormItem(collectionForm, "RowsTable"); //$NON-NLS-1$
         assertNull("a ValueTable table requires no ext-info node", //$NON-NLS-1$
-            FormElementWriter.extInfoInstance(collectionTable));
+            FormItemExtInfo.extInfoInstance(collectionTable));
         assertTrue("the no-node pairing must also make the table's event union whole", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(collectionTable));
+            FormPairingRules.publishesKnownEventSet(collectionTable));
     }
 
     @Test
     public void testAnUnmappedDynamicListFormExtInfoStillPublishesAKnownSet()
-        throws ReflectiveOperationException
     {
         FormRootModel model = newFormRootModel("DynamicList.List", true); //$NON-NLS-1$
         model.giveExtInfo("DynamicListFormExtInfo"); //$NON-NLS-1$
 
         assertFalse("the platform's exact map must still omit this form ext-info", //$NON-NLS-1$
-            hasPlatformTypeMapping("DynamicListFormExtInfo")); //$NON-NLS-1$
+            FormPlatformTypes.PLATFORM_TYPE_BY_ECLASS.containsKey("DynamicListFormExtInfo")); //$NON-NLS-1$
         assertTrue("the platform map's miss means no events, not an unknown event set", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(model.form));
+            FormPairingRules.publishesKnownEventSet(model.form));
     }
 
     @Test
     public void testAnUnmappedExtendedTooltipStillPublishesAKnownSet()
-        throws ReflectiveOperationException
     {
         EObject tooltip = formLikeObject("ExtendedTooltip"); //$NON-NLS-1$
         setContainedClassifier(tooltip, "extInfo", "LabelDecorationExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("the platform's exact map must still omit ExtendedTooltip", //$NON-NLS-1$
-            hasPlatformTypeMapping("ExtendedTooltip")); //$NON-NLS-1$
+            FormPlatformTypes.PLATFORM_TYPE_BY_ECLASS.containsKey("ExtendedTooltip")); //$NON-NLS-1$
         assertTrue("the tooltip carries its required label node, so its union is whole", //$NON-NLS-1$
-            FormElementWriter.publishesKnownEventSet(tooltip));
+            FormPairingRules.publishesKnownEventSet(tooltip));
     }
 
     @Test
@@ -2680,22 +2676,22 @@ public class FormElementWriterTest
         EObject group = groupWithHandlerExtInfo("OnCurrentPageChange", "PagesOnChange"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("a group whose ext-info holds a handler list binds handlers", //$NON-NLS-1$
-            FormElementWriter.bindsHandlers(group));
-        EObject found = FormElementWriter.findFormHandler(group, "oncurrentpagechange"); //$NON-NLS-1$
+            FormHandlerContainers.bindsHandlers(group));
+        EObject found = FormEventBinding.findFormHandler(group, "oncurrentpagechange"); //$NON-NLS-1$
         assertNotNull("a binding inside the ext-info must be addressable from the group", found); //$NON-NLS-1$
         assertEquals("PagesOnChange", found.eGet(found.eClass().getEStructuralFeature("name"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(FormElementWriter.findFormHandler(group, "OnCollapse")); //$NON-NLS-1$
+        assertNull(FormEventBinding.findFormHandler(group, "OnCollapse")); //$NON-NLS-1$
     }
 
     @Test
     public void testAnElementWithNoHandlerListAnywhereBindsNone()
     {
         assertFalse("no list on the element and none on its ext-info", //$NON-NLS-1$
-            FormElementWriter.bindsHandlers(typedElement("FormGroup", "Pages", "PagesGroupExtInfo"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FormHandlerContainers.bindsHandlers(typedElement("FormGroup", "Pages", "PagesGroupExtInfo"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertFalse("no ext-info at all", //$NON-NLS-1$
-            FormElementWriter.bindsHandlers(typedElement("FormGroup", "Pages", null))); //$NON-NLS-1$ //$NON-NLS-2$
+            FormHandlerContainers.bindsHandlers(typedElement("FormGroup", "Pages", null))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("an element holding its own list still binds", //$NON-NLS-1$
-            FormElementWriter.bindsHandlers(typedElement("FormField", "InputField", null, true))); //$NON-NLS-1$ //$NON-NLS-2$
+            FormHandlerContainers.bindsHandlers(typedElement("FormField", "InputField", null, true))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -2882,15 +2878,6 @@ public class FormElementWriterTest
         attribute.eSet(feature(attribute, "valueType"), typeDescription); //$NON-NLS-1$
     }
 
-    @SuppressWarnings("unchecked")
-    private static boolean hasPlatformTypeMapping(String eClassName)
-        throws ReflectiveOperationException
-    {
-        Field field = FormElementWriter.class.getDeclaredField("PLATFORM_TYPE_BY_ECLASS"); //$NON-NLS-1$
-        field.setAccessible(true);
-        return ((Map<String, String>)field.get(null)).containsKey(eClassName);
-    }
-
     private static EObject addNamedItem(EObject owner, String eClassName, String name)
     {
         EObject item = newObject(modelClass(eClassName));
@@ -2906,10 +2893,10 @@ public class FormElementWriterTest
         EObject field = addNamedItem(form, "FormField", "KindProbeField"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // The element's OWN kind resolves it, in either language.
-        assertSame(field, FormElementWriter.resolveFormMember(form,
-            FormElementWriter.parse("CommonForm.F.Field.KindProbeField"))); //$NON-NLS-1$
-        assertSame(field, FormElementWriter.resolveFormMember(form,
-            FormElementWriter.parse("CommonForm.F." + RU_FIELD + ".KindProbeField"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertSame(field, FormMemberLookup.resolveFormMember(form,
+            FormMemberAddress.parse("CommonForm.F.Field.KindProbeField"))); //$NON-NLS-1$
+        assertSame(field, FormMemberLookup.resolveFormMember(form,
+            FormMemberAddress.parse("CommonForm.F." + RU_FIELD + ".KindProbeField"))); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Every OTHER kind token - and a MISSPELT one - addresses nothing. Before issue #343 each of
         // these fell through to the by-name item search and handed delete_metadata the FIELD.
@@ -2918,8 +2905,8 @@ public class FormElementWriterTest
         for (String token : foreign)
         {
             assertNull("kind '" + token + "' must not address the FormField", //$NON-NLS-1$ //$NON-NLS-2$
-                FormElementWriter.resolveFormMember(form,
-                    FormElementWriter.parse("CommonForm.F." + token + ".KindProbeField"))); //$NON-NLS-1$ //$NON-NLS-2$
+                FormMemberLookup.resolveFormMember(form,
+                    FormMemberAddress.parse("CommonForm.F." + token + ".KindProbeField"))); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
@@ -2932,24 +2919,24 @@ public class FormElementWriterTest
         EObject decoration = addNamedItem(form, "Decoration", "ProbeDecoration"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject table = addNamedItem(form, "Table", "ProbeTable"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertSame(button, FormElementWriter.resolveFormMember(form,
-            FormElementWriter.parse("CommonForm.F.Button.ProbeButton"))); //$NON-NLS-1$
-        assertSame(group, FormElementWriter.resolveFormMember(form,
-            FormElementWriter.parse("CommonForm.F.Group.ProbeGroup"))); //$NON-NLS-1$
-        assertSame(decoration, FormElementWriter.resolveFormMember(form,
-            FormElementWriter.parse("CommonForm.F.Decoration.ProbeDecoration"))); //$NON-NLS-1$
-        assertSame(table, FormElementWriter.resolveFormMember(form,
-            FormElementWriter.parse("CommonForm.F.Table.ProbeTable"))); //$NON-NLS-1$
+        assertSame(button, FormMemberLookup.resolveFormMember(form,
+            FormMemberAddress.parse("CommonForm.F.Button.ProbeButton"))); //$NON-NLS-1$
+        assertSame(group, FormMemberLookup.resolveFormMember(form,
+            FormMemberAddress.parse("CommonForm.F.Group.ProbeGroup"))); //$NON-NLS-1$
+        assertSame(decoration, FormMemberLookup.resolveFormMember(form,
+            FormMemberAddress.parse("CommonForm.F.Decoration.ProbeDecoration"))); //$NON-NLS-1$
+        assertSame(table, FormMemberLookup.resolveFormMember(form,
+            FormMemberAddress.parse("CommonForm.F.Table.ProbeTable"))); //$NON-NLS-1$
 
         // Each of them is refused under a NEIGHBOUR's token.
-        assertNull(FormElementWriter.resolveFormMember(form,
-            FormElementWriter.parse("CommonForm.F.Field.ProbeButton"))); //$NON-NLS-1$
-        assertNull(FormElementWriter.resolveFormMember(form,
-            FormElementWriter.parse("CommonForm.F.Table.ProbeGroup"))); //$NON-NLS-1$
-        assertNull(FormElementWriter.resolveFormMember(form,
-            FormElementWriter.parse("CommonForm.F.Button.ProbeDecoration"))); //$NON-NLS-1$
-        assertNull(FormElementWriter.resolveFormMember(form,
-            FormElementWriter.parse("CommonForm.F.Group.ProbeTable"))); //$NON-NLS-1$
+        assertNull(FormMemberLookup.resolveFormMember(form,
+            FormMemberAddress.parse("CommonForm.F.Field.ProbeButton"))); //$NON-NLS-1$
+        assertNull(FormMemberLookup.resolveFormMember(form,
+            FormMemberAddress.parse("CommonForm.F.Table.ProbeGroup"))); //$NON-NLS-1$
+        assertNull(FormMemberLookup.resolveFormMember(form,
+            FormMemberAddress.parse("CommonForm.F.Button.ProbeDecoration"))); //$NON-NLS-1$
+        assertNull(FormMemberLookup.resolveFormMember(form,
+            FormMemberAddress.parse("CommonForm.F.Group.ProbeTable"))); //$NON-NLS-1$
     }
 
     /**
@@ -2966,7 +2953,7 @@ public class FormElementWriterTest
         EObject form = newForm();
         // FormGroup / ContextMenu / AutoCommandBar / the two actions panels all inherit the abstract
         // Group -> the Group token; ExtendedTooltip inherits Decoration -> the Decoration token.
-        EObject bar = FormElementWriter.findFormItem(form, "FormCommandBar"); //$NON-NLS-1$
+        EObject bar = FormMemberLookup.findFormItem(form, "FormCommandBar"); //$NON-NLS-1$
         assertNotNull(bar);
         EObject field = addNamedItem(form, "FormField", "ClsField"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject menu = addChild(field, "contextMenu", "ContextMenu", "ClsFieldContextMenu"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -3004,7 +2991,7 @@ public class FormElementWriterTest
         EObject table = addNamedItem(form, "Table", "AddProbeTable"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject addition =
             addChild(table, "searchStringAddition", "Addition", "AddProbeTableSearchString"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertSame(addition, FormElementWriter.findFormItem(form, "AddProbeTableSearchString")); //$NON-NLS-1$
+        assertSame(addition, FormMemberLookup.findFormItem(form, "AddProbeTableSearchString")); //$NON-NLS-1$
 
         String[] tokens = { "Group", "Field", "Button", "Decoration", "Table", "Attribute", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
             "Command", "Fielld", RU_GROUP, RU_FIELD, RU_BUTTON, RU_DECORATION, RU_TABLE, //$NON-NLS-1$ //$NON-NLS-2$
@@ -3012,16 +2999,16 @@ public class FormElementWriterTest
         for (String token : tokens)
         {
             assertNull("no kind token may address a table addition, '" + token + "' included", //$NON-NLS-1$ //$NON-NLS-2$
-                FormElementWriter.resolveFormMember(form, FormElementWriter.parse(
+                FormMemberLookup.resolveFormMember(form, FormMemberAddress.parse(
                     "CommonForm.F." + token + ".AddProbeTableSearchString"))); //$NON-NLS-1$ //$NON-NLS-2$
-            assertFalse(token, FormElementWriter.matchesKindToken(addition, token));
+            assertFalse(token, FormMemberKinds.matchesKindToken(addition, token));
             // ... and it cannot own a handler under any of them either.
-            assertNull(token, FormElementWriter.resolveHandlerContainer(form, FormElementWriter.parse(
+            assertNull(token, FormHandlerWriter.resolveHandlerContainer(form, FormMemberAddress.parse(
                 "CommonForm.F." + token + ".AddProbeTableSearchString.Handler.OnChange"))); //$NON-NLS-1$ //$NON-NLS-2$
         }
 
         // The refusal must not read as "no such element": it exists, it simply has no address.
-        String advice = FormElementWriter.kindMismatchAdvice(form, "Button", //$NON-NLS-1$
+        String advice = FormAddressAdvice.kindMismatchAdvice(form, "Button", //$NON-NLS-1$
             "AddProbeTableSearchString", "CommonForm.F.Button.AddProbeTableSearchString"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(advice, advice.contains("there IS an element with this name")); //$NON-NLS-1$
         assertTrue(advice, advice.contains("no kind token addresses")); //$NON-NLS-1$
@@ -3050,10 +3037,10 @@ public class FormElementWriterTest
         {
             String fqn = "CommonForm.F." + probe[0] + "." + probe[1]; //$NON-NLS-1$ //$NON-NLS-2$
             String suggested = quotedAddressOf(
-                FormElementWriter.kindMismatchAdvice(form, probe[0], probe[1], fqn));
+                FormAddressAdvice.kindMismatchAdvice(form, probe[0], probe[1], fqn));
             assertNotNull("no address quoted for " + fqn, suggested); //$NON-NLS-1$
             assertNotNull("the suggested address must resolve: " + suggested, //$NON-NLS-1$
-                FormElementWriter.resolveFormMember(form, FormElementWriter.parse(suggested)));
+                FormMemberLookup.resolveFormMember(form, FormMemberAddress.parse(suggested)));
         }
 
         // ---- owner addresses: THE family of three, all judged by one question to the model ------
@@ -3064,14 +3051,14 @@ public class FormElementWriterTest
         // model gives a command one anonymous handler slot and the FQN spells it with the action
         // token. Accepted - and the acceptance comes from the container's structure.
         String cmdFqn = "CommonForm.F.Button.AdvCmd.Handler.OnChange"; //$NON-NLS-1$
-        String cmdSuggested = quotedAddressOf(FormElementWriter.handlerOwnerKindMismatchAdvice(form,
-            FormElementWriter.parse(cmdFqn), cmdFqn, null));
+        String cmdSuggested = quotedAddressOf(FormAddressAdvice.handlerOwnerKindMismatchAdvice(form,
+            FormMemberAddress.parse(cmdFqn), cmdFqn, null));
         assertEquals("CommonForm.F.Command.AdvCmd.Handler.Action", cmdSuggested); //$NON-NLS-1$
-        EObject container = FormElementWriter.resolveHandlerContainer(form,
-            FormElementWriter.parse(cmdSuggested));
+        EObject container = FormHandlerWriter.resolveHandlerContainer(form,
+            FormMemberAddress.parse(cmdSuggested));
         assertSame(command, container);
         assertNull("the suggested leaf must be one the container really takes", //$NON-NLS-1$
-            FormElementWriter.createHandler(container, "Action", "AdvCmdProc", null, null, //$NON-NLS-1$ //$NON-NLS-2$
+            FormHandlerWriter.createHandler(container, "Action", "AdvCmdProc", null, null, //$NON-NLS-1$ //$NON-NLS-2$
                 null, new String[1]));
 
         // (2) item owner, command leaf, and (3) item owner, an event this owner does not carry.
@@ -3081,8 +3068,8 @@ public class FormElementWriterTest
         for (String leaf : new String[] { "Action", "OnChange", "Click" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             String itemFqn = "CommonForm.F.Button.AdvFld.Handler." + leaf; //$NON-NLS-1$
-            String advice = FormElementWriter.handlerOwnerKindMismatchAdvice(form,
-                FormElementWriter.parse(itemFqn), itemFqn, null);
+            String advice = FormAddressAdvice.handlerOwnerKindMismatchAdvice(form,
+                FormMemberAddress.parse(itemFqn), itemFqn, null);
             assertTrue(advice, advice.contains("but it is a Field")); //$NON-NLS-1$
             assertFalse("an event the corrected owner does not take must not be advertised: " //$NON-NLS-1$
                 + advice, advice.contains("Use '")); //$NON-NLS-1$
@@ -3092,7 +3079,7 @@ public class FormElementWriterTest
         // An FQN this writer would not parse can never be offered as one to USE, whatever a caller
         // passes - the guarantee lives in the advice, not in the callers' discipline. The advice
         // still names the kind, so it stays actionable.
-        String junk = FormElementWriter.kindMismatchAdvice(form, "Button", "AdvFld", //$NON-NLS-1$ //$NON-NLS-2$
+        String junk = FormAddressAdvice.kindMismatchAdvice(form, "Button", "AdvFld", //$NON-NLS-1$ //$NON-NLS-2$
             "Nonsense.Prefix.Button.AdvFld"); //$NON-NLS-1$
         assertFalse("a non-parseable address must not be quoted back: " + junk, //$NON-NLS-1$
             junk.contains("Use '")); //$NON-NLS-1$
@@ -3103,19 +3090,19 @@ public class FormElementWriterTest
         // (AdvFld is a FIELD) yields '...Field.AdvFld.Handler.Action' - which parses and can never
         // work. It is refused by the SAME question as the loop above, with no wording of its own.
         String actionFqn = "CommonForm.F.Command.AdvFld.Handler.Action"; //$NON-NLS-1$
-        String actionAdvice = FormElementWriter.handlerOwnerKindMismatchAdvice(form,
-            FormElementWriter.parse(actionFqn), actionFqn, null);
+        String actionAdvice = FormAddressAdvice.handlerOwnerKindMismatchAdvice(form,
+            FormMemberAddress.parse(actionFqn), actionFqn, null);
         assertTrue(actionAdvice, actionAdvice.contains("but it is a Field")); //$NON-NLS-1$
         assertFalse("an event the corrected owner cannot carry must not be quoted as an address: " //$NON-NLS-1$
             + actionAdvice, actionAdvice.contains("Use '")); //$NON-NLS-1$
         assertTrue(actionAdvice,
             actionAdvice.contains("not among the events a Field publishes")); //$NON-NLS-1$
         // ... and the address that was NOT quoted really is unusable, judged by the binder itself.
-        EObject wrongOwner = FormElementWriter.resolveHandlerContainer(form,
-            FormElementWriter.parse("CommonForm.F.Field.AdvFld.Handler.Action")); //$NON-NLS-1$
+        EObject wrongOwner = FormHandlerWriter.resolveHandlerContainer(form,
+            FormMemberAddress.parse("CommonForm.F.Field.AdvFld.Handler.Action")); //$NON-NLS-1$
         assertNotNull(wrongOwner);
         assertNull("a FIELD has no Action handler slot", //$NON-NLS-1$
-            FormElementWriter.findFormHandler(wrongOwner, "Action")); //$NON-NLS-1$
+            FormEventBinding.findFormHandler(wrongOwner, "Action")); //$NON-NLS-1$
     }
 
     /** The FQN an advice quotes between single quotes, or {@code null} when it quotes none. */
@@ -3140,12 +3127,12 @@ public class FormElementWriterTest
         EObject form = newForm();
         addNamedItem(form, "FormField", "OwnerProbeFld"); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("Attribute names no element kind and must not own a handler", //$NON-NLS-1$
-            FormElementWriter.resolveHandlerContainer(form, FormElementWriter.parse(
+            FormHandlerWriter.resolveHandlerContainer(form, FormMemberAddress.parse(
                 "CommonForm.F.Attribute.OwnerProbeFld.Handler.OnChange"))); //$NON-NLS-1$
-        assertNull(FormElementWriter.resolveHandlerContainer(form, FormElementWriter.parse(
+        assertNull(FormHandlerWriter.resolveHandlerContainer(form, FormMemberAddress.parse(
             "CommonForm.F." + RU_ATTRIBUTE + ".OwnerProbeFld.Handler.OnChange"))); //$NON-NLS-1$ //$NON-NLS-2$
         // The item's own kind still owns its handler.
-        assertNotNull(FormElementWriter.resolveHandlerContainer(form, FormElementWriter.parse(
+        assertNotNull(FormHandlerWriter.resolveHandlerContainer(form, FormMemberAddress.parse(
             "CommonForm.F.Field.OwnerProbeFld.Handler.OnChange"))); //$NON-NLS-1$
     }
 
@@ -3170,8 +3157,8 @@ public class FormElementWriterTest
         for (String accepted : new String[] { token, ruToken })
         {
             assertSame(label + " must resolve under '" + accepted + "'", element, //$NON-NLS-1$ //$NON-NLS-2$
-                FormElementWriter.resolveFormMember(form,
-                    FormElementWriter.parse("CommonForm.F." + accepted + "." + name))); //$NON-NLS-1$ //$NON-NLS-2$
+                FormMemberLookup.resolveFormMember(form,
+                    FormMemberAddress.parse("CommonForm.F." + accepted + "." + name))); //$NON-NLS-1$ //$NON-NLS-2$
         }
         String[] all = { "Group", "Field", "Button", "Decoration", "Table", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             RU_GROUP, RU_FIELD, RU_BUTTON, RU_DECORATION, RU_TABLE, "Fielld" }; //$NON-NLS-1$
@@ -3182,8 +3169,8 @@ public class FormElementWriterTest
                 continue;
             }
             assertNull(label + " must NOT resolve under '" + other + "'", //$NON-NLS-1$ //$NON-NLS-2$
-                FormElementWriter.resolveFormMember(form,
-                    FormElementWriter.parse("CommonForm.F." + other + "." + name))); //$NON-NLS-1$ //$NON-NLS-2$
+                FormMemberLookup.resolveFormMember(form,
+                    FormMemberAddress.parse("CommonForm.F." + other + "." + name))); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
@@ -3194,27 +3181,27 @@ public class FormElementWriterTest
         EObject field = addNamedItem(form, "FormField", "KindProbeField"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // The owner's own kind binds, in either language.
-        assertSame(field, FormElementWriter.resolveHandlerContainer(form,
-            FormElementWriter.parse("CommonForm.F.Field.KindProbeField.Handler.OnChange"))); //$NON-NLS-1$
-        assertSame(field, FormElementWriter.resolveHandlerContainer(form, FormElementWriter.parse(
+        assertSame(field, FormHandlerWriter.resolveHandlerContainer(form,
+            FormMemberAddress.parse("CommonForm.F.Field.KindProbeField.Handler.OnChange"))); //$NON-NLS-1$
+        assertSame(field, FormHandlerWriter.resolveHandlerContainer(form, FormMemberAddress.parse(
             "CommonForm.F." + RU_FIELD + ".KindProbeField.Handler.OnChange"))); //$NON-NLS-1$ //$NON-NLS-2$
 
         // A foreign owner kind and a misspelt one bind nothing - the handler must not land on the
         // element that merely bears the name.
-        assertNull(FormElementWriter.resolveHandlerContainer(form,
-            FormElementWriter.parse("CommonForm.F.Button.KindProbeField.Handler.OnChange"))); //$NON-NLS-1$
-        assertNull(FormElementWriter.resolveHandlerContainer(form, FormElementWriter.parse(
+        assertNull(FormHandlerWriter.resolveHandlerContainer(form,
+            FormMemberAddress.parse("CommonForm.F.Button.KindProbeField.Handler.OnChange"))); //$NON-NLS-1$
+        assertNull(FormHandlerWriter.resolveHandlerContainer(form, FormMemberAddress.parse(
             "CommonForm.F." + RU_BUTTON + ".KindProbeField.Handler.OnChange"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(FormElementWriter.resolveHandlerContainer(form,
-            FormElementWriter.parse("CommonForm.F.Fielld.KindProbeField.Handler.OnChange"))); //$NON-NLS-1$
+        assertNull(FormHandlerWriter.resolveHandlerContainer(form,
+            FormMemberAddress.parse("CommonForm.F.Fielld.KindProbeField.Handler.OnChange"))); //$NON-NLS-1$
 
         // A designer-owned owner keeps its supported address (an AutoCommandBar IS a Group), and is
         // refused under a foreign token exactly like any other element.
-        EObject bar = FormElementWriter.findFormItem(form, "FormCommandBar"); //$NON-NLS-1$
-        assertSame(bar, FormElementWriter.resolveHandlerContainer(form,
-            FormElementWriter.parse("CommonForm.F.Group.FormCommandBar.Handler.OnChange"))); //$NON-NLS-1$
-        assertNull(FormElementWriter.resolveHandlerContainer(form,
-            FormElementWriter.parse("CommonForm.F.Field.FormCommandBar.Handler.OnChange"))); //$NON-NLS-1$
+        EObject bar = FormMemberLookup.findFormItem(form, "FormCommandBar"); //$NON-NLS-1$
+        assertSame(bar, FormHandlerWriter.resolveHandlerContainer(form,
+            FormMemberAddress.parse("CommonForm.F.Group.FormCommandBar.Handler.OnChange"))); //$NON-NLS-1$
+        assertNull(FormHandlerWriter.resolveHandlerContainer(form,
+            FormMemberAddress.parse("CommonForm.F.Field.FormCommandBar.Handler.OnChange"))); //$NON-NLS-1$
     }
 
     @Test
@@ -3228,49 +3215,49 @@ public class FormElementWriterTest
         String fqn = "Catalog.Catalog.Form.ItemForm.Button.KindProbeField"; //$NON-NLS-1$
 
         // A foreign kind: name the kind the element REALLY has and spell the corrected address.
-        String advice = FormElementWriter.kindMismatchAdvice(form, "Button", "KindProbeField", fqn); //$NON-NLS-1$ //$NON-NLS-2$
+        String advice = FormAddressAdvice.kindMismatchAdvice(form, "Button", "KindProbeField", fqn); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(advice, advice.contains("it is a Field")); //$NON-NLS-1$
         assertTrue(advice, advice.contains("Catalog.Catalog.Form.ItemForm.Field.KindProbeField")); //$NON-NLS-1$
         // A MISSPELT kind gets the same advice - the element is what matters, not the typo.
-        String typo = FormElementWriter.kindMismatchAdvice(form, "Fielld", "KindProbeField", //$NON-NLS-1$ //$NON-NLS-2$
+        String typo = FormAddressAdvice.kindMismatchAdvice(form, "Fielld", "KindProbeField", //$NON-NLS-1$ //$NON-NLS-2$
             "Catalog.Catalog.Form.ItemForm.Fielld.KindProbeField"); //$NON-NLS-1$
         assertTrue(typo, typo.contains("it is a Field")); //$NON-NLS-1$
         assertTrue(typo, typo.contains("Catalog.Catalog.Form.ItemForm.Field.KindProbeField")); //$NON-NLS-1$
         // A Russian kind token is judged the same way.
-        String ru = FormElementWriter.kindMismatchAdvice(form, RU_BUTTON, "KindProbeField", //$NON-NLS-1$
+        String ru = FormAddressAdvice.kindMismatchAdvice(form, RU_BUTTON, "KindProbeField", //$NON-NLS-1$
             "Catalog.Catalog.Form.ItemForm." + RU_BUTTON + ".KindProbeField"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(ru, ru.contains("it is a Field")); //$NON-NLS-1$
         // An ATTRIBUTE is named with the right article.
-        String attr = FormElementWriter.kindMismatchAdvice(form, "Field", "ProbeAttr", //$NON-NLS-1$ //$NON-NLS-2$
+        String attr = FormAddressAdvice.kindMismatchAdvice(form, "Field", "ProbeAttr", //$NON-NLS-1$ //$NON-NLS-2$
             "Catalog.Catalog.Form.ItemForm.Field.ProbeAttr"); //$NON-NLS-1$
         assertTrue(attr, attr.contains("it is an Attribute")); //$NON-NLS-1$
         assertTrue(attr, attr.contains("Catalog.Catalog.Form.ItemForm.Attribute.ProbeAttr")); //$NON-NLS-1$
 
         // Nothing to add when the kind is right, or when no member bears the name at all (never
         // claim an element exists when it does not).
-        assertEquals("", FormElementWriter.kindMismatchAdvice(form, "Field", "KindProbeField", fqn)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals("", FormElementWriter.kindMismatchAdvice(form, "Field", "NoSuchName_zz", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("", FormAddressAdvice.kindMismatchAdvice(form, "Field", "KindProbeField", fqn)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("", FormAddressAdvice.kindMismatchAdvice(form, "Field", "NoSuchName_zz", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "Catalog.Catalog.Form.ItemForm.Field.NoSuchName_zz")); //$NON-NLS-1$
         // An unrecognized token is still called out even when nothing bears the name.
-        String unknown = FormElementWriter.kindMismatchAdvice(form, "Nonsense", "NoSuchName_zz", //$NON-NLS-1$ //$NON-NLS-2$
+        String unknown = FormAddressAdvice.kindMismatchAdvice(form, "Nonsense", "NoSuchName_zz", //$NON-NLS-1$ //$NON-NLS-2$
             "Catalog.Catalog.Form.ItemForm.Nonsense.NoSuchName_zz"); //$NON-NLS-1$
         assertTrue(unknown, unknown.contains("not a form element kind")); //$NON-NLS-1$
         assertTrue(unknown, unknown.contains("Nonsense")); //$NON-NLS-1$
         // No FQN to retarget: name the KIND, never quote a '<Kind>.<Name>' tail as an address -
         // parse() rejects such a string, so "Use 'Field.KindProbeField'" would send the caller
         // somewhere that cannot work.
-        String bare = FormElementWriter.kindMismatchAdvice(form, "Button", "KindProbeField", null); //$NON-NLS-1$ //$NON-NLS-2$
+        String bare = FormAddressAdvice.kindMismatchAdvice(form, "Button", "KindProbeField", null); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(bare, bare.contains("Address it with the 'Field' kind")); //$NON-NLS-1$
         assertFalse(bare, bare.contains("Use '")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parse("Field.KindProbeField")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse("Field.KindProbeField")); //$NON-NLS-1$
 
         // The COMMAND-owner fallback is the discriminating case: with the pre-fix tail fallback the
         // Action rewrite chopped 'Command.Refresh' into 'Command.Action', losing the owner name.
         EObject command = newObject(MODEL.formCommand);
         command.eSet(feature(command, "name"), "BareCmd"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "formCommands", command); //$NON-NLS-1$
-        String bareOwner = FormElementWriter.handlerOwnerKindMismatchAdvice(form,
-            FormElementWriter.parse("CommonForm.F.Button.BareCmd.Handler.OnChange"), null, null); //$NON-NLS-1$
+        String bareOwner = FormAddressAdvice.handlerOwnerKindMismatchAdvice(form,
+            FormMemberAddress.parse("CommonForm.F.Button.BareCmd.Handler.OnChange"), null, null); //$NON-NLS-1$
         assertTrue(bareOwner, bareOwner.contains("Address it with the 'Command' kind")); //$NON-NLS-1$
         assertFalse("the owner name must not be swallowed by the Action rewrite: " + bareOwner, //$NON-NLS-1$
             bareOwner.contains("Command.Action")); //$NON-NLS-1$
@@ -3286,12 +3273,12 @@ public class FormElementWriterTest
         EObject form = newForm();
         EObject field = addNamedItem(form, "FormField", "UniqProbeFld"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertSame(field, FormElementWriter.resolveUniqueFormMember(form,
-            FormElementWriter.parse("CommonForm.F.Field.UniqProbeFld"))); //$NON-NLS-1$
-        assertNull(FormElementWriter.resolveUniqueFormMember(form,
-            FormElementWriter.parse("CommonForm.F.Button.UniqProbeFld"))); //$NON-NLS-1$
-        assertNull(FormElementWriter.resolveUniqueFormMember(form,
-            FormElementWriter.parse("CommonForm.F.Fielld.UniqProbeFld"))); //$NON-NLS-1$
+        assertSame(field, FormMemberLookup.resolveUniqueFormMember(form,
+            FormMemberAddress.parse("CommonForm.F.Field.UniqProbeFld"))); //$NON-NLS-1$
+        assertNull(FormMemberLookup.resolveUniqueFormMember(form,
+            FormMemberAddress.parse("CommonForm.F.Button.UniqProbeFld"))); //$NON-NLS-1$
+        assertNull(FormMemberLookup.resolveUniqueFormMember(form,
+            FormMemberAddress.parse("CommonForm.F.Fielld.UniqProbeFld"))); //$NON-NLS-1$
 
         // The ambiguity rejection it exists for is NOT lost to the kind check: two items of the
         // SAME kind bearing one name still throw rather than silently picking the first.
@@ -3300,8 +3287,8 @@ public class FormElementWriterTest
         addNamedItem(group, "FormField", "DupName"); //$NON-NLS-1$ //$NON-NLS-2$
         try
         {
-            FormElementWriter.resolveUniqueFormMember(form,
-                FormElementWriter.parse("CommonForm.F.Field.DupName")); //$NON-NLS-1$
+            FormMemberLookup.resolveUniqueFormMember(form,
+                FormMemberAddress.parse("CommonForm.F.Field.DupName")); //$NON-NLS-1$
             fail("an ambiguous name must be rejected, not resolved to the first match"); //$NON-NLS-1$
         }
         catch (RuntimeException e)
@@ -3321,16 +3308,16 @@ public class FormElementWriterTest
         attribute.eSet(feature(attribute, "name"), "OwnerAttr"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "attributes", attribute); //$NON-NLS-1$
         FormMemberRef ref =
-            FormElementWriter.parse("CommonForm.F.Button.OwnerAttr.Handler.OnChange"); //$NON-NLS-1$
-        String advice = FormElementWriter.handlerOwnerKindMismatchAdvice(form, ref,
+            FormMemberAddress.parse("CommonForm.F.Button.OwnerAttr.Handler.OnChange"); //$NON-NLS-1$
+        String advice = FormAddressAdvice.handlerOwnerKindMismatchAdvice(form, ref,
             "CommonForm.F.Button.OwnerAttr.Handler.OnChange", null); //$NON-NLS-1$
         assertTrue(advice, advice.contains("there IS a form ATTRIBUTE with this name")); //$NON-NLS-1$
         assertFalse("the advice must NOT hand back an unresolvable attribute handler address: " //$NON-NLS-1$
             + advice, advice.contains("Attribute.OwnerAttr.Handler")); //$NON-NLS-1$
 
         // A form-LEVEL handler address carries no owner segment at all, so it has no advice.
-        assertEquals("", FormElementWriter.handlerOwnerKindMismatchAdvice(form, //$NON-NLS-1$
-            FormElementWriter.parse("CommonForm.F.Handler.OnOpen"), "CommonForm.F.Handler.OnOpen", null)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("", FormAddressAdvice.handlerOwnerKindMismatchAdvice(form, //$NON-NLS-1$
+            FormMemberAddress.parse("CommonForm.F.Handler.OnOpen"), "CommonForm.F.Handler.OnOpen", null)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -3346,9 +3333,9 @@ public class FormElementWriterTest
         named.eSet(feature(named, "name"), "OnChange"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "formCommands", named); //$NON-NLS-1$
         String fqn = "CommonForm.F.Handler.OnChange.Handler.OnChange"; //$NON-NLS-1$
-        FormMemberRef ref = FormElementWriter.parse(fqn);
+        FormMemberRef ref = FormMemberAddress.parse(fqn);
         assertEquals("Handler", ref.itemKindToken); //$NON-NLS-1$
-        String advice = FormElementWriter.handlerOwnerKindMismatchAdvice(form, ref, fqn, null);
+        String advice = FormAddressAdvice.handlerOwnerKindMismatchAdvice(form, ref, fqn, null);
         assertTrue(advice, advice.contains("'CommonForm.F.Command.OnChange.Handler.Action'")); //$NON-NLS-1$
         assertFalse("the LEAF pair must not be the one rewritten: " + advice, //$NON-NLS-1$
             advice.contains("Handler.OnChange.Command.OnChange")); //$NON-NLS-1$
@@ -3361,8 +3348,8 @@ public class FormElementWriterTest
         command.eSet(feature(command, "name"), "Refresh"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "formCommands", command); //$NON-NLS-1$
         String cmdFqn = "CommonForm.F.Button.Refresh.Handler.OnChange"; //$NON-NLS-1$
-        String cmdAdvice = FormElementWriter.handlerOwnerKindMismatchAdvice(form,
-            FormElementWriter.parse(cmdFqn), cmdFqn, null);
+        String cmdAdvice = FormAddressAdvice.handlerOwnerKindMismatchAdvice(form,
+            FormMemberAddress.parse(cmdFqn), cmdFqn, null);
         assertTrue(cmdAdvice, cmdAdvice.contains("'CommonForm.F.Command.Refresh.Handler.Action'")); //$NON-NLS-1$
     }
 
@@ -3376,12 +3363,12 @@ public class FormElementWriterTest
         try
         {
             java.util.Locale.setDefault(new java.util.Locale("tr", "TR")); //$NON-NLS-1$ //$NON-NLS-2$
-            assertEquals(Kind.FIELD, FormElementWriter.kindForToken("FIELD")); //$NON-NLS-1$
-            assertEquals(Kind.DECORATION, FormElementWriter.kindForToken("DECORATION")); //$NON-NLS-1$
+            assertEquals(Kind.FIELD, FormKindTokens.kindForToken("FIELD")); //$NON-NLS-1$
+            assertEquals(Kind.DECORATION, FormKindTokens.kindForToken("DECORATION")); //$NON-NLS-1$
             EObject form = newForm();
             EObject field = addNamedItem(form, "FormField", "LocaleFld"); //$NON-NLS-1$ //$NON-NLS-2$
-            assertSame(field, FormElementWriter.resolveFormMember(form,
-                FormElementWriter.parse("CommonForm.F.FIELD.LocaleFld"))); //$NON-NLS-1$
+            assertSame(field, FormMemberLookup.resolveFormMember(form,
+                FormMemberAddress.parse("CommonForm.F.FIELD.LocaleFld"))); //$NON-NLS-1$
         }
         finally
         {
@@ -3398,22 +3385,22 @@ public class FormElementWriterTest
         EObject group = addNamedItem(form, "FormGroup", "MkGroup"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject decoration = addNamedItem(form, "Decoration", "MkDecoration"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject table = addNamedItem(form, "Table", "MkTable"); //$NON-NLS-1$ //$NON-NLS-2$
-        EObject bar = FormElementWriter.findFormItem(form, "FormCommandBar"); //$NON-NLS-1$
+        EObject bar = FormMemberLookup.findFormItem(form, "FormCommandBar"); //$NON-NLS-1$
 
-        assertTrue(FormElementWriter.matchesKindToken(field, "Field")); //$NON-NLS-1$
-        assertTrue(FormElementWriter.matchesKindToken(button, RU_BUTTON));
-        assertTrue(FormElementWriter.matchesKindToken(group, "Group")); //$NON-NLS-1$
-        assertTrue(FormElementWriter.matchesKindToken(decoration, RU_DECORATION));
-        assertTrue(FormElementWriter.matchesKindToken(table, "Table")); //$NON-NLS-1$
-        assertFalse(FormElementWriter.matchesKindToken(field, "Button")); //$NON-NLS-1$
-        assertFalse(FormElementWriter.matchesKindToken(table, RU_GROUP));
+        assertTrue(FormMemberKinds.matchesKindToken(field, "Field")); //$NON-NLS-1$
+        assertTrue(FormMemberKinds.matchesKindToken(button, RU_BUTTON));
+        assertTrue(FormMemberKinds.matchesKindToken(group, "Group")); //$NON-NLS-1$
+        assertTrue(FormMemberKinds.matchesKindToken(decoration, RU_DECORATION));
+        assertTrue(FormMemberKinds.matchesKindToken(table, "Table")); //$NON-NLS-1$
+        assertFalse(FormMemberKinds.matchesKindToken(field, "Button")); //$NON-NLS-1$
+        assertFalse(FormMemberKinds.matchesKindToken(table, RU_GROUP));
         // An unrecognized token is the kind of nothing, and a null element matches nothing.
-        assertFalse(FormElementWriter.matchesKindToken(field, "Fielld")); //$NON-NLS-1$
-        assertFalse(FormElementWriter.matchesKindToken(null, "Field")); //$NON-NLS-1$
+        assertFalse(FormMemberKinds.matchesKindToken(field, "Fielld")); //$NON-NLS-1$
+        assertFalse(FormMemberKinds.matchesKindToken(null, "Field")); //$NON-NLS-1$
         // An AutoCommandBar has no token of its OWN but IS a Group, so Group - and only Group - fits.
-        assertTrue(FormElementWriter.matchesKindToken(bar, "Group")); //$NON-NLS-1$
-        assertFalse(FormElementWriter.matchesKindToken(bar, "Field")); //$NON-NLS-1$
-        assertFalse(FormElementWriter.matchesKindToken(bar, "Grroup")); //$NON-NLS-1$
+        assertTrue(FormMemberKinds.matchesKindToken(bar, "Group")); //$NON-NLS-1$
+        assertFalse(FormMemberKinds.matchesKindToken(bar, "Field")); //$NON-NLS-1$
+        assertFalse(FormMemberKinds.matchesKindToken(bar, "Grroup")); //$NON-NLS-1$
     }
 
     @Test
@@ -3423,9 +3410,9 @@ public class FormElementWriterTest
         EObject attribute = newObject(MODEL.formAttribute);
         attribute.eSet(feature(attribute, "name"), "Price"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "attributes", attribute); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "PriceField", null, "Price", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "PriceField", null, "Price", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
-        EObject field = FormElementWriter.findFormItem(form, "PriceField"); //$NON-NLS-1$
+        EObject field = FormMemberLookup.findFormItem(form, "PriceField"); //$NON-NLS-1$
         assertNotNull(field);
         // The designer's new-field defaults (false in the model -> visible divergence when missing).
         assertEquals(Boolean.TRUE, field.eGet(feature(field, "enabled"))); //$NON-NLS-1$
@@ -3471,9 +3458,9 @@ public class FormElementWriterTest
         objectAttr.eSet(feature(objectAttr, "main"), Boolean.TRUE); //$NON-NLS-1$
         addTo(form, "attributes", objectAttr); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "NumberField", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "NumberField", null, //$NON-NLS-1$
             "Object.Number", null, null, false, null)); //$NON-NLS-1$
-        EObject field = FormElementWriter.findFormItem(form, "NumberField"); //$NON-NLS-1$
+        EObject field = FormMemberLookup.findFormItem(form, "NumberField"); //$NON-NLS-1$
         assertNotNull(field);
         // The dotted path resolved to a 2-segment DataPath (the validator walks Object -> Number),
         // byte-identical to the designer's bound object field.
@@ -3497,14 +3484,14 @@ public class FormElementWriterTest
         plainAttr.eSet(feature(plainAttr, "name"), "Plain"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "attributes", plainAttr); //$NON-NLS-1$
 
-        String err = FormElementWriter.createMember(form, Kind.FIELD, "PlainSubField", null, //$NON-NLS-1$
+        String err = FormMemberCreation.createMember(form, Kind.FIELD, "PlainSubField", null, //$NON-NLS-1$
             "Plain.Sub", null, null, false, null); //$NON-NLS-1$
         assertNotNull("a dotted path on a plain attribute must be rejected", err); //$NON-NLS-1$
         assertTrue("the error must name the offending head attribute", err.contains("Plain")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the error must mention the main object attribute as a valid dotted head", //$NON-NLS-1$
             err.contains("main object attribute")); //$NON-NLS-1$
         // Nothing was created.
-        assertNull(FormElementWriter.findFormItem(form, "PlainSubField")); //$NON-NLS-1$
+        assertNull(FormMemberLookup.findFormItem(form, "PlainSubField")); //$NON-NLS-1$
     }
 
     @Test
@@ -3522,24 +3509,24 @@ public class FormElementWriterTest
             addTo(form, "attributes", attribute); //$NON-NLS-1$
 
             String fieldName = "Field" + i; //$NON-NLS-1$
-            assertNull(FormElementWriter.createMember(form, Kind.FIELD, fieldName, null, attrName,
+            assertNull(FormMemberCreation.createMember(form, Kind.FIELD, fieldName, null, attrName,
                 null, null, false, null));
-            EObject field = FormElementWriter.findFormItem(form, fieldName);
+            EObject field = FormMemberLookup.findFormItem(form, fieldName);
             EObject menu = (EObject)field.eGet(feature(field, "contextMenu")); //$NON-NLS-1$
             EObject tooltip = (EObject)field.eGet(feature(field, "extendedTooltip")); //$NON-NLS-1$
             menu.eSet(feature(menu, "id"), Integer.valueOf(0)); //$NON-NLS-1$
             tooltip.eSet(feature(tooltip, "id"), Integer.valueOf(0)); //$NON-NLS-1$
         }
 
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "PrintButton", //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "PrintButton", //$NON-NLS-1$
             "AutoCommandBar", "Print", null, null, false, null)); //$NON-NLS-1$ //$NON-NLS-2$
-        EObject button = FormElementWriter.findFormItem(form, "PrintButton"); //$NON-NLS-1$
+        EObject button = FormMemberLookup.findFormItem(form, "PrintButton"); //$NON-NLS-1$
         EObject buttonTooltip = (EObject)button.eGet(feature(button, "extendedTooltip")); //$NON-NLS-1$
         buttonTooltip.eSet(feature(buttonTooltip, "id"), Integer.valueOf(0)); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormItemIds(form);
+        FormItemIds.normalizeFormItemIds(form);
 
         assertEquals(Integer.valueOf(-1), bar.eGet(feature(bar, "id"))); //$NON-NLS-1$
         assertUniqueNonZeroFormItemIds(form);
@@ -3553,10 +3540,10 @@ public class FormElementWriterTest
         // attribute carries <view><common>true</common></view> and the same for <edit>.
         EObject form = newForm();
 
-        assertNull(FormElementWriter.createMember(form, Kind.ATTRIBUTE, "Flag", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.ATTRIBUTE, "Flag", null, null, //$NON-NLS-1$
             null, null, false, null));
 
-        EObject attribute = FormElementWriter.findFormAttribute(form, "Flag"); //$NON-NLS-1$
+        EObject attribute = FormMemberLookup.findFormAttribute(form, "Flag"); //$NON-NLS-1$
         assertNotNull(attribute);
         assertAdjustableBooleanIsCommon(attribute, "view"); //$NON-NLS-1$
         assertAdjustableBooleanIsCommon(attribute, "edit"); //$NON-NLS-1$
@@ -3571,7 +3558,7 @@ public class FormElementWriterTest
         EObject rows = newCollectionAttribute(form, "Rows"); //$NON-NLS-1$
         assertNotNull(rows);
 
-        assertNull(FormElementWriter.createMember(form, Kind.COLUMN, "Price", "Rows", null, //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.COLUMN, "Price", "Rows", null, //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
 
         EObject column = findColumn(rows, "Price"); //$NON-NLS-1$
@@ -3587,9 +3574,9 @@ public class FormElementWriterTest
         // the object instead would silently discard the sibling `for` list - the per-role overrides
         // the designer stores next to it - turning a flag edit into a quiet loss of data (issue #382).
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.ATTRIBUTE, "Flag", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.ATTRIBUTE, "Flag", null, null, //$NON-NLS-1$
             null, null, false, null));
-        EObject attribute = FormElementWriter.findFormAttribute(form, "Flag"); //$NON-NLS-1$
+        EObject attribute = FormMemberLookup.findFormAttribute(form, "Flag"); //$NON-NLS-1$
         EObject adjustable = (EObject)attribute.eGet(feature(attribute, "view")); //$NON-NLS-1$
         assertNotNull(adjustable);
         @SuppressWarnings("unchecked")
@@ -3597,7 +3584,7 @@ public class FormElementWriterTest
         overrides.add(MdClassFactory.eINSTANCE.createForRoleType());
         assertEquals(1, overrides.size());
 
-        assertTrue(FormElementWriter.setAdjustableBooleanFeature(attribute, "view", false)); //$NON-NLS-1$
+        assertTrue(FormModelValues.setAdjustableBooleanFeature(attribute, "view", false)); //$NON-NLS-1$
 
         EObject after = (EObject)attribute.eGet(feature(attribute, "view")); //$NON-NLS-1$
         assertSame("the contained object must be REUSED, not replaced", adjustable, after); //$NON-NLS-1$
@@ -3636,21 +3623,21 @@ public class FormElementWriterTest
     {
         EObject form = newForm();
 
-        assertNull(FormElementWriter.createMember(form, Kind.ATTRIBUTE, "Customer", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.ATTRIBUTE, "Customer", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.ATTRIBUTE, "Total", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.ATTRIBUTE, "Total", null, null, //$NON-NLS-1$
             null, null, false, null));
 
-        EObject customer = FormElementWriter.findFormAttribute(form, "Customer"); //$NON-NLS-1$
-        EObject total = FormElementWriter.findFormAttribute(form, "Total"); //$NON-NLS-1$
+        EObject customer = FormMemberLookup.findFormAttribute(form, "Customer"); //$NON-NLS-1$
+        EObject total = FormMemberLookup.findFormAttribute(form, "Total"); //$NON-NLS-1$
         assertNotNull(customer);
         assertNotNull(total);
         assertEquals(Integer.valueOf(1), customer.eGet(feature(customer, "id"))); //$NON-NLS-1$
         assertEquals(Integer.valueOf(2), total.eGet(feature(total, "id"))); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "Main", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "Main", null, null, //$NON-NLS-1$
             null, null, false, null));
-        EObject group = FormElementWriter.findFormItem(form, "Main"); //$NON-NLS-1$
+        EObject group = FormMemberLookup.findFormItem(form, "Main"); //$NON-NLS-1$
         assertNotNull(group);
         assertEquals("attribute ids must not advance the form-item namespace", Integer.valueOf(1), //$NON-NLS-1$
             group.eGet(feature(group, "id"))); //$NON-NLS-1$
@@ -3674,7 +3661,7 @@ public class FormElementWriterTest
         group.eSet(feature(group, "id"), Integer.valueOf(9)); //$NON-NLS-1$
         addTo(form, "items", group); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormAttributeIds(form);
+        FormIdNormalizer.normalizeFormAttributeIds(form);
 
         Set<Integer> ids = new HashSet<>();
         assertTrue(((Integer)first.eGet(feature(first, "id"))).intValue() > 0); //$NON-NLS-1$
@@ -3709,7 +3696,7 @@ public class FormElementWriterTest
             }
         }
 
-        FormElementWriter.normalizeFormAttributeIds(form);
+        FormIdNormalizer.normalizeFormAttributeIds(form);
 
         for (int index = 0; index < columns.size(); index++)
         {
@@ -3742,7 +3729,7 @@ public class FormElementWriterTest
             columns.add(column);
         }
 
-        FormElementWriter.normalizeFormAttributeIds(form);
+        FormIdNormalizer.normalizeFormAttributeIds(form);
 
         for (int index = 0; index < 3; index++)
         {
@@ -3787,7 +3774,7 @@ public class FormElementWriterTest
         duplicateAdditionalColumn.eSet(feature(duplicateAdditionalColumn, "id"), Integer.valueOf(3)); //$NON-NLS-1$
         addTo(group, "columns", duplicateAdditionalColumn); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormAttributeIds(form);
+        FormIdNormalizer.normalizeFormAttributeIds(form);
 
         assertEquals(Integer.valueOf(1), firstAttribute.eGet(feature(firstAttribute, "id"))); //$NON-NLS-1$
         assertEquals(Integer.valueOf(4), duplicateAttribute.eGet(feature(duplicateAttribute, "id"))); //$NON-NLS-1$
@@ -3804,24 +3791,24 @@ public class FormElementWriterTest
     {
         EObject form = newForm();
 
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Run", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Run", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Stop", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Stop", null, null, //$NON-NLS-1$
             null, null, false, null));
 
-        EObject run = FormElementWriter.findFormCommand(form, "Run"); //$NON-NLS-1$
-        EObject stop = FormElementWriter.findFormCommand(form, "Stop"); //$NON-NLS-1$
+        EObject run = FormMemberLookup.findFormCommand(form, "Run"); //$NON-NLS-1$
+        EObject stop = FormMemberLookup.findFormCommand(form, "Stop"); //$NON-NLS-1$
         assertNotNull(run);
         assertNotNull(stop);
         assertEquals(Integer.valueOf(1), run.eGet(feature(run, "id"))); //$NON-NLS-1$
         assertEquals(Integer.valueOf(2), stop.eGet(feature(stop, "id"))); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.createMember(form, Kind.ATTRIBUTE, "Customer", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.ATTRIBUTE, "Customer", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "Main", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "Main", null, null, //$NON-NLS-1$
             null, null, false, null));
-        EObject customer = FormElementWriter.findFormAttribute(form, "Customer"); //$NON-NLS-1$
-        EObject group = FormElementWriter.findFormItem(form, "Main"); //$NON-NLS-1$
+        EObject customer = FormMemberLookup.findFormAttribute(form, "Customer"); //$NON-NLS-1$
+        EObject group = FormMemberLookup.findFormItem(form, "Main"); //$NON-NLS-1$
         assertNotNull(customer);
         assertNotNull(group);
         assertEquals("command ids must not advance the form-attribute namespace", Integer.valueOf(1), //$NON-NLS-1$
@@ -3853,7 +3840,7 @@ public class FormElementWriterTest
         group.eSet(feature(group, "id"), Integer.valueOf(9)); //$NON-NLS-1$
         addTo(form, "items", group); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormCommandIds(form);
+        FormIdNormalizer.normalizeFormCommandIds(form);
 
         Set<Integer> ids = new HashSet<>();
         assertTrue(((Integer)first.eGet(feature(first, "id"))).intValue() > 0); //$NON-NLS-1$
@@ -3899,7 +3886,7 @@ public class FormElementWriterTest
             adoptedColumns.add(column);
         }
 
-        FormElementWriter.normalizeFormAttributeIds(form);
+        FormIdNormalizer.normalizeFormAttributeIds(form);
 
         for (int index = 0; index < 3; index++)
         {
@@ -3940,7 +3927,7 @@ public class FormElementWriterTest
         ownAttribute.eSet(feature(ownAttribute, "id"), Integer.valueOf(1)); //$NON-NLS-1$
         addTo(form, "attributes", ownAttribute); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormAttributeIds(form);
+        FormIdNormalizer.normalizeFormAttributeIds(form);
 
         int repairedId = ((Integer)ownAttribute.eGet(feature(ownAttribute, "id"))).intValue(); //$NON-NLS-1$
         assertTrue(repairedId > 0);
@@ -3973,7 +3960,7 @@ public class FormElementWriterTest
         baseAttribute.eSet(feature(baseAttribute, "adopted"), Boolean.FALSE); //$NON-NLS-1$
         addTo(form, "attributes", baseAttribute); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormAttributeIds(form);
+        FormIdNormalizer.normalizeFormAttributeIds(form);
 
         assertEquals("an adopted id must survive whatever the visit order", Integer.valueOf(1), //$NON-NLS-1$
             baseAttribute.eGet(feature(baseAttribute, "id"))); //$NON-NLS-1$
@@ -4008,8 +3995,8 @@ public class FormElementWriterTest
         ownGroup.eSet(feature(ownGroup, "id"), Integer.valueOf(6)); //$NON-NLS-1$
         addTo(form, "items", ownGroup); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormCommandIds(form);
-        FormElementWriter.normalizeFormItemIds(form);
+        FormIdNormalizer.normalizeFormCommandIds(form);
+        FormItemIds.normalizeFormItemIds(form);
 
         assertEquals(Integer.valueOf(4), adoptedCommand.eGet(feature(adoptedCommand, "id"))); //$NON-NLS-1$
         assertTrue(((Integer)ownCommand.eGet(feature(ownCommand, "id"))).intValue() != 4); //$NON-NLS-1$
@@ -4039,7 +4026,7 @@ public class FormElementWriterTest
             }
         });
 
-        FormElementWriter.normalizeFormItemIds(form);
+        FormItemIds.normalizeFormItemIds(form);
 
         assertEquals(Integer.valueOf(-1), bar.eGet(idFeature));
         assertEquals("setting the existing sentinel must be a true no-op", 0, idNotifications[0]); //$NON-NLS-1$
@@ -4082,7 +4069,7 @@ public class FormElementWriterTest
         group.eSet(feature(group, "id"), Integer.valueOf(0)); //$NON-NLS-1$
         addTo(form, "items", group); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormItemIds(form);
+        FormItemIds.normalizeFormItemIds(form);
 
         assertEquals("the ceiling must clear the id the layouter item already holds", //$NON-NLS-1$
             Integer.valueOf(51), group.eGet(feature(group, "id"))); //$NON-NLS-1$
@@ -4121,7 +4108,7 @@ public class FormElementWriterTest
         zeroLast.eSet(feature(zeroLast, "id"), Integer.valueOf(0)); //$NON-NLS-1$
         addTo(form, "items", zeroLast); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormItemIds(form);
+        FormItemIds.normalizeFormItemIds(form);
 
         assertEquals(Integer.valueOf(4), zeroFirst.eGet(feature(zeroFirst, "id"))); //$NON-NLS-1$
         assertEquals(Integer.valueOf(3), good.eGet(feature(good, "id"))); //$NON-NLS-1$
@@ -4162,8 +4149,8 @@ public class FormElementWriterTest
         cmdGood.eSet(feature(cmdGood, "id"), Integer.valueOf(5)); //$NON-NLS-1$
         addTo(form, "formCommands", cmdGood); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormAttributeIds(form);
-        FormElementWriter.normalizeFormCommandIds(form);
+        FormIdNormalizer.normalizeFormAttributeIds(form);
+        FormIdNormalizer.normalizeFormCommandIds(form);
 
         // Ceiling 2, then in document order: the zero takes 3, the good id is kept, the duplicate 4.
         assertEquals(Integer.valueOf(3), attrZero.eGet(feature(attrZero, "id"))); //$NON-NLS-1$
@@ -4193,7 +4180,7 @@ public class FormElementWriterTest
         panel.eSet(feature(panel, "id"), Integer.valueOf(0)); //$NON-NLS-1$
         table.eSet(feature(table, "selectedItemsActionsPanel"), panel); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormItemIds(form);
+        FormItemIds.normalizeFormItemIds(form);
 
         assertEquals("a computed item must keep the id the layouter gave it", Integer.valueOf(0), //$NON-NLS-1$
             panel.eGet(feature(panel, "id"))); //$NON-NLS-1$
@@ -4226,7 +4213,7 @@ public class FormElementWriterTest
         group.eSet(feature(group, "id"), Integer.valueOf(7)); //$NON-NLS-1$
         addTo(form, "items", group); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormItemIds(form);
+        FormItemIds.normalizeFormItemIds(form);
 
         assertEquals("an ephemeral item must not renumber authored content", Integer.valueOf(7), //$NON-NLS-1$
             group.eGet(feature(group, "id"))); //$NON-NLS-1$
@@ -4249,7 +4236,7 @@ public class FormElementWriterTest
         group.eSet(feature(group, "id"), Integer.valueOf(0)); //$NON-NLS-1$
         addTo(form, "items", group); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormItemIds(form);
+        FormItemIds.normalizeFormItemIds(form);
 
         assertEquals("the root command bar keeps the platform sentinel", Integer.valueOf(-1), //$NON-NLS-1$
             bar.eGet(feature(bar, "id"))); //$NON-NLS-1$
@@ -4287,7 +4274,7 @@ public class FormElementWriterTest
         computedZero.eSet(feature(computedZero, "id"), Integer.valueOf(0)); //$NON-NLS-1$
         addTo(form, "ghostAttributes", computedZero); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormAttributeIds(form);
+        FormIdNormalizer.normalizeFormAttributeIds(form);
 
         assertEquals("the ceiling must still count the computed attribute", Integer.valueOf(41), //$NON-NLS-1$
             authored.eGet(feature(authored, "id"))); //$NON-NLS-1$
@@ -4324,7 +4311,7 @@ public class FormElementWriterTest
         computedZero.eSet(feature(computedZero, "id"), Integer.valueOf(0)); //$NON-NLS-1$
         addTo(form, "ghostCommands", computedZero); //$NON-NLS-1$
 
-        FormElementWriter.normalizeFormCommandIds(form);
+        FormIdNormalizer.normalizeFormCommandIds(form);
 
         assertEquals("the ceiling must still count the computed command", Integer.valueOf(61), //$NON-NLS-1$
             authored.eGet(feature(authored, "id"))); //$NON-NLS-1$
@@ -4404,12 +4391,12 @@ public class FormElementWriterTest
     public void testAutoChildrenRussianSuffixes()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
         // russianAutoNames=true -> the suffixes follow the RUSSIAN script variant.
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "Btn", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "Btn", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, true, null));
-        EObject button = FormElementWriter.findFormItem(form, "Btn"); //$NON-NLS-1$
+        EObject button = FormMemberLookup.findFormItem(form, "Btn"); //$NON-NLS-1$
         EObject tooltip = (EObject)button.eGet(feature(button, "extendedTooltip")); //$NON-NLS-1$
         assertNotNull(tooltip);
         // RasshirennayaPodskazka (built independently from code points).
@@ -4423,15 +4410,15 @@ public class FormElementWriterTest
     public void testAutoChildNameCollisionGetsCounter()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
         // Occupy the would-be tooltip name with a real item.
         EObject group = newObject(MODEL.formGroup);
         group.eSet(feature(group, "name"), "BtnExtendedTooltip"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "items", group); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "Btn", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "Btn", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
-        EObject button = FormElementWriter.findFormItem(form, "Btn"); //$NON-NLS-1$
+        EObject button = FormMemberLookup.findFormItem(form, "Btn"); //$NON-NLS-1$
         EObject tooltip = (EObject)button.eGet(feature(button, "extendedTooltip")); //$NON-NLS-1$
         assertEquals("BtnExtendedTooltip1", tooltip.eGet(feature(tooltip, "name"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -4440,12 +4427,12 @@ public class FormElementWriterTest
     public void testButtonIntoTableIsRejected()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
         EObject table = newObject(MODEL.table);
         table.eSet(feature(table, "name"), "List"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "items", table); //$NON-NLS-1$
-        String err = FormElementWriter.createMember(form, Kind.BUTTON, "B", "List", "Print", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String err = FormMemberCreation.createMember(form, Kind.BUTTON, "B", "List", "Print", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             null, null, false, null);
         assertNotNull("the platform forbids buttons directly in tables", err); //$NON-NLS-1$
         assertTrue(err.contains("List")); //$NON-NLS-1$
@@ -4457,7 +4444,7 @@ public class FormElementWriterTest
     public void testDecorationIntoCommandBarIsRejected()
     {
         EObject form = newForm();
-        String err = FormElementWriter.createMember(form, Kind.DECORATION, "D", "AutoCommandBar", //$NON-NLS-1$ //$NON-NLS-2$
+        String err = FormMemberCreation.createMember(form, Kind.DECORATION, "D", "AutoCommandBar", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, null, false, null);
         assertNotNull("the platform forbids decorations in command bars", err); //$NON-NLS-1$
         assertTrue(err.contains("AutoCommandBar")); //$NON-NLS-1$
@@ -4471,26 +4458,26 @@ public class FormElementWriterTest
         // The platform's getDefaultGroupType: a group inside a command bar is a Popup (a submenu),
         // with the matching ext-info - never a UsualGroup.
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "Menu", "AutoCommandBar", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "Menu", "AutoCommandBar", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, null, false, null));
-        EObject group = FormElementWriter.findFormItem(form, "Menu"); //$NON-NLS-1$
+        EObject group = FormMemberLookup.findFormItem(form, "Menu"); //$NON-NLS-1$
         assertNotNull(group);
         assertEquals("Popup", literalOf(group, "type")); //$NON-NLS-1$ //$NON-NLS-2$
         EObject extInfo = (EObject)group.eGet(feature(group, "extInfo")); //$NON-NLS-1$
         assertNotNull(extInfo);
         assertEquals("PopupGroupExtInfo", extInfo.eClass().getName()); //$NON-NLS-1$
         // A group at the form root stays a UsualGroup.
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "Main", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "Main", null, //$NON-NLS-1$
             null, null, null, false, null));
         assertEquals("UsualGroup", //$NON-NLS-1$
-            literalOf(FormElementWriter.findFormItem(form, "Main"), "type")); //$NON-NLS-1$ //$NON-NLS-2$
+            literalOf(FormMemberLookup.findFormItem(form, "Main"), "type")); //$NON-NLS-1$ //$NON-NLS-2$
         // And a button INSIDE the popup submenu is a command-bar button.
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "MenuBtn", "Menu", "Print", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "MenuBtn", "Menu", "Print", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             null, null, false, null));
         assertEquals("CommandBarButton", //$NON-NLS-1$
-            literalOf(FormElementWriter.findFormItem(form, "MenuBtn"), "type")); //$NON-NLS-1$ //$NON-NLS-2$
+            literalOf(FormMemberLookup.findFormItem(form, "MenuBtn"), "type")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -4498,23 +4485,23 @@ public class FormElementWriterTest
     {
         EObject form = newForm();
         // The 'type' property is case-insensitive and maps the matching extInfo class.
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "Tabs", null, "pages", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "Tabs", null, "pages", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
-        EObject group = FormElementWriter.findFormItem(form, "Tabs"); //$NON-NLS-1$
+        EObject group = FormMemberLookup.findFormItem(form, "Tabs"); //$NON-NLS-1$
         assertEquals("Pages", literalOf(group, "type")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("PagesGroupExtInfo", //$NON-NLS-1$
             ((EObject)group.eGet(feature(group, "extInfo"))).eClass().getName()); //$NON-NLS-1$
         // A page nested in the Pages group defaults to Page (container-derived).
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "Tab1", "Tabs", null, //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "Tab1", "Tabs", null, //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
-        assertEquals("Page", literalOf(FormElementWriter.findFormItem(form, "Tab1"), "type")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("Page", literalOf(FormMemberLookup.findFormItem(form, "Tab1"), "type")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Test
     public void testCreateGroupUnknownTypeListsAllowed()
     {
         EObject form = newForm();
-        String err = FormElementWriter.createMember(form, Kind.GROUP, "G", null, "Bogus", //$NON-NLS-1$ //$NON-NLS-2$
+        String err = FormMemberCreation.createMember(form, Kind.GROUP, "G", null, "Bogus", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null);
         assertNotNull(err);
         assertTrue(err.contains("Bogus")); //$NON-NLS-1$
@@ -4526,20 +4513,20 @@ public class FormElementWriterTest
     public void testMoveButtonIntoBarRetypesIt()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "Btn", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "Btn", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
-        EObject button = FormElementWriter.findFormItem(form, "Btn"); //$NON-NLS-1$
+        EObject button = FormMemberLookup.findFormItem(form, "Btn"); //$NON-NLS-1$
         assertEquals("UsualButton", literalOf(button, "type")); //$NON-NLS-1$ //$NON-NLS-2$
         // Root -> bar: the containment moves and the type re-derives to CommandBarButton.
-        assertNull(FormElementWriter.moveItem(form, button, "AutoCommandBar")); //$NON-NLS-1$
+        assertNull(FormItemMove.moveItem(form, button, "AutoCommandBar")); //$NON-NLS-1$
         EObject bar = (EObject)form.eGet(feature(form, "autoCommandBar")); //$NON-NLS-1$
         assertEquals(1, ((List<?>)bar.eGet(feature(bar, "items"))).size()); //$NON-NLS-1$
         assertEquals(0, ((List<?>)form.eGet(feature(form, "items"))).size()); //$NON-NLS-1$
         assertEquals("CommandBarButton", literalOf(button, "type")); //$NON-NLS-1$ //$NON-NLS-2$
         // Bar -> root (blank parent): back to UsualButton.
-        assertNull(FormElementWriter.moveItem(form, button, null));
+        assertNull(FormItemMove.moveItem(form, button, null));
         assertEquals(0, ((List<?>)bar.eGet(feature(bar, "items"))).size()); //$NON-NLS-1$
         assertEquals("UsualButton", literalOf(button, "type")); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -4548,35 +4535,35 @@ public class FormElementWriterTest
     public void testMoveRejectsCycleAutoChildAndBadPlacement()
     {
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "Outer", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "Outer", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "Inner", "Outer", null, //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "Inner", "Outer", null, //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
-        EObject outer = FormElementWriter.findFormItem(form, "Outer"); //$NON-NLS-1$
+        EObject outer = FormMemberLookup.findFormItem(form, "Outer"); //$NON-NLS-1$
         // A group cannot move into its own contained item.
-        String cycle = FormElementWriter.moveItem(form, outer, "Inner"); //$NON-NLS-1$
+        String cycle = FormItemMove.moveItem(form, outer, "Inner"); //$NON-NLS-1$
         assertNotNull(cycle);
         assertTrue(cycle.contains("its own contained item")); //$NON-NLS-1$
         // A designer auto-child (the group's extended tooltip) is not movable.
         EObject tooltip = (EObject)outer.eGet(feature(outer, "extendedTooltip")); //$NON-NLS-1$
         assertNotNull(tooltip);
-        String autoChild = FormElementWriter.moveItem(form, tooltip, null);
+        String autoChild = FormItemMove.moveItem(form, tooltip, null);
         assertNotNull(autoChild);
         assertTrue(autoChild.contains("cannot be moved")); //$NON-NLS-1$
         // A decoration cannot move into the command bar (same placement rule as create).
-        assertNull(FormElementWriter.createMember(form, Kind.DECORATION, "Deco", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.DECORATION, "Deco", null, null, //$NON-NLS-1$
             null, null, false, null));
-        EObject deco = FormElementWriter.findFormItem(form, "Deco"); //$NON-NLS-1$
-        String placement = FormElementWriter.moveItem(form, deco, "AutoCommandBar"); //$NON-NLS-1$
+        EObject deco = FormMemberLookup.findFormItem(form, "Deco"); //$NON-NLS-1$
+        String placement = FormItemMove.moveItem(form, deco, "AutoCommandBar"); //$NON-NLS-1$
         assertNotNull(placement);
         assertTrue(placement.contains("cannot hold decorations")); //$NON-NLS-1$
         // A form COMMAND has no visual parent at all.
-        EObject command = FormElementWriter.findFormCommand(form, "NoSuch"); //$NON-NLS-1$
+        EObject command = FormMemberLookup.findFormCommand(form, "NoSuch"); //$NON-NLS-1$
         assertNull(command);
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Cmd", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Cmd", null, null, //$NON-NLS-1$
             null, null, false, null));
-        String notItem = FormElementWriter.moveItem(form,
-            FormElementWriter.findFormCommand(form, "Cmd"), null); //$NON-NLS-1$
+        String notItem = FormItemMove.moveItem(form,
+            FormMemberLookup.findFormCommand(form, "Cmd"), null); //$NON-NLS-1$
         assertNotNull(notItem);
         assertTrue(notItem.contains("Attributes and commands have no visual parent")); //$NON-NLS-1$
     }
@@ -4590,15 +4577,15 @@ public class FormElementWriterTest
         // The 'parent' contract: a BLANK targetParent means the FORM ROOT - it must re-parent, not
         // fall into the reorder-in-place branch (which would silently leave the item in its group).
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "G", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "G", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.DECORATION, "D", "G", null, //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.DECORATION, "D", "G", null, //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
-        String dest = FormElementWriter.moveItem(form, "D", "", null, "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String dest = FormItemMove.moveItem(form, "D", "", null, "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(dest, dest.contains("the form root")); //$NON-NLS-1$
-        EObject deco = FormElementWriter.findFormItem(form, "D"); //$NON-NLS-1$
+        EObject deco = FormMemberLookup.findFormItem(form, "D"); //$NON-NLS-1$
         assertSame(form, deco.eContainer());
-        EObject group = FormElementWriter.findFormItem(form, "G"); //$NON-NLS-1$
+        EObject group = FormMemberLookup.findFormItem(form, "G"); //$NON-NLS-1$
         assertEquals(0, ((List<?>)group.eGet(feature(group, "items"))).size()); //$NON-NLS-1$
     }
 
@@ -4607,13 +4594,13 @@ public class FormElementWriterTest
     {
         // The form name (case-insensitive) as targetParent is the other spelling of "the form root".
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "G", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "G", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.DECORATION, "D", "G", null, //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.DECORATION, "D", "G", null, //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
-        String dest = FormElementWriter.moveItem(form, "D", "myform", null, "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String dest = FormItemMove.moveItem(form, "D", "myform", null, "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(dest, dest.contains("the form root")); //$NON-NLS-1$
-        assertSame(form, FormElementWriter.findFormItem(form, "D").eContainer()); //$NON-NLS-1$
+        assertSame(form, FormMemberLookup.findFormItem(form, "D").eContainer()); //$NON-NLS-1$
     }
 
     @Test
@@ -4621,19 +4608,19 @@ public class FormElementWriterTest
     {
         // null targetParent keeps the current container (reorder in place) - never re-parents.
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "G", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "G", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.DECORATION, "A", "G", null, //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.DECORATION, "A", "G", null, //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.DECORATION, "B", "G", null, //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.DECORATION, "B", "G", null, //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
-        String dest = FormElementWriter.moveItem(form, "A", null, "last", "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String dest = FormItemMove.moveItem(form, "A", null, "last", "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(dest, dest.contains("group 'G'")); //$NON-NLS-1$
-        EObject group = FormElementWriter.findFormItem(form, "G"); //$NON-NLS-1$
+        EObject group = FormMemberLookup.findFormItem(form, "G"); //$NON-NLS-1$
         List<?> items = (List<?>)group.eGet(feature(group, "items")); //$NON-NLS-1$
         assertEquals(2, items.size());
-        assertSame(FormElementWriter.findFormItem(form, "B"), items.get(0)); //$NON-NLS-1$
-        assertSame(FormElementWriter.findFormItem(form, "A"), items.get(1)); //$NON-NLS-1$
+        assertSame(FormMemberLookup.findFormItem(form, "B"), items.get(0)); //$NON-NLS-1$
+        assertSame(FormMemberLookup.findFormItem(form, "A"), items.get(1)); //$NON-NLS-1$
     }
 
     @Test
@@ -4642,18 +4629,18 @@ public class FormElementWriterTest
         // Regression guard: a real group name still re-parents into that group, at the requested
         // position ('first' -> index 0 in the destination payload).
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "G", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "G", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.DECORATION, "InG", "G", null, //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.DECORATION, "InG", "G", null, //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.DECORATION, "D", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.DECORATION, "D", null, null, //$NON-NLS-1$
             null, null, false, null));
-        String dest = FormElementWriter.moveItem(form, "D", "G", "first", "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String dest = FormItemMove.moveItem(form, "D", "G", "first", "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertTrue(dest, dest.contains("group 'G'")); //$NON-NLS-1$
         assertTrue(dest, dest.contains("at index 0")); //$NON-NLS-1$
-        EObject group = FormElementWriter.findFormItem(form, "G"); //$NON-NLS-1$
+        EObject group = FormMemberLookup.findFormItem(form, "G"); //$NON-NLS-1$
         List<?> items = (List<?>)group.eGet(feature(group, "items")); //$NON-NLS-1$
-        assertSame(FormElementWriter.findFormItem(form, "D"), items.get(0)); //$NON-NLS-1$
+        assertSame(FormMemberLookup.findFormItem(form, "D"), items.get(0)); //$NON-NLS-1$
     }
 
     @Test
@@ -4662,18 +4649,18 @@ public class FormElementWriterTest
         // The name-resolving overload REJECTS an ambiguous item name instead of silently moving the
         // first match (the EObject-based move never sees the ambiguity - its caller resolved already).
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "G", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "G", null, null, //$NON-NLS-1$
             null, null, false, null));
         EObject d1 = newObject(MODEL.decoration);
         d1.eSet(feature(d1, "name"), "Dup"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "items", d1); //$NON-NLS-1$
         EObject d2 = newObject(MODEL.decoration);
         d2.eSet(feature(d2, "name"), "Dup"); //$NON-NLS-1$ //$NON-NLS-2$
-        EObject group = FormElementWriter.findFormItem(form, "G"); //$NON-NLS-1$
+        EObject group = FormMemberLookup.findFormItem(form, "G"); //$NON-NLS-1$
         addTo(group, "items", d2); //$NON-NLS-1$
         try
         {
-            FormElementWriter.moveItem(form, "Dup", null, "first", "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FormItemMove.moveItem(form, "Dup", null, "first", "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             fail("an ambiguous item name must be rejected"); //$NON-NLS-1$
         }
         catch (RuntimeException e)
@@ -4689,7 +4676,7 @@ public class FormElementWriterTest
         EObject form = newForm();
         try
         {
-            FormElementWriter.moveItem(form, "NoSuch", null, null, "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$
+            FormItemMove.moveItem(form, "NoSuch", null, null, "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$
             fail("a missing item name must be rejected"); //$NON-NLS-1$
         }
         catch (RuntimeException e)
@@ -4707,13 +4694,13 @@ public class FormElementWriterTest
         // names BOTH spellings ("itself" / "descendant" for the e2e contract, "its own contained
         // item" for the designer-parity wording).
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "Outer", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "Outer", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.GROUP, "Inner", "Outer", null, //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.GROUP, "Inner", "Outer", null, //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
         try
         {
-            FormElementWriter.moveItem(form, "Outer", "Inner", null, "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FormItemMove.moveItem(form, "Outer", "Inner", null, "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             fail("a containment cycle must be rejected"); //$NON-NLS-1$
         }
         catch (RuntimeException e)
@@ -4730,13 +4717,13 @@ public class FormElementWriterTest
         // The name overload resolves 'AutoCommandBar' like a create parent and re-derives the
         // button type on the bar boundary - the same designer parity the EObject move has.
         EObject form = newForm();
-        assertNull(FormElementWriter.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.COMMAND, "Print", null, null, //$NON-NLS-1$
             null, null, false, null));
-        assertNull(FormElementWriter.createMember(form, Kind.BUTTON, "Btn", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberCreation.createMember(form, Kind.BUTTON, "Btn", null, "Print", //$NON-NLS-1$ //$NON-NLS-2$
             null, null, false, null));
-        String dest = FormElementWriter.moveItem(form, "Btn", "AutoCommandBar", "first", "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String dest = FormItemMove.moveItem(form, "Btn", "AutoCommandBar", "first", "MyForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertTrue(dest, dest.contains("at index 0")); //$NON-NLS-1$
-        EObject button = FormElementWriter.findFormItem(form, "Btn"); //$NON-NLS-1$
+        EObject button = FormMemberLookup.findFormItem(form, "Btn"); //$NON-NLS-1$
         EObject bar = (EObject)form.eGet(feature(form, "autoCommandBar")); //$NON-NLS-1$
         assertSame(bar, button.eContainer());
         assertEquals("CommandBarButton", literalOf(button, "type")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -4752,7 +4739,7 @@ public class FormElementWriterTest
     @Test
     public void testContentFormEClassReachableWithoutFormModelImport()
     {
-        EClass formEClass = FormElementWriter.contentFormEClass();
+        EClass formEClass = FormContentWriter.contentFormEClass();
         assertNotNull(formEClass);
         // The CONCRETE Form (the reference EType is the AbstractForm base on current EDT).
         assertEquals("Form", formEClass.getName()); //$NON-NLS-1$
@@ -4771,7 +4758,7 @@ public class FormElementWriterTest
         // No FORM factory (null, like a missing injector) and no version (null = the legacy shape,
         // preserving the writer's previous behavior): the reflective fallback must still build a
         // renderable content form with the designer defaults the typed build used to set.
-        EObject content = FormElementWriter.createContentForm(null, null, null, true);
+        EObject content = FormContentWriter.createContentForm(null, null, null, true);
         assertNotNull(content);
         assertEquals("Form", content.eClass().getName()); //$NON-NLS-1$
         // The eight form flags.
@@ -4808,7 +4795,7 @@ public class FormElementWriterTest
         // russianAutoNames=false (English script variant): the fallback predefined command bar gets
         // the canonical English name, like the designer's default-name provider builds it
         // (getFormDefaultName 'Form' + the COMMAND_BAR item name 'CommandBar').
-        EObject content = FormElementWriter.createContentForm(null, null, null, false);
+        EObject content = FormContentWriter.createContentForm(null, null, null, false);
         EObject bar = (EObject)content.eGet(feature(content, "autoCommandBar")); //$NON-NLS-1$
         assertNotNull(bar);
         assertEquals("FormCommandBar", bar.eGet(feature(bar, "name"))); //$NON-NLS-1$ //$NON-NLS-2$
@@ -4820,7 +4807,7 @@ public class FormElementWriterTest
         // version < 8.5.1 (and <= 8.3.22): the designer wizard (FormObjectFactory.newForm) uses the
         // legacy children grouping VERTICAL, the legacy boolean showTitle=true, and does NOT set
         // saveWindowSettings (only versions > 8.3.22 get it).
-        EObject content = FormElementWriter.createContentForm(null, null, Version.V8_3_20, true);
+        EObject content = FormContentWriter.createContentForm(null, null, Version.V8_3_20, true);
         assertEquals("Vertical", literalOf(content, "group")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(Boolean.TRUE, content.eGet(feature(content, "showTitle"))); //$NON-NLS-1$
         assertEquals("saveWindowSettings is only set for versions > 8.3.22", //$NON-NLS-1$
@@ -4836,7 +4823,7 @@ public class FormElementWriterTest
         // version >= 8.5.1: the wizard uses group=AUTO and showTitle851=AUTO (NOT the legacy boolean
         // showTitle), and saveWindowSettings=true (8.5.1 > 8.3.22). The ShowTitle851 enum's literal
         // string is "auto" while its name is "Auto" - the writer must resolve either.
-        EObject content = FormElementWriter.createContentForm(null, null, Version.V8_5_1, true);
+        EObject content = FormContentWriter.createContentForm(null, null, Version.V8_5_1, true);
         assertEquals("Auto", literalOf(content, "group")); //$NON-NLS-1$ //$NON-NLS-2$
         String showTitle851 = literalOf(content, "showTitle851"); //$NON-NLS-1$
         assertNotNull("showTitle851 must be set on the 8.5.1+ branch", showTitle851); //$NON-NLS-1$
@@ -4855,7 +4842,7 @@ public class FormElementWriterTest
         // value type (<Type>Object.<Name>) is read from the owner's OWN produced object type, which needs
         // a model-resolved owner; headless (owner == null) it is left unset, so the name/main/savedData
         // flags are the headless must-haves and the value type is proven by the e2e/live byte-diff.
-        EObject content = FormElementWriter.createContentForm(null, null, Version.V8_5_1, false,
+        EObject content = FormContentWriter.createContentForm(null, null, Version.V8_5_1, false,
             true, "Document"); //$NON-NLS-1$
         assertNotNull(content);
         List<?> attributes = (List<?>)content.eGet(feature(content, "attributes")); //$NON-NLS-1$
@@ -4894,16 +4881,16 @@ public class FormElementWriterTest
         // non-object-form type: those forms' main data source is not a <Type>Object value type, so a
         // seeded 'Object' attribute would be semantically wrong (issue #208 review). Even with
         // generateContent=true the form stays EMPTY for an InformationRegister / Constant owner.
-        EObject registerForm = FormElementWriter.createContentForm(null, null, Version.V8_5_1, false,
+        EObject registerForm = FormContentWriter.createContentForm(null, null, Version.V8_5_1, false,
             true, "InformationRegister"); //$NON-NLS-1$
         assertEquals("a register owner must not get a seeded Object attribute", 0, //$NON-NLS-1$
             ((List<?>)registerForm.eGet(feature(registerForm, "attributes"))).size()); //$NON-NLS-1$
-        EObject constantForm = FormElementWriter.createContentForm(null, null, Version.V8_5_1, false,
+        EObject constantForm = FormContentWriter.createContentForm(null, null, Version.V8_5_1, false,
             true, "Constant"); //$NON-NLS-1$
         assertEquals("a constant owner must not get a seeded Object attribute", 0, //$NON-NLS-1$
             ((List<?>)constantForm.eGet(feature(constantForm, "attributes"))).size()); //$NON-NLS-1$
         // An unknown / null owner type is likewise not seeded (defensive).
-        EObject unknownForm = FormElementWriter.createContentForm(null, null, Version.V8_5_1, false,
+        EObject unknownForm = FormContentWriter.createContentForm(null, null, Version.V8_5_1, false,
             true, null);
         assertEquals("an unknown owner type must not get a seeded Object attribute", 0, //$NON-NLS-1$
             ((List<?>)unknownForm.eGet(feature(unknownForm, "attributes"))).size()); //$NON-NLS-1$
@@ -4914,7 +4901,7 @@ public class FormElementWriterTest
     {
         // In a Russian script variant the main attribute Name is the localized 'Объект' (== Object),
         // built independently from code points (not a round-trip of the writer's own literal).
-        EObject content = FormElementWriter.createContentForm(null, null, Version.V8_5_1, true,
+        EObject content = FormContentWriter.createContentForm(null, null, Version.V8_5_1, true,
             true, "Catalog"); //$NON-NLS-1$
         List<?> attributes = (List<?>)content.eGet(feature(content, "attributes")); //$NON-NLS-1$
         assertEquals(1, attributes.size());
@@ -4931,10 +4918,10 @@ public class FormElementWriterTest
     {
         // Default (generateContent omitted / false): the form stays EMPTY - byte-stable existing
         // behaviour. Both the legacy 4-arg overload and the explicit false must seed zero attributes.
-        EObject viaOverload = FormElementWriter.createContentForm(null, null, Version.V8_5_1, false);
+        EObject viaOverload = FormContentWriter.createContentForm(null, null, Version.V8_5_1, false);
         assertEquals("the empty-form overload must seed no attributes", //$NON-NLS-1$
             0, ((List<?>)viaOverload.eGet(feature(viaOverload, "attributes"))).size()); //$NON-NLS-1$
-        EObject explicitFalse = FormElementWriter.createContentForm(null, null, Version.V8_5_1, false,
+        EObject explicitFalse = FormContentWriter.createContentForm(null, null, Version.V8_5_1, false,
             false, "Document"); //$NON-NLS-1$
         assertEquals("generateContent=false must seed no attributes", //$NON-NLS-1$
             0, ((List<?>)explicitFalse.eGet(feature(explicitFalse, "attributes"))).size()); //$NON-NLS-1$
@@ -4947,21 +4934,21 @@ public class FormElementWriterTest
         // OMITTED (null) -> the per-kind defaults. English script variant.
         assertEquals("a document with no objectFields defaults to Number/Date", //$NON-NLS-1$
             Arrays.asList("Number", "Date"), //$NON-NLS-1$ //$NON-NLS-2$
-            FormElementWriter.resolveObjectFields("Document", null, false)); //$NON-NLS-1$
+            FormObjectFields.resolveObjectFields("Document", null, false)); //$NON-NLS-1$
         assertEquals("a catalog with no objectFields defaults to Code/Description", //$NON-NLS-1$
             Arrays.asList("Code", "Description"), //$NON-NLS-1$ //$NON-NLS-2$
-            FormElementWriter.resolveObjectFields("Catalog", null, false)); //$NON-NLS-1$
+            FormObjectFields.resolveObjectFields("Catalog", null, false)); //$NON-NLS-1$
         // Other object kinds default to NO fields (only the main Object attribute).
         assertTrue("a report defaults to no object fields", //$NON-NLS-1$
-            FormElementWriter.resolveObjectFields("Report", null, false).isEmpty()); //$NON-NLS-1$
+            FormObjectFields.resolveObjectFields("Report", null, false).isEmpty()); //$NON-NLS-1$
         // An EXPLICIT list is taken verbatim regardless of the kind.
         assertEquals("an explicit list is taken verbatim", //$NON-NLS-1$
             Arrays.asList("Number", "Posted", "Comment"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            FormElementWriter.resolveObjectFields("Document", //$NON-NLS-1$
+            FormObjectFields.resolveObjectFields("Document", //$NON-NLS-1$
                 Arrays.asList("Number", "Posted", "Comment"), false)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // An EXPLICIT EMPTY list -> no fields (overrides the per-kind default).
         assertTrue("an explicit empty list yields no fields", //$NON-NLS-1$
-            FormElementWriter.resolveObjectFields("Document", Collections.emptyList(), false).isEmpty()); //$NON-NLS-1$
+            FormObjectFields.resolveObjectFields("Document", Collections.emptyList(), false).isEmpty()); //$NON-NLS-1$
     }
 
     @Test
@@ -4972,12 +4959,12 @@ public class FormElementWriterTest
         assertEquals("a Russian document defaults to Номер/Дата", //$NON-NLS-1$
             Arrays.asList(fromCp(0x041d, 0x043e, 0x043c, 0x0435, 0x0440), // Nomer
                 fromCp(0x0414, 0x0430, 0x0442, 0x0430)), // Data
-            FormElementWriter.resolveObjectFields("Document", null, true)); //$NON-NLS-1$
+            FormObjectFields.resolveObjectFields("Document", null, true)); //$NON-NLS-1$
         assertEquals("a Russian catalog defaults to Код/Наименование", //$NON-NLS-1$
             Arrays.asList(fromCp(0x041a, 0x043e, 0x0434), // Kod
                 fromCp(0x041d, 0x0430, 0x0438, 0x043c, 0x0435, 0x043d, 0x043e, 0x0432, 0x0430, 0x043d,
                     0x0438, 0x0435)), // Naimenovanie
-            FormElementWriter.resolveObjectFields("Catalog", null, true)); //$NON-NLS-1$
+            FormObjectFields.resolveObjectFields("Catalog", null, true)); //$NON-NLS-1$
     }
 
     @Test
@@ -4987,15 +4974,15 @@ public class FormElementWriterTest
         // a bound InputField per name (dataPath Object.<name>) under the form root, after the main
         // attribute - mirroring the designer's checked-attribute output. The list resolution itself is
         // covered by testResolveObjectFields*; createForm threads the resolved list to this overload.
-        EObject content = FormElementWriter.createContentForm(null, null, Version.V8_5_1, false, true,
+        EObject content = FormContentWriter.createContentForm(null, null, Version.V8_5_1, false, true,
             "Document", Arrays.asList("Number", "Date")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNotNull(content);
         // The main Object attribute is still seeded (one attribute).
         assertEquals("only the main Object attribute lives in attributes (fields are items)", //$NON-NLS-1$
             1, ((List<?>)content.eGet(feature(content, "attributes"))).size()); //$NON-NLS-1$
         // The two bound fields are form ITEMS (under the root), each an InputField bound to Object.<name>.
-        EObject numberField = FormElementWriter.findFormItem(content, "Number"); //$NON-NLS-1$
-        EObject dateField = FormElementWriter.findFormItem(content, "Date"); //$NON-NLS-1$
+        EObject numberField = FormMemberLookup.findFormItem(content, "Number"); //$NON-NLS-1$
+        EObject dateField = FormMemberLookup.findFormItem(content, "Date"); //$NON-NLS-1$
         assertNotNull("the Number field must be seeded", numberField); //$NON-NLS-1$
         assertNotNull("the Date field must be seeded", dateField); //$NON-NLS-1$
         assertEquals("InputField", literalOf(numberField, "type")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -5020,7 +5007,7 @@ public class FormElementWriterTest
     {
         // An explicit EMPTY object-field list -> only the main Object attribute, no bound fields (the
         // 'main attribute only' choice from the designer's list). The form items stay empty.
-        EObject content = FormElementWriter.createContentForm(null, null, Version.V8_5_1, false, true,
+        EObject content = FormContentWriter.createContentForm(null, null, Version.V8_5_1, false, true,
             "Document", Collections.emptyList()); //$NON-NLS-1$
         assertEquals("the main Object attribute is still seeded", //$NON-NLS-1$
             1, ((List<?>)content.eGet(feature(content, "attributes"))).size()); //$NON-NLS-1$
@@ -5035,7 +5022,7 @@ public class FormElementWriterTest
         // of the owner's Object is an actionable error - it must NAME the bad value and LIST the available
         // names so the caller can self-correct (the error-shape sentinel the ratchet enforces).
         EObject owner = newOwnerWithAttributes("Posted", "Comment"); //$NON-NLS-1$ //$NON-NLS-2$
-        String err = FormElementWriter.validateObjectFields(owner,
+        String err = FormObjectFields.validateObjectFields(owner,
             Arrays.asList("BogusAttr_zz")); //$NON-NLS-1$
         assertNotNull("an unknown objectFields name must be rejected", err); //$NON-NLS-1$
         assertTrue("the error must name the offending value", err.contains("BogusAttr_zz")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -5051,15 +5038,15 @@ public class FormElementWriterTest
         // inputs, all pass (return null - no rejection). A valid name must not be turned into an error.
         EObject owner = newOwnerWithAttributes("Posted", "Comment"); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("a known attribute name (exact) must be accepted", //$NON-NLS-1$
-            FormElementWriter.validateObjectFields(owner, Arrays.asList("Posted"))); //$NON-NLS-1$
+            FormObjectFields.validateObjectFields(owner, Arrays.asList("Posted"))); //$NON-NLS-1$
         assertNull("a known attribute name (case-insensitive) must be accepted", //$NON-NLS-1$
-            FormElementWriter.validateObjectFields(owner, Arrays.asList("comment"))); //$NON-NLS-1$
+            FormObjectFields.validateObjectFields(owner, Arrays.asList("comment"))); //$NON-NLS-1$
         assertNull("a null list is not validated", //$NON-NLS-1$
-            FormElementWriter.validateObjectFields(owner, null));
+            FormObjectFields.validateObjectFields(owner, null));
         assertNull("an empty list is not validated", //$NON-NLS-1$
-            FormElementWriter.validateObjectFields(owner, Collections.<String>emptyList()));
+            FormObjectFields.validateObjectFields(owner, Collections.<String>emptyList()));
         assertNull("a null owner is not validated", //$NON-NLS-1$
-            FormElementWriter.validateObjectFields(null, Arrays.asList("Posted"))); //$NON-NLS-1$
+            FormObjectFields.validateObjectFields(null, Arrays.asList("Posted"))); //$NON-NLS-1$
     }
 
     @Test
@@ -5071,12 +5058,12 @@ public class FormElementWriterTest
         // empty 'attributes' list and no standard-attribute getter has an empty bindable set.
         EObject owner = newOwnerWithAttributes();
         assertNull("an owner with no determinable bindable attributes is not validated", //$NON-NLS-1$
-            FormElementWriter.validateObjectFields(owner, Arrays.asList("AnyName_zz"))); //$NON-NLS-1$
+            FormObjectFields.validateObjectFields(owner, Arrays.asList("AnyName_zz"))); //$NON-NLS-1$
     }
 
     /**
      * Builds a minimal owner EObject exposing the given custom attribute names via the {@code attributes}
-     * containment feature {@link FormElementWriter#validateObjectFields} reads (a no-{@code
+     * containment feature {@link FormObjectFields#validateObjectFields} reads (a no-{@code
      * getStandardAttributes()} owner exercises the custom-attribute branch alone, which is enough to
      * cover the rejection + available-list shape). Issue #208 (round 2 review).
      */
@@ -5134,11 +5121,11 @@ public class FormElementWriterTest
     {
         // The by-name fallback (issue #262) must never throw and must return null when any required
         // input is missing - it never even reaches the platform provider lookup in that case.
-        assertNull(FormElementWriter.objectTypeByName(null, "MyDp", null, Version.V8_3_20)); //$NON-NLS-1$
-        assertNull(FormElementWriter.objectTypeByName("", "MyDp", null, Version.V8_3_20)); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(FormElementWriter.objectTypeByName("DataProcessor", null, null, Version.V8_3_20)); //$NON-NLS-1$
-        assertNull(FormElementWriter.objectTypeByName("DataProcessor", "", null, Version.V8_3_20)); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(FormElementWriter.objectTypeByName("DataProcessor", "MyDp", null, null)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormObjectAttribute.objectTypeByName(null, "MyDp", null, Version.V8_3_20)); //$NON-NLS-1$
+        assertNull(FormObjectAttribute.objectTypeByName("", "MyDp", null, Version.V8_3_20)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormObjectAttribute.objectTypeByName("DataProcessor", null, null, Version.V8_3_20)); //$NON-NLS-1$
+        assertNull(FormObjectAttribute.objectTypeByName("DataProcessor", "", null, Version.V8_3_20)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormObjectAttribute.objectTypeByName("DataProcessor", "MyDp", null, null)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -5149,7 +5136,7 @@ public class FormElementWriterTest
         // "DataProcessorObject.<madeUpName>" type - the fallback must return null, not throw (mirrors
         // MetadataTypeBuilderTest#testObjectTypeGracefulWithoutModelOwner: the real success path needs a
         // live provider and is proven by the e2e suite, not headless).
-        assertNull(FormElementWriter.objectTypeByName("DataProcessor", "Z_NoSuchDp_e2e_262", null, //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormObjectAttribute.objectTypeByName("DataProcessor", "Z_NoSuchDp_e2e_262", null, //$NON-NLS-1$ //$NON-NLS-2$
             Version.V8_3_20));
     }
 
@@ -5160,7 +5147,7 @@ public class FormElementWriterTest
         // fail to resolve a value type (no live BM owner / no platform provider in this harness), so the
         // seeded main Object attribute must stay untyped WITHOUT throwing - the new WARN-instead-of-
         // silently-skip path must remain exactly as safe as the old silent skip.
-        EObject content = FormElementWriter.createContentForm(null, null, Version.V8_5_1, false, true,
+        EObject content = FormContentWriter.createContentForm(null, null, Version.V8_5_1, false, true,
             "DataProcessor"); //$NON-NLS-1$
         List<?> attributes = (List<?>)content.eGet(feature(content, "attributes")); //$NON-NLS-1$
         assertEquals(1, attributes.size());
@@ -5174,8 +5161,8 @@ public class FormElementWriterTest
     {
         // Issue #262: when an owner exposes BOTH setters, setDefaultObjectForm must be tried FIRST
         // (DEFAULT_FORM_SETTER_NAMES order), matching most owners' actual API shape (Catalog/Document/...).
-        Method m = FormElementWriter.findCompatibleSetter(FakeOwnerBothSetters.class, "FORM", //$NON-NLS-1$
-            FormElementWriter.DEFAULT_FORM_SETTER_NAMES);
+        Method m = FormDefaultSetter.findCompatibleSetter(FakeOwnerBothSetters.class, "FORM", //$NON-NLS-1$
+            FormDefaultSetter.DEFAULT_FORM_SETTER_NAMES);
         assertNotNull("a compatible setter must be found when both are present", m); //$NON-NLS-1$
         assertEquals("setDefaultObjectForm must win when both setters exist", //$NON-NLS-1$
             "setDefaultObjectForm", m.getName()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -5184,8 +5171,8 @@ public class FormElementWriterTest
     @Test
     public void testFindCompatibleSetterFindsSetDefaultObjectFormAlone()
     {
-        Method m = FormElementWriter.findCompatibleSetter(FakeOwnerObjectFormSetterOnly.class, "FORM", //$NON-NLS-1$
-            FormElementWriter.DEFAULT_FORM_SETTER_NAMES);
+        Method m = FormDefaultSetter.findCompatibleSetter(FakeOwnerObjectFormSetterOnly.class, "FORM", //$NON-NLS-1$
+            FormDefaultSetter.DEFAULT_FORM_SETTER_NAMES);
         assertNotNull(m);
         assertEquals("setDefaultObjectForm", m.getName()); //$NON-NLS-1$
     }
@@ -5195,8 +5182,8 @@ public class FormElementWriterTest
     {
         // Issue #262 root cause: DataProcessor (and Report/Task) expose ONLY setDefaultForm, not
         // setDefaultObjectForm - the lookup must fall back to it rather than reporting no setter at all.
-        Method m = FormElementWriter.findCompatibleSetter(FakeOwnerDefaultFormSetterOnly.class, "FORM", //$NON-NLS-1$
-            FormElementWriter.DEFAULT_FORM_SETTER_NAMES);
+        Method m = FormDefaultSetter.findCompatibleSetter(FakeOwnerDefaultFormSetterOnly.class, "FORM", //$NON-NLS-1$
+            FormDefaultSetter.DEFAULT_FORM_SETTER_NAMES);
         assertNotNull("the fallback setDefaultForm must be found", m); //$NON-NLS-1$
         assertEquals("setDefaultForm", m.getName()); //$NON-NLS-1$
     }
@@ -5206,8 +5193,8 @@ public class FormElementWriterTest
     {
         // Neither setter name matches (setDefaultForm(int) cannot accept a String argument), so the
         // lookup must return null - the caller then reports BOTH names tried, not a bogus match.
-        assertNull(FormElementWriter.findCompatibleSetter(FakeOwnerNoCompatibleSetter.class, "FORM", //$NON-NLS-1$
-            FormElementWriter.DEFAULT_FORM_SETTER_NAMES));
+        assertNull(FormDefaultSetter.findCompatibleSetter(FakeOwnerNoCompatibleSetter.class, "FORM", //$NON-NLS-1$
+            FormDefaultSetter.DEFAULT_FORM_SETTER_NAMES));
     }
 
     @Test
@@ -5215,7 +5202,7 @@ public class FormElementWriterTest
     {
         // Issue #262: the missing-setter error must name EVERY setter that was tried, not just one.
         assertEquals("setDefaultObjectForm(...) / setDefaultForm(...)", //$NON-NLS-1$
-            FormElementWriter.describeSetterNames(FormElementWriter.DEFAULT_FORM_SETTER_NAMES));
+            FormDefaultSetter.describeSetterNames(FormDefaultSetter.DEFAULT_FORM_SETTER_NAMES));
     }
 
     /** Fake owner exposing ONLY {@code setDefaultObjectForm} - most owners (Catalog/Document/...). */
@@ -5917,13 +5904,13 @@ public class FormElementWriterTest
         // owned form uses, so the caller can re-assert the id sentinel after fillDefaultReferences
         // without knowing anything about the content object. Issue #297.
         CommonForm commonForm = MdClassFactory.eINSTANCE.createCommonForm();
-        EObject content = FormElementWriter.createContentForm(null, null, null, false);
+        EObject content = FormContentWriter.createContentForm(null, null, null, false);
         commonForm.eSet(MdClassPackage.Literals.BASIC_FORM__FORM, content);
         EObject bar = (EObject)content.eGet(feature(content, "autoCommandBar")); //$NON-NLS-1$
         // The BM integration resets the predefined bar's id to the model default.
         bar.eSet(feature(bar, "id"), Integer.valueOf(0)); //$NON-NLS-1$
 
-        FormElementWriter.enforceContentFormCommandBarId(commonForm);
+        FormContentWriter.enforceContentFormCommandBarId(commonForm);
 
         assertEquals(Integer.valueOf(-1), bar.eGet(feature(bar, "id"))); //$NON-NLS-1$
     }
@@ -5937,7 +5924,7 @@ public class FormElementWriterTest
         // cannot get one fails the create, see createCommonFormContent.)
         CommonForm commonForm = MdClassFactory.eINSTANCE.createCommonForm();
 
-        FormElementWriter.enforceContentFormCommandBarId(commonForm);
+        FormContentWriter.enforceContentFormCommandBarId(commonForm);
 
         assertNull(commonForm.eGet(MdClassPackage.Literals.BASIC_FORM__FORM));
     }
@@ -5948,7 +5935,7 @@ public class FormElementWriterTest
         // The whole point of issue #297: a standalone form must be built from the same content as an
         // owned one - flags, the vertical children group and the render-critical predefined command
         // bar with its -1 id - otherwise it renders empty and no member can attach to it.
-        EObject content = FormElementWriter.createContentForm(null,
+        EObject content = FormContentWriter.createContentForm(null,
             MdClassFactory.eINSTANCE.createCommonForm(), null, false);
 
         assertNotNull(content);
@@ -5977,7 +5964,7 @@ public class FormElementWriterTest
 
         try
         {
-            FormElementWriter.createCommonFormContent(tx, commonForm, null, gen, null, false);
+            FormObjectWriter.createCommonFormContent(tx, commonForm, null, gen, null, false);
             fail("a form whose content FQN cannot be generated must not be reported as created"); //$NON-NLS-1$
         }
         catch (IllegalStateException e)
@@ -5996,22 +5983,22 @@ public class FormElementWriterTest
     @Test
     public void testIsColumnToken()
     {
-        assertTrue(FormElementWriter.isColumnToken("Column")); //$NON-NLS-1$
-        assertTrue(FormElementWriter.isColumnToken("columns")); //$NON-NLS-1$
-        assertTrue(FormElementWriter.isColumnToken("COLUMN")); //$NON-NLS-1$
+        assertTrue(FormKindTokens.isColumnToken("Column")); //$NON-NLS-1$
+        assertTrue(FormKindTokens.isColumnToken("columns")); //$NON-NLS-1$
+        assertTrue(FormKindTokens.isColumnToken("COLUMN")); //$NON-NLS-1$
         // kolonka / kolonki
-        assertTrue(FormElementWriter.isColumnToken(fromCp(0x043a, 0x043e, 0x043b, 0x043e, 0x043d, 0x043a, 0x0430)));
-        assertTrue(FormElementWriter.isColumnToken(fromCp(0x043a, 0x043e, 0x043b, 0x043e, 0x043d, 0x043a, 0x0438)));
-        assertFalse(FormElementWriter.isColumnToken("Attribute")); //$NON-NLS-1$
-        assertFalse(FormElementWriter.isColumnToken(null));
-        assertEquals(FormElementWriter.Kind.COLUMN, FormElementWriter.kindForToken("Column")); //$NON-NLS-1$
+        assertTrue(FormKindTokens.isColumnToken(fromCp(0x043a, 0x043e, 0x043b, 0x043e, 0x043d, 0x043a, 0x0430)));
+        assertTrue(FormKindTokens.isColumnToken(fromCp(0x043a, 0x043e, 0x043b, 0x043e, 0x043d, 0x043a, 0x0438)));
+        assertFalse(FormKindTokens.isColumnToken("Attribute")); //$NON-NLS-1$
+        assertFalse(FormKindTokens.isColumnToken(null));
+        assertEquals(FormElementWriter.Kind.COLUMN, FormKindTokens.kindForToken("Column")); //$NON-NLS-1$
     }
 
     @Test
     public void testParseAttributeColumn()
     {
         FormMemberRef ref =
-            FormElementWriter.parse("Catalog.Products.Form.ItemForm.Attribute.Rows.Column.Price"); //$NON-NLS-1$
+            FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Attribute.Rows.Column.Price"); //$NON-NLS-1$
         assertNotNull(ref);
         assertEquals("Catalog.Products.forms.ItemForm", ref.formPath); //$NON-NLS-1$
         assertEquals("Column", ref.kindToken); //$NON-NLS-1$
@@ -6032,7 +6019,7 @@ public class FormElementWriterTest
         String attribute = fromCp(0x0420, 0x0435, 0x043a, 0x0432, 0x0438, 0x0437, 0x0438, 0x0442);
         String column = fromCp(0x041a, 0x043e, 0x043b, 0x043e, 0x043d, 0x043a, 0x0430);
         FormMemberRef ref =
-            FormElementWriter.parse("CommonForm.Settings." + attribute + ".Rows." + column + ".Price"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FormMemberAddress.parse("CommonForm.Settings." + attribute + ".Rows." + column + ".Price"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNotNull(ref);
         assertEquals("CommonForm.Settings", ref.formPath); //$NON-NLS-1$
         assertEquals("Price", ref.name); //$NON-NLS-1$
@@ -6045,8 +6032,8 @@ public class FormElementWriterTest
     {
         // Only an ATTRIBUTE owns columns. A Field/Table "column" is part of the ITEM tree and is
         // addressed as an item, so this shape must NOT be parsed as a form member at all.
-        assertNull(FormElementWriter.parse("Catalog.Products.Form.ItemForm.Field.Rows.Column.Price")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parse("Catalog.Products.Form.ItemForm.Table.Rows.Column.Price")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Field.Rows.Column.Price")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Table.Rows.Column.Price")); //$NON-NLS-1$
     }
 
     @Test
@@ -6055,20 +6042,20 @@ public class FormElementWriterTest
         // 'Column' is a normal two-segment kind token, so parse() accepts '...Form.F.Column.Price'.
         // Without an owner it addresses nothing - and left alone it used to fall through to
         // findFormItem and hit a VISUAL ITEM named Price, editing/deleting the wrong element.
-        FormMemberRef bare = FormElementWriter.parse("Catalog.Products.Form.ItemForm.Column.Price"); //$NON-NLS-1$
+        FormMemberRef bare = FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Column.Price"); //$NON-NLS-1$
         assertNotNull(bare);
         assertFalse(bare.isAttributeColumn());
-        String err = FormElementWriter.columnAddressingError(bare);
+        String err = FormAttributeUsage.columnAddressingError(bare);
         assertNotNull("a bare Column FQN must be refused", err); //$NON-NLS-1$
         assertTrue("the refusal must show the owner-qualified shape", //$NON-NLS-1$
             err.contains("Attribute.<AttributeName>.Column.Price")); //$NON-NLS-1$
 
         // A well-formed column ref, and every other kind, pass untouched.
-        assertNull(FormElementWriter.columnAddressingError(
-            FormElementWriter.parse("Catalog.Products.Form.ItemForm.Attribute.Rows.Column.Price"))); //$NON-NLS-1$
-        assertNull(FormElementWriter.columnAddressingError(
-            FormElementWriter.parse("Catalog.Products.Form.ItemForm.Field.Price"))); //$NON-NLS-1$
-        assertNull(FormElementWriter.columnAddressingError(null));
+        assertNull(FormAttributeUsage.columnAddressingError(
+            FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Attribute.Rows.Column.Price"))); //$NON-NLS-1$
+        assertNull(FormAttributeUsage.columnAddressingError(
+            FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Field.Price"))); //$NON-NLS-1$
+        assertNull(FormAttributeUsage.columnAddressingError(null));
     }
 
     @Test
@@ -6078,24 +6065,24 @@ public class FormElementWriterTest
         // and resolveHandlerContainer looks an item-level handler's owner up BY NAME for every
         // non-Command token, so the handler would be created/rebound/deleted on a visual item that
         // happens to share the column's name. Columns are form DATA and carry no events at all.
-        FormMemberRef ref = FormElementWriter.parse(
+        FormMemberRef ref = FormMemberAddress.parse(
             "Catalog.Products.Form.ItemForm.Column.Price.Handler.OnChange"); //$NON-NLS-1$
         assertNotNull(ref);
         assertEquals("Handler", ref.kindToken); //$NON-NLS-1$
         assertEquals("Column", ref.itemKindToken); //$NON-NLS-1$
         assertTrue("the shape parses as an ITEM-LEVEL handler", ref.isItemLevel()); //$NON-NLS-1$
 
-        String err = FormElementWriter.columnAddressingError(ref);
+        String err = FormAttributeUsage.columnAddressingError(ref);
         assertNotNull("a handler addressed on a Column must be refused", err); //$NON-NLS-1$
         assertTrue("the refusal must say a column has no handlers", //$NON-NLS-1$
             err.contains("no event handlers")); //$NON-NLS-1$
         assertTrue("and point at the ITEM that displays it", err.contains("Field.<ItemName>")); //$NON-NLS-1$
 
         // A handler on a real ITEM kind stays untouched.
-        assertNull(FormElementWriter.columnAddressingError(FormElementWriter.parse(
+        assertNull(FormAttributeUsage.columnAddressingError(FormMemberAddress.parse(
             "Catalog.Products.Form.ItemForm.Field.Price.Handler.OnChange"))); //$NON-NLS-1$
         // ... and so does a well-formed COLUMN address.
-        assertNull(FormElementWriter.columnAddressingError(FormElementWriter.parse(
+        assertNull(FormAttributeUsage.columnAddressingError(FormMemberAddress.parse(
             "Catalog.Products.Form.ItemForm.Attribute.Rows.Column.Price"))); //$NON-NLS-1$
     }
 
@@ -6104,11 +6091,11 @@ public class FormElementWriterTest
     {
         // The new field must stay null for every pre-existing shape (a regression guard for the
         // ownerAttributeName-based branching).
-        assertNull(FormElementWriter.parse("Catalog.Products.Form.ItemForm.Attribute.A").ownerAttributeName); //$NON-NLS-1$
-        assertNull(FormElementWriter.parse("Catalog.Products.Form.ItemForm.Handler.OnOpen").ownerAttributeName); //$NON-NLS-1$
-        assertNull(FormElementWriter.parse( //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Attribute.A").ownerAttributeName); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Handler.OnOpen").ownerAttributeName); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse( //$NON-NLS-1$
             "Catalog.Products.Form.ItemForm.Field.Price.Handler.OnChange").ownerAttributeName); //$NON-NLS-1$
-        assertFalse(FormElementWriter.parse("Catalog.Products.Form.ItemForm.Attribute.A").isAttributeColumn()); //$NON-NLS-1$
+        assertFalse(FormMemberAddress.parse("Catalog.Products.Form.ItemForm.Attribute.A").isAttributeColumn()); //$NON-NLS-1$
     }
 
     // ============ Showing a collection attribute's columns on the form (issue #295 review) ==========
@@ -6122,9 +6109,9 @@ public class FormElementWriterTest
         EObject form = newForm();
         newCollectionAttribute(form, "Rows", "Price"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "PriceField", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "PriceField", null, //$NON-NLS-1$
             "Rows.Price", null, null, false, null)); //$NON-NLS-1$
-        EObject field = FormElementWriter.findFormItem(form, "PriceField"); //$NON-NLS-1$
+        EObject field = FormMemberLookup.findFormItem(form, "PriceField"); //$NON-NLS-1$
         assertNotNull("the field bound to the column must exist", field); //$NON-NLS-1$
         EObject dataPath = (EObject)field.eGet(feature(field, "dataPath")); //$NON-NLS-1$
         assertEquals("Rows.Price must split into 2 segments", Arrays.asList("Rows", "Price"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -6142,14 +6129,14 @@ public class FormElementWriterTest
         EObject rows = newCollectionAttribute(form, "Object", "Price"); //$NON-NLS-1$ //$NON-NLS-2$
         rows.eSet(feature(rows, "main"), Boolean.TRUE); //$NON-NLS-1$
 
-        String err = FormElementWriter.createMember(form, Kind.FIELD, "GhostOnMain", null, //$NON-NLS-1$
+        String err = FormMemberCreation.createMember(form, Kind.FIELD, "GhostOnMain", null, //$NON-NLS-1$
             "Object.NoSuchColumn", null, null, false, null); //$NON-NLS-1$
         assertNotNull("main must not switch off column validation on a collection", err); //$NON-NLS-1$
         assertTrue("the refusal must name the missing column", err.contains("NoSuchColumn")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(FormElementWriter.findFormItem(form, "GhostOnMain")); //$NON-NLS-1$
+        assertNull(FormMemberLookup.findFormItem(form, "GhostOnMain")); //$NON-NLS-1$
 
         // ...and a column that DOES exist is still accepted on the very same attribute.
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "PriceOnMain", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "PriceOnMain", null, //$NON-NLS-1$
             "Object.Price", null, null, false, null)); //$NON-NLS-1$
         assertEquals(Arrays.asList("Object", "Price"), segmentsOf(form, "PriceOnMain")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
@@ -6165,7 +6152,7 @@ public class FormElementWriterTest
         objectAttr.eSet(feature(objectAttr, "main"), Boolean.TRUE); //$NON-NLS-1$
         addTo(form, "attributes", objectAttr); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "NumberField", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "NumberField", null, //$NON-NLS-1$
             "Object.Number", null, null, false, null)); //$NON-NLS-1$
     }
 
@@ -6177,12 +6164,12 @@ public class FormElementWriterTest
         EObject form = newForm();
         newCollectionAttribute(form, "Rows", "Price"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String err = FormElementWriter.createMember(form, Kind.FIELD, "GhostField", null, //$NON-NLS-1$
+        String err = FormMemberCreation.createMember(form, Kind.FIELD, "GhostField", null, //$NON-NLS-1$
             "Rows.NoSuchColumn", null, null, false, null); //$NON-NLS-1$
         assertNotNull("a nonexistent column must be refused", err); //$NON-NLS-1$
         assertTrue("the refusal must name the missing column", err.contains("NoSuchColumn")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("and point at the tool that creates it", err.contains("create_metadata")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(FormElementWriter.findFormItem(form, "GhostField")); //$NON-NLS-1$
+        assertNull(FormMemberLookup.findFormItem(form, "GhostField")); //$NON-NLS-1$
     }
 
     @Test
@@ -6194,14 +6181,14 @@ public class FormElementWriterTest
         EObject form = newForm();
         newCollectionAttribute(form, "Rows", "Price", "Qty"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        assertNull(FormElementWriter.createTable(form, "RowsTable", null, "Rows", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormTableWriter.createTable(form, "RowsTable", null, "Rows", //$NON-NLS-1$ //$NON-NLS-2$
             Collections.emptyList(), null, null, false, new String[1]));
 
         assertEquals("the column field must be bound to the attribute's column", //$NON-NLS-1$
             Arrays.asList("Rows", "Price"), segmentsOf(form, "RowsTablePrice")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals(Arrays.asList("Rows", "Qty"), segmentsOf(form, "RowsTableQty")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNull("a collection has no LineNumber field, so no column may address one", //$NON-NLS-1$
-            FormElementWriter.findFormItem(form, "RowsTableLineNumber")); //$NON-NLS-1$
+            FormMemberLookup.findFormItem(form, "RowsTableLineNumber")); //$NON-NLS-1$
     }
 
     @Test
@@ -6216,7 +6203,7 @@ public class FormElementWriterTest
         plain.eSet(feature(plain, "name"), "Plain"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "attributes", plain); //$NON-NLS-1$
 
-        String err = FormElementWriter.createTable(form, "PlainTable", null, "Plain", //$NON-NLS-1$ //$NON-NLS-2$
+        String err = FormTableWriter.createTable(form, "PlainTable", null, "Plain", //$NON-NLS-1$ //$NON-NLS-2$
             Collections.emptyList(), null, null, false, new String[1]);
 
         assertNotNull("a table on a non-collection attribute must be refused", err); //$NON-NLS-1$
@@ -6224,20 +6211,20 @@ public class FormElementWriterTest
         assertTrue("...and name the tool that does it", err.contains("modify_metadata")); //$NON-NLS-1$ //$NON-NLS-2$
         // Nothing was written: neither the table nor the bogus LineNumber column.
         assertNull("a refused table must leave no item behind", //$NON-NLS-1$
-            FormElementWriter.findFormItem(form, "PlainTable")); //$NON-NLS-1$
-        assertNull(FormElementWriter.findFormItem(form, "PlainTableLineNumber")); //$NON-NLS-1$
+            FormMemberLookup.findFormItem(form, "PlainTable")); //$NON-NLS-1$
+        assertNull(FormMemberLookup.findFormItem(form, "PlainTableLineNumber")); //$NON-NLS-1$
     }
 
     @Test
     public void testATableOnAnUnknownAttributeIsRefusedAndWritesNothing()
     {
         EObject form = newForm();
-        String err = FormElementWriter.createTable(form, "GhostTable", null, "NoSuchAttr", //$NON-NLS-1$ //$NON-NLS-2$
+        String err = FormTableWriter.createTable(form, "GhostTable", null, "NoSuchAttr", //$NON-NLS-1$ //$NON-NLS-2$
             Collections.emptyList(), null, null, false, new String[1]);
 
         assertNotNull("a table on a nonexistent attribute must be refused", err); //$NON-NLS-1$
         assertTrue(err.contains("NoSuchAttr")); //$NON-NLS-1$
-        assertNull(FormElementWriter.findFormItem(form, "GhostTable")); //$NON-NLS-1$
+        assertNull(FormMemberLookup.findFormItem(form, "GhostTable")); //$NON-NLS-1$
     }
 
     @Test
@@ -6249,13 +6236,13 @@ public class FormElementWriterTest
         EObject form = newForm();
         newCollectionAttribute(form, "Rows", "Price"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String err = FormElementWriter.createTable(form, "InsideTable", null, "Rows.Price", //$NON-NLS-1$ //$NON-NLS-2$
+        String err = FormTableWriter.createTable(form, "InsideTable", null, "Rows.Price", //$NON-NLS-1$ //$NON-NLS-2$
             Collections.emptyList(), null, null, false, new String[1]);
 
         assertNotNull("a table bound inside a collection attribute must be refused", err); //$NON-NLS-1$
         assertTrue("the refusal must point at the row source itself", err.contains("'Rows'")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(FormElementWriter.findFormItem(form, "InsideTable")); //$NON-NLS-1$
-        assertNull(FormElementWriter.findFormItem(form, "InsideTableLineNumber")); //$NON-NLS-1$
+        assertNull(FormMemberLookup.findFormItem(form, "InsideTable")); //$NON-NLS-1$
+        assertNull(FormMemberLookup.findFormItem(form, "InsideTableLineNumber")); //$NON-NLS-1$
     }
 
     @Test
@@ -6269,9 +6256,9 @@ public class FormElementWriterTest
         objectAttr.eSet(feature(objectAttr, "main"), Boolean.TRUE); //$NON-NLS-1$
         addTo(form, "attributes", objectAttr); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.createTable(form, "Goods", null, "Object.Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormTableWriter.createTable(form, "Goods", null, "Object.Goods", //$NON-NLS-1$ //$NON-NLS-2$
             Collections.singletonList("Product"), null, null, false, new String[1])); //$NON-NLS-1$
-        assertNotNull(FormElementWriter.findFormItem(form, "GoodsLineNumber")); //$NON-NLS-1$
+        assertNotNull(FormMemberLookup.findFormItem(form, "GoodsLineNumber")); //$NON-NLS-1$
     }
 
     @Test
@@ -6284,20 +6271,20 @@ public class FormElementWriterTest
         objectAttr.eSet(feature(objectAttr, "name"), "Object"); //$NON-NLS-1$ //$NON-NLS-2$
         objectAttr.eSet(feature(objectAttr, "main"), Boolean.TRUE); //$NON-NLS-1$
         addTo(form, "attributes", objectAttr); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "NumberField", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "NumberField", null, //$NON-NLS-1$
             "Object.Number", null, null, false, null)); //$NON-NLS-1$
 
         assertEquals("the field bound below the attribute must be reported", //$NON-NLS-1$
             Collections.singletonList("NumberField"), //$NON-NLS-1$
-            FormElementWriter.itemsBoundBelowAttribute(objectAttr));
+            FormAttributeUsage.itemsBoundBelowAttribute(objectAttr));
 
         // A field bound to the attribute ITSELF is untouched by a retype, so it is not reported.
         EObject plain = newObject(MODEL.formAttribute);
         plain.eSet(feature(plain, "name"), "Price"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "attributes", plain); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "PriceField", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "PriceField", null, //$NON-NLS-1$
             "Price", null, null, false, null)); //$NON-NLS-1$
-        assertTrue(FormElementWriter.itemsBoundBelowAttribute(plain).isEmpty());
+        assertTrue(FormAttributeUsage.itemsBoundBelowAttribute(plain).isEmpty());
     }
 
     @Test
@@ -6311,15 +6298,15 @@ public class FormElementWriterTest
         EObject rows = newCollectionAttribute(form, "Rows", "Product"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject column = (EObject)((List<?>)rows.eGet(feature(rows, "columns"))).get(0); //$NON-NLS-1$
         // A field bound two levels deep: Rows.Product.Description.
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "DeepField", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "DeepField", null, //$NON-NLS-1$
             "Rows.Product", null, null, false, null)); //$NON-NLS-1$
-        EObject deep = FormElementWriter.findFormItem(form, "DeepField"); //$NON-NLS-1$
+        EObject deep = FormMemberLookup.findFormItem(form, "DeepField"); //$NON-NLS-1$
         EObject path = (EObject)deep.eGet(feature(deep, "dataPath")); //$NON-NLS-1$
         ((List<String>)path.eGet(feature(path, "segments"))).add("Description"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("the item bound below the COLUMN must be found from the form root", //$NON-NLS-1$
             Collections.singletonList("DeepField"), //$NON-NLS-1$
-            FormElementWriter.itemsBoundBelowAttribute(column));
+            FormAttributeUsage.itemsBoundBelowAttribute(column));
     }
 
     @Test
@@ -6333,14 +6320,14 @@ public class FormElementWriterTest
         EObject price = (EObject)((List<?>)rows.eGet(feature(rows, "columns"))).get(0); //$NON-NLS-1$
         setPlatformType(price, "Number"); //$NON-NLS-1$
 
-        String err = FormElementWriter.createMember(form, Kind.FIELD, "DeepOnPrimitive", null, //$NON-NLS-1$
+        String err = FormMemberCreation.createMember(form, Kind.FIELD, "DeepOnPrimitive", null, //$NON-NLS-1$
             "Rows.Price.Amount", null, null, false, null); //$NON-NLS-1$
         assertNotNull("a path past a primitive column must be refused", err); //$NON-NLS-1$
         assertTrue("the refusal must name the column", err.contains("Price")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(FormElementWriter.findFormItem(form, "DeepOnPrimitive")); //$NON-NLS-1$
+        assertNull(FormMemberLookup.findFormItem(form, "DeepOnPrimitive")); //$NON-NLS-1$
 
         // The column ITSELF still binds - the refusal is about continuing past it.
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "PriceCell2", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "PriceCell2", null, //$NON-NLS-1$
             "Rows.Price", null, null, false, null)); //$NON-NLS-1$
     }
 
@@ -6365,14 +6352,14 @@ public class FormElementWriterTest
             EObject id = (EObject)((List<?>)rows.eGet(feature(rows, "columns"))).get(0); //$NON-NLS-1$
             setPlatformType(id, typeName);
 
-            String err = FormElementWriter.createMember(form, Kind.FIELD, "DeepOnOpaque", null, //$NON-NLS-1$
+            String err = FormMemberCreation.createMember(form, Kind.FIELD, "DeepOnOpaque", null, //$NON-NLS-1$
                 "Rows.Id.Part", null, null, false, null); //$NON-NLS-1$
             assertNotNull("a path past a " + typeName + " column must be refused", err); //$NON-NLS-1$ //$NON-NLS-2$
             assertTrue("the refusal must name the column: " + err, err.contains("'Id'")); //$NON-NLS-1$ //$NON-NLS-2$
-            assertNull(FormElementWriter.findFormItem(form, "DeepOnOpaque")); //$NON-NLS-1$
+            assertNull(FormMemberLookup.findFormItem(form, "DeepOnOpaque")); //$NON-NLS-1$
 
             // The column ITSELF still binds - the refusal is about continuing past it.
-            assertNull(FormElementWriter.createMember(form, Kind.FIELD, "IdCell", null, //$NON-NLS-1$
+            assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "IdCell", null, //$NON-NLS-1$
                 "Rows.Id", null, null, false, null)); //$NON-NLS-1$
         }
     }
@@ -6388,20 +6375,20 @@ public class FormElementWriterTest
         newCollectionAttribute(form, "Rows", "Product"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertNull("an untyped column must not block a deeper path", //$NON-NLS-1$
-            FormElementWriter.createMember(form, Kind.FIELD, "DeepOnRef", null, //$NON-NLS-1$
+            FormMemberCreation.createMember(form, Kind.FIELD, "DeepOnRef", null, //$NON-NLS-1$
                 "Rows.Product.Description", null, null, false, null)); //$NON-NLS-1$
-        assertNotNull(FormElementWriter.findFormItem(form, "DeepOnRef")); //$NON-NLS-1$
+        assertNotNull(FormMemberLookup.findFormItem(form, "DeepOnRef")); //$NON-NLS-1$
 
         EObject typedForm = newForm();
         EObject typedRows = newCollectionAttribute(typedForm, "Rows", "Product"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject product = (EObject)((List<?>)typedRows.eGet(feature(typedRows, "columns"))).get(0); //$NON-NLS-1$
         setPlatformType(product, "CatalogRef.Catalog"); //$NON-NLS-1$
         assertNull("a REFERENCE column must not block a deeper path either", //$NON-NLS-1$
-            FormElementWriter.createMember(typedForm, Kind.FIELD, "DeepOnTypedRef", null, //$NON-NLS-1$
+            FormMemberCreation.createMember(typedForm, Kind.FIELD, "DeepOnTypedRef", null, //$NON-NLS-1$
                 "Rows.Product.Description", null, null, false, null)); //$NON-NLS-1$
-        assertNotNull(FormElementWriter.findFormItem(typedForm, "DeepOnTypedRef")); //$NON-NLS-1$
-        assertEquals(FormElementWriter.NestedAddressing.MEMBERS_OUTSIDE_THIS_MODEL,
-            FormElementWriter.nestedAddressingOf(product));
+        assertNotNull(FormMemberLookup.findFormItem(typedForm, "DeepOnTypedRef")); //$NON-NLS-1$
+        assertEquals(FormTableBindingRules.NestedAddressing.MEMBERS_OUTSIDE_THIS_MODEL,
+            FormTableBindingRules.nestedAddressingOf(product));
     }
 
     @Test
@@ -6419,28 +6406,28 @@ public class FormElementWriterTest
         setPlatformType(nested, "ValueTable"); //$NON-NLS-1$
 
         assertEquals("a collection COLUMN has members with nowhere to live", //$NON-NLS-1$
-            FormElementWriter.NestedAddressing.MEMBERS_HAVE_NO_HOME,
-            FormElementWriter.nestedAddressingOf(nested));
-        String err = FormElementWriter.createMember(form, Kind.FIELD, "DeepOnNested", null, //$NON-NLS-1$
+            FormTableBindingRules.NestedAddressing.MEMBERS_HAVE_NO_HOME,
+            FormTableBindingRules.nestedAddressingOf(nested));
+        String err = FormMemberCreation.createMember(form, Kind.FIELD, "DeepOnNested", null, //$NON-NLS-1$
             "Rows.Nested.Price", null, null, false, null); //$NON-NLS-1$
         assertNotNull("a path past a collection column must be refused", err); //$NON-NLS-1$
         assertTrue("the refusal must name the column: " + err, err.contains("'Nested'")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("...and say WHY nothing can live under it: " + err, //$NON-NLS-1$
             err.contains("owns no") || err.contains("owns none")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(FormElementWriter.findFormItem(form, "DeepOnNested")); //$NON-NLS-1$
+        assertNull(FormMemberLookup.findFormItem(form, "DeepOnNested")); //$NON-NLS-1$
 
         // The OTHER side: the collection column as the FINAL segment stays addressable - the refusal
         // is about continuing PAST it, never about binding to it.
         assertNull("a field bound to the collection column itself must still be created", //$NON-NLS-1$
-            FormElementWriter.createMember(form, Kind.FIELD, "NestedCell", null, //$NON-NLS-1$
+            FormMemberCreation.createMember(form, Kind.FIELD, "NestedCell", null, //$NON-NLS-1$
                 "Rows.Nested", null, null, false, null)); //$NON-NLS-1$
-        assertNotNull(FormElementWriter.findFormItem(form, "NestedCell")); //$NON-NLS-1$
+        assertNotNull(FormMemberLookup.findFormItem(form, "NestedCell")); //$NON-NLS-1$
 
         // ...and the same ValueTable type on an ATTRIBUTE, which DOES own columns, keeps its address
         // space: the outcome is decided by the metamodel, not by the type name.
         assertEquals("a collection ATTRIBUTE owns columns, so members can be declared under it", //$NON-NLS-1$
-            FormElementWriter.NestedAddressing.MEMBERS_OUTSIDE_THIS_MODEL,
-            FormElementWriter.nestedAddressingOf(rows));
+            FormTableBindingRules.NestedAddressing.MEMBERS_OUTSIDE_THIS_MODEL,
+            FormTableBindingRules.nestedAddressingOf(rows));
     }
 
     @Test
@@ -6455,10 +6442,10 @@ public class FormElementWriterTest
         EObject mixed = (EObject)((List<?>)rows.eGet(feature(rows, "columns"))).get(0); //$NON-NLS-1$
         setPlatformTypes(mixed, "ValueTable", "CatalogRef.Catalog"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertEquals(FormElementWriter.NestedAddressing.MEMBERS_OUTSIDE_THIS_MODEL,
-            FormElementWriter.nestedAddressingOf(mixed));
+        assertEquals(FormTableBindingRules.NestedAddressing.MEMBERS_OUTSIDE_THIS_MODEL,
+            FormTableBindingRules.nestedAddressingOf(mixed));
         assertNull("a composite carrying a reference must keep the deeper path", //$NON-NLS-1$
-            FormElementWriter.createMember(form, Kind.FIELD, "DeepOnMixed", null, //$NON-NLS-1$
+            FormMemberCreation.createMember(form, Kind.FIELD, "DeepOnMixed", null, //$NON-NLS-1$
                 "Rows.Mixed.Description", null, null, false, null)); //$NON-NLS-1$
 
         // ...while {ValueTable, String} - both halves dead - is refused, and as the COLLECTION case,
@@ -6466,8 +6453,8 @@ public class FormElementWriterTest
         EObject deadRows = newCollectionAttribute(form, "Dead", "Both"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject both = (EObject)((List<?>)deadRows.eGet(feature(deadRows, "columns"))).get(0); //$NON-NLS-1$
         setPlatformTypes(both, "ValueTable", "String"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(FormElementWriter.NestedAddressing.MEMBERS_HAVE_NO_HOME,
-            FormElementWriter.nestedAddressingOf(both));
+        assertEquals(FormTableBindingRules.NestedAddressing.MEMBERS_HAVE_NO_HOME,
+            FormTableBindingRules.nestedAddressingOf(both));
     }
 
     @Test
@@ -6477,11 +6464,11 @@ public class FormElementWriterTest
         // constant added later and not answered raises here instead of silently reading as "allowed",
         // which is exactly how the collection case slipped through the two-valued rule.
         int refusals = 0;
-        for (FormElementWriter.NestedAddressing addressing : FormElementWriter.NestedAddressing.values())
+        for (FormTableBindingRules.NestedAddressing addressing : FormTableBindingRules.NestedAddressing.values())
         {
-            String message = FormElementWriter.nestedAddressingError(addressing,
+            String message = FormTableBindingRules.nestedAddressingError(addressing,
                 "Rows.Col.Tail", "Rows", "Col"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            if (addressing == FormElementWriter.NestedAddressing.MEMBERS_OUTSIDE_THIS_MODEL)
+            if (addressing == FormTableBindingRules.NestedAddressing.MEMBERS_OUTSIDE_THIS_MODEL)
             {
                 assertNull("an addressable continuation must not be refused", message); //$NON-NLS-1$
                 continue;
@@ -6504,20 +6491,20 @@ public class FormElementWriterTest
         // must refuse to turn one into that (issue #295 review).
         EObject form = newForm();
         EObject rows = newCollectionAttribute(form, "Rows"); //$NON-NLS-1$
-        assertNull(FormElementWriter.createTable(form, "RowsTable", null, "Rows", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormTableWriter.createTable(form, "RowsTable", null, "Rows", //$NON-NLS-1$ //$NON-NLS-2$
             Collections.emptyList(), null, null, false, new String[1]));
 
         assertEquals("the table bound to the attribute must be reported", //$NON-NLS-1$
             Collections.singletonList("RowsTable"), //$NON-NLS-1$
-            FormElementWriter.rowConsumersBoundToAttribute(rows));
+            FormAttributeUsage.rowConsumersBoundToAttribute(rows));
 
         // A FIELD bound to the attribute itself is not a row consumer - it must not block a retype.
         EObject plain = newObject(MODEL.formAttribute);
         plain.eSet(feature(plain, "name"), "Price"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "attributes", plain); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "PriceField2", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "PriceField2", null, //$NON-NLS-1$
             "Price", null, null, false, null)); //$NON-NLS-1$
-        assertTrue(FormElementWriter.rowConsumersBoundToAttribute(plain).isEmpty());
+        assertTrue(FormAttributeUsage.rowConsumersBoundToAttribute(plain).isEmpty());
     }
 
     @Test
@@ -6531,15 +6518,15 @@ public class FormElementWriterTest
         EObject rows = newCollectionAttribute(form, "Rows", "Price"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject column = (EObject)((List<?>)rows.eGet(feature(rows, "columns"))).get(0); //$NON-NLS-1$
         EObject sameNamedAttribute = newCollectionAttribute(form, "Price"); //$NON-NLS-1$
-        assertNull(FormElementWriter.createTable(form, "PriceTable", null, "Price", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormTableWriter.createTable(form, "PriceTable", null, "Price", //$NON-NLS-1$ //$NON-NLS-2$
             Collections.emptyList(), null, null, false, new String[1]));
 
         // The table consumes the ATTRIBUTE's rows...
         assertEquals(Collections.singletonList("PriceTable"), //$NON-NLS-1$
-            FormElementWriter.rowConsumersBoundToAttribute(sameNamedAttribute));
+            FormAttributeUsage.rowConsumersBoundToAttribute(sameNamedAttribute));
         // ...and NOT the column's: the column is addressed 'Rows.Price'.
         assertTrue("a same-named column must not answer for the attribute's table", //$NON-NLS-1$
-            FormElementWriter.rowConsumersBoundToAttribute(column).isEmpty());
+            FormAttributeUsage.rowConsumersBoundToAttribute(column).isEmpty());
     }
 
     @Test
@@ -6561,7 +6548,7 @@ public class FormElementWriterTest
 
         assertEquals("a table bound to the COLUMN's path must be found for it", //$NON-NLS-1$
             Collections.singletonList("NestedTable"), //$NON-NLS-1$
-            FormElementWriter.rowConsumersBoundToAttribute(column));
+            FormAttributeUsage.rowConsumersBoundToAttribute(column));
     }
 
     /** Gives {@code member} a value type of the named platform type (primitive or no-qualifier). */
@@ -6608,17 +6595,17 @@ public class FormElementWriterTest
         strangerAttr.eSet(feature(strangerAttr, "name"), "Object"); //$NON-NLS-1$ //$NON-NLS-2$
         strangerAttr.eSet(feature(strangerAttr, "main"), Boolean.TRUE); //$NON-NLS-1$
         addTo(otherForm, "attributes", strangerAttr); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(otherForm, Kind.FIELD, "StrangerField", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(otherForm, Kind.FIELD, "StrangerField", null, //$NON-NLS-1$
             "Object.Number", null, null, false, null)); //$NON-NLS-1$
 
         assertTrue("a field on a NEIGHBOURING form must not block this retype", //$NON-NLS-1$
-            FormElementWriter.itemsBoundBelowAttribute(attr).isEmpty());
+            FormAttributeUsage.itemsBoundBelowAttribute(attr).isEmpty());
 
         // ...and the same path on THIS form still does.
-        assertNull(FormElementWriter.createMember(thisForm, Kind.FIELD, "OwnField", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(thisForm, Kind.FIELD, "OwnField", null, //$NON-NLS-1$
             "Object.Number", null, null, false, null)); //$NON-NLS-1$
         assertEquals(Collections.singletonList("OwnField"), //$NON-NLS-1$
-            FormElementWriter.itemsBoundBelowAttribute(attr));
+            FormAttributeUsage.itemsBoundBelowAttribute(attr));
     }
 
     @Test
@@ -6627,11 +6614,11 @@ public class FormElementWriterTest
         // Collection-to-collection: the column exists, so the field keeps resolving and must not block.
         EObject form = newForm();
         EObject rows = newCollectionAttribute(form, "Rows", "Price"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "PriceCell", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "PriceCell", null, //$NON-NLS-1$
             "Rows.Price", null, null, false, null)); //$NON-NLS-1$
 
         assertTrue("an item bound to a real column is not orphaned", //$NON-NLS-1$
-            FormElementWriter.itemsBoundBelowAttribute(rows).isEmpty());
+            FormAttributeUsage.itemsBoundBelowAttribute(rows).isEmpty());
     }
 
     @Test
@@ -6645,11 +6632,11 @@ public class FormElementWriterTest
         list.eSet(feature(list, "extInfo"), newObject(modelClass("DynamicListExtInfo"))); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "attributes", list); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.createTable(form, "ListTable", null, "List", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormTableWriter.createTable(form, "ListTable", null, "List", //$NON-NLS-1$ //$NON-NLS-2$
             Collections.emptyList(), null, null, false, new String[1]));
-        assertNotNull(FormElementWriter.findFormItem(form, "ListTable")); //$NON-NLS-1$
+        assertNotNull(FormMemberLookup.findFormItem(form, "ListTable")); //$NON-NLS-1$
         assertNull("a dynamic list has no LineNumber field to bind a column to", //$NON-NLS-1$
-            FormElementWriter.findFormItem(form, "ListTableLineNumber")); //$NON-NLS-1$
+            FormMemberLookup.findFormItem(form, "ListTableLineNumber")); //$NON-NLS-1$
     }
 
     @Test
@@ -6658,9 +6645,9 @@ public class FormElementWriterTest
         EObject form = newForm();
         EObject list = newDynamicListAttribute(form, "List"); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "RefColumn1", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "RefColumn1", null, //$NON-NLS-1$
             "List.Ref", null, null, false, null)); //$NON-NLS-1$
-        EObject firstItem = FormElementWriter.findFormItem(form, "RefColumn1"); //$NON-NLS-1$
+        EObject firstItem = FormMemberLookup.findFormItem(form, "RefColumn1"); //$NON-NLS-1$
         EObject firstItemPath = (EObject)firstItem.eGet(feature(firstItem, "dataPath")); //$NON-NLS-1$
         List<EObject> registered = useAlwaysPaths(list);
         assertEquals(1, registered.size());
@@ -6668,7 +6655,7 @@ public class FormElementWriterTest
         assertNotSame("the attribute must own a copy, not the field's contained path", //$NON-NLS-1$
             firstItemPath, registered.get(0));
 
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "RefColumn2", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "RefColumn2", null, //$NON-NLS-1$
             "List.Ref", null, null, false, null)); //$NON-NLS-1$
         assertEquals("an equal path must not be registered twice", 1, useAlwaysPaths(list).size()); //$NON-NLS-1$
     }
@@ -6679,7 +6666,7 @@ public class FormElementWriterTest
         EObject form = newForm();
         EObject rows = newCollectionAttribute(form, "Rows", "Price"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "PriceColumn", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "PriceColumn", null, //$NON-NLS-1$
             "Rows.Price", null, null, false, null)); //$NON-NLS-1$
 
         assertTrue("a collection attribute must not receive a dynamic-list registration", //$NON-NLS-1$
@@ -6691,16 +6678,16 @@ public class FormElementWriterTest
     {
         EObject form = newForm();
         EObject list = newDynamicListAttribute(form, "List"); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "RefColumn1", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "RefColumn1", null, //$NON-NLS-1$
             "List.Ref", null, null, false, null)); //$NON-NLS-1$
-        assertNull(FormElementWriter.createMember(form, Kind.FIELD, "RefColumn2", null, //$NON-NLS-1$
+        assertNull(FormMemberCreation.createMember(form, Kind.FIELD, "RefColumn2", null, //$NON-NLS-1$
             "List.Ref", null, null, false, null)); //$NON-NLS-1$
-        EObject first = FormElementWriter.findFormItem(form, "RefColumn1"); //$NON-NLS-1$
-        EObject second = FormElementWriter.findFormItem(form, "RefColumn2"); //$NON-NLS-1$
+        EObject first = FormMemberLookup.findFormItem(form, "RefColumn1"); //$NON-NLS-1$
+        EObject second = FormMemberLookup.findFormItem(form, "RefColumn2"); //$NON-NLS-1$
 
-        FormElementWriter.removeFormMember(form, first);
+        FormDataPathUsage.removeFormMember(form, first);
         assertEquals("the other field still needs the registration", 1, useAlwaysPaths(list).size()); //$NON-NLS-1$
-        FormElementWriter.removeFormMember(form, second);
+        FormDataPathUsage.removeFormMember(form, second);
         assertTrue("the last removal must prune the stale registration", useAlwaysPaths(list).isEmpty()); //$NON-NLS-1$
     }
 
@@ -6731,9 +6718,9 @@ public class FormElementWriterTest
         survivor.setDataPath(legacy);
         form.getItems().add(survivor);
 
-        FormElementWriter.removeFormMember(form, deleted);
+        FormDataPathUsage.removeFormMember(form, deleted);
         assertEquals("the survivor still shows the field", 1, list.getNotDefaultUseAlwaysAttributes().size()); //$NON-NLS-1$
-        assertSame(survivor, FormElementWriter.itemBoundTo(form, Arrays.asList("List", "Description"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertSame(survivor, FormDataPathUsage.itemBoundTo(form, Arrays.asList("List", "Description"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static com._1c.g5.v8.dt.form.model.DataPath typedDataPath(
@@ -6749,10 +6736,10 @@ public class FormElementWriterTest
     {
         // The other side of the same branch: a tabular-section table is unchanged.
         EObject form = newForm();
-        assertNull(FormElementWriter.createTable(form, "Goods", null, "Object.Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormTableWriter.createTable(form, "Goods", null, "Object.Goods", //$NON-NLS-1$ //$NON-NLS-2$
             Collections.singletonList("Product"), null, null, false, new String[1])); //$NON-NLS-1$
-        assertNotNull(FormElementWriter.findFormItem(form, "GoodsLineNumber")); //$NON-NLS-1$
-        assertNotNull(FormElementWriter.findFormItem(form, "GoodsProduct")); //$NON-NLS-1$
+        assertNotNull(FormMemberLookup.findFormItem(form, "GoodsLineNumber")); //$NON-NLS-1$
+        assertNotNull(FormMemberLookup.findFormItem(form, "GoodsProduct")); //$NON-NLS-1$
     }
 
     @Test
@@ -6760,19 +6747,19 @@ public class FormElementWriterTest
     {
         // The wording used to live only inside the write callback, so an unresolvable main table was
         // answered AFTER the destructive prompt. Exposed as a pre-check the caller runs first.
-        String err = FormElementWriter.mainTableResolutionError(null, "Catalog.NoSuchObject"); //$NON-NLS-1$
+        String err = FormDynamicListErrors.mainTableResolutionError(null, "Catalog.NoSuchObject"); //$NON-NLS-1$
         assertNotNull("an unresolvable main table must be refusable before the write", err); //$NON-NLS-1$
         assertTrue(err.contains("Cannot resolve the main table")); //$NON-NLS-1$
         assertTrue(err.contains("Catalog.NoSuchObject")); //$NON-NLS-1$
         // Nothing requested - nothing to refuse.
-        assertNull(FormElementWriter.mainTableResolutionError(null, null));
-        assertNull(FormElementWriter.mainTableResolutionError(null, "")); //$NON-NLS-1$
+        assertNull(FormDynamicListErrors.mainTableResolutionError(null, null));
+        assertNull(FormDynamicListErrors.mainTableResolutionError(null, "")); //$NON-NLS-1$
     }
 
     /** The dot-split segments of the item named {@code itemName}, or {@code null} when it is absent. */
     private static List<?> segmentsOf(EObject form, String itemName)
     {
-        EObject item = FormElementWriter.findFormItem(form, itemName);
+        EObject item = FormMemberLookup.findFormItem(form, itemName);
         if (item == null)
         {
             return null;
@@ -6837,23 +6824,23 @@ public class FormElementWriterTest
         // parser accepted only a subset, so an advertised address like
         // '...Form.ItemForm.Fields.Price' resolved the element by NAME and was then rejected on its
         // KIND - a real field reported as objectsNotFound. Every advertised spelling must parse.
-        assertEquals(Kind.ATTRIBUTE, FormElementWriter.kindForToken("attributes")); //$NON-NLS-1$
-        assertEquals(Kind.ATTRIBUTE, FormElementWriter.kindForToken("\u0440\u0435\u043A\u0432\u0438\u0437\u0438\u0442\u044B")); //$NON-NLS-1$
-        assertEquals(Kind.COMMAND, FormElementWriter.kindForToken("commands")); //$NON-NLS-1$
-        assertEquals(Kind.COMMAND, FormElementWriter.kindForToken("\u043A\u043E\u043C\u0430\u043D\u0434\u044B")); //$NON-NLS-1$
-        assertEquals(Kind.GROUP, FormElementWriter.kindForToken("groups")); //$NON-NLS-1$
-        assertEquals(Kind.GROUP, FormElementWriter.kindForToken("\u0433\u0440\u0443\u043F\u043F\u044B")); //$NON-NLS-1$
-        assertEquals(Kind.DECORATION, FormElementWriter.kindForToken("decorations")); //$NON-NLS-1$
-        assertEquals(Kind.DECORATION, FormElementWriter.kindForToken("\u0434\u0435\u043A\u043E\u0440\u0430\u0446\u0438\u0438")); //$NON-NLS-1$
-        assertEquals(Kind.FIELD, FormElementWriter.kindForToken("fields")); //$NON-NLS-1$
-        assertEquals(Kind.FIELD, FormElementWriter.kindForToken("\u043F\u043E\u043B\u044F")); //$NON-NLS-1$
-        assertEquals(Kind.BUTTON, FormElementWriter.kindForToken("buttons")); //$NON-NLS-1$
-        assertEquals(Kind.BUTTON, FormElementWriter.kindForToken("\u043A\u043D\u043E\u043F\u043A\u0438")); //$NON-NLS-1$
-        assertEquals(Kind.TABLE, FormElementWriter.kindForToken("tables")); //$NON-NLS-1$
-        assertEquals(Kind.TABLE, FormElementWriter.kindForToken("\u0442\u0430\u0431\u043B\u0438\u0446\u044B")); //$NON-NLS-1$
+        assertEquals(Kind.ATTRIBUTE, FormKindTokens.kindForToken("attributes")); //$NON-NLS-1$
+        assertEquals(Kind.ATTRIBUTE, FormKindTokens.kindForToken("\u0440\u0435\u043A\u0432\u0438\u0437\u0438\u0442\u044B")); //$NON-NLS-1$
+        assertEquals(Kind.COMMAND, FormKindTokens.kindForToken("commands")); //$NON-NLS-1$
+        assertEquals(Kind.COMMAND, FormKindTokens.kindForToken("\u043A\u043E\u043C\u0430\u043D\u0434\u044B")); //$NON-NLS-1$
+        assertEquals(Kind.GROUP, FormKindTokens.kindForToken("groups")); //$NON-NLS-1$
+        assertEquals(Kind.GROUP, FormKindTokens.kindForToken("\u0433\u0440\u0443\u043F\u043F\u044B")); //$NON-NLS-1$
+        assertEquals(Kind.DECORATION, FormKindTokens.kindForToken("decorations")); //$NON-NLS-1$
+        assertEquals(Kind.DECORATION, FormKindTokens.kindForToken("\u0434\u0435\u043A\u043E\u0440\u0430\u0446\u0438\u0438")); //$NON-NLS-1$
+        assertEquals(Kind.FIELD, FormKindTokens.kindForToken("fields")); //$NON-NLS-1$
+        assertEquals(Kind.FIELD, FormKindTokens.kindForToken("\u043F\u043E\u043B\u044F")); //$NON-NLS-1$
+        assertEquals(Kind.BUTTON, FormKindTokens.kindForToken("buttons")); //$NON-NLS-1$
+        assertEquals(Kind.BUTTON, FormKindTokens.kindForToken("\u043A\u043D\u043E\u043F\u043A\u0438")); //$NON-NLS-1$
+        assertEquals(Kind.TABLE, FormKindTokens.kindForToken("tables")); //$NON-NLS-1$
+        assertEquals(Kind.TABLE, FormKindTokens.kindForToken("\u0442\u0430\u0431\u043B\u0438\u0446\u044B")); //$NON-NLS-1$
         // Case must not matter either - a location renders these capitalized.
-        assertEquals(Kind.FIELD, FormElementWriter.kindForToken("Fields")); //$NON-NLS-1$
-        assertEquals(Kind.FIELD, FormElementWriter.kindForToken("\u041F\u043E\u043B\u044F")); //$NON-NLS-1$
+        assertEquals(Kind.FIELD, FormKindTokens.kindForToken("Fields")); //$NON-NLS-1$
+        assertEquals(Kind.FIELD, FormKindTokens.kindForToken("\u041F\u043E\u043B\u044F")); //$NON-NLS-1$
     }
 
     @Test
@@ -6863,34 +6850,34 @@ public class FormElementWriterTest
         // Handler/Handlers and both Russian numbers, but this predicate carried its own two
         // literals. So '...Form.F.Handlers.OnCreateAtServer' was not parsed as a handler at all -
         // it fell through to an ordinary member, and a real handler was reported missing.
-        assertTrue(FormElementWriter.isHandlerToken("Handler")); //$NON-NLS-1$
-        assertTrue(FormElementWriter.isHandlerToken("handlers")); //$NON-NLS-1$
-        assertTrue(FormElementWriter.isHandlerToken("\u043E\u0431\u0440\u0430\u0431\u043E\u0442\u0447\u0438\u043A")); //$NON-NLS-1$
-        assertTrue(FormElementWriter.isHandlerToken("\u043E\u0431\u0440\u0430\u0431\u043E\u0442\u0447\u0438\u043A\u0438")); //$NON-NLS-1$
-        assertFalse(FormElementWriter.isHandlerToken("Handlerz")); //$NON-NLS-1$
-        assertFalse(FormElementWriter.isHandlerToken(null));
+        assertTrue(FormKindTokens.isHandlerToken("Handler")); //$NON-NLS-1$
+        assertTrue(FormKindTokens.isHandlerToken("handlers")); //$NON-NLS-1$
+        assertTrue(FormKindTokens.isHandlerToken("\u043E\u0431\u0440\u0430\u0431\u043E\u0442\u0447\u0438\u043A")); //$NON-NLS-1$
+        assertTrue(FormKindTokens.isHandlerToken("\u043E\u0431\u0440\u0430\u0431\u043E\u0442\u0447\u0438\u043A\u0438")); //$NON-NLS-1$
+        assertFalse(FormKindTokens.isHandlerToken("Handlerz")); //$NON-NLS-1$
+        assertFalse(FormKindTokens.isHandlerToken(null));
 
         // The FORM token has the same shape and the same failure mode, so it is pinned here too.
-        assertTrue(FormElementWriter.isFormToken("Form")); //$NON-NLS-1$
-        assertTrue(FormElementWriter.isFormToken("Forms")); //$NON-NLS-1$
-        assertTrue(FormElementWriter.isFormToken("\u0444\u043E\u0440\u043C\u0430")); //$NON-NLS-1$
-        assertTrue(FormElementWriter.isFormToken("\u0444\u043E\u0440\u043C\u044B")); //$NON-NLS-1$
-        assertFalse(FormElementWriter.isFormToken("Formz")); //$NON-NLS-1$
+        assertTrue(FormMemberAddress.isFormToken("Form")); //$NON-NLS-1$
+        assertTrue(FormMemberAddress.isFormToken("Forms")); //$NON-NLS-1$
+        assertTrue(FormMemberAddress.isFormToken("\u0444\u043E\u0440\u043C\u0430")); //$NON-NLS-1$
+        assertTrue(FormMemberAddress.isFormToken("\u0444\u043E\u0440\u043C\u044B")); //$NON-NLS-1$
+        assertFalse(FormMemberAddress.isFormToken("Formz")); //$NON-NLS-1$
 
         // And the parse path really uses them: a handler addressed with the PLURAL token must come
         // back as a handler reference, at form level and at item level alike.
         FormElementWriter.FormMemberRef formLevel =
-            FormElementWriter.parse("Catalog.C.Forms.ItemForm.Handlers.OnCreateAtServer"); //$NON-NLS-1$
+            FormMemberAddress.parse("Catalog.C.Forms.ItemForm.Handlers.OnCreateAtServer"); //$NON-NLS-1$
         assertNotNull("a plural handler token must still parse", formLevel); //$NON-NLS-1$
-        assertTrue(FormElementWriter.isHandlerToken(formLevel.kindToken));
+        assertTrue(FormKindTokens.isHandlerToken(formLevel.kindToken));
         assertEquals("OnCreateAtServer", formLevel.name); //$NON-NLS-1$
 
         FormElementWriter.FormMemberRef itemLevel =
-            FormElementWriter.parse("Catalog.C.Forms.ItemForm.Fields.Code.Handlers.OnChange"); //$NON-NLS-1$
+            FormMemberAddress.parse("Catalog.C.Forms.ItemForm.Fields.Code.Handlers.OnChange"); //$NON-NLS-1$
         assertNotNull("an item-level plural handler token must parse as item-level", itemLevel); //$NON-NLS-1$
         assertTrue(itemLevel.isItemLevel());
         assertEquals("Code", itemLevel.itemName); //$NON-NLS-1$
-        assertEquals(Kind.FIELD, FormElementWriter.kindForToken(itemLevel.itemKindToken));
+        assertEquals(Kind.FIELD, FormKindTokens.kindForToken(itemLevel.itemKindToken));
     }
 
     // ============ the by-name item search walks PERSISTED containments only (issue #350) ============
@@ -6904,13 +6891,13 @@ public class FormElementWriterTest
         GhostModel model = new GhostModel();
 
         assertSame("a root-level item must still resolve", model.panel, //$NON-NLS-1$
-            FormElementWriter.findFormItem(model.form, "Panel")); //$NON-NLS-1$
+            FormMemberLookup.findFormItem(model.form, "Panel")); //$NON-NLS-1$
         assertSame("a nested item must still resolve", model.price, //$NON-NLS-1$
-            FormElementWriter.findFormItem(model.form, "Price")); //$NON-NLS-1$
+            FormMemberLookup.findFormItem(model.form, "Price")); //$NON-NLS-1$
         assertSame("the search stays case-insensitive", model.price, //$NON-NLS-1$
-            FormElementWriter.findFormItem(model.form, "pRiCe")); //$NON-NLS-1$
+            FormMemberLookup.findFormItem(model.form, "pRiCe")); //$NON-NLS-1$
         assertSame("an item under the persisted auto command bar must still resolve", model.barButton, //$NON-NLS-1$
-            FormElementWriter.findFormItem(model.form, "BarButton")); //$NON-NLS-1$
+            FormMemberLookup.findFormItem(model.form, "BarButton")); //$NON-NLS-1$
     }
 
     @Test
@@ -6925,13 +6912,13 @@ public class FormElementWriterTest
         GhostModel model = new GhostModel();
 
         // A MISS forces the whole tree to be walked - the worst case for the traversal.
-        assertNull(FormElementWriter.findFormItem(model.form, "NoSuchItem")); //$NON-NLS-1$
+        assertNull(FormMemberLookup.findFormItem(model.form, "NoSuchItem")); //$NON-NLS-1$
 
         // 1. The computed branch is not entered: its items are not addressable...
         assertNull("an item under a transient containment must not be found", //$NON-NLS-1$
-            FormElementWriter.findFormItem(model.form, "RootGhost")); //$NON-NLS-1$
+            FormMemberLookup.findFormItem(model.form, "RootGhost")); //$NON-NLS-1$
         assertNull("...nor under a derived one, at any depth", //$NON-NLS-1$
-            FormElementWriter.findFormItem(model.form, "NestedGhost")); //$NON-NLS-1$
+            FormMemberLookup.findFormItem(model.form, "NestedGhost")); //$NON-NLS-1$
 
         // 2. ...and, the part a "was it found?" assertion cannot show, it is never READ. Asking the
         // feature AFTER eGet would leave 1. green while the model had already been computed, which
@@ -6952,7 +6939,7 @@ public class FormElementWriterTest
         GhostModel model = new GhostModel();
 
         assertSame("a computed namesake must not make an authored item ambiguous", model.price, //$NON-NLS-1$
-            FormElementWriter.findUniqueFormItem(model.form, "Price")); //$NON-NLS-1$
+            FormMemberLookup.findUniqueFormItem(model.form, "Price")); //$NON-NLS-1$
         assertEquals(0, model.form.reads);
     }
 
@@ -6968,7 +6955,7 @@ public class FormElementWriterTest
 
         try
         {
-            FormElementWriter.findUniqueFormItem(model.form, "Price"); //$NON-NLS-1$
+            FormMemberLookup.findUniqueFormItem(model.form, "Price"); //$NON-NLS-1$
             fail("two authored items with the same name must still be reported as ambiguous"); //$NON-NLS-1$
         }
         catch (RuntimeException expected)
@@ -7160,7 +7147,7 @@ public class FormElementWriterTest
 
         assertEquals("both authored bindings, in metamodel order, and nothing else", //$NON-NLS-1$
             Arrays.asList("QtyField", "PropertyHolder"), //$NON-NLS-1$ //$NON-NLS-2$
-            FormElementWriter.itemsBoundBelowAttribute(model.rows));
+            FormAttributeUsage.itemsBoundBelowAttribute(model.rows));
     }
 
     @Test
@@ -7174,7 +7161,7 @@ public class FormElementWriterTest
         RetypeGuardModel model = new RetypeGuardModel();
 
         assertFalse("a binding under a computed containment must not block the retype", //$NON-NLS-1$
-            FormElementWriter.itemsBoundBelowAttribute(model.rows).contains("GhostField")); //$NON-NLS-1$
+            FormAttributeUsage.itemsBoundBelowAttribute(model.rows).contains("GhostField")); //$NON-NLS-1$
         assertEquals("and the computed containment must not even be read", //$NON-NLS-1$
             0, model.form.reads);
     }
@@ -7185,7 +7172,7 @@ public class FormElementWriterTest
         RetypeGuardModel model = new RetypeGuardModel();
 
         assertEquals(Collections.singletonList("RowsTable"), //$NON-NLS-1$
-            FormElementWriter.rowConsumersBoundToAttribute(model.rows));
+            FormAttributeUsage.rowConsumersBoundToAttribute(model.rows));
     }
 
     @Test
@@ -7194,7 +7181,7 @@ public class FormElementWriterTest
         RetypeGuardModel model = new RetypeGuardModel();
 
         assertFalse("a computed table does not consume the attribute's authored rows", //$NON-NLS-1$
-            FormElementWriter.rowConsumersBoundToAttribute(model.rows).contains("GhostTable")); //$NON-NLS-1$
+            FormAttributeUsage.rowConsumersBoundToAttribute(model.rows).contains("GhostTable")); //$NON-NLS-1$
         assertEquals(0, model.form.reads);
     }
 
@@ -7386,7 +7373,7 @@ public class FormElementWriterTest
             AttrModel model = new AttrModel();
             setValueType(model.attribute, pair[0]);
 
-            String applied = FormElementWriter.syncAttributeExtInfo(model.form, model.attribute);
+            String applied = FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute);
 
             assertEquals("value type " + pair[0], pair[1], applied); //$NON-NLS-1$
             EObject extInfo = (EObject)model.attribute.eGet(feature(model.attribute, "extInfo")); //$NON-NLS-1$
@@ -7403,7 +7390,7 @@ public class FormElementWriterTest
         AttrModel model = new AttrModel();
         setValueType(model.attribute, "ValueList"); //$NON-NLS-1$
 
-        FormElementWriter.syncAttributeExtInfo(model.form, model.attribute);
+        FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute);
 
         EObject extInfo = (EObject)model.attribute.eGet(feature(model.attribute, "extInfo")); //$NON-NLS-1$
         Object itemValueType = extInfo.eGet(feature(extInfo, "itemValueType")); //$NON-NLS-1$
@@ -7419,7 +7406,7 @@ public class FormElementWriterTest
         AttrModel model = new AttrModel();
         setValueType(model.attribute, "String"); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.syncAttributeExtInfo(model.form, model.attribute));
+        assertNull(FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute));
         assertNull(model.attribute.eGet(feature(model.attribute, "extInfo"))); //$NON-NLS-1$
     }
 
@@ -7430,11 +7417,11 @@ public class FormElementWriterTest
         // the platform's own setExtInfo clears it, so this does too.
         AttrModel model = new AttrModel();
         setValueType(model.attribute, "ValueList"); //$NON-NLS-1$
-        FormElementWriter.syncAttributeExtInfo(model.form, model.attribute);
+        FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute);
         assertNotNull(model.attribute.eGet(feature(model.attribute, "extInfo"))); //$NON-NLS-1$
 
         setValueType(model.attribute, "String"); //$NON-NLS-1$
-        assertNull(FormElementWriter.syncAttributeExtInfo(model.form, model.attribute));
+        assertNull(FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute));
         assertNull("a stale ValueListExtInfo must not survive a retype to String", //$NON-NLS-1$
             model.attribute.eGet(feature(model.attribute, "extInfo"))); //$NON-NLS-1$
     }
@@ -7444,11 +7431,11 @@ public class FormElementWriterTest
     {
         AttrModel model = new AttrModel();
         setValueType(model.attribute, "ValueList"); //$NON-NLS-1$
-        FormElementWriter.syncAttributeExtInfo(model.form, model.attribute);
+        FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute);
 
         setValueType(model.attribute, "Chart"); //$NON-NLS-1$
         assertEquals("ChartExtInfo", //$NON-NLS-1$
-            FormElementWriter.syncAttributeExtInfo(model.form, model.attribute));
+            FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute));
         assertEquals("ChartExtInfo", ((EObject)model.attribute.eGet( //$NON-NLS-1$
             feature(model.attribute, "extInfo"))).eClass().getName()); //$NON-NLS-1$
     }
@@ -7460,10 +7447,10 @@ public class FormElementWriterTest
         // list's query text lives there), so an unchanged category must be a no-op.
         AttrModel model = new AttrModel();
         setValueType(model.attribute, "ValueList"); //$NON-NLS-1$
-        FormElementWriter.syncAttributeExtInfo(model.form, model.attribute);
+        FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute);
         Object first = model.attribute.eGet(feature(model.attribute, "extInfo")); //$NON-NLS-1$
 
-        FormElementWriter.syncAttributeExtInfo(model.form, model.attribute);
+        FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute);
 
         assertSame(first, model.attribute.eGet(feature(model.attribute, "extInfo"))); //$NON-NLS-1$
     }
@@ -7475,7 +7462,7 @@ public class FormElementWriterTest
         AttrModel model = new AttrModel();
         setValueType(model.attribute, "ValueList", "String"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertNull(FormElementWriter.syncAttributeExtInfo(model.form, model.attribute));
+        assertNull(FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute));
         assertNull(model.attribute.eGet(feature(model.attribute, "extInfo"))); //$NON-NLS-1$
     }
 
@@ -7487,7 +7474,7 @@ public class FormElementWriterTest
         AttrModel model = new AttrModel();
         setValueType(model.attribute, "CatalogRef.Goods"); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.syncAttributeExtInfo(model.form, model.attribute));
+        assertNull(FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute));
     }
 
     @Test
@@ -7498,7 +7485,7 @@ public class FormElementWriterTest
         AttrModel model = new AttrModel();
         setValueType(model.column, "ValueList"); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.syncAttributeExtInfo(model.form, model.column));
+        assertNull(FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.column));
     }
 
     @Test
@@ -7509,7 +7496,7 @@ public class FormElementWriterTest
         AttrModel model = new AttrModel(false);
         setValueType(model.attribute, "ValueList"); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.syncAttributeExtInfo(model.form, model.attribute));
+        assertNull(FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute));
         assertNull(model.attribute.eGet(feature(model.attribute, "extInfo"))); //$NON-NLS-1$
     }
 
@@ -7524,13 +7511,13 @@ public class FormElementWriterTest
         AttrModel model = new AttrModel();
         setValueType(model.attribute, "ValueList"); //$NON-NLS-1$
         assertEquals("ValueListExtInfo", //$NON-NLS-1$
-            FormElementWriter.syncAttributeExtInfo(model.form, model.attribute));
+            FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute));
 
         model.dropClassifier("ChartExtInfo"); //$NON-NLS-1$
         setValueType(model.attribute, "Chart"); //$NON-NLS-1$
 
         assertNull("an ext-info that cannot be created must not be reported as one that was", //$NON-NLS-1$
-            FormElementWriter.syncAttributeExtInfo(model.form, model.attribute));
+            FormAttributeExtInfo.syncAttributeExtInfo(model.form, model.attribute));
         assertNull("and the PREVIOUS type's holder must not survive - it describes a type the " //$NON-NLS-1$
             + "attribute no longer has", model.attribute.eGet(feature(model.attribute, "extInfo"))); //$NON-NLS-1$
     }
@@ -7542,12 +7529,12 @@ public class FormElementWriterTest
         ItemModel model = new ItemModel("Decoration", DECORATION_EXT_INFO_MATRIX); //$NON-NLS-1$
         model.setType("Label"); //$NON-NLS-1$
         assertEquals("LabelDecorationExtInfo", //$NON-NLS-1$
-            FormElementWriter.syncItemExtInfo(model.form, model.item, null));
+            FormItemPairing.syncItemExtInfo(model.form, model.item, null));
 
         model.dropClassifier("PictureDecorationExtInfo"); //$NON-NLS-1$
         model.setType("Picture"); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.syncItemExtInfo(model.form, model.item, null));
+        assertNull(FormItemPairing.syncItemExtInfo(model.form, model.item, null));
         assertNull("a Picture decoration must not keep the LabelDecorationExtInfo", //$NON-NLS-1$
             model.item.eGet(feature(model.item, "extInfo"))); //$NON-NLS-1$
     }
@@ -7627,25 +7614,25 @@ public class FormElementWriterTest
 
         assertEquals("ExtendedTooltip", tooltip.eClass().getName()); //$NON-NLS-1$
         assertTrue("an ExtendedTooltip IS a Decoration, so its type decides its node", //$NON-NLS-1$
-            FormElementWriter.kindDecidesExtInfo(tooltip));
+            FormItemExtInfo.kindDecidesExtInfo(tooltip));
         assertEquals("LabelDecorationExtInfo", //$NON-NLS-1$
-            FormElementWriter.expectedExtInfoClassifier(tooltip));
+            FormItemExtInfo.expectedExtInfoClassifier(tooltip));
 
         // Even typed Picture - which the platform rejects outright - the tooltip still calls for the
         // LABEL node, so a correct node is never reported stale over a type the form should not have.
         setLiteral(tooltip, "type", "Picture"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("LabelDecorationExtInfo", //$NON-NLS-1$
-            FormElementWriter.expectedExtInfoClassifier(tooltip));
+            FormItemExtInfo.expectedExtInfoClassifier(tooltip));
 
         // A plain decoration, by contrast, does follow its type.
         EObject decoration = addNamedItem(form, "Decoration", "Logo"); //$NON-NLS-1$ //$NON-NLS-2$
         setLiteral(decoration, "type", "Picture"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("PictureDecorationExtInfo", //$NON-NLS-1$
-            FormElementWriter.expectedExtInfoClassifier(decoration));
+            FormItemExtInfo.expectedExtInfoClassifier(decoration));
 
         // A Button pairs with no ext-info at all, and the widened dispatch still says so.
         assertFalse("a Button is no kind whose type decides a node", //$NON-NLS-1$
-            FormElementWriter.kindDecidesExtInfo(addNamedItem(form, "Button", "Go"))); //$NON-NLS-1$ //$NON-NLS-2$
+            FormItemExtInfo.kindDecidesExtInfo(addNamedItem(form, "Button", "Go"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -7661,9 +7648,9 @@ public class FormElementWriterTest
         EObject table = addNamedItem(form, "Table", "Goods"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("a Table is no kind whose type decides its ext-info", //$NON-NLS-1$
-            FormElementWriter.kindDecidesExtInfo(table));
+            FormItemExtInfo.kindDecidesExtInfo(table));
         assertNull("nothing is expected of it, so a table carrying no node is not a defect", //$NON-NLS-1$
-            FormElementWriter.expectedExtInfoClassifier(table));
+            FormItemExtInfo.expectedExtInfoClassifier(table));
     }
 
     @Test
@@ -7723,12 +7710,12 @@ public class FormElementWriterTest
     @Test
     public void testRetypingAnInputFieldToHtmlGivesEdtsDefaultSize()
     {
-        EObject form = FormElementWriter.createContentForm(null, null, null, false);
+        EObject form = FormContentWriter.createContentForm(null, null, null, false);
         EObject field = realFieldWithExtInfo(form, "InputField", "InputFieldExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
         setRealLiteral(field, "type", "HTMLDocumentField"); //$NON-NLS-1$ //$NON-NLS-2$
         List<String> defaults = new ArrayList<>();
 
-        String applied = FormElementWriter.syncItemExtInfo(form, field, null, defaults);
+        String applied = FormItemPairing.syncItemExtInfo(form, field, null, defaults);
 
         assertEquals("HtmlFieldExtInfo", applied); //$NON-NLS-1$
         EObject extInfo = (EObject)field.eGet(feature(field, "extInfo")); //$NON-NLS-1$
@@ -7760,12 +7747,12 @@ public class FormElementWriterTest
                 "step=1", "largeStep=10", "markingStep=5"}}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         for (String[] row : expected)
         {
-            EObject form = FormElementWriter.createContentForm(null, null, null, false);
+            EObject form = FormContentWriter.createContentForm(null, null, null, false);
             EObject field = realFieldWithExtInfo(form, "InputField", "InputFieldExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
             setRealLiteral(field, "type", row[0]); //$NON-NLS-1$
             List<String> defaults = new ArrayList<>();
 
-            assertEquals(row[0], row[1], FormElementWriter.syncItemExtInfo(form, field, null, defaults));
+            assertEquals(row[0], row[1], FormItemPairing.syncItemExtInfo(form, field, null, defaults));
 
             assertEquals(row[0], Arrays.asList(row).subList(2, row.length), defaults);
             EObject extInfo = (EObject)field.eGet(feature(field, "extInfo")); //$NON-NLS-1$
@@ -7781,14 +7768,14 @@ public class FormElementWriterTest
     @Test
     public void testASizeCarriedOverFromTheOldNodeBeatsTheDefault()
     {
-        EObject form = FormElementWriter.createContentForm(null, null, null, false);
+        EObject form = FormContentWriter.createContentForm(null, null, null, false);
         EObject field = realFieldWithExtInfo(form, "HTMLDocumentField", "HtmlFieldExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject html = (EObject)field.eGet(feature(field, "extInfo")); //$NON-NLS-1$
         html.eSet(feature(html, "width"), Integer.valueOf(70)); //$NON-NLS-1$
         setRealLiteral(field, "type", "SpreadsheetDocumentField"); //$NON-NLS-1$ //$NON-NLS-2$
         List<String> defaults = new ArrayList<>();
 
-        FormElementWriter.syncItemExtInfo(form, field, null, defaults);
+        FormItemPairing.syncItemExtInfo(form, field, null, defaults);
 
         EObject sheet = (EObject)field.eGet(feature(field, "extInfo")); //$NON-NLS-1$
         assertEquals("the caller's width survives the retype", 70, intOf(sheet, "width")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -7799,13 +7786,13 @@ public class FormElementWriterTest
     @Test
     public void testEnsureExtInfoOnAnHtmlFieldWithAnEmptySlotGivesEdtsDefaultSize()
     {
-        EObject form = FormElementWriter.createContentForm(null, null, null, false);
+        EObject form = FormContentWriter.createContentForm(null, null, null, false);
         EObject field = realFormObject("FormField", "F"); //$NON-NLS-1$ //$NON-NLS-2$
         addTo(form, "items", field); //$NON-NLS-1$
         setRealLiteral(field, "type", "HTMLDocumentField"); //$NON-NLS-1$ //$NON-NLS-2$
         List<String> defaults = new ArrayList<>();
 
-        EObject extInfo = FormElementWriter.ensureExtInfo(form, field, defaults);
+        EObject extInfo = FormItemPairing.ensureExtInfo(form, field, defaults);
 
         assertEquals("HtmlFieldExtInfo", extInfo.eClass().getName()); //$NON-NLS-1$
         assertEquals(50, intOf(extInfo, "width")); //$NON-NLS-1$
@@ -7813,20 +7800,20 @@ public class FormElementWriterTest
         assertEquals(List.of("width=50", "height=10"), defaults); //$NON-NLS-1$ //$NON-NLS-2$
         // A second call reuses the node and reports nothing new.
         List<String> again = new ArrayList<>();
-        assertSame(extInfo, FormElementWriter.ensureExtInfo(form, field, again));
+        assertSame(extInfo, FormItemPairing.ensureExtInfo(form, field, again));
         assertTrue(again.isEmpty());
     }
 
     @Test
     public void testEnsureExtInfoReplacingAStaleHolderKeepsItsPositiveSize()
     {
-        EObject form = FormElementWriter.createContentForm(null, null, null, false);
+        EObject form = FormContentWriter.createContentForm(null, null, null, false);
         EObject field = realFieldWithExtInfo(form, "HTMLDocumentField", "SpreadSheetDocFieldExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
         EObject stale = (EObject)field.eGet(feature(field, "extInfo")); //$NON-NLS-1$
         stale.eSet(feature(stale, "width"), Integer.valueOf(70)); //$NON-NLS-1$
         List<String> defaults = new ArrayList<>();
 
-        EObject extInfo = FormElementWriter.ensureExtInfo(form, field, defaults);
+        EObject extInfo = FormItemPairing.ensureExtInfo(form, field, defaults);
 
         assertEquals("HtmlFieldExtInfo", extInfo.eClass().getName()); //$NON-NLS-1$
         assertEquals("the size the stale holder carried survives", 70, intOf(extInfo, "width")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -7840,12 +7827,12 @@ public class FormElementWriterTest
         for (String type : new String[] {"LabelField", "CheckBoxField", "RadioButtonField", "PictureField", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "PeriodField", "PlannerField"}) //$NON-NLS-1$ //$NON-NLS-2$
         {
-            EObject form = FormElementWriter.createContentForm(null, null, null, false);
+            EObject form = FormContentWriter.createContentForm(null, null, null, false);
             EObject field = realFieldWithExtInfo(form, "InputField", "InputFieldExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
             setRealLiteral(field, "type", type); //$NON-NLS-1$
             List<String> defaults = new ArrayList<>();
 
-            assertNotNull(type, FormElementWriter.syncItemExtInfo(form, field, null, defaults));
+            assertNotNull(type, FormItemPairing.syncItemExtInfo(form, field, null, defaults));
 
             assertEquals(type + " gets no size", List.of(), defaults); //$NON-NLS-1$
             EObject extInfo = (EObject)field.eGet(feature(field, "extInfo")); //$NON-NLS-1$
@@ -7864,7 +7851,7 @@ public class FormElementWriterTest
             ItemModel model = new ItemModel(eClassName, matrix);
             model.setType(pair[0]);
 
-            String applied = FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+            String applied = FormItemPairing.syncItemExtInfo(model.form, model.item, null);
 
             assertEquals(eClassName + " type " + pair[0], pair[1], applied); //$NON-NLS-1$
             EObject extInfo = (EObject)model.item.eGet(feature(model.item, "extInfo")); //$NON-NLS-1$
@@ -7887,11 +7874,11 @@ public class FormElementWriterTest
         // with, so every extInfo property then resolved against the wrong EClass.
         ItemModel model = new ItemModel("Decoration", DECORATION_EXT_INFO_MATRIX); //$NON-NLS-1$
         model.setType("Label"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
 
         model.setType("Picture"); //$NON-NLS-1$
         assertEquals("PictureDecorationExtInfo", //$NON-NLS-1$
-            FormElementWriter.syncItemExtInfo(model.form, model.item, null));
+            FormItemPairing.syncItemExtInfo(model.form, model.item, null));
         assertEquals("PictureDecorationExtInfo", ((EObject)model.item.eGet( //$NON-NLS-1$
             feature(model.item, "extInfo"))).eClass().getName()); //$NON-NLS-1$
     }
@@ -7901,11 +7888,11 @@ public class FormElementWriterTest
     {
         ItemModel model = new ItemModel(ITEM_ECLASS_GROUP, GROUP_EXT_INFO_MATRIX);
         model.setType("UsualGroup"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
         assertNotNull(model.item.eGet(feature(model.item, "extInfo"))); //$NON-NLS-1$
 
         model.setType("ContextMenu"); //$NON-NLS-1$
-        assertNull(FormElementWriter.syncItemExtInfo(model.form, model.item, null));
+        assertNull(FormItemPairing.syncItemExtInfo(model.form, model.item, null));
         assertNull("a ContextMenu must not keep the UsualGroupExtInfo", //$NON-NLS-1$
             model.item.eGet(feature(model.item, "extInfo"))); //$NON-NLS-1$
     }
@@ -7916,10 +7903,10 @@ public class FormElementWriterTest
         // Re-creating it would reset the layout properties already set on the holder.
         ItemModel model = new ItemModel(ITEM_ECLASS_GROUP, GROUP_EXT_INFO_MATRIX);
         model.setType("Pages"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
         Object first = model.item.eGet(feature(model.item, "extInfo")); //$NON-NLS-1$
 
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
 
         assertSame(first, model.item.eGet(feature(model.item, "extInfo"))); //$NON-NLS-1$
     }
@@ -7934,7 +7921,7 @@ public class FormElementWriterTest
             model.extInfoClass("LabelDecorationExtInfo")); //$NON-NLS-1$
 
         assertEquals("LabelDecorationExtInfo", //$NON-NLS-1$
-            FormElementWriter.syncItemExtInfo(model.form, model.item, null));
+            FormItemPairing.syncItemExtInfo(model.form, model.item, null));
         assertNotNull("a Table's extInfo must survive an item sync", //$NON-NLS-1$
             model.item.eGet(feature(model.item, "extInfo"))); //$NON-NLS-1$
     }
@@ -8169,14 +8156,14 @@ public class FormElementWriterTest
         ItemModel model = new ItemModel("FormField", FIELD_EXT_INFO_MATRIX); //$NON-NLS-1$
         model.setType("InputField"); //$NON-NLS-1$
         assertEquals("InputFieldExtInfo", //$NON-NLS-1$
-            FormElementWriter.syncItemExtInfo(model.form, model.item, null));
+            FormItemPairing.syncItemExtInfo(model.form, model.item, null));
         model.bindOn(model.extInfo(), "Clearing", null, "GoodsClearing"); //$NON-NLS-1$ //$NON-NLS-2$
         model.bindOn(model.item, "OnChange", RU_ON_CHANGE, "GoodsOnChange"); //$NON-NLS-1$ //$NON-NLS-2$
 
         List<String> lost = new ArrayList<>();
         model.setType("CheckBoxField"); //$NON-NLS-1$
         assertEquals("CheckBoxFieldExtInfo", //$NON-NLS-1$
-            FormElementWriter.syncItemExtInfo(model.form, model.item, lost));
+            FormItemPairing.syncItemExtInfo(model.form, model.item, lost));
 
         assertEquals("nothing was dropped, so nothing may be reported as taken", //$NON-NLS-1$
             List.of(), lost);
@@ -8198,14 +8185,14 @@ public class FormElementWriterTest
     {
         ItemModel model = new ItemModel("FormField", FIELD_EXT_INFO_MATRIX); //$NON-NLS-1$
         model.setType("InputField"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
         model.bindOn(model.extInfo(), "Clearing", null, "GoodsClearing"); //$NON-NLS-1$ //$NON-NLS-2$
 
         List<String> lost = new ArrayList<>();
         model.setType("LabelField"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, lost);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, lost);
         model.setType("InputField"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, lost);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, lost);
 
         assertEquals("the round trip through an intermediate kind may not cost a binding", //$NON-NLS-1$
             List.of("GoodsClearing"), model.proceduresIn(model.extInfo())); //$NON-NLS-1$
@@ -8222,12 +8209,12 @@ public class FormElementWriterTest
     {
         ItemModel model = new ItemModel("FormField", FIELD_EXT_INFO_MATRIX); //$NON-NLS-1$
         model.setType("InputField"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
         model.bindOn(model.extInfo(), "Clearing", null, "GoodsClearing"); //$NON-NLS-1$ //$NON-NLS-2$
         model.bindOn(model.extInfo(), "AutoComplete", null, "GoodsAutoComplete"); //$NON-NLS-1$ //$NON-NLS-2$
         model.bindOn(model.item, "OnChange", RU_ON_CHANGE, "GoodsOnChange"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        List<String> removed = FormElementWriter.removeHandlersForUnpublishedEvents(model.item,
+        List<String> removed = FormHandlerCleanup.removeHandlersForUnpublishedEvents(model.item,
             Set.of("onchange", "clearing")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("only the un-published one, named with its procedure", //$NON-NLS-1$
@@ -8253,11 +8240,11 @@ public class FormElementWriterTest
         assertNull("the fixture must model the metamodel: a Decoration holds no handlers", //$NON-NLS-1$
             model.item.eClass().getEStructuralFeature("handlers")); //$NON-NLS-1$
         model.setType("Label"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
         model.bindOn(model.extInfo(), "Click", null, "LabelClick"); //$NON-NLS-1$ //$NON-NLS-2$
         model.bindOn(model.extInfo(), "URLProcessing", null, "LabelUrl"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        List<String> removed = FormElementWriter.removeHandlersForUnpublishedEvents(model.item,
+        List<String> removed = FormHandlerCleanup.removeHandlersForUnpublishedEvents(model.item,
             Set.of("click")); //$NON-NLS-1$
 
         assertEquals(List.of("URLProcessing (LabelUrl)"), removed); //$NON-NLS-1$
@@ -8274,12 +8261,12 @@ public class FormElementWriterTest
     {
         ItemModel model = new ItemModel(ITEM_ECLASS_GROUP, GROUP_EXT_INFO_MATRIX);
         model.setType("Pages"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
         model.bindOn(model.extInfo(), "OnCurrentPageChange", null, "PagesChanged"); //$NON-NLS-1$ //$NON-NLS-2$
 
         List<String> lost = new ArrayList<>();
         model.setType("ContextMenu"); //$NON-NLS-1$
-        assertNull(FormElementWriter.syncItemExtInfo(model.form, model.item, lost));
+        assertNull(FormItemPairing.syncItemExtInfo(model.form, model.item, lost));
 
         assertNull("a ContextMenu pairs with no node", model.extInfo()); //$NON-NLS-1$
         assertEquals("what the node took must be named back", //$NON-NLS-1$
@@ -8296,13 +8283,13 @@ public class FormElementWriterTest
     {
         ItemModel model = new ItemModel("Decoration", DECORATION_EXT_INFO_MATRIX); //$NON-NLS-1$
         model.setType("Label"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
         model.bindOn(model.extInfo(), "Click", null, "LabelClick"); //$NON-NLS-1$ //$NON-NLS-2$
 
         model.dropClassifier("PictureDecorationExtInfo"); //$NON-NLS-1$
         List<String> lost = new ArrayList<>();
         model.setType("Picture"); //$NON-NLS-1$
-        assertNull(FormElementWriter.syncItemExtInfo(model.form, model.item, lost));
+        assertNull(FormItemPairing.syncItemExtInfo(model.form, model.item, lost));
 
         assertEquals(List.of("Click (LabelClick)"), lost); //$NON-NLS-1$
     }
@@ -8313,10 +8300,10 @@ public class FormElementWriterTest
     {
         ItemModel model = new ItemModel("FormField", FIELD_EXT_INFO_MATRIX); //$NON-NLS-1$
         model.setType("InputField"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
         model.bindOn(model.extInfo(), "Clearing", null, "GoodsClearing"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertEquals(List.of(), FormElementWriter.removeHandlersForUnpublishedEvents(model.item, null));
+        assertEquals(List.of(), FormHandlerCleanup.removeHandlersForUnpublishedEvents(model.item, null));
         assertEquals(List.of("GoodsClearing"), model.proceduresIn(model.extInfo())); //$NON-NLS-1$
     }
 
@@ -8326,11 +8313,11 @@ public class FormElementWriterTest
     {
         ItemModel model = new ItemModel("FormField", FIELD_EXT_INFO_MATRIX); //$NON-NLS-1$
         model.setType("InputField"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
         model.bindOn(model.extInfo(), "Clearing", null, "GoodsClearing"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals(List.of("Clearing (GoodsClearing)"), //$NON-NLS-1$
-            FormElementWriter.removeHandlersForUnpublishedEvents(model.item, Collections.emptySet()));
+            FormHandlerCleanup.removeHandlersForUnpublishedEvents(model.item, Collections.emptySet()));
         assertEquals(List.of(), model.proceduresIn(model.extInfo()));
     }
 
@@ -8340,10 +8327,10 @@ public class FormElementWriterTest
     {
         ItemModel model = new ItemModel("FormField", FIELD_EXT_INFO_MATRIX); //$NON-NLS-1$
         model.setType("InputField"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
         model.bindOn(model.extInfo(), null, null, "GoodsMystery"); //$NON-NLS-1$
 
-        assertEquals(List.of(), FormElementWriter.removeHandlersForUnpublishedEvents(model.item,
+        assertEquals(List.of(), FormHandlerCleanup.removeHandlersForUnpublishedEvents(model.item,
             Set.of("onchange"))); //$NON-NLS-1$
         assertEquals(List.of("GoodsMystery"), model.proceduresIn(model.extInfo())); //$NON-NLS-1$
     }
@@ -8368,9 +8355,9 @@ public class FormElementWriterTest
     {
         ItemModel model = new ItemModel("FormField", FIELD_EXT_INFO_MATRIX); //$NON-NLS-1$
         model.setType("InputField"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
         model.bindOn(model.extInfo(), "OnChange", RU_ON_CHANGE, "GoodsOnChange"); //$NON-NLS-1$ //$NON-NLS-2$
-        return FormElementWriter.removeHandlersForUnpublishedEvents(model.item, published);
+        return FormHandlerCleanup.removeHandlersForUnpublishedEvents(model.item, published);
     }
 
     /** A binding with no procedure name is reported by its event alone, never as "Event (null)". */
@@ -8379,11 +8366,11 @@ public class FormElementWriterTest
     {
         ItemModel model = new ItemModel("FormField", FIELD_EXT_INFO_MATRIX); //$NON-NLS-1$
         model.setType("InputField"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
         model.bindOn(model.extInfo(), "AutoComplete", null, null); //$NON-NLS-1$
 
         assertEquals(List.of("AutoComplete"), //$NON-NLS-1$
-            FormElementWriter.removeHandlersForUnpublishedEvents(model.item,
+            FormHandlerCleanup.removeHandlersForUnpublishedEvents(model.item,
                 Set.of("onchange"))); //$NON-NLS-1$
     }
 
@@ -8397,11 +8384,11 @@ public class FormElementWriterTest
     {
         ItemModel model = new ItemModel("FormField", FIELD_EXT_INFO_MATRIX); //$NON-NLS-1$
         model.setType("InputField"); //$NON-NLS-1$
-        FormElementWriter.syncItemExtInfo(model.form, model.item, null);
+        FormItemPairing.syncItemExtInfo(model.form, model.item, null);
         model.bindOn(model.extInfo(), "Clearing", null, "GoodsClearing"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("nothing may be removed on an event set that could not be read", //$NON-NLS-1$
-            List.of(), FormElementWriter.dropUnpublishedItemHandlers(model.item, null));
+            List.of(), FormHandlerCleanup.dropUnpublishedItemHandlers(model.item, null));
         assertEquals(List.of("GoodsClearing"), model.proceduresIn(model.extInfo())); //$NON-NLS-1$
     }
     /** Gives {@code member} a real mcore {@code TypeDescription} carrying one {@code Type} per name. */
@@ -8673,7 +8660,7 @@ public class FormElementWriterTest
         m.event.eSet(eventType.getEStructuralFeature("name"), "BeforeWriteAtServer"); //$NON-NLS-1$ //$NON-NLS-2$
         m.attribute = pkg.getEFactoryInstance().create(attributeType);
         m.attribute.eSet(attributeType.getEStructuralFeature("name"), "Record"); //$NON-NLS-1$ //$NON-NLS-2$
-        m.attribute.eSet(attributeType.getEStructuralFeature("main"), Boolean.valueOf(mainFlag)); //$NON-NLS-1$
+        m.setMain(mainFlag);
         @SuppressWarnings("unchecked")
         List<EObject> attributes =
             (List<EObject>)m.form.eGet(formType.getEStructuralFeature("attributes")); //$NON-NLS-1$
@@ -8688,7 +8675,7 @@ public class FormElementWriterTest
         FormRootModel m = newFormRootModel("InformationRegisterRecordManager.MyRegister", true); //$NON-NLS-1$
 
         assertEquals("a record-manager main attribute pairs with the register form ext-info", //$NON-NLS-1$
-            "InformationRegisterManagerFormExtInfo", FormElementWriter.syncFormExtInfo(m.form)); //$NON-NLS-1$
+            "InformationRegisterManagerFormExtInfo", FormRootExtInfo.syncFormExtInfo(m.form)); //$NON-NLS-1$
         assertNotNull("the ext-info node itself must exist on the form root", m.extInfo()); //$NON-NLS-1$
         assertEquals("InformationRegisterManagerFormExtInfo", m.extInfo().eClass().getName()); //$NON-NLS-1$
     }
@@ -8697,16 +8684,16 @@ public class FormElementWriterTest
     public void testSyncFormExtInfoReplacesAStaleKindAndClearsAnUnmappedOne()
     {
         FormRootModel m = newFormRootModel("CatalogObject.Goods", true); //$NON-NLS-1$
-        assertEquals("CatalogFormExtInfo", FormElementWriter.syncFormExtInfo(m.form)); //$NON-NLS-1$
+        assertEquals("CatalogFormExtInfo", FormRootExtInfo.syncFormExtInfo(m.form)); //$NON-NLS-1$
 
         // Retyped to another mapped category: the ext-info follows.
         m.retypeMainAttribute("InformationRegisterRecordManager.MyRegister"); //$NON-NLS-1$
         assertEquals("InformationRegisterManagerFormExtInfo", //$NON-NLS-1$
-            FormElementWriter.syncFormExtInfo(m.form));
+            FormRootExtInfo.syncFormExtInfo(m.form));
 
         // Retyped to a category the platform pairs with nothing: the stale node is CLEARED, not kept.
         m.retypeMainAttribute("String"); //$NON-NLS-1$
-        assertNull(FormElementWriter.syncFormExtInfo(m.form));
+        assertNull(FormRootExtInfo.syncFormExtInfo(m.form));
         assertNull("a form whose main type maps to no ext-info must carry none", m.extInfo()); //$NON-NLS-1$
     }
 
@@ -8723,7 +8710,7 @@ public class FormElementWriterTest
         m.giveExtInfo("CubeRecordSetFormExtInfo"); //$NON-NLS-1$
 
         assertEquals("the cube record set pairs with the kind the generator writes", //$NON-NLS-1$
-            "CubeRecordSetFormExtInfo", FormElementWriter.syncFormExtInfo(m.form)); //$NON-NLS-1$
+            "CubeRecordSetFormExtInfo", FormRootExtInfo.syncFormExtInfo(m.form)); //$NON-NLS-1$
         assertNotNull(m.extInfo());
     }
 
@@ -8738,7 +8725,7 @@ public class FormElementWriterTest
     {
         FormRootModel m = newFormRootModel("ChartOfAccountsObject.Main", true); //$NON-NLS-1$
 
-        assertEquals("ObjectFormExtInfo", FormElementWriter.syncFormExtInfo(m.form)); //$NON-NLS-1$
+        assertEquals("ObjectFormExtInfo", FormRootExtInfo.syncFormExtInfo(m.form)); //$NON-NLS-1$
         assertNotNull(m.extInfo());
     }
 
@@ -8754,7 +8741,7 @@ public class FormElementWriterTest
         m.giveExtInfo("CatalogFormExtInfo"); //$NON-NLS-1$
 
         assertNull("no writer pairs that category with a kind", //$NON-NLS-1$
-            FormElementWriter.syncFormExtInfo(m.form));
+            FormRootExtInfo.syncFormExtInfo(m.form));
         assertNull("a category that maps to nothing leaves no node behind", m.extInfo()); //$NON-NLS-1$
     }
 
@@ -8768,16 +8755,16 @@ public class FormElementWriterTest
     public void testPromotingAnAttributeDemotesThePreviousMain()
     {
         FormRootModel m = newFormRootModel("CatalogObject.Goods", true); //$NON-NLS-1$
-        assertEquals("CatalogFormExtInfo", FormElementWriter.syncFormExtInfo(m.form)); //$NON-NLS-1$
+        assertEquals("CatalogFormExtInfo", FormRootExtInfo.syncFormExtInfo(m.form)); //$NON-NLS-1$
         EObject promoted = m.addMainAttribute("Register", //$NON-NLS-1$
             "InformationRegisterRecordManager.MyRegister"); //$NON-NLS-1$
 
         assertEquals("the attribute that lost the flag is named back to the caller", //$NON-NLS-1$
-            List.of("Record"), FormElementWriter.demoteOtherMainAttributes(m.form, promoted)); //$NON-NLS-1$
+            List.of("Record"), FormRootExtInfo.demoteOtherMainAttributes(m.form, promoted)); //$NON-NLS-1$
         assertFalse("the previous main must not keep the flag", //$NON-NLS-1$
-            FormElementWriter.isMainAttribute(m.attribute));
+            FormRootExtInfo.isMainAttribute(m.attribute));
         assertEquals("with one main attribute left, the node follows THAT one", //$NON-NLS-1$
-            "InformationRegisterManagerFormExtInfo", FormElementWriter.syncFormExtInfo(m.form)); //$NON-NLS-1$
+            "InformationRegisterManagerFormExtInfo", FormRootExtInfo.syncFormExtInfo(m.form)); //$NON-NLS-1$
     }
 
     /**
@@ -8790,16 +8777,16 @@ public class FormElementWriterTest
     public void testAPromotionTakenBackInTheSameBatchStillDemotesThePrevious()
     {
         FormRootModel m = newFormRootModel("CatalogObject.Goods", true); //$NON-NLS-1$
-        assertEquals("CatalogFormExtInfo", FormElementWriter.syncFormExtInfo(m.form)); //$NON-NLS-1$
+        assertEquals("CatalogFormExtInfo", FormRootExtInfo.syncFormExtInfo(m.form)); //$NON-NLS-1$
         EObject promoted = m.addMainAttribute("Register", //$NON-NLS-1$
             "InformationRegisterRecordManager.MyRegister"); //$NON-NLS-1$
         // ... and the batch takes the flag back off it.
         promoted.eSet(promoted.eClass().getEStructuralFeature("main"), Boolean.FALSE); //$NON-NLS-1$
 
         assertEquals("the previous main was demoted on the way through", //$NON-NLS-1$
-            List.of("Record"), FormElementWriter.demoteOtherMainAttributes(m.form, promoted)); //$NON-NLS-1$
+            List.of("Record"), FormRootExtInfo.demoteOtherMainAttributes(m.form, promoted)); //$NON-NLS-1$
         assertNull("with no main attribute left, the root node goes", //$NON-NLS-1$
-            FormElementWriter.syncFormExtInfo(m.form));
+            FormRootExtInfo.syncFormExtInfo(m.form));
         assertNull(m.extInfo());
     }
 
@@ -8811,9 +8798,9 @@ public class FormElementWriterTest
         m.detach(nested);
 
         assertEquals("a flag outside the form's attribute list decides nothing", //$NON-NLS-1$
-            List.of(), FormElementWriter.demoteOtherMainAttributes(m.form, nested));
+            List.of(), FormRootExtInfo.demoteOtherMainAttributes(m.form, nested));
         assertTrue("the form's real main attribute keeps its flag", //$NON-NLS-1$
-            FormElementWriter.isMainAttribute(m.attribute));
+            FormRootExtInfo.isMainAttribute(m.attribute));
     }
 
     /**
@@ -8825,15 +8812,15 @@ public class FormElementWriterTest
     public void testAKindThisModelCannotCreateCountsAsALoss()
     {
         FormRootModel m = newFormRootModel("CatalogObject.Goods", true); //$NON-NLS-1$
-        assertEquals("CatalogFormExtInfo", FormElementWriter.syncFormExtInfo(m.form)); //$NON-NLS-1$
-        assertNull(FormElementWriter.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
+        assertEquals("CatalogFormExtInfo", FormRootExtInfo.syncFormExtInfo(m.form)); //$NON-NLS-1$
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
             "BeforeWriteAtServer", "BeforeWriteAtServer", null, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("this package HAS the catalog kind", //$NON-NLS-1$
-            FormElementWriter.clearsBoundFormExtInfo(m.form, m.attribute, true, CATALOG, false));
+            FormRootExtInfo.clearsBoundFormExtInfo(m.form, m.attribute, true, CATALOG, false));
         // TaskObject is in the mapping, and this test package declares no TaskFormExtInfo.
         assertTrue("a kind this model cannot create loses the node just the same", //$NON-NLS-1$
-            FormElementWriter.clearsBoundFormExtInfo(m.form, m.attribute, true, "TaskObject", false)); //$NON-NLS-1$
+            FormRootExtInfo.clearsBoundFormExtInfo(m.form, m.attribute, true, "TaskObject", false)); //$NON-NLS-1$
     }
 
     /**
@@ -8849,9 +8836,9 @@ public class FormElementWriterTest
         m.detach(nested);
 
         assertEquals("a flag outside the form's attribute list decides nothing", //$NON-NLS-1$
-            List.of(), FormElementWriter.demoteOtherMainAttributes(m.form, nested));
+            List.of(), FormRootExtInfo.demoteOtherMainAttributes(m.form, nested));
         assertTrue("the form's real main attribute keeps its flag", //$NON-NLS-1$
-            FormElementWriter.isMainAttribute(m.attribute));
+            FormRootExtInfo.isMainAttribute(m.attribute));
     }
 
     /**
@@ -8863,13 +8850,13 @@ public class FormElementWriterTest
     public void testAKindChangeCarriesTheBoundHandlersOver()
     {
         FormRootModel m = newFormRootModel("CatalogObject.Goods", true); //$NON-NLS-1$
-        assertEquals("CatalogFormExtInfo", FormElementWriter.syncFormExtInfo(m.form)); //$NON-NLS-1$
-        assertNull(FormElementWriter.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
+        assertEquals("CatalogFormExtInfo", FormRootExtInfo.syncFormExtInfo(m.form)); //$NON-NLS-1$
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
             "BeforeWriteAtServer", "BeforeWriteAtServer", null, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
 
         m.retypeMainAttribute("InformationRegisterRecordManager.MyRegister"); //$NON-NLS-1$
         assertEquals("InformationRegisterManagerFormExtInfo", //$NON-NLS-1$
-            FormElementWriter.syncFormExtInfo(m.form));
+            FormRootExtInfo.syncFormExtInfo(m.form));
 
         assertEquals("the handlers bound in the old ext-info must survive the kind change", //$NON-NLS-1$
             1, ((List<?>)m.extInfo().eGet(m.extInfoHandlers())).size());
@@ -8888,15 +8875,15 @@ public class FormElementWriterTest
     public void testTheLossIsJudgedByTheCategoryTheBatchLeaves()
     {
         FormRootModel m = newFormRootModel("CatalogObject.Goods", true); //$NON-NLS-1$
-        assertEquals("CatalogFormExtInfo", FormElementWriter.syncFormExtInfo(m.form)); //$NON-NLS-1$
-        assertNull(FormElementWriter.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
+        assertEquals("CatalogFormExtInfo", FormRootExtInfo.syncFormExtInfo(m.form)); //$NON-NLS-1$
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
             "BeforeWriteAtServer", "BeforeWriteAtServer", null, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
 
         // The model still says CatalogObject; the batch is about to write String.
         assertTrue("a retype to an unpaired category in the SAME batch loses the handlers", //$NON-NLS-1$
-            FormElementWriter.clearsBoundFormExtInfo(m.form, m.attribute, true, "String", false)); //$NON-NLS-1$
+            FormRootExtInfo.clearsBoundFormExtInfo(m.form, m.attribute, true, "String", false)); //$NON-NLS-1$
         assertFalse("a retype to another PAIRED category only changes the kind", //$NON-NLS-1$
-            FormElementWriter.clearsBoundFormExtInfo(m.form, m.attribute, true, REGISTER, false));
+            FormRootExtInfo.clearsBoundFormExtInfo(m.form, m.attribute, true, REGISTER, false));
     }
 
     /**
@@ -8908,40 +8895,40 @@ public class FormElementWriterTest
     public void testOnlyALossOfBoundHandlersCountsAsDestructive()
     {
         FormRootModel m = newFormRootModel("CatalogObject.Goods", true); //$NON-NLS-1$
-        assertEquals("CatalogFormExtInfo", FormElementWriter.syncFormExtInfo(m.form)); //$NON-NLS-1$
+        assertEquals("CatalogFormExtInfo", FormRootExtInfo.syncFormExtInfo(m.form)); //$NON-NLS-1$
 
         assertFalse("an EMPTY node carries nothing to lose", //$NON-NLS-1$
-            FormElementWriter.clearsBoundFormExtInfo(m.form, m.attribute, false, CATALOG, false));
-        assertNull(FormElementWriter.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
+            FormRootExtInfo.clearsBoundFormExtInfo(m.form, m.attribute, false, CATALOG, false));
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
             "BeforeWriteAtServer", "BeforeWriteAtServer", null, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("main=false leaves no main attribute, so the bound handlers go with the node", //$NON-NLS-1$
-            FormElementWriter.clearsBoundFormExtInfo(m.form, m.attribute, false, CATALOG, false));
+            FormRootExtInfo.clearsBoundFormExtInfo(m.form, m.attribute, false, CATALOG, false));
         assertFalse("re-writing main=true keeps the kind, so nothing is lost", //$NON-NLS-1$
-            FormElementWriter.clearsBoundFormExtInfo(m.form, m.attribute, true, CATALOG, false));
+            FormRootExtInfo.clearsBoundFormExtInfo(m.form, m.attribute, true, CATALOG, false));
 
         // Another attribute takes over: the kind CHANGES, and copySameFeatures carries the
         // handlers across - a change of kind is not a loss.
         EObject register = m.addMainAttribute("Register", //$NON-NLS-1$
             "InformationRegisterRecordManager.MyRegister"); //$NON-NLS-1$
         assertFalse("a kind change carries the handlers over", //$NON-NLS-1$
-            FormElementWriter.clearsBoundFormExtInfo(m.form, register, true, REGISTER, false));
+            FormRootExtInfo.clearsBoundFormExtInfo(m.form, register, true, REGISTER, false));
         assertFalse("and demoting THIS one leaves the other main deciding", //$NON-NLS-1$
-            FormElementWriter.clearsBoundFormExtInfo(m.form, m.attribute, false, CATALOG, false));
+            FormRootExtInfo.clearsBoundFormExtInfo(m.form, m.attribute, false, CATALOG, false));
     }
 
     @Test
     public void testAPromotionToAnUnpairedCategoryIsDestructiveToo()
     {
         FormRootModel m = newFormRootModel("CatalogObject.Goods", true); //$NON-NLS-1$
-        assertEquals("CatalogFormExtInfo", FormElementWriter.syncFormExtInfo(m.form)); //$NON-NLS-1$
-        assertNull(FormElementWriter.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
+        assertEquals("CatalogFormExtInfo", FormRootExtInfo.syncFormExtInfo(m.form)); //$NON-NLS-1$
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
             "BeforeWriteAtServer", "BeforeWriteAtServer", null, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
         EObject unpaired = m.addMainAttribute("Manager", //$NON-NLS-1$
             "InformationRegisterManager.MyRegister"); //$NON-NLS-1$
 
         assertTrue("promoting an attribute no writer pairs with a kind empties the node", //$NON-NLS-1$
-            FormElementWriter.clearsBoundFormExtInfo(m.form, unpaired, true, "InformationRegisterManager", false)); //$NON-NLS-1$
+            FormRootExtInfo.clearsBoundFormExtInfo(m.form, unpaired, true, "InformationRegisterManager", false)); //$NON-NLS-1$
     }
 
     /**
@@ -8955,7 +8942,7 @@ public class FormElementWriterTest
         FormRootModel m = newFormRootModel("InformationRegisterRecordManager.MyRegister", false); //$NON-NLS-1$
         m.giveExtInfo("InformationRegisterManagerFormExtInfo"); //$NON-NLS-1$
 
-        assertNull(FormElementWriter.syncFormExtInfo(m.form));
+        assertNull(FormRootExtInfo.syncFormExtInfo(m.form));
         assertNull("a form with no main attribute carries no root ext-info", m.extInfo()); //$NON-NLS-1$
     }
 
@@ -8965,7 +8952,7 @@ public class FormElementWriterTest
         FormRootModel m = newFormRootModel("InformationRegisterRecordManager.MyRegister", false); //$NON-NLS-1$
 
         assertNull("only the MAIN attribute decides the form ext-info", //$NON-NLS-1$
-            FormElementWriter.syncFormExtInfo(m.form));
+            FormRootExtInfo.syncFormExtInfo(m.form));
         assertNull(m.extInfo());
     }
 
@@ -8973,14 +8960,14 @@ public class FormElementWriterTest
     public void testDuplicateGuardSpansTheRootAndItsExtInfo()
     {
         FormRootModel m = newFormRootModel("InformationRegisterRecordManager.MyRegister", true); //$NON-NLS-1$
-        FormElementWriter.syncFormExtInfo(m.form);
+        FormRootExtInfo.syncFormExtInfo(m.form);
 
         // Bound where EDT puts it: inside the extInfo.
-        assertNull(FormElementWriter.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
             "BeforeWriteAtServer", "BeforeWriteAtServer", null, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
 
         // The ROOT must now refuse the same event: one binding, two lists.
-        String duplicate = FormElementWriter.bindEventHandler(m.form, m.rootHandlers, m.event,
+        String duplicate = FormEventHandlerBinding.bindEventHandler(m.form, m.rootHandlers, m.event,
             "BeforeWriteAtServer", "BeforeWriteAtServer", null, new String[1]); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull("a binding inside the extInfo is still a binding", duplicate); //$NON-NLS-1$
         assertTrue(duplicate.contains("already exists")); //$NON-NLS-1$
@@ -8992,13 +8979,13 @@ public class FormElementWriterTest
     public void testDuplicateGuardSpansTheExtInfoAndItsRoot()
     {
         FormRootModel m = newFormRootModel("InformationRegisterRecordManager.MyRegister", true); //$NON-NLS-1$
-        FormElementWriter.syncFormExtInfo(m.form);
+        FormRootExtInfo.syncFormExtInfo(m.form);
 
         // The other direction: bound at the root first (how an older build of this tool left forms).
-        assertNull(FormElementWriter.bindEventHandler(m.form, m.rootHandlers, m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.form, m.rootHandlers, m.event,
             "BeforeWriteAtServer", "BeforeWriteAtServer", null, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String duplicate = FormElementWriter.bindEventHandler(m.extInfo(), m.extInfoHandlers(),
+        String duplicate = FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(),
             m.event, "BeforeWriteAtServer", "BeforeWriteAtServer", null, new String[1]); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(duplicate);
         assertEquals("nothing may be appended to the extInfo", //$NON-NLS-1$
@@ -9009,22 +8996,22 @@ public class FormElementWriterTest
     public void testFindFormHandlerReachesABindingInsideTheExtInfo()
     {
         FormRootModel m = newFormRootModel("InformationRegisterRecordManager.MyRegister", true); //$NON-NLS-1$
-        FormElementWriter.syncFormExtInfo(m.form);
-        assertNull(FormElementWriter.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
+        FormRootExtInfo.syncFormExtInfo(m.form);
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
             "BeforeWriteAtServer", "BeforeWriteAtServer", null, new String[1])); //$NON-NLS-1$ //$NON-NLS-2$
         EObject bound = (EObject)((List<?>)m.extInfo().eGet(m.extInfoHandlers())).get(0);
 
         assertSame("delete_metadata and the rebind path address a handler through this lookup", //$NON-NLS-1$
-            bound, FormElementWriter.findFormHandler(m.form, "BeforeWriteAtServer")); //$NON-NLS-1$
+            bound, FormEventBinding.findFormHandler(m.form, "BeforeWriteAtServer")); //$NON-NLS-1$
         assertNull("an event nothing is bound to still answers null", //$NON-NLS-1$
-            FormElementWriter.findFormHandler(m.form, "OnReadAtServer")); //$NON-NLS-1$
+            FormEventBinding.findFormHandler(m.form, "OnReadAtServer")); //$NON-NLS-1$
     }
 
     /**
      * A duplicate refused inside the root's extInfo names its route only when the handler FQN reaches
      * the very binding the refusal names (issue #628). The FQN of a form event resolves through the
-     * form ROOT - {@link FormElementWriter#resolveHandlerContainer} hands rebind and delete the root,
-     * whose own list {@link FormElementWriter#findFormHandler} reads first - so the check must ask the
+     * form ROOT - {@link FormHandlerWriter#resolveHandlerContainer} hands rebind and delete the root,
+     * whose own list {@link FormEventBinding#findFormHandler} reads first - so the check must ask the
      * root, not the extInfo the binding was attempted on. A binding that lives only inside the extInfo
      * is reached that way and gets the route; in the mixed state an older build left (#592: the same
      * event bound in BOTH lists) the extInfo's own binding is the one refused, the FQN reaches the
@@ -9035,12 +9022,12 @@ public class FormElementWriterTest
     public void testADuplicateInsideTheExtInfoIsRoutedOnlyWhereTheRootReachesIt()
     {
         FormRootModel m = newFormRootModel("InformationRegisterRecordManager.MyRegister", true); //$NON-NLS-1$
-        FormElementWriter.syncFormExtInfo(m.form);
+        FormRootExtInfo.syncFormExtInfo(m.form);
         String fqn = "InformationRegister.MyRegister.Form.RecordForm.Handler.BeforeWriteAtServer"; //$NON-NLS-1$
-        assertNull(FormElementWriter.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
+        assertNull(FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
             "BeforeWriteAtServer", "ExtBeforeWrite", null, new String[1], fqn)); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String routed = FormElementWriter.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
+        String routed = FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
             "BeforeWriteAtServer", "Other", null, new String[1], fqn); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(routed);
         assertTrue(routed, routed.contains("it is bound to procedure 'ExtBeforeWrite'")); //$NON-NLS-1$
@@ -9056,9 +9043,9 @@ public class FormElementWriterTest
         List<EObject> rootList = (List<EObject>)m.form.eGet(m.rootHandlers);
         rootList.add(atRoot);
         assertSame("the handler FQN now reaches the ROOT's binding", atRoot, //$NON-NLS-1$
-            FormElementWriter.findFormHandler(m.form, "BeforeWriteAtServer")); //$NON-NLS-1$
+            FormEventBinding.findFormHandler(m.form, "BeforeWriteAtServer")); //$NON-NLS-1$
 
-        String unrouted = FormElementWriter.bindEventHandler(m.extInfo(), m.extInfoHandlers(),
+        String unrouted = FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(),
             m.event, "BeforeWriteAtServer", "Other", null, new String[1], fqn); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(unrouted);
         assertTrue(unrouted, unrouted.contains("it is bound to procedure 'ExtBeforeWrite'")); //$NON-NLS-1$

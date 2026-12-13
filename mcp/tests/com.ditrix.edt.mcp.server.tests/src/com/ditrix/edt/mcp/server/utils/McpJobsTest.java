@@ -26,7 +26,7 @@ public class McpJobsTest
     {
         var field = com.ditrix.edt.mcp.server.Activator.class.getDeclaredField("plugin");
         field.setAccessible(true); var previous = field.get(null);
-        var lifetime = new com.ditrix.edt.mcp.server.HeadlessLifetime(java.time.Duration.ZERO, () -> { });
+        var lifetime = new com.ditrix.edt.mcp.server.host.HeadlessLifetime(java.time.Duration.ZERO, () -> { });
         var activator = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.Activator.class);
         org.mockito.Mockito.when(activator.getHeadlessLifetime()).thenReturn(lifetime);
         var running = lifetime.tool();

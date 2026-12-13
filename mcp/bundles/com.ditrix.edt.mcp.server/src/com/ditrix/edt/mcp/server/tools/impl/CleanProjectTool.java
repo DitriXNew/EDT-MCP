@@ -32,6 +32,8 @@ import org.eclipse.core.resources.IncrementalProjectBuilder;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
 import com._1c.g5.v8.dt.core.lifecycle.ProjectStartType;
 import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
@@ -39,11 +41,11 @@ import com._1c.g5.v8.dt.core.platform.IWorkspaceOrchestrator;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.core.platform.ProjectManifest;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
@@ -306,7 +308,7 @@ public class CleanProjectTool implements IMcpTool
         }
         catch (Exception | Error e)
         {
-            Activator.logError("Error during project clean", e); //$NON-NLS-1$
+            Log.error("Error during project clean", e); //$NON-NLS-1$
             if (!committed.get())
             {
                 throw new MarkedFailure(cleanBuildNotStarted(PlatformFailures.describe(e)).toJson(), null);
@@ -392,9 +394,8 @@ public class CleanProjectTool implements IMcpTool
             JsonElement success = obj.get("success"); //$NON-NLS-1$
             JsonElement status = obj.get(CleanProjectJobs.KEY_STATUS);
             JsonElement id = obj.get(CleanProjectJobs.KEY_JOB_ID);
-            if (success != null && success.isJsonPrimitive() && success.getAsBoolean() && status != null
-                && status.isJsonPrimitive() && "running".equals(status.getAsString()) && id != null //$NON-NLS-1$
-                && id.isJsonPrimitive())
+            if (isPrimitive(success) && success.getAsBoolean() && isPrimitive(status)
+                && "running".equals(status.getAsString()) && isPrimitive(id)) //$NON-NLS-1$
             {
                 return ToolResult.error("The revalidation clean is still running as job " + id.getAsString() //$NON-NLS-1$
                     + "; its result is not known yet. Poll get_job_status with this jobId.") //$NON-NLS-1$
@@ -406,6 +407,11 @@ public class CleanProjectTool implements IMcpTool
             return answer;
         }
         return answer;
+    }
+
+    private static boolean isPrimitive(JsonElement value)
+    {
+        return value != null && value.isJsonPrimitive();
     }
 
     /** Runs the whole clean for one request; production is {@link #cleanProjectImpl}, tests substitute a latch. */
@@ -455,7 +461,7 @@ public class CleanProjectTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Activator.logWarning("Could not read the configuration family of the projects to clean: " + e); //$NON-NLS-1$
+            Log.warning("Could not read the configuration family of the projects to clean: " + e); //$NON-NLS-1$
             return cleanBuildNotStarted("the state of the projects of the same configuration could not be read (" //$NON-NLS-1$
                 + PlatformFailures.describe(e) + ")").toJson(); //$NON-NLS-1$
         }
@@ -536,12 +542,12 @@ public class CleanProjectTool implements IMcpTool
         {
             hooks.progress().accept("Resolving the projects to clean"); //$NON-NLS-1$
             CleanRequest request = PLATFORM.call(realRemainingMs(deadline), () -> {
-                IDtProjectManager manager = Activator.getDefault().getDtProjectManager();
+                IDtProjectManager manager = EdtAccess.projects().getDtProjectManager();
                 CleanCollection collection = new CleanCollection();
                 // #1106: no separate named-target "is building" gate - the family gate below covers the target itself,
                 // and the old one refused a stranded context (reason CONTEXT_STARTING) that clean_project recovers.
                 collection = collectProjectsToClean(projectName, manager);
-                IWorkspaceOrchestrator orchestrator = Activator.getDefault().getWorkspaceOrchestrator();
+                IWorkspaceOrchestrator orchestrator = EdtAccess.projects().getWorkspaceOrchestrator();
                 CleanFamilyPreflight.Platform family = new FamilyPlatform(manager, orchestrator);
                 if (collection.error == null)
                 {
@@ -550,7 +556,7 @@ public class CleanProjectTool implements IMcpTool
                     collection.error = familyAdmission(collection.projectsToClean, family);
                 }
                 return new CleanRequest(collection, new RestartSupport(manager, orchestrator,
-                    Activator.getDefault().getDtProjectLifecycleBootstrap()), family);
+                    EdtAccess.projects().getDtProjectLifecycleBootstrap()), family);
             });
             if (request.collection.error != null)
             {
@@ -571,7 +577,7 @@ public class CleanProjectTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error during project clean", e); //$NON-NLS-1$
+            Log.error("Error during project clean", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
     }
@@ -667,85 +673,169 @@ public class CleanProjectTool implements IMcpTool
                 return scope;
             });
             checkInterrupted();
-            RestartJobFailureSignal failure = scope.failure;
-            // A restart of an earlier target can stop and start a later one before its own CLEAN_BUILD: evidence
-            // of a restart counts for a project only from the moment the clean that owes it begins.
-            String cleanError = runCleanPhase(collection.projectsToClean, cleanTimeoutMs, (info, monitor) -> {
-                // A dependent already watched for an earlier target may now belong to this one too.
-                scope.join(support.currentDependents(scope), support::prepare);
-                CleanRestartEpoch epoch = info.lifecycleApplicable ? support.beginClean(info, failure) : null;
-                try
-                {
-                    scope.cleanBegins(info, epoch);
-                    action.clean(info, monitor);
-                    if (epoch != null)
-                    {
-                        epoch.buildReturned(info.dtProject, monitor);
-                    }
-                }
-                finally
-                {
-                    if (epoch != null)
-                    {
-                        epoch.endBuild();
-                    }
-                }
-                report.cleaned.add(info.name);
-                hooks.progress().accept("CLEAN_BUILD of '" + info.name + "' returned"); //$NON-NLS-1$ //$NON-NLS-2$
-            }, () -> budget.getAsLong(), hooks, info -> {
-                if (!report.committed)
-                {
-                    hooks.progress().accept("Waiting for a pending restart of " + scope.names() //$NON-NLS-1$
-                        + " before the first CLEAN_BUILD"); //$NON-NLS-1$
-                }
-                boolean drained = restartsDrained(scope, support, budget, report.committed);
-                if (Thread.currentThread().isInterrupted())
-                {
-                    return report.interrupted(!report.committed);
-                }
-                if (drained)
-                {
-                    if (report.committed)
-                    {
-                        // The drain above governs the later targets of a clean-all.
-                        return null;
-                    }
-                    // #1106: re-read the family right before the first CLEAN_BUILD. After it, the family is busy by
-                    // this call's own restart.
-                    String refused = probe(budget.getAsLong(),
-                        () -> familyAdmission.apply(collection.projectsToClean), FAMILY_UNREAD);
-                    if (refused != null)
-                    {
-                        return refused;
-                    }
-                    // The commit point: from here a CLEAN_BUILD is handed to EDT and cannot be taken back.
-                    if (!hooks.commit().getAsBoolean())
-                    {
-                        return cleanBuildNotStarted("the job was cancelled or its budget expired before the first " //$NON-NLS-1$
-                            + "CLEAN_BUILD").toJson(); //$NON-NLS-1$
-                    }
-                    report.committed = true;
-                    hooks.progress().accept("Committed: the CLEAN_BUILD of '" + info.name //$NON-NLS-1$
-                        + "' is handed to EDT; unsaved model edits are discarded. cancel_job can no longer stop " //$NON-NLS-1$
-                        + "the clean."); //$NON-NLS-1$
-                    return null;
-                }
-                if (!report.committed)
-                {
-                    return cleanBuildNotStarted("a restart of the project services of " + scope.names() //$NON-NLS-1$
-                        + " is pending or its state could not be established") //$NON-NLS-1$
-                            .toJson();
-                }
-                report.restartJobsFinished = Boolean.FALSE;
-                report.observe(snapshotsWithin(scope, support, budget.getAsLong()));
-                return report.restartsNotDrained(info);
-            });
+            CleanLifecycle lifecycle = new CleanLifecycle(report, support, budget, hooks);
+            String cleanError = runCleanPhase(collection.projectsToClean, cleanTimeoutMs,
+                (info, monitor) -> lifecycle.clean(info, monitor, action), budget, hooks,
+                info -> lifecycle.admit(info, familyAdmission));
             if (cleanError != null)
             {
                 return cleanError;
             }
             report.cleanCompleted = !collection.projectsToClean.isEmpty();
             checkInterrupted();
+            lifecycle.awaitRestarts();
+            lifecycle.recoverDependents(cleanTimeoutMs);
+            // A plain expiry has no failed-job evidence authorising recovery (#1106 replaces #349).
+            // Never issue another CLEAN_IMPORT over a queued or still running restart.
+            if (report.incomplete() && report.recoveryAttempted.isEmpty())
+            {
+                return report.lifecycleError();
+            }
+            return lifecycle.verifyCompletion();
+        }
+        catch (Exception e)
+        {
+            if (e instanceof InterruptedException || Thread.currentThread().isInterrupted())
+            {
+                return report.interrupted();
+            }
+            Log.error("Error during project clean", e); //$NON-NLS-1$
+            if (!report.committed)
+            {
+                return cleanBuildNotStarted(PlatformFailures.describe(e)).toJson();
+            }
+            return report.cleanCompleted ? report.unverified(e) : report.cleanPhaseFailed(e);
+        }
+        finally
+        {
+            cleanupScope(scope, budget);
+        }
+    }
+
+    private static void cleanupScope(RestartScope scope, LongSupplier budget)
+    {
+        boolean interrupted = Thread.currentThread().isInterrupted();
+        try
+        {
+            CountDownLatch cleaned = PLATFORM.cleanup(scope::cleanup);
+            if (!interrupted)
+            {
+                cleaned.await(budget.getAsLong(), TimeUnit.MILLISECONDS);
+            }
+        }
+        catch (InterruptedException e)
+        {
+            interrupted = true;
+        }
+        finally
+        {
+            if (interrupted)
+            {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** One invocation owns its restart evidence, report and shared deadline across every target. */
+    private static final class CleanLifecycle
+    {
+        private final CleanReport report;
+        private final RestartScope scope;
+        private final RestartJobFailureSignal failure;
+        private final RestartSupport support;
+        private final LongSupplier budget;
+        private final CleanJobHooks hooks;
+
+        CleanLifecycle(CleanReport report, RestartSupport support, LongSupplier budget, CleanJobHooks hooks)
+        {
+            this.report = report;
+            this.scope = report.scope;
+            this.failure = scope.failure;
+            this.support = support;
+            this.budget = budget;
+            this.hooks = hooks;
+        }
+
+        private void clean(ProjectCleanInfo info, IProgressMonitor monitor, ICleanAction action) throws CoreException
+        {
+            // A restart of an earlier target can stop and start a later one before its own CLEAN_BUILD: evidence
+            // of a restart counts for a project only from the moment the clean that owes it begins.
+            // A dependent already watched for an earlier target may now belong to this one too.
+            scope.join(support.currentDependents(scope), support::prepare);
+            CleanRestartEpoch epoch = info.lifecycleApplicable ? support.beginClean(info, failure) : null;
+            try
+            {
+                scope.cleanBegins(info, epoch);
+                action.clean(info, monitor);
+                if (epoch != null)
+                {
+                    epoch.buildReturned(info.dtProject, monitor);
+                }
+            }
+            finally
+            {
+                if (epoch != null)
+                {
+                    epoch.endBuild();
+                }
+            }
+            report.cleaned.add(info.name);
+            hooks.progress().accept("CLEAN_BUILD of '" + info.name + "' returned"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        private String admit(ProjectCleanInfo info, Function<List<ProjectCleanInfo>, String> familyAdmission)
+        {
+            if (!report.committed)
+            {
+                hooks.progress().accept("Waiting for a pending restart of " + scope.names() //$NON-NLS-1$
+                    + " before the first CLEAN_BUILD"); //$NON-NLS-1$
+            }
+            boolean drained = restartsDrained(scope, support, budget, report.committed);
+            if (Thread.currentThread().isInterrupted())
+            {
+                return report.interrupted(!report.committed);
+            }
+            if (drained)
+            {
+                // The drain alone governs later targets of a clean-all.
+                return report.committed ? null : commitFirstBuild(info, familyAdmission);
+            }
+            if (!report.committed)
+            {
+                return cleanBuildNotStarted("a restart of the project services of " + scope.names() //$NON-NLS-1$
+                    + " is pending or its state could not be established") //$NON-NLS-1$
+                        .toJson();
+            }
+            report.restartJobsFinished = Boolean.FALSE;
+            report.observe(snapshotsWithin(scope, support, budget.getAsLong()));
+            return report.restartsNotDrained(info);
+        }
+
+        private String commitFirstBuild(ProjectCleanInfo info, Function<List<ProjectCleanInfo>, String> familyAdmission)
+        {
+            // #1106: re-read the family right before the first CLEAN_BUILD. After it, the family is busy by
+            // this call's own restart.
+            String refused = probe(budget.getAsLong(),
+                () -> familyAdmission.apply(report.collection.projectsToClean), FAMILY_UNREAD);
+            if (refused != null)
+            {
+                return refused;
+            }
+            // The commit point: from here a CLEAN_BUILD is handed to EDT and cannot be taken back.
+            if (!hooks.commit().getAsBoolean())
+            {
+                return cleanBuildNotStarted("the job was cancelled or its budget expired before the first " //$NON-NLS-1$
+                    + "CLEAN_BUILD").toJson(); //$NON-NLS-1$
+            }
+            report.committed = true;
+            hooks.progress().accept("Committed: the CLEAN_BUILD of '" + info.name //$NON-NLS-1$
+                + "' is handed to EDT; unsaved model edits are discarded. cancel_job can no longer stop " //$NON-NLS-1$
+                + "the clean."); //$NON-NLS-1$
+            return null;
+        }
+
+        private void awaitRestarts() throws InterruptedException
+        {
             hooks.progress().accept("Waiting for the restart of " + scope.names()); //$NON-NLS-1$
             for (RestartProject project : scope.all())
             {
@@ -757,44 +847,53 @@ public class CleanProjectTool implements IMcpTool
                     checkInterrupted();
                 }
             }
+            observeRestarts();
+        }
+
+        private void observeRestarts() throws InterruptedException
+        {
             report.restartJobsFinished = awaitRecordedRestarts(scope, support, budget);
             checkInterrupted();
             report.observe(snapshotsWithin(scope, support, budget.getAsLong()));
             checkInterrupted();
-            if (Boolean.TRUE.equals(report.restartJobsFinished) && failure.hasFailed()
-                && report.snapshots.stream().noneMatch(RestartSnapshot::pendingOrUnknown)
-                && !Thread.currentThread().isInterrupted() && budget.getAsLong() > 0)
-            {
-                for (RestartSnapshot snapshot : report.snapshots)
-                {
-                    IProject resource = snapshot.project.info.project;
-                    // Only a STOPPED from its own failed job can authorize this dependent's recovery.
-                    if (scope.siblings.contains(snapshot.project) && Boolean.FALSE.equals(snapshot.started)
-                        && probe(budget.getAsLong(), () -> snapshot.project.canRecover()
-                            && !failure.hasForeignCompletion() && resource != null
-                            && resource.exists() && resource.isOpen(), false))
-                    {
-                        report.recoveryAttempted.add(snapshot.project.info);
-                    }
-                    checkInterrupted();
-                }
-                hooks.progress().accept("Recovery start of " + report.recoveryAttempted.stream() //$NON-NLS-1$
-                    .map(info -> info.name).toList());
-                report.recoveryNote = recover(report,
-                    Math.min(cleanTimeoutMs, budget.getAsLong()), support, scope, hooks);
-                checkInterrupted();
-                report.restartJobsFinished = awaitRecordedRestarts(scope, support, budget);
-                checkInterrupted();
-                report.observe(snapshotsWithin(scope, support, budget.getAsLong()));
-                checkInterrupted();
-            }
-            // A plain expiry has no failed-job evidence authorising recovery (#1106 replaces #349).
-            // Never issue another CLEAN_IMPORT over a queued or still running restart.
-            if (report.incomplete() && report.recoveryAttempted.isEmpty())
-            {
-                return report.lifecycleError();
-            }
+        }
 
+        private void recoverDependents(long cleanTimeoutMs) throws InterruptedException
+        {
+            if (!Boolean.TRUE.equals(report.restartJobsFinished) || !failure.hasFailed()
+                || report.snapshots.stream().anyMatch(RestartSnapshot::pendingOrUnknown)
+                || Thread.currentThread().isInterrupted() || budget.getAsLong() <= 0)
+            {
+                return;
+            }
+            for (RestartSnapshot snapshot : report.snapshots)
+            {
+                if (recoverable(snapshot))
+                {
+                    report.recoveryAttempted.add(snapshot.project.info);
+                }
+                checkInterrupted();
+            }
+            hooks.progress().accept("Recovery start of " + report.recoveryAttempted.stream() //$NON-NLS-1$
+                .map(info -> info.name).toList());
+            report.recoveryNote = recover(report,
+                Math.min(cleanTimeoutMs, budget.getAsLong()), support, scope, hooks);
+            checkInterrupted();
+            observeRestarts();
+        }
+
+        private boolean recoverable(RestartSnapshot snapshot)
+        {
+            IProject resource = snapshot.project.info.project;
+            // Only a STOPPED from its own failed job can authorize this dependent's recovery.
+            return scope.siblings.contains(snapshot.project) && Boolean.FALSE.equals(snapshot.started)
+                && probe(budget.getAsLong(), () -> snapshot.project.canRecover()
+                    && !failure.hasForeignCompletion() && resource != null
+                    && resource.exists() && resource.isOpen(), false);
+        }
+
+        private String verifyCompletion() throws InterruptedException
+        {
             // I10: success is decided only on a reading of the scope that a later reading, taken after every read
             // that can widen the scope or block (derived data, the P7 scan), repeats unchanged. A dependent that
             // joined or a context that restarted meanwhile is read - and its derived data fenced - again.
@@ -812,11 +911,7 @@ public class CleanProjectTool implements IMcpTool
                 {
                     return report.lifecycleError();
                 }
-                // A dependent that EDT unregistered before this call (a failed restart, a closed base) is in no
-                // restart this call can confirm, yet it is not available: the clean is not complete for it either.
-                DependentReading candidates = probe(budget.getAsLong(), () -> support.unstartedDependents(scope),
-                    null);
-                checkInterrupted();
+                DependentReading candidates = readDependents();
                 if (candidates == null || !candidates.unstarted.isEmpty())
                 {
                     return report.dependentsNotStarted(candidates == null ? null : candidates.unstarted);
@@ -826,68 +921,49 @@ public class CleanProjectTool implements IMcpTool
                 {
                     return report.derivedDataError();
                 }
-                hooks.progress().accept("Verifying the final scope"); //$NON-NLS-1$
-                List<RestartSnapshot> fence = snapshotsWithin(scope, support, budget.getAsLong());
-                checkInterrupted();
-                // The graph alone misses a project that opened but has no IDtProject yet. P7's workspace
-                // candidates are part of the reading too, including closed and unregistered projects.
-                DependentReading candidateFence = probe(budget.getAsLong(),
-                    () -> support.unstartedDependents(scope), null);
-                checkInterrupted();
-                if (candidateFence == null || !candidateFence.unstarted.isEmpty())
+                String result = verifyFence(decided, candidates, round);
+                if (result != null)
                 {
-                    return report.dependentsNotStarted(candidateFence == null ? null : candidateFence.unstarted);
-                }
-                // The repeated P7 scan can block or register a dependent itself: close its graph/generation fence.
-                List<RestartSnapshot> finalFence = snapshotsWithin(scope, support, budget.getAsLong());
-                checkInterrupted();
-                boolean candidatesStable = candidates.candidates.equals(candidateFence.candidates);
-                if (sameReading(decided, fence) && sameReading(fence, finalFence) && candidatesStable)
-                {
-                    return report.success();
-                }
-                report.observe(unsettled(decided, finalFence));
-                if (round >= SCOPE_READ_ROUNDS)
-                {
-                    return candidatesStable ? report.lifecycleError() : report.dependentsNotStarted(null);
+                    return result;
                 }
             }
         }
-        catch (Exception e)
+
+        private DependentReading readDependents() throws InterruptedException
         {
-            if (e instanceof InterruptedException || Thread.currentThread().isInterrupted())
-            {
-                return report.interrupted();
-            }
-            Activator.logError("Error during project clean", e); //$NON-NLS-1$
-            if (!report.committed)
-            {
-                return cleanBuildNotStarted(PlatformFailures.describe(e)).toJson();
-            }
-            return report.cleanCompleted ? report.unverified(e) : report.cleanPhaseFailed(e);
+            DependentReading reading = probe(budget.getAsLong(), () -> support.unstartedDependents(scope), null);
+            checkInterrupted();
+            return reading;
         }
-        finally
+
+        /** A null result requests another full measurement after a change to the scope or its generation. */
+        private String verifyFence(List<RestartSnapshot> decided, DependentReading candidates, int round)
+            throws InterruptedException
         {
-            boolean interrupted = Thread.currentThread().isInterrupted();
-            try
+            hooks.progress().accept("Verifying the final scope"); //$NON-NLS-1$
+            List<RestartSnapshot> fence = snapshotsWithin(scope, support, budget.getAsLong());
+            checkInterrupted();
+            // The graph alone misses a project that opened but has no IDtProject yet. P7's workspace
+            // candidates are part of the reading too, including closed and unregistered projects.
+            DependentReading candidateFence = readDependents();
+            if (candidateFence == null || !candidateFence.unstarted.isEmpty())
             {
-                CountDownLatch cleaned = PLATFORM.cleanup(scope::cleanup);
-                if (!interrupted)
-                {
-                    cleaned.await(budget.getAsLong(), TimeUnit.MILLISECONDS);
-                }
+                return report.dependentsNotStarted(candidateFence == null ? null : candidateFence.unstarted);
             }
-            catch (InterruptedException e)
+            // The repeated P7 scan can block or register a dependent itself: close its graph/generation fence.
+            List<RestartSnapshot> finalFence = snapshotsWithin(scope, support, budget.getAsLong());
+            checkInterrupted();
+            boolean candidatesStable = candidates.candidates.equals(candidateFence.candidates);
+            if (sameReading(decided, fence) && sameReading(fence, finalFence) && candidatesStable)
             {
-                interrupted = true;
+                return report.success();
             }
-            finally
+            report.observe(unsettled(decided, finalFence));
+            if (round >= SCOPE_READ_ROUNDS)
             {
-                if (interrupted)
-                {
-                    Thread.currentThread().interrupt();
-                }
+                return candidatesStable ? report.lifecycleError() : report.dependentsNotStarted(null);
             }
+            return null;
         }
     }
 
@@ -1113,8 +1189,7 @@ public class CleanProjectTool implements IMcpTool
             }
         }
         Boolean after = support.scopePending(scope);
-        Boolean pending = Boolean.TRUE.equals(before) || Boolean.TRUE.equals(after) ? Boolean.TRUE
-            : before == null || after == null ? null : Boolean.FALSE;
+        Boolean pending = pendingAcrossRead(before, after);
         boolean unproven = !scope.receiptsRecorded() || scope.failure.hasForeignCompletion();
         List<RestartSnapshot> snapshots = new ArrayList<>();
         for (RestartProject project : projects)
@@ -1124,6 +1199,15 @@ public class CleanProjectTool implements IMcpTool
                 : RestartSnapshot.notApplicable(project));
         }
         return snapshots;
+    }
+
+    private static Boolean pendingAcrossRead(Boolean before, Boolean after)
+    {
+        if (Boolean.TRUE.equals(before) || Boolean.TRUE.equals(after))
+        {
+            return Boolean.TRUE;
+        }
+        return before == null || after == null ? null : Boolean.FALSE;
     }
 
     /** What one reading of a project's context proves, given the generation it was read in. */
@@ -1349,13 +1433,7 @@ public class CleanProjectTool implements IMcpTool
             {
                 if (snapshot.incomplete())
                 {
-                    Map<String, Object> state = new LinkedHashMap<>();
-                    state.put("project", snapshot.project.info.name); //$NON-NLS-1$
-                    state.put("contextStarted", //$NON-NLS-1$
-                        snapshot.started == null ? "unknown" : snapshot.started); //$NON-NLS-1$
-                    state.put("restartPending", //$NON-NLS-1$
-                        snapshot.pending == null ? "unknown" : snapshot.pending); //$NON-NLS-1$
-                    states.add(state);
+                    states.add(snapshot.state());
                 }
             }
             return states;
@@ -1382,24 +1460,7 @@ public class CleanProjectTool implements IMcpTool
             {
                 result.put("phase", phase); //$NON-NLS-1$
             }
-            if (!snapshots.isEmpty())
-            {
-                List<String> notRestarted = new ArrayList<>();
-                Map<String, Object> waits = new LinkedHashMap<>();
-                for (RestartSnapshot snapshot : snapshots)
-                {
-                    RestartProject project = snapshot.project;
-                    waits.put(project.info.name,
-                        project.waitCompleted == null ? "unavailable" : project.waitCompleted); //$NON-NLS-1$
-                    if (snapshot.incomplete())
-                    {
-                        notRestarted.add(project.info.name);
-                    }
-                }
-                result.put("notRestarted", notRestarted) //$NON-NLS-1$
-                    .put("restartStates", restartStates()) //$NON-NLS-1$
-                    .put("lifecycleWaits", waits); //$NON-NLS-1$
-            }
+            appendRestartStates(result);
             if (restartJobsFinished != null)
             {
                 result.put("restartJobsFinished", restartJobsFinished.booleanValue()); //$NON-NLS-1$
@@ -1419,6 +1480,29 @@ public class CleanProjectTool implements IMcpTool
                     .put("dependentsStillBuilding", dependentsStillBuilding); //$NON-NLS-1$
             }
             return result.toJson();
+        }
+
+        private void appendRestartStates(ToolResult result)
+        {
+            if (snapshots.isEmpty())
+            {
+                return;
+            }
+            List<String> notRestarted = new ArrayList<>();
+            Map<String, Object> waits = new LinkedHashMap<>();
+            for (RestartSnapshot snapshot : snapshots)
+            {
+                RestartProject project = snapshot.project;
+                waits.put(project.info.name,
+                    project.waitCompleted == null ? "unavailable" : project.waitCompleted); //$NON-NLS-1$
+                if (snapshot.incomplete())
+                {
+                    notRestarted.add(project.info.name);
+                }
+            }
+            result.put("notRestarted", notRestarted) //$NON-NLS-1$
+                .put("restartStates", restartStates()) //$NON-NLS-1$
+                .put("lifecycleWaits", waits); //$NON-NLS-1$
         }
 
         String success()
@@ -1464,6 +1548,17 @@ public class CleanProjectTool implements IMcpTool
         {
             return project.info.lifecycleApplicable ? new RestartSnapshot(project, started,
                 Boolean.TRUE.equals(pending) ? Boolean.TRUE : null, generation) : this;
+        }
+
+        Map<String, Object> state()
+        {
+            Map<String, Object> state = new LinkedHashMap<>();
+            state.put("project", project.info.name); //$NON-NLS-1$
+            state.put("contextStarted", //$NON-NLS-1$
+                started == null ? "unknown" : started); //$NON-NLS-1$
+            state.put("restartPending", //$NON-NLS-1$
+                pending == null ? "unknown" : pending); //$NON-NLS-1$
+            return state;
         }
 
         boolean pendingOrUnknown()
@@ -1517,7 +1612,7 @@ public class CleanProjectTool implements IMcpTool
         {
             if (!admissionNote.get().isEmpty())
             {
-                Activator.logWarning(admissionNote.get());
+                Log.warning(admissionNote.get());
             }
             return admissionNote.get();
         }
@@ -1528,7 +1623,7 @@ public class CleanProjectTool implements IMcpTool
             + (result.getFailure() == null ? "" : ": " + result.getFailure().getMessage()) //$NON-NLS-1$ //$NON-NLS-2$
             + (mayStillRun ? "; it may still be running in EDT." : ".") //$NON-NLS-1$ //$NON-NLS-2$
             + " Check list_projects before retrying."; //$NON-NLS-1$
-        Activator.logWarning(note);
+        Log.warning(note);
         return note;
     }
 
@@ -1553,14 +1648,12 @@ public class CleanProjectTool implements IMcpTool
         {
             for (ProjectCleanInfo info : projects)
             {
-                if (monitor.isCanceled() || System.nanoTime() >= deadline)
+                if (recoveryExpired(monitor, deadline))
                 {
                     break;
                 }
-                IProject project = info.project;
                 // Both the candidate snapshot and the earlier restart-job drain can be stale.
-                if (info.dtProject == null || project == null || !project.exists() || !project.isOpen()
-                    || !Boolean.FALSE.equals(support.contextStarted(info)))
+                if (!stillStopped(info, support))
                 {
                     continue;
                 }
@@ -1571,36 +1664,11 @@ public class CleanProjectTool implements IMcpTool
                         + "jobs became pending or unobservable before a recovery start. " //$NON-NLS-1$
                         + "Check list_projects before retrying."; //$NON-NLS-1$
                 }
-                if (monitor.isCanceled() || System.nanoTime() >= deadline)
+                if (recoveryExpired(monitor, deadline))
                 {
                     break;
                 }
-                RestartProject candidate = scope.siblings.stream().filter(member -> member.info == info)
-                    .findFirst().orElseThrow();
-                if (!candidate.canRecover())
-                {
-                    continue;
-                }
-                CleanRestartEpoch owner = candidate.recoveryOwner;
-                var request = new WorkspaceProjectStartRequest(project, ProjectStartType.CLEAN_IMPORT);
-                var attempt = owner.beginRecovery(info.name, request);
-                if (attempt == null)
-                {
-                    continue;
-                }
-                boolean completed = false;
-                try
-                {
-                    if (support.recover(info, request, monitor) == info.dtProject)
-                    {
-                        long remaining = Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
-                        completed = support.awaitStarted(attempt, remaining);
-                    }
-                }
-                finally
-                {
-                    owner.endRecovery(attempt, completed);
-                }
+                startRecovery(info, scope, support, monitor, deadline);
             }
             return ""; //$NON-NLS-1$
         }
@@ -1608,6 +1676,49 @@ public class CleanProjectTool implements IMcpTool
         {
             // A timed-out caller cannot release a lock owned by work still running in EDT.
             RECOVERY_LOCK.unlock();
+        }
+    }
+
+    private static boolean recoveryExpired(IProgressMonitor monitor, long deadline)
+    {
+        return monitor.isCanceled() || System.nanoTime() >= deadline;
+    }
+
+    private static boolean stillStopped(ProjectCleanInfo info, RestartSupport support)
+    {
+        IProject project = info.project;
+        return info.dtProject != null && project != null && project.exists() && project.isOpen()
+            && Boolean.FALSE.equals(support.contextStarted(info));
+    }
+
+    private static void startRecovery(ProjectCleanInfo info, RestartScope scope, RestartSupport support,
+        IProgressMonitor monitor, long deadline) throws InterruptedException
+    {
+        RestartProject candidate = scope.siblings.stream().filter(member -> member.info == info)
+            .findFirst().orElseThrow();
+        if (!candidate.canRecover())
+        {
+            return;
+        }
+        CleanRestartEpoch owner = candidate.recoveryOwner;
+        var request = new WorkspaceProjectStartRequest(info.project, ProjectStartType.CLEAN_IMPORT);
+        var attempt = owner.beginRecovery(info.name, request);
+        if (attempt == null)
+        {
+            return;
+        }
+        boolean completed = false;
+        try
+        {
+            if (support.recover(info, request, monitor) == info.dtProject)
+            {
+                long remaining = Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
+                completed = support.awaitStarted(attempt, remaining);
+            }
+        }
+        finally
+        {
+            owner.endRecovery(attempt, completed);
         }
     }
 
@@ -1852,7 +1963,11 @@ public class CleanProjectTool implements IMcpTool
                 collection.projectNamesList.add(project.getName());
             }
         }
+        collectSkippedProjects(collection, workspaceProjects);
+    }
 
+    private static void collectSkippedProjects(CleanCollection collection, Supplier<IProject[]> workspaceProjects)
+    {
         // The enumeration above is over DT projects, so an EDT project EDT never started is not in
         // it at all - and 'clean all' used to answer "completed" without ever mentioning it. Name
         // the ones it skipped instead of leaving them out of the account (issue #647).
@@ -2017,23 +2132,7 @@ public class CleanProjectTool implements IMcpTool
         {
             targets.putIfAbsent(info.name, info);
         }
-        for (ProjectCleanInfo info : targets.values())
-        {
-            if (info.dtProject != null)
-            {
-                for (IDtProject dependent : restartScope.apply(info.dtProject))
-                {
-                    String name = RestartSupport.graphName(dependent);
-                    scope.restartedBy.computeIfAbsent(info.name,
-                        target -> new java.util.concurrent.CopyOnWriteArraySet<>()).add(name);
-                    if (!targets.containsKey(name))
-                    {
-                        siblings.putIfAbsent(name, new ProjectCleanInfo(
-                            dependent.getWorkspaceProject(), dependent, name));
-                    }
-                }
-            }
-        }
+        discoverSiblings(scope, targets, siblings, restartScope);
         try
         {
             for (ProjectCleanInfo info : targets.values())
@@ -2050,6 +2149,29 @@ public class CleanProjectTool implements IMcpTool
         {
             scope.cleanup();
             throw e;
+        }
+    }
+
+    private static void discoverSiblings(RestartScope scope, Map<String, ProjectCleanInfo> targets,
+        Map<String, ProjectCleanInfo> siblings, Function<IDtProject, Collection<IDtProject>> restartScope)
+    {
+        for (ProjectCleanInfo info : targets.values())
+        {
+            if (info.dtProject == null)
+            {
+                continue;
+            }
+            for (IDtProject dependent : restartScope.apply(info.dtProject))
+            {
+                String name = RestartSupport.graphName(dependent);
+                scope.restartedBy.computeIfAbsent(info.name,
+                    target -> new java.util.concurrent.CopyOnWriteArraySet<>()).add(name);
+                if (!targets.containsKey(name))
+                {
+                    siblings.putIfAbsent(name, new ProjectCleanInfo(
+                        dependent.getWorkspaceProject(), dependent, name));
+                }
+            }
         }
     }
 
@@ -2182,7 +2304,7 @@ public class CleanProjectTool implements IMcpTool
                 }
                 catch (RuntimeException e)
                 {
-                    Activator.logWarning("Could not watch the restart of '" + info.name //$NON-NLS-1$
+                    Log.warning("Could not watch the restart of '" + info.name //$NON-NLS-1$
                         + "': " + e.getMessage()); //$NON-NLS-1$
                 }
                 RestartProject project = watch(info, waiter);
@@ -2402,6 +2524,17 @@ public class CleanProjectTool implements IMcpTool
                 return known.containsKey(name) ? null
                     : new ProjectCleanInfo(parent.getWorkspaceProject(), parent, name);
             }
+            return declaredBaseOf(info, known);
+        }
+
+        private static boolean manifestAbsent(IProject project)
+        {
+            var manifest = project.getFile(ProjectManifest.DT_PROJECT_MANIFEST);
+            return manifest != null && !manifest.exists();
+        }
+
+        private ProjectCleanInfo declaredBaseOf(ProjectCleanInfo info, Map<String, ProjectCleanInfo> known)
+        {
             if (info.project == null || !info.project.isAccessible())
             {
                 return null; // A closed or deleted project is restarted by nobody.
@@ -2409,8 +2542,7 @@ public class CleanProjectTool implements IMcpTool
             ExtensionOriginUtils.DeclaredBase declared = declaredBase(info.project);
             if (declared.state() == ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE)
             {
-                var manifest = info.project.getFile(ProjectManifest.DT_PROJECT_MANIFEST);
-                if (manifest == null || manifest.exists())
+                if (!manifestAbsent(info.project))
                 {
                     throw new IllegalStateException("Cannot read the base of " + info.name); //$NON-NLS-1$
                 }
@@ -2466,37 +2598,43 @@ public class CleanProjectTool implements IMcpTool
                     {
                         continue;
                     }
-                    try
-                    {
-                        if (!project.isOpen())
-                        {
-                            candidates.put(name, new DependentCandidate(false, null, null));
-                            continue;
-                        }
-                        RegisteredParent parent = registeredParent(project);
-                        if (!dependsOnTarget(project, targets, parent.name))
-                        {
-                            continue;
-                        }
-                        Boolean started = contextStarted(new ProjectCleanInfo(project, null, name));
-                        candidates.put(name, new DependentCandidate(true, parent, started));
-                        if (!Boolean.TRUE.equals(started))
-                        {
-                            unstarted.put(name, started);
-                        }
-                    }
-                    catch (RuntimeException e)
-                    {
-                        unstarted.put(name, null); // Unreadable: it may be a dependent.
-                    }
+                    readCandidate(project, name, targets, candidates, unstarted);
                 }
                 return new DependentReading(unstarted, candidates);
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not read the dependents of the cleaned projects: " //$NON-NLS-1$
+                Log.warning("Could not read the dependents of the cleaned projects: " //$NON-NLS-1$
                     + e.getMessage());
                 return null;
+            }
+        }
+
+        private void readCandidate(IProject project, String name, java.util.Set<String> targets,
+            Map<String, DependentCandidate> candidates, Map<String, Boolean> unstarted)
+        {
+            try
+            {
+                if (!project.isOpen())
+                {
+                    candidates.put(name, new DependentCandidate(false, null, null));
+                    return;
+                }
+                RegisteredParent parent = registeredParent(project);
+                if (!dependsOnTarget(project, targets, parent.name))
+                {
+                    return;
+                }
+                Boolean started = contextStarted(new ProjectCleanInfo(project, null, name));
+                candidates.put(name, new DependentCandidate(true, parent, started));
+                if (!Boolean.TRUE.equals(started))
+                {
+                    unstarted.put(name, started);
+                }
+            }
+            catch (RuntimeException e)
+            {
+                unstarted.put(name, null); // Unreadable: it may be a dependent.
             }
         }
 
@@ -2590,7 +2728,7 @@ public class CleanProjectTool implements IMcpTool
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not read the restart scope: " + e.getMessage()); //$NON-NLS-1$
+                Log.warning("Could not read the restart scope: " + e.getMessage()); //$NON-NLS-1$
                 return null;
             }
         }
@@ -2636,7 +2774,7 @@ public class CleanProjectTool implements IMcpTool
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not recover dependent project '" + info.name //$NON-NLS-1$
+                Log.warning("Could not recover dependent project '" + info.name //$NON-NLS-1$
                     + "': " + e.getMessage()); //$NON-NLS-1$
                 return null;
             }
@@ -2812,7 +2950,7 @@ public class CleanProjectTool implements IMcpTool
             String error = cleanOneBounded(info, Math.min(timeoutMs, remaining.getAsLong()), action, hooks);
             if (error != null)
             {
-                return completedAny ? ToolResult.markErrorWithUnknownMutationOutcome(error) : error;
+                return completedAny ? MutationMarkers.markErrorWithUnknownMutationOutcome(error) : error;
             }
             completedAny = true;
         }
@@ -2870,7 +3008,7 @@ public class CleanProjectTool implements IMcpTool
         if (failure != null)
         {
             // Same shape as the surrounding catch: the clean build failed for a real reason.
-            Activator.logError("Error during project clean", failure); //$NON-NLS-1$
+            Log.error("Error during project clean", failure); //$NON-NLS-1$
             return ToolResult.errorWithUnknownMutationOutcome(failure.getMessage()).toJson();
         }
         return null;
@@ -2983,7 +3121,7 @@ public class CleanProjectTool implements IMcpTool
      */
     private static void cleanSingleProject(IProject project, IProgressMonitor monitor) throws CoreException
     {
-        Activator.logInfo("Cleaning project (CLEAN_BUILD): " + project.getName()); //$NON-NLS-1$
+        Log.info("Cleaning project (CLEAN_BUILD): " + project.getName()); //$NON-NLS-1$
         
         // Step 1: Refresh from disk to detect external changes
         project.refreshLocal(IResource.DEPTH_INFINITE, monitor);
@@ -2992,7 +3130,7 @@ public class CleanProjectTool implements IMcpTool
         // which stops project context, clears all data, and reimports
         project.build(IncrementalProjectBuilder.CLEAN_BUILD, monitor);
         
-        Activator.logInfo("Clean build scheduled for: " + project.getName()); //$NON-NLS-1$
+        Log.info("Clean build scheduled for: " + project.getName()); //$NON-NLS-1$
     }
     
     /**

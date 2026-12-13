@@ -339,6 +339,12 @@ public final class MetadataCloneDestination
             // that the copy produces.
             return null;
         }
+        return describeMissingMember(uri, sourceNamespace, namespace, resolve, top);
+    }
+
+    private static String describeMissingMember(URI uri, String sourceNamespace, String namespace,
+        Function<URI, EObject> resolve, String top)
+    {
         boolean member = !BmUriUtil.isTopObjectUri(uri);
         String path = member ? BmUriUtil.extractContainmentPath(uri) : null;
         if (resolve.apply(retarget(namespace, top, path)) != null)

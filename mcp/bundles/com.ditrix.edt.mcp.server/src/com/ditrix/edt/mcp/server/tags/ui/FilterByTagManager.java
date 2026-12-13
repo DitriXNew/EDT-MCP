@@ -11,22 +11,15 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-import org.eclipse.core.commands.Command;
-import org.eclipse.core.commands.State;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.jface.viewers.ViewerFilter;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
-import org.eclipse.ui.IWorkbenchWindow;
-import org.eclipse.ui.PlatformUI;
-import org.eclipse.ui.commands.ICommandService;
-import org.eclipse.ui.handlers.RegistryToggleState;
 import org.eclipse.ui.navigator.CommonNavigator;
 import org.eclipse.ui.navigator.CommonViewer;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.tags.TagConstants;
 import com.ditrix.edt.mcp.server.tags.model.Tag;
 
 /**
@@ -35,35 +28,27 @@ import com.ditrix.edt.mcp.server.tags.model.Tag;
  * and stores the selected tags.
  */
 public class FilterByTagManager { // NOSONAR intentional singleton (Eclipse service / getInstance); a single instance is by design
-    
+
     private static FilterByTagManager instance;
-    
+
     /** Currently selected tags per project */
     private Map<IProject, Set<Tag>> selectedTags = new HashMap<>();
-    
+
     /** Whether filter is currently active */
     private boolean isFilterActive = false;
-    
+
     /** Whether to show only untagged objects */
     private boolean showUntaggedOnly = false;
-    
+
     /** The filter instance */
     private TagSearchFilter tagFilter;
-    
+
     private FilterByTagManager() {
         // Singleton - reset toggle state on creation (fresh start)
-        resetToggleState();
-    }
-    
-    /**
-     * Resets the toggle state of the filter command button to off.
-     * Called at startup to ensure button state matches actual filter state.
-     */
-    private void resetToggleState() {
         // Delay execution to ensure command service is available
-        org.eclipse.swt.widgets.Display.getDefault().asyncExec(() -> updateToggleState(false));
+        org.eclipse.swt.widgets.Display.getDefault().asyncExec(() -> TagFilterWorkbench.updateToggleState(false));
     }
-    
+
     /**
      * Gets the singleton instance.
      */
@@ -73,29 +58,29 @@ public class FilterByTagManager { // NOSONAR intentional singleton (Eclipse serv
         }
         return instance;
     }
-    
+
     /**
      * Opens the filter by tag dialog.
      */
     public void openFilterDialog() {
         Display.getDefault().asyncExec(() -> {
             try {
-                Shell shell = getActiveShell();
+                Shell shell = TagFilterWorkbench.getActiveShell();
                 if (shell == null) {
                     return;
                 }
-                
-                IV8ProjectManager projectManager = getV8ProjectManager();
+
+                IV8ProjectManager projectManager = TagFilterWorkbench.getV8ProjectManager();
                 if (projectManager == null) {
-                    Activator.logError("V8ProjectManager not available", null);
+                    Log.error("V8ProjectManager not available", null);
                     return;
                 }
-                
+
                 FilterByTagDialog dialog = new FilterByTagDialog(shell, projectManager);
                 dialog.setInitialSelection(selectedTags);
                 dialog.setInitialShowUntaggedOnly(showUntaggedOnly);
                 dialog.open();
-                
+
                 if (dialog.isFilterEnabled()) {
                     // Apply new filter
                     selectedTags = dialog.getSelectedTags();
@@ -112,27 +97,27 @@ public class FilterByTagManager { // NOSONAR intentional singleton (Eclipse serv
                     deactivateFilter();
                 }
                 // else: Cancel - do nothing
-                
+
             } catch (Exception e) {
-                Activator.logError("Error opening filter by tag dialog", e);
+                Log.error("Error opening filter by tag dialog", e);
             }
         });
     }
-    
+
     /**
      * Returns whether filter is currently active.
      */
     public boolean isFilterActive() {
         return isFilterActive;
     }
-    
+
     /**
      * Gets the currently selected tags.
      */
     public Map<IProject, Set<Tag>> getSelectedTags() {
         return new HashMap<>(selectedTags);
     }
-    
+
     /**
      * Gets selected tag names for a specific project.
      */
@@ -147,7 +132,7 @@ public class FilterByTagManager { // NOSONAR intentional singleton (Eclipse serv
         }
         return names;
     }
-    
+
     /**
      * Checks if a tag is selected for a project.
      */
@@ -163,32 +148,32 @@ public class FilterByTagManager { // NOSONAR intentional singleton (Eclipse serv
         }
         return false;
     }
-    
+
     /**
      * Activates the tag filter on the navigator.
      */
     private void activateFilter() {
-        CommonNavigator navigator = getNavigator();
+        CommonNavigator navigator = TagFilterWorkbench.getNavigator();
         if (navigator == null) {
             return;
         }
-        
+
         CommonViewer viewer = navigator.getCommonViewer();
         if (viewer == null) {
             return;
         }
-        
+
         // Calculate matching FQNs based on selected tags
         if (tagFilter == null) {
             tagFilter = new TagSearchFilter();
         }
-        
+
         if (showUntaggedOnly) {
             tagFilter.setShowUntaggedOnly(true);
         } else {
             tagFilter.setSelectedTagsMode(selectedTags);
         }
-        
+
         // Add filter to viewer if not already added
         ViewerFilter[] filters = viewer.getFilters();
         boolean hasFilter = false;
@@ -198,19 +183,19 @@ public class FilterByTagManager { // NOSONAR intentional singleton (Eclipse serv
                 break;
             }
         }
-        
+
         if (!hasFilter) {
             viewer.addFilter(tagFilter);
         }
-        
+
         isFilterActive = true;
-        
+
         // Update toggle button state
-        updateToggleState(true);
-        
+        TagFilterWorkbench.updateToggleState(true);
+
         // Refresh the tree
         viewer.refresh();
-        
+
         // Expand tree to show matched objects
         // Use limited depth to avoid UI freeze on large configurations
         try {
@@ -218,98 +203,45 @@ public class FilterByTagManager { // NOSONAR intentional singleton (Eclipse serv
         } catch (Exception e) {
             // Ignore - may fail if project is being cleaned/closed
         }
-        
-        Activator.logInfo("Tag filter activated with " + countSelectedTags() + " tags selected");
+
+        Log.info("Tag filter activated with " + countSelectedTags() + " tags selected");
     }
-    
+
     /**
      * Deactivates the tag filter from the navigator.
      */
     private void deactivateFilter() {
-        CommonNavigator navigator = getNavigator();
+        CommonNavigator navigator = TagFilterWorkbench.getNavigator();
         if (navigator == null) {
             return;
         }
-        
+
         CommonViewer viewer = navigator.getCommonViewer();
         if (viewer == null) {
             return;
         }
-        
+
         if (tagFilter != null) {
             tagFilter.clearSelectedTagsMode();
             viewer.removeFilter(tagFilter);
         }
-        
+
         isFilterActive = false;
-        
+
         // Update toggle button state
-        updateToggleState(false);
-        
+        TagFilterWorkbench.updateToggleState(false);
+
         // Refresh the tree
         viewer.refresh();
-        
-        Activator.logInfo("Tag filter deactivated");
+
+        Log.info("Tag filter deactivated");
     }
-    
-    /**
-     * Updates the toggle state of the filter command button.
-     * 
-     * @param active true if filter is active, false otherwise
-     */
-    private void updateToggleState(boolean active) {
-        try {
-            ICommandService commandService = PlatformUI.getWorkbench().getService(ICommandService.class);
-            if (commandService != null) {
-                Command command = commandService.getCommand("com.ditrix.edt.mcp.server.tags.filterByTag");
-                if (command != null) {
-                    State state = command.getState(RegistryToggleState.STATE_ID);
-                    if (state != null) {
-                        state.setValue(active);
-                        commandService.refreshElements("com.ditrix.edt.mcp.server.tags.filterByTag", null);
-                    }
-                }
-            }
-        } catch (Exception e) {
-            // Ignore - just visual feedback
-        }
-    }
-    
+
     private int countSelectedTags() {
         int count = 0;
         for (Set<Tag> tags : selectedTags.values()) {
             count += tags.size();
         }
         return count;
-    }
-    
-    private CommonNavigator getNavigator() {
-        try {
-            IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
-            if (window != null) {
-                return (CommonNavigator) window.getActivePage().findView(TagConstants.NAVIGATOR_VIEW_ID);
-            }
-        } catch (Exception e) {
-            Activator.logError("Failed to get navigator", e);
-        }
-        return null;
-    }
-    
-    private Shell getActiveShell() {
-        IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
-        if (window != null) {
-            return window.getShell();
-        }
-        return Display.getDefault().getActiveShell();
-    }
-    
-    private IV8ProjectManager getV8ProjectManager() {
-        // Get from Activator's service tracker
-        try {
-            return Activator.getDefault().getV8ProjectManager();
-        } catch (Exception e) {
-            Activator.logError("Failed to get V8ProjectManager", e);
-            return null;
-        }
     }
 }

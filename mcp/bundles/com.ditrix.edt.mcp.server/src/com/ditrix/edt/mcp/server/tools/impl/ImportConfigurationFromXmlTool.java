@@ -27,6 +27,8 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
 import com._1c.g5.v8.dt.core.lifecycle.ProjectStartType;
 import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
@@ -34,11 +36,11 @@ import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.core.platform.IWorkspaceOrchestrator;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectLocation;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
@@ -322,7 +324,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             boolean outsideWorkspace = WorkspacePaths.isOutsideWorkspace(importPath);
             if (outsideWorkspace)
             {
-                Activator.logWarning("import_configuration_from_xml: importPath is OUTSIDE the EDT workspace: " //$NON-NLS-1$
+                Log.warning("import_configuration_from_xml: importPath is OUTSIDE the EDT workspace: " //$NON-NLS-1$
                     + importPath + " (trusted-caller-only — see docs/security.md)."); //$NON-NLS-1$
             }
             if (!Files.exists(importPath))
@@ -1001,7 +1003,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         String failure = startFailureMessage(projectName, outcome);
         if (failure != null)
         {
-            return ToolResult.markErrorAfterMutation(ToolResult.error(failure).toJson());
+            return MutationMarkers.markErrorAfterMutation(ToolResult.error(failure).toJson());
         }
 
         // Action result: status + the source path, the created project name and the state EDT
@@ -1176,7 +1178,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
                 // The body claimed the step after all: it is running and owns the latch.
                 throw e;
             }
-            Activator.logError(NAME + ": the post-import start of project '" + projectName //$NON-NLS-1$
+            Log.error(NAME + ": the post-import start of project '" + projectName //$NON-NLS-1$
                 + "' could not be scheduled; the step was abandoned and releasing the import " //$NON-NLS-1$
                 + "latch was attempted.", e); //$NON-NLS-1$
             return abandoned;
@@ -1300,7 +1302,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             // raised now is one the caller will never hear about otherwise.
             if (monitor.isCanceled() || callerStoppedWaiting.get())
             {
-                Activator.logError(
+                Log.error(
                     lateFailureMessage(projectName, refreshDone.get(), phase.get(), budgetMs), t);
             }
             throw t;
@@ -1396,7 +1398,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Activator.logError(NAME + ": the post-import start of project '" + projectName //$NON-NLS-1$
+            Log.error(NAME + ": the post-import start of project '" + projectName //$NON-NLS-1$
                 + "' was never scheduled, and releasing the import latch afterwards failed too; " //$NON-NLS-1$
                 + "the project stays unstarted - and EDT starts no other project either - until " //$NON-NLS-1$
                 + "it is closed and reopened in EDT.", e); //$NON-NLS-1$
@@ -1550,7 +1552,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
      */
     static String missingLifecycleServiceMessage()
     {
-        Activator activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         if (activator == null || activator.getWorkspaceOrchestrator() == null)
         {
             return unavailableServiceMessage("IWorkspaceOrchestrator"); //$NON-NLS-1$
@@ -1587,7 +1589,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
      */
     static IImportLifecycle platformLifecycle()
     {
-        Activator activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         IWorkspaceOrchestrator orchestrator = activator.getWorkspaceOrchestrator();
         IDtProjectResourceLifecycleBootstrap bootstrap = activator.getDtProjectLifecycleBootstrap();
         IDtProjectManager dtProjectManager = activator.getDtProjectManager();
@@ -1856,7 +1858,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         @Override
         public Object importApi()
         {
-            Activator activator = Activator.getDefault();
+            EdtAccess.Projects activator = EdtAccess.projects();
             return activator == null ? null : activator.getImportConfigurationFilesApi();
         }
 

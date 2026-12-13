@@ -29,7 +29,9 @@ import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.Text;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.settings.PiiRuleSettings;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.host.PluginState;
 import com.ditrix.edt.mcp.server.utils.privacy.PiiRule;
 import com.ditrix.edt.mcp.server.utils.privacy.PiiRuleCodec;
 import com.ditrix.edt.mcp.server.utils.privacy.PiiRuleSet;
@@ -75,7 +77,7 @@ public class PrivacyTab
 
     public PrivacyTab(Composite parent)
     {
-        this.store = Activator.getDefault() != null ? Activator.getDefault().getPreferenceStore() : null;
+        this.store = PluginState.current() != null ? PluginState.current().getPreferenceStore() : null;
 
         composite = new Composite(parent, SWT.NONE);
         GridLayoutFactory.fillDefaults().margins(5, 5).numColumns(1).applyTo(composite);

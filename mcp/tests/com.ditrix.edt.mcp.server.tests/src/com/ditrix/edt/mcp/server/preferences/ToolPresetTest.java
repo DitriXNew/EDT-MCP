@@ -15,6 +15,7 @@ import java.util.Set;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 
 /**

@@ -36,19 +36,19 @@ import org.eclipse.xtext.ui.editor.XtextEditor;
 import org.eclipse.xtext.ui.editor.XtextSourceViewer;
 import org.eclipse.xtext.ui.editor.model.IXtextDocument;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.Refusals;
-
 import io.github.furstenheim.CopyDown;
 
 /**
@@ -187,8 +187,8 @@ public class GetContentAssistTool implements IMcpTool
             {
                 return ToolResult.error("Line and column must be >= 1").toJson(); //$NON-NLS-1$
             }
-            line = JsonUtils.extractStrictInt(params, "line", 0, 1, Integer.MAX_VALUE); //$NON-NLS-1$
-            column = JsonUtils.extractStrictInt(params, KEY_COLUMN, 0, 1, Integer.MAX_VALUE);
+            line = JsonNumbers.extractStrictInt(params, "line", 0, 1, Integer.MAX_VALUE); //$NON-NLS-1$
+            column = JsonNumbers.extractStrictInt(params, KEY_COLUMN, 0, 1, Integer.MAX_VALUE);
         }
         catch (IllegalArgumentException | NullPointerException e)
         {
@@ -271,10 +271,10 @@ public class GetContentAssistTool implements IMcpTool
         IFile file;
         try
         {
-            file = BslModuleUtils.resolveModuleFile(project, filePath);
+            file = BslModuleFiles.resolveModuleFile(project, filePath);
             if (file == null)
             {
-                return ToolResult.error(BslModuleUtils.missingModule(filePath)).toJson();
+                return ToolResult.error(BslModuleFiles.missingModule(filePath)).toJson();
             }
         }
         catch (RuntimeException e)
@@ -301,7 +301,7 @@ public class GetContentAssistTool implements IMcpTool
             }
             catch (Exception e)
             {
-                Activator.logError("Error getting content assist", e); //$NON-NLS-1$
+                Log.error("Error getting content assist", e); //$NON-NLS-1$
                 resultRef.set(ToolResult.error(e.getMessage()).toJson()); //$NON-NLS-1$
             }
         });
@@ -352,6 +352,12 @@ public class GetContentAssistTool implements IMcpTool
             return ToolResult.error("Could not get document").toJson(); //$NON-NLS-1$
         }
         
+        return openAtLine(file, request, xtextEditor, sourceViewer, document);
+    }
+
+    private String openAtLine(IFile file, ContentAssistRequest request, XtextEditor xtextEditor,
+        ISourceViewer sourceViewer, IDocument document) throws Exception
+    {
         // Calculate offset from line and column (1-based to 0-based)
         int offset;
         try
@@ -369,17 +375,17 @@ public class GetContentAssistTool implements IMcpTool
         {
             return ToolResult.error("Invalid line number: " + request.line).toJson(); //$NON-NLS-1$
         }
-        
+
         // Set cursor position
         xtextEditor.selectAndReveal(offset, 0);
-        
+
         // Get content assist processor from the source viewer configuration
         // The XtextSourceViewer has content assist configured
         if (!(sourceViewer instanceof XtextSourceViewer))
         {
             return ToolResult.error("Source viewer is not XtextSourceViewer").toJson(); //$NON-NLS-1$
         }
-        
+
         XtextSourceViewer xtextSourceViewer = (XtextSourceViewer) sourceViewer;
 
         // DEFENSIVE readiness guard: on a rapid/cold call the editor's Xtext resource may not yet be
@@ -400,7 +406,7 @@ public class GetContentAssistTool implements IMcpTool
         {
             return ToolResult.error("Content assistant not available").toJson(); //$NON-NLS-1$
         }
-        
+
         // Get content type at offset
         String contentType;
         try
@@ -411,14 +417,14 @@ public class GetContentAssistTool implements IMcpTool
         {
             contentType = IDocument.DEFAULT_CONTENT_TYPE;
         }
-        
+
         // Get completion proposals
         IContentAssistProcessor processor = contentAssistant.getContentAssistProcessor(contentType);
         if (processor == null)
         {
             return ToolResult.error("No content assist processor for content type: " + contentType).toJson(); //$NON-NLS-1$
         }
-        
+
         ICompletionProposal[] proposals = computeStableProposals(processor, sourceViewer, offset);
 
         // Format results
@@ -481,7 +487,7 @@ public class GetContentAssistTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error computing content-assist proposals", e); //$NON-NLS-1$
+            Log.error("Error computing content-assist proposals", e); //$NON-NLS-1$
             return EMPTY_PROPOSALS;
         }
     }
@@ -807,7 +813,7 @@ public class GetContentAssistTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error converting HTML to Markdown", e); //$NON-NLS-1$
+            Log.error("Error converting HTML to Markdown", e); //$NON-NLS-1$
             // Fallback: just strip tags
             return html.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         }

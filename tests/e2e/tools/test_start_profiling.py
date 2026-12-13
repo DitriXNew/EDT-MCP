@@ -4,7 +4,7 @@ e2e tests for start_profiling (kind: read).
 start_profiling enables 1C line-level performance measurement (замер
 производительности) on an ACTIVE debug target. It is a DEBUG/RUNTIME tool:
 its happy path requires a live debug session created by launch or
-debug_yaxunit_tests. Response type is JSON (getResponseType() == JSON), so the
+run_yaxunit_tests with debug=true. Response type is JSON (getResponseType() == JSON), so the
 payload is in r.structured ({"success":..,"error"/"message":..}); r.text is the
 serialized JSON, and the harness error_text() reads structured["error"] first.
 
@@ -21,11 +21,11 @@ here, execute() takes the realistic branch:
       -> DebugSessionRegistry.findActiveTarget(id) == null
       -> ToolResult.error("No active debug target for applicationId: <id>. "
                           + "Start a debug session first "
-                          + "(launch or debug_yaxunit_tests).")
+                          + "(launch or run_yaxunit_tests with debug=true).")
 
 THAT no-session sentinel IS the correct, realistic happy contract here: a CLEAR,
 ACTIONABLE error that (a) names the missing applicationId and (b) names the exact
-next step (start a debug session via launch / debug_yaxunit_tests). We
+next step (start a debug session via launch / run_yaxunit_tests with debug=true). We
 assert that specific sentinel (mutation-sensitive: a no-op, a wrong/vague error,
 or a tool that silently "succeeded" without a session would all fail it).
 
@@ -41,7 +41,7 @@ Real branches in StartProfilingTool.execute() relevant here:
         -> "applicationId is required"
   - present applicationId, not already-active, no live target (this env)
         -> "No active debug target for applicationId: <id>. Start a debug
-            session first (launch or debug_yaxunit_tests)."
+            session first (launch or run_yaxunit_tests with debug=true)."
   - already-active id (unreachable here — set is empty without a prior start)
         -> success {"started": false, "message": "already active ..."}
 """
@@ -71,7 +71,7 @@ def test_no_active_session_returns_clear_actionable_sentinel():
     isProfilingActive(id) is false and DebugSessionRegistry.findActiveTarget(id)
     returns null, so the tool returns the no-active-target sentinel. We assert
     the SPECIFIC message: it must name the missing applicationId AND point at the
-    exact next step (start a debug session via launch / debug_yaxunit_tests).
+    exact next step (start a debug session via launch / run_yaxunit_tests with debug=true).
 
     Mutation-sensitive: a broken tool that toggled profiling on a non-existent
     target, returned success-without-a-session, or emitted a bare/opaque error
@@ -82,7 +82,7 @@ def test_no_active_session_returns_clear_actionable_sentinel():
     assert_error_quality(
         err,
         names=[NONEXISTENT_APP_ID],
-        suggests=["No active debug target", "launch", "debug_yaxunit_tests"],
+        suggests=["No active debug target", "launch", "run_yaxunit_tests with debug=true"],
         ctx="no-session sentinel names the id + the next step (start a debug session)",
     )
     assert_no_diff("start_profiling must not touch the project source on disk")
@@ -152,7 +152,7 @@ def test_nonexistent_application_id_names_value_and_suggests_start():
     assert_error_quality(
         e,
         names=[bad],
-        suggests=["No active debug target", "launch", "debug_yaxunit_tests"],
+        suggests=["No active debug target", "launch", "run_yaxunit_tests with debug=true"],
         ctx="non-existent applicationId is echoed + the fix (start a debug session) is named",
     )
     assert_no_diff("an invalid call must not touch the project source on disk")
@@ -179,7 +179,7 @@ def test_whitespace_application_id_surfaces_as_no_target():
     assert_error_quality(
         e,
         names=["No active debug target"],
-        suggests=["launch", "debug_yaxunit_tests"],
+        suggests=["launch", "run_yaxunit_tests with debug=true"],
         ctx="whitespace applicationId surfaces as no-active-target + names the next step",
     )
     assert_no_diff("an invalid call must not touch the project source on disk")

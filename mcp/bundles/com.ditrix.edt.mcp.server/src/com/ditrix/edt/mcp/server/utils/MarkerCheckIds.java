@@ -6,7 +6,6 @@ import java.util.Locale;
 import com._1c.g5.v8.dt.validation.marker.Marker;
 import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
 import com.e1c.g5.v8.dt.check.settings.CheckUid;
-import com.ditrix.edt.mcp.server.utils.MarkerRows;
 
 /** Marker check identity resolution and matching. */
 public final class MarkerCheckIds

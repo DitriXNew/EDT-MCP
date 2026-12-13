@@ -21,7 +21,8 @@ import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.handlers.HandlerUtil;
 import org.eclipse.ui.model.IWorkbenchAdapter;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.groups.GroupServices;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.groups.IGroupService;
 import com.ditrix.edt.mcp.server.groups.model.Group;
 import com.ditrix.edt.mcp.server.groups.ui.EditGroupDialog;
@@ -115,18 +116,18 @@ public class NewGroupHandler extends AbstractHandler {
             String description = dialog.getGroupDescription();
             
             try {
-                IGroupService svc = Activator.getGroupServiceStatic();
+                IGroupService svc = GroupServices.current();
                 Group newGroup = svc.createGroup(project, groupName, parentPath, 
                     description.isEmpty() ? null : description);
                 
                 if (newGroup == null) {
-                    Activator.logInfo("Failed to create group: " + groupName);
+                    Log.info("Failed to create group: " + groupName);
                 }
                 
                 // The navigator will be refreshed by the GroupService listener
                 
             } catch (Exception e) {
-                Activator.logError("Error creating group", e);
+                Log.error("Error creating group", e);
                 throw new ExecutionException("Failed to create group", e);
             }
         }
@@ -154,7 +155,7 @@ public class NewGroupHandler extends AbstractHandler {
             return "Group name cannot contain path separators";
         }
         // Check for existing group with same name
-        IGroupService service = Activator.getGroupServiceStatic();
+        IGroupService service = GroupServices.current();
         String fullPath = parentPath.isEmpty()
             ? trimmed
             : parentPath + "/" + trimmed;
@@ -217,7 +218,7 @@ public class NewGroupHandler extends AbstractHandler {
             return modelObjectName;
             
         } catch (Exception e) {
-            Activator.logError("Error getting collection path", e);
+            Log.error("Error getting collection path", e);
         }
         
         return null;

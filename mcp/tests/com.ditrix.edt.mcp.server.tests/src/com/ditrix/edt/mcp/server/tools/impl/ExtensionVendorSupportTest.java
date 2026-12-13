@@ -70,13 +70,26 @@ public class ExtensionVendorSupportTest
     {
         // EDT reads support only for a NATIVE configuration root; an extension's root is ADOPTED,
         // so nothing an adoption writes can be locked and the tool has nothing to ask.
-        byte[] bytes;
-        try (InputStream in = AdoptMetadataObjectTool.class.getResourceAsStream("AdoptMetadataObjectTool.class")) //$NON-NLS-1$
+        assertNoVendorSupport("AdoptMetadataObjectTool.class"); //$NON-NLS-1$
+        for (String helper : java.util.List.of("AdoptionCopies", "AdoptionLookup", "AdoptionMapping", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "AdoptionMapping$MappingEvidence", "AdoptionProjects", "AdoptionProjects$TargetChoice", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "AdoptionResults", "AdoptionService", "AdoptionSource", "AdoptionTransaction", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "AdoptionTransaction$AdoptionWrite", "AdoptionTransaction$AdoptionChanges", //$NON-NLS-1$ //$NON-NLS-2$
+            "FormAdoption", "FormAdoptionFailure", "FormPicturePlan")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
-            assertNotNull("the compiled tool must be readable", in); //$NON-NLS-1$
+            assertNoVendorSupport("/com/ditrix/edt/mcp/server/tools/metadata/adopt/" + helper + ".class"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    private static void assertNoVendorSupport(String resource) throws IOException
+    {
+        byte[] bytes;
+        try (InputStream in = AdoptMetadataObjectTool.class.getResourceAsStream(resource))
+        {
+            assertNotNull("Cannot read " + resource, in); //$NON-NLS-1$
             bytes = in.readAllBytes();
         }
-        assertFalse("adopt_metadata_object must not refuse on vendor support", //$NON-NLS-1$
+        assertFalse(resource + " must not refuse on vendor support", //$NON-NLS-1$
             new String(bytes, StandardCharsets.ISO_8859_1).contains(
                 VendorSupportGuard.class.getName().replace('.', '/')));
     }

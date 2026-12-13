@@ -14,6 +14,8 @@ import java.util.Set;
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+
 /** Literal v18 boundary fixtures keep the new obligation independent of preset-derived sets. */
 public class InfobaseExtensionsMigrationTest
 {

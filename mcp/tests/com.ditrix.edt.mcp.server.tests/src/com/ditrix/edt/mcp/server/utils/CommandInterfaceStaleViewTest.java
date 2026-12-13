@@ -72,7 +72,7 @@ public class CommandInterfaceStaleViewTest
         storeOrder(stored, toolsGroup, archive, print, export);
 
         assertEquals(staleView("the order of " + TOOLS), //$NON-NLS-1$
-            CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+            CommandStaleness.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -84,7 +84,7 @@ public class CommandInterfaceStaleViewTest
         storeOrder(stored, toolsGroup, archive, print, export);
 
         assertEquals(staleView("the order of " + TOOLS), //$NON-NLS-1$
-            CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+            CommandStaleness.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -94,7 +94,7 @@ public class CommandInterfaceStaleViewTest
         viewOrder(derivedTools, print, export, archive);
 
         assertEquals(staleView("the order of " + TOOLS), //$NON-NLS-1$
-            CommandInterfaceSupport.staleReason(CmiFactory.eINSTANCE.createCommandInterface(), plan(MOVE_PRINT)));
+            CommandStaleness.staleReason(CmiFactory.eINSTANCE.createCommandInterface(), plan(MOVE_PRINT)));
     }
 
     @Test
@@ -105,7 +105,7 @@ public class CommandInterfaceStaleViewTest
         CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
         storeOrder(stored, toolsGroup, archive, print, export);
 
-        assertNull(CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+        assertNull(CommandStaleness.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -117,7 +117,7 @@ public class CommandInterfaceStaleViewTest
         storeOrder(stored, toolsGroup, print, export, archive);
         storeOrder(stored, toolsGroup, archive, print, export);
 
-        assertNull(CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+        assertNull(CommandStaleness.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -130,7 +130,7 @@ public class CommandInterfaceStaleViewTest
         storeOrder(stored, toolsGroup, archive, print, export);
 
         assertEquals(staleView("the order of " + TOOLS), //$NON-NLS-1$
-            CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+            CommandStaleness.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -138,8 +138,8 @@ public class CommandInterfaceStaleViewTest
     {
         items(derivedTools, print, export, archive);
 
-        assertNull(CommandInterfaceSupport.staleReason(null, plan(MOVE_PRINT)));
-        assertNull(CommandInterfaceSupport.staleReason(CmiFactory.eINSTANCE.createCommandInterface(),
+        assertNull(CommandStaleness.staleReason(null, plan(MOVE_PRINT)));
+        assertNull(CommandStaleness.staleReason(CmiFactory.eINSTANCE.createCommandInterface(),
             plan(MOVE_PRINT)));
     }
 
@@ -152,7 +152,7 @@ public class CommandInterfaceStaleViewTest
         storePlacement(stored, toolsGroup, archive);
 
         assertEquals(staleView("the group of " + ARCHIVE), //$NON-NLS-1$
-            CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+            CommandStaleness.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -164,7 +164,7 @@ public class CommandInterfaceStaleViewTest
         CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
         storePlacement(stored, toolsGroup, print, export, archive);
 
-        assertNull(CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+        assertNull(CommandStaleness.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -176,7 +176,7 @@ public class CommandInterfaceStaleViewTest
         storePlacement(stored, toolsGroup, print, export);
         storePlacement(stored, otherGroup, archive);
 
-        assertNull(CommandInterfaceSupport.staleReason(stored,
+        assertNull(CommandStaleness.staleReason(stored,
             plan("[{command:'CommonCommand.Print', group:'CommandGroup.Other', after:'CommonCommand.Archive'}]"))); //$NON-NLS-1$
     }
 
@@ -191,7 +191,7 @@ public class CommandInterfaceStaleViewTest
         storePlacement(stored, otherGroup, archive, export);
 
         assertEquals(staleView("the group of CommonCommand.Export"), //$NON-NLS-1$
-            CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+            CommandStaleness.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -204,7 +204,7 @@ public class CommandInterfaceStaleViewTest
         storePlacement(stored, toolsGroup, archive);
         storePlacement(stored, otherGroup, archive);
 
-        assertNull(CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+        assertNull(CommandStaleness.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -217,7 +217,7 @@ public class CommandInterfaceStaleViewTest
         storePlacement(stored, toolsGroup, archive);
 
         assertEquals(staleView("the group of " + ARCHIVE), //$NON-NLS-1$
-            CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+            CommandStaleness.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -231,7 +231,7 @@ public class CommandInterfaceStaleViewTest
         storePlacement(stored, toolsGroup, archive);
         storePlacement(stored, missing, archive);
 
-        assertNull(CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+        assertNull(CommandStaleness.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -244,7 +244,7 @@ public class CommandInterfaceStaleViewTest
 
         Plan plan = plan("[{command:'CommonCommand.Print', visible:true}]"); //$NON-NLS-1$
         assertEquals(true, plan.isEmpty());
-        assertEquals(staleView("the visibility of " + PRINT), CommandInterfaceSupport.staleReason(stored, plan)); //$NON-NLS-1$
+        assertEquals(staleView("the visibility of " + PRINT), CommandStaleness.staleReason(stored, plan)); //$NON-NLS-1$
     }
 
     @Test
@@ -255,7 +255,7 @@ public class CommandInterfaceStaleViewTest
         Plan plan = plan("[{command:'CommonCommand.Print', visible:true}, {command:'CommonCommand.Export', " //$NON-NLS-1$
             + "after:'CommonCommand.Print'}]"); //$NON-NLS-1$
         assertEquals(true, plan.isEmpty());
-        assertNull(CommandInterfaceSupport.staleReason(CmiFactory.eINSTANCE.createCommandInterface(), plan));
+        assertNull(CommandStaleness.staleReason(CmiFactory.eINSTANCE.createCommandInterface(), plan));
     }
 
     @Test
@@ -266,9 +266,9 @@ public class CommandInterfaceStaleViewTest
         CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
         storeOrder(stored, toolsGroup, archive, print, export);
 
-        assertNull(CommandInterfaceSupport.staleReason(stored,
+        assertNull(CommandStaleness.staleReason(stored,
             plan("[{command:'CommonCommand.Print', visible:false}]"))); //$NON-NLS-1$
-        assertNull(CommandInterfaceSupport.staleReason(stored,
+        assertNull(CommandStaleness.staleReason(stored,
             plan("[{command:'CommonCommand.Print', visible:true}]"))); //$NON-NLS-1$
     }
 
@@ -281,7 +281,7 @@ public class CommandInterfaceStaleViewTest
 
         Plan plan = plan("[{command:'CommonCommand.Export', after:'CommonCommand.Print'}]"); //$NON-NLS-1$
         assertEquals(true, plan.isEmpty());
-        assertEquals(staleView("the order of " + TOOLS), CommandInterfaceSupport.staleReason(stored, plan)); //$NON-NLS-1$
+        assertEquals(staleView("the order of " + TOOLS), CommandStaleness.staleReason(stored, plan)); //$NON-NLS-1$
     }
 
     @Test
@@ -291,7 +291,7 @@ public class CommandInterfaceStaleViewTest
         CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
         storePlacement(stored, toolsGroup, archive);
 
-        assertNull(CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+        assertNull(CommandStaleness.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -303,7 +303,7 @@ public class CommandInterfaceStaleViewTest
 
         // Hiding Print from the view would write {common:false} and drop the stored Manager override.
         assertEquals(staleView("the visibility of " + PRINT), //$NON-NLS-1$
-            CommandInterfaceSupport.staleReason(stored, plan("[{command:'CommonCommand.Print', visible:false}]"))); //$NON-NLS-1$
+            CommandStaleness.staleReason(stored, plan("[{command:'CommonCommand.Print', visible:false}]"))); //$NON-NLS-1$
     }
 
     @Test
@@ -316,7 +316,7 @@ public class CommandInterfaceStaleViewTest
         CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
         storeVisibility(stored, print, visibility(true, manager, false));
 
-        assertNull(CommandInterfaceSupport.staleReason(stored,
+        assertNull(CommandStaleness.staleReason(stored,
             plan("[{command:'CommonCommand.Print', visible:false}]"))); //$NON-NLS-1$
     }
 
@@ -328,9 +328,9 @@ public class CommandInterfaceStaleViewTest
         StandardCommand stored = standardCommand(products, "OpenList"); //$NON-NLS-1$
         StandardCommand derived = standardCommand(products, "OpenList"); //$NON-NLS-1$
 
-        assertEquals(true, CommandInterfaceSupport.sameObject(stored, derived));
-        assertEquals(false, CommandInterfaceSupport.sameObject(stored, standardCommand(products, "Create"))); //$NON-NLS-1$
-        assertEquals(false, CommandInterfaceSupport.sameObject(stored, standardCommand(orders, "OpenList"))); //$NON-NLS-1$
+        assertEquals(true, CommandIdentity.sameObject(stored, derived));
+        assertEquals(false, CommandIdentity.sameObject(stored, standardCommand(products, "Create"))); //$NON-NLS-1$
+        assertEquals(false, CommandIdentity.sameObject(stored, standardCommand(orders, "OpenList"))); //$NON-NLS-1$
     }
 
     @Test
@@ -344,15 +344,15 @@ public class CommandInterfaceStaleViewTest
         // The stored fragment references its own object for the same standard command.
         storeOrder(stored, toolsGroup, standardCommand(products, "OpenList"), print); //$NON-NLS-1$
 
-        assertNull(CommandInterfaceSupport.staleReason(stored,
+        assertNull(CommandStaleness.staleReason(stored,
             plan("[{command:'CommonCommand.Print', before:'Catalog.Products.StandardCommand.OpenList'}]"))); //$NON-NLS-1$
     }
 
     @Test
     public void testDetachedObjectsAreNotTheSameByTheirMissingId()
     {
-        assertEquals(false, CommandInterfaceSupport.sameObject(print, export));
-        assertEquals(true, CommandInterfaceSupport.sameObject(print, print));
+        assertEquals(false, CommandIdentity.sameObject(print, export));
+        assertEquals(true, CommandIdentity.sameObject(print, print));
     }
 
     @Test
@@ -367,7 +367,7 @@ public class CommandInterfaceStaleViewTest
         Plan plan = main.plan(Collections.singletonList(entry), ref -> null).plan;
         assertTrue(plan.isEmpty());
         assertEquals(staleView("the main-section placement of " + PRINT), //$NON-NLS-1$
-            CommandInterfaceSupport.staleReason(null, plan));
+            CommandStaleness.staleReason(null, plan));
     }
 
     @Test
@@ -386,7 +386,7 @@ public class CommandInterfaceStaleViewTest
         CommandInterface stored = CmiFactory.eINSTANCE.createCommandInterface();
         storePlacement(stored, toolsGroup, print);
         assertEquals(staleView("the main-section placement of " + PRINT), //$NON-NLS-1$
-            CommandInterfaceSupport.staleReason(stored, plan));
+            CommandStaleness.staleReason(stored, plan));
     }
 
     @Test
@@ -398,7 +398,7 @@ public class CommandInterfaceStaleViewTest
         storePlacement(stored, toolsGroup, archive);
         storePlacement(stored, toolsGroup, print);
 
-        assertNull(CommandInterfaceSupport.staleReason(stored, plan(MOVE_PRINT)));
+        assertNull(CommandStaleness.staleReason(stored, plan(MOVE_PRINT)));
     }
 
     @Test
@@ -411,12 +411,12 @@ public class CommandInterfaceStaleViewTest
         storeVisibility(stored, print, visibility(true, null, false));
         storeVisibility(stored, print, visibility(false, null, false));
         Plan plan = plan("[{command:'CommonCommand.Print', visible:true}]"); //$NON-NLS-1$
-        assertNull(CommandInterfaceSupport.staleReason(stored, plan));
+        assertNull(CommandStaleness.staleReason(stored, plan));
 
         item.setVisibility(visibility(true, null, false));
         plan = plan("[{command:'CommonCommand.Print', visible:false}]"); //$NON-NLS-1$
         assertEquals(staleView("the visibility of " + PRINT), //$NON-NLS-1$
-            CommandInterfaceSupport.staleReason(stored, plan));
+            CommandStaleness.staleReason(stored, plan));
     }
 
     // ===== fixtures =================================================================================
@@ -448,7 +448,7 @@ public class CommandInterfaceStaleViewTest
         for (CommandItem commandItem : derived.getItems())
         {
             Item item = new Item(fqn(commandItem.getCommand()), null, commandItem.getCommand(),
-                CommandInterfaceSupport.visibilityOf(commandItem.getVisibility()),
+                CommandPanels.visibilityOf(commandItem.getVisibility()),
                 commandItem.isVisibilityCustomized(), commandItem.isGroupCustomized(), true);
             item.derived = commandItem;
             group.items.add(item);

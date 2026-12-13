@@ -13,15 +13,15 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.ltk.core.refactoring.Change;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmCrossReference;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.refactoring.core.IRenameRefactoringContributor;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringOperationDescriptor;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringSettings;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringStatus;
-
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.tags.TagUtils;
+import com.ditrix.edt.mcp.server.navigator.NavigatorFqn;
+import com.ditrix.edt.mcp.server.navigator.NavigatorObjects;
 
 /**
  * Shared base for refactoring contributors that update an FQN-keyed association
@@ -70,13 +70,13 @@ public abstract class AbstractObjectRenameRefactoringContributor implements IRen
             return null;
         }
 
-        String oldFqn = TagUtils.extractFqn(bmObject);
+        String oldFqn = NavigatorObjects.extractFqn(bmObject);
         if (oldFqn == null || oldFqn.isEmpty()) {
             return null;
         }
 
         // Get the project for this object
-        IProject project = TagUtils.extractProject(object);
+        IProject project = NavigatorObjects.extractProject(object);
         if (project == null) {
             return null;
         }
@@ -87,7 +87,7 @@ public abstract class AbstractObjectRenameRefactoringContributor implements IRen
         }
 
         // Build the new FQN based on the new name
-        String newFqn = TagUtils.buildNewFqn(oldFqn, newName);
+        String newFqn = NavigatorFqn.buildNewFqn(oldFqn, newName);
 
         if (newFqn == null || newFqn.equals(oldFqn)) {
             return null;
@@ -185,7 +185,7 @@ public abstract class AbstractObjectRenameRefactoringContributor implements IRen
             boolean success = performRename(project, oldFqn, newFqn);
 
             if (success) {
-                Activator.logInfo(renameLogMessage(oldFqn, newFqn));
+                Log.info(renameLogMessage(oldFqn, newFqn));
             }
 
             // Return an undo change

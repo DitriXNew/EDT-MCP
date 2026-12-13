@@ -14,6 +14,8 @@ import java.util.Objects;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
+import com.ditrix.edt.mcp.server.host.Log;
+
 /** Bounded process completion with concurrent pipe draining and tree cleanup. */
 public final class ExternalProcess
 {
@@ -125,7 +127,7 @@ public final class ExternalProcess
         catch (UnsupportedOperationException e) { descendants = List.of(); }
         catch (RuntimeException e)
         {
-            com.ditrix.edt.mcp.server.Activator.logWarning("Could not enumerate external process descendants: " + e);
+            Log.warning("Could not enumerate external process descendants: " + e);
             descendants = List.of();
         }
         for (int i = descendants.size() - 1; i >= 0; i--)
@@ -133,7 +135,7 @@ public final class ExternalProcess
             try { descendants.get(i).destroyForcibly(); }
             catch (RuntimeException e)
             {
-                com.ditrix.edt.mcp.server.Activator.logWarning("Could not terminate an external process descendant: " + e);
+                Log.warning("Could not terminate an external process descendant: " + e);
             }
         }
     }

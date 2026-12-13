@@ -11,6 +11,8 @@ import java.util.Set;
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+
 /** v16 uses recorded provenance and leaves v15's screenshot opt-in independent. */
 public class RouteMapMigrationTest
 {

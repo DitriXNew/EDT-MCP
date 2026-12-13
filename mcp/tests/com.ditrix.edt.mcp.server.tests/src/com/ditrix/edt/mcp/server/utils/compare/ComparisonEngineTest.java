@@ -216,7 +216,7 @@ public class ComparisonEngineTest
 
     private static ComparisonEngine engineOver(RecordingBackend backend)
     {
-        return ComparisonEngine.forTesting(backend, ComparisonSessionRegistry.DEFAULT_IDLE_TTL_MILLIS);
+        return new ComparisonEngine(backend, ComparisonSessionRegistry.DEFAULT_IDLE_TTL_MILLIS);
     }
 
     @Test
@@ -300,7 +300,7 @@ public class ComparisonEngineTest
         IllegalStateException cause = new IllegalStateException("revision not found"); //$NON-NLS-1$
         batch.setFailureCause(cause);
 
-        ComparisonEngine.Progress progress = engineOver(backend).progress(batch, handle("Main", "Other")); //$NON-NLS-1$ //$NON-NLS-2$
+        ComparisonEngine.Progress progress = engineOver(backend).inspection().progress(batch, handle("Main", "Other")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals(ComparisonEngine.Phase.FAILED, progress.phase());
         assertSame(cause, progress.failure());
@@ -316,7 +316,7 @@ public class ComparisonEngineTest
         backend.status = ComparisonProcessStatus.COMPARISON_PROCESS_INITIALIZATION_FINISHED;
         CompareMergeProcessBatch batch = new CompareMergeProcessBatch(Collections.emptyList());
 
-        ComparisonEngine.Progress progress = engineOver(backend).progress(batch, handle("Main", "Other")); //$NON-NLS-1$ //$NON-NLS-2$
+        ComparisonEngine.Progress progress = engineOver(backend).inspection().progress(batch, handle("Main", "Other")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals(ComparisonEngine.Phase.INITIALIZING, progress.phase());
         assertNull(progress.failure());
@@ -332,13 +332,13 @@ public class ComparisonEngineTest
         ComparisonProcessHandle handle = handle("Main", "Other"); //$NON-NLS-1$ //$NON-NLS-2$
 
         backend.status = ComparisonProcessStatus.COMPARISON_PROCESS_TOP_OBJECTS_MATCHED;
-        assertEquals(ComparisonEngine.Phase.COMPARING, engine.progress(batch, handle).phase());
+        assertEquals(ComparisonEngine.Phase.COMPARING, engine.inspection().progress(batch, handle).phase());
 
         backend.status = ComparisonProcessStatus.COMPARISON_PROCESS_FINISHED;
-        assertEquals(ComparisonEngine.Phase.FINISHED, engine.progress(batch, handle).phase());
+        assertEquals(ComparisonEngine.Phase.FINISHED, engine.inspection().progress(batch, handle).phase());
 
         backend.status = ComparisonProcessStatus.COMPARISON_MERGE_PROCESS_CANCELLED;
-        assertEquals(ComparisonEngine.Phase.CANCELLED, engine.progress(batch, handle).phase());
+        assertEquals(ComparisonEngine.Phase.CANCELLED, engine.inspection().progress(batch, handle).phase());
     }
 
     /**
@@ -352,7 +352,7 @@ public class ComparisonEngineTest
         RecordingBackend backend = new RecordingBackend();
         backend.status = ComparisonProcessStatus.BEFORE_MERGE_PROCESS_STARTED;
 
-        ComparisonEngine.Progress progress = engineOver(backend).progress(new CompareMergeProcessBatch(Collections.emptyList()),
+        ComparisonEngine.Progress progress = engineOver(backend).inspection().progress(new CompareMergeProcessBatch(Collections.emptyList()),
             handle("Main", "Other")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals(ComparisonEngine.Phase.UNEXPECTED, progress.phase());
@@ -373,7 +373,7 @@ public class ComparisonEngineTest
         IllegalStateException readFailure = new IllegalStateException("service went away"); //$NON-NLS-1$
         backend.statusFailure = readFailure;
 
-        ComparisonEngine.Progress progress = engineOver(backend).progress(new CompareMergeProcessBatch(Collections.emptyList()),
+        ComparisonEngine.Progress progress = engineOver(backend).inspection().progress(new CompareMergeProcessBatch(Collections.emptyList()),
             handle("Main", "Other")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals(ComparisonEngine.Phase.UNKNOWN, progress.phase());
@@ -398,7 +398,7 @@ public class ComparisonEngineTest
         RecordingBackend backend = new RecordingBackend();
         backend.status = null;
 
-        ComparisonEngine.Progress progress = engineOver(backend).progress(new CompareMergeProcessBatch(Collections.emptyList()),
+        ComparisonEngine.Progress progress = engineOver(backend).inspection().progress(new CompareMergeProcessBatch(Collections.emptyList()),
             handle("Main", "Other")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals(ComparisonEngine.Phase.UNKNOWN, progress.phase());
@@ -415,7 +415,7 @@ public class ComparisonEngineTest
         backend.active = true;
         ComparisonEngine engine = engineOver(backend);
 
-        assertEquals(Boolean.TRUE, engine.hasActiveComparison().orElse(null));
+        assertEquals(Boolean.TRUE, engine.inspection().hasActiveComparison().orElse(null));
         // A question about the state must not change it: the sweep that CAN end a session is a
         // separate, named call.
         assertEquals(Collections.singletonList("hasActiveComparison"), backend.calls); //$NON-NLS-1$
@@ -428,7 +428,7 @@ public class ComparisonEngineTest
         backend.handles = null;
 
         PlatformAnswer<List<ComparisonProcessHandle>> answer =
-            engineOver(backend).handles("SomeProject"); //$NON-NLS-1$
+            engineOver(backend).inspection().handles("SomeProject"); //$NON-NLS-1$
 
         // ANSWERED, and answered with an empty list: EDT was asked and holds nothing.
         assertTrue(answer.isAnswered());
@@ -450,9 +450,9 @@ public class ComparisonEngineTest
         unreachable.reachable = false;
 
         PlatformAnswer<List<ComparisonProcessHandle>> answered =
-            engineOver(asked).handles("SomeProject"); //$NON-NLS-1$
+            engineOver(asked).inspection().handles("SomeProject"); //$NON-NLS-1$
         PlatformAnswer<List<ComparisonProcessHandle>> absent =
-            engineOver(unreachable).handles("SomeProject"); //$NON-NLS-1$
+            engineOver(unreachable).inspection().handles("SomeProject"); //$NON-NLS-1$
 
         assertTrue("EDT answered, and it answered 'nothing'", answered.isAnswered()); //$NON-NLS-1$
         assertTrue(answered.orElse(null).isEmpty());
@@ -474,7 +474,7 @@ public class ComparisonEngineTest
         backend.reachable = false;
         ComparisonProcessHandle handle = handle("Main", "Other"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        ComparisonEngine.Progress progress = engineOver(backend).progress(null, handle);
+        ComparisonEngine.Progress progress = engineOver(backend).inspection().progress(null, handle);
 
         assertEquals(ComparisonEngine.Phase.UNKNOWN, progress.phase());
         assertNull(progress.status());
@@ -491,7 +491,7 @@ public class ComparisonEngineTest
         backend.status = null;
 
         ComparisonEngine.Progress progress =
-            engineOver(backend).progress(null, handle("Main", "Other")); //$NON-NLS-1$ //$NON-NLS-2$
+            engineOver(backend).inspection().progress(null, handle("Main", "Other")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals(ComparisonEngine.Phase.UNKNOWN, progress.phase());
         assertTrue("EDT was asked and answered nothing", progress.statusWasAsked()); //$NON-NLS-1$
@@ -508,11 +508,14 @@ public class ComparisonEngineTest
     public void theFacadeExposesNoWriteOntoAComparison()
     {
         List<String> writers = new ArrayList<>();
-        for (Method method : ComparisonEngine.class.getMethods())
+        for (Class<?> api : List.of(ComparisonEngine.class, ComparisonEngine.Inspection.class))
         {
-            if (isWrite(method.getName()))
+            for (Method method : api.getMethods())
             {
-                writers.add(method.getName());
+                if (isWrite(method.getName()))
+                {
+                    writers.add(method.getName());
+                }
             }
         }
 
@@ -581,7 +584,7 @@ public class ComparisonEngineTest
      * <p>
      * Clearing the singleton is not enough. {@code BackgroundJobs.close()} waits two seconds and
      * interrupts, and a launch worker stuck in a git revision resolution goes on running with the
-     * OLD engine in hand - so it reaches {@code sessions().register(...)} after the shutdown has
+     * OLD engine in hand - so it reaches {@code sessions().registration().register(...)} after the shutdown has
      * walked the map. That session would sit in a registry nobody sweeps again, and the comparison
      * it is about to start would hold EDT's single slot until the JVM exits under an id nothing
      * can name. The refusal belongs to the registry so it cannot be lost to timing.
@@ -590,14 +593,14 @@ public class ComparisonEngineTest
     public void aWorkerThatArrivesAfterUninstallCannotRegisterAComparison()
     {
         ComparisonEngine.install(() -> null);
-        ComparisonSessionRegistry sessions = ComparisonEngine.installedSessions();
+        ComparisonSessionRegistry sessions = ComparisonEngine.attached().map(ComparisonEngine::sessions).orElse(null);
         assertNotNull("the installed facade must expose its registry", sessions); //$NON-NLS-1$
 
         ComparisonEngine.uninstall();
 
         try
         {
-            sessions.register(handle("Trade", "Trade-other"), //$NON-NLS-1$ //$NON-NLS-2$
+            sessions.registration().register(handle("Trade", "Trade-other"), //$NON-NLS-1$ //$NON-NLS-2$
                 new CompareMergeProcessBatch(Collections.emptyList()));
             fail("a registry whose facade is gone must refuse to own a comparison"); //$NON-NLS-1$
         }
@@ -606,7 +609,7 @@ public class ComparisonEngineTest
             assertTrue("the refusal must say nothing was started: " + expected.getMessage(), //$NON-NLS-1$
                 expected.getMessage().contains("Nothing was started")); //$NON-NLS-1$
         }
-        assertEquals(0, sessions.size());
+        assertEquals(0, sessions.lookup().size());
     }
 
     /**
@@ -621,7 +624,7 @@ public class ComparisonEngineTest
     @Test
     public void aLifetimeCallThatCannotReachThePlatformSaysSoInsteadOfReturningQuietly()
     {
-        ComparisonEngine.Backend backend = ComparisonEngine.managerBackend(() -> null);
+        ComparisonEngine.Backend backend = new ComparisonEngine.ManagerBackend(() -> null);
 
         assertServiceUnavailable("startComparison", //$NON-NLS-1$
             () -> backend.startComparison(new CompareMergeProcessBatch(Collections.emptyList())));
@@ -638,7 +641,7 @@ public class ComparisonEngineTest
     @Test
     public void aReadThatCannotReachThePlatformStillAnswersRatherThanThrowing()
     {
-        ComparisonEngine.Backend backend = ComparisonEngine.managerBackend(() -> null);
+        ComparisonEngine.Backend backend = new ComparisonEngine.ManagerBackend(() -> null);
 
         assertFalse(backend.isAvailable());
         // Still no throw - and no longer a silent "nothing there" either: every one of them says
@@ -708,7 +711,7 @@ public class ComparisonEngineTest
     public void mergeRulesEntryIdNamesTheThreeProjectsOfAThreeWayComparison()
     {
         assertEquals("Main_Other_Ancestor", //$NON-NLS-1$
-            ComparisonEngine.mergeRulesEntryId(threeWayHandle("Main", "Other", "Ancestor"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            MergeRulesSnapshot.mergeRulesEntryId(threeWayHandle("Main", "Other", "Ancestor"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
@@ -720,7 +723,7 @@ public class ComparisonEngineTest
     public void mergeRulesEntryIdSpellsAMissingAncestorAsNone()
     {
         assertEquals("Main_Other_NONE", //$NON-NLS-1$
-            ComparisonEngine.mergeRulesEntryId(handle("Main", "Other"))); //$NON-NLS-1$ //$NON-NLS-2$
+            MergeRulesSnapshot.mergeRulesEntryId(handle("Main", "Other"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -740,9 +743,9 @@ public class ComparisonEngineTest
     @Test
     public void mergeRulesEntryIdCollidesBetweenTwoDifferentProjectTriples()
     {
-        String first = ComparisonEngine.mergeRulesEntryId(
+        String first = MergeRulesSnapshot.mergeRulesEntryId(
             threeWayHandle("A_B", "C", "D")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        String second = ComparisonEngine.mergeRulesEntryId(
+        String second = MergeRulesSnapshot.mergeRulesEntryId(
             threeWayHandle("A", "B_C", "D")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertEquals("two different triples spell one entry name", first, second); //$NON-NLS-1$
@@ -758,8 +761,8 @@ public class ComparisonEngineTest
     public void mergeRulesEntryIdChangesWhenMainAndOtherAreSwapped()
     {
         assertNotEquals("main and other are positions, not members of a set", //$NON-NLS-1$
-            ComparisonEngine.mergeRulesEntryId(threeWayHandle("Alpha", "Beta", "Base")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            ComparisonEngine.mergeRulesEntryId(threeWayHandle("Beta", "Alpha", "Base"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            MergeRulesSnapshot.mergeRulesEntryId(threeWayHandle("Alpha", "Beta", "Base")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            MergeRulesSnapshot.mergeRulesEntryId(threeWayHandle("Beta", "Alpha", "Base"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Test
@@ -1304,7 +1307,7 @@ public class ComparisonEngineTest
     // not exist. Two states decided by statement order rather than by evidence.
 
     /** A temp area that takes nothing. The copy is unreachable and says so if it is reached. */
-    private static final ComparisonEngine.SnapshotIo NO_TEMP_AREA = new ComparisonEngine.SnapshotIo()
+    private static final MergeRulesSnapshot.SnapshotIo NO_TEMP_AREA = new MergeRulesSnapshot.SnapshotIo()
     {
         @Override
         public Path createTemporary() throws IOException
@@ -1324,9 +1327,9 @@ public class ComparisonEngineTest
      * @param io how the snapshot is made
      * @return the facade over both
      */
-    private static ComparisonEngine engineOver(RecordingBackend backend, ComparisonEngine.SnapshotIo io)
+    private static ComparisonEngine engineOver(RecordingBackend backend, MergeRulesSnapshot.SnapshotIo io)
     {
-        return ComparisonEngine.forTesting(backend, ComparisonSessionRegistry.DEFAULT_IDLE_TTL_MILLIS,
+        return new ComparisonEngine(backend, ComparisonSessionRegistry.DEFAULT_IDLE_TTL_MILLIS,
             io);
     }
 
@@ -1423,14 +1426,14 @@ public class ComparisonEngineTest
      * @param failure what the copy raises instead of copying
      * @return a real temp file, and a copy into it that fails the way a vanished source does
      */
-    private static ComparisonEngine.SnapshotIo copyThatFails(IOException failure)
+    private static MergeRulesSnapshot.SnapshotIo copyThatFails(IOException failure)
     {
-        return new ComparisonEngine.SnapshotIo()
+        return new MergeRulesSnapshot.SnapshotIo()
         {
             @Override
             public Path createTemporary() throws IOException
             {
-                return ComparisonEngine.SnapshotIo.REAL.createTemporary();
+                return MergeRulesSnapshot.SnapshotIo.REAL.createTemporary();
             }
 
             @Override
@@ -1603,16 +1606,16 @@ public class ComparisonEngineTest
      * @param error what the copy raises
      * @return a real temp file, and a copy into it that fails the way the VM does
      */
-    private static ComparisonEngine.SnapshotIo copyThatThrows(Error error)
+    private static MergeRulesSnapshot.SnapshotIo copyThatThrows(Error error)
     {
-        return new ComparisonEngine.SnapshotIo()
+        return new MergeRulesSnapshot.SnapshotIo()
         {
             @Override
             public Path createTemporary() throws IOException
             {
                 // The REAL one: the file this test is about has to actually exist, in the place
                 // the production code puts it, or there is nothing to be left behind.
-                return ComparisonEngine.SnapshotIo.REAL.createTemporary();
+                return MergeRulesSnapshot.SnapshotIo.REAL.createTemporary();
             }
 
             @Override

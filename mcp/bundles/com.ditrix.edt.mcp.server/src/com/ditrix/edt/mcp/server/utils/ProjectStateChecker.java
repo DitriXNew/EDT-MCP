@@ -20,6 +20,7 @@ import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.derived.DerivedDataStatus;
 import com._1c.g5.v8.derived.IDerivedDataManager;
 import com._1c.g5.v8.derived.pipeline.DerivedDataSegmentBucket;
@@ -29,7 +30,6 @@ import com._1c.g5.v8.dt.core.platform.IDerivedDataManagerProvider;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.core.platform.IWorkspaceOrchestrator;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject;
 
 /**
@@ -244,7 +244,7 @@ public final class ProjectStateChecker
     /** The DT project behind a workspace project, or {@code null} when it is not an EDT project. */
     private static IDtProject resolveDtProject(IProject project)
     {
-        IDtProjectManager dtProjectManager = Activator.getDefault().getDtProjectManager();
+        IDtProjectManager dtProjectManager = EdtAccess.projects().getDtProjectManager();
         return dtProjectManager == null ? null : dtProjectManager.getDtProject(project);
     }
 
@@ -274,7 +274,7 @@ public final class ProjectStateChecker
         }
         boolean exists = project.exists();
         boolean open = exists && project.isOpen();
-        Activator activator = open ? Activator.getDefault() : null;
+        EdtAccess.Projects activator = open ? EdtAccess.projects() : null;
         IDtProjectManager manager = activator == null ? null : activator.getDtProjectManager();
         IDtProject dtProject = manager == null ? null : manager.getDtProject(project);
         return classifyContext(exists, open, manager != null, dtProject != null,
@@ -305,30 +305,7 @@ public final class ProjectStateChecker
         }
         if (!dtProjectPresent)
         {
-            Boolean nature = bmNature.get();
-            if (isUnstartedEdtProject(managerAvailable, dtProjectPresent, nature))
-            {
-                if (restartJobPending.getAsBoolean())
-                {
-                    return new ProjectStateResult(ProjectState.NOT_AVAILABLE,
-                        NotReadyReason.CONTEXT_RESTARTING,
-                        "EDT context is unavailable: a project-restart job is pending in the workspace; " //$NON-NLS-1$
-                            + "poll list_projects until it reads 'ready'"); //$NON-NLS-1$
-                }
-                return new ProjectStateResult(ProjectState.NOT_AVAILABLE,
-                    NotReadyReason.CONTEXT_NOT_STARTED,
-                    "EDT project whose context is not started: it has an EDT nature but no DtProject. " //$NON-NLS-1$
-                        + "If it was just imported or created it is still starting - poll list_projects " //$NON-NLS-1$
-                        + "until it reads 'ready'. If it stays here, close and reopen the project in EDT, " //$NON-NLS-1$
-                        + "or delete_project it and import it again; EDT does not restart it by itself"); //$NON-NLS-1$
-            }
-            if (Boolean.FALSE.equals(nature))
-            {
-                return new ProjectStateResult(ProjectState.NOT_AVAILABLE, NotReadyReason.NOT_EDT_PROJECT,
-                    "Not an EDT project"); //$NON-NLS-1$
-            }
-            return new ProjectStateResult(ProjectState.NOT_AVAILABLE, NotReadyReason.NATURE_UNREADABLE,
-                "Project description could not be read, so it cannot be told from a non-EDT project"); //$NON-NLS-1$
+            return classifyProjectNature(managerAvailable, dtProjectPresent, bmNature, started, restartJobPending);
         }
         ProjectStateResult verdict = derivedData.get();
         if (verdict.isReady() || !Boolean.FALSE.equals(started.get()))
@@ -337,6 +314,35 @@ public final class ProjectStateChecker
         }
         return new ProjectStateResult(verdict.getState(), NotReadyReason.CONTEXT_STARTING,
             verdict.getMessage(), STARTING_CONTEXT);
+    }
+
+    private static ProjectStateResult classifyProjectNature(boolean managerAvailable, boolean dtProjectPresent, Supplier<Boolean> bmNature,
+        Supplier<Boolean> started, BooleanSupplier restartJobPending)
+    {
+        Boolean nature = bmNature.get();
+        if (isUnstartedEdtProject(managerAvailable, dtProjectPresent, nature))
+        {
+            if (restartJobPending.getAsBoolean())
+            {
+                return new ProjectStateResult(ProjectState.NOT_AVAILABLE,
+                    NotReadyReason.CONTEXT_RESTARTING,
+                    "EDT context is unavailable: a project-restart job is pending in the workspace; " //$NON-NLS-1$
+                        + "poll list_projects until it reads 'ready'"); //$NON-NLS-1$
+            }
+            return new ProjectStateResult(ProjectState.NOT_AVAILABLE,
+                NotReadyReason.CONTEXT_NOT_STARTED,
+                "EDT project whose context is not started: it has an EDT nature but no DtProject. " //$NON-NLS-1$
+                    + "If it was just imported or created it is still starting - poll list_projects " //$NON-NLS-1$
+                    + "until it reads 'ready'. If it stays here, close and reopen the project in EDT, " //$NON-NLS-1$
+                    + "or delete_project it and import it again; EDT does not restart it by itself"); //$NON-NLS-1$
+        }
+        if (Boolean.FALSE.equals(nature))
+        {
+            return new ProjectStateResult(ProjectState.NOT_AVAILABLE, NotReadyReason.NOT_EDT_PROJECT,
+                "Not an EDT project"); //$NON-NLS-1$
+        }
+        return new ProjectStateResult(ProjectState.NOT_AVAILABLE, NotReadyReason.NATURE_UNREADABLE,
+            "Project description could not be read, so it cannot be told from a non-EDT project"); //$NON-NLS-1$
     }
 
     /**
@@ -354,13 +360,7 @@ public final class ProjectStateChecker
         String facts = lifecycle.describe();
         if (!verdict.isReady())
         {
-            if (facts == null)
-            {
-                return verdict;
-            }
-            String detail = verdict.getContextDetail() == null ? facts
-                : verdict.getContextDetail() + ". " + facts; //$NON-NLS-1$
-            return new ProjectStateResult(verdict.getState(), verdict.getReason(), verdict.getMessage(), detail);
+            return describeListingState(verdict, facts);
         }
         switch (lifecycle.phase())
         {
@@ -404,6 +404,17 @@ public final class ProjectStateChecker
         }
     }
 
+    private static ProjectStateResult describeListingState(ProjectStateResult verdict, String facts)
+    {
+        if (facts == null)
+        {
+            return verdict;
+        }
+        String detail = verdict.getContextDetail() == null ? facts
+            : verdict.getContextDetail() + ". " + facts; //$NON-NLS-1$
+        return new ProjectStateResult(verdict.getState(), verdict.getReason(), verdict.getMessage(), detail);
+    }
+
     /** Why a registered DT project whose derived data is not ready may stay that way. */
     static final String STARTING_CONTEXT =
         "EDT is starting this project's context (services are starting). If it stays here " //$NON-NLS-1$
@@ -411,7 +422,7 @@ public final class ProjectStateChecker
             + "it recovers stranded contexts - or close and reopen the project in EDT"; //$NON-NLS-1$
 
     /** A missing lifecycle service or a failed snapshot must not turn an unknown answer into false. */
-    static Boolean readStarted(Activator activator, IProject project)
+    static Boolean readStarted(EdtAccess.Projects activator, IProject project)
     {
         try
         {
@@ -420,7 +431,7 @@ public final class ProjectStateChecker
         }
         catch (RuntimeException e)
         {
-            Activator.logInfo("Cannot read whether EDT has started project '" + project.getName() //$NON-NLS-1$
+            Log.info("Cannot read whether EDT has started project '" + project.getName() //$NON-NLS-1$
                 + "': " + e); //$NON-NLS-1$
             return null;
         }
@@ -510,18 +521,18 @@ public final class ProjectStateChecker
         }
         
         // Check derived data status
-        IDerivedDataManagerProvider ddProvider = Activator.getDefault().getDerivedDataManagerProvider();
+        IDerivedDataManagerProvider ddProvider = EdtAccess.projects().getDerivedDataManagerProvider();
         if (ddProvider == null)
         {
             // Cannot determine state without DD provider
-            Activator.logInfo("DerivedDataManagerProvider not available for " + dtProject.getName());
+            Log.info("DerivedDataManagerProvider not available for " + dtProject.getName());
             return new ProjectStateResult(ProjectState.UNKNOWN, "Cannot determine build state");
         }
         
         IDerivedDataManager ddManager = ddProvider.get(dtProject);
         if (ddManager == null)
         {
-            Activator.logInfo("DerivedDataManager not available for " + dtProject.getName());
+            Log.info("DerivedDataManager not available for " + dtProject.getName());
             return new ProjectStateResult(ProjectState.UNKNOWN, "Cannot determine build state");
         }
 
@@ -540,7 +551,7 @@ public final class ProjectStateChecker
      */
     public static String activeComputationOrNull(IDtProject dtProject)
     {
-        IDerivedDataManagerProvider ddProvider = Activator.getDefault().getDerivedDataManagerProvider();
+        IDerivedDataManagerProvider ddProvider = EdtAccess.projects().getDerivedDataManagerProvider();
         IDerivedDataManager ddManager = ddProvider == null ? null : ddProvider.get(dtProject);
         if (ddManager == null)
         {
@@ -619,7 +630,7 @@ public final class ProjectStateChecker
         }
         catch (RuntimeException e)
         {
-            Activator.logWarning("Cannot read the derived-data status to describe a build in progress: " //$NON-NLS-1$
+            Log.warning("Cannot read the derived-data status to describe a build in progress: " //$NON-NLS-1$
                 + e);
             return null;
         }
@@ -676,7 +687,7 @@ public final class ProjectStateChecker
         }
         catch (RuntimeException e)
         {
-            Activator.logWarning("Cannot describe the derived-data status for a build in progress: " //$NON-NLS-1$
+            Log.warning("Cannot describe the derived-data status for a build in progress: " //$NON-NLS-1$
                 + e);
             return UNSPECIFIED_BUILD_STATUS;
         }
@@ -760,7 +771,7 @@ public final class ProjectStateChecker
         {
             return null;
         }
-        IDerivedDataManagerProvider ddProvider = Activator.getDefault().getDerivedDataManagerProvider();
+        IDerivedDataManagerProvider ddProvider = EdtAccess.projects().getDerivedDataManagerProvider();
         IDerivedDataManager ddManager = ddProvider == null ? null : ddProvider.get(dtProject);
         if (ddManager == null)
         {
@@ -797,7 +808,7 @@ public final class ProjectStateChecker
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Cannot read the workspace refresh jobs; treating a refresh as pending", e); //$NON-NLS-1$
+            Log.error("Cannot read the workspace refresh jobs; treating a refresh as pending", e); //$NON-NLS-1$
             return true;
         }
     }
@@ -881,7 +892,7 @@ public final class ProjectStateChecker
         {
             return null;
         }
-        IDerivedDataManagerProvider ddProvider = Activator.getDefault().getDerivedDataManagerProvider();
+        IDerivedDataManagerProvider ddProvider = EdtAccess.projects().getDerivedDataManagerProvider();
         IDerivedDataManager ddManager = ddProvider == null ? null : ddProvider.get(dtProject);
         return checkoutReloadErrorOrNull(project.getName(), ddManager, ProjectStateChecker::isWorkspaceRefreshPending);
     }
@@ -970,7 +981,7 @@ public final class ProjectStateChecker
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Cannot read the derived-data status; treating the model as loading", e); //$NON-NLS-1$
+            Log.error("Cannot read the derived-data status; treating the model as loading", e); //$NON-NLS-1$
             return true;
         }
     }
@@ -1102,7 +1113,7 @@ public final class ProjectStateChecker
         {
             // isSegmentComputed asserts on a segment this EDT does not register, and anything else
             // here is equally unanswerable. Never proof of readiness.
-            Activator.logError("Cannot probe model-data readiness; treating it as not ready", e); //$NON-NLS-1$
+            Log.error("Cannot probe model-data readiness; treating it as not ready", e); //$NON-NLS-1$
             return false;
         }
     }
@@ -1151,7 +1162,7 @@ public final class ProjectStateChecker
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Cannot read the derived-data status or the pipeline state; " //$NON-NLS-1$
+            Log.error("Cannot read the derived-data status or the pipeline state; " //$NON-NLS-1$
                 + "treating it as not ready", e); //$NON-NLS-1$
             return true;
         }
@@ -2222,14 +2233,14 @@ public final class ProjectStateChecker
             return ProjectStateChecker.checkoutReloadErrorOrNull(project);
         }
 
-        /** Delegates to the live, {@code Activator}-backed EDT services. */
+        /** Delegates to the live, {@code PluginContext}-backed EDT services. */
         CascadeEnvironment DEFAULT = new CascadeEnvironment()
         {
             @Override
             public List<IProject> getOpenDtProjects()
             {
                 List<IProject> result = new ArrayList<>();
-                IDtProjectManager dtProjectManager = Activator.getDefault().getDtProjectManager();
+                IDtProjectManager dtProjectManager = EdtAccess.projects().getDtProjectManager();
                 if (dtProjectManager == null)
                 {
                     return result;

@@ -7,13 +7,6 @@
 package com.ditrix.edt.mcp.server.utils.compare;
 
 import java.io.IOException;
-import java.nio.file.FileSystems;
-import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.attribute.FileAttribute;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -34,9 +27,11 @@ import com._1c.g5.v8.dt.compare.core.IComparisonSession;
 import com._1c.g5.v8.dt.compare.settings.model.RestoredMergeSettings;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.compare.MergeRulesSnapshot.SnapshotIo;
 
 /**
  * The ONE place in this bundle that talks to EDT's comparison engine.
@@ -72,27 +67,27 @@ import com.ditrix.edt.mcp.server.utils.ProjectContext;
  * <ul>
  *   <li><b>One comparison per EDT instance.</b> {@code ComparisonManager} asserts that no batch is
  *       already active, so a second launch does not queue — it fails. Callers ask
- *       {@link #hasActiveComparison()} first and refuse honestly, naming the live comparison and
+ *       {@link Inspection#hasActiveComparison()} first and refuse honestly, naming the live comparison and
  *       how to end it (see {@code ComparisonFailures}).</li>
  *   <li><b>{@link ComparisonProcessStatus} has no failure literal.</b> A failed comparison keeps
  *       reporting whatever phase it reached; the only evidence is
- *       {@code CompareMergeProcessBatch.getFailureCause()}. {@link #progress} therefore reads the
+ *       {@code CompareMergeProcessBatch.getFailureCause()}. {@link Inspection#progress} therefore reads the
  *       failure FIRST and lets it override the status, so a poll loop that uses it cannot report a
  *       dead comparison as "still running".</li>
  *   <li><b>A status that could not be read is not a status.</b> EDT's manager answers nothing when
  *       it no longer holds the handle's session, and the read itself can throw. Either way
- *       {@link #progress} answers {@link Phase#UNKNOWN} and carries the read failure, rather than
+ *       {@link Inspection#progress} answers {@link Phase#UNKNOWN} and carries the read failure, rather than
  *       folding the absence into a phase — a caller that quotes it as a platform literal is
  *       putting words in EDT's mouth, and one that treats it as terminal kills a live
  *       comparison over a single unlucky tick.</li>
  *   <li><b>The tree is lazy.</b> Reading a node the engine has not compared yet yields an empty
- *       child list that renders as "no differences". Call {@link #prioritize} and wait on the
- *       NODE's own status ({@link ComparisonView#topNodeStatus}) before reading it.</li>
+ *       child list that renders as "no differences". Call {@link Inspection#prioritize} and wait on the
+ *       NODE's own status ({@link ComparisonView.Nodes#topNodeStatus}) before reading it.</li>
  *   <li><b>The tree is in the COMPARISON's BM store</b>, not the project's, so
  *       {@code BmTransactions.read(project, …)} is the wrong boundary (CLAUDE.md don't #1). Use
- *       {@link #read(ComparisonView, String, BmTransactions.BmOperation)}.</li>
+ *       {@link Inspection#read(ComparisonView, String, BmTransactions.BmOperation)}.</li>
  *   <li><b>A session is not a job.</b> Its resources — a virtual project and a private BM store —
- *       are given back only by {@link #cancel}/{@link #stop}, so {@link ComparisonSessionRegistry}
+ *       are given back only by {@link #end}, so {@link ComparisonSessionRegistry}
  *       owns the lifetime rather than any background-job record. The registry reclaims expired
  *       sessions from its own lookups, so every comparison-tool call sweeps and no call site has to
  *       remember to; with no comparison tool called again, the last session is released when the
@@ -106,15 +101,6 @@ public final class ComparisonEngine
      * {@code EdtServices} calls when the bundle starts and stops.
      */
     private static final AtomicReference<ComparisonEngine> INSTANCE = new AtomicReference<>();
-
-    /**
-     * What EDT writes in the ancestor's place when it names a comparison that has no ancestor.
-     * <p>
-     * The platform's own literal, not a stand-in of ours: {@code getComparisonSessionStringId}
-     * formats {@code NONE} into the third slot for a two-way comparison, so an id built any other
-     * way would not be the one a saved archive was named after.
-     */
-    private static final String TWO_WAY_ANCESTOR_ID = "NONE"; //$NON-NLS-1$
 
     /**
      * The merge-free shape of {@code IComparisonManager} that the rest of this class sees.
@@ -353,7 +339,36 @@ public final class ComparisonEngine
     private final ComparisonSessionRegistry sessions;
     private final SnapshotIo snapshotIo;
 
-    private ComparisonEngine(Backend backend, long idleTtlMillis, SnapshotIo snapshotIo)
+    /**
+     * Builds a facade over a caller-supplied backend. Package-scoped: it exists so the unit tests
+     * can exercise every path headlessly, and nothing outside this package can name {@link Backend}
+     * to call it.
+     *
+     * @param backend the backend to drive
+     * @param idleTtlMillis the session idle TTL
+     */
+    ComparisonEngine(Backend backend, long idleTtlMillis)
+    {
+        this(backend, idleTtlMillis, SnapshotIo.REAL);
+    }
+
+    /**
+     * The same facade with the snapshot's two file-system steps replaced.
+     * <p>
+     * Package-scoped for the same reason {@link #ComparisonEngine(Backend, long)} is: two states
+     * the snapshot is required to answer correctly are not reachable through any
+     * input. A temp area that cannot be written cannot be arranged, because
+     * {@code Files.createTempFile} resolves {@code java.io.tmpdir} once into a static final
+     * and never reads the property again; and an {@code Error} out of the copy - an
+     * {@code OutOfMemoryError} while the entry is buffered is the realistic one - has no
+     * archive that produces it on demand. Both decide what the caller is told, so both are
+     * given a seam.
+     *
+     * @param backend the backend to drive
+     * @param idleTtlMillis the session idle TTL
+     * @param snapshotIo how the private copy is created and filled
+     */
+    ComparisonEngine(Backend backend, long idleTtlMillis, SnapshotIo snapshotIo)
     {
         this.backend = backend;
         this.snapshotIo = snapshotIo;
@@ -361,7 +376,7 @@ public final class ComparisonEngine
         // the idle TTL, the wait for a launch to begin - is a span of ELAPSED time, and a clock
         // correction moves a wall-clock reading in both directions. See ElapsedTime.
         this.sessions = new ComparisonSessionRegistry(System::nanoTime, idleTtlMillis,
-            this::end, backend::handles, this::hasBegunOnPlatform, Thread::sleep);
+            this::end, backend::handles, inspection::hasBegunOnPlatform, Thread::sleep);
     }
 
     /**
@@ -374,23 +389,8 @@ public final class ComparisonEngine
      */
     public static void install(Supplier<IComparisonManager> managerSupplier)
     {
-        INSTANCE.set(new ComparisonEngine(managerBackend(managerSupplier),
+        INSTANCE.set(new ComparisonEngine(new ManagerBackend(managerSupplier),
             ComparisonSessionRegistry.DEFAULT_IDLE_TTL_MILLIS, SnapshotIo.REAL));
-    }
-
-    /**
-     * The PRODUCTION backend over a caller-supplied service supplier.
-     * <p>
-     * Package-scoped as a test seam, and a seam onto the REAL one rather than onto a fake: "the
-     * service went away between the availability check and the call" is a property of this class
-     * and of nothing else, so a fake asserting it would only be testing itself.
-     *
-     * @param managerSupplier yields the tracked service, or {@code null} when it is not registered
-     * @return the backend
-     */
-    static Backend managerBackend(Supplier<IComparisonManager> managerSupplier)
-    {
-        return new ManagerBackend(managerSupplier);
     }
 
     /**
@@ -402,7 +402,7 @@ public final class ComparisonEngine
      * Clearing the singleton stops NEW work from finding the facade; it does nothing about work
      * already in flight. {@code BackgroundJobs.close()} waits two seconds and interrupts, and a
      * launch worker stuck in a git revision resolution or a project lookup goes on running with
-     * the OLD engine in hand — so it can reach {@code sessions().register(...)} after this method
+     * the OLD engine in hand — so it can reach {@code sessions().registration().register(...)} after this method
      * has walked the map. Emptying alone would leave that session in a registry nobody will sweep
      * again, and the comparison it is about to start would hold EDT's single slot until the JVM
      * exits under an id nothing can name. The registry therefore refuses registration from this
@@ -414,7 +414,7 @@ public final class ComparisonEngine
     public static int uninstall()
     {
         ComparisonEngine engine = INSTANCE.getAndSet(null);
-        return engine == null ? 0 : engine.sessions.closeAndReleaseAll();
+        return engine == null ? 0 : engine.sessions.cleanup().closeAndReleaseAll();
     }
 
     /**
@@ -458,42 +458,6 @@ public final class ComparisonEngine
     }
 
     /**
-     * Builds a facade over a caller-supplied backend. Package-scoped: it exists so the unit tests
-     * can exercise every path headlessly, and nothing outside this package can name {@link Backend}
-     * to call it.
-     *
-     * @param backend the backend to drive
-     * @param idleTtlMillis the session idle TTL
-     * @return a facade that is NOT installed as the singleton
-     */
-    static ComparisonEngine forTesting(Backend backend, long idleTtlMillis)
-    {
-        return forTesting(backend, idleTtlMillis, SnapshotIo.REAL);
-    }
-
-    /**
-     * The same facade with the snapshot's two file-system steps replaced.
-     * <p>
-     * Package-scoped for the same reason {@link #forTesting(Backend, long)} is: two states
-     * {@link #snapshotOfZip} is required to answer correctly are not reachable through any
-     * input. A temp area that cannot be written cannot be arranged, because
-     * {@code Files.createTempFile} resolves {@code java.io.tmpdir} once into a static final
-     * and never reads the property again; and an {@code Error} out of the copy - an
-     * {@code OutOfMemoryError} while the entry is buffered is the realistic one - has no
-     * archive that produces it on demand. Both decide what the caller is told, so both are
-     * given a seam.
-     *
-     * @param backend the backend to drive
-     * @param idleTtlMillis the session idle TTL
-     * @param snapshotIo how the private copy is created and filled
-     * @return a facade that is NOT installed as the singleton
-     */
-    static ComparisonEngine forTesting(Backend backend, long idleTtlMillis, SnapshotIo snapshotIo)
-    {
-        return new ComparisonEngine(backend, idleTtlMillis, snapshotIo);
-    }
-
-    /**
      * @return the registry that owns the lifetime of every comparison this server started
      */
     public ComparisonSessionRegistry sessions()
@@ -501,62 +465,247 @@ public final class ComparisonEngine
         return sessions;
     }
 
-    /**
-     * The installed facade's registry, REGARDLESS of whether EDT's service is currently registered.
-     * <p>
-     * {@link #get()} deliberately reports "unavailable" when the service is missing, because
-     * nothing useful can be asked of the platform then. A registered session, however, must stay
-     * findable and releasable across such a gap - it still owns a virtual project - so
-     * {@link ComparisonSessionRegistry#shared()} reaches the registry through here instead.
-     *
-     * @return the installed registry, or {@code null} when the bundle is not started
-     */
-    static ComparisonSessionRegistry installedSessions()
+    /** Read-only queries and access to the comparison tree. */
+    public final class Inspection
     {
-        ComparisonEngine engine = INSTANCE.get();
-        return engine == null ? null : engine.sessions;
-    }
-
-    /**
-     * Whether EDT already has a comparison running. There is one slot per EDT instance: a second
-     * launch FAILS, it does not queue.
-     * <p>
-     * This asks EDT and nothing else - in particular it does NOT reclaim expired sessions, because
-     * it cannot: EDT's answer covers comparisons this server never started. A caller deciding
-     * whether to refuse a launch must therefore put the registry's question
-     * ({@link ComparisonSessionRegistry#activeComparisonId()}, which reclaims) FIRST, or it refuses
-     * on the strength of a session the same call was entitled to release.
-     *
-     * @return whether a comparison is active, or {@link PlatformAnswer#unavailable()} when EDT's
-     *     comparison service could not be asked - which is NOT the same claim as "no comparison
-     *     is active", and callers must not spell it that way
-     */
-    public PlatformAnswer<Boolean> hasActiveComparison()
-    {
-        return backend.hasActiveComparison();
-    }
-
-    /**
-     * The comparisons EDT currently holds for a project.
-     * <p>
-     * An EMPTY list and an UNAVAILABLE answer are different facts and the difference decides
-     * whether a session may be reclaimed: the first says EDT has forgotten the comparison, the
-     * second says this server could not reach EDT to ask. Folding them together is what let
-     * {@link ComparisonSessionRegistry} drop a live session - without stopping it - during a
-     * momentary service gap.
-     *
-     * @param projectName the project to ask about
-     * @return the handles, possibly an empty list, or {@link PlatformAnswer#unavailable()}
-     */
-    public PlatformAnswer<List<ComparisonProcessHandle>> handles(String projectName)
-    {
-        PlatformAnswer<List<ComparisonProcessHandle>> found = backend.handles(projectName);
-        if (found.isUnavailable())
+        private Inspection()
         {
-            return found;
         }
-        List<ComparisonProcessHandle> handles = found.orElse(null);
-        return PlatformAnswer.of(handles == null ? Collections.emptyList() : handles);
+
+        /**
+         * Whether EDT already has a comparison running. There is one slot per EDT instance: a second
+         * launch FAILS, it does not queue.
+         * <p>
+         * This asks EDT and nothing else - in particular it does NOT reclaim expired sessions, because
+         * it cannot: EDT's answer covers comparisons this server never started. A caller deciding
+         * whether to refuse a launch must therefore put the registry's question
+         * ({@link ComparisonSessionRegistry.Lookup#activeComparisonId()}, which reclaims) FIRST, or it refuses
+         * on the strength of a session the same call was entitled to release.
+         *
+         * @return whether a comparison is active, or {@link PlatformAnswer#unavailable()} when EDT's
+         *     comparison service could not be asked - which is NOT the same claim as "no comparison
+         *     is active", and callers must not spell it that way
+         */
+        public PlatformAnswer<Boolean> hasActiveComparison()
+        {
+            return backend.hasActiveComparison();
+        }
+
+        /**
+         * The comparisons EDT currently holds for a project.
+         * <p>
+         * An EMPTY list and an UNAVAILABLE answer are different facts and the difference decides
+         * whether a session may be reclaimed: the first says EDT has forgotten the comparison, the
+         * second says this server could not reach EDT to ask. Folding them together is what let
+         * {@link ComparisonSessionRegistry} drop a live session - without stopping it - during a
+         * momentary service gap.
+         *
+         * @param projectName the project to ask about
+         * @return the handles, possibly an empty list, or {@link PlatformAnswer#unavailable()}
+         */
+        public PlatformAnswer<List<ComparisonProcessHandle>> handles(String projectName)
+        {
+            PlatformAnswer<List<ComparisonProcessHandle>> found = backend.handles(projectName);
+            if (found.isUnavailable())
+            {
+                return found;
+            }
+            List<ComparisonProcessHandle> handles = found.orElse(null);
+            return PlatformAnswer.of(handles == null ? Collections.emptyList() : handles);
+        }
+
+        /**
+         * @param handle the comparison
+         * @return the platform's raw status - possibly {@code null}, which is EDT's answer when it no
+         *     longer knows the handle - or {@link PlatformAnswer#unavailable()} when the service
+         *     could not be asked
+         */
+        public PlatformAnswer<ComparisonProcessStatus> status(ComparisonProcessHandle handle)
+        {
+            return backend.status(handle);
+        }
+
+        /**
+         * The failure a batch is carrying, if any.
+         * <p>
+         * This is the ONLY evidence a comparison failed: {@link ComparisonProcessStatus} has no failure
+         * literal, so a failed run keeps reporting the phase it died in. A poll loop that does not read
+         * this on every tick reports a dead comparison as running until it times out.
+         *
+         * @param batch the batch that was started
+         * @return the failure, or {@code null}
+         */
+        public Throwable failureCause(CompareMergeProcessBatch batch)
+        {
+            return batch == null ? null : batch.getFailureCause();
+        }
+
+        /**
+         * One honest reading of a running comparison: the failure is consulted FIRST and overrides the
+         * status, because the status alone can never say "failed".
+         *
+         * @param batch the batch that was started (may be {@code null} when the caller re-attached to a
+         *     comparison it did not launch, in which case only the status is available)
+         * @param handle the comparison
+         * @return the phase, the raw status, and the failure if there is one
+         */
+        public Progress progress(CompareMergeProcessBatch batch, ComparisonProcessHandle handle)
+        {
+            Throwable failure = failureCause(batch);
+            ComparisonProcessStatus status = null;
+            RuntimeException statusReadFailure = null;
+            boolean statusAsked = true;
+            try
+            {
+                PlatformAnswer<ComparisonProcessStatus> answer = backend.status(handle);
+                statusAsked = answer.isAnswered();
+                status = answer.orElse(null);
+            }
+            catch (RuntimeException e)
+            {
+                // "Could not ask" is not "not running", and it is not a status either: keep the
+                // status null, carry WHY, and leave the decision to the caller. Inventing a phase
+                // here is how one unlucky read ends a healthy comparison.
+                Log.error("Could not read the status of a comparison", e); //$NON-NLS-1$
+                statusReadFailure = e;
+                statusAsked = false;
+            }
+            if (failure != null)
+            {
+                return new Progress(Phase.FAILED, status, failure, statusReadFailure, statusAsked);
+            }
+            return new Progress(phaseOf(status), status, null, statusReadFailure, statusAsked);
+        }
+
+        /**
+         * Runs a task inside the comparison tree's OWN read transaction.
+         * <p>
+         * This is the correct boundary and {@code BmTransactions.read(project, …)} is not: the nodes
+         * are objects of the comparison's private BM store, and reading them through the project's
+         * store is the class of defect CLAUDE.md don't #1 names.
+         *
+         * @param <T> the result type
+         * @param view the view to read
+         * @param task the work
+         * @return whatever the task returns
+         */
+        public <T> T read(ComparisonView view, IBmTask<T> task)
+        {
+            return view.session().runComparisonTreeReadonlyTask(task);
+        }
+
+        /**
+         * Lambda-shaped {@link Inspection#read(ComparisonView, IBmTask)}, using the same operation shape as
+         * {@link BmTransactions} so a reader moving between the two sees one idiom.
+         *
+         * @param <T> the result type
+         * @param view the view to read
+         * @param taskName a short task name for diagnostics
+         * @param operation the work
+         * @return whatever the operation returns
+         */
+        public <T> T read(ComparisonView view, String taskName, BmTransactions.BmOperation<T> operation)
+        {
+            return read(view, new AbstractBmTask<T>(taskName)
+            {
+                @Override
+                public T execute(IBmTransaction tx, IProgressMonitor monitor)
+                {
+                    return operation.execute(tx, monitor);
+                }
+            });
+        }
+
+        /**
+         * Asks the engine to compare the named nodes next.
+         * <p>
+         * The tree is built lazily, and an unfinished node reads back as having no children — which
+         * renders as "no differences" for a subtree nobody has looked at. Prioritise the node, then
+         * wait until {@link ComparisonView.Nodes#topNodeStatus} reports it FINISHED, and only then read it.
+         * <p>
+         * This one call needs NO read boundary, and the asymmetry is deliberate rather than an
+         * oversight: prioritising only reorders the engine's own work queue and touches no model
+         * object, whereas {@link ComparisonView.Nodes#topNodeStatus} resolves the id against the comparison's
+         * BM store and reads a feature off the node it finds - so the status read belongs inside
+         * {@link Inspection#read(ComparisonView, String, BmTransactions.BmOperation)} and this one does not.
+         *
+         * @param view the view to prime
+         * @param nodeIds the nodes to compare next
+         */
+        public void prioritize(ComparisonView view, List<Long> nodeIds)
+        {
+            if (view != null && nodeIds != null && !nodeIds.isEmpty())
+            {
+                view.session().prioritize(nodeIds);
+            }
+        }
+
+        /**
+         * Whether EDT has BEGUN a comparison, read from the status it reports for the handle.
+         * <p>
+         * A status is the evidence, and it is evidence of exactly the right thing. Measured from
+         * {@code ComparisonManager} bytecode (EDT 2026.2, {@code com._1c.g5.v8.dt.compare} 29.0.0):
+         * the session is created with a {@code null} status by the launch thread, and the FIRST status
+         * on it - {@code COMPARISON_PROCESS_INITIALIZATION_STARTED} - is stamped by
+         * {@code performComparisonProcess}, which nothing but the scheduled Eclipse job's own
+         * {@code run} reaches. So any status at all proves the job is past the point where cancelling
+         * it would skip {@code run} entirely, and no status leaves that unproven.
+         * <p>
+         * An UNAVAILABLE reading is passed through as unavailable rather than as "not begun": the
+         * registry treats the two differently, and the missing service that produces it is the same
+         * one that makes the hand-back itself fail loudly.
+         *
+         * @param session the session to ask about
+         * @return whether the comparison is under way, or {@link PlatformAnswer#unavailable()} when
+         *     EDT's comparison service could not be asked
+         */
+        private PlatformAnswer<Boolean> hasBegunOnPlatform(ComparisonSessionRegistry.ComparisonSession session)
+        {
+            ComparisonProcessHandle handle = session == null ? null : session.handle();
+            if (handle == null)
+            {
+                return PlatformAnswer.unavailable();
+            }
+            PlatformAnswer<ComparisonProcessStatus> answer = backend.status(handle);
+            if (answer == null || answer.isUnavailable())
+            {
+                return PlatformAnswer.unavailable();
+            }
+            return PlatformAnswer.of(Boolean.valueOf(answer.orElse(null) != null));
+        }
+
+        private static Phase phaseOf(ComparisonProcessStatus status)
+        {
+            if (status == null)
+            {
+                // No status was READ - the read threw, or EDT answered nothing because it no longer
+                // holds the handle's session. UNEXPECTED would report a platform status EDT never
+                // gave, and callers refuse a comparison outright on that.
+                return Phase.UNKNOWN;
+            }
+            switch (status)
+            {
+                case COMPARISON_PROCESS_INITIALIZATION_STARTED:
+                case COMPARISON_PROCESS_INITIALIZATION_FINISHED:
+                    return Phase.INITIALIZING;
+                case COMPARISON_PROCESS_TOP_OBJECTS_MATCHED:
+                    return Phase.COMPARING;
+                case COMPARISON_PROCESS_FINISHED:
+                    return Phase.FINISHED;
+                case COMPARISON_MERGE_PROCESS_CANCELLED:
+                    return Phase.CANCELLED;
+                default:
+                    return Phase.UNEXPECTED;
+            }
+        }
+    }
+
+    private final Inspection inspection = new Inspection();
+
+    /** @return read-only access through the same backend as this engine */
+    public Inspection inspection()
+    {
+        return inspection;
     }
 
     /**
@@ -575,71 +724,8 @@ public final class ComparisonEngine
      */
     public void start(CompareMergeProcessBatch batch)
     {
-        sessions.sweep();
+        sessions.cleanup().sweep();
         backend.startComparison(batch);
-    }
-
-    /**
-     * @param handle the comparison
-     * @return the platform's raw status - possibly {@code null}, which is EDT's answer when it no
-     *     longer knows the handle - or {@link PlatformAnswer#unavailable()} when the service
-     *     could not be asked
-     */
-    public PlatformAnswer<ComparisonProcessStatus> status(ComparisonProcessHandle handle)
-    {
-        return backend.status(handle);
-    }
-
-    /**
-     * The failure a batch is carrying, if any.
-     * <p>
-     * This is the ONLY evidence a comparison failed: {@link ComparisonProcessStatus} has no failure
-     * literal, so a failed run keeps reporting the phase it died in. A poll loop that does not read
-     * this on every tick reports a dead comparison as running until it times out.
-     *
-     * @param batch the batch that was started
-     * @return the failure, or {@code null}
-     */
-    public Throwable failureCause(CompareMergeProcessBatch batch)
-    {
-        return batch == null ? null : batch.getFailureCause();
-    }
-
-    /**
-     * One honest reading of a running comparison: the failure is consulted FIRST and overrides the
-     * status, because the status alone can never say "failed".
-     *
-     * @param batch the batch that was started (may be {@code null} when the caller re-attached to a
-     *     comparison it did not launch, in which case only the status is available)
-     * @param handle the comparison
-     * @return the phase, the raw status, and the failure if there is one
-     */
-    public Progress progress(CompareMergeProcessBatch batch, ComparisonProcessHandle handle)
-    {
-        Throwable failure = failureCause(batch);
-        ComparisonProcessStatus status = null;
-        RuntimeException statusReadFailure = null;
-        boolean statusAsked = true;
-        try
-        {
-            PlatformAnswer<ComparisonProcessStatus> answer = backend.status(handle);
-            statusAsked = answer.isAnswered();
-            status = answer.orElse(null);
-        }
-        catch (RuntimeException e)
-        {
-            // "Could not ask" is not "not running", and it is not a status either: keep the
-            // status null, carry WHY, and leave the decision to the caller. Inventing a phase
-            // here is how one unlucky read ends a healthy comparison.
-            Activator.logError("Could not read the status of a comparison", e); //$NON-NLS-1$
-            statusReadFailure = e;
-            statusAsked = false;
-        }
-        if (failure != null)
-        {
-            return new Progress(Phase.FAILED, status, failure, statusReadFailure, statusAsked);
-        }
-        return new Progress(phaseOf(status), status, null, statusReadFailure, statusAsked);
     }
 
     /**
@@ -660,69 +746,6 @@ public final class ComparisonEngine
         }
         IComparisonSession session = answer.orElse(null);
         return PlatformAnswer.of(session == null ? null : new ComparisonView(handle, session));
-    }
-
-    /**
-     * Runs a task inside the comparison tree's OWN read transaction.
-     * <p>
-     * This is the correct boundary and {@code BmTransactions.read(project, …)} is not: the nodes
-     * are objects of the comparison's private BM store, and reading them through the project's
-     * store is the class of defect CLAUDE.md don't #1 names.
-     *
-     * @param <T> the result type
-     * @param view the view to read
-     * @param task the work
-     * @return whatever the task returns
-     */
-    public <T> T read(ComparisonView view, IBmTask<T> task)
-    {
-        return view.session().runComparisonTreeReadonlyTask(task);
-    }
-
-    /**
-     * Lambda-shaped {@link #read(ComparisonView, IBmTask)}, using the same operation shape as
-     * {@link BmTransactions} so a reader moving between the two sees one idiom.
-     *
-     * @param <T> the result type
-     * @param view the view to read
-     * @param taskName a short task name for diagnostics
-     * @param operation the work
-     * @return whatever the operation returns
-     */
-    public <T> T read(ComparisonView view, String taskName, BmTransactions.BmOperation<T> operation)
-    {
-        return read(view, new AbstractBmTask<T>(taskName)
-        {
-            @Override
-            public T execute(IBmTransaction tx, IProgressMonitor monitor)
-            {
-                return operation.execute(tx, monitor);
-            }
-        });
-    }
-
-    /**
-     * Asks the engine to compare the named nodes next.
-     * <p>
-     * The tree is built lazily, and an unfinished node reads back as having no children — which
-     * renders as "no differences" for a subtree nobody has looked at. Prioritise the node, then
-     * wait until {@link ComparisonView#topNodeStatus} reports it FINISHED, and only then read it.
-     * <p>
-     * This one call needs NO read boundary, and the asymmetry is deliberate rather than an
-     * oversight: prioritising only reorders the engine's own work queue and touches no model
-     * object, whereas {@link ComparisonView#topNodeStatus} resolves the id against the comparison's
-     * BM store and reads a feature off the node it finds - so the status read belongs inside
-     * {@link #read(ComparisonView, String, BmTransactions.BmOperation)} and this one does not.
-     *
-     * @param view the view to prime
-     * @param nodeIds the nodes to compare next
-     */
-    public void prioritize(ComparisonView view, List<Long> nodeIds)
-    {
-        if (view != null && nodeIds != null && !nodeIds.isEmpty())
-        {
-            view.session().prioritize(nodeIds);
-        }
     }
 
     /**
@@ -765,40 +788,6 @@ public final class ComparisonEngine
         {
             backend.stop(handle);
         }
-    }
-
-    /**
-     * Whether EDT has BEGUN a comparison, read from the status it reports for the handle.
-     * <p>
-     * A status is the evidence, and it is evidence of exactly the right thing. Measured from
-     * {@code ComparisonManager} bytecode (EDT 2026.2, {@code com._1c.g5.v8.dt.compare} 29.0.0):
-     * the session is created with a {@code null} status by the launch thread, and the FIRST status
-     * on it - {@code COMPARISON_PROCESS_INITIALIZATION_STARTED} - is stamped by
-     * {@code performComparisonProcess}, which nothing but the scheduled Eclipse job's own
-     * {@code run} reaches. So any status at all proves the job is past the point where cancelling
-     * it would skip {@code run} entirely, and no status leaves that unproven.
-     * <p>
-     * An UNAVAILABLE reading is passed through as unavailable rather than as "not begun": the
-     * registry treats the two differently, and the missing service that produces it is the same
-     * one that makes the hand-back itself fail loudly.
-     *
-     * @param session the session to ask about
-     * @return whether the comparison is under way, or {@link PlatformAnswer#unavailable()} when
-     *     EDT's comparison service could not be asked
-     */
-    private PlatformAnswer<Boolean> hasBegunOnPlatform(ComparisonSessionRegistry.ComparisonSession session)
-    {
-        ComparisonProcessHandle handle = session == null ? null : session.handle();
-        if (handle == null)
-        {
-            return PlatformAnswer.unavailable();
-        }
-        PlatformAnswer<ComparisonProcessStatus> answer = backend.status(handle);
-        if (answer == null || answer.isUnavailable())
-        {
-            return PlatformAnswer.unavailable();
-        }
-        return PlatformAnswer.of(Boolean.valueOf(answer.orElse(null) != null));
     }
 
     /**
@@ -884,488 +873,15 @@ public final class ComparisonEngine
      */
     public RestoredMergeSettings restoreMergeSettings(ComparisonProcessHandle handle, String fileName)
     {
-        ZipSnapshot snapshot = snapshotOfZip(handle, fileName);
-        try
-        {
-            if (snapshot.refusal != null)
-            {
-                throw new IllegalStateException(snapshot.refusal);
-            }
-            return backend.restoreMergeSettings(handle,
-                snapshot.file == null ? fileName : snapshot.file.toString());
-        }
-        catch (IOException | InvalidPreferencesFormatException e)
-        {
-            throw new IllegalStateException("Could not read the merge-rules file '" + fileName //$NON-NLS-1$
-                + "': " //$NON-NLS-1$
-                + aboutTheCallersFile(ComparisonFailures.describe(e), fileName, snapshot.file),
-                e);
-        }
-        finally
-        {
-            discard(snapshot.file);
-        }
+        return MergeRulesSnapshot.restoreMergeSettings(backend, snapshotIo, handle, fileName);
     }
 
-    /**
-     * The private one-entry copy a launch reads from, or the reason there is none.
-     *
-     * <h2>Three states, and the third is why this is not a {@link Path}</h2>
-     * <ul>
-     *   <li>A {@link #file} - the entry this comparison restores from, alone in an archive of its
-     *       own. The platform reads this and nothing else.</li>
-     *   <li>Neither field - nothing was snapshotted and nothing is claimed: the caller's path is
-     *       not a zip, or is a zip this process could not open or read WHEN IT FIRST TRIED. The
-     *       caller's own path goes to the platform, exactly as it did before snapshots existed.
-     *       "When it first tried" is the whole of it: this state belongs to a source that was
-     *       never established, and stops being available the moment one was.</li>
-     *   <li>A {@link #refusal} - the archive was read and the launch must not proceed: it holds no
-     *       entry for this comparison, no private copy could be created for it, or the copy of
-     *       its entry failed. All three are conclusions drawn from something that WAS read, which
-     *       is what separates them from the state above.</li>
-     * </ul>
-     */
-    private static final class ZipSnapshot
-    {
-        /** The private one-entry archive, or {@code null} when none was taken. */
-        private final Path file;
-
-        /** Why the launch must not proceed, or {@code null} when nothing was disproved. */
-        private final String refusal;
-
-        private ZipSnapshot(Path file, String refusal)
-        {
-            this.file = file;
-            this.refusal = refusal;
-        }
-
-        /** @return the state that claims nothing: no copy, no refusal */
-        static ZipSnapshot none()
-        {
-            return new ZipSnapshot(null, null);
-        }
-
-        /**
-         * @param file the private one-entry archive
-         * @return the state a launch reads from
-         */
-        static ZipSnapshot of(Path file)
-        {
-            return new ZipSnapshot(file, null);
-        }
-
-        /**
-         * @param refusal what was refused and why
-         * @return the state that stops the launch
-         */
-        static ZipSnapshot refused(String refusal)
-        {
-            return new ZipSnapshot(null, refusal);
-        }
-    }
-
-    /**
-     * Copies the ONE entry this comparison restores from into a private temporary, so that what is
-     * CHECKED and what the platform RESTORES are one file rather than one path read twice.
-     * <p>
-     * The temporary keeps the {@code .zip} extension because the platform asserts on it, and
-     * carries nothing else of the caller's path - see {@link #restoreMergeSettings} for the
-     * measurement that says nothing else is read from it. It holds one entry under the source's own
-     * name, which is what makes it the same archive as far as EDT's lookup is concerned and what
-     * makes its size proportional to what is actually read.
-     * <p>
-     * <b>The three answers are not interchangeable.</b> Nothing to snapshot (not a zip) and nothing
-     * READ (an archive that could not be opened) both answer {@link ZipSnapshot#none()}, which
-     * claims nothing and leaves the caller's own path to the platform. An archive that WAS read and
-     * either holds nothing for this comparison or holds an entry that could not be copied answers
-     * {@link ZipSnapshot#refused}: the first is the silent no-op this check exists against, and the
-     * second is this server unable to keep the promise the copy makes - and falling back there
-     * would restore from an archive nothing checked.
-     * <p>
-     * <b>The rule the branches below follow, in one sentence: the PROBE is the line - until it has
-     * accepted the archive an unreadable source has established nothing and is left to the
-     * platform, and once it has, every failure to snapshot that archive refuses and names what
-     * happened.</b> The line is the probe and not the temporary's creation, because what separates
-     * the two answers is whether anything was READ, and the probe is the first statement that
-     * reads.
-     *
-     * <h2>The SOURCE is read before the temporary is made, so the answer follows the evidence</h2>
-     * The temporary used to be created first, and the copy - the first statement that touched
-     * the source at all - ran after it. A temp area with no room therefore answered
-     * {@link ZipSnapshot#refused} for an archive this process had never tried to open: when
-     * that archive was itself missing or corrupt the honest answer was
-     * {@link ZipSnapshot#none()}, and the caller got a refusal decided by which statement
-     * happened to run first rather than by anything read. The distinction above is the whole
-     * point of this method, so it is not left to statement order: the source is read FIRST,
-     * and only an archive that opened and holds this comparison's entry ever causes a
-     * temporary to exist.
-     * <p>
-     * That costs one extra open of the source on the way through. It is the cheap half of the
-     * work - the walk reads the central directory {@code ZipFile} has already validated on
-     * open and stops at the first match, while the entry itself is still inflated exactly
-     * once, by the copy - and it buys an archive that holds nothing for this comparison a
-     * refusal with no temporary created for it at all.
-     * <p>
-     * The probe does not decide the outcome, and deliberately so: what the archive holds is
-     * read off the COPY, so a file replaced between the two opens is still caught by the check
-     * below rather than by the probe's stale answer. The probe answers one question only -
-     * whether the source could be read.
-     *
-     * @param handle the comparison, whose three project names name the entry
-     * @param fileName the caller's path
-     * @return the snapshot, the refusal, or neither
-     */
-    private ZipSnapshot snapshotOfZip(ComparisonProcessHandle handle, String fileName)
-    {
-        if (handle == null || fileName == null)
-        {
-            return ZipSnapshot.none();
-        }
-        Path path;
-        try
-        {
-            path = Paths.get(fileName);
-        }
-        catch (InvalidPathException e)
-        {
-            // A spelling that is not even a path was refused by the tool long before a handle
-            // existed; nothing is claimed about one that somehow arrives here.
-            return ZipSnapshot.none();
-        }
-        if (!MergeRulesCodec.isZip(path))
-        {
-            return ZipSnapshot.none();
-        }
-        // Read off the handle BEFORE anything is created. It reads three descriptors, so it can
-        // throw on a handle whose descriptors are not what it claims, and nothing here or in the
-        // read below is inside any cleanup - so a temporary created first would be left in the
-        // temp area by an exception thrown from either.
-        String entryId = mergeRulesEntryId(handle);
-        try
-        {
-            // The FIRST statement that touches the source, and it runs before anything is
-            // created. Reading is what tells the two refusable states apart from the state
-            // that claims nothing, so nothing able to refuse happens before it.
-            MergeRulesCodec.ZipEntryLookup probe = MergeRulesCodec.lookUpEntry(path, entryId);
-            if (!probe.found())
-            {
-                // Read, and it holds nothing this comparison would restore from. Answered
-                // here rather than after a copy because there is nothing to copy: no
-                // temporary is created for an archive already known to be the wrong one.
-                return ZipSnapshot.refused(zipHoldsNothingFor(fileName, entryId, probe));
-            }
-        }
-        catch (IOException | RuntimeException e) // NOSONAR not read is a state, not a failure
-        {
-            // The SOURCE could not be opened or read - a missing file, a directory named
-            // '.zip', a truncated archive. Nothing was learnt, so nothing is claimed: the
-            // platform opens the same path with its own ZipFile and fails the launch naming
-            // the caller's file.
-            return ZipSnapshot.none();
-        }
-        Path copy;
-        try
-        {
-            // Created here rather than inside the codec so that a temp area with no room is this
-            // method's answer to give: it is a snapshot that could not be TAKEN, which refuses.
-            // Reached only once the source has been read, so this refusal is never the answer
-            // to an archive that could not be opened.
-            copy = snapshotIo.createTemporary();
-        }
-        catch (IOException | RuntimeException e)
-        {
-            return ZipSnapshot.refused(couldNotSnapshot(fileName,
-                "no private copy could be created (" //$NON-NLS-1$
-                    + ComparisonFailures.describe(e) + ").")); //$NON-NLS-1$
-        }
-        // From here the temporary exists and only the returned snapshot may keep it. Removal
-        // is a finally and not a call on each exit, because the exits are not all returns:
-        // this method runs BEFORE the caller's own try/finally, so an Error - an
-        // OutOfMemoryError while the entry is buffered is the realistic one - passed through
-        // uncaught and left the temporary in the temp area. The Error still propagates; it is
-        // the file that is not left.
-        boolean taken = false;
-        try
-        {
-            MergeRulesCodec.AddressedEntryCopy copied;
-            try
-            {
-                copied = snapshotIo.copyInto(path, entryId, copy);
-            }
-            catch (IOException | RuntimeException e) // NOSONAR a read that failed is an answer
-            {
-                // REFUSED, and this used to fall back. The probe above has already accepted this
-                // archive: it opened, and it holds the entry this comparison restores from. So a
-                // read that fails HERE is not "nothing was established" - it says the source
-                // changed underneath us between two opens, which is precisely the race the
-                // private copy exists to remove. Handing the caller's own mutable path to the
-                // platform at that point would launch from an archive nothing had looked at,
-                // and would do it in the one case where there is positive evidence that looking
-                // again gives a different answer.
-                return ZipSnapshot.refused(couldNotSnapshot(fileName,
-                    "the archive it had just been read from could not be read again (" //$NON-NLS-1$
-                        + ComparisonFailures.describe(e) + ").")); //$NON-NLS-1$
-            }
-            if (!copied.lookup().found())
-            {
-                // What the archive holds is read off the COPY, not off the probe: a file
-                // replaced between the two opens is caught here.
-                return ZipSnapshot.refused(zipHoldsNothingFor(fileName, entryId, copied.lookup()));
-            }
-            if (copied.failure() != null)
-            {
-                return ZipSnapshot.refused(couldNotSnapshot(fileName, copied.failure()));
-            }
-            taken = true;
-            return ZipSnapshot.of(copy);
-        }
-        finally
-        {
-            if (!taken)
-            {
-                discard(copy);
-            }
-        }
-    }
-
-    /**
-     * The two file-system steps a snapshot is made of, behind one name.
-     * <p>
-     * {@link #REAL} is production and is exactly the two calls {@link #snapshotOfZip} used to
-     * make inline. The seam exists because neither failure can be arranged from outside - see
-     * {@link ComparisonEngine#forTesting(Backend, long, SnapshotIo)} - and both decide which of
-     * the three answers a caller gets.
-     */
-    interface SnapshotIo
-    {
-        /** The two calls production makes. */
-        SnapshotIo REAL = new SnapshotIo()
-        {
-            @Override
-            public Path createTemporary() throws IOException
-            {
-                FileAttribute<?>[] attributes = FileSystems.getDefault().supportedFileAttributeViews()
-                    .contains("posix") //$NON-NLS-1$
-                        ? new FileAttribute<?>[] {PosixFilePermissions.asFileAttribute(
-                            PosixFilePermissions.fromString("rw-------"))} //$NON-NLS-1$
-                        : new FileAttribute<?>[0];
-                return Files.createTempFile("edt-mcp-merge-rules", //$NON-NLS-1$
-                    MergeRulesCodec.ZIP_EXTENSION, attributes);
-            }
-
-            @Override
-            public MergeRulesCodec.AddressedEntryCopy copyInto(Path source, String entryId,
-                Path target) throws IOException
-            {
-                return MergeRulesCodec.copyAddressedEntry(source, entryId, target);
-            }
-        };
-
-        /**
-         * @return a new empty private file, named so that {@link #discard} and the tests can
-         *     find it
-         * @throws IOException when the temp area cannot take one
-         */
-        Path createTemporary() throws IOException;
-
-        /**
-         * @param source the caller's archive
-         * @param entryId the entry this comparison restores from
-         * @param target the file {@link #createTemporary()} produced
-         * @return what the archive holds, and whether the copy was produced
-         * @throws IOException when the SOURCE cannot be opened or its entry cannot be read
-         */
-        MergeRulesCodec.AddressedEntryCopy copyInto(Path source, String entryId, Path target)
-            throws IOException;
-    }
-
-    /**
-     * The refusal for an archive whose entry this comparison would restore from could not be put
-     * into a private copy.
-     * <p>
-     * It is a REFUSAL and not a quiet fallback, and the difference is the whole point: the copy is
-     * what makes the archive that was checked the archive the platform reads, so a launch that
-     * proceeded without it would restore from a file nothing here looked at - and the bound on the
-     * copy would be avoidable by exceeding it. It names what could not be done and what to do, and
-     * says plainly that no decision was applied, so a caller is never left wondering whether some
-     * of them were.
-     *
-     * @param fileName the caller's path
-     * @param why what could not be done, as a phrase
-     * @return the message
-     */
-    private static String couldNotSnapshot(String fileName, String why)
-    {
-        return "The merge-rules file '" + fileName //$NON-NLS-1$
-            + "' was NOT applied and the comparison was not started, because " + why //$NON-NLS-1$
-            + " This server launches from a private copy of the one entry the platform reads, so " //$NON-NLS-1$
-            + "that the archive it CHECKED is the archive the platform RESTORES from; starting " //$NON-NLS-1$
-            + "from the caller's path instead would apply decisions out of a file nothing had " //$NON-NLS-1$
-            + "looked at, which is the very thing that copy exists to prevent. No decision was " //$NON-NLS-1$
-            + "applied - the launch never happened. Make room in the system temporary directory " //$NON-NLS-1$
-            + "(or point 'java.io.tmpdir' somewhere with room), check the entry is a " //$NON-NLS-1$
-            + "merge-settings document of a sane size, and start the comparison again."; //$NON-NLS-1$
-    }
-
-    /**
-     * Puts the caller's own path back into a failure the platform reported about the snapshot.
-     * <p>
-     * The snapshot holds the caller's bytes, so a failure about it IS a failure about their file -
-     * but only its name is one they can act on. Substituted rather than suppressed: the rest of
-     * the platform's wording is the only account of what went wrong.
-     *
-     * @param described the failure as {@code ComparisonFailures} rendered it
-     * @param fileName the caller's path
-     * @param snapshot the private copy the platform was reading, or {@code null} when there was
-     *     none and the platform was reading the caller's path already
-     * @return the description with the temporary's name replaced by the caller's
-     */
-    private static String aboutTheCallersFile(String described, String fileName, Path snapshot)
-    {
-        if (described == null || snapshot == null)
-        {
-            return described;
-        }
-        return described.replace(snapshot.toString(), fileName);
-    }
-
-    /**
-     * Removes a snapshot, and says nothing when it cannot.
-     * <p>
-     * The decisions are already restored by the time this runs, so a temporary that survives is
-     * litter in the system temp area and not a fact about the caller's comparison. Failing the
-     * launch over it - or reporting it - would put an unrelated environment problem in front of
-     * work that succeeded.
-     *
-     * @param snapshot the copy to remove, or {@code null} when none was taken
-     */
-    private static void discard(Path snapshot)
-    {
-        if (snapshot == null)
-        {
-            return;
-        }
-        try
-        {
-            Files.deleteIfExists(snapshot);
-        }
-        catch (IOException | RuntimeException e) // NOSONAR litter in the temp area is not an answer
-        {
-            // Nothing to say and nobody to say it to.
-        }
-    }
-
-    /**
-     * The name EDT looks for inside a zipped merge-rules archive when it restores the rules of one
-     * comparison.
-     * <p>
-     * Measured from {@code ComparisonManager.getComparisonSessionStringId} - byte for byte the
-     * same method in {@code com._1c.g5.v8.dt.compare} 28.0.1 (EDT 2026.1.2) and 29.0.0 (EDT
-     * 2026.2.0): {@code String.format("%s_%s_%s", main, other, ancestor)} over the three
-     * descriptors' {@code getProjectName()}, with the literal {@code NONE} in the ancestor's place
-     * when the comparison is not three-way. The same method names the entry the comparison editor
-     * WRITES ({@code <id>.xml} inside the zip) and the entry a launch looks for, which is why a
-     * launch restores exactly the settings saved under its own three names.
-     *
-     * <h2>The name is an ADDRESS, not an identity - the separator is not injective</h2>
-     * {@code String.format("%s_%s_%s", ...)} concatenates over {@code _}, and {@code _} is a legal
-     * character in an Eclipse project name, so different triples collide: {@code (A_B, C, D)} and
-     * {@code (A, B_C, D)} both produce {@code A_B_C_D}. Nor is it a SET - the three names are
-     * positional, so swapping main and other produces a different address. Callers may therefore
-     * be told the direction that holds ("a comparison whose names spell a different string finds
-     * nothing here") and must not be told the converse ("no other comparison can find this file"),
-     * which this construction does not support. Widening it is not open to us: the name has to be
-     * the one EDT computes, or the launch restores nothing at all.
-     * <p>
-     * Derived from the handle's own descriptors rather than from the tool's arguments: the project
-     * names are what the platform put in the descriptors - a workspace project name on the main
-     * side, a name read out of the {@code .project} file of a checked-out revision on the others -
-     * and reconstructing them from a request would be guessing at the platform's answer.
-     *
-     * @param handle the comparison
-     * @return the entry id, without an extension
-     */
-    public static String mergeRulesEntryId(ComparisonProcessHandle handle)
-    {
-        String ancestor = handle.isThreeWay()
-            ? handle.getCommonAncestorDescriptor().getProjectName()
-            : TWO_WAY_ANCESTOR_ID;
-        return handle.getMainDescriptor().getProjectName() + "_" //$NON-NLS-1$
-            + handle.getOtherDescriptor().getProjectName() + "_" + ancestor; //$NON-NLS-1$
-    }
-
-    /**
-     * The refusal for a zipped merge-rules file that carries nothing this comparison would restore
-     * from.
-     * <p>
-     * This is the silent no-op the whole check exists against: the platform would log a warning,
-     * answer {@code null}, and start the comparison with no decisions at all while the caller, who
-     * named a file, has every reason to believe theirs were applied.
-     * <p>
-     * The ARCHIVE is what was read and {@code fileName} is what is NAMED: the caller has a path
-     * they can inspect and re-send, and it is the only half of this they can act on.
-     *
-     * @param fileName the caller's path, for the message
-     * @param entryId the entry EDT would look for
-     * @param lookup what the archive holds instead
-     * @return the refusal
-     */
-    private static String zipHoldsNothingFor(String fileName, String entryId,
-        MergeRulesCodec.ZipEntryLookup lookup)
-    {
-        return "The merge-rules file '" + fileName //$NON-NLS-1$
-            + "' is a zip that holds nothing for THIS comparison, so starting with it would have " //$NON-NLS-1$
-            + "applied none of its decisions and said nothing about it. A zip keeps one entry per " //$NON-NLS-1$
-            + "PROJECT TRIPLE and EDT restores the one whose name, minus its extension, is '" //$NON-NLS-1$
-            + entryId + "' - the main, other and ancestor project names of this comparison; " //$NON-NLS-1$
-            + "this archive holds " + lookup.describeContents() //$NON-NLS-1$
-            + ". Pass the zip that THIS comparison saved, or write the decisions with merge_rules " //$NON-NLS-1$
-            + "(mode 'write' naming this comparison produces a zip whose entry is '" + entryId //$NON-NLS-1$
-            + "', which is the name this launch looks for) and pass that file."; //$NON-NLS-1$
-    }
-
-    private static Phase phaseOf(ComparisonProcessStatus status)
-    {
-        if (status == null)
-        {
-            // No status was READ - the read threw, or EDT answered nothing because it no longer
-            // holds the handle's session. UNEXPECTED would report a platform status EDT never
-            // gave, and callers refuse a comparison outright on that.
-            return Phase.UNKNOWN;
-        }
-        switch (status)
-        {
-            case COMPARISON_PROCESS_INITIALIZATION_STARTED:
-            case COMPARISON_PROCESS_INITIALIZATION_FINISHED:
-                return Phase.INITIALIZING;
-            case COMPARISON_PROCESS_TOP_OBJECTS_MATCHED:
-                return Phase.COMPARING;
-            case COMPARISON_PROCESS_FINISHED:
-                return Phase.FINISHED;
-            case COMPARISON_MERGE_PROCESS_CANCELLED:
-                return Phase.CANCELLED;
-            default:
-                return Phase.UNEXPECTED;
-        }
-    }
-
-    /**
-     * The production backend: the one field in this bundle that holds EDT's comparison service.
-     * <p>
-     * It resolves the service on every call rather than caching it, so the facade behaves
-     * correctly across an unregister/register cycle. When the service is absent — the state before
-     * the bundle starts and after it stops — the two kinds of call answer differently, and the
-     * asymmetry is the point: a READ answers {@link PlatformAnswer#unavailable()}, which says "the
-     * question was not asked" in a form no caller can mistake for "there is nothing there"; a
-     * LIFETIME call throws {@link ServiceUnavailableException}, because returning quietly from one
-     * would leave its caller reporting a start or a stop that never happened.
-     */
-    private static final class ManagerBackend
-        implements Backend
+    /** Resolves the tracked service for each call, requiring it for lifetime operations. */
+    private static final class ManagerAccess
     {
         private final Supplier<IComparisonManager> managerSupplier;
 
-        ManagerBackend(Supplier<IComparisonManager> managerSupplier)
+        ManagerAccess(Supplier<IComparisonManager> managerSupplier)
         {
             this.managerSupplier = managerSupplier;
         }
@@ -1373,33 +889,6 @@ public final class ComparisonEngine
         private IComparisonManager manager()
         {
             return managerSupplier == null ? null : managerSupplier.get();
-        }
-
-        @Override
-        public boolean isAvailable()
-        {
-            return manager() != null;
-        }
-
-        @Override
-        public void startComparison(CompareMergeProcessBatch batch)
-        {
-            // The service can disappear between the availability check the caller made and this
-            // line. Returning quietly here is what let a launch report "Comparison ... started"
-            // for a comparison the platform was never asked to run.
-            manager("starting a comparison").startComparison(batch);
-        }
-
-        @Override
-        public void cancel(ComparisonProcessHandle handle)
-        {
-            manager("cancelling a comparison").cancel(handle);
-        }
-
-        @Override
-        public void stop(ComparisonProcessHandle handle)
-        {
-            manager("stopping a comparison").stop(handle);
         }
 
         /**
@@ -1418,11 +907,60 @@ public final class ComparisonEngine
             }
             return manager;
         }
+    }
+
+    /**
+     * The production backend: the one field in this bundle that holds EDT's comparison service.
+     * <p>
+     * It resolves the service on every call rather than caching it, so the facade behaves
+     * correctly across an unregister/register cycle. When the service is absent — the state before
+     * the bundle starts and after it stops — the two kinds of call answer differently, and the
+     * asymmetry is the point: a READ answers {@link PlatformAnswer#unavailable()}, which says "the
+     * question was not asked" in a form no caller can mistake for "there is nothing there"; a
+     * LIFETIME call throws {@link ServiceUnavailableException}, because returning quietly from one
+     * would leave its caller reporting a start or a stop that never happened.
+     */
+    static final class ManagerBackend
+        implements Backend
+    {
+        private final ManagerAccess access;
+
+        ManagerBackend(Supplier<IComparisonManager> managerSupplier)
+        {
+            this.access = new ManagerAccess(managerSupplier);
+        }
+
+        @Override
+        public boolean isAvailable()
+        {
+            return access.manager() != null;
+        }
+
+        @Override
+        public void startComparison(CompareMergeProcessBatch batch)
+        {
+            // The service can disappear between the availability check the caller made and this
+            // line. Returning quietly here is what let a launch report "Comparison ... started"
+            // for a comparison the platform was never asked to run.
+            access.manager("starting a comparison").startComparison(batch);
+        }
+
+        @Override
+        public void cancel(ComparisonProcessHandle handle)
+        {
+            access.manager("cancelling a comparison").cancel(handle);
+        }
+
+        @Override
+        public void stop(ComparisonProcessHandle handle)
+        {
+            access.manager("stopping a comparison").stop(handle);
+        }
 
         @Override
         public PlatformAnswer<Boolean> hasActiveComparison()
         {
-            IComparisonManager manager = manager();
+            IComparisonManager manager = access.manager();
             return manager == null
                 ? PlatformAnswer.unavailable()
                 : PlatformAnswer.of(Boolean.valueOf(manager.hasActiveComparison()));
@@ -1431,7 +969,7 @@ public final class ComparisonEngine
         @Override
         public PlatformAnswer<List<ComparisonProcessHandle>> handles(String projectName)
         {
-            IComparisonManager manager = manager();
+            IComparisonManager manager = access.manager();
             IV8Project v8Project = resolveV8Project(projectName);
             if (manager == null || v8Project == null)
             {
@@ -1447,7 +985,7 @@ public final class ComparisonEngine
         @Override
         public PlatformAnswer<ComparisonProcessStatus> status(ComparisonProcessHandle handle)
         {
-            IComparisonManager manager = manager();
+            IComparisonManager manager = access.manager();
             return manager == null
                 ? PlatformAnswer.unavailable()
                 : PlatformAnswer.of(manager.getStatus(handle));
@@ -1456,7 +994,7 @@ public final class ComparisonEngine
         @Override
         public PlatformAnswer<IComparisonSession> session(ComparisonProcessHandle handle)
         {
-            IComparisonManager manager = manager();
+            IComparisonManager manager = access.manager();
             return manager == null
                 ? PlatformAnswer.unavailable()
                 : PlatformAnswer.of(manager.getComparisonSession(handle));
@@ -1466,7 +1004,7 @@ public final class ComparisonEngine
         public RestoredMergeSettings restoreMergeSettings(ComparisonProcessHandle handle, String fileName)
             throws IOException, InvalidPreferencesFormatException
         {
-            IComparisonManager manager = manager();
+            IComparisonManager manager = access.manager();
             if (manager == null)
             {
                 throw new IOException("EDT's comparison service is not available"); //$NON-NLS-1$
@@ -1481,7 +1019,7 @@ public final class ComparisonEngine
             {
                 return null;
             }
-            Activator activator = Activator.getDefault();
+            EdtAccess.Projects activator = EdtAccess.projects();
             IV8ProjectManager projectManager = activator == null ? null : activator.getV8ProjectManager();
             return projectManager == null ? null : projectManager.getProject(context.project());
         }

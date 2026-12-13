@@ -11,7 +11,8 @@ import java.net.UnixDomainSocketAddress;
 import java.nio.channels.ServerSocketChannel;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import com.ditrix.edt.mcp.server.utils.DaemonThreads;
+
+import com.ditrix.edt.mcp.server.host.DaemonThreads;
 
 /**
  * An EDT a test plays itself over a real Unix-domain socket: it listens at the endpoint's socket, publishes the

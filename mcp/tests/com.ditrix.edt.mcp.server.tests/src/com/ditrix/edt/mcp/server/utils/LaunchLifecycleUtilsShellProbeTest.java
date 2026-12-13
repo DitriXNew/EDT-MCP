@@ -40,7 +40,7 @@ public class LaunchLifecycleUtilsShellProbeTest
     @Test
     public void missingUiNeverRunsTheRead()
     {
-        ShellProbe probe = LaunchLifecycleUtils.grabActiveShellWithin(null,
+        ShellProbe probe = LaunchShells.grabActiveShellWithin(null,
             () -> { fail("Headless probe must not read SWT"); return null; }, 30_000);
         assertEquals(ShellProbeOutcome.NO_SHELL, probe.outcome());
         assertNull(probe.shell());
@@ -52,7 +52,7 @@ public class LaunchLifecycleUtilsShellProbeTest
         Queue queue = new Queue();
         queue.inline = true;
         Shell shell = mock(Shell.class);
-        ShellProbe probe = LaunchLifecycleUtils.grabActiveShellWithin(queue, () -> shell, 0);
+        ShellProbe probe = LaunchShells.grabActiveShellWithin(queue, () -> shell, 0);
         assertEquals(ShellProbeOutcome.SHELL, probe.outcome());
         assertSame(shell, probe.shell());
         assertNull(queue.queued);
@@ -63,7 +63,7 @@ public class LaunchLifecycleUtilsShellProbeTest
     {
         Queue queue = new Queue();
         queue.inline = true;
-        ShellProbe probe = LaunchLifecycleUtils.grabActiveShellWithin(queue, () -> null, 0);
+        ShellProbe probe = LaunchShells.grabActiveShellWithin(queue, () -> null, 0);
         assertEquals(ShellProbeOutcome.NO_SHELL, probe.outcome());
         assertNull(queue.queued);
     }
@@ -80,7 +80,7 @@ public class LaunchLifecycleUtilsShellProbeTest
             }
         };
         Shell shell = mock(Shell.class);
-        ShellProbe probe = LaunchLifecycleUtils.grabActiveShellWithin(queue, () -> shell, 1000);
+        ShellProbe probe = LaunchShells.grabActiveShellWithin(queue, () -> shell, 1000);
         assertEquals(ShellProbeOutcome.SHELL, probe.outcome());
         assertSame(shell, probe.shell());
     }
@@ -96,7 +96,7 @@ public class LaunchLifecycleUtilsShellProbeTest
                 work.run();
             }
         };
-        ShellProbe probe = LaunchLifecycleUtils.grabActiveShellWithin(queue, () -> null, 1000);
+        ShellProbe probe = LaunchShells.grabActiveShellWithin(queue, () -> null, 1000);
         assertEquals(ShellProbeOutcome.NO_SHELL, probe.outcome());
     }
 
@@ -105,7 +105,7 @@ public class LaunchLifecycleUtilsShellProbeTest
     {
         Queue queue = new Queue();
         Shell shell = mock(Shell.class);
-        ShellProbe probe = LaunchLifecycleUtils.grabActiveShellWithin(queue, () -> shell, 20);
+        ShellProbe probe = LaunchShells.grabActiveShellWithin(queue, () -> shell, 20);
         assertEquals(ShellProbeOutcome.TIMED_OUT, probe.outcome());
         queue.queued.run();
         assertEquals(ShellProbeOutcome.TIMED_OUT, probe.outcome());
@@ -123,7 +123,7 @@ public class LaunchLifecycleUtilsShellProbeTest
                 throw new IllegalStateException("Display disposed during submission");
             }
         };
-        ShellProbe probe = LaunchLifecycleUtils.grabActiveShellWithin(queue,
+        ShellProbe probe = LaunchShells.grabActiveShellWithin(queue,
             () -> { fail("Submission failed"); return null; }, 1000);
         assertEquals(ShellProbeOutcome.NO_SHELL, probe.outcome());
     }
@@ -135,7 +135,7 @@ public class LaunchLifecycleUtilsShellProbeTest
         queue.inline = true;
         RuntimeException failure = new IllegalStateException("UI read failed");
         RuntimeException caught = assertThrows(RuntimeException.class,
-            () -> LaunchLifecycleUtils.grabActiveShellWithin(queue, () -> { throw failure; }, 1000));
+            () -> LaunchShells.grabActiveShellWithin(queue, () -> { throw failure; }, 1000));
         assertSame(failure, caught);
     }
 
@@ -156,7 +156,7 @@ public class LaunchLifecycleUtilsShellProbeTest
             }
         };
         RuntimeException failure = new IllegalStateException("UI read failed");
-        ShellProbe probe = LaunchLifecycleUtils.grabActiveShellWithin(queue, () -> { throw failure; }, 1000);
+        ShellProbe probe = LaunchShells.grabActiveShellWithin(queue, () -> { throw failure; }, 1000);
         worker.get().join(2000);
         assertEquals(ShellProbeOutcome.NO_SHELL, probe.outcome());
         assertSame(failure, uncaught.get());
@@ -168,7 +168,7 @@ public class LaunchLifecycleUtilsShellProbeTest
         try
         {
             Thread.currentThread().interrupt();
-            ShellProbe probe = LaunchLifecycleUtils.grabActiveShellWithin(new Queue(), () -> null, 1000);
+            ShellProbe probe = LaunchShells.grabActiveShellWithin(new Queue(), () -> null, 1000);
             assertEquals(ShellProbeOutcome.TIMED_OUT, probe.outcome());
             assertTrue(Thread.currentThread().isInterrupted());
         }

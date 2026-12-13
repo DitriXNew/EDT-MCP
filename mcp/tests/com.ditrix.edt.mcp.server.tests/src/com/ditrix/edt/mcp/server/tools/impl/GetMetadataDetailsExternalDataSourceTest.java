@@ -7,6 +7,8 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.*;
 import static com.ditrix.edt.mcp.server.utils.ExternalDataSourceFixtures.*;
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataDetailsRead;
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataResolution;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.Test;
@@ -61,9 +63,9 @@ public class GetMetadataDetailsExternalDataSourceTest
             assertEquals("This addresses a member of 'Catalog.Goods'; read its properties with assignable: true. "
                 + "The owner's details render from 'Catalog.Goods'.", failures.get(0)[1]);
         }
-        assertSame(goods, GetMetadataDetailsTool.renderableOwner(lines));
-        assertSame(f.table, GetMetadataDetailsTool.renderableOwner(f.table));
-        assertSame(f.eds, GetMetadataDetailsTool.renderableOwner(f.eds));
+        assertSame(goods, MetadataResolution.renderableOwner(lines));
+        assertSame(f.table, MetadataResolution.renderableOwner(f.table));
+        assertSame(f.eds, MetadataResolution.renderableOwner(f.eds));
     }
 
     @Test public void fieldsAndFunctionsHaveTheAssignableView()
@@ -91,12 +93,12 @@ public class GetMetadataDetailsExternalDataSourceTest
     private static String render(ExternalDataSourceFixtures f, String fqn, boolean assignable,
         List<String[]> failures)
     {
-        var context = new GetMetadataDetailsTool.RenderContext(null, f.scope(), null, "en", true, assignable, false, 0);
+        var context = new MetadataDetailsRead.RenderContext(null, f.scope(), null, "en", true, assignable, false, 0);
         var body = new StringBuilder();
         VendorSupportGuard.setServiceForTests(() -> null);
         try
         {
-            new GetMetadataDetailsTool().processFqn(fqn, body, failures, context);
+            MetadataDetailsRead.processFqn(fqn, body, failures, context);
         }
         finally
         {

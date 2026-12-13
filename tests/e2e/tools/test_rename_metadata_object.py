@@ -949,7 +949,7 @@ def _form_item_titles(name):
 def _form_module_source():
     """ItemForm's module, read through read_module_source.
 
-    NB that tool reads the exported FILE (BslModuleUtils.readFileLines on the IFile), so this is
+    NB that tool reads the exported FILE (BslModuleText.readFileLines on the IFile), so this is
     disk truth reached over the wire - not the model. Anything asserting a change that a write has
     to export must therefore POLL; see _poll_form_module_contains.
     """

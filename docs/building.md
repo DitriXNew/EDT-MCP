@@ -91,13 +91,10 @@ mvn -f tools/arch-check/pom.xml test      # ArchUnit layering rules
 mvn -f tools/arch-check/pom.xml pmd:pmd   # PMD coupling/complexity report -> tools/arch-check/target/pmd.xml
 ```
 
-- **Strict rules** hold today and fail on any violation: `tools.impl` (with subpackages) holds only concrete `IMcpTool` classes; `ipc` has no Eclipse/OSGi/EDT, `tags` or `groups` dependency; `utils` and `protocol` do not depend on `tools.impl`; only `ProjectContext`, the write gate and the create/import helpers call or reference `IWorkspaceRoot.getProject(String)`.
-- **Frozen rules** accept the violations recorded in `tools/arch-check/archunit_store` and fail only on a new one: package dependency cycles (one entry per package edge inside a cycle), `tags` -> `groups` and `groups` -> `tags`.
-- The store only shrinks. When a change removes a frozen violation, CI fails with `Updating frozen violations is disabled` until the store is refreshed and committed:
-  `mvn -f tools/arch-check/pom.xml test -Darchunit.freeze.store.default.allowStoreUpdate=true`.
-  Never refresh the store to admit a new violation; fix the dependency instead.
-- The store is keyed by the rule's description. Rewording a frozen rule would start a fresh baseline that admits every current violation, so `storeHoldsExactlyTheFrozenRules` fails until the key in `archunit_store/stored.rules` is renamed to the new wording (the baseline file stays).
-- PMD is a report only: CI attaches `pmd.xml` and writes per-rule counts to the job summary, and never fails on it.
+- **Strict rules** fail on any violation. The `tools.impl` package and its subpackages hold only concrete `IMcpTool` classes. The `ipc` package must stay independent of Eclipse, OSGi, EDT, `tags` and `groups`. Only `ProjectContext`, the write gate and the create/import helpers may call or reference `IWorkspaceRoot.getProject(String)`.
+- Within the server, wire types may depend only on other wire types. Shared helpers stay independent of tools, UI, preferences, dispatch and transport. Tool contracts cannot reach the registrar, concrete tools or preferences. Execution state stays independent of transport, dispatch, tools and UI.
+- Package cycles are forbidden. ArchUnit reports every edge in each strongly connected component. Only the composition root may depend on classes in the root package. The navigator features `tags` and `groups` must remain independent in both directions.
+- PMD remains advisory. CI attaches `pmd.xml` and publishes per-rule counts. A per-file baseline would reward moving code between files. Compare findings across the complete group of related classes, including extracted helpers, before introducing a blocking threshold.
 
 ## Notes
 

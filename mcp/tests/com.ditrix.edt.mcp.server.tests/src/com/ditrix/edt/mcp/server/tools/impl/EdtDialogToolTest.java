@@ -24,7 +24,7 @@ import org.eclipse.swt.widgets.Shell;
 import org.junit.Before;
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.UserSignal.SignalType;
+import com.ditrix.edt.mcp.server.execution.UserSignal.SignalType;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.ui.DestructiveConsentDialog;
 import com.ditrix.edt.mcp.server.ui.UserSignalDialog;

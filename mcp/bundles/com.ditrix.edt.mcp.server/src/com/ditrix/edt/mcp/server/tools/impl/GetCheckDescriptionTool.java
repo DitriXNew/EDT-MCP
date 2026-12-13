@@ -10,10 +10,10 @@ import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.e1c.g5.v8.dt.check.settings.CheckUid;
 import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
-
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -158,7 +158,7 @@ public class GetCheckDescriptionTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error getting check description", e); //$NON-NLS-1$
+            Log.error("Error getting check description", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
     }
@@ -179,7 +179,7 @@ public class GetCheckDescriptionTool implements IMcpTool
         {
             return null;
         }
-        ICheckRepository repo = Activator.getDefault().getCheckRepository();
+        ICheckRepository repo = EdtAccess.validation().getCheckRepository();
         return resolveSymbolicCheckUid(checkId, ctx.project(), repo);
     }
 

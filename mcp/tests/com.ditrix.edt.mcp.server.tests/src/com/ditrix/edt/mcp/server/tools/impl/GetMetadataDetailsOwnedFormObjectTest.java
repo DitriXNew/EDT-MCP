@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataDetailsRead;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -17,6 +18,7 @@ import java.util.Set;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormModificationRoute;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogForm;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonForm;
@@ -37,13 +39,13 @@ public class GetMetadataDetailsOwnedFormObjectTest
 {
     private static String render(MetadataScope scope, String fqn, List<String[]> failures)
     {
-        GetMetadataDetailsTool.RenderContext ctx =
-            new GetMetadataDetailsTool.RenderContext(null, scope, null, "en", false, true, false, 0); //$NON-NLS-1$
+        MetadataDetailsRead.RenderContext ctx =
+            new MetadataDetailsRead.RenderContext(null, scope, null, "en", false, true, false, 0); //$NON-NLS-1$
         StringBuilder sb = new StringBuilder();
         VendorSupportGuard.setServiceForTests(() -> null);
         try
         {
-            new GetMetadataDetailsTool().processFqn(fqn, sb, failures, ctx);
+            MetadataDetailsRead.processFqn(fqn, sb, failures, ctx);
         }
         finally
         {
@@ -116,7 +118,7 @@ public class GetMetadataDetailsOwnedFormObjectTest
                 // the owned-form rule this test pins; whether the table should list it is out of scope here.
                 continue;
             }
-            boolean refused = ModifyMetadataTool.formTypeRefusal(fqn,
+            boolean refused = FormModificationRoute.formTypeRefusal(fqn,
                 ModifyMetadataOwnedFormObjectTest.props(name)) != null;
             assertEquals(name + " listed iff the owned-form write accepts it: " + rows, !refused, rows.contains(name)); //$NON-NLS-1$
         }

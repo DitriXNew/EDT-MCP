@@ -29,9 +29,9 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.GuideLoader;
-import com.ditrix.edt.mcp.server.utils.GuideRenderer;
 
 /**
  * Keeps checked-in tool pages in step with the complete production registry,

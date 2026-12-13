@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.LaunchSessionLookup;
+import com.ditrix.edt.mcp.server.utils.LaunchTermination;
 import java.util.Locale;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -20,8 +22,8 @@ import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IDisconnect;
 import org.eclipse.debug.core.model.IProcess;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -29,7 +31,6 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
-import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.StartingLaunches;
 
 /**
@@ -175,6 +176,11 @@ public class TerminateLaunchTool implements IMcpTool
         // result file.
         String project = JsonUtils.extractStringArgument(params, KEY_PROJECT_NAME);
         String appId = JsonUtils.extractStringArgument(params, KEY_APPLICATION_ID);
+        return projectResultFileName(project, appId);
+    }
+
+    private String projectResultFileName(String project, String appId)
+    {
         if (project != null && !project.isEmpty() && appId != null && !appId.isEmpty())
         {
             String safeProject = project.replaceAll(UNSAFE_FILENAME_CHARS, "-").toLowerCase(Locale.ROOT); //$NON-NLS-1$
@@ -270,7 +276,7 @@ public class TerminateLaunchTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Error in terminate_launch", e); //$NON-NLS-1$
+            Log.error("Error in terminate_launch", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
     }
@@ -495,6 +501,11 @@ public class TerminateLaunchTool implements IMcpTool
         {
             return false;
         }
+        return matchConfiguration(launch, criteria, config);
+    }
+
+    private static boolean matchConfiguration(ILaunch launch, SelectionCriteria criteria, ILaunchConfiguration config)
+    {
         if (criteria.hasName)
         {
             return criteria.configName.equals(config.getName());
@@ -610,7 +621,7 @@ public class TerminateLaunchTool implements IMcpTool
         }
         catch (DebugException e)
         {
-            Activator.logError("Error terminating launch " + result.configName, e); //$NON-NLS-1$
+            Log.error("Error terminating launch " + result.configName, e); //$NON-NLS-1$
             result.code = R_ERROR;
             result.note = e.getMessage();
         }
@@ -669,7 +680,7 @@ public class TerminateLaunchTool implements IMcpTool
      */
     static boolean endEmptyLaunch(ILaunch launch, int timeoutSeconds, boolean force, TerminationResult result)
     {
-        if (!LaunchLifecycleUtils.emptyLaunch(launch))
+        if (!LaunchSessionLookup.emptyLaunch(launch))
         {
             return false;
         }
@@ -712,30 +723,30 @@ public class TerminateLaunchTool implements IMcpTool
             return;
         }
         launch.terminate();
-        if (LaunchLifecycleUtils.waitForTerminated(launch, timeoutSeconds * 1000L))
+        if (LaunchTermination.waitForTerminated(launch, timeoutSeconds * 1000L))
         {
             result.code = R_TERMINATED;
         }
         else if (force)
         {
             forceTerminateProcesses(launch);
-            if (LaunchLifecycleUtils.waitForTerminated(launch, FORCE_GRACE_MS))
+            if (LaunchTermination.waitForTerminated(launch, FORCE_GRACE_MS))
             {
                 result.code = R_FORCE_TERMINATED;
             }
             else
             {
                 result.code = R_TIMEOUT;
-                result.note = LaunchLifecycleUtils.emptyLaunch(launch) ? EMPTY_LAUNCH_NOTE
-                    : LaunchLifecycleUtils.clientExited(launch) ? CLIENT_EXITED_NOTE
+                result.note = LaunchSessionLookup.emptyLaunch(launch) ? EMPTY_LAUNCH_NOTE
+                    : LaunchSessionLookup.clientExited(launch) ? CLIENT_EXITED_NOTE
                     : "Force-terminate sent but launch still not marked terminated."; //$NON-NLS-1$
             }
         }
         else
         {
             result.code = R_TIMEOUT;
-            result.note = LaunchLifecycleUtils.emptyLaunch(launch) ? EMPTY_LAUNCH_NOTE
-                : LaunchLifecycleUtils.clientExited(launch) ? CLIENT_EXITED_NOTE
+            result.note = LaunchSessionLookup.emptyLaunch(launch) ? EMPTY_LAUNCH_NOTE
+                : LaunchSessionLookup.clientExited(launch) ? CLIENT_EXITED_NOTE
                 : "Still terminating in background. " //$NON-NLS-1$
                     + "Re-run with `force=true` to kill the OS process."; //$NON-NLS-1$
         }
@@ -768,7 +779,7 @@ public class TerminateLaunchTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Error removing launch " + result.configName //$NON-NLS-1$
+            Log.error("Error removing launch " + result.configName //$NON-NLS-1$
                 + " from the launch manager", e); //$NON-NLS-1$
             String detail = "Launch ended but could not be removed from the registry: " //$NON-NLS-1$
                 + e.getMessage();
@@ -814,7 +825,7 @@ public class TerminateLaunchTool implements IMcpTool
             }
             catch (DebugException e)
             {
-                Activator.logError("Error force-terminating process for launch " //$NON-NLS-1$
+                Log.error("Error force-terminating process for launch " //$NON-NLS-1$
                     + safeConfigName(launch), e);
             }
         }
@@ -1169,6 +1180,11 @@ public class TerminateLaunchTool implements IMcpTool
                 ? "all live launches of project=" + projectName //$NON-NLS-1$
                 : "all live EDT launches"; //$NON-NLS-1$
         }
+        return describeProjectScope(projectName, applicationId);
+    }
+
+    private static String describeProjectScope(String projectName, String applicationId)
+    {
         StringBuilder sb = new StringBuilder();
         if (projectName != null && !projectName.isEmpty())
         {

@@ -1,6 +1,6 @@
 # launch — how to test
 
-**Purpose.** Start an EDT session: by `launchConfigurationName` (any config, incl. Attach) or by `projectName+applicationId` (runtime-client). `mode` picks the Eclipse launch mode - `debug` (default) or `run`; Attach configs are debug-only. The legacy name `debug_launch` still resolves on a call but is not listed in `tools/list`.
+**Purpose.** Start an EDT session: by `launchConfigurationName` (any config, incl. Attach) or by `projectName+applicationId` (runtime-client). `mode` picks the Eclipse launch mode - `debug` (default) or `run`; Attach configs are debug-only.
 
 **Precondition.** The scenario from [SETUP](SETUP.md) is in place (code in `OnStart` + breakpoint), and the infobase is available exclusively for the update.
 

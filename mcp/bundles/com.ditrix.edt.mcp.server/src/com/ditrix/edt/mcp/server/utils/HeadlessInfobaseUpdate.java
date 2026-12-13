@@ -11,6 +11,7 @@ import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.emf.ecore.EObject;
 
+import com.ditrix.edt.mcp.server.host.PluginContext;
 import com._1c.g5.designer.ssh.client.operation.IDbStructureChange;
 import com._1c.g5.v8.dt.platform.services.core.infobases.sync.IInfobaseConfigurationChange;
 import com._1c.g5.v8.dt.platform.services.core.infobases.sync.IInfobaseSynchronizationManager;
@@ -23,7 +24,6 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.sync.v2.IInfobaseSynchr
 import com._1c.g5.v8.dt.platform.services.core.infobases.sync.v2.IUpdateInfobaseFlow;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com._1c.g5.wiring.ServiceAccess;
-import com.ditrix.edt.mcp.server.Activator;
 import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.ApplicationUpdateState;
 import com.e1c.g5.dt.applications.ApplicationUpdateType;
@@ -120,7 +120,7 @@ public final class HeadlessInfobaseUpdate
             {
                 if (policy == ExternalInfobaseChangesPolicy.CANCEL)
                 {
-                    throw new InfobaseSynchronizationException(new Status(IStatus.ERROR, Activator.PLUGIN_ID,
+                    throw new InfobaseSynchronizationException(new Status(IStatus.ERROR, PluginContext.PLUGIN_ID,
                         "External infobase changes were detected; externalInfobaseChanges=cancel stopped the update. "
                             + "Choose import to retain them or override to discard them, then retry update_database."));
                 }
@@ -131,7 +131,7 @@ public final class HeadlessInfobaseUpdate
                 }
                 if (!(flow instanceof IUpdateInfobaseFlow update))
                 {
-                    throw new InfobaseSynchronizationException(new Status(IStatus.ERROR, Activator.PLUGIN_ID,
+                    throw new InfobaseSynchronizationException(new Status(IStatus.ERROR, PluginContext.PLUGIN_ID,
                         "This synchronization flow cannot override external changes. Use import or windowed EDT."));
                 }
                 return new InfobaseConflictResolution(resolver.overrideConflict(project, infobase, added,

@@ -2,6 +2,10 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.exportxml.ExportSupport;
+import com.ditrix.edt.mcp.server.tools.exportxml.XmlExport;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
+
 import static org.junit.Assert.*;
 
 import java.lang.reflect.Method;
@@ -74,9 +78,9 @@ public class ExportConfigurationToXmlOutcomeTest
         try
         {
             if (stage.equals("success-cleanup-failure")) { Files.createDirectory(output); } //$NON-NLS-1$
-            ExportConfigurationToXmlTool tool = new ExportConfigurationToXmlTool(null, support,
+            XmlExport tool = new XmlExport(support,
                 (name, remaining) -> List.of(), ms -> true);
-            Method run = ExportConfigurationToXmlTool.class.getDeclaredMethod("runExport", //$NON-NLS-1$
+            Method run = XmlExport.class.getDeclaredMethod("runExport", //$NON-NLS-1$
                 String.class, Path.class, ProgressReporter.class);
             run.setAccessible(true);
             String result = (String)run.invoke(tool, "Test", output, new ProgressReporter() //$NON-NLS-1$
@@ -169,7 +173,7 @@ public class ExportConfigurationToXmlOutcomeTest
         }
     }
 
-    private final class ScriptedSupport extends ExportConfigurationToXmlTool.Support
+    private final class ScriptedSupport extends ExportSupport
     {
         final AtomicLong budget;
         final ExportApi api = new ExportApi();
@@ -178,7 +182,7 @@ public class ExportConfigurationToXmlOutcomeTest
 
         ScriptedSupport(AtomicLong budget) { this.budget = budget; }
 
-        @Override boolean requireProject(String name)
+        @Override protected boolean requireProject(String name)
         {
             if (stage.equals("project")) //$NON-NLS-1$
             {
@@ -187,12 +191,11 @@ public class ExportConfigurationToXmlOutcomeTest
             return false;
         }
 
-        @Override Object exportApi() { return api; }
-        @Override boolean outsideWorkspace(Path path) { return false; }
-        @Override List<Path> workspaceLocations() { return List.of(); }
-        @Override Path userHome() { return null; }
+        @Override protected Object exportApi() { return api; }
+        @Override protected boolean outsideWorkspace(Path path) { return false; }
+        @Override protected Path protectedOverlap(Path path) { return WorkspacePaths.protectedOverlap(path, List.of(), null); }
 
-        @Override Path publish(Path staging, Path output, java.nio.file.attribute.BasicFileAttributes expected, boolean emptyOnly,
+        @Override protected Path publish(Path staging, Path output, java.nio.file.attribute.BasicFileAttributes expected, boolean emptyOnly,
             java.util.function.Consumer<Path> published) throws java.io.IOException
         {
             Path retired = super.publish(staging, output, expected, emptyOnly, published);
@@ -203,12 +206,12 @@ public class ExportConfigurationToXmlOutcomeTest
             return retired;
         }
 
-        @Override boolean cleanRetired(Path retired)
+        @Override protected boolean cleanRetired(Path retired)
         {
             return !stage.equals("success-cleanup-failure") && super.cleanRetired(retired); //$NON-NLS-1$
         }
 
-        @Override Path prepareStage(Path output, Runnable prepared) throws java.io.IOException
+        @Override protected Path prepareStage(Path output, Runnable prepared) throws java.io.IOException
         {
             if (stage.equals("prepare-failure")) { throw new java.io.IOException("mkdir refused"); } //$NON-NLS-1$ //$NON-NLS-2$
             Path staging = super.prepareStage(output, prepared);
@@ -217,7 +220,7 @@ public class ExportConfigurationToXmlOutcomeTest
             return staging;
         }
 
-        @Override BoundedJob.Result runBounded(String name, long timeoutMs, BoundedJob.IBoundedWork work,
+        @Override protected BoundedJob.Result runBounded(String name, long timeoutMs, BoundedJob.IBoundedWork work,
             Runnable beforeCancellation, Runnable completion)
         {
             assertEquals(budget.get(), timeoutMs);

@@ -30,13 +30,13 @@ import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.eclipse.xtext.service.OperationCanceledError;
 import org.eclipse.xtext.util.CancelIndicator;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.bm.xtext.BmAwareResourceSetProvider;
 import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.Invocation;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.resource.BslResource;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver.ResolvedCall;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver.SemanticTargets;
 
@@ -125,11 +125,11 @@ public final class BslCallPreparation
                 {
                     throw failure;
                 }
-                Activator.logWarning("BSL caller preparation unavailable: " + failure); //$NON-NLS-1$
+                Log.warning("BSL caller preparation unavailable: " + failure); //$NON-NLS-1$
             }
             catch (LinkageError failure)
             {
-                Activator.logWarning("BSL caller preparation unsupported: " + failure); //$NON-NLS-1$
+                Log.warning("BSL caller preparation unsupported: " + failure); //$NON-NLS-1$
             }
         }
     }
@@ -231,7 +231,7 @@ public final class BslCallPreparation
         }
         catch (IOException failure)
         {
-            Activator.logWarning("Failed to load BSL caller snapshot: " + failure); //$NON-NLS-1$
+            Log.warning("Failed to load BSL caller snapshot: " + failure); //$NON-NLS-1$
             return Map.of();
         }
         finally

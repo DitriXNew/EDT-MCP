@@ -8,7 +8,6 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -74,6 +73,11 @@ public final class MetadataLanguageUtils
         {
             return defaultLanguage.getLanguageCode();
         }
+        return findLanguageCode(config);
+    }
+
+    private static String findLanguageCode(Configuration config)
+    {
         // No default language: use the first configured language code instead of a
         // hardcoded "ru", which would be wrong for non-Russian configurations.
         for (Language lang : config.getLanguages())
@@ -183,6 +187,12 @@ public final class MetadataLanguageUtils
             }
         }
         String code = resolveLanguageCode(config, explicitLanguage);
+        return requireDeclaredLanguage(config, value, subject, declaredOverride, code);
+    }
+
+    private static String requireDeclaredLanguage(Configuration config, String value, String subject,
+        Collection<String> declaredOverride, String code)
+    {
         if (code == null)
         {
             throw new IllegalArgumentException("Cannot determine a language code for " + subject //$NON-NLS-1$
@@ -475,6 +485,11 @@ public final class MetadataLanguageUtils
                 return preferred;
             }
         }
+        return firstNonEmptySynonym(synonym);
+    }
+
+    private static String firstNonEmptySynonym(Map<String, String> synonym)
+    {
         for (String value : synonym.values())
         {
             if (value != null && !value.isEmpty())

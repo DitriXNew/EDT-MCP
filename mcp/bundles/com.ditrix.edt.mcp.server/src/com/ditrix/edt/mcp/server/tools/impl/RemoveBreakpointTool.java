@@ -11,6 +11,7 @@ import java.util.Map;
 import org.eclipse.core.resources.IFile;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -70,7 +71,7 @@ public class RemoveBreakpointTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        long breakpointId = JsonUtils.extractLongArgument(params, "breakpointId", -1L); //$NON-NLS-1$
+        long breakpointId = JsonNumbers.extractLongArgument(params, "breakpointId", -1L); //$NON-NLS-1$
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         // modulePath is the canonical parameter; "module" is a legacy alias.
         String modulePath = JsonUtils.extractStringArgument(params, "modulePath"); //$NON-NLS-1$

@@ -18,7 +18,8 @@ import java.util.stream.Collectors;
 import org.eclipse.core.runtime.IStatus;
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.protocol.ToolAnnotationClassifier;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 

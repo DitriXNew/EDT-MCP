@@ -34,6 +34,7 @@ import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.AbstractBmTask;
@@ -1260,7 +1261,7 @@ public class TemplateContentSupportTest
     private static AutoCloseable wizardServices() throws Exception
     {
         Injector injector = mock(Injector.class);
-        when(injector.getInstance(any(Class.class))).thenAnswer(invocation -> {
+        when(injector.getInstance(org.mockito.ArgumentMatchers.<Class<Object>>any())).thenAnswer(invocation -> {
             Class<?> type = invocation.getArgument(0);
             if (type == IV8ProjectManager.class) { return mock(IV8ProjectManager.class); }
             if (type.getName().equals("com.e1c.g5.dt.core.api.platform.IDtProjectRuntimeVersionManager"))

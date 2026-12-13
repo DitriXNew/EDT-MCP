@@ -17,6 +17,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 
+import com.ditrix.edt.mcp.server.host.Log;
+
 /**
  * Loads a tool's extended how-to guide from a bundled Markdown resource
  * ({@code guides/<toolName>.md}) instead of an inline Java string.

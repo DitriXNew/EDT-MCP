@@ -312,7 +312,6 @@ public class GetMarkersToolTest
     {
         // The description advertises the recognized task-marker keywords so an agent
         // knows what get_markers surfaces without reading the guide.
-        String desc = new GetMarkersTool().getDescription();
         assertTrue(new GetMarkersTool().getGuide().contains("TODO")); //$NON-NLS-1$
         assertTrue(new GetMarkersTool().getGuide().contains("FIXME")); //$NON-NLS-1$
         assertTrue(new GetMarkersTool().getGuide().contains("XXX")); //$NON-NLS-1$

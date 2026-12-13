@@ -109,7 +109,7 @@ final class ProxyCredentials
 
     private static String validateBackendToken(String value, String source)
     {
-        // Match EDT HttpTransport.normalizeToken, not the proxy's stricter client-token
+        // Match EDT HttpAuthorization.normalizeToken, not the proxy's stricter client-token
         // contract. All printable ASCII punctuation and internal spaces are valid.
         String token = value == null ? "" : value.trim();
         if (token.isEmpty() || token.length() > MAX_TOKEN_LENGTH)

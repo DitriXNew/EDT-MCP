@@ -36,7 +36,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
  * <li><b>Not a registration.</b> It holds no handle and names no comparison EDT knows about, so it
  * is not addressable by {@code get_comparison_node}, not listed among the ids a caller may quote,
  * and not something {@link SlotHandback} can be asked about. It becomes a session only through
- * {@link ComparisonSessionRegistry#adoptClaim}, in the same step as the registration.</li>
+ * {@link ComparisonSessionRegistry.Registration#adoptClaim}, in the same step as the registration.</li>
  * <li><b>Not a promise that the launch will succeed.</b> It is given up either way: adopted when the
  * batch is handed to EDT, withdrawn when the preparation fails. Withdrawing touches only the claim
  * - it can never drop the record of a comparison that may be running, which is the one thing

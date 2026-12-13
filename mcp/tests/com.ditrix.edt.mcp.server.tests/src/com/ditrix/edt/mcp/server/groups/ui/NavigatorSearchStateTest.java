@@ -15,6 +15,8 @@ import org.eclipse.jface.viewers.Viewer;
 import org.eclipse.jface.viewers.ViewerFilter;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.navigator.FolderAwareFilter;
+
 /**
  * Unit tests for the SWT-free core of {@link NavigatorSearchState} - the decision that tells
  * {@link GroupedObjectsFilter} whether a text search is narrowing the Navigator tree.
@@ -114,6 +116,16 @@ public class NavigatorSearchStateTest
     }
 
     // ------------------------------------------------------------------------ scan exclusions
+
+    @Test
+    public void testFolderAwareSearchFilterLeavesGroupingEnabled()
+    {
+        class FolderSearchFilter extends OpaqueSearchFilterStub implements FolderAwareFilter {}
+        ViewerFilter filter = new FolderSearchFilter();
+        assertFalse(NavigatorSearchState.isSearchActive(null, filters(filter), null));
+        assertTrue(NavigatorSearchState.isSearchActive(null,
+            filters(filter, new NavigatorSearchFilterStub("abc")), null));
+    }
 
     @Test
     public void testCallingFilterIsSkipped()

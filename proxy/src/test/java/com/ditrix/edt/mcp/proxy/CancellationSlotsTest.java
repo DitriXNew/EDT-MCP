@@ -3,7 +3,7 @@
  * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
  * Licensed under AGPL-3.0-or-later
  */
-// Mirrors com.ditrix.edt.mcp.server.transport.CancellationSlotsTest of the EDT plugin, which this module does not compile against.
+// Mirrors com.ditrix.edt.mcp.server.execution.CancellationSlotsTest of the EDT plugin, which this module does not compile against.
 // Everything but this note and the package line is identical to it; MirroredSourcesTest compares the two files.
 package com.ditrix.edt.mcp.proxy;
 

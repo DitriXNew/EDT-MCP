@@ -17,7 +17,7 @@ import java.util.Map;
 import org.junit.After;
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.tools.BuiltInToolRegistrar;
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 

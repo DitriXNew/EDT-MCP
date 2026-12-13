@@ -16,6 +16,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionSource;
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionLookup;
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionTransaction;
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionResults;
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionProjects;
 import java.util.Arrays;
 
 import org.eclipse.emf.ecore.EObject;
@@ -51,9 +56,7 @@ import java.util.Collections;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-import java.util.ArrayList;
 
-import java.util.Map;
 
 public class AdoptMetadataObjectToolTest
 {
@@ -74,7 +77,7 @@ public class AdoptMetadataObjectToolTest
                 try { return ((com._1c.g5.v8.bm.integration.IBmTask<?>)call.getArgument(0)).execute(null, null); }
                 finally { extensionDepth[0]--; }
             });
-            assertEquals("lookup", AdoptMetadataObjectTool.readAdoptionLookup(target, () -> {
+            assertEquals("lookup", AdoptionLookup.readAdoptionLookup(target, () -> {
                 assertTrue("Native lookup read the base outside its transaction", fixture.depth > 0);
                 assertEquals("Native lookup read the extension outside its transaction", 1, extensionDepth[0]);
                 return "lookup";
@@ -93,7 +96,7 @@ public class AdoptMetadataObjectToolTest
             var original = com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory.eINSTANCE.createCatalog();
             var scope = com.ditrix.edt.mcp.server.utils.MetadataScope.ofConfiguration(
                 com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory.eINSTANCE.createConfiguration());
-            assertSame(original, AdoptMetadataObjectTool.sourceForWrite(original, scope, "Catalog.Missing"));
+            assertSame(original, AdoptionLookup.sourceForWrite(original, scope, "Catalog.Missing"));
         }
         finally
         {
@@ -113,7 +116,7 @@ public class AdoptMetadataObjectToolTest
                 com.ditrix.edt.mcp.server.utils.ReadToolExecution.readOnHost(fixture.project(), "Test adoption handoff", () -> {
                     var expected = fixture.config.getCommonModules().stream()
                         .filter(module -> name.equals(module.getName())).findFirst().orElseThrow();
-                    assertSame(expected, AdoptMetadataObjectTool.sourceForWrite(stale, scope, "CommonModule." + name));
+                    assertSame(expected, AdoptionLookup.sourceForWrite(stale, scope, "CommonModule." + name));
                     return null;
                 });
             }
@@ -294,16 +297,16 @@ public class AdoptMetadataObjectToolTest
     }
 
     /** Resolves {@code fqn} the way the tool does: normalized first, then the adoption source. */
-    private AdoptMetadataObjectTool.AdoptionSource source(String fqn)
+    private AdoptionSource source(String fqn)
     {
-        return AdoptMetadataObjectTool.AdoptionSource.resolve(MetadataScope.ofConfiguration(config),
+        return AdoptionSource.resolve(MetadataScope.ofConfiguration(config),
             MetadataTypeUtils.normalizeFqn(fqn));
     }
 
     /** The object {@code fqn} resolves to as an adoption source, or {@code null}. */
     private EObject resolve(String fqn)
     {
-        AdoptMetadataObjectTool.AdoptionSource source = source(fqn);
+        AdoptionSource source = source(fqn);
         return source == null ? null : source.object;
     }
 
@@ -532,23 +535,23 @@ public class AdoptMetadataObjectToolTest
     public void testEveryResultNamesASubsystemByItsCanonicalChain()
     {
         // Not the naming but its wiring: the address each result carries comes with the source.
-        AdoptMetadataObjectTool.AdoptionSource source =
+        AdoptionSource source =
             source(RU_SUBSYSTEM + ".sales." + RU_SUBSYSTEMS + ".orders"); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(source);
         assertSame(orders, source.object);
         String chain = "Subsystem.Sales.Subsystem.Orders"; //$NON-NLS-1$
 
-        JsonObject adopted = json(AdoptMetadataObjectTool.adoptedResult(source, "Ext", true, null)); //$NON-NLS-1$
+        JsonObject adopted = json(AdoptionResults.adoptedResult(source, "Ext", true, null)); //$NON-NLS-1$
         assertTrue(adopted.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("adopted", adopted.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(chain, adopted.get("fqn").getAsString()); //$NON-NLS-1$
         assertEquals("Ext", adopted.get("extensionProject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("ADOPTED", adopted.get("objectBelonging").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(adopted.get("persisted").getAsBoolean()); //$NON-NLS-1$
-        assertFalse(json(AdoptMetadataObjectTool.adoptedResult(source, "Ext", false, null)) //$NON-NLS-1$
+        assertFalse(json(AdoptionResults.adoptedResult(source, "Ext", false, null)) //$NON-NLS-1$
             .get("persisted").getAsBoolean()); //$NON-NLS-1$
 
-        JsonObject already = json(AdoptMetadataObjectTool.alreadyAdoptedResult(source, "Ext", null)); //$NON-NLS-1$
+        JsonObject already = json(AdoptionResults.alreadyAdoptedResult(source, "Ext", null)); //$NON-NLS-1$
         assertTrue(already.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("alreadyAdopted", already.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(chain, already.get("fqn").getAsString()); //$NON-NLS-1$
@@ -558,7 +561,7 @@ public class AdoptMetadataObjectToolTest
         assertEquals("ADOPTED", already.get("objectBelonging").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(already.get("persisted").getAsBoolean()); //$NON-NLS-1$
 
-        JsonObject refusal = json(AdoptMetadataObjectTool.notAdoptableError(source));
+        JsonObject refusal = json(AdoptionResults.notAdoptableError(source));
         assertFalse(refusal.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("'" + chain + "' cannot be adopted into an extension " //$NON-NLS-1$ //$NON-NLS-2$
             + "(the platform reports it is not adoptable).", refusal.get("error").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -567,7 +570,7 @@ public class AdoptMetadataObjectToolTest
     @Test
     public void testAnyOtherSourceIsNamedByItsNormalizedFqnAndAMissIsNoSource()
     {
-        AdoptMetadataObjectTool.AdoptionSource attribute = source(RU_CATALOG + ".Goods.Attribute.Weight"); //$NON-NLS-1$
+        AdoptionSource attribute = source(RU_CATALOG + ".Goods.Attribute.Weight"); //$NON-NLS-1$
         assertNotNull(attribute);
         assertSame(weight, attribute.object);
         assertEquals("Catalog.Goods.Attribute.Weight", attribute.fqn); //$NON-NLS-1$
@@ -588,11 +591,11 @@ public class AdoptMetadataObjectToolTest
         assertEquals("Project 'Ext' is an EXTERNAL-OBJECTS project, and an extension extends only a " //$NON-NLS-1$
             + "configuration: pass the BASE configuration as projectName (adopt_metadata_object adopts " //$NON-NLS-1$
             + "an object of that configuration into one of its extensions).", //$NON-NLS-1$
-            AdoptMetadataObjectTool.projectKindRefusal(external, "Ext")); //$NON-NLS-1$
+            AdoptionProjects.projectKindRefusal(external, "Ext")); //$NON-NLS-1$
         assertNull("a configuration project is adopted from", //$NON-NLS-1$
-            AdoptMetadataObjectTool.projectKindRefusal(MetadataScope.ofConfiguration(config), "Cfg")); //$NON-NLS-1$
+            AdoptionProjects.projectKindRefusal(MetadataScope.ofConfiguration(config), "Cfg")); //$NON-NLS-1$
         // What the refusal comes BEFORE: the base catalog resolves to nothing in that scope.
-        assertNull(AdoptMetadataObjectTool.AdoptionSource.resolve(external, "Catalog.Goods")); //$NON-NLS-1$
+        assertNull(AdoptionSource.resolve(external, "Catalog.Goods")); //$NON-NLS-1$
     }
 
     // ==================== the not-found refusal ====================
@@ -604,20 +607,20 @@ public class AdoptMetadataObjectToolTest
         // 'Type.Name' - in the sentence the subsystem refusals share.
         String fqn = "Subsystem." + RU_STOCK_PLANNING; //$NON-NLS-1$
         assertEquals("Object not found: " + fqn + OLD_NOT_FOUND_TAIL + " " //$NON-NLS-1$ //$NON-NLS-2$
-            + SubsystemUtilsTest.ADDRESSING_HINT_TEXT + ".", AdoptMetadataObjectTool.sourceNotFound(fqn)); //$NON-NLS-1$
+            + SubsystemUtilsTest.ADDRESSING_HINT_TEXT + ".", AdoptionProjects.sourceNotFound(fqn)); //$NON-NLS-1$
         assertEquals("a missing nested chain gets it too", //$NON-NLS-1$
             "Object not found: Subsystem.Sales.Subsystem.Missing" + OLD_NOT_FOUND_TAIL + " " //$NON-NLS-1$ //$NON-NLS-2$
                 + SubsystemUtilsTest.ADDRESSING_HINT_TEXT + ".", //$NON-NLS-1$
-            AdoptMetadataObjectTool.sourceNotFound("Subsystem.Sales.Subsystem.Missing")); //$NON-NLS-1$
+            AdoptionProjects.sourceNotFound("Subsystem.Sales.Subsystem.Missing")); //$NON-NLS-1$
     }
 
     @Test
     public void testAnyOtherNotFoundAddressKeepsTheOldTextExactly()
     {
         assertEquals("Object not found: Catalog.Missing" + OLD_NOT_FOUND_TAIL, //$NON-NLS-1$
-            AdoptMetadataObjectTool.sourceNotFound("Catalog.Missing")); //$NON-NLS-1$
+            AdoptionProjects.sourceNotFound("Catalog.Missing")); //$NON-NLS-1$
         assertEquals("Object not found: Catalog.Goods.Form.Missing" + OLD_NOT_FOUND_TAIL, //$NON-NLS-1$
-            AdoptMetadataObjectTool.sourceNotFound("Catalog.Goods.Form.Missing")); //$NON-NLS-1$
+            AdoptionProjects.sourceNotFound("Catalog.Goods.Form.Missing")); //$NON-NLS-1$
     }
 
     // ==================== the exported files ====================
@@ -637,16 +640,16 @@ public class AdoptMetadataObjectToolTest
 
         assertEquals(Arrays.asList("Subsystem.Sales.Subsystem.Orders.Subsystem.Backlog", //$NON-NLS-1$
             "Subsystem.Sales.Subsystem.Orders", "Subsystem.Sales", "Configuration"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            AdoptMetadataObjectTool.dirtyFqns(leaf, bmConfiguration()));
+            AdoptionTransaction.dirtyFqns(leaf, bmConfiguration()));
         assertEquals(Arrays.asList("Subsystem.Sales.Subsystem.Orders", "Subsystem.Sales", "Configuration"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            AdoptMetadataObjectTool.dirtyFqns(middle, bmConfiguration()));
+            AdoptionTransaction.dirtyFqns(middle, bmConfiguration()));
     }
 
     @Test
     public void testAnyOtherAdoptionExportsItsTopObjectAndTheConfigurationOnly()
     {
         assertEquals(Arrays.asList("Subsystem.Sales", "Configuration"), //$NON-NLS-1$ //$NON-NLS-2$
-            AdoptMetadataObjectTool.dirtyFqns(bmSubsystem("Subsystem.Sales", null), bmConfiguration())); //$NON-NLS-1$
+            AdoptionTransaction.dirtyFqns(bmSubsystem("Subsystem.Sales", null), bmConfiguration())); //$NON-NLS-1$
 
         IBmObject catalog = mock(IBmObject.class, withSettings().extraInterfaces(EObject.class));
         when(catalog.bmGetTopObject()).thenReturn(catalog);
@@ -654,9 +657,9 @@ public class AdoptMetadataObjectToolTest
         IBmObject attribute = mock(IBmObject.class, withSettings().extraInterfaces(EObject.class));
         when(attribute.bmGetTopObject()).thenReturn(catalog);
         assertEquals("a member exports its top object", Arrays.asList("Catalog.Goods", "Configuration"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            AdoptMetadataObjectTool.dirtyFqns(attribute, bmConfiguration()));
+            AdoptionTransaction.dirtyFqns(attribute, bmConfiguration()));
         assertEquals("no configuration, no configuration entry", Collections.singletonList("Catalog.Goods"), //$NON-NLS-1$ //$NON-NLS-2$
-            AdoptMetadataObjectTool.dirtyFqns(catalog, null));
+            AdoptionTransaction.dirtyFqns(catalog, null));
     }
 
     @Test
@@ -669,7 +672,7 @@ public class AdoptMetadataObjectToolTest
         Subsystem child = bmSubsystem("Subsystem.Gone.Subsystem.Child", proxy); //$NON-NLS-1$
 
         assertEquals(Arrays.asList("Subsystem.Gone.Subsystem.Child", "Configuration"), //$NON-NLS-1$ //$NON-NLS-2$
-            AdoptMetadataObjectTool.dirtyFqns(child, bmConfiguration()));
+            AdoptionTransaction.dirtyFqns(child, bmConfiguration()));
     }
 
     /** A subsystem as the adopter returns it: an attached BM top object with an FQN and a parent link. */

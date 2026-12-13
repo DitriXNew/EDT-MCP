@@ -20,7 +20,6 @@ import java.util.function.Supplier;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
 
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.BmActivity.GateCounters;
 import com.ditrix.edt.mcp.server.utils.BmActivity.RawTransaction;
 import com.ditrix.edt.mcp.server.utils.BmActivity.ServiceWaiter;
@@ -266,7 +265,7 @@ public final class BmActivityReader implements BmActivity.Reader
 
     private static Object edtPlatform()
     {
-        Activator activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         if (activator == null || activator.getBmModelManager() == null)
         {
             return null;

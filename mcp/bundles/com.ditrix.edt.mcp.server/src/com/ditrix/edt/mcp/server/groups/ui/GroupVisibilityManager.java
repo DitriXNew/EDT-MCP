@@ -10,8 +10,8 @@ import org.eclipse.ui.handlers.RegistryToggleState;
 import org.eclipse.ui.navigator.CommonNavigator;
 import org.eclipse.ui.navigator.CommonViewer;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.tags.TagConstants;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.navigator.NavigatorConstants;
 
 /**
  * Keeps the Navigator group visibility toggle state.
@@ -47,7 +47,7 @@ public final class GroupVisibilityManager { // NOSONAR intentional singleton (Ec
         groupsHidden = hidden;
         updateToggleState(hidden);
         refreshNavigator();
-        Activator.logInfo("Navigator groups " + (hidden ? "hidden" : "shown")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Log.info("Navigator groups " + (hidden ? "hidden" : "shown")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     private void refreshNavigator() {
@@ -68,7 +68,7 @@ public final class GroupVisibilityManager { // NOSONAR intentional singleton (Ec
                     viewer.refresh();
                 }
             } catch (Exception e) {
-                Activator.logError("Failed to refresh Navigator after changing group visibility", e); //$NON-NLS-1$
+                Log.error("Failed to refresh Navigator after changing group visibility", e); //$NON-NLS-1$
             }
         });
     }
@@ -94,7 +94,7 @@ public final class GroupVisibilityManager { // NOSONAR intentional singleton (Ec
     private CommonNavigator getNavigator() {
         IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
         if (window != null && window.getActivePage() != null) {
-            var viewPart = window.getActivePage().findView(TagConstants.NAVIGATOR_VIEW_ID);
+            var viewPart = window.getActivePage().findView(NavigatorConstants.NAVIGATOR_VIEW_ID);
             if (viewPart instanceof CommonNavigator navigator) {
                 return navigator;
             }

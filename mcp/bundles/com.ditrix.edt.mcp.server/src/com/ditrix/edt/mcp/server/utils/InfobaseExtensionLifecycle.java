@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Predicate;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.ipc.EndpointRegistry;
 import com.ditrix.edt.mcp.server.ipc.PrivatePaths;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
@@ -435,7 +436,7 @@ public final class InfobaseExtensionLifecycle
                 }
                 catch (java.io.IOException e)
                 {
-                    com.ditrix.edt.mcp.server.Activator.logWarning("Could not remove staged .cfe file: " + staged);
+                    Log.warning("Could not remove staged .cfe file: " + staged);
                 }
             }
             if (stagedDirectory != null)
@@ -443,7 +444,7 @@ public final class InfobaseExtensionLifecycle
                 try { Files.deleteIfExists(stagedDirectory); }
                 catch (java.io.IOException e)
                 {
-                    com.ditrix.edt.mcp.server.Activator.logWarning("Could not remove staged .cfe directory: " + stagedDirectory);
+                    Log.warning("Could not remove staged .cfe directory: " + stagedDirectory);
                 }
             }
         }

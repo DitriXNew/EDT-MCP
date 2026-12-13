@@ -13,7 +13,7 @@ import org.eclipse.jface.viewers.IStructuredSelection;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.handlers.HandlerUtil;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.groups.GroupServices;
 import com.ditrix.edt.mcp.server.groups.IGroupService;
 import com.ditrix.edt.mcp.server.groups.model.Group;
 import com.ditrix.edt.mcp.server.groups.ui.GroupNavigatorAdapter;
@@ -30,7 +30,7 @@ public abstract class AbstractGroupHandler extends AbstractHandler {
      * @return the group service
      */
     protected IGroupService getGroupService() {
-        return Activator.getGroupServiceStatic();
+        return GroupServices.current();
     }
     
     /**

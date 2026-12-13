@@ -7,6 +7,8 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.*;
 
+import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
+import com.ditrix.edt.mcp.server.tools.rename.RenameDeadline;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -43,7 +45,7 @@ public class RenamePreviewOffUiThreadTest
         AtomicReference<IProgressMonitor> received = new AtomicReference<>();
         IProgressMonitor jobMonitor = new NullProgressMonitor();
 
-        RenameMetadataObjectTool.IRenameAction action = RenameMetadataObjectTool.hostedAction(
+        HostedRename.IRenameAction action = HostedRename.hostedAction(
             "Catalog.Products", "Goods", false, work -> {
                 uiCalls.incrementAndGet();
                 work.run();
@@ -66,7 +68,7 @@ public class RenamePreviewOffUiThreadTest
         AtomicReference<IProgressMonitor> received = new AtomicReference<>();
         IProgressMonitor jobMonitor = new NullProgressMonitor();
 
-        RenameMetadataObjectTool.IRenameAction action = RenameMetadataObjectTool.hostedAction(
+        HostedRename.IRenameAction action = HostedRename.hostedAction(
             "Catalog.Products", "Goods", true, work -> {
                 uiCalls.incrementAndGet();
                 work.run();
@@ -86,13 +88,13 @@ public class RenamePreviewOffUiThreadTest
     public void testAStoppedPreviewAnswersWithAClearErrorInsteadOfAFailure() throws Exception
     {
         IProgressMonitor jobMonitor = new NullProgressMonitor();
-        String direct = RenameMetadataObjectTool.hostedAction("Catalog.Products", "Goods", false, Runnable::run,
+        String direct = HostedRename.hostedAction("Catalog.Products", "Goods", false, Runnable::run,
             (progress, monitor) -> {
                 throw new OperationCanceledException();
             }).rename(new RenameProgress(), jobMonitor);
         assertStopped(direct);
 
-        String wrapped = RenameMetadataObjectTool.hostedAction("Catalog.Products", "Goods", false, Runnable::run,
+        String wrapped = HostedRename.hostedAction("Catalog.Products", "Goods", false, Runnable::run,
             (progress, monitor) -> {
                 throw new IllegalStateException("BM task failed", new OperationCanceledException());
             }).rename(new RenameProgress(), jobMonitor);
@@ -100,13 +102,13 @@ public class RenamePreviewOffUiThreadTest
 
         IProgressMonitor cancelled = new NullProgressMonitor();
         cancelled.setCanceled(true);
-        String afterCancel = RenameMetadataObjectTool.hostedAction("Catalog.Products", "Goods", false, Runnable::run,
+        String afterCancel = HostedRename.hostedAction("Catalog.Products", "Goods", false, Runnable::run,
             (progress, monitor) -> {
                 throw new IllegalStateException("platform gave up");
             }).rename(new RenameProgress(), cancelled);
         assertStopped(afterCancel);
 
-        String confirm = RenameMetadataObjectTool.hostedAction("Catalog.Products", "Goods", true, Runnable::run,
+        String confirm = HostedRename.hostedAction("Catalog.Products", "Goods", true, Runnable::run,
             (progress, monitor) -> {
                 throw new IllegalStateException("apply failed");
             }).rename(new RenameProgress(), cancelled);
@@ -120,7 +122,7 @@ public class RenamePreviewOffUiThreadTest
     {
         AtomicBoolean sawCancel = new AtomicBoolean();
         AtomicInteger ended = new AtomicInteger();
-        String answer = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", false, 300L,
+        String answer = RenameDeadline.runRenameBounded("Catalog.Products", "Goods", false, 300L,
             (progress, monitor) -> {
                 pollUntilCancelled(monitor, 20_000L);
                 sawCancel.set(monitor.isCanceled());
@@ -207,11 +209,11 @@ public class RenamePreviewOffUiThreadTest
     private static void awaitNoHeldPlaces(RenameMetadataObjectTool tool, long capMs) throws InterruptedException
     {
         long deadline = System.nanoTime() + capMs * 1_000_000L;
-        while (tool.heldPreviewPlaces() != 0 && System.nanoTime() < deadline)
+        while (tool.previews.heldPreviewPlaces() != 0 && System.nanoTime() < deadline)
         {
             Thread.sleep(20L);
         }
-        assertEquals("The place comes back once the stopped work ended", 0, tool.heldPreviewPlaces());
+        assertEquals("The place comes back once the stopped work ended", 0, tool.previews.heldPreviewPlaces());
     }
 
     private static String jobId(String answer)

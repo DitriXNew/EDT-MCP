@@ -14,7 +14,7 @@ import org.junit.Test;
 
 import com._1c.g5.v8.bm.integration.IBmLocalEditingContext;
 import com._1c.g5.v8.bm.integration.IBmModel;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 public class RenameEditorGuardTest
 {

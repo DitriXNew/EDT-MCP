@@ -9,12 +9,11 @@ import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.junit.rules.ExternalResource;
 
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
 
 /** Allow test-owned temporary files without changing the temp directory for unrelated tests (IPC paths are short). */
 public final class AllowedRootsFixture extends ExternalResource
 {
-    private static final String KEY = PreferenceConstants.PREF_ALLOWED_ROOTS;
+    private static final String KEY = ToolPreferences.PREF_ALLOWED_ROOTS;
     private String previous;
 
     @Override

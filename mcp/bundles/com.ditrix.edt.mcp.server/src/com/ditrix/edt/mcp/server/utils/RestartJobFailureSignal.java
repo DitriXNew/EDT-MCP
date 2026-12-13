@@ -30,12 +30,12 @@ import org.eclipse.core.runtime.jobs.IJobManager;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.lifecycle.ProjectContext;
 import com._1c.g5.v8.dt.core.lifecycle.ProjectRestartJob;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * Observes the EDT restart jobs while a clean is in flight: which of them have not ended yet, and the non-OK
@@ -269,6 +269,12 @@ public class RestartJobFailureSignal implements AutoCloseable
         {
             return true;
         }
+        return includesRestartedProject(projectName, bases, dependentsOf, roots);
+    }
+
+    private static boolean includesRestartedProject(String projectName, Collection<String> bases,
+        Function<IDtProject, Collection<String>> dependentsOf, Collection<IDtProject> roots)
+    {
         for (IDtProject root : roots)
         {
             String name = root == null ? null : root.getName();
@@ -334,7 +340,7 @@ public class RestartJobFailureSignal implements AutoCloseable
     {
         try
         {
-            Activator activator = Activator.getDefault();
+            EdtAccess.Projects activator = EdtAccess.projects();
             IDtProjectManager manager = activator == null ? null : activator.getDtProjectManager();
             if (manager == null)
             {
@@ -581,7 +587,7 @@ public class RestartJobFailureSignal implements AutoCloseable
             failed.countDown();
             String outcome = result.getSeverity() == IStatus.CANCEL ? "was cancelled" //$NON-NLS-1$
                 : result.getSeverity() == IStatus.ERROR ? "failed" : "did not complete"; //$NON-NLS-1$ //$NON-NLS-2$
-            Activator.logWarning("EDT project services restart " + outcome //$NON-NLS-1$
+            Log.warning("EDT project services restart " + outcome //$NON-NLS-1$
                 + ": " + describe(result)); //$NON-NLS-1$
         }
     }

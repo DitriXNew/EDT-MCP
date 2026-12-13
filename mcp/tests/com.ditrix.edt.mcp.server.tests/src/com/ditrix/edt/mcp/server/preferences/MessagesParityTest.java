@@ -29,6 +29,8 @@ import org.eclipse.osgi.util.NLS;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 
+import com.ditrix.edt.mcp.server.utils.ToolPreferences;
+
 /**
  * Ratchet for the bilingual (RU/EN) settings/tags UI: every English {@code .properties}
  * bundle and its {@code _ru} sibling must carry the SAME key set — no missing translation
@@ -63,10 +65,10 @@ public class MessagesParityTest
             String template = loadProperties(path).getProperty("GeneralTab_ConsentWait_Tooltip"); //$NON-NLS-1$
             assertNotNull(template);
             assertTrue(template.contains("({0}-{1})")); //$NON-NLS-1$
-            String tooltip = NLS.bind(template, PreferenceConstants.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS,
-                PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
-            String bounds = "(" + PreferenceConstants.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS + "-" //$NON-NLS-1$ //$NON-NLS-2$
-                + PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS + ")"; //$NON-NLS-1$
+            String tooltip = NLS.bind(template, ToolPreferences.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS,
+                ToolPreferences.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
+            String bounds = "(" + ToolPreferences.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS + "-" //$NON-NLS-1$ //$NON-NLS-2$
+                + ToolPreferences.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS + ")"; //$NON-NLS-1$
             assertTrue(tooltip, tooltip.contains(bounds));
         }
     }

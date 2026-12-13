@@ -178,7 +178,7 @@ public class MetadataRenameNumberingParityTest
         int[] counter = {42};
         List<Object> rows = new ArrayList<>();
         Object ctx = newScanContext(rows, counter);
-        method("addLeafEditChangePoints").invoke(new MetadataRenameService(), //$NON-NLS-1$
+        method(RenameLeafRows.class, "addLeafEditChangePoints").invoke(new MetadataRenameService(), //$NON-NLS-1$
             new NullChange("leaf"), Integer.valueOf(7), newLeafScan(), edits, content, null, ctx); //$NON-NLS-1$
 
         assertEquals(3, rows.size());
@@ -201,7 +201,7 @@ public class MetadataRenameNumberingParityTest
         int[] counter = {42};
         List<Object> rows = new ArrayList<>();
         Object ctx = newScanContext(rows, counter);
-        method("addExactMatchChangePoints").invoke(new MetadataRenameService(), //$NON-NLS-1$
+        method(RenameLeafRows.class, "addExactMatchChangePoints").invoke(new MetadataRenameService(), //$NON-NLS-1$
             new NullChange("leaf"), Integer.valueOf(7), newLeafScan(), matches, ctx); //$NON-NLS-1$
 
         assertEquals(2, rows.size());
@@ -238,8 +238,8 @@ public class MetadataRenameNumberingParityTest
 
         int[] previewCounter = {0};
         List<Object> rows = new ArrayList<>();
-        method("collectRefactoringItems").invoke(new MetadataRenameService(), //$NON-NLS-1$
-            refactoring, "title", Map.of(), "Calc", rows, previewCounter); //$NON-NLS-1$ //$NON-NLS-2$
+        method(RenameChanges.class, "collectRefactoringItems").invoke(new MetadataRenameService().changes, //$NON-NLS-1$
+            refactoring, Map.of(), rows, previewCounter);
 
         // The plain items are numbered too, interleaved with the native leaves.
         assertEquals(List.of("p1#0", "a#1", "b#2", "p2#3", "c#4"), describe(rows)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
@@ -257,7 +257,7 @@ public class MetadataRenameNumberingParityTest
         // which the accumulator does not participate in.
         Object outcome = onlyConstructor(nested("DisableOutcome")) //$NON-NLS-1$
             .newInstance(DisableRequest.parse(String.valueOf(previewedIndexOfC)));
-        Method applyDisableToItem = method("applyDisableToItem"); //$NON-NLS-1$
+        Method applyDisableToItem = method(RenameSelection.class, "applyDisableToItem"); //$NON-NLS-1$
         for (IRefactoringItem item : items)
         {
             applyDisableToItem.invoke(new MetadataRenameService(), item, requested, executeCounter,
@@ -278,9 +278,9 @@ public class MetadataRenameNumberingParityTest
     public void testSameOrderedTreeHashesTheSameAndChangedOrderHashesDifferently()
     {
         MetadataRenameService service = new MetadataRenameService();
-        String first = service.changePointContentHash(refactorings("a", "b")); //$NON-NLS-1$ //$NON-NLS-2$
-        String same = service.changePointContentHash(refactorings("a", "b")); //$NON-NLS-1$ //$NON-NLS-2$
-        String reordered = service.changePointContentHash(refactorings("b", "a")); //$NON-NLS-1$ //$NON-NLS-2$
+        String first = service.signature.changePointContentHash(refactorings("a", "b")); //$NON-NLS-1$ //$NON-NLS-2$
+        String same = service.signature.changePointContentHash(refactorings("a", "b")); //$NON-NLS-1$ //$NON-NLS-2$
+        String reordered = service.signature.changePointContentHash(refactorings("b", "a")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("the same ordered change-point list must be stable", first, same); //$NON-NLS-1$
         assertNotEquals("reordering the tree changes what an index means and must change the token", //$NON-NLS-1$
@@ -291,9 +291,9 @@ public class MetadataRenameNumberingParityTest
     public void testOptionalityFlipChangesContentHash()
     {
         MetadataRenameService service = new MetadataRenameService();
-        String optional = service.changePointContentHash(refactorings(true,
+        String optional = service.signature.changePointContentHash(refactorings(true,
             stableChange("same", "/Project/target"))); //$NON-NLS-1$ //$NON-NLS-2$
-        String mandatory = service.changePointContentHash(refactorings(false,
+        String mandatory = service.signature.changePointContentHash(refactorings(false,
             stableChange("same", "/Project/target"))); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertNotEquals("a change point becoming mandatory changes what disableIndices means", //$NON-NLS-1$
@@ -308,8 +308,8 @@ public class MetadataRenameNumberingParityTest
         Change disabledLeaf = stableChange("same", "/Project/target"); //$NON-NLS-1$ //$NON-NLS-2$
         disabledLeaf.setEnabled(false);
 
-        String enabled = service.changePointContentHash(refactorings(true, enabledLeaf));
-        String disabled = service.changePointContentHash(refactorings(true, disabledLeaf));
+        String enabled = service.signature.changePointContentHash(refactorings(true, enabledLeaf));
+        String disabled = service.signature.changePointContentHash(refactorings(true, disabledLeaf));
 
         assertNotEquals("a default-enabled state change must invalidate the preview token", //$NON-NLS-1$
             enabled, disabled);
@@ -324,8 +324,8 @@ public class MetadataRenameNumberingParityTest
 
         assertTrue("the leaf state is unchanged between builds", checkedItemLeaf.isEnabled()); //$NON-NLS-1$
         assertTrue("the leaf state is unchanged between builds", uncheckedItemLeaf.isEnabled()); //$NON-NLS-1$
-        String checked = service.changePointContentHash(refactorings(true, true, checkedItemLeaf));
-        String unchecked = service.changePointContentHash(refactorings(true, false, uncheckedItemLeaf));
+        String checked = service.signature.changePointContentHash(refactorings(true, true, checkedItemLeaf));
+        String unchecked = service.signature.changePointContentHash(refactorings(true, false, uncheckedItemLeaf));
 
         assertNotEquals("a native item's default execution state must invalidate the preview token", //$NON-NLS-1$
             checked, unchecked);
@@ -335,10 +335,10 @@ public class MetadataRenameNumberingParityTest
     public void testEqualLookingLeavesWithDifferentStableTargetsCannotSwapUndetected()
     {
         MetadataRenameService service = new MetadataRenameService();
-        String first = service.changePointContentHash(refactorings(true,
+        String first = service.signature.changePointContentHash(refactorings(true,
             stableChange("same", "/Project/target-a"), //$NON-NLS-1$ //$NON-NLS-2$
             stableChange("same", "/Project/target-b"))); //$NON-NLS-1$ //$NON-NLS-2$
-        String swapped = service.changePointContentHash(refactorings(true,
+        String swapped = service.signature.changePointContentHash(refactorings(true,
             stableChange("same", "/Project/target-b"), //$NON-NLS-1$ //$NON-NLS-2$
             stableChange("same", "/Project/target-a"))); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -360,7 +360,7 @@ public class MetadataRenameNumberingParityTest
 
         assertTrue("the preview must emit ContentHash's 64-bit lowercase token", //$NON-NLS-1$
             contentHash.matches("[0-9a-f]{16}")); //$NON-NLS-1$
-        assertEquals(service.changePointContentHash(refactorings), contentHash);
+        assertEquals(service.signature.changePointContentHash(refactorings), contentHash);
         assertEquals("display truncation must not change the full-list token", contentHash, //$NON-NLS-1$
             frontmatterValue(truncated, "contentHash")); //$NON-NLS-1$
         assertEquals("re-rendering the same tree must emit the same token", contentHash, //$NON-NLS-1$
@@ -380,7 +380,7 @@ public class MetadataRenameNumberingParityTest
         String contentHash = frontmatterValue(preview, "contentHash"); //$NON-NLS-1$
 
         assertNotNull("a mixed stable/opaque tree must still issue a token", contentHash); //$NON-NLS-1$
-        assertEquals(service.changePointContentHash(mixed), contentHash);
+        assertEquals(service.signature.changePointContentHash(mixed), contentHash);
         assertTrue("the optional stable row remains skippable", //$NON-NLS-1$
             changePointRow(preview, 0).contains("| yes |")); //$NON-NLS-1$
         assertTrue("the optional opaque row must honestly be marked non-skippable", //$NON-NLS-1$
@@ -415,7 +415,7 @@ public class MetadataRenameNumberingParityTest
     public void testConfirmRefusesMissingExpectedHashWhenIndicesArePresent()
     {
         MetadataRenameService service = new MetadataRenameService();
-        String error = service.expectedHashError(refactorings("leaf"), //$NON-NLS-1$
+        String error = service.signature.expectedHashError(refactorings("leaf"), //$NON-NLS-1$
             DisableRequest.parse("0"), null); //$NON-NLS-1$
 
         assertTrue(error.contains("expectedHash is required")); //$NON-NLS-1$
@@ -428,10 +428,10 @@ public class MetadataRenameNumberingParityTest
     {
         MetadataRenameService service = new MetadataRenameService();
         List<IRefactoring> refactorings = refactorings("leaf"); //$NON-NLS-1$
-        String current = service.changePointContentHash(refactorings);
+        String current = service.signature.changePointContentHash(refactorings);
         String stale = (current.charAt(0) == '0' ? "1" : "0") + current.substring(1); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String error = service.expectedHashError(refactorings, DisableRequest.parse("0"), stale); //$NON-NLS-1$
+        String error = service.signature.expectedHashError(refactorings, DisableRequest.parse("0"), stale); //$NON-NLS-1$
 
         assertTrue(error.contains("preview is stale")); //$NON-NLS-1$
         assertTrue(error.contains("Nothing was renamed")); //$NON-NLS-1$
@@ -443,9 +443,9 @@ public class MetadataRenameNumberingParityTest
     {
         MetadataRenameService service = new MetadataRenameService();
         List<IRefactoring> refactorings = refactorings("leaf"); //$NON-NLS-1$
-        String contentHash = service.changePointContentHash(refactorings);
+        String contentHash = service.signature.changePointContentHash(refactorings);
 
-        assertNull(service.expectedHashError(refactorings, DisableRequest.parse("0"), //$NON-NLS-1$
+        assertNull(service.signature.expectedHashError(refactorings, DisableRequest.parse("0"), //$NON-NLS-1$
             "  \"" + contentHash.toUpperCase(java.util.Locale.ROOT) + "\"  ")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -455,12 +455,12 @@ public class MetadataRenameNumberingParityTest
         MetadataRenameService service = new MetadataRenameService();
         List<IRefactoring> mixed = refactorings(true,
             stableChange("stable", "/Project/stable"), new NullChange("opaque")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        String contentHash = service.changePointContentHash(mixed);
+        String contentHash = service.signature.changePointContentHash(mixed);
 
         assertNull("a matching token keeps stable indices usable even beside an opaque leaf", //$NON-NLS-1$
-            service.expectedHashError(mixed, DisableRequest.parse("0"), contentHash)); //$NON-NLS-1$
+            service.signature.expectedHashError(mixed, DisableRequest.parse("0"), contentHash)); //$NON-NLS-1$
 
-        String error = service.expectedHashError(mixed, DisableRequest.parse("0,1"), contentHash); //$NON-NLS-1$
+        String error = service.signature.expectedHashError(mixed, DisableRequest.parse("0,1"), contentHash); //$NON-NLS-1$
 
         assertNotNull(error);
         assertTrue("the refusal must name exactly the opaque index", error.contains("indices [1]")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -477,7 +477,7 @@ public class MetadataRenameNumberingParityTest
     {
         MetadataRenameService service = new MetadataRenameService();
 
-        assertNull(service.expectedHashError(refactorings("leaf"), DisableRequest.parse(null), null)); //$NON-NLS-1$
+        assertNull(service.signature.expectedHashError(refactorings("leaf"), DisableRequest.parse(null), null)); //$NON-NLS-1$
     }
 
     // ==================== fixtures ====================
@@ -624,7 +624,7 @@ public class MetadataRenameNumberingParityTest
     /** Runs the PREVIEW walk over {@code root}, appending its rows to {@code rows}. */
     private static void runPreviewWalk(Change root, List<Object> rows, int[] counter) throws Exception
     {
-        method("collectFlatChanges").invoke(new MetadataRenameService(), //$NON-NLS-1$
+        method(RenameChanges.class, "collectFlatChanges").invoke(new MetadataRenameService().changes, //$NON-NLS-1$
             root, null, null, newScanContext(rows, counter));
     }
 
@@ -658,7 +658,7 @@ public class MetadataRenameNumberingParityTest
     private static Object newScanContext(List<Object> rows, int[] counter) throws Exception
     {
         Constructor<?> ctor = onlyConstructor(nested("ScanContext")); //$NON-NLS-1$
-        return ctor.newInstance(Map.of(), rows, counter, "title", Boolean.TRUE, Boolean.TRUE, "Calc"); //$NON-NLS-1$ //$NON-NLS-2$
+        return ctor.newInstance(Map.of(), rows, counter, Boolean.TRUE, Boolean.TRUE);
     }
 
     private static Object newLeafScan() throws Exception
@@ -700,8 +700,8 @@ public class MetadataRenameNumberingParityTest
         List<IRefactoring> refactorings, String oldName, int maxResults,
         List<?> edtBslPreviewChanges) throws Exception
     {
-        return (String)method("renderPreview").invoke(service, //$NON-NLS-1$
-            "CommonModule.Old", "New", oldName, refactorings, Integer.valueOf(maxResults), //$NON-NLS-1$ //$NON-NLS-2$
+        return (String)method(RenamePreview.class, "renderPreview").invoke(service.preview, //$NON-NLS-1$
+            "CommonModule." + oldName, "New", refactorings, Integer.valueOf(maxResults), //$NON-NLS-1$ //$NON-NLS-2$
             Map.of(), edtBslPreviewChanges);
     }
 
@@ -735,10 +735,10 @@ public class MetadataRenameNumberingParityTest
     }
 
     /** The single declared method of that name (fails loudly if it stops being unambiguous). */
-    private static Method method(String name)
+    private static Method method(Class<?> owner, String name)
     {
         Method found = null;
-        for (Method candidate : MetadataRenameService.class.getDeclaredMethods())
+        for (Method candidate : owner.getDeclaredMethods())
         {
             if (candidate.getName().equals(name))
             {

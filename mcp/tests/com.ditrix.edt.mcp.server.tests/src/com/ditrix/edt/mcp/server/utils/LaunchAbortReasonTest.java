@@ -20,7 +20,7 @@ import org.junit.Test;
 import org.osgi.framework.Bundle;
 
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.tools.impl.LaunchTool;
+import com.ditrix.edt.mcp.server.tools.launch.LaunchTool;
 
 /** Tests the per-launch EDT error-log window. */
 public class LaunchAbortReasonTest
@@ -243,7 +243,7 @@ public class LaunchAbortReasonTest
     {
         try
         {
-            Method method = LaunchTool.class.getDeclaredMethod("abandonedLaunchMessage", //$NON-NLS-1$
+            Method method = Class.forName(LaunchTool.class.getPackageName() + ".ClientLaunchResult").getDeclaredMethod("abandonedLaunchMessage", //$NON-NLS-1$
                 String.class, String.class);
             method.setAccessible(true);
             return (String)method.invoke(null, configName, reason);

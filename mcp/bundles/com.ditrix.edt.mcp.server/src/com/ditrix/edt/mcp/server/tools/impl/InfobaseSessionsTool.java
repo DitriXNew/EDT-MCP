@@ -17,8 +17,9 @@ import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -274,7 +275,7 @@ public class InfobaseSessionsTool implements IMcpTool
     /** The error result of an unexpected failure; it names the base project when the call was redirected to it. */
     static String failure(String projectName, Exception e, String inheritedFromProject)
     {
-        Activator.logError("Infobase sessions failed for project " + projectName, e); //$NON-NLS-1$
+        Log.error("Infobase sessions failed for project " + projectName, e); //$NON-NLS-1$
         return ApplicationSupport.markInherited(ToolResult.error("Infobase sessions failed: " //$NON-NLS-1$
             + PlatformFailures.describe(e)).toJson(), projectName, inheritedFromProject, null);
     }
@@ -282,7 +283,7 @@ public class InfobaseSessionsTool implements IMcpTool
     /** Normalizes a numeric selector before both validation and session matching. */
     static String canonicalSessionSelector(String sessionId)
     {
-        return sessionId == null ? null : JsonUtils.canonicalIntegerText(sessionId.trim());
+        return sessionId == null ? null : JsonNumbers.canonicalIntegerText(sessionId.trim());
     }
 
     /** Validates action-specific safety and selector rules before platform access. */
@@ -301,6 +302,12 @@ public class InfobaseSessionsTool implements IMcpTool
             }
             return null;
         }
+        return validateTermination(action, sessionId, all, confirm, message);
+    }
+
+    private static String validateTermination(String action, String sessionId, boolean all,
+        boolean confirm, String message)
+    {
         if (!confirm)
         {
             return "action='terminate' requires confirm=true."; //$NON-NLS-1$
@@ -699,6 +706,12 @@ public class InfobaseSessionsTool implements IMcpTool
                 .toJson();
         }
 
+        return describeTerminatedSessions(projectName, applicationId, attempted, after);
+    }
+
+    private static String describeTerminatedSessions(String projectName, String applicationId,
+        List<SessionInfo> attempted, ReadResult after)
+    {
         List<SessionInfo> gone = goneAmong(attempted, after);
         List<SessionInfo> stillPresent = stillPresentAmong(attempted, after);
         if (!stillPresent.isEmpty())
@@ -727,7 +740,7 @@ public class InfobaseSessionsTool implements IMcpTool
                 .put(McpKeys.PROJECT, projectName)
                 .put(McpKeys.APPLICATION_ID, applicationId)
                 .put(KEY_REACHABLE, true)
-                .put(KEY_SESSIONS, errorSessionMaps(gone))
+                .put(KEY_SESSIONS, InfobaseSessionErrorProjection.fields(gone))
                 .put("terminatedCount", gone.size()) //$NON-NLS-1$
                 .put(KEY_VERIFICATION, VERIFICATION_MISMATCHED)
                 .put(KEY_VERIFICATION_REASON, "The session list still reports them after a " //$NON-NLS-1$
@@ -810,7 +823,7 @@ public class InfobaseSessionsTool implements IMcpTool
             .put(McpKeys.PROJECT, projectName)
             .put(McpKeys.APPLICATION_ID, applicationId)
             .put(KEY_REACHABLE, true)
-            .put(KEY_SESSIONS, errorSessionMaps(gone))
+            .put(KEY_SESSIONS, InfobaseSessionErrorProjection.fields(gone))
             .put("attemptedCount", attempted.size()) //$NON-NLS-1$
             .put("outstandingCount", outstanding.size()) //$NON-NLS-1$
             .put("outstandingSessionIds", sessionIds(outstanding)) //$NON-NLS-1$
@@ -976,12 +989,6 @@ public class InfobaseSessionsTool implements IMcpTool
             result.add(item);
         }
         return result;
-    }
-
-    /** Converts session records to the non-personal fields permitted in error payloads. */
-    static List<Map<String, Object>> errorSessionMaps(List<SessionInfo> sessions)
-    {
-        return InfobaseSessionErrorProjection.fields(sessions);
     }
 
     private static String displayId(SessionInfo session)

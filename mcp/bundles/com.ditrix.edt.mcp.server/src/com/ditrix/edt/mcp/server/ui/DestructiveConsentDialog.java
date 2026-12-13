@@ -21,6 +21,7 @@ import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Text;
 
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
+import com.ditrix.edt.mcp.server.utils.ConsentPrompt;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 
 /**
@@ -40,7 +41,7 @@ import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
  * maps that id to a decision. All labels are English, consistent with the rest of the
  * plugin UI.
  */
-public class DestructiveConsentDialog extends Dialog
+public class DestructiveConsentDialog extends Dialog implements ConsentPrompt
 {
     /** How many preview names to list before collapsing the rest into "and M more". */
     private static final int MAX_LISTED_NAMES = 10;
@@ -53,17 +54,6 @@ public class DestructiveConsentDialog extends Dialog
     /** The prompt's cutoff ({@link System#nanoTime()}); empty when the owner set none. */
     private OptionalLong cutoffNanos = OptionalLong.empty();
     private AnswerListener answerListener;
-
-    /** Told of a button press at the press, before the dialog closes. */
-    @FunctionalInterface
-    public interface AnswerListener
-    {
-        /**
-         * @param buttonId the pressed button's id
-         * @param atNanos when it was pressed ({@link System#nanoTime()})
-         */
-        void answered(int buttonId, long atNanos);
-    }
 
     /**
      * Creates the dialog.
@@ -111,6 +101,7 @@ public class DestructiveConsentDialog extends Dialog
      *
      * @param cutoff the {@link System#nanoTime()} at which the gate stops accepting an answer
      */
+    @Override
     public void setCutoffNanos(long cutoff)
     {
         cutoffNanos = OptionalLong.of(cutoff);
@@ -235,6 +226,7 @@ public class DestructiveConsentDialog extends Dialog
      * @return when a button of this dialog was pressed ({@link System#nanoTime()}), or empty when it
      *         closed without a press (closed by the gate's timer, or by the window's close box)
      */
+    @Override
     public OptionalLong answeredAtNanos()
     {
         return answeredAtNanos;
@@ -243,6 +235,7 @@ public class DestructiveConsentDialog extends Dialog
     /**
      * @param listener told of a press before the dialog closes (may be {@code null})
      */
+    @Override
     public void setAnswerListener(AnswerListener listener)
     {
         answerListener = listener;

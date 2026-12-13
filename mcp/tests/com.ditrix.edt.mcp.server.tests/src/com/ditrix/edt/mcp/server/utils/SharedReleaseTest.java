@@ -107,8 +107,8 @@ public class SharedReleaseTest
     @Test
     public void renameClosesItsObservationOnlyThroughTheLastHolder() throws IOException
     {
-        String rel = "bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/tools/impl/" //$NON-NLS-1$
-            + "RenameMetadataObjectTool.java"; //$NON-NLS-1$
+        String rel = "bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/tools/rename/" //$NON-NLS-1$
+            + "RenameOperation.java"; //$NON-NLS-1$
         Path source = null;
         for (Path dir = Path.of(System.getProperty("user.dir")).toAbsolutePath(); dir != null && source == null; //$NON-NLS-1$
             dir = dir.getParent())

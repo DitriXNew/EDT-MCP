@@ -7,6 +7,9 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.*;
 
+import com.ditrix.edt.mcp.server.tools.metadata.clone.ClonePreview;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneValidation;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneProjects;
 import java.util.List;
 import java.util.Map;
 
@@ -27,31 +30,31 @@ public class CloneMetadataObjectCrossProjectTest
     @Test
     public void aDifferentTargetIsCrossProjectAndTheSameNameIsTodaysClone()
     {
-        assertTrue(CloneMetadataObjectTool.crossProject("Base", "Base.ext"));
+        assertTrue(CloneProjects.crossProject("Base", "Base.ext"));
         assertFalse("The same project behaves exactly as without the parameter",
-            CloneMetadataObjectTool.crossProject("Base", "Base"));
-        assertFalse(CloneMetadataObjectTool.crossProject("Base", null));
-        assertFalse(CloneMetadataObjectTool.crossProject("Base", " "));
+            CloneProjects.crossProject("Base", "Base"));
+        assertFalse(CloneProjects.crossProject("Base", null));
+        assertFalse(CloneProjects.crossProject("Base", " "));
     }
 
     @Test
     public void aBlankTargetAndACrossProjectTransferAreRefusedBeforeTheWorkbench()
     {
-        String blank = CloneMetadataObjectTool.targetRequestError("Base", true, " ", NO_TRANSFER);
+        String blank = CloneProjects.targetRequestError("Base", true, " ", NO_TRANSFER);
         assertNotNull(blank);
         assertTrue(blank, blank.contains("targetProjectName is blank"));
         assertTrue(blank, blank.contains("list_projects"));
-        assertNull(CloneMetadataObjectTool.targetRequestError("Base", false, null, NO_TRANSFER));
-        assertNull(CloneMetadataObjectTool.targetRequestError("Base", true, "Other", NO_TRANSFER));
+        assertNull(CloneProjects.targetRequestError("Base", false, null, NO_TRANSFER));
+        assertNull(CloneProjects.targetRequestError("Base", true, "Other", NO_TRANSFER));
 
         JsonObject selection = JsonParser.parseString("{\"kind\":\"subsystem\",\"owner\":\"Subsystem.S\"}")
             .getAsJsonObject();
-        String transfer = CloneMetadataObjectTool.targetRequestError("Base", true, "Other", List.of(selection));
+        String transfer = CloneProjects.targetRequestError("Base", true, "Other", List.of(selection));
         assertNotNull(transfer);
         assertTrue(transfer, transfer.contains("transfer is not supported with targetProjectName 'Other'"));
         assertTrue(transfer, transfer.contains("modify_metadata"));
         assertNull("Inside one project transfer keeps working",
-            CloneMetadataObjectTool.targetRequestError("Base", true, "Base", List.of(selection)));
+            CloneProjects.targetRequestError("Base", true, "Base", List.of(selection)));
 
         String viaExecute = new CloneMetadataObjectTool().execute(Map.of("projectName", "NoProject",
             "fqn", "Catalog.Source", "targetProjectName", "NoTarget",
@@ -71,17 +74,17 @@ public class CloneMetadataObjectCrossProjectTest
         URI leftBehind = BmUriUtil.createTopBmObjectUri("Src", "Catalog.Other");
         URI elsewhere = BmUriUtil.createTopBmObjectUri("Dst", "Catalog.Other");
         // Same project: the source's own address is the original; the namespace is not asked.
-        assertTrue(CloneMetadataObjectTool.targetsSource(sourceAddress, "Catalog.Source", null, false));
-        assertTrue(CloneMetadataObjectTool.targetsSource(member, "Catalog.Source", null, true));
-        assertFalse(CloneMetadataObjectTool.targetsSource(leftBehind, "Catalog.Source", null, false));
+        assertTrue(CloneValidation.targetsSource(sourceAddress, "Catalog.Source", null, false));
+        assertTrue(CloneValidation.targetsSource(member, "Catalog.Source", null, true));
+        assertFalse(CloneValidation.targetsSource(leftBehind, "Catalog.Source", null, false));
         // Another project: a clone that kept the name owns that address there.
-        assertFalse(CloneMetadataObjectTool.targetsSource(sourceAddress, "Catalog.Source", "Src", true));
-        assertFalse(CloneMetadataObjectTool.targetsSource(member, "Catalog.Source", "Src", true));
+        assertFalse(CloneValidation.targetsSource(sourceAddress, "Catalog.Source", "Src", true));
+        assertFalse(CloneValidation.targetsSource(member, "Catalog.Source", "Src", true));
         assertTrue("A renamed clone must not keep the source address",
-            CloneMetadataObjectTool.targetsSource(member, "Catalog.Source", "Src", false));
+            CloneValidation.targetsSource(member, "Catalog.Source", "Src", false));
         assertTrue("Nothing may stay in the source project",
-            CloneMetadataObjectTool.targetsSource(leftBehind, "Catalog.Source", "Src", true));
-        assertFalse(CloneMetadataObjectTool.targetsSource(elsewhere, "Catalog.Source", "Src", false));
+            CloneValidation.targetsSource(leftBehind, "Catalog.Source", "Src", true));
+        assertFalse(CloneValidation.targetsSource(elsewhere, "Catalog.Source", "Src", false));
     }
 
     @Test
@@ -89,7 +92,7 @@ public class CloneMetadataObjectCrossProjectTest
     {
         MetadataCloneDestination.MissingReferences refusal = missing(List.of("AccumulationRegister.Stock",
             "Catalog.Units"));
-        String result = CloneMetadataObjectTool.previewError("Document.Order", new IllegalStateException(refusal));
+        String result = ClonePreview.previewError("Document.Order", new IllegalStateException(refusal));
         JsonObject json = JsonParser.parseString(result).getAsJsonObject();
         assertFalse(json.get("success").getAsBoolean());
         assertEquals(2, json.getAsJsonArray("missingReferences").size());

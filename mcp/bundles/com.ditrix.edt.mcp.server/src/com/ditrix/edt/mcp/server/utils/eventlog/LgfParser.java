@@ -87,20 +87,15 @@ public final class LgfParser
         {
             return;
         }
-        int type = typeBoxed.intValue();
-        List<LgToken> items = rec.items;
+        putReference(typeBoxed.intValue(), rec.items, out);
+    }
+
+    private void putReference(int type, List<LgToken> items, EventLogReferences out)
+    {
         switch (type)
         {
             case 1: // User record: uuid, name, trailing seq
-                if (items.size() >= 4)
-                {
-                    Integer seq = trailingSeq(items);
-                    if (seq != null)
-                    {
-                        out.users.put(seq,
-                            new EventLogReferences.User(items.get(1).asString(), items.get(2).asString()));
-                    }
-                }
+                putUser(items, out);
                 break;
             case 2: // Computer record: name, trailing seq
                 putName(items, out.computers);
@@ -112,15 +107,7 @@ public final class LgfParser
                 putName(items, out.events);
                 break;
             case 5: // Metadata record: uuid, fullName, trailing seq
-                if (items.size() >= 4)
-                {
-                    Integer seq = trailingSeq(items);
-                    if (seq != null)
-                    {
-                        out.metadata.put(seq,
-                            new EventLogReferences.Metadata(items.get(1).asString(), items.get(2).asString()));
-                    }
-                }
+                putMetadata(items, out);
                 break;
             case 6: // WorkServer record: name, trailing seq
                 putName(items, out.servers);
@@ -134,6 +121,32 @@ public final class LgfParser
             default:
                 // 9 (DataSeparator), 10-13 = internal housekeeping - intentionally ignored.
                 break;
+        }
+    }
+
+    private void putUser(List<LgToken> items, EventLogReferences out)
+    {
+        if (items.size() >= 4)
+        {
+            Integer seq = trailingSeq(items);
+            if (seq != null)
+            {
+                out.users.put(seq,
+                    new EventLogReferences.User(items.get(1).asString(), items.get(2).asString()));
+            }
+        }
+    }
+
+    private void putMetadata(List<LgToken> items, EventLogReferences out)
+    {
+        if (items.size() >= 4)
+        {
+            Integer seq = trailingSeq(items);
+            if (seq != null)
+            {
+                out.metadata.put(seq,
+                    new EventLogReferences.Metadata(items.get(1).asString(), items.get(2).asString()));
+            }
         }
     }
 

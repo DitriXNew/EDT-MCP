@@ -213,7 +213,7 @@ public class CommandInterfacePlacementMatrixTest
             assertPlacement(placement);
             assertVisibility();
             assertSame(peer(target == natural ? other : natural), order(target == natural ? other : natural).get(0));
-            JsonObject stored = CommandInterfaceSupport.storedState(tx, MAIN, result.plan);
+            JsonObject stored = CommandReadBack.storedState(tx, MAIN, result.plan);
             assertEquals(2, stored.getAsJsonObject("order") //$NON-NLS-1$
                 .getAsJsonArray(target == natural ? D : X).size());
         }
@@ -285,7 +285,7 @@ public class CommandInterfacePlacementMatrixTest
             assertEquals(sequence, order(group));
         }
         assertVisibility();
-        JsonObject stored = CommandInterfaceSupport.storedState(tx, MAIN, result.plan);
+        JsonObject stored = CommandReadBack.storedState(tx, MAIN, result.plan);
         assertEquals(expected.charAt(0) == '-' ? "default" : expected.charAt(0) == 'D' ? D : X, //$NON-NLS-1$
             stored.getAsJsonObject("commands").getAsJsonObject(A) //$NON-NLS-1$
                 .get("group").getAsString()); //$NON-NLS-1$
@@ -297,7 +297,7 @@ public class CommandInterfacePlacementMatrixTest
         {
             if (!plan.isEmpty())
             {
-                CommandInterfaceSupport.applyCustomizations(tx, null, config, ci, plan);
+                CommandCustomization.applyCustomizations(tx, null, config, ci, plan);
             }
         }
     }
@@ -311,7 +311,7 @@ public class CommandInterfacePlacementMatrixTest
         CommandGroup current = placed == null ? natural : placed;
         AdjustableBoolean stored = visibility();
         Item item = new Item(A, null, a, stored == null ? new Visibility(true, Collections.emptyMap())
-            : CommandInterfaceSupport.visibilityOf(stored), stored != null, current != natural, true);
+            : CommandPanels.visibilityOf(stored), stored != null, current != natural, true);
         for (Group group : Arrays.asList(d, x))
         {
             List<Command> commands = order((CommandGroup)group.handle());
@@ -338,7 +338,7 @@ public class CommandInterfacePlacementMatrixTest
         }
         CommandInterfaceSection section = new CommandInterfaceSection("Configuration", MAIN, //$NON-NLS-1$
             Arrays.asList(d, x));
-        CommandInterfaceSupport.prepareMainSection(section, config, ci);
+        MainSectionCommands.prepareMainSection(section, config, ci);
         if (!present)
         {
             section.mainSectionCandidates.put(item, d);

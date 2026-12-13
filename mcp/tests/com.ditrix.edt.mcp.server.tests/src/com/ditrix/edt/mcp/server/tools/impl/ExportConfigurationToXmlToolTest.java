@@ -6,6 +6,10 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.exportxml.ExportSupport;
+import com.ditrix.edt.mcp.server.tools.exportxml.XmlExport;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
+
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
@@ -252,10 +256,10 @@ public class ExportConfigurationToXmlToolTest
         {
             String result = attempt.execute();
             assertTrue(result, result.contains("status: success"));
-            assertEquals(List.of("export", "pause:" + ExportConfigurationToXmlTool.RETRY_PAUSE_MS,
-                "settle:" + ExportConfigurationToXmlTool.RETRY_SETTLE_TIMEOUT_MS, "export"), attempt.events);
-            assertEquals(750L, ExportConfigurationToXmlTool.RETRY_PAUSE_MS);
-            assertEquals(20_000L, ExportConfigurationToXmlTool.RETRY_SETTLE_TIMEOUT_MS);
+            assertEquals(List.of("export", "pause:" + XmlExport.RETRY_PAUSE_MS,
+                "settle:" + XmlExport.RETRY_SETTLE_TIMEOUT_MS, "export"), attempt.events);
+            assertEquals(750L, XmlExport.RETRY_PAUSE_MS);
+            assertEquals(20_000L, XmlExport.RETRY_SETTLE_TIMEOUT_MS);
         }
     }
 
@@ -276,7 +280,7 @@ public class ExportConfigurationToXmlToolTest
             }
             assertTrue(result, result.startsWith("{"));
             assertEquals(1, attempt.api.calls);
-            assertEquals(List.of("export", "pause:" + ExportConfigurationToXmlTool.RETRY_PAUSE_MS),
+            assertEquals(List.of("export", "pause:" + XmlExport.RETRY_PAUSE_MS),
                 attempt.events);
         }
     }
@@ -511,28 +515,22 @@ public class ExportConfigurationToXmlToolTest
         String execute()
         {
             ExportConfigurationToXmlTool tool = new ExportConfigurationToXmlTool(admission,
-                new ExportConfigurationToXmlTool.Support()
+                new ExportSupport(name -> project)
                 {
                     @Override
-                    boolean requireProject(String name)
+                    protected boolean requireProject(String name)
                     {
                         return useRealProjectClassification ? super.requireProject(name) : externalObjects;
                     }
 
                     @Override
-                    IProject resolveProject(String name) { return project; }
+                    protected Object exportApi() { return api; }
 
                     @Override
-                    Object exportApi() { return api; }
+                    protected boolean outsideWorkspace(Path path) { return false; }
 
                     @Override
-                    boolean outsideWorkspace(Path path) { return false; }
-
-                    @Override
-                    List<Path> workspaceLocations() { return List.of(); }
-
-                    @Override
-                    Path userHome() { return null; }
+                    protected Path protectedOverlap(Path path) { return WorkspacePaths.protectedOverlap(path, List.of(), null); }
                 }, (name, budgetMs) -> {
                 events.add("settle:" + budgetMs);
                 onSettle.run();

@@ -10,7 +10,7 @@ public class WorkmateGatewayTest
     public static class IncompatibleSession { }
     @Test public void closedStateIsObservedAndUnreadableStateRefusesReuse() throws Exception
     {
-        var method = WorkmateGateway.class.getDeclaredMethod("isClosedSession", Object.class);
+        var method = WorkmateSessions.class.getDeclaredMethod("isClosedSession", Object.class);
         method.setAccessible(true);
         var session = new Session();
         assertEquals(false, method.invoke(null, session));

@@ -27,6 +27,7 @@ import java.util.TreeSet;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.tools.impl.DeleteMetadataTool;
+import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataService;
 
 /**
  * Ratchet for issue #331: in {@code delete_metadata} the destructive-consent gate must be a SINGLE
@@ -41,8 +42,8 @@ import com.ditrix.edt.mcp.server.tools.impl.DeleteMetadataTool;
  *
  * <h2>The model</h2>
  * A mutation runs when the method holding it runs, so the question is which methods
- * {@code executeOnUiThread} can reach. The walk covers the whole NEST - the tool's class and every
- * class compiled inside it, anonymous ones included - and follows three kinds of edge:
+ * {@code executeOnUiThread} can reach. The walk covers the service, all delete workflows and every
+ * class compiled inside them, anonymous ones included - and follows three kinds of edge:
  * <ul>
  * <li>an ordinary call ({@code invokevirtual/special/static/interface}) into the nest;</li>
  * <li>a lambda / method reference, resolved through {@code BootstrapMethods} to the method that
@@ -165,15 +166,34 @@ public class DeleteMetadataConsentSinglePointRatchetTest
     private static final String GATE = "deleteWithConsent"; //$NON-NLS-1$
 
     /** The tool's own class, as the constant pool spells its owner. */
-    private static final String SELF = "DeleteMetadataTool"; //$NON-NLS-1$
+    private static final String SELF = "DeleteMetadataService"; //$NON-NLS-1$
+
+    /** Each workflow is walked from its actual entry points, including all nested implementations. */
+    private static final Set<String> WORKFLOWS = Set.of(
+        "AttributeDelete", "DeleteExportReport", "DeleteFiles",
+        "DeleteProblems", "DeleteProject", "DeleteRefactoring",
+        "DeleteRefactoringReport", "DeleteRegistration", "DeleteRequest",
+        "DeleteTarget", "DetachedFormFiles", "FormAttributeRegistration",
+        "FormBatchDelete", "FormDeleteItems", "FormDeleteResult",
+        "FormDeletionScope", "FormDeletionSnapshot", "FormFolderJob",
+        "FormFolderRemoval", "FormMemberDelete", "FormMemberPreview",
+        "FormMemberTarget", "FormObjectContent", "FormObjectDelete",
+        "FormPresenceCheck", "MdClassDelete", "PredefinedDeleteReferences",
+        "FormScopeChange", "PredefinedItemDelete", "XdtoMemberDelete",
+        "XdtoMemberRemoval");
+
+    private static final Map<String, String> GATE_OWNERS = Map.of(
+        GATE, SELF,
+        "gateFormMemberDelete", "FormMemberDelete",
+        "gateFormObjectDelete", "FormObjectDelete",
+        "gateXdtoMemberDelete", "XdtoMemberDelete");
 
     /**
      * The methods a branch may hand its write to: the gate itself and the per-branch steps that only
      * build a prompt and forward. Every one of them is checked to really reach {@link #GATE}, so the
      * set cannot be widened into a bypass by adding a name to it.
      */
-    private static final Set<String> GATE_ENTRIES =
-        Set.of(GATE, "gateFormMemberDelete", "gateFormObjectDelete", "gateXdtoMemberDelete"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    private static final Set<String> GATE_ENTRIES = GATE_OWNERS.keySet();
 
     /** The callback type a branch hands to the gate, relative to its declaring class. */
     private static final String WRITE_CALLBACK_SUFFIX = "$DeleteWrite"; //$NON-NLS-1$
@@ -182,7 +202,7 @@ public class DeleteMetadataConsentSinglePointRatchetTest
     private static final String WRITE_CALLBACK_METHOD = "perform"; //$NON-NLS-1$
 
     /** The consent seam the gate asks through. */
-    private static final String ASK = "DeleteMetadataTool$ConsentRequester#request"; //$NON-NLS-1$
+    private static final String ASK = "DeleteMetadataService$ConsentRequester#request"; //$NON-NLS-1$
 
     /** The gate singleton: only the production constructor's lambda may touch it. */
     private static final String SINGLETON = "DestructiveConsentGate#getInstance"; //$NON-NLS-1$
@@ -212,19 +232,31 @@ public class DeleteMetadataConsentSinglePointRatchetTest
      * not connect to the call site. That is a hole the same shape as the one #331 was about, so it
      * gets its own check below rather than a comment.
      */
-    private static final String EXPORT_SUBMIT = "DeleteMetadataTool$ExportSubmitter#submit"; //$NON-NLS-1$
+    private static final String EXPORT_SUBMIT = "DeleteMetadataService$ExportSubmitter#submit"; //$NON-NLS-1$
 
     /** The XDTO branch's target lookup: it has to run BEFORE the gate, not after it. */
     private static final String XDTO_BRANCH = "performXdtoMemberDelete"; //$NON-NLS-1$
 
-    private static final String XDTO_LOOKUP = "DeleteMetadataTool#locateXdtoMemberInModel"; //$NON-NLS-1$
+    private static final String XDTO_LOOKUP = "XdtoMemberDelete#locateXdtoMemberInModel"; //$NON-NLS-1$
 
-    private static final String XDTO_GATE = "DeleteMetadataTool#gateXdtoMemberDelete"; //$NON-NLS-1$
+    private static final String XDTO_GATE = "XdtoMemberDelete#gateXdtoMemberDelete"; //$NON-NLS-1$
 
     /** What the lookup returns: the branch must PASS ONE ON, never make one up. */
-    private static final String XDTO_LOOKUP_TYPE = "DeleteMetadataTool$XdtoLookup"; //$NON-NLS-1$
+    private static final String XDTO_LOOKUP_TYPE = "XdtoMemberDelete$XdtoLookup"; //$NON-NLS-1$
 
     // ---- the tool ------------------------------------------------------------------------------
+
+    @Test
+    public void theToolRoutesEveryDeleteThroughTheCheckedService()
+    {
+        Nest tool = read(DeleteMetadataTool.class);
+        String entry = tool.requireSingleDeclaration("DeleteMetadataTool", ENTRY); //$NON-NLS-1$
+        assertEquals("the tool must delegate to the consent-checked operation", //$NON-NLS-1$
+            List.of(SELF + '#' + ENTRY), tool.callsIn(entry).stream().map(Call::target).toList());
+        assertTrue(tool.callbacksIn(entry).isEmpty());
+        assertTrue(tool.methodsReaching(SINGLETON).isEmpty());
+        assertTrue(tool.methodsReaching(REQUIRE_CONSENT).isEmpty());
+    }
 
     @Test
     public void theGateSingletonIsConsultedInExactlyOnePlace()
@@ -260,7 +292,7 @@ public class DeleteMetadataConsentSinglePointRatchetTest
         Nest nest = readTool();
         for (String entry : GATE_ENTRIES)
         {
-            String node = nest.requireSingleDeclaration(SELF, entry);
+            String node = nest.requireSingleDeclaration(GATE_OWNERS.get(entry), entry);
             if (GATE.equals(entry))
             {
                 continue;
@@ -374,7 +406,7 @@ public class DeleteMetadataConsentSinglePointRatchetTest
         // then decides whether to ask at all is a separate, behavioural pin (DeleteMetadataToolTest):
         // an offset comparison alone would stay green if the answer were simply ignored.
         Nest nest = readTool();
-        String branch = nest.requireSingleDeclaration(SELF, XDTO_BRANCH);
+        String branch = nest.requireSingleDeclaration("XdtoMemberDelete", XDTO_BRANCH);
         int lookup = nest.firstOffsetOf(branch, XDTO_LOOKUP);
         int gate = nest.firstOffsetOf(branch, XDTO_GATE);
 
@@ -414,10 +446,10 @@ public class DeleteMetadataConsentSinglePointRatchetTest
     private static Set<String> lookupTransactionBodies(Nest nest)
     {
         Set<String> bodies = new TreeSet<>();
-        String lookup = nest.requireSingleDeclaration(SELF, XDTO_LOOKUP.substring(SELF.length() + 1));
+        String lookup = nest.requireSingleDeclaration("XdtoMemberDelete", "locateXdtoMemberInModel");
         for (Callback callback : nest.callbacksIn(lookup))
         {
-            if (SELF.equals(callback.implOwner))
+            if ("XdtoMemberDelete".equals(callback.implOwner))
             {
                 bodies.add(callback.node());
             }
@@ -938,7 +970,7 @@ public class DeleteMetadataConsentSinglePointRatchetTest
 
     private static Nest readTool()
     {
-        return read(DeleteMetadataTool.class);
+        return read(DeleteMetadataService.class);
     }
 
     private static Nest read(Class<?> root)
@@ -1053,7 +1085,7 @@ public class DeleteMetadataConsentSinglePointRatchetTest
     }
 
     /**
-     * A class and every class compiled inside it, parsed together into one graph. Reading the nest -
+     * A class and every class compiled inside them, parsed together into one graph. Reading the nest -
      * not just the outer class - is what makes an anonymous inner body part of the model instead of a
      * blind spot.
      */
@@ -1274,7 +1306,8 @@ public class DeleteMetadataConsentSinglePointRatchetTest
             Set<String> gateEntries)
         {
             Call next = nextCallAfter(node, offset);
-            if (next == null || !(inUnit(next.owner, unit) && gateEntries.contains(next.name)))
+            if (next == null || !(inUnit(next.owner, unit) && gateEntries.contains(next.name))
+                || (SELF.equals(unit) && !next.owner.equals(GATE_OWNERS.get(next.name))))
             {
                 return false;
             }
@@ -1414,7 +1447,11 @@ public class DeleteMetadataConsentSinglePointRatchetTest
         private void expand(String owner, String unit, String gatedType, boolean authorizes,
             Set<String> seen, Deque<String> queue)
         {
-            if (owner.equals(unit) || !inUnit(owner, unit))
+            // A workflow, like the service, has ordinary entry points and gated continuation
+            // bodies. Follow its actual calls and method references. Its nested classes still
+            // need the conservative whole-class walk below.
+            if (owner.equals(unit) || !inUnit(owner, unit)
+                || (SELF.equals(unit) && WORKFLOWS.contains(owner)))
             {
                 return;
             }
@@ -1444,7 +1481,10 @@ public class DeleteMetadataConsentSinglePointRatchetTest
 
         private static boolean inUnit(String owner, String unit)
         {
-            return owner.equals(unit) || owner.startsWith(unit + "$"); //$NON-NLS-1$
+            int separator = owner.indexOf('$');
+            String outer = separator < 0 ? owner : owner.substring(0, separator);
+            return owner.equals(unit) || owner.startsWith(unit + "$")
+                || (SELF.equals(unit) && WORKFLOWS.contains(outer)); //$NON-NLS-1$
         }
 
         private static String ownerOf(String node)
@@ -1464,6 +1504,10 @@ public class DeleteMetadataConsentSinglePointRatchetTest
             Nest nest = new Nest();
             Deque<String> pending = new ArrayDeque<>();
             pending.add(binaryName(root));
+            if (root == DeleteMetadataService.class)
+            {
+                pending.addAll(WORKFLOWS);
+            }
             while (!pending.isEmpty())
             {
                 String name = pending.poll();
@@ -1747,7 +1791,7 @@ public class DeleteMetadataConsentSinglePointRatchetTest
         private void collect(String name)
         {
             String root = nest.classes.iterator().next();
-            if (name.startsWith(root + "$")) //$NON-NLS-1$
+            if (name.contains("$") && Nest.inUnit(name, root)) //$NON-NLS-1$
             {
                 members.add(name);
             }

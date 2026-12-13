@@ -190,7 +190,7 @@ public class MetadataOrderingTest
     {
         for (String text : List.of("0.0", "-1.0", "8.0"))
         {
-            Integer position = com.ditrix.edt.mcp.server.protocol.JsonUtils.parseIntegralInt(text);
+            Integer position = com.ditrix.edt.mcp.server.protocol.JsonNumbers.parseIntegralInt(text);
             IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
                 () -> MetadataOrdering.validateInsertPosition(position, 6));
             assertEquals("insertPosition " + position + " is outside 1..7; choose a 1-based index "

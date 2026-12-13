@@ -13,9 +13,10 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
@@ -222,7 +223,7 @@ final class MetadataWriteJobs
             String failed = ToolResult.isErrorPayload(error) ? withJobId(error, jobId)
                 : ToolResult.error(error).put(KEY_JOB_ID, jobId).toJson();
             return tool.finishAnswer(params, latest.getErrorMarker() == null ? failed
-                : ToolResult.markErrorWithUnknownMutationOutcome(failed));
+                : MutationMarkers.markErrorWithUnknownMutationOutcome(failed));
         case CANCELLED:
             return tool.finishAnswer(params, ToolResult.error(tool.getName()
                 + " job was cancelled before the write. " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE) //$NON-NLS-1$
@@ -278,7 +279,7 @@ final class MetadataWriteJobs
                     + " failed before the write was handed to EDT: " + PlatformFailures.describe(e) + ". " //$NON-NLS-1$ //$NON-NLS-2$
                     + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson()), null);
             }
-            Activator.logError(tool.getName() + " job failed after the write was handed to EDT", e); //$NON-NLS-1$
+            Log.error(tool.getName() + " job failed after the write was handed to EDT", e); //$NON-NLS-1$
             throw new BackgroundJobs.MarkedFailure(tool.finishAnswer(params,
                 ToolResult.errorWithUnknownMutationOutcome(tool.getName()
                     + " failed after the write was handed to EDT: " + PlatformFailures.describe(e) + ". " //$NON-NLS-1$ //$NON-NLS-2$

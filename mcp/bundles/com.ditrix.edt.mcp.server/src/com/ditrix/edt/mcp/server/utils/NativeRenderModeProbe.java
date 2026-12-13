@@ -6,7 +6,7 @@ package com.ditrix.edt.mcp.server.utils;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /**
  * Reflective access to EDT's native form render state without a bundle dependency on EDT internals.
@@ -143,7 +143,7 @@ public final class NativeRenderModeProbe
     {
         if (PROBE_FAILURE_LOGGED.compareAndSet(false, true))
         {
-            Activator.logWarning(message + ": " + failure.getClass().getSimpleName() //$NON-NLS-1$
+            Log.warning(message + ": " + failure.getClass().getSimpleName() //$NON-NLS-1$
                 + ": " + failure.getMessage()); //$NON-NLS-1$
         }
     }

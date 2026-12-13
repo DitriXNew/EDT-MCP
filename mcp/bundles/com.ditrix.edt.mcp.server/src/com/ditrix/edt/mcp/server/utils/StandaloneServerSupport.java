@@ -35,7 +35,7 @@ import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceReference;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
@@ -147,7 +147,7 @@ public final class StandaloneServerSupport
         }
         Object server = serverOfApplication(application);
         return new ApplicationLookup(application, server,
-            LaunchLifecycleUtils.conflictAttributionName(application), nameOfServer(server), null);
+            LaunchAttribution.conflictAttributionName(application), nameOfServer(server), null);
     }
 
     /** Complete snapshot of one guarded, bounded standalone-server start. */
@@ -267,7 +267,7 @@ public final class StandaloneServerSupport
             Bundle bundle = bundleLookup.apply(WST_CORE_BUNDLE_ID);
             if (bundle == null)
             {
-                Activator.logError(diagnosticPrefix + ": bundle '" + WST_CORE_BUNDLE_ID //$NON-NLS-1$
+                Log.error(diagnosticPrefix + ": bundle '" + WST_CORE_BUNDLE_ID //$NON-NLS-1$
                     + "' not found — the EDT standalone-server feature is not installed", null); //$NON-NLS-1$
                 return null;
             }
@@ -285,7 +285,7 @@ public final class StandaloneServerSupport
         }
         catch (Throwable t)
         {
-            Activator.logError(diagnosticPrefix + ": could not acquire the standalone-server service", t); //$NON-NLS-1$
+            Log.error(diagnosticPrefix + ": could not acquire the standalone-server service", t); //$NON-NLS-1$
             return null;
         }
     }
@@ -307,7 +307,7 @@ public final class StandaloneServerSupport
         }
         catch (Exception startEx)
         {
-            Activator.logError(failureMessage, startEx);
+            Log.error(failureMessage, startEx);
             return null;
         }
     }
@@ -328,7 +328,7 @@ public final class StandaloneServerSupport
         Method del = findMethod(service.getClass(), "deleteServer", 2); //$NON-NLS-1$
         if (del == null)
         {
-            Activator.logError("standalone-server: IStandaloneServerService.deleteServer not found", null); //$NON-NLS-1$
+            Log.error("standalone-server: IStandaloneServerService.deleteServer not found", null); //$NON-NLS-1$
             return new Status(IStatus.ERROR, PLUGIN_ID,
                 "IStandaloneServerService.deleteServer(IServer, IProgressMonitor) was not found in this " //$NON-NLS-1$
                     + "EDT — the standalone-server API may have changed."); //$NON-NLS-1$
@@ -356,7 +356,7 @@ public final class StandaloneServerSupport
         Method start = findMethod(service.getClass(), "startServer", 3); //$NON-NLS-1$
         if (start == null)
         {
-            Activator.logError("standalone-server: IStandaloneServerService.startServer not found", null); //$NON-NLS-1$
+            Log.error("standalone-server: IStandaloneServerService.startServer not found", null); //$NON-NLS-1$
             return new Status(IStatus.ERROR, PLUGIN_ID,
                 "IStandaloneServerService.startServer(IServer, String, IProgressMonitor) was not " //$NON-NLS-1$
                     + "found in this EDT — the standalone-server API may have changed."); //$NON-NLS-1$
@@ -457,7 +457,7 @@ public final class StandaloneServerSupport
         {
             if (result.getFailure() != null)
             {
-                Activator.logError("standalone-server: the server process id could not be read", //$NON-NLS-1$
+                Log.error("standalone-server: the server process id could not be read", //$NON-NLS-1$
                     result.getFailure());
             }
             return Optional.empty();
@@ -720,7 +720,7 @@ public final class StandaloneServerSupport
     {
         long accessDialogsBefore = InfobaseAuthDialogSuppressor.accessSettingsAutoCancelCount();
         LaunchUpdateDialogAutoConfirmer.ConflictWatch conflicts = portPolicy == null
-            ? null : LaunchUpdateDialogAutoConfirmer.beginConflictWatch(infobaseName, serverName);
+            ? null : LaunchConflictWatches.beginConflictWatch(infobaseName, serverName);
         boolean autoConfirmerArmed = LaunchUpdateDialogAutoConfirmer.arm(false, false, false, null,
             infobaseName, portPolicy, serverName);
         InfobaseAuthDialogSuppressor.markActivityStart();
@@ -794,7 +794,7 @@ public final class StandaloneServerSupport
                     || bounded.getOutcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START
                 : !BoundedJob.isInconclusive(bounded.getOutcome());
             String conflictFailure = conflicts != null && conflicts.portConflicted()
-                ? LaunchUpdateDialogAutoConfirmer.portConflictError(
+                ? LaunchPortConflictMessages.portConflictError(
                     conflicts.portConflictDetail(), conflicts.portConflictReason())
                 : null;
             boolean portsReassigned = conclusive && conflicts != null
@@ -871,7 +871,7 @@ public final class StandaloneServerSupport
         }
         catch (Throwable t)
         {
-            Activator.logError("standalone-server: IServerApplication.getServer() refl failed", t); //$NON-NLS-1$
+            Log.error("standalone-server: IServerApplication.getServer() refl failed", t); //$NON-NLS-1$
             return null;
         }
     }
@@ -894,7 +894,7 @@ public final class StandaloneServerSupport
         }
         catch (Throwable t)
         {
-            Activator.logError("standalone-server: IServerApplication.getModule() refl failed", t); //$NON-NLS-1$
+            Log.error("standalone-server: IServerApplication.getModule() refl failed", t); //$NON-NLS-1$
             return null;
         }
     }
@@ -949,7 +949,7 @@ public final class StandaloneServerSupport
             String id = infobaseIdViaConfiguration(standaloneServerInfobaseModule);
             if (id == null)
             {
-                Activator.logError("standalone-server: could not read standalone-server infobaseId " //$NON-NLS-1$
+                Log.error("standalone-server: could not read standalone-server infobaseId " //$NON-NLS-1$
                     + "(neither getInfobaseId() nor getStandaloneServerConfiguration()." //$NON-NLS-1$
                     + "getInfobase().getId() resolved)", null); //$NON-NLS-1$
             }
@@ -957,7 +957,7 @@ public final class StandaloneServerSupport
         }
         catch (Throwable t) // NOSONAR deliberate catch-all at a reflective/best-effort boundary
         {
-            Activator.logError("standalone-server: could not read standalone-server infobaseId", t); //$NON-NLS-1$
+            Log.error("standalone-server: could not read standalone-server infobaseId", t); //$NON-NLS-1$
             return null;
         }
     }
@@ -1011,7 +1011,7 @@ public final class StandaloneServerSupport
         }
         catch (Throwable t) // NOSONAR deliberate catch-all at a reflective/best-effort boundary
         {
-            Activator.logError("standalone-server: could not read standalone-server database directory", t); //$NON-NLS-1$
+            Log.error("standalone-server: could not read standalone-server database directory", t); //$NON-NLS-1$
             return null;
         }
     }
@@ -1139,7 +1139,7 @@ public final class StandaloneServerSupport
         }
         catch (Throwable t) // NOSONAR deliberate catch-all at a reflective/best-effort boundary
         {
-            Activator.logError("standalone-server: server-by-name scan failed", t); //$NON-NLS-1$
+            Log.error("standalone-server: server-by-name scan failed", t); //$NON-NLS-1$
         }
         return null;
     }
@@ -1251,7 +1251,7 @@ public final class StandaloneServerSupport
         }
         catch (Throwable t)
         {
-            Activator.logError("standalone-server: best-effort infobases.yaml cleanup failed " //$NON-NLS-1$
+            Log.error("standalone-server: best-effort infobases.yaml cleanup failed " //$NON-NLS-1$
                 + "(non-fatal — the server is deleted; the orphan self-heals on restart)", t); //$NON-NLS-1$
             return RegistryCleanup.FAILED;
         }

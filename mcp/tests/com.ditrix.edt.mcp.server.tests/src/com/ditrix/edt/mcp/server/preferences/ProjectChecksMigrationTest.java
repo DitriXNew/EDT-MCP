@@ -14,6 +14,8 @@ import java.util.Set;
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+
 /** Version 17 adds project_checks after the independently owned v15/v16 migrations. */
 public class ProjectChecksMigrationTest
 {

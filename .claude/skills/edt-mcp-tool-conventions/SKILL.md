@@ -22,11 +22,11 @@ Parameter names are **lowerCamelCase** — `ToolContractConsistencyTest` fails s
 
 ## Read parameters typed
 
-Read arguments via `JsonUtils.extractStringArgument/extractIntArgument/extractBooleanArgument/extractObjectArray`; check required ones via `JsonUtils.requireArguments(params, "a", "b")` (returns a ready error-JSON or null). Don't parse a raw `Map<String,String>` by hand. (There is no typed `ToolParams` class — `JsonUtils` is the canon.)
+Read arguments via `JsonUtils.extractStringArgument/extractIntArgument/extractBooleanArgument` and `JsonArrayArguments.extractObjectArray`; check required ones via `JsonUtils.requireArguments(params, "a", "b")` (returns a ready error-JSON or null). Don't parse a raw `Map<String,String>` by hand. (There is no typed `ToolParams` class — `JsonUtils` is the canon.)
 
 **Every parameter read in `execute()` must be declared in `getInputSchema()`** (otherwise it is invisible to schema-driven clients) and vice versa.
 
-Use `JsonUtils.parseIntegralInt` for exact integer validation and render whole transport numbers without `.0`; index errors name the destination collection's valid range.
+Use `JsonNumbers.parseIntegralInt` for exact integer validation and render whole transport numbers without `.0`; index errors name the destination collection's valid range.
 
 ## Error contract
 
@@ -75,12 +75,12 @@ Use the shared `Pagination` (`utils/Pagination.java`: one `limit`/`offset`, one 
 
 ## Result / markdown assembly
 
-Through `ToolResult`/`JsonUtils` and the shared markdown-table builder, not a hand-rolled StringBuilder.
+Use `ToolResult` for tool responses, `ServerResponses` for server envelopes and the shared table builder for Markdown.
 
 ## Schema ↔ code ↔ tool docs
 
 - For mode-dependent JSON results, keep branch-specific output keys optional unless present in every branch. `validate_query` text mode has a top-level verdict; module mode has per-literal verdicts in `queries` plus `skipped` and counts. Extraction counts do not prove runtime-query coverage.
-- `BuiltInToolRegistrar` is the source of truth for the tool set; `docs/tools/README.md`, `docs/tool-overviews.md` and the e2e golden (`tests/e2e/tools_list.golden.json`) must match it. The root README links to the reference and carries only a compact toolset summary. A new tool changes the golden → regenerate (`EDT_MCP_UPDATE_GOLDEN=1`).
+- The domain `*ToolCatalogue` classes appended by `BuiltInToolRegistrar.registerAll` define the tool set. `docs/tools/README.md`, `docs/tool-overviews.md` and the e2e golden (`tests/e2e/tools_list.golden.json`) must match it. The root README links to the reference and carries only a compact toolset summary. A new tool changes the golden → regenerate (`EDT_MCP_UPDATE_GOLDEN=1`).
 - Every tool: a non-empty meaningful description and a description for every parameter.
 - Match `outputSchema` to every successful `structuredContent` branch. Preserve response shapes in use; prefer precise `oneOf` for disjoint field shapes, with each branch's item types and required members. Build regression responses through production code.
 

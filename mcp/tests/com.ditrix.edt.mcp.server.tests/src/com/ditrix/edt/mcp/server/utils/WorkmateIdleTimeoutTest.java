@@ -29,13 +29,13 @@ public class WorkmateIdleTimeoutTest
     @Before
     public void shrinkIdleWindow()
     {
-        WorkmateGateway.setIdleTimingsForTest(200L, 20L);
+        WorkmateTurnWait.setIdleTimingsForTest(200L, 20L);
     }
 
     @After
     public void restoreIdleWindow()
     {
-        WorkmateGateway.resetIdleTimingsForTest();
+        WorkmateTurnWait.resetIdleTimingsForTest();
     }
 
     @Test
@@ -44,13 +44,13 @@ public class WorkmateIdleTimeoutTest
         CompletableFuture<Object> neverCompletes = new CompletableFuture<>();
         try
         {
-            WorkmateGateway.awaitTurn(neverCompletes, 5_000L);
+            WorkmateTurnWait.awaitTurn(neverCompletes, 5_000L);
             fail("a silent turn must not be waited out to the end of the budget");
         }
         catch (TimeoutException e)
         {
             assertTrue("silence, not the budget, must be what ended it",
-                WorkmateGateway.isIdleTimeout(e));
+                WorkmateTurnWait.isIdleTimeout(e));
         }
     }
 
@@ -64,7 +64,7 @@ public class WorkmateIdleTimeoutTest
         Thread other = new Thread(() -> {
             try
             {
-                WorkmateGateway.awaitTurn(otherTurn, 10_000L);
+                WorkmateTurnWait.awaitTurn(otherTurn, 10_000L);
             }
             catch (Exception ignored) // NOSONAR the second turn only needs to occupy a slot
             {
@@ -74,7 +74,7 @@ public class WorkmateIdleTimeoutTest
         other.setDaemon(true);
         other.start();
         long deadline = System.currentTimeMillis() + 5_000L;
-        while (WorkmateGateway.awaitedTurns() < 1 && System.currentTimeMillis() < deadline)
+        while (WorkmateTurnWait.awaitedTurns() < 1 && System.currentTimeMillis() < deadline)
         {
             Thread.yield();
         }
@@ -82,13 +82,13 @@ public class WorkmateIdleTimeoutTest
         CompletableFuture<Object> mine = new CompletableFuture<>();
         try
         {
-            WorkmateGateway.awaitTurn(mine, 600L);
+            WorkmateTurnWait.awaitTurn(mine, 600L);
             fail("the wait must still end - on the budget");
         }
         catch (TimeoutException e)
         {
             assertFalse("with a second turn awaited, silence proves nothing about this one",
-                WorkmateGateway.isIdleTimeout(e));
+                WorkmateTurnWait.isIdleTimeout(e));
         }
         finally
         {
@@ -107,7 +107,7 @@ public class WorkmateIdleTimeoutTest
         Thread other = new Thread(() -> {
             try
             {
-                WorkmateGateway.awaitTurn(otherTurn, 10_000L);
+                WorkmateTurnWait.awaitTurn(otherTurn, 10_000L);
             }
             catch (Exception ignored) // NOSONAR the second turn only needs to occupy a slot
             {
@@ -116,7 +116,7 @@ public class WorkmateIdleTimeoutTest
         });
         other.setDaemon(true);
         other.start();
-        while (WorkmateGateway.awaitedTurns() < 1)
+        while (WorkmateTurnWait.awaitedTurns() < 1)
         {
             Thread.yield();
         }
@@ -141,13 +141,13 @@ public class WorkmateIdleTimeoutTest
         long started = System.nanoTime();
         try
         {
-            WorkmateGateway.awaitTurn(mine, 5_000L);
+            WorkmateTurnWait.awaitTurn(mine, 5_000L);
             fail("the survivor must still be cut once it has been silent on its own");
         }
         catch (TimeoutException e)
         {
             assertTrue("silence, once measurable again, must be what ends it",
-                WorkmateGateway.isIdleTimeout(e));
+                WorkmateTurnWait.isIdleTimeout(e));
             long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
             assertTrue("the idle window must be measured AFTER the overlap ended, not across"
                 + " it (elapsed " + elapsedMs + "ms)", elapsedMs >= 700L);

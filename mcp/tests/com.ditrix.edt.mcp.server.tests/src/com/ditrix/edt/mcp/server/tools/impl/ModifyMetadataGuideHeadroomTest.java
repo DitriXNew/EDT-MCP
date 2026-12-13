@@ -21,7 +21,7 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.utils.GuideLoader;
-import com.ditrix.edt.mcp.server.utils.GuideRenderer;
+import com.ditrix.edt.mcp.server.tools.GuideRenderer;
 import com.ditrix.edt.mcp.server.utils.GuideSections;
 
 /** Keeps the default answer within budget without losing the instructions reached through a shorter introduction. */

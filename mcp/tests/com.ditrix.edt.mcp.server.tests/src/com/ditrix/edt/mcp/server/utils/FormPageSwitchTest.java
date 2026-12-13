@@ -144,10 +144,12 @@ public class FormPageSwitchTest
     public void testSwitchSelectsClearsThenRestoresTheDefaultPages()
     {
         FakeEditor editor = new FakeEditor();
+        Object originalSession = editor.hippoSession;
         FormPageSwitch pageSwitch = prepare(editor, NO_PUMP);
 
         assertNull(pageSwitch.show());
         assertTrue(pageSwitch.isTouched());
+        assertTrue(originalSession != editor.hippoSession);
         assertEquals(List.of("select[7]/full", "select[]/updateOnly"), editor.renders); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertNull(pageSwitch.restore());

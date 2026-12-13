@@ -8,32 +8,17 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.emf.common.util.EList;
-import org.eclipse.emf.ecore.EObject;
-import org.eclipse.emf.ecore.util.EcoreUtil;
 
-import com._1c.g5.v8.dt.dcs.model.areaTemplate.AreaTemplateParameter;
-import com._1c.g5.v8.dt.dcs.model.common.DataCompositionAreaTemplateType;
-import com._1c.g5.v8.dt.dcs.model.core.DataCompositionField;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchema;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaGroupTemplate;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaTemplateDescription;
-import com._1c.g5.v8.dt.dcs.model.schema.DcsFactory;
-import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionChartGroup;
-import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionGroup;
-import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionSettings;
-import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionTableGroup;
-import com._1c.g5.v8.dt.dcs.model.settings.SettingsVariant;
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
@@ -55,11 +40,10 @@ public final class DcsTemplateWriter
     static final String FIELD_TEMPLATES = "fieldTemplates"; //$NON-NLS-1$
     static final String TOTAL_FIELDS_TEMPLATES = "totalFieldsTemplates"; //$NON-NLS-1$
 
-    private static final String ACTION_UPSERT = "upsert"; //$NON-NLS-1$
-    private static final String ACTION_UPDATE = "update"; //$NON-NLS-1$
-    private static final String ACTION_REPLACE = "replace"; //$NON-NLS-1$
-    private static final String ACTION_REMOVE = "remove"; //$NON-NLS-1$
-    private static final String TYPE_SCHEMA = "schema"; //$NON-NLS-1$
+    static final String ACTION_UPSERT = "upsert"; //$NON-NLS-1$
+    static final String ACTION_REPLACE = "replace"; //$NON-NLS-1$
+    static final String ACTION_REMOVE = "remove"; //$NON-NLS-1$
+    static final String TYPE_SCHEMA = "schema"; //$NON-NLS-1$
 
     private DcsTemplateWriter()
     {
@@ -96,31 +80,7 @@ public final class DcsTemplateWriter
         boolean xmlOnly = FIELD_TEMPLATES.equals(collection) || TOTAL_FIELDS_TEMPLATES.equals(collection);
         if (!authorable && !xmlOnly || !DcsTemplateProjection.isSchemaRoot(address)) return null;
         if (xmlOnly) return DcsUnsupportedAuthoring.templateCollectionRefusal(collection, address.toString());
-        if (!TYPE_SCHEMA.equals(type))
-        {
-            return "Template address '" + address + "' is written with type='schema', not type='" //$NON-NLS-1$ //$NON-NLS-2$
-                + type + "'; action='" + action + "' was not run. Resend it with type='schema'."; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        if (address.segments().size() > 2)
-        {
-            return "'" + address + "' points inside a template node; action='" + action //$NON-NLS-1$ //$NON-NLS-2$
-                + "' was not run. Address the node itself ('" //$NON-NLS-1$
-                + DcsAddress.render(address.rootFqn(), address.segments().subList(0, 2))
-                + "'): patch single cells with body.cells, or send rows/parameters."; //$NON-NLS-1$
-        }
-        if (address.segments().size() == 1 && !ACTION_UPSERT.equals(action))
-        {
-            return "action='" + action + "' at collection '" + address + "' was not run: " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + (ACTION_REPLACE.equals(action)
-                    ? "replace one node, or the bare root with " + collection + ":[...]." //$NON-NLS-1$ //$NON-NLS-2$
-                    : "address one node copied from get, or use action='upsert' at the collection."); //$NON-NLS-1$
-        }
-        if (body != null && body.has("insertPosition")) //$NON-NLS-1$
-        {
-            return "body.insertPosition is not accepted at template address '" + address //$NON-NLS-1$
-                + "': templates are keyed by name and bindings are appended. Remove it."; //$NON-NLS-1$
-        }
-        return null;
+        return DcsTemplateRequest.validateNode(action, type, address, collection, body);
     }
 
     /**
@@ -177,17 +137,16 @@ public final class DcsTemplateWriter
         {
             if (body == null) return PlanResult.failure("A body is required at '" + address + "'."); //$NON-NLS-1$ //$NON-NLS-2$
             error = TEMPLATES.equals(collection)
-                ? upsertTemplate(state, body, context, address.toString())
-                : upsertBinding(state, collection, body, address.toString());
+                ? DcsTemplateChanges.upsert(state, body, context, address.toString())
+                : DcsTemplateBindings.upsert(state, collection, body, address.toString());
         }
         else
         {
             error = TEMPLATES.equals(collection)
-                ? templateNode(state, action, segments.get(1), body, context, address)
-                : bindingNode(state, action, collection, segments.get(1), body, address);
+                ? DcsTemplateChanges.changeNode(state, action, segments.get(1), body, context, address)
+                : DcsTemplateBindings.changeNode(state, action, collection, segments.get(1), body, address);
         }
-        if (error == null) error = state.integrityError();
-        return error == null ? PlanResult.success(state.plan()) : PlanResult.failure(error);
+        return DcsTemplateChecks.finish(state, error);
     }
 
     /**
@@ -200,316 +159,14 @@ public final class DcsTemplateWriter
     {
         boolean replace = ACTION_REPLACE.equals(action);
         State state = new State(schema, address.rootFqn(), replace);
-        JsonArray templates = null;
-        for (String member : List.of(TEMPLATES, GROUP_TEMPLATES, GROUP_HEADER_TEMPLATES))
-        {
-            JsonElement value = members.get(member);
-            if (value != null && !value.isJsonArray())
-            {
-                return PlanResult.failure("body." + member + " must be an array of " //$NON-NLS-1$ //$NON-NLS-2$
-                    + (TEMPLATES.equals(member) ? "template objects." : "binding objects.")); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            if (TEMPLATES.equals(member)) templates = value == null ? null : value.getAsJsonArray();
-        }
-        if (templates != null)
-        {
-            // A body names each template once: the second entry of a name would otherwise find the
-            // template the first one just created and merge into it. Same identity as the collision guard.
-            Map<String, Integer> named = new HashMap<>();
-            for (int i = 0; i < templates.size(); i++)
-            {
-                if (!templates.get(i).isJsonObject())
-                {
-                    return PlanResult.failure("body.templates[" + i + "] must be a template object."); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-                String name = stringMember(templates.get(i).getAsJsonObject(), DcsTemplateBody.KEY_NAME);
-                Integer earlier = name == null || name.isEmpty() ? null
-                    : named.putIfAbsent(name.toLowerCase(Locale.ROOT), Integer.valueOf(i));
-                if (earlier != null)
-                {
-                    return PlanResult.failure("'body.templates[" + i + "]' repeats template name '" + name //$NON-NLS-1$ //$NON-NLS-2$
-                        + "' of 'body.templates[" + earlier + "]' (names are compared case-insensitively). " //$NON-NLS-1$ //$NON-NLS-2$
-                        + "A body names each template once; merge the two entries. Nothing was written."); //$NON-NLS-1$
-                }
-                String error = upsertTemplate(state, templates.get(i).getAsJsonObject(), context,
-                    "body.templates[" + i + "]"); //$NON-NLS-1$ //$NON-NLS-2$
-                if (error != null) return PlanResult.failure(error);
-            }
-        }
-        for (String member : List.of(GROUP_TEMPLATES, GROUP_HEADER_TEMPLATES))
-        {
-            JsonElement value = members.get(member);
-            if (value == null) continue;
-            JsonArray bindings = value.getAsJsonArray();
-            // The same for bindings: one entry per grouping and template type, by the upsert's own key.
-            Map<String, Integer> keyed = new HashMap<>();
-            for (int i = 0; i < bindings.size(); i++)
-            {
-                String path = "body." + member + "[" + i + "]"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                if (!bindings.get(i).isJsonObject()) return PlanResult.failure("'" + path + "' must be a binding object."); //$NON-NLS-1$ //$NON-NLS-2$
-                DataCompositionSchemaGroupTemplate probe = DcsFactory.eINSTANCE.createDataCompositionSchemaGroupTemplate();
-                String error = DcsTemplateBody.applyBinding(probe, bindings.get(i).getAsJsonObject(), path, true);
-                if (error != null) return PlanResult.failure(error);
-                Integer earlier = keyed.putIfAbsent(bindingKey(probe), Integer.valueOf(i));
-                if (earlier != null)
-                {
-                    return PlanResult.failure("'" + path + "' binds the same grouping and template type (" //$NON-NLS-1$ //$NON-NLS-2$
-                        + bindingKey(probe) + ") as 'body." + member + "[" + earlier + "]'. A body binds each " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                        + "grouping and template type once; merge the two entries. Nothing was written."); //$NON-NLS-1$
-                }
-                error = upsertBinding(state, member, bindings.get(i).getAsJsonObject(), path);
-                if (error != null) return PlanResult.failure(error);
-            }
-        }
-        String error = state.integrityError();
-        return error == null ? PlanResult.success(state.plan()) : PlanResult.failure(error);
-    }
-
-    private static String upsertTemplate(State state, JsonObject body, DcsTemplateBody.Context context,
-        String path)
-    {
-        String name = stringMember(body, DcsTemplateBody.KEY_NAME);
-        if (name == null || name.isEmpty())
-        {
-            return "'" + path + ".name' is required: a template is created or found by its name."; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        List<Integer> exact = state.templatesNamed(name, false);
-        if (exact.size() > 1)
-        {
-            return "Template name '" + name + "' at '" + path + "' is ambiguous: " + exact.size() //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + " templates carry it. Address one of them by index (" + state.selectors() + ")."; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        if (exact.size() == 1)
-        {
-            return changeTemplate(state, exact.get(0).intValue(), body, context, path, false);
-        }
-        String nameError = newNameError(state, name, -1, path);
-        if (nameError != null) return nameError;
-        DataCompositionSchemaTemplateDescription created =
-            DcsFactory.eINSTANCE.createDataCompositionSchemaTemplateDescription();
-        Set<String> references = new LinkedHashSet<>();
-        String error = DcsTemplateBody.apply(created, body, context, path, false, references);
-        if (error != null) return error;
-        state.templates.add(created);
-        state.wroteTemplate(created, references);
-        if (created.getTemplate() == null)
-        {
-            state.warnings.add("Template '" + name + "' was created without rows; send rows to give it a body."); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        return null;
-    }
-
-    private static String templateNode(State state, String action, String selector, JsonObject body,
-        DcsTemplateBody.Context context, DcsAddress address)
-    {
-        int index = state.templateIndex(selector);
-        if (index < 0)
-        {
-            List<Integer> namesakes = state.templatesNamed(selector, false);
-            return namesakes.size() > 1
-                ? "Template name '" + selector + "' at '" + address + "' is ambiguous: " + namesakes.size() //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + " templates carry it, so the read addresses them by index. Address one of: " //$NON-NLS-1$
-                    + state.selectors() + "." //$NON-NLS-1$
-                : "No template '" + selector + "' exists at '" + address + "'. Existing: " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + state.selectors() + ". Re-run get and copy an address."; //$NON-NLS-1$
-        }
-        DataCompositionSchemaTemplateDescription stored = state.templates.get(index);
-        String path = address.toString();
-        if (ACTION_REMOVE.equals(action))
-        {
-            String referenced = state.templateReferenceError(stored.getName(), index, address);
-            if (referenced != null) return referenced;
-            state.templates.remove(index);
-            state.templateCount++;
-            return null;
-        }
-        if (ACTION_REPLACE.equals(action))
-        {
-            String name = stringMember(body, DcsTemplateBody.KEY_NAME);
-            if (body.has(DcsTemplateBody.KEY_NAME) && !java.util.Objects.equals(name, stored.getName()))
-            {
-                return "action='replace' at '" + address + "' keeps the template's name '" + stored.getName() //$NON-NLS-1$ //$NON-NLS-2$
-                    + "'; body.name is '" + name + "'. Omit name, or rename with action='update'."; //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            DataCompositionSchemaTemplateDescription replacement =
-                DcsFactory.eINSTANCE.createDataCompositionSchemaTemplateDescription();
-            replacement.setName(stored.getName());
-            Set<String> references = new LinkedHashSet<>();
-            String error = DcsTemplateBody.apply(replacement, body, context, path, true, references);
-            if (error != null) return error;
-            state.templates.set(index, replacement);
-            state.wroteTemplate(replacement, references);
-            return null;
-        }
-        if (ACTION_UPSERT.equals(action) && body.has(DcsTemplateBody.KEY_NAME)
-            && !java.util.Objects.equals(stringMember(body, DcsTemplateBody.KEY_NAME), stored.getName()))
-        {
-            return "action='upsert' at node '" + address + "' keeps the template's name '" + stored.getName() //$NON-NLS-1$ //$NON-NLS-2$
-                + "'. Omit body.name, or rename with action='update'."; //$NON-NLS-1$
-        }
-        return changeTemplate(state, index, body, context, path, true);
-    }
-
-    /** A partial change of a stored template: rename, rows, a cells patch, parameters. */
-    private static String changeTemplate(State state, int index, JsonObject body,
-        DcsTemplateBody.Context context, String path, boolean renameAllowed)
-    {
-        DataCompositionSchemaTemplateDescription stored = state.templates.get(index);
-        boolean rows = body.has(DcsTemplateBody.KEY_ROWS);
-        String discarded = DcsTemplateBody.partRefusal(stored, context, rows, false);
-        String part = DcsTemplateBody.KEY_ROWS;
-        if (discarded == null && body.has(DcsTemplateBody.KEY_PARAMETERS))
-        {
-            discarded = DcsTemplateBody.partRefusal(stored, context, false, true);
-            part = DcsTemplateBody.KEY_PARAMETERS;
-        }
-        if (discarded != null)
-        {
-            return "'" + path + "' would discard stored " + part //$NON-NLS-1$ //$NON-NLS-2$
-                + " of template '" + stored.getName() + "' that this writer cannot restate: " + discarded //$NON-NLS-1$ //$NON-NLS-2$
-                + ". Nothing was written. Patch single cells with body.cells, or carry the schema " //$NON-NLS-1$
-                + "through the lossless XML channel (action='replace', type='schema', body={xml:...})."; //$NON-NLS-1$
-        }
-        String newName = body.has(DcsTemplateBody.KEY_NAME) ? stringMember(body, DcsTemplateBody.KEY_NAME) : null;
-        boolean rename = newName != null && !newName.equals(stored.getName());
-        if (rename)
-        {
-            if (!renameAllowed)
-            {
-                return "'" + path + "' cannot rename template '" + stored.getName() + "'."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            }
-            String nameError = newNameError(state, newName, index, path);
-            if (nameError != null) return nameError;
-            String referenced = state.templateReferenceError(stored.getName(), index,
-                state.templateAddress(index));
-            if (referenced != null) return referenced;
-        }
-        DataCompositionSchemaTemplateDescription changed = EcoreUtil.copy(stored);
-        Set<String> references = new LinkedHashSet<>();
-        String error = DcsTemplateBody.apply(changed, body, context, path, false, references);
-        if (error != null) return error;
-        state.templates.set(index, changed);
-        state.wroteTemplate(changed, references);
-        return null;
-    }
-
-    private static String newNameError(State state, String name, int self, String path)
-    {
-        if (name == null || name.isEmpty())
-        {
-            return "'" + path + ".name' must be a non-empty template name."; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        if (DcsAddress.isZeroBasedIndex(name))
-        {
-            return "Template name '" + name + "' at '" + path + "' reads as an index, so the read could " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + "not address the template by it. Give it a name that is not a number."; //$NON-NLS-1$
-        }
-        for (int i : state.templatesNamed(name, true))
-        {
-            if (i != self)
-            {
-                return "Template name '" + name + "' at '" + path + "' collides with the existing template '" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + state.templates.get(i).getName() + "' (names are compared case-insensitively). " //$NON-NLS-1$
-                    + "Choose another name, or address that template to change it."; //$NON-NLS-1$
-            }
-        }
-        return null;
-    }
-
-    private static String upsertBinding(State state, String collection, JsonObject body, String path)
-    {
-        List<DataCompositionSchemaGroupTemplate> bindings = state.bindings(collection);
-        DataCompositionSchemaGroupTemplate probe = DcsFactory.eINSTANCE.createDataCompositionSchemaGroupTemplate();
-        String error = DcsTemplateBody.applyBinding(probe, body, path, true);
-        if (error != null) return error;
-        List<Integer> same = new ArrayList<>();
-        for (int i = 0; i < bindings.size(); i++)
-        {
-            if (sameKey(bindings.get(i), probe)) same.add(Integer.valueOf(i));
-        }
-        if (same.size() > 1)
-        {
-            return "Two stored bindings in '" + collection + "' bind the same grouping and template type (" //$NON-NLS-1$ //$NON-NLS-2$
-                + bindingKey(probe) + "): indices " + same + ". Update one of them by its address instead " //$NON-NLS-1$ //$NON-NLS-2$
-                + "of upserting."; //$NON-NLS-1$
-        }
-        if (same.size() == 1)
-        {
-            int index = same.get(0).intValue();
-            DataCompositionSchemaGroupTemplate changed = EcoreUtil.copy(bindings.get(index));
-            changed.setTemplate(probe.getTemplate());
-            bindings.set(index, changed);
-            state.wroteBinding(collection, changed);
-            return null;
-        }
-        bindings.add(probe);
-        state.wroteBinding(collection, probe);
-        return null;
-    }
-
-    private static String bindingNode(State state, String action, String collection, String selector,
-        JsonObject body, DcsAddress address)
-    {
-        List<DataCompositionSchemaGroupTemplate> bindings = state.bindings(collection);
-        if (!DcsAddress.isZeroBasedIndex(selector) || Integer.parseInt(selector) >= bindings.size())
-        {
-            return "No binding '" + selector + "' exists at '" + address + "': " + collection + " holds " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                + bindings.size() + " binding(s), addressed by zero-based index. Re-run get."; //$NON-NLS-1$
-        }
-        int index = Integer.parseInt(selector);
-        if (ACTION_REMOVE.equals(action))
-        {
-            bindings.remove(index);
-            state.countBinding(collection);
-            return null;
-        }
-        boolean authoritative = ACTION_REPLACE.equals(action);
-        DataCompositionSchemaGroupTemplate changed = authoritative
-            ? DcsFactory.eINSTANCE.createDataCompositionSchemaGroupTemplate() : EcoreUtil.copy(bindings.get(index));
-        String error = DcsTemplateBody.applyBinding(changed, body, address.toString(), authoritative);
-        if (error != null) return error;
-        bindings.set(index, changed);
-        state.wroteBinding(collection, changed);
-        return null;
-    }
-
-    private static boolean sameKey(DataCompositionSchemaGroupTemplate first, DataCompositionSchemaGroupTemplate second)
-    {
-        return bindingKey(first).equals(bindingKey(second));
-    }
-
-    private static String bindingKey(DataCompositionSchemaGroupTemplate binding)
-    {
-        String grouping;
-        if (binding.getGroupName() != null && !binding.getGroupName().isEmpty())
-        {
-            grouping = "groupName " + binding.getGroupName().toLowerCase(Locale.ROOT); //$NON-NLS-1$
-        }
-        else
-        {
-            List<String> fields = new ArrayList<>();
-            for (DataCompositionField field : binding.getGroupFields())
-            {
-                fields.add(field == null || field.getValue() == null ? "" //$NON-NLS-1$
-                    : field.getValue().toLowerCase(Locale.ROOT));
-            }
-            grouping = "groupFields " + String.join(", ", fields); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        DataCompositionAreaTemplateType type = binding.getTemplateType();
-        return grouping + ", templateType " + (type == null ? "" : type.getLiteral()); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    private static String stringMember(JsonObject body, String member)
-    {
-        JsonElement value = body == null ? null : body.get(member);
-        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
-            ? value.getAsString() : null;
+        String error = DcsTemplateRequest.applyRoot(state, members, context);
+        return DcsTemplateChecks.finish(state, error);
     }
 
     // ----- state, plan and result ----------------------------------------------------------------
 
     /** The planned contents of the three collections, holding the attached objects that stay. */
-    private static final class State
+    static final class State
     {
         final DataCompositionSchema schema;
         final String rootFqn;
@@ -608,137 +265,15 @@ public final class DcsTemplateWriter
                 .address();
         }
 
-        /**
-         * Refuses removing or renaming a template that a binding, field template or resource
-         * template of the schema still names - unless another template keeps that exact name.
-         */
-        String templateReferenceError(String name, int index, DcsAddress address)
-        {
-            if (name == null || name.isEmpty()) return null;
-            for (int i : templatesNamed(name, false))
-            {
-                if (i != index) return null;
-            }
-            return DcsMutationGuard.referenceError(schema, address, "template", name); //$NON-NLS-1$
-        }
-
-        /**
-         * Bindings this call writes must name a template of the resulting schema, spelled exactly:
-         * EDT's template editor resolves a binding's template with {@code String.equals}
-         * ({@code Templates.getTemplateDescription}), so {@code totalrow} does not reach
-         * {@code TotalRow}. The guards that refuse (name collision, a removed or renamed template
-         * still named) compare case-insensitively instead, so no two templates differ only by case.
-         */
-        String integrityError()
-        {
-            Set<String> names = new LinkedHashSet<>();
-            for (DataCompositionSchemaTemplateDescription template : templates)
-            {
-                if (template.getName() != null) names.add(template.getName());
-            }
-            for (Map.Entry<DataCompositionSchemaGroupTemplate, String> entry : writtenBindings.entrySet())
-            {
-                String template = entry.getKey().getTemplate();
-                if (!names.contains(template))
-                {
-                    String spelled = null;
-                    for (String name : names)
-                    {
-                        if (name.equalsIgnoreCase(template)) spelled = name;
-                    }
-                    return "The binding written to '" + bindingAddress(entry.getValue(), entry.getKey()) //$NON-NLS-1$
-                        + "' names template '" + template + "', which this schema does not have. " //$NON-NLS-1$ //$NON-NLS-2$
-                        + (spelled == null ? "" //$NON-NLS-1$
-                            : "Template names are matched exactly, as EDT's template editor resolves them: " //$NON-NLS-1$
-                                + "spell it '" + spelled + "'. ") //$NON-NLS-1$ //$NON-NLS-2$
-                        + "Existing templates: " + (names.isEmpty() ? "(none)" : String.join(", ", names)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                        + ". Create the template first (or in the same root call), or name an existing one; " //$NON-NLS-1$
-                        + "nothing was written."; //$NON-NLS-1$
-                }
-            }
-            return null;
-        }
-
-        String bindingAddress(String collection, DataCompositionSchemaGroupTemplate binding)
-        {
-            int index = indexOf(bindings(collection), binding);
-            return DcsAddress.render(rootFqn, List.of(collection, Integer.toString(index)));
-        }
-
-        Plan plan()
-        {
-            List<String> all = new ArrayList<>(warnings);
-            Set<String> groupings = groupingNames(schema);
-            for (Map.Entry<DataCompositionSchemaGroupTemplate, String> entry : writtenBindings.entrySet())
-            {
-                String groupName = entry.getKey().getGroupName();
-                if (groupName == null || groupName.isEmpty() || containsIgnoreCase(groupings, groupName)) continue;
-                all.add("Binding '" + bindingAddress(entry.getValue(), entry.getKey()) + "' names grouping '" //$NON-NLS-1$ //$NON-NLS-2$
-                    + groupName + "', which no grouping of the default settings or of a variant carries" //$NON-NLS-1$
-                    + " (named groupings: " + (groupings.isEmpty() ? "none" : String.join(", ", groupings)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + "). EDT does not check this; the binding takes effect once a grouping has that name."); //$NON-NLS-1$
-            }
-            for (Map.Entry<DataCompositionSchemaTemplateDescription, Set<String>> entry : writtenTemplates.entrySet())
-            {
-                if (!templates.contains(entry.getKey())) continue;
-                Set<String> declared = new LinkedHashSet<>();
-                for (AreaTemplateParameter parameter : entry.getKey().getParameters())
-                {
-                    if (parameter.getName() != null) declared.add(parameter.getName().toLowerCase(Locale.ROOT));
-                }
-                List<String> undeclared = new ArrayList<>();
-                for (String reference : entry.getValue())
-                {
-                    if (!declared.contains(reference.toLowerCase(Locale.ROOT))) undeclared.add(reference);
-                }
-                if (!undeclared.isEmpty())
-                {
-                    all.add("Template '" + entry.getKey().getName() + "' refers to parameter(s) " //$NON-NLS-1$ //$NON-NLS-2$
-                        + String.join(", ", undeclared) + " that it does not declare in parameters. EDT " //$NON-NLS-1$ //$NON-NLS-2$
-                        + "does not check this; declare them so the cells get a value."); //$NON-NLS-1$
-                }
-            }
-            return new Plan(templates, groupTemplates, groupHeaderTemplates,
-                new Summary(templateCount, groupTemplateCount, groupHeaderTemplateCount, all));
-        }
-    }
-
-    private static boolean containsIgnoreCase(Set<String> values, String value)
-    {
-        for (String candidate : values)
-        {
-            if (candidate.equalsIgnoreCase(value)) return true;
-        }
-        return false;
     }
 
     /** Names of the groupings (group, table group, chart group) of the default settings and variants. */
     static Set<String> groupingNames(DataCompositionSchema schema)
     {
-        Set<String> result = new LinkedHashSet<>();
-        List<DataCompositionSettings> settings = new ArrayList<>();
-        if (schema.getDefaultSettings() != null) settings.add(schema.getDefaultSettings());
-        for (SettingsVariant variant : schema.getSettingsVariants())
-        {
-            if (variant.getSettings() != null) settings.add(variant.getSettings());
-        }
-        for (DataCompositionSettings item : settings)
-        {
-            var contents = item.eAllContents();
-            while (contents.hasNext())
-            {
-                EObject object = contents.next();
-                String name = object instanceof DataCompositionGroup ? ((DataCompositionGroup)object).getName()
-                    : object instanceof DataCompositionTableGroup ? ((DataCompositionTableGroup)object).getName()
-                    : object instanceof DataCompositionChartGroup ? ((DataCompositionChartGroup)object).getName()
-                    : null;
-                if (name != null && !name.isEmpty()) result.add(name);
-            }
-        }
-        return result;
+        return DcsTemplateChecks.groupingNames(schema);
     }
 
-    private static <T> int indexOf(List<T> list, T item)
+    static <T> int indexOf(List<T> list, T item)
     {
         for (int i = 0; i < list.size(); i++)
         {

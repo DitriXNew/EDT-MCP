@@ -43,14 +43,18 @@ import org.eclipse.emf.ecore.EReference;
 import org.eclipse.swt.widgets.Display;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.AdoptedModuleState;
 import com.ditrix.edt.mcp.server.utils.BslDuplicateMethods;
 import com.ditrix.edt.mcp.server.utils.BslMethodTransfer;
+import com.ditrix.edt.mcp.server.utils.BslMethodInsertion;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.BslSyntaxChecker;
 import com.ditrix.edt.mcp.server.utils.BslSyntaxDiagnostics;
@@ -363,13 +367,13 @@ public class WriteModuleSourceTool implements IMcpTool
         try
         {
             // 5. Get file
-            IFile file = BslModuleUtils.resolveModuleFile(project, req.modulePath);
+            IFile file = BslModuleFiles.resolveModuleFile(project, req.modulePath);
             String outside = outsideProjectError(project, file, req.modulePath);
             if (outside != null)
             {
                 return outside;
             }
-            req.modulePath = BslModuleUtils.sourceRelativePath(file);
+            req.modulePath = BslModuleFiles.sourceRelativePath(file);
             boolean fileExists = file.exists();
 
             // A form module of an external data source table / cube / dimension table is created only
@@ -461,7 +465,7 @@ public class WriteModuleSourceTool implements IMcpTool
         if (file == null)
         {
             // A project-scoped lookup misses another project's file; name its owner instead of "not found".
-            file = BslModuleUtils.workspaceFileAt(modulePath);
+            file = BslModuleFiles.workspaceFileAt(modulePath);
         }
         if (file == null)
         {
@@ -477,6 +481,12 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "'. Nothing was written: methods are copied only between modules of one project; pass " //$NON-NLS-1$
                 + "a src/-relative fromModulePath of '" + project.getName() + "'.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        return validateFileOwner(project, file, modulePath, parameter, owner);
+    }
+
+    private static String validateFileOwner(IProject project, IFile file, String modulePath,
+        String parameter, IProject owner)
+    {
         if (owner == null || !owner.equals(project))
         {
             return ToolResult.error(parameter + " '" + modulePath + "' is a file of project '" //$NON-NLS-1$ //$NON-NLS-2$
@@ -524,7 +534,7 @@ public class WriteModuleSourceTool implements IMcpTool
         throws Exception
     {
         String from = req.fromModulePath;
-        String problem = BslModuleUtils.modulePathProblem(from, FROM_MODULE_PATH);
+        String problem = BslModuleFiles.modulePathProblem(from, FROM_MODULE_PATH);
         if (problem != null)
         {
             return ToolResult.error(problem).toJson();
@@ -535,17 +545,22 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "' already exists. Nothing was written. Copy into it with mode=append, insertBefore or " //$NON-NLS-1$
                 + "insertAfter.").toJson(); //$NON-NLS-1$
         }
-        IFile source = BslModuleUtils.resolveModuleFile(project, from);
+        IFile source = BslModuleFiles.resolveModuleFile(project, from);
         String outside = outsideProjectError(project, source, from, FROM_MODULE_PATH);
         if (outside != null)
         {
             return outside;
         }
+        return readCopySource(req, target, from, source);
+    }
+
+    private static String readCopySource(WriteRequest req, IFile target, String from, IFile source) throws Exception
+    {
         if (!source.exists())
         {
             return ToolResult.error("fromModulePath not found: src/" + from + ". Nothing was written.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        String sourcePath = BslModuleUtils.sourceRelativePath(source);
+        String sourcePath = BslModuleFiles.sourceRelativePath(source);
         if (source.equals(target) || source.getFullPath().equals(target.getFullPath()))
         {
             return ToolResult.error("fromModulePath '" + sourcePath + "' is the target module itself. " //$NON-NLS-1$ //$NON-NLS-2$
@@ -554,7 +569,7 @@ public class WriteModuleSourceTool implements IMcpTool
         String text;
         try
         {
-            text = BslModuleUtils.readFileText(source, true);
+            text = BslModuleText.readFileText(source, true);
         }
         catch (java.nio.charset.CharacterCodingException e)
         {
@@ -621,7 +636,7 @@ public class WriteModuleSourceTool implements IMcpTool
             this.modulePath = JsonUtils.extractStringArgument(params, MODULE_PATH);
             String from = JsonUtils.extractStringArgument(params, FROM_MODULE_PATH);
             this.fromModulePath = from == null || from.isEmpty() ? null : from;
-            this.methodNames = trimmed(JsonUtils.extractArrayArgument(params, METHOD_NAMES));
+            this.methodNames = trimmed(JsonArrayArguments.extractArrayArgument(params, METHOD_NAMES));
             this.objectName = JsonUtils.extractStringArgument(params, "objectName"); //$NON-NLS-1$
             this.moduleType = JsonUtils.extractStringArgument(params, "moduleType"); //$NON-NLS-1$
             // Kept RAW here (NOT \r\n-normalized) so validateWriteArguments measures the
@@ -954,7 +969,7 @@ public class WriteModuleSourceTool implements IMcpTool
         // outside Eclipse (the modify rule does not exclude it) landing after that read is refused, not overwritten
         // (local review of #999). The window between this read and the write remains: IFile has no
         // compare-and-swap.
-        if (current.snapshot != null && !current.snapshot.equals(BslModuleUtils.readFileText(file)))
+        if (current.snapshot != null && !current.snapshot.equals(BslModuleText.readFileText(file)))
         {
             return Landed.refused(ToolResult.error("The module changed while replaceAll was " //$NON-NLS-1$
                 + "planning its edit (saved from outside EDT). Nothing was written. Read it again with " //$NON-NLS-1$
@@ -1268,7 +1283,7 @@ public class WriteModuleSourceTool implements IMcpTool
         try (InputStream in = file.getContents(false))
         {
             return ModuleRollback.verifiedBefore(in.readAllBytes(), planReadHash,
-                raw -> BslModuleUtils.decodeWrittenText(file, raw));
+                raw -> BslModuleText.decodeWrittenText(file, raw));
         }
         catch (Exception e)
         {
@@ -1351,7 +1366,7 @@ public class WriteModuleSourceTool implements IMcpTool
     {
         try
         {
-            return writtenHash != null && writtenHash.equals(ContentHash.of(BslModuleUtils.readFileText(file)));
+            return writtenHash != null && writtenHash.equals(ContentHash.of(BslModuleText.readFileText(file)));
         }
         catch (Exception e)
         {
@@ -1527,12 +1542,12 @@ public class WriteModuleSourceTool implements IMcpTool
         String currentText = null;
         if (fileExists)
         {
-            originalLines = BslModuleUtils.readFileLines(file);
+            originalLines = BslModuleText.readFileLines(file);
             hasBom = detectBom(file);
             // Preserve the module's OWN line separator (issue #305): EDT writes BSL modules with CRLF,
             // and the raw \n write flipped every line to LF, marking the whole module changed. Detect
             // from the raw text (readFileText keeps the original separators; readFileLines strips them).
-            currentText = BslModuleUtils.readFileText(file);
+            currentText = BslModuleText.readFileText(file);
             lineDelimiter = resolveLineDelimiter(file.getProject(), currentText);
         }
         else
@@ -1823,7 +1838,7 @@ public class WriteModuleSourceTool implements IMcpTool
         // very text that is edited, not for a later read another writer could have changed in between.
         String currentTextForHash =
             (req.expectedHash != null && !req.expectedHash.isEmpty() && fileExists)
-                ? (currentText != null ? currentText : BslModuleUtils.readFileText(file)).replace("\r\n", "\n") //$NON-NLS-1$ //$NON-NLS-2$
+                ? (currentText != null ? currentText : BslModuleText.readFileText(file)).replace("\r\n", "\n") //$NON-NLS-1$ //$NON-NLS-2$
                 : null;
         return evaluateExpectedHash(currentTextForHash, req.expectedHash, fileExists);
     }
@@ -2024,6 +2039,11 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return "mode=deleteMethods takes no source: it deletes the methods named in methodNames."; //$NON-NLS-1$
         }
+        return validateCopyMode(req);
+    }
+
+    private static String validateCopyMode(WriteRequest req)
+    {
         if (req.isCopy() && !MODE_APPEND.equals(req.mode) && !MODE_INSERT_BEFORE.equals(req.mode)
             && !MODE_INSERT_AFTER.equals(req.mode) && !MODE_REPLACE.equals(req.mode))
         {
@@ -2060,6 +2080,11 @@ public class WriteModuleSourceTool implements IMcpTool
             return "methodName does not apply to mode=replaceAll: it replaces every whole-word occurrence of " //$NON-NLS-1$
                 + "oldSource in the whole module. Drop methodName, or use mode=replaceMethod for one method."; //$NON-NLS-1$
         }
+        return validateReplacementGuards(req);
+    }
+
+    private static String validateReplacementGuards(WriteRequest req)
+    {
         if (req.expectedSource != null || req.overwrite)
         {
             return "expectedSource and overwrite apply only to mode=replace; mode=replaceAll is guarded by " //$NON-NLS-1$
@@ -2147,7 +2172,7 @@ public class WriteModuleSourceTool implements IMcpTool
             modulePath = resolved;
         }
 
-        String problem = BslModuleUtils.modulePathProblem(modulePath, MODULE_PATH);
+        String problem = BslModuleFiles.modulePathProblem(modulePath, MODULE_PATH);
         if (problem != null)
         {
             return new ModuleTargetResult(ToolResult.error(problem).toJson(), null);
@@ -2191,11 +2216,6 @@ public class WriteModuleSourceTool implements IMcpTool
             this.deletedMethods = deletedMethods;
             this.stillCalled = stillCalled;
             this.replaceAll = replaceAll;
-        }
-
-        static NewLinesResult replacedAll(BslWholeWordReplace.Result replaced)
-        {
-            return new NewLinesResult(null, splitSourceLines(replaced.newContent()), null, null, replaced);
         }
     }
 
@@ -2476,7 +2496,7 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return new MethodEditResult(null, new ArrayList<>(methodLines));
         }
-        return new MethodEditResult(null, BslModuleUtils.insertMethodLines(originalLines, insertionLine, methodLines));
+        return new MethodEditResult(null, BslMethodInsertion.insertMethodLines(originalLines, insertionLine, methodLines));
     }
 
     /** The anchor of a method-targeted write: the module's spans and the one span named by methodName. */
@@ -2655,7 +2675,7 @@ public class WriteModuleSourceTool implements IMcpTool
         else
         {
             int insertionLine = MODE_INSERT_BEFORE.equals(mode) ? target.startLine : target.endLine + 1;
-            result = BslModuleUtils.insertMethodLines(originalLines, insertionLine, sourceLines);
+            result = BslMethodInsertion.insertMethodLines(originalLines, insertionLine, sourceLines);
         }
         MethodEditResult edit = new MethodEditResult(null, result);
         if (MODE_REPLACE_METHOD.equals(mode))
@@ -3021,7 +3041,7 @@ public class WriteModuleSourceTool implements IMcpTool
         // overwrite vs reject and no file access is needed.
         String currentContent = expectedSource == null
             ? null
-            : BslModuleUtils.readFileText(file).replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            : BslModuleText.readFileText(file).replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
         return evaluateReplacePrecondition(currentContent, expectedSource, overwrite);
     }
 
@@ -3127,7 +3147,7 @@ public class WriteModuleSourceTool implements IMcpTool
             return null;
         }
         return ToolResult.error("Form not found: there is no Form.form beside src/" //$NON-NLS-1$
-            + BslModuleUtils.sourceRelativePath(file) + ". Create the form first with create_metadata; " //$NON-NLS-1$
+            + BslModuleFiles.sourceRelativePath(file) + ". Create the form first with create_metadata; " //$NON-NLS-1$
             + "nothing was written.").toJson(); //$NON-NLS-1$
     }
 
@@ -3287,6 +3307,11 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return moduleType;
         }
+        return defaultModuleForType(englishType);
+    }
+
+    private static String defaultModuleForType(String englishType)
+    {
         if ("CommonModule".equals(englishType) //$NON-NLS-1$
             || "CommonForm".equals(englishType) //$NON-NLS-1$
             || "WebService".equals(englishType) //$NON-NLS-1$
@@ -3541,7 +3566,7 @@ public class WriteModuleSourceTool implements IMcpTool
      *     {@code null}
      * @param syntaxCheck existing-module syntax comparison, refreshed immediately before writing; else null
      * @return the bytes written and the {@code contentHash} of their text (#978): {@link ContentHash#of} over the
-     *     written bytes decoded as read_module_source decodes the file ({@link BslModuleUtils#decodeWrittenText}).
+     *     written bytes decoded as read_module_source decodes the file ({@link BslModuleText#decodeWrittenText}).
      *     Both come from the bytes handed to the workspace, not from reading the file again: a re-read could vouch
      *     for a later write by someone else, which the next guarded edit - and a rollback - must refuse.
      */
@@ -3555,13 +3580,13 @@ public class WriteModuleSourceTool implements IMcpTool
             // FORCE may overwrite an external save since planning. Compare syntax with the latest readable text,
             // without adding a refusal. No parser work here: it would widen the read-to-write window. IFile has
             // no compare-and-swap, so an external save after this final read still cannot be excluded.
-            syntaxCheck.captureBaseline(() -> BslModuleUtils.readFileText(file));
+            syntaxCheck.captureBaseline(() -> BslModuleText.readFileText(file));
         }
         writeBytes(file, output, fileExists, guarded, createdFolders);
         // The written bytes decoded the way read_module_source decodes the file (a leading EF BB BF is a BOM even
         // when the text itself began with U+FEFF; without a BOM the file's declared charset applies), so the token
         // is the one a read reports, whatever the charset - and still not taken from a second read of the file.
-        return new Written(ContentHash.of(BslModuleUtils.decodeWrittenText(file, output)), output);
+        return new Written(ContentHash.of(BslModuleText.decodeWrittenText(file, output)), output);
     }
 
     /**

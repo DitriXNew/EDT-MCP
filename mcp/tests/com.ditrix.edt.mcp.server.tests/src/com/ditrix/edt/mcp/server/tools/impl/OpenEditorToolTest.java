@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
+import com.ditrix.edt.mcp.server.utils.ToolPreferences;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.EditorNavigation.Request;
 import com.google.gson.JsonObject;
@@ -53,7 +53,7 @@ public class OpenEditorToolTest
         JsonObject schema = JsonParser.parseString(tool.getInputSchema()).getAsJsonObject();
         assertEquals(5, schema.getAsJsonObject("properties").size());
         assertEquals("[\"projectName\"]", schema.getAsJsonArray("required").toString());
-        assertFalse(PreferenceConstants.DEFAULT_ALLOW_UI_NAVIGATION);
+        assertFalse(ToolPreferences.DEFAULT_ALLOW_UI_NAVIGATION);
         assertEquals(Boolean.FALSE, tool.getAnnotations().getDestructiveHint());
     }
 

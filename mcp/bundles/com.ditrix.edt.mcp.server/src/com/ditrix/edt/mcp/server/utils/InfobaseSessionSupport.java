@@ -30,7 +30,7 @@ import java.util.regex.Pattern;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationType;
 import com.e1c.g5.v8.dt.platform.standaloneserver.core.Ibcmd;
@@ -276,7 +276,7 @@ public final class InfobaseSessionSupport
         }
         catch (RuntimeException e)
         {
-            Activator.logError("infobase sessions: session-list infrastructure failed", e); //$NON-NLS-1$
+            Log.error("infobase sessions: session-list infrastructure failed", e); //$NON-NLS-1$
             return ReadResult.unreachable("Session inspection infrastructure failed: " //$NON-NLS-1$
                 + PlatformFailures.describe(e));
         }
@@ -355,7 +355,7 @@ public final class InfobaseSessionSupport
         }
         catch (RuntimeException e)
         {
-            Activator.logError("infobase sessions: termination infrastructure failed", e); //$NON-NLS-1$
+            Log.error("infobase sessions: termination infrastructure failed", e); //$NON-NLS-1$
             return failedTermination("Session termination infrastructure failed: " //$NON-NLS-1$
                 + PlatformFailures.describe(e), commandMayHaveStarted);
         }
@@ -998,7 +998,7 @@ public final class InfobaseSessionSupport
         if (result.getFailure() != null)
         {
             Throwable failure = unwrap(result.getFailure());
-            Activator.logError("infobase sessions: ibcmd session " + action + " failed", failure); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("infobase sessions: ibcmd session " + action + " failed", failure); //$NON-NLS-1$ //$NON-NLS-2$
             return "ibcmd session " + action + " failed: " + PlatformFailures.describe(failure); //$NON-NLS-1$ //$NON-NLS-2$
         }
         switch (result.getOutcome())
@@ -1040,7 +1040,7 @@ public final class InfobaseSessionSupport
     /** Writes withheld ibcmd output to the local EDT log without returning it to the tool caller. */
     private static void logRawOutput(String context, String output)
     {
-        Activator.logWarning("infobase sessions: " + context //$NON-NLS-1$
+        Log.warning("infobase sessions: " + context //$NON-NLS-1$
             + "; raw ibcmd output follows:\n" + (output == null ? "" : output)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 

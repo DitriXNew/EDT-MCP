@@ -481,8 +481,9 @@ public class ProjectStateCheckerTest
         IProject rediscoveredParticipant = mockOpenProject("RediscoveredExtension"); //$NON-NLS-1$
 
         CascadeEnvironment env = mockEnvironmentWithAvailableModels();
-        when(env.getOpenDtProjects()).thenReturn(Collections.singletonList(initialParticipant),
-            Arrays.asList(initialParticipant, rediscoveredParticipant));
+        when(env.getOpenDtProjects())
+            .thenReturn(Collections.singletonList(initialParticipant))
+            .thenReturn(Arrays.asList(initialParticipant, rediscoveredParticipant));
         when(env.isExtensionProject(initialParticipant)).thenReturn(true);
         when(env.isExtensionProject(rediscoveredParticipant)).thenReturn(true);
         when(env.resolveBaseProject(initialParticipant)).thenReturn(base);
@@ -506,8 +507,9 @@ public class ProjectStateCheckerTest
         IProject participant = mockOpenProject("RestartedExtension"); //$NON-NLS-1$
 
         CascadeEnvironment env = mockEnvironmentWithAvailableModels();
-        when(env.getOpenDtProjects()).thenReturn(Collections.emptyList(),
-            Collections.singletonList(participant));
+        when(env.getOpenDtProjects())
+            .thenReturn(Collections.emptyList())
+            .thenReturn(Collections.singletonList(participant));
         when(env.isExtensionProject(participant)).thenReturn(true);
         when(env.resolveBaseProject(participant)).thenReturn(base);
         when(env.isBuilding(participant)).thenReturn(true);
@@ -531,12 +533,13 @@ public class ProjectStateCheckerTest
         IProject finalBuildingParticipant = mockOpenProject("FinalBuildingExtension"); //$NON-NLS-1$
 
         CascadeEnvironment env = mockEnvironmentWithAvailableModels();
-        when(env.getOpenDtProjects()).thenReturn(Collections.emptyList(),
-            Collections.singletonList(firstPassParticipant),
-            Collections.singletonList(firstPassParticipant),
-            Arrays.asList(firstPassParticipant, secondPassParticipant),
-            Arrays.asList(firstPassParticipant, secondPassParticipant),
-            Arrays.asList(firstPassParticipant, secondPassParticipant, finalIdleParticipant,
+        when(env.getOpenDtProjects())
+            .thenReturn(Collections.emptyList())
+            .thenReturn(Collections.singletonList(firstPassParticipant))
+            .thenReturn(Collections.singletonList(firstPassParticipant))
+            .thenReturn(Arrays.asList(firstPassParticipant, secondPassParticipant))
+            .thenReturn(Arrays.asList(firstPassParticipant, secondPassParticipant))
+            .thenReturn(Arrays.asList(firstPassParticipant, secondPassParticipant, finalIdleParticipant,
                 finalBuildingParticipant));
         for (IProject participant : Arrays.asList(firstPassParticipant, secondPassParticipant,
             finalIdleParticipant, finalBuildingParticipant))
@@ -567,8 +570,9 @@ public class ProjectStateCheckerTest
         IProject restartedExtension = mockOpenProject("RestartedExtension"); //$NON-NLS-1$
 
         CascadeEnvironment env = mockEnvironmentWithAvailableModels();
-        when(env.getOpenDtProjects()).thenReturn(Collections.emptyList(),
-            Collections.singletonList(restartedExtension));
+        when(env.getOpenDtProjects())
+            .thenReturn(Collections.emptyList())
+            .thenReturn(Collections.singletonList(restartedExtension));
         when(env.isExtensionProject(restartedExtension)).thenReturn(true);
         when(env.resolveBaseProject(restartedExtension)).thenReturn(base);
         when(env.isBuilding(restartedExtension)).thenReturn(false);

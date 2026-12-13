@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionProjects;
 import java.util.List;
 
 import org.eclipse.core.resources.IProject;
@@ -43,7 +44,7 @@ public class AdoptMetadataObjectTargetChoiceTest
     public void theNamedExtensionIsChosenBesideAStaleRecord()
     {
         IExtensionProject live = extension(project("Ext", true)); //$NON-NLS-1$
-        var choice = AdoptMetadataObjectTool.chooseTarget(List.of(extension(null), live), base, "Base", "Ext"); //$NON-NLS-1$ //$NON-NLS-2$
+        var choice = AdoptionProjects.chooseTarget(List.of(extension(null), live), base, "Base", "Ext"); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull(choice.error());
         assertSame(live, choice.target());
     }
@@ -52,7 +53,7 @@ public class AdoptMetadataObjectTargetChoiceTest
     public void withoutANameTheOnlyOpenExtensionIsChosen()
     {
         IExtensionProject live = extension(project("Ext", true)); //$NON-NLS-1$
-        var choice = AdoptMetadataObjectTool.chooseTarget(
+        var choice = AdoptionProjects.chooseTarget(
             List.of(extension(null), extension(project("Closed", false)), live), base, "Base", null); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull(choice.error());
         assertSame(live, choice.target());
@@ -61,7 +62,7 @@ public class AdoptMetadataObjectTargetChoiceTest
     @Test
     public void anUnknownNameIsRefusedAndOnlyOpenExtensionsAreListed()
     {
-        var choice = AdoptMetadataObjectTool.chooseTarget(
+        var choice = AdoptionProjects.chooseTarget(
             List.of(extension(null), extension(project("Ext", true))), base, "Base", "Nope"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNull(choice.target());
         assertEquals("'Nope' is not an open configuration extension of 'Base'. Available extensions: Ext.", //$NON-NLS-1$
@@ -71,7 +72,7 @@ public class AdoptMetadataObjectTargetChoiceTest
     @Test
     public void aClosedExtensionIsRefusedByName()
     {
-        var choice = AdoptMetadataObjectTool.chooseTarget(
+        var choice = AdoptionProjects.chooseTarget(
             List.of(extension(project("Closed", false)), extension(project("Ext", true))), base, "Base", "Closed"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertNull(choice.target());
         assertTrue(choice.error(), choice.error().startsWith("'Closed' is not an open configuration extension of 'Base'.")); //$NON-NLS-1$

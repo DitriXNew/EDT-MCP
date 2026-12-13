@@ -20,6 +20,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionSource;
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionTransaction;
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionResults;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -57,7 +60,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTopObjects;
 import com.google.gson.JsonObject;
@@ -75,7 +78,7 @@ public class AdoptMetadataObjectToolCascadeTest
         Object previous = plugin.get(null);
         try
         {
-            for (String host : List.of(com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID,
+            for (String host : List.of(com.ditrix.edt.mcp.server.host.HostKind.APPLICATION_ID,
                 "org.eclipse.ui.ide.workbench"))
             {
                 System.setProperty("eclipse.application", "org.eclipse.ui.ide.workbench");
@@ -86,7 +89,12 @@ public class AdoptMetadataObjectToolCascadeTest
                 var provider = mock(com._1c.g5.v8.dt.core.platform.IDerivedDataManagerProvider.class);
                 Activator activator = mock(Activator.class);
                 when(activator.getDerivedDataManagerProvider()).thenReturn(provider);
-                when(provider.get(model)).thenReturn(manager);
+                var models = mock(IBmModelManager.class);
+                var project = mock(IDtProject.class);
+                when(activator.getBmModelManager()).thenReturn(models);
+                when(models.getDtProject(model)).thenReturn(project);
+                when(models.getModel(project)).thenReturn(model);
+                when(provider.get(project)).thenReturn(manager);
                 plugin.set(null, activator);
                 var wrapping = new java.util.concurrent.atomic.AtomicReference<
                     com._1c.g5.v8.derived.operations.WrappingOperation>();
@@ -133,7 +141,7 @@ public class AdoptMetadataObjectToolCascadeTest
                 };
                 try
                 {
-                    var result = AdoptMetadataObjectTool.adoptUnderWorkspaceRule(workspace, model, adopter,
+                    var result = AdoptionTransaction.adoptUnderWorkspaceRule(workspace, model, adopter,
                         source.object, sourceScope, source.fqn, target);
                     assertEquals(Long.valueOf(((IBmObject)copy).bmGetId()), result.copyId);
                     assertTrue("Export must be able to acquire its rule after commit",
@@ -168,7 +176,7 @@ public class AdoptMetadataObjectToolCascadeTest
     private IBmTransaction tx;
     private Configuration root;
     private IBmObject returnedCopy;
-    private AdoptMetadataObjectTool.AdoptionSource source;
+    private AdoptionSource source;
     private IModelObjectAdopter adopter;
     private IExtensionProject target;
     private MetadataScope sourceScope;
@@ -247,7 +255,7 @@ public class AdoptMetadataObjectToolCascadeTest
         plan.setName("Branches");
         base.getExchangePlans().add(plan);
         sourceScope = MetadataScope.ofConfiguration(base);
-        source = AdoptMetadataObjectTool.AdoptionSource.resolve(sourceScope,
+        source = AdoptionSource.resolve(sourceScope,
             "ExchangePlan.Branches");
     }
 
@@ -273,11 +281,11 @@ public class AdoptMetadataObjectToolCascadeTest
         return new LinkedHashSet<>(MetadataTopObjects.snapshot(model));
     }
 
-    private AdoptMetadataObjectTool.AdoptionChanges after(Set<String> before, EObject copy)
+    private AdoptionTransaction.AdoptionChanges after(Set<String> before, EObject copy)
     {
         when(tx.getObjectById(42L)).thenReturn((IBmObject)copy);
         associated = objects.stream().filter(object -> !before.contains(names.get(object))).toList();
-        return AdoptMetadataObjectTool.adoptWithChanges(model, adopter, source.object, target).changes;
+        return AdoptionTransaction.adoptWithChanges(model, adopter, source.object, target).changes;
     }
 
     private void fireEvent(Object operationId, List<IBmObject> attached)
@@ -290,9 +298,9 @@ public class AdoptMetadataObjectToolCascadeTest
         }
     }
 
-    private JsonObject result(AdoptMetadataObjectTool.AdoptionChanges changes, String note)
+    private JsonObject result(AdoptionTransaction.AdoptionChanges changes, String note)
     {
-        return JsonParser.parseString(AdoptMetadataObjectTool.adoptedResult(source, "Base.Ext", true,
+        return JsonParser.parseString(AdoptionResults.adoptedResult(source, "Base.Ext", true,
             note, changes)).getAsJsonObject();
     }
 
@@ -352,7 +360,7 @@ public class AdoptMetadataObjectToolCascadeTest
         objects.add((IBmObject)plan);
         emitCommitEvent = false;
         WriteScope scope = new WriteScope();
-        AdoptMetadataObjectTool.AdoptionChanges[] changes = new AdoptMetadataObjectTool.AdoptionChanges[1];
+        AdoptionTransaction.AdoptionChanges[] changes = new AdoptionTransaction.AdoptionChanges[1];
         WriteScope.runWithScope(scope, () -> changes[0] = after(before, plan));
         assertTrue(committed);
         assertUnavailableSuccess(changes[0], "EDT did not report", scope);
@@ -368,7 +376,7 @@ public class AdoptMetadataObjectToolCascadeTest
         objects.addAll(List.of((IBmObject)plan, missing));
         afterWrite = () -> when(tx.getObjectById(missing.bmGetId())).thenReturn(null);
         WriteScope scope = new WriteScope();
-        AdoptMetadataObjectTool.AdoptionChanges[] changes = new AdoptMetadataObjectTool.AdoptionChanges[1];
+        AdoptionTransaction.AdoptionChanges[] changes = new AdoptionTransaction.AdoptionChanges[1];
         WriteScope.runWithScope(scope, () -> changes[0] = after(before, plan));
         assertTrue(committed);
         assertUnavailableSuccess(changes[0], "disappeared after commit", scope);
@@ -382,13 +390,13 @@ public class AdoptMetadataObjectToolCascadeTest
         objects.add((IBmObject)plan);
         doThrow(new IllegalStateException("model closing")).when(model).executeReadonlyTask(any());
         WriteScope scope = new WriteScope();
-        AdoptMetadataObjectTool.AdoptionChanges[] changes = new AdoptMetadataObjectTool.AdoptionChanges[1];
+        AdoptionTransaction.AdoptionChanges[] changes = new AdoptionTransaction.AdoptionChanges[1];
         WriteScope.runWithScope(scope, () -> changes[0] = after(before, plan));
         assertTrue(committed);
         assertUnavailableSuccess(changes[0], "could not be read", scope);
     }
 
-    private void assertUnavailableSuccess(AdoptMetadataObjectTool.AdoptionChanges changes, String reason,
+    private void assertUnavailableSuccess(AdoptionTransaction.AdoptionChanges changes, String reason,
         WriteScope scope) throws Exception
     {
         JsonObject result = result(changes, "Mapping note.");
@@ -420,7 +428,7 @@ public class AdoptMetadataObjectToolCascadeTest
             assertFalse(inFlight.has("mutationCommitted"));
             throw new CoreException(new Status(IStatus.ERROR, "test", "mid-adoption failure"));
         }).when(adopter).adoptAndAttach(anyList(), eq(target), any());
-        assertPreCommitFailure(scope, () -> AdoptMetadataObjectTool.adoptWithChanges(model, adopter,
+        assertPreCommitFailure(scope, () -> AdoptionTransaction.adoptWithChanges(model, adopter,
             source.object, target), "mid-adoption failure");
     }
 
@@ -463,7 +471,7 @@ public class AdoptMetadataObjectToolCascadeTest
     {
         when(adopter.adoptAndAttach(anyList(), eq(target), any())).thenReturn(List.of());
         emitCommitEvent = false;
-        var outcome = AdoptMetadataObjectTool.adoptWithChanges(model, adopter, source.object, target);
+        var outcome = AdoptionTransaction.adoptWithChanges(model, adopter, source.object, target);
         org.junit.Assert.assertNull(outcome.copyId);
         assertTrue(outcome.changes.dirty.isEmpty());
         assertTrue(outcome.changes.cascaded.isEmpty());
@@ -572,7 +580,7 @@ public class AdoptMetadataObjectToolCascadeTest
         assertTrue(scope.exportedTopObjects("Base.Ext").contains("Catalog.Item149"));
     }
 
-    private void persistAndAssertScope(AdoptMetadataObjectTool.AdoptionChanges changes, List<String> expected,
+    private void persistAndAssertScope(AdoptionTransaction.AdoptionChanges changes, List<String> expected,
         WriteScope scope) throws Exception
     {
         IProject project = target.getProject();

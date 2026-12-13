@@ -7,6 +7,11 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.*;
 
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetRewrites;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetProblems;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetPlan;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetValidation;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneProblems;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -56,11 +61,11 @@ public class CloneMetadataSetToolTest
         org.mockito.Mockito.when(fixture.managerModule.exists()).thenReturn(true);
         org.mockito.Mockito.when(fixture.project.getFile("src/Catalogs/Source/ManagerModule.bsl"))
             .thenReturn(fixture.managerModule);
-        var captured = new CloneMetadataSetTool.Captured();
+        var captured = new CloneSetPlan.Captured();
         var files = new java.util.LinkedHashMap<String, NativeMetadataClone.FilePlan>();
         var plan = fixture.preview();
         var rename = new PrefixRename("set_", "tests_");
-        CloneMetadataSetTool.planFileRewrites(captured, plan, files, fixture.project, java.util.Set.of(), rename);
+        CloneSetRewrites.planFileRewrites(captured, plan, files, fixture.project, java.util.Set.of(), rename);
         assertEquals(MetadataCloneContent.TEXT,
             files.get("src/Catalogs/Source/ManagerModule.bsl").resource().content());
         assertEquals("No token still has an approved rewrite hash", 2, files.size());
@@ -74,17 +79,17 @@ public class CloneMetadataSetToolTest
     public void binaryResourceWithAModuleExtensionIsNeverOpenedByRewritePreview() throws Exception
     {
         var fixture = new MetadataCloneFilesFixture();
-        var captured = new CloneMetadataSetTool.Captured();
+        var captured = new CloneSetPlan.Captured();
         var files = new java.util.LinkedHashMap<String, NativeMetadataClone.FilePlan>();
         var binary = new MetadataClonePlan.Resource("binary hash", MetadataCloneContent.BINARY);
         var plan = MetadataCloneFilesFixture.withFiles(fixture.preview(), Map.of("Picture.bsl", binary));
-        CloneMetadataSetTool.planFileRewrites(captured, plan, files, fixture.project, java.util.Set.of(),
+        CloneSetRewrites.planFileRewrites(captured, plan, files, fixture.project, java.util.Set.of(),
             new PrefixRename("set_", "tests_"));
         org.mockito.Mockito.verify(fixture.project, org.mockito.Mockito.never()).getFile(plan.folder + "/Picture.bsl");
         assertSame(binary, files.get(plan.folder + "/Picture.bsl").resource());
         assertEquals(binary.hash(), files.get(plan.folder + "/Picture.bsl").outputHash());
-        assertEquals(0, captured.moduleFiles);
-        assertTrue(captured.moduleRewrites.isEmpty());
+        assertEquals(0, captured.moduleFiles());
+        assertTrue(captured.moduleRewrites().isEmpty());
     }
 
     @Test
@@ -173,24 +178,24 @@ public class CloneMetadataSetToolTest
     @Test
     public void acceptsCyrillicPrefixesAndRussianTypeTokens()
     {
-        assertNull(CloneMetadataSetTool.requestError("Source", "Target",
+        assertNull(CloneSetValidation.requestError("Source", "Target",
             List.of("Справочник.Доп_Вид", "CommonModule.X"),
             true, "Доп_", true, "ИИ_", false, null));
-        assertNull(CloneMetadataSetTool.requestError("Source", "Target", List.of("Catalog.A"),
+        assertNull(CloneSetValidation.requestError("Source", "Target", List.of("Catalog.A"),
             false, null, false, null, true, "abc"));
     }
 
     @Test
     public void partialSetNamesEveryObjectAndTheRecoveryFlag()
     {
-        JsonObject committed = JsonParser.parseString(CloneMetadataObjectTool.partialSet(
+        JsonObject committed = JsonParser.parseString(CloneProblems.partialSet(
             List.of("Catalog.New_A", "Role.New_B"), "export failed.", "warn", true).toJson()).getAsJsonObject();
         assertTrue(committed.get("mutationCommitted").getAsBoolean());
         assertFalse(committed.has("mutationOutcomeUnknown"));
         assertEquals(2, committed.getAsJsonArray("fqns").size());
         assertTrue(committed.get("error").getAsString().contains("resync_to_disk"));
         assertFalse(committed.get("error").getAsString().contains(".."));
-        JsonObject unknown = JsonParser.parseString(CloneMetadataObjectTool.partialSet(
+        JsonObject unknown = JsonParser.parseString(CloneProblems.partialSet(
             List.of(), "boom", null, false).toJson()).getAsJsonObject();
         assertTrue(unknown.get("mutationOutcomeUnknown").getAsBoolean());
         assertTrue(unknown.get("error").getAsString().contains("Do not repeat confirm"));
@@ -215,7 +220,7 @@ public class CloneMetadataSetToolTest
     private static MetadataClonePlan.Refusal refused(Form form)
     {
         return assertThrows(MetadataClonePlan.Refusal.class,
-            () -> CloneMetadataSetTool.checkElementNames("CommonForm.Old_F", form, OLD_TO_NEW));
+            () -> CloneSetRewrites.checkElementNames("CommonForm.Old_F", form, OLD_TO_NEW));
     }
 
     /** Review 1 point 3: renamed elements that are not metadata objects have their own uniqueness scopes. */
@@ -260,8 +265,8 @@ public class CloneMetadataSetToolTest
         form.getAttributes().add(attribute("Old_Value"));
         form.getItems().add(field("New_Value"));
         form.getAttributes().add(attribute("Other"));
-        CloneMetadataSetTool.checkElementNames("CommonForm.Old_F", form, OLD_TO_NEW);
-        CloneMetadataSetTool.checkElementNames("CommonForm.Old_F", form, PrefixRename.NONE);
+        CloneSetRewrites.checkElementNames("CommonForm.Old_F", form, OLD_TO_NEW);
+        CloneSetRewrites.checkElementNames("CommonForm.Old_F", form, PrefixRename.NONE);
     }
 
     /** Review 1 point 6: a module that is not UTF-8 is refused by the preview whether or not it has a token. */
@@ -270,23 +275,23 @@ public class CloneMetadataSetToolTest
     {
         byte[] invalid = {'a', (byte)0xFF, 'b'};
         MetadataClonePlan.Refusal refusal = assertThrows(MetadataClonePlan.Refusal.class,
-            () -> CloneMetadataSetTool.rewriteStrictly("CommonModule.Old_M", "src/Module.bsl", invalid, OLD_TO_NEW));
+            () -> CloneSetRewrites.rewriteStrictly("CommonModule.Old_M", "src/Module.bsl", invalid, OLD_TO_NEW));
         assertTrue(refusal.getMessage(), refusal.getMessage().contains("src/Module.bsl"));
         byte[] valid = "Old_Run();".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         assertArrayEquals("New_Run();".getBytes(java.nio.charset.StandardCharsets.UTF_8),
-            CloneMetadataSetTool.rewriteStrictly("CommonModule.Old_M", "src/Module.bsl", valid, OLD_TO_NEW));
+            CloneSetRewrites.rewriteStrictly("CommonModule.Old_M", "src/Module.bsl", valid, OLD_TO_NEW));
     }
 
     /** A shared clone refusal advises a newName; this tool has none, so its refusals name toPrefix and fqns. */
     @Test
     public void aSharedNameRefusalAdvisesThisToolsParametersNotNewName()
     {
-        String taken = CloneMetadataSetTool.setAdvice("Catalog.New_A already exists in project 'T' (case-insensitive). "
+        String taken = CloneSetProblems.setAdvice("Catalog.New_A already exists in project 'T' (case-insensitive). "
             + "Choose another newName.");
         assertTrue(taken, taken.contains("toPrefix") && taken.contains("fqns") && !taken.contains("newName"));
-        String generated = CloneMetadataSetTool.setAdvice("x. Pass a newName that is unused there.");
+        String generated = CloneSetProblems.setAdvice("x. Pass a newName that is unused there.");
         assertFalse(generated, generated.contains("newName"));
-        assertNull(CloneMetadataSetTool.setAdvice(null));
+        assertNull(CloneSetProblems.setAdvice(null));
     }
 
     @Test
@@ -307,12 +312,12 @@ public class CloneMetadataSetToolTest
         source.getSynonym().put("en", "Old_Title");
         var known = com.ditrix.edt.mcp.server.utils.MetadataCloneNames.renamedNames(source, OLD_TO_NEW);
         assertEquals(5, known.size());
-        var capture = new CloneMetadataSetTool.Captured();
+        var capture = new CloneSetPlan.Captured();
         var tokens = OLD_TO_NEW.scan("old_value Old_Run Old_Field Old_Group Old_Form Old_Outside Old_Title");
-        CloneMetadataSetTool.addUnmatched(capture, tokens, known, "Form/Module.bsl", 1);
-        CloneMetadataSetTool.addUnmatched(capture, tokens, known, "CommonForm.Old_Form handler", 0);
-        assertEquals(4, capture.unmatched.size());
-        for (var entry : capture.unmatched)
+        CloneSetRewrites.addUnmatched(capture, tokens, known, "Form/Module.bsl", 1);
+        CloneSetRewrites.addUnmatched(capture, tokens, known, "CommonForm.Old_Form handler", 0);
+        assertEquals(4, capture.unmatched().size());
+        for (var entry : capture.unmatched())
         {
             String name = entry.getAsJsonObject().get("name").getAsString();
             assertTrue(name, name.equals("Old_Outside") || name.equals("Old_Title"));

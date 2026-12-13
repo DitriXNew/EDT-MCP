@@ -97,7 +97,7 @@ public class InterceptionUtilsTest
         when(svc.getExtensionMethods(added, "ПриЗаписи")).thenReturn(Map.of(afterRu, newAfter));
         when(svc.getExtensionMethods(added, "Inspect")).thenReturn(Map.of(before, unicodeCase));
         when(svc.getExtensionMethods(unrelated, "Initialize")).thenReturn(Map.of(after, existingAfter));
-        when(svc.getExtensionModules(base)).thenReturn(List.of(existing), List.of(existing, added));
+        when(svc.getExtensionModules(base)).thenReturn(List.of(existing)).thenReturn(List.of(existing, added));
 
         String initial = InterceptionUtils.moduleFooter(base, svc);
         assertTrue(initial, initial.contains("`Initialize` <- intercepted by extension `Base.Existing`"));

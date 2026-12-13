@@ -61,6 +61,11 @@ public final class AdoptedFormLookup
         MdObject match = named instanceof MdObject && usable(tx, source, (MdObject)named)
             && (((MdObject)named).getExtendedConfigurationObject() == null || matches(source, (MdObject)named))
                 ? (MdObject)named : null;
+        return matchTopByUuid(tx, source, match);
+    }
+
+    private static MdObject matchTopByUuid(IBmTransaction tx, MdObject source, MdObject match)
+    {
         if (match != null && (source.getUuid() == null || match.getExtendedConfigurationObject() != null))
         {
             return match;

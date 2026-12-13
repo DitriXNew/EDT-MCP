@@ -49,7 +49,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
     public void testExactTitleMatches()
     {
         assertTrue("the exact EDT modal title must match",
-            LaunchUpdateDialogAutoConfirmer.isTargetTitle("Application update"));
+            LaunchDialogTitles.isTargetTitle("Application update"));
     }
 
     @Test
@@ -59,7 +59,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // title must match too, or the auto-confirm filter never fires and the launch
         // hangs on the modal.
         assertTrue("the Russian EDT modal title must match",
-            LaunchUpdateDialogAutoConfirmer.isTargetTitle(RUSSIAN_TITLE));
+            LaunchDialogTitles.isTargetTitle(RUSSIAN_TITLE));
     }
 
     @Test
@@ -70,46 +70,46 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // unicode-escaped, so the assertion is encoding-independent; we also pin the
         // decoded length so a wrong escape can't accidentally still pass.
         assertEquals("the Russian title constant must equal the expected localized string",
-            RUSSIAN_TITLE, LaunchUpdateDialogAutoConfirmer.APPLICATION_UPDATE_TITLE_RU);
+            RUSSIAN_TITLE, LaunchDialogTitles.APPLICATION_UPDATE_TITLE_RU);
         assertEquals("the Russian title is 'Обновление приложения' (21 chars)",
-            21, LaunchUpdateDialogAutoConfirmer.APPLICATION_UPDATE_TITLE_RU.length());
+            21, LaunchDialogTitles.APPLICATION_UPDATE_TITLE_RU.length());
     }
 
     @Test
     public void testTitleSetHasBothLocales()
     {
         assertTrue("the known-titles set must contain the English title",
-            LaunchUpdateDialogAutoConfirmer.APPLICATION_UPDATE_TITLES.contains("Application update"));
+            LaunchDialogTitles.APPLICATION_UPDATE_TITLES.contains("Application update"));
         assertTrue("the known-titles set must contain the Russian title",
-            LaunchUpdateDialogAutoConfirmer.APPLICATION_UPDATE_TITLES.contains(RUSSIAN_TITLE));
+            LaunchDialogTitles.APPLICATION_UPDATE_TITLES.contains(RUSSIAN_TITLE));
     }
 
     @Test
     public void testDifferentTitleDoesNotMatch()
     {
         assertFalse("an unrelated dialog title must not match",
-            LaunchUpdateDialogAutoConfirmer.isTargetTitle("Save resources"));
+            LaunchDialogTitles.isTargetTitle("Save resources"));
     }
 
     @Test
     public void testMatchIsCaseSensitive()
     {
         assertFalse("matching is exact, not case-insensitive",
-            LaunchUpdateDialogAutoConfirmer.isTargetTitle("application update"));
+            LaunchDialogTitles.isTargetTitle("application update"));
     }
 
     @Test
     public void testWhitespaceVariantDoesNotMatch()
     {
         assertFalse("a trailing-space variant must not match (exact compare)",
-            LaunchUpdateDialogAutoConfirmer.isTargetTitle("Application update "));
+            LaunchDialogTitles.isTargetTitle("Application update "));
     }
 
     @Test
     public void testNullTitleDoesNotMatch()
     {
         assertFalse("a null shell title must not match",
-            LaunchUpdateDialogAutoConfirmer.isTargetTitle(null));
+            LaunchDialogTitles.isTargetTitle(null));
     }
 
     /**
@@ -130,7 +130,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // The full English message starts with the matched prefix; the two
         // interpolated names follow it, so a startsWith() match is required.
         assertTrue("the English 1003 message body must match",
-            LaunchUpdateDialogAutoConfirmer.isDebugSessionExistsBody(
+            LaunchDialogTitles.isDebugSessionExistsBody(
                 "Debug session for project \"MyProject\" and application \"Main\" "
                     + "has already been started.\nShould it be stopped?"));
     }
@@ -141,7 +141,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // EDT localizes this modal body — the Russian body prefix
         // must match too, or the safety-net auto-confirm never fires on the 1003 modal.
         assertTrue("the Russian 1003 message body must match",
-            LaunchUpdateDialogAutoConfirmer.isDebugSessionExistsBody(
+            LaunchDialogTitles.isDebugSessionExistsBody(
                 RUSSIAN_BODY_PREFIX + " \"\u041F\u0440\u043E\u0435\u043A\u0442\""));
     }
 
@@ -150,9 +150,9 @@ public class LaunchUpdateDialogAutoConfirmerTest
     {
         // Guard against a typo in the escaped production constant.
         assertEquals("the Russian body-prefix constant must equal the expected string",
-            RUSSIAN_BODY_PREFIX, LaunchUpdateDialogAutoConfirmer.DEBUG_SESSION_EXISTS_BODY_PREFIX_RU);
+            RUSSIAN_BODY_PREFIX, LaunchDialogTitles.DEBUG_SESSION_EXISTS_BODY_PREFIX_RU);
         assertEquals("the Russian body prefix is 'Сессия отладки для проекта' (26 chars)",
-            26, LaunchUpdateDialogAutoConfirmer.DEBUG_SESSION_EXISTS_BODY_PREFIX_RU.length());
+            26, LaunchDialogTitles.DEBUG_SESSION_EXISTS_BODY_PREFIX_RU.length());
     }
 
     @Test
@@ -162,7 +162,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // generic "Question") whose body is NOT the debug-session message must NOT
         // match — else the safety net would auto-dismiss every question dialog.
         assertFalse("an unrelated question-dialog body must not match",
-            LaunchUpdateDialogAutoConfirmer.isDebugSessionExistsBody(
+            LaunchDialogTitles.isDebugSessionExistsBody(
                 "Are you sure you want to delete this object?"));
     }
 
@@ -170,24 +170,24 @@ public class LaunchUpdateDialogAutoConfirmerTest
     public void testNullBodyDoesNotMatch()
     {
         assertFalse("a null dialog body must not match",
-            LaunchUpdateDialogAutoConfirmer.isDebugSessionExistsBody(null));
+            LaunchDialogTitles.isDebugSessionExistsBody(null));
     }
 
     @Test
     public void testEmptyBodyDoesNotMatch()
     {
         assertFalse("an empty dialog body must not match",
-            LaunchUpdateDialogAutoConfirmer.isDebugSessionExistsBody(""));
+            LaunchDialogTitles.isDebugSessionExistsBody(""));
     }
 
     @Test
     public void testBodyPrefixSetHasBothLocales()
     {
         assertTrue("the 1003 body-prefix set must contain the English prefix",
-            LaunchUpdateDialogAutoConfirmer.DEBUG_SESSION_EXISTS_BODY_PREFIXES
+            LaunchDialogTitles.DEBUG_SESSION_EXISTS_BODY_PREFIXES
                 .contains("Debug session for project"));
         assertTrue("the 1003 body-prefix set must contain the Russian prefix",
-            LaunchUpdateDialogAutoConfirmer.DEBUG_SESSION_EXISTS_BODY_PREFIXES
+            LaunchDialogTitles.DEBUG_SESSION_EXISTS_BODY_PREFIXES
                 .contains(RUSSIAN_BODY_PREFIX));
     }
 
@@ -197,9 +197,9 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // The two matchers must stay disjoint: the update modal's TITLE must not be
         // mistaken for a 1003 body, and the 1003 body must not be a known update title.
         assertFalse("the update-modal title must not match the 1003 body matcher",
-            LaunchUpdateDialogAutoConfirmer.isDebugSessionExistsBody("Application update"));
+            LaunchDialogTitles.isDebugSessionExistsBody("Application update"));
         assertFalse("a 1003 body must not be matched as an update-modal title",
-            LaunchUpdateDialogAutoConfirmer.isTargetTitle(
+            LaunchDialogTitles.isTargetTitle(
                 "Debug session for project \"X\" and application \"Y\" has already been started."));
     }
 
@@ -216,7 +216,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // update-only arm (the back-compat arm()/the yaxunit callers): the update
         // TITLE is auto-confirmed.
         assertTrue("update-only arm must confirm the update-modal title",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(true, false, "Application update", null));
+            LaunchDialogMatcher.shouldAutoConfirm(true, false, "Application update", null));
     }
 
     @Test
@@ -226,7 +226,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // body — only the session matcher owns that dialog. The 1003 modal's shell
         // title is the generic "Question", which is not the update title either.
         assertFalse("update-only arm must ignore the 1003 session body",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(true, false, "Question", DEBUG_SESSION_BODY));
+            LaunchDialogMatcher.shouldAutoConfirm(true, false, "Question", DEBUG_SESSION_BODY));
     }
 
     @Test
@@ -235,7 +235,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // session-only arm (the debug path with updateBeforeLaunch=false): the 1003
         // body IS auto-confirmed even though the update matcher is disarmed.
         assertTrue("session-only arm must confirm the 1003 session body",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(false, true, "Question", DEBUG_SESSION_BODY));
+            LaunchDialogMatcher.shouldAutoConfirm(false, true, "Question", DEBUG_SESSION_BODY));
     }
 
     @Test
@@ -245,7 +245,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // "Application update" modal — that would perform the DB update the caller
         // opted out of (updateBeforeLaunch=false). Only the update matcher owns it.
         assertFalse("session-only arm must ignore the update-modal title (preserve opt-out)",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(false, true, "Application update", null));
+            LaunchDialogMatcher.shouldAutoConfirm(false, true, "Application update", null));
     }
 
     @Test
@@ -254,9 +254,9 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // both-arm (the debug path with updateBeforeLaunch=true): each matcher fires
         // for its own dialog.
         assertTrue("both-arm must confirm the update-modal title",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(true, true, "Application update", null));
+            LaunchDialogMatcher.shouldAutoConfirm(true, true, "Application update", null));
         assertTrue("both-arm must confirm the 1003 session body",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(true, true, "Question", DEBUG_SESSION_BODY));
+            LaunchDialogMatcher.shouldAutoConfirm(true, true, "Question", DEBUG_SESSION_BODY));
     }
 
     @Test
@@ -264,9 +264,9 @@ public class LaunchUpdateDialogAutoConfirmerTest
     {
         // With no matcher armed nothing is auto-pressed, even for the exact modals.
         assertFalse("a disarmed confirmer must not press the update modal",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(false, false, "Application update", null));
+            LaunchDialogMatcher.shouldAutoConfirm(false, false, "Application update", null));
         assertFalse("a disarmed confirmer must not press the 1003 modal",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(false, false, "Question", DEBUG_SESSION_BODY));
+            LaunchDialogMatcher.shouldAutoConfirm(false, false, "Question", DEBUG_SESSION_BODY));
     }
 
     @Test
@@ -275,7 +275,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // Even with both matchers armed, an unrelated dialog (neither update title
         // nor 1003 body) is left untouched.
         assertFalse("an unrelated dialog must not be auto-confirmed by either matcher",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(true, true, "Save resources",
+            LaunchDialogMatcher.shouldAutoConfirm(true, true, "Save resources",
                 "Are you sure you want to delete this object?"));
     }
 
@@ -283,7 +283,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
     public void testUpdateOnlyArmIgnoresNullTitleAndBody()
     {
         assertFalse("null title/body must not be confirmed",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(true, true, null, null));
+            LaunchDialogMatcher.shouldAutoConfirm(true, true, null, null));
     }
 
     // === 1003 modal presses "Keep existing and start new" (LAUNCH_ANYWAY), not default ===
@@ -304,7 +304,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // The 1003 modal's LAUNCH_ANYWAY button must be recognized by its English label
         // so it is pressed instead of the default "stop existing" button.
         assertTrue("the English 'keep existing and start new' label must match",
-            LaunchUpdateDialogAutoConfirmer.isKeepExistingLabel("Keep existing and start new"));
+            LaunchDialogButtons.isKeepExistingLabel("Keep existing and start new"));
     }
 
     @Test
@@ -314,7 +314,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // LAUNCH_ANYWAY button label must match too, or the 1003 safety net would press the
         // default "stop existing" button and kill the server/other client.
         assertTrue("the Russian 'keep existing and start new' label must match",
-            LaunchUpdateDialogAutoConfirmer.isKeepExistingLabel(RUSSIAN_KEEP_BUTTON));
+            LaunchDialogButtons.isKeepExistingLabel(RUSSIAN_KEEP_BUTTON));
     }
 
     @Test
@@ -324,9 +324,9 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // exact label EDT renders, and we pin the decoded length so a wrong escape can't
         // silently still pass.
         assertEquals("the Russian keep-button constant must equal the expected string",
-            RUSSIAN_KEEP_BUTTON, LaunchUpdateDialogAutoConfirmer.DEBUG_SESSION_KEEP_BUTTON_RU);
+            RUSSIAN_KEEP_BUTTON, LaunchDialogTitles.DEBUG_SESSION_KEEP_BUTTON_RU);
         assertEquals("the Russian keep-button label is 'Сохранить старую и запустить новую' (34 chars)",
-            34, LaunchUpdateDialogAutoConfirmer.DEBUG_SESSION_KEEP_BUTTON_RU.length());
+            34, LaunchDialogTitles.DEBUG_SESSION_KEEP_BUTTON_RU.length());
     }
 
     @Test
@@ -335,7 +335,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // JFace may render a '&' mnemonic in the button label; the matcher strips it
         // before the exact compare so the button is still recognized.
         assertTrue("a mnemonic '&' in the label must not defeat the match",
-            LaunchUpdateDialogAutoConfirmer.isKeepExistingLabel("&Keep existing and start new"));
+            LaunchDialogButtons.isKeepExistingLabel("&Keep existing and start new"));
     }
 
     @Test
@@ -346,9 +346,9 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // recognized as the keep-button — pressing it would terminate the existing
         // session, the exact regression this guards against.
         assertFalse("the default 'stop existing' button must NOT match the keep-button",
-            LaunchUpdateDialogAutoConfirmer.isKeepExistingLabel("Stop existing and start new"));
+            LaunchDialogButtons.isKeepExistingLabel("Stop existing and start new"));
         assertFalse("the Russian 'stop existing' button must NOT match the keep-button",
-            LaunchUpdateDialogAutoConfirmer.isKeepExistingLabel(
+            LaunchDialogButtons.isKeepExistingLabel(
                 "\u0417\u0430\u0432\u0435\u0440\u0448\u0438\u0442\u044c \u0441\u0442\u0430\u0440\u0443\u044e "
                     + "\u0438 \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u043d\u043e\u0432\u0443\u044e"));
     }
@@ -356,22 +356,22 @@ public class LaunchUpdateDialogAutoConfirmerTest
     @Test
     public void testKeepButtonNullAndUnrelatedLabelsDoNotMatch()
     {
-        assertFalse("a null label must not match", LaunchUpdateDialogAutoConfirmer.isKeepExistingLabel(null));
-        assertFalse("an empty label must not match", LaunchUpdateDialogAutoConfirmer.isKeepExistingLabel(""));
+        assertFalse("a null label must not match", LaunchDialogButtons.isKeepExistingLabel(null));
+        assertFalse("an empty label must not match", LaunchDialogButtons.isKeepExistingLabel(""));
         assertFalse("an unrelated button label must not match",
-            LaunchUpdateDialogAutoConfirmer.isKeepExistingLabel("Cancel"));
+            LaunchDialogButtons.isKeepExistingLabel("Cancel"));
         assertFalse("the update modal's button must not match the keep-button",
-            LaunchUpdateDialogAutoConfirmer.isKeepExistingLabel("Update then run"));
+            LaunchDialogButtons.isKeepExistingLabel("Update then run"));
     }
 
     @Test
     public void testKeepButtonSetHasBothLocales()
     {
         assertTrue("the keep-button set must contain the English label",
-            LaunchUpdateDialogAutoConfirmer.DEBUG_SESSION_KEEP_BUTTONS
+            LaunchDialogTitles.DEBUG_SESSION_KEEP_BUTTONS
                 .contains("Keep existing and start new"));
         assertTrue("the keep-button set must contain the Russian label",
-            LaunchUpdateDialogAutoConfirmer.DEBUG_SESSION_KEEP_BUTTONS.contains(RUSSIAN_KEEP_BUTTON));
+            LaunchDialogTitles.DEBUG_SESSION_KEEP_BUTTONS.contains(RUSSIAN_KEEP_BUTTON));
     }
 
     @Test
@@ -380,9 +380,9 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // The keep-button LABEL matcher and the 1003 BODY matcher are distinct concerns:
         // a button label is not a message body, and vice versa.
         assertFalse("a keep-button label must not be matched as a 1003 body",
-            LaunchUpdateDialogAutoConfirmer.isDebugSessionExistsBody("Keep existing and start new"));
+            LaunchDialogTitles.isDebugSessionExistsBody("Keep existing and start new"));
         assertFalse("a 1003 body must not be matched as a keep-button label",
-            LaunchUpdateDialogAutoConfirmer.isKeepExistingLabel(DEBUG_SESSION_BODY));
+            LaunchDialogButtons.isKeepExistingLabel(DEBUG_SESSION_BODY));
     }
 
     // === per-dialog auto-press decision (chooseConfirmAction) ===
@@ -392,8 +392,8 @@ public class LaunchUpdateDialogAutoConfirmerTest
     {
         // The 1003 modal with the labelled keep-button present: press it — the
         // existing session survives and the new client starts alongside.
-        assertEquals(LaunchUpdateDialogAutoConfirmer.ConfirmAction.PRESS_KEEP_BUTTON,
-            LaunchUpdateDialogAutoConfirmer.chooseConfirmAction(true, true));
+        assertEquals(LaunchDialogButtons.ConfirmAction.PRESS_KEEP_BUTTON,
+            LaunchConflictPolicy.chooseConfirmAction(true, true));
     }
 
     @Test
@@ -405,8 +405,8 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // terminate the very session the keep-press exists to protect. Cancelling
         // aborts only the NEW launch (non-destructive) instead of hanging on the
         // modal or killing the existing session.
-        assertEquals(LaunchUpdateDialogAutoConfirmer.ConfirmAction.CANCEL_DIALOG,
-            LaunchUpdateDialogAutoConfirmer.chooseConfirmAction(true, false));
+        assertEquals(LaunchDialogButtons.ConfirmAction.CANCEL_DIALOG,
+            LaunchConflictPolicy.chooseConfirmAction(true, false));
     }
 
     @Test
@@ -414,10 +414,10 @@ public class LaunchUpdateDialogAutoConfirmerTest
     {
         // The 'Application update' modal still completes via its default button
         // ('Update then run') — the keep-button flag is meaningless for it.
-        assertEquals(LaunchUpdateDialogAutoConfirmer.ConfirmAction.PRESS_DEFAULT_BUTTON,
-            LaunchUpdateDialogAutoConfirmer.chooseConfirmAction(false, false));
-        assertEquals(LaunchUpdateDialogAutoConfirmer.ConfirmAction.PRESS_DEFAULT_BUTTON,
-            LaunchUpdateDialogAutoConfirmer.chooseConfirmAction(false, true));
+        assertEquals(LaunchDialogButtons.ConfirmAction.PRESS_DEFAULT_BUTTON,
+            LaunchConflictPolicy.chooseConfirmAction(false, false));
+        assertEquals(LaunchDialogButtons.ConfirmAction.PRESS_DEFAULT_BUTTON,
+            LaunchConflictPolicy.chooseConfirmAction(false, true));
     }
 
     @Test
@@ -425,8 +425,8 @@ public class LaunchUpdateDialogAutoConfirmerTest
     {
         // Releasing without a prior arm() must not throw or touch a Display:
         // with no filter installed it returns before any UI access.
-        LaunchUpdateDialogAutoConfirmer.disarm();
-        LaunchUpdateDialogAutoConfirmer.disarm();
+        LaunchDialogDefaults.disarm();
+        LaunchDialogDefaults.disarm();
     }
 
     @Test
@@ -434,17 +434,17 @@ public class LaunchUpdateDialogAutoConfirmerTest
     {
         // The split disarm(boolean, boolean) overload is equally safe to call
         // unbalanced (e.g. a finally after a headless no-op arm).
-        LaunchUpdateDialogAutoConfirmer.disarm(true, true);
-        LaunchUpdateDialogAutoConfirmer.disarm(false, true);
-        LaunchUpdateDialogAutoConfirmer.disarm(true, false);
+        LaunchDialogDefaults.disarm(true, true);
+        LaunchDialogDefaults.disarm(false, true);
+        LaunchDialogDefaults.disarm(true, false);
     }
 
     @Test
     public void testArmWithBothFlagsFalseIsNoOp()
     {
         // arm(false, false) requests nothing — a pure no-op (and its mirror disarm).
-        LaunchUpdateDialogAutoConfirmer.arm(false, false);
-        LaunchUpdateDialogAutoConfirmer.disarm(false, false);
+        LaunchDialogDefaults.arm(false, false);
+        LaunchDialogDefaults.disarm(false, false);
     }
 
     @Test
@@ -467,7 +467,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // timeout.
         AtomicReference<Display> created = new AtomicReference<>();
         Thread worker = new Thread(() -> {
-            LaunchUpdateDialogAutoConfirmer.arm();
+            LaunchDialogDefaults.arm();
             try
             {
                 created.set(Display.getCurrent());
@@ -479,7 +479,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
             }
             finally
             {
-                LaunchUpdateDialogAutoConfirmer.disarm();
+                LaunchDialogDefaults.disarm();
             }
         }, "confirmer-headless-arm-probe"); //$NON-NLS-1$
         // A regression that blocks inside arm() must fail the test, not wedge the JVM.
@@ -503,7 +503,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
     public void testRestructureTitleEnglishMatches()
     {
         assertTrue("the English restructure modal title must match",
-            LaunchUpdateDialogAutoConfirmer.isRestructureTitle("Restructure data"));
+            LaunchDialogTitles.isRestructureTitle("Restructure data"));
     }
 
     @Test
@@ -512,25 +512,25 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // EDT localizes this title — the Russian restructure title must match too, or the
         // unattended update_database hangs on the un-dismissed modal.
         assertTrue("the Russian restructure modal title must match",
-            LaunchUpdateDialogAutoConfirmer.isRestructureTitle(RUSSIAN_RESTRUCTURE_TITLE));
+            LaunchDialogTitles.isRestructureTitle(RUSSIAN_RESTRUCTURE_TITLE));
     }
 
     @Test
     public void testRestructureRussianConstantDecodesCorrectly()
     {
         assertEquals("the Russian restructure title constant must equal the expected string",
-            RUSSIAN_RESTRUCTURE_TITLE, LaunchUpdateDialogAutoConfirmer.RESTRUCTURE_TITLE_RU);
+            RUSSIAN_RESTRUCTURE_TITLE, LaunchDialogTitles.RESTRUCTURE_TITLE_RU);
         assertEquals("the Russian restructure title is 'Реорганизация информации' (24 chars)",
-            24, LaunchUpdateDialogAutoConfirmer.RESTRUCTURE_TITLE_RU.length());
+            24, LaunchDialogTitles.RESTRUCTURE_TITLE_RU.length());
     }
 
     @Test
     public void testRestructureTitleSetHasBothLocales()
     {
         assertTrue("the restructure-titles set must contain the English title",
-            LaunchUpdateDialogAutoConfirmer.RESTRUCTURE_TITLES.contains("Restructure data"));
+            LaunchDialogTitles.RESTRUCTURE_TITLES.contains("Restructure data"));
         assertTrue("the restructure-titles set must contain the Russian title",
-            LaunchUpdateDialogAutoConfirmer.RESTRUCTURE_TITLES.contains(RUSSIAN_RESTRUCTURE_TITLE));
+            LaunchDialogTitles.RESTRUCTURE_TITLES.contains(RUSSIAN_RESTRUCTURE_TITLE));
     }
 
     @Test
@@ -539,13 +539,13 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // The restructure title is its own concern: not an update title, not a 1003 body;
         // and the update title / 1003 body are not restructure titles.
         assertFalse("the restructure title must not match the update matcher",
-            LaunchUpdateDialogAutoConfirmer.isTargetTitle("Restructure data"));
+            LaunchDialogTitles.isTargetTitle("Restructure data"));
         assertFalse("the update title must not match the restructure matcher",
-            LaunchUpdateDialogAutoConfirmer.isRestructureTitle("Application update"));
+            LaunchDialogTitles.isRestructureTitle("Application update"));
         assertFalse("a null title must not match the restructure matcher",
-            LaunchUpdateDialogAutoConfirmer.isRestructureTitle(null));
+            LaunchDialogTitles.isRestructureTitle(null));
         assertFalse("the restructure title must not match the 1003 body matcher",
-            LaunchUpdateDialogAutoConfirmer.isDebugSessionExistsBody("Restructure data"));
+            LaunchDialogTitles.isDebugSessionExistsBody("Restructure data"));
     }
 
     @Test
@@ -554,11 +554,11 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // update_database arms ONLY the restructure matcher: it confirms the restructure
         // title and ignores both the update modal title and the 1003 session body.
         assertTrue("restructure-only arm must confirm the restructure title",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(false, false, true, "Restructure data", null));
+            LaunchDialogMatcher.shouldAutoConfirm(false, false, true, "Restructure data", null));
         assertFalse("restructure-only arm must ignore the update modal title",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(false, false, true, "Application update", null));
+            LaunchDialogMatcher.shouldAutoConfirm(false, false, true, "Application update", null));
         assertFalse("restructure-only arm must ignore the 1003 session body",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(false, false, true, "Question", DEBUG_SESSION_BODY));
+            LaunchDialogMatcher.shouldAutoConfirm(false, false, true, "Question", DEBUG_SESSION_BODY));
     }
 
     @Test
@@ -567,7 +567,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // Without the restructure arm the restructure title is left untouched even if the
         // other two matchers are armed.
         assertFalse("an un-armed restructure matcher must leave the restructure title alone",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(true, true, false, "Restructure data", null));
+            LaunchDialogMatcher.shouldAutoConfirm(true, true, false, "Restructure data", null));
     }
 
     // ============ standalone-server port conflict ============
@@ -591,35 +591,35 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // A miss here is a guaranteed hang: the modal is application-modal, so an unattended
         // call waits on it forever and every later call queues behind it.
         assertTrue("the English port-conflict title must match",
-            LaunchUpdateDialogAutoConfirmer.isPortConflictTitle("Standalone server port conflict"));
+            LaunchDialogTitles.isPortConflictTitle("Standalone server port conflict"));
         assertTrue("the Russian port-conflict title must match",
-            LaunchUpdateDialogAutoConfirmer.isPortConflictTitle(RUSSIAN_PORT_CONFLICT_TITLE));
+            LaunchDialogTitles.isPortConflictTitle(RUSSIAN_PORT_CONFLICT_TITLE));
     }
 
     @Test
     public void testPortConflictTitleDoesNotMatchOtherDialogs()
     {
         assertFalse("an unrelated title must not match",
-            LaunchUpdateDialogAutoConfirmer.isPortConflictTitle("Standalone server"));
+            LaunchDialogTitles.isPortConflictTitle("Standalone server"));
         assertFalse("a null title must not match",
-            LaunchUpdateDialogAutoConfirmer.isPortConflictTitle(null));
+            LaunchDialogTitles.isPortConflictTitle(null));
         assertFalse("the port-conflict title must not match the update matcher",
-            LaunchUpdateDialogAutoConfirmer.isTargetTitle("Standalone server port conflict"));
+            LaunchDialogTitles.isTargetTitle("Standalone server port conflict"));
         assertFalse("the port-conflict title must not match the restructure matcher",
-            LaunchUpdateDialogAutoConfirmer.isRestructureTitle("Standalone server port conflict"));
+            LaunchDialogTitles.isRestructureTitle("Standalone server port conflict"));
     }
 
     @Test
     public void testPortConflictClaimedOnlyWhenArmed()
     {
         assertTrue("an armed port-conflict matcher must claim the modal",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(false, false, false, false, true,
+            LaunchDialogMatcher.shouldAutoConfirm(false, false, false, false, true,
                 "Standalone server port conflict", null));
         assertTrue("the Russian title must be claimed too",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(false, false, false, false, true,
+            LaunchDialogMatcher.shouldAutoConfirm(false, false, false, false, true,
                 RUSSIAN_PORT_CONFLICT_TITLE, null));
         assertFalse("an un-armed port-conflict matcher must leave the modal alone",
-            LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(true, true, true, true, false,
+            LaunchDialogMatcher.shouldAutoConfirm(true, true, true, true, false,
                 "Standalone server port conflict", null));
     }
 
@@ -630,15 +630,15 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // this modal is the one most likely to be up BEFORE the arm (the server start races the
         // tool call), so a divergence here is the hang the matcher exists to prevent.
         FakeDialog dialog = new FakeDialog("Standalone server port conflict", PORT_CONFLICT_BODY);
-        int pressed = LaunchUpdateDialogAutoConfirmer.sweepOpenDialogs(
-            new LaunchUpdateDialogAutoConfirmer.ArmState(false, false, false, false, true),
+        int pressed = LaunchDialogSweep.sweepOpenDialogs(
+            new LaunchDialogArms.ArmState(false, false, false, false, true),
             java.util.Arrays.asList(dialog));
         assertEquals("the sweep must press the already-open port-conflict modal", 1, pressed);
 
         FakeDialog unarmed = new FakeDialog("Standalone server port conflict", PORT_CONFLICT_BODY);
         assertEquals("an un-armed sweep must leave it for a human", 0,
-            LaunchUpdateDialogAutoConfirmer.sweepOpenDialogs(
-                new LaunchUpdateDialogAutoConfirmer.ArmState(true, true, true, false, false),
+            LaunchDialogSweep.sweepOpenDialogs(
+                new LaunchDialogArms.ArmState(true, true, true, false, false),
                 java.util.Arrays.asList(unarmed)));
     }
 
@@ -646,7 +646,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
     public void testSummarizePortConflictTextKeepsTheBusyPorts()
     {
         String summary =
-            LaunchUpdateDialogAutoConfirmer.summarizePortConflictText(PORT_CONFLICT_BODY);
+            LaunchPortIdentity.summarizePortConflictText(PORT_CONFLICT_BODY);
         assertNotNull("a readable dialog must produce a summary", summary);
         assertTrue("the summary must name the busy ports", summary.contains("8429"));
         assertTrue("the summary must name every busy port", summary.contains("8483"));
@@ -664,18 +664,18 @@ public class LaunchUpdateDialogAutoConfirmerTest
     public void testSummarizePortConflictTextHandlesNothingReadable()
     {
         assertNull("no text means no summary",
-            LaunchUpdateDialogAutoConfirmer.summarizePortConflictText(null));
+            LaunchPortIdentity.summarizePortConflictText(null));
         assertNull("blank text means no summary",
-            LaunchUpdateDialogAutoConfirmer.summarizePortConflictText("   \n \n"));
+            LaunchPortIdentity.summarizePortConflictText("   \n \n"));
         assertNull("a dialog that carried only its own title has nothing to add",
-            LaunchUpdateDialogAutoConfirmer.summarizePortConflictText(
+            LaunchPortIdentity.summarizePortConflictText(
                 "Standalone server port conflict\n"));
     }
 
     @Test
     public void testPortConflictErrorIsActionable()
     {
-        String withDetail = LaunchUpdateDialogAutoConfirmer.portConflictError(
+        String withDetail = LaunchPortConflictMessages.portConflictError(
             "- 8429 - HTTP gate port");
         assertTrue("the error must state the condition",
             withDetail.contains("network ports are already in use"));
@@ -684,7 +684,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         assertTrue("the error must say what this call declined and why",
             withDetail.contains("rewrites the server configuration"));
 
-        String noDetail = LaunchUpdateDialogAutoConfirmer.portConflictError(null);
+        String noDetail = LaunchPortConflictMessages.portConflictError(null);
         assertTrue("an unreadable dialog must still produce the condition",
             noDetail.contains("network ports are already in use"));
         assertFalse("nothing may be invented when the dialog carried no detail",
@@ -695,12 +695,12 @@ public class LaunchUpdateDialogAutoConfirmerTest
     public void testWatchRecordsThePortConflictSeparatelyFromAPolicyCancel()
     {
         try (LaunchUpdateDialogAutoConfirmer.ConflictWatch watch =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch("TestConfiguration #1"))
+            LaunchConflictWatches.beginConflictWatch("TestConfiguration #1"))
         {
             assertFalse("a fresh window has seen nothing", watch.portConflicted());
             assertNull("and carries no detail", watch.portConflictDetail());
 
-            LaunchUpdateDialogAutoConfirmer.recordPortConflictForTest("- 8429 - HTTP gate port");
+            LaunchDialogFixtures.recordPortConflictForTest("- 8429 - HTTP gate port");
 
             assertTrue("the window must see the auto-cancelled port conflict",
                 watch.portConflicted());
@@ -718,13 +718,13 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // Pressed BY LABEL, never as "the default button": a locale this set does not know must
         // fall back to cancelling rather than rewriting the server configuration blind.
         assertTrue("the English 'Find free port' label must be known",
-            LaunchUpdateDialogAutoConfirmer.PORT_CONFLICT_REASSIGN_BUTTONS.contains(
+            LaunchDialogTitles.PORT_CONFLICT_REASSIGN_BUTTONS.contains(
                 "Find free port"));
         assertTrue("the Russian label must be known too",
-            LaunchUpdateDialogAutoConfirmer.PORT_CONFLICT_REASSIGN_BUTTONS.contains(
+            LaunchDialogTitles.PORT_CONFLICT_REASSIGN_BUTTONS.contains(
                 "\u041D\u0430\u0439\u0442\u0438 \u0441\u0432\u043E\u0431\u043E\u0434\u043D\u044B\u0439 \u043F\u043E\u0440\u0442"));
         assertFalse("the reassign and cancel label sets must stay disjoint",
-            LaunchUpdateDialogAutoConfirmer.PORT_CONFLICT_REASSIGN_BUTTONS.contains("Cancel"));
+            LaunchDialogTitles.PORT_CONFLICT_REASSIGN_BUTTONS.contains("Cancel"));
     }
 
     @Test
@@ -733,12 +733,12 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // The two outcomes of the same modal must never be conflated: one failed the call, the
         // other let it through but changed the stand. A caller reports them differently.
         try (LaunchUpdateDialogAutoConfirmer.ConflictWatch watch =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch("TestConfiguration #1"))
+            LaunchConflictWatches.beginConflictWatch("TestConfiguration #1"))
         {
             assertFalse(watch.portsReassigned());
             assertNull(watch.portReassignDetail());
 
-            LaunchUpdateDialogAutoConfirmer.recordPortReassignForTest("8429 - HTTP gate port");
+            LaunchDialogFixtures.recordPortReassignForTest("8429 - HTTP gate port");
 
             assertTrue("the window must see the re-address", watch.portsReassigned());
             assertEquals("8429 - HTTP gate port", watch.portReassignDetail());
@@ -753,7 +753,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
     {
         // The refusal must name the way out, or the caller has no route from MCP at all.
         assertTrue("the error must name the parameter that allows the move",
-            LaunchUpdateDialogAutoConfirmer.portConflictError(null)
+            LaunchPortConflictMessages.portConflictError(null)
                 .contains("standaloneServerPortConflict='reassign'"));
     }
 
@@ -771,13 +771,13 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // THE P1 this pairing exists for: a reassign arm must authorise the writing answer only
         // for the server it named, or a concurrent launch (or a human) starting a DIFFERENT server
         // gets its configuration rewritten.
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "SomeOtherBase");
         assertFalse("an arm for another server must not authorise this dialog",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(PORT_DETAIL));
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+            LaunchDialogFixtures.reassignAllowedForTest(PORT_DETAIL));
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "SomeOtherBase");
-        assertEquals(0, LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+        assertEquals(0, LaunchDialogFixtures.portConflictArmsForTest());
     }
 
     @Test
@@ -786,32 +786,32 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // Names are best-effort, so an arm that could not resolve its own infobase may be starting
         // THIS server. Dropping it from the vote would let a caller that declined the re-address be
         // overruled by one that asked for it.
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "TestConfiguration #1",
             "Standalone server for TestConfiguration #1");
         assertTrue("alone, the attributed reassign arm may press",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(PORT_DETAIL));
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+            LaunchDialogFixtures.reassignAllowedForTest(PORT_DETAIL));
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.CANCEL, null);
         assertFalse("an unresolved arm must veto the write",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(PORT_DETAIL));
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+            LaunchDialogFixtures.reassignAllowedForTest(PORT_DETAIL));
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.CANCEL, null);
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "TestConfiguration #1");
-        assertEquals(0, LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+        assertEquals(0, LaunchDialogFixtures.portConflictArmsForTest());
     }
 
     @Test
     public void testArmThatCouldNotNameItsInfobaseNeverAuthorisesThePress()
     {
         // No name, no proof: the refusal is the only answer that writes nothing.
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, null);
-        assertFalse(LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(PORT_DETAIL));
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+        assertFalse(LaunchDialogFixtures.reassignAllowedForTest(PORT_DETAIL));
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, null);
-        assertEquals(0, LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+        assertEquals(0, LaunchDialogFixtures.portConflictArmsForTest());
     }
 
     @Test
@@ -821,17 +821,17 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // still routed by the infobase suffix - so a concurrent launch of "My Base" was recorded
         // into the window of "Base", and that operation reported a failure it never had.
         try (LaunchUpdateDialogAutoConfirmer.ConflictWatch mine =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch("Base",
+            LaunchConflictWatches.beginConflictWatch("Base",
                 "Standalone server for Base"))
         {
-            LaunchUpdateDialogAutoConfirmer.notePortConflictForTest(
+            LaunchDialogFixtures.notePortConflictForTest(
                 "Standalone server " + QUOTE + "Standalone server for My Base" + QUOTE
                     + " cannot use port 8080.",
                 LaunchUpdateDialogAutoConfirmer.PORT_REASON_POLICY);
             assertFalse("another server's conflict must not fail this operation",
                 mine.portConflicted());
 
-            LaunchUpdateDialogAutoConfirmer.notePortConflictForTest(
+            LaunchDialogFixtures.notePortConflictForTest(
                 "Standalone server " + QUOTE + "Standalone server for Base" + QUOTE
                     + " cannot use port 8080.",
                 LaunchUpdateDialogAutoConfirmer.PORT_REASON_POLICY);
@@ -845,15 +845,15 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // Review of #445: the two lookups are independent, and the weaker one failing must not
         // cancel a re-address the caller asked for. An exact server match already proves the
         // dialog belongs to this arm; only a missing SERVER name still vetoes.
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, null,
             "Standalone server for TestConfiguration #1");
         assertTrue("an exact server match authorises the press on its own",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(PORT_DETAIL));
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+            LaunchDialogFixtures.reassignAllowedForTest(PORT_DETAIL));
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, null,
             "Standalone server for TestConfiguration #1");
-        assertEquals(0, LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+        assertEquals(0, LaunchDialogFixtures.portConflictArmsForTest());
     }
 
     @Test
@@ -864,24 +864,24 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // the re-address it asked for, and an arm outstanding for a server already finished.
         String serverA = "Standalone server for Base";
         String serverB = "Other server for Base";
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "Base", serverA);
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "Base", serverB);
 
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "Base", serverB);
 
         String dialogA = "Standalone server " + QUOTE + serverA + QUOTE + " cannot use port.";
         assertTrue("the arm that stayed is the one that was not released",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(dialogA));
+            LaunchDialogFixtures.reassignAllowedForTest(dialogA));
         String dialogB = "Standalone server " + QUOTE + serverB + QUOTE + " cannot use port.";
         assertFalse("and the released one no longer authorises anything",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(dialogB));
+            LaunchDialogFixtures.reassignAllowedForTest(dialogB));
 
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "Base", serverA);
-        assertEquals(0, LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+        assertEquals(0, LaunchDialogFixtures.portConflictArmsForTest());
     }
 
     @Test
@@ -894,21 +894,21 @@ public class LaunchUpdateDialogAutoConfirmerTest
         String myBaseDialog =
             "Standalone server " + QUOTE + "Standalone server for My Base" + QUOTE
                 + " cannot use port 8080.";
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "Base",
             "Standalone server for Base");
 
         assertFalse("an arm for Base must not authorise the dialog of My Base",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(myBaseDialog));
+            LaunchDialogFixtures.reassignAllowedForTest(myBaseDialog));
 
         String baseDialog = "Standalone server " + QUOTE + "Standalone server for Base" + QUOTE
             + " cannot use port 8080.";
         assertTrue("its own dialog is still answered",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(baseDialog));
+            LaunchDialogFixtures.reassignAllowedForTest(baseDialog));
 
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "Base");
-        assertEquals(0, LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+        assertEquals(0, LaunchDialogFixtures.portConflictArmsForTest());
     }
 
     @Test
@@ -917,31 +917,31 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // The writing answer requires PROOF that the dialog belongs to this server. A name that
         // could not be resolved is not proof - it refuses, and (per the unanimity rule) it also
         // vetoes a concurrent arm that did resolve one.
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "TestConfiguration #1", null);
         assertFalse("no server name, no press",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(PORT_DETAIL));
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+            LaunchDialogFixtures.reassignAllowedForTest(PORT_DETAIL));
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "TestConfiguration #1");
-        assertEquals(0, LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+        assertEquals(0, LaunchDialogFixtures.portConflictArmsForTest());
     }
 
     @Test
     public void testLoneReassignArmIsAllowedAndBalancedArmsLeaveNothingBehind()
     {
         assertEquals("the suite must start from no outstanding arms", 0,
-            LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+            LaunchDialogFixtures.portConflictArmsForTest());
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "TestConfiguration #1",
             "Standalone server for TestConfiguration #1");
         assertTrue("a lone reassign arm may move the server",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(PORT_DETAIL));
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+            LaunchDialogFixtures.reassignAllowedForTest(PORT_DETAIL));
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "TestConfiguration #1");
         assertEquals("a matched arm/disarm pair must leave nothing behind", 0,
-            LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+            LaunchDialogFixtures.portConflictArmsForTest());
         assertFalse("and with no arm at all nothing may be pressed",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(PORT_DETAIL));
+            LaunchDialogFixtures.reassignAllowedForTest(PORT_DETAIL));
     }
 
     @Test
@@ -949,21 +949,21 @@ public class LaunchUpdateDialogAutoConfirmerTest
     {
         // The press rewrites the server configuration for everyone using that server, so a
         // concurrent call that did not ask for it must be able to veto.
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "TestConfiguration #1",
             "Standalone server for TestConfiguration #1");
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.CANCEL, "TestConfiguration #1",
             "Standalone server for TestConfiguration #1");
         assertFalse("a single cancelling arm must veto the move",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(PORT_DETAIL));
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+            LaunchDialogFixtures.reassignAllowedForTest(PORT_DETAIL));
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.CANCEL, "TestConfiguration #1");
         assertTrue("once it leaves, the remaining reassign arm is alone again",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(PORT_DETAIL));
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+            LaunchDialogFixtures.reassignAllowedForTest(PORT_DETAIL));
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "TestConfiguration #1");
-        assertEquals(0, LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+        assertEquals(0, LaunchDialogFixtures.portConflictArmsForTest());
     }
 
     @Test
@@ -972,32 +972,32 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // THE regression this list replaced two counters for: arming with reassign through the
         // widest overload and releasing through a narrower one (which passes the default) must not
         // leave a "reassign" behind for the next, unrelated caller to be answered with.
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "TestConfiguration #1",
             "Standalone server for TestConfiguration #1");
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.CANCEL, "TestConfiguration #1");
         assertEquals("the arm must be gone, not merely re-labelled", 0,
-            LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+            LaunchDialogFixtures.portConflictArmsForTest());
 
-        LaunchUpdateDialogAutoConfirmer.armPortConflictForTest(
+        LaunchDialogFixtures.armPortConflictForTest(
             StandaloneServerPortConflictPolicy.CANCEL, "TestConfiguration #1",
             "Standalone server for TestConfiguration #1");
         assertFalse("a later cancelling caller must NOT inherit the earlier reassign",
-            LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(PORT_DETAIL));
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+            LaunchDialogFixtures.reassignAllowedForTest(PORT_DETAIL));
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.CANCEL, "TestConfiguration #1");
-        assertEquals(0, LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+        assertEquals(0, LaunchDialogFixtures.portConflictArmsForTest());
     }
 
     @Test
     public void testUnbalancedDisarmCannotDriveTheArmCountNegative()
     {
-        LaunchUpdateDialogAutoConfirmer.disarmPortConflictForTest(
+        LaunchDialogFixtures.disarmPortConflictForTest(
             StandaloneServerPortConflictPolicy.REASSIGN, "TestConfiguration #1");
         assertEquals("a stray disarm must be a no-op, not a negative count", 0,
-            LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
-        assertFalse(LaunchUpdateDialogAutoConfirmer.reassignAllowedForTest(PORT_DETAIL));
+            LaunchDialogFixtures.portConflictArmsForTest());
+        assertFalse(LaunchDialogFixtures.reassignAllowedForTest(PORT_DETAIL));
     }
 
     @Test
@@ -1006,11 +1006,11 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // A concurrent operation on ANOTHER standalone server must not be reported as failed by a
         // conflict that named someone else's infobase.
         try (LaunchUpdateDialogAutoConfirmer.ConflictWatch mine =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch("TestConfiguration #1");
+            LaunchConflictWatches.beginConflictWatch("TestConfiguration #1");
             LaunchUpdateDialogAutoConfirmer.ConflictWatch other =
-                LaunchUpdateDialogAutoConfirmer.beginConflictWatch("SomeOtherBase"))
+                LaunchConflictWatches.beginConflictWatch("SomeOtherBase"))
         {
-            LaunchUpdateDialogAutoConfirmer.recordPortConflictForTest(
+            LaunchDialogFixtures.recordPortConflictForTest(
                 "Standalone server \"Standalone server for TestConfiguration #1\" conflicts ...");
             assertTrue("the named window must see it", mine.portConflicted());
             assertFalse("the unrelated window must not", other.portConflicted());
@@ -1023,9 +1023,9 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // A manual (or otherwise untracked) start of server B must not make an armed operation on
         // server A report a failure it never had.
         try (LaunchUpdateDialogAutoConfirmer.ConflictWatch a =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch("TestConfiguration #1"))
+            LaunchConflictWatches.beginConflictWatch("TestConfiguration #1"))
         {
-            LaunchUpdateDialogAutoConfirmer.recordPortConflictForTest(
+            LaunchDialogFixtures.recordPortConflictForTest(
                 "Standalone server \"Standalone server for SomeOtherBase\" conflicts ...");
             assertFalse("a conflict that names another server must reach nobody",
                 a.portConflicted());
@@ -1038,11 +1038,11 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // A window that could not name its own infobase must not be starved of the diagnosis just
         // because a concurrent window DID name itself and did not match.
         try (LaunchUpdateDialogAutoConfirmer.ConflictWatch named =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch("TestConfiguration #1");
+            LaunchConflictWatches.beginConflictWatch("TestConfiguration #1");
             LaunchUpdateDialogAutoConfirmer.ConflictWatch unresolved =
-                LaunchUpdateDialogAutoConfirmer.beginConflictWatch(null))
+                LaunchConflictWatches.beginConflictWatch(null))
         {
-            LaunchUpdateDialogAutoConfirmer.recordPortConflictForTest(
+            LaunchDialogFixtures.recordPortConflictForTest(
                 "Standalone server \"Standalone server for SomeOtherBase\" conflicts ...");
             assertTrue("the window that could not name itself must still hear it",
                 unresolved.portConflicted());
@@ -1056,11 +1056,11 @@ public class LaunchUpdateDialogAutoConfirmerTest
     {
         // With nothing to match on, silence would hide a real failure — every window gets it.
         try (LaunchUpdateDialogAutoConfirmer.ConflictWatch a =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch("TestConfiguration #1");
+            LaunchConflictWatches.beginConflictWatch("TestConfiguration #1");
             LaunchUpdateDialogAutoConfirmer.ConflictWatch b =
-                LaunchUpdateDialogAutoConfirmer.beginConflictWatch("SomeOtherBase"))
+                LaunchConflictWatches.beginConflictWatch("SomeOtherBase"))
         {
-            LaunchUpdateDialogAutoConfirmer.recordPortConflictForTest(null);
+            LaunchDialogFixtures.recordPortConflictForTest(null);
             assertTrue(a.portConflicted());
             assertTrue(b.portConflicted());
         }
@@ -1071,12 +1071,12 @@ public class LaunchUpdateDialogAutoConfirmerTest
     {
         // A caller that already passed reassign and hit an unreadable button bar must not be sent
         // back to the same parameter — that loops forever (review of #435).
-        String policy = LaunchUpdateDialogAutoConfirmer.portConflictError(null,
+        String policy = LaunchPortConflictMessages.portConflictError(null,
             LaunchUpdateDialogAutoConfirmer.PORT_REASON_POLICY);
         assertTrue("a policy refusal offers the knob",
             policy.contains("standaloneServerPortConflict='reassign'"));
 
-        String miss = LaunchUpdateDialogAutoConfirmer.portConflictError(null,
+        String miss = LaunchPortConflictMessages.portConflictError(null,
             LaunchUpdateDialogAutoConfirmer.PORT_REASON_BUTTON_NOT_FOUND);
         assertFalse("a button-miss refusal must NOT tell the caller to repeat the same call",
             miss.contains("re-call with"));
@@ -1089,9 +1089,9 @@ public class LaunchUpdateDialogAutoConfirmerTest
     public void testWatchKeepsWhyThePortConflictWasRefused()
     {
         try (LaunchUpdateDialogAutoConfirmer.ConflictWatch watch =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch(null))
+            LaunchConflictWatches.beginConflictWatch(null))
         {
-            LaunchUpdateDialogAutoConfirmer.recordPortButtonMissForTest("8429 - HTTP gate port");
+            LaunchDialogFixtures.recordPortButtonMissForTest("8429 - HTTP gate port");
             assertTrue(watch.portConflicted());
             assertEquals(LaunchUpdateDialogAutoConfirmer.PORT_REASON_BUTTON_NOT_FOUND,
                 watch.portConflictReason());
@@ -1105,13 +1105,13 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // operation would report a failure that was never its own (review of #435).
         String detail = "Standalone server \"Standalone server for Base Copy\" conflicts ...";
         assertTrue("the exact owner matches",
-            LaunchUpdateDialogAutoConfirmer.namesThisServer(detail, "Base Copy"));
+            LaunchPortIdentity.namesThisServer(detail, "Base Copy"));
         assertFalse("a name that is only a PREFIX of the owner must not match",
-            LaunchUpdateDialogAutoConfirmer.namesThisServer(detail, "Base"));
+            LaunchPortIdentity.namesThisServer(detail, "Base"));
         assertFalse("nor an unrelated name",
-            LaunchUpdateDialogAutoConfirmer.namesThisServer(detail, "Other"));
+            LaunchPortIdentity.namesThisServer(detail, "Other"));
         assertFalse("nothing matches without a dialog text",
-            LaunchUpdateDialogAutoConfirmer.namesThisServer(null, "Base Copy"));
+            LaunchPortIdentity.namesThisServer(null, "Base Copy"));
     }
 
     @Test
@@ -1121,8 +1121,8 @@ public class LaunchUpdateDialogAutoConfirmerTest
         String detail = "\u041A\u043E\u043D\u0444\u043B\u0438\u043A\u0442 \u00AB"
             + "\u0410\u0432\u0442\u043E\u043D\u043E\u043C\u043D\u044B\u0439 \u0441\u0435\u0440"
             + "\u0432\u0435\u0440 \u0434\u043B\u044F TestConfiguration #1\u00BB ...";
-        assertTrue(LaunchUpdateDialogAutoConfirmer.namesThisServer(detail, "TestConfiguration #1"));
-        assertFalse(LaunchUpdateDialogAutoConfirmer.namesThisServer(detail, "TestConfiguration"));
+        assertTrue(LaunchPortIdentity.namesThisServer(detail, "TestConfiguration #1"));
+        assertFalse(LaunchPortIdentity.namesThisServer(detail, "TestConfiguration"));
     }
 
     @Test
@@ -1130,7 +1130,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
     {
         // A concurrent CANCEL vetoes the move; telling that caller "unknown EDT locale, retrying
         // will not help" would be a false diagnosis of a temporary condition.
-        String vetoed = LaunchUpdateDialogAutoConfirmer.portConflictError(null,
+        String vetoed = LaunchPortConflictMessages.portConflictError(null,
             LaunchUpdateDialogAutoConfirmer.PORT_REASON_VETOED);
         assertTrue("a veto must name the concurrent operation",
             vetoed.contains("another operation"));
@@ -1143,16 +1143,16 @@ public class LaunchUpdateDialogAutoConfirmerTest
     public void testPortConflictIsNotRecordedIntoAClosedWindow()
     {
         LaunchUpdateDialogAutoConfirmer.ConflictWatch watch =
-            LaunchUpdateDialogAutoConfirmer.beginConflictWatch(null);
+            LaunchConflictWatches.beginConflictWatch(null);
         watch.close();
-        LaunchUpdateDialogAutoConfirmer.recordPortConflictForTest("- 8429 - HTTP gate port");
+        LaunchDialogFixtures.recordPortConflictForTest("- 8429 - HTTP gate port");
         assertFalse("a closed window must not keep collecting", watch.portConflicted());
     }
 
     // ============ #357 — dialogs already on screen when the arm happens ============
 
-    /** A recorded {@link LaunchUpdateDialogAutoConfirmer.IOpenDialog} with no SWT behind it. */
-    private static final class FakeDialog implements LaunchUpdateDialogAutoConfirmer.IOpenDialog
+    /** A recorded {@link LaunchDialogSweep.IOpenDialog} with no SWT behind it. */
+    private static final class FakeDialog implements LaunchDialogSweep.IOpenDialog
     {
         private final String title;
         private final String body;
@@ -1193,8 +1193,8 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // up unattended nothing on the wire can clear it — every later launch blocks behind it.
         // The sweep is what makes that state recoverable.
         FakeDialog update = new FakeDialog("Application update", null); //$NON-NLS-1$
-        int pressed = LaunchUpdateDialogAutoConfirmer.sweepOpenDialogs(
-            new LaunchUpdateDialogAutoConfirmer.ArmState(true, false, true, false),
+        int pressed = LaunchDialogSweep.sweepOpenDialogs(
+            new LaunchDialogArms.ArmState(true, false, true, false),
             java.util.Arrays.asList(update));
 
         assertEquals("the already-open update modal must be pressed", 1, pressed);
@@ -1208,8 +1208,8 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // human is worse than the hang it clears. Same arm state as above, unrelated dialog.
         FakeDialog unrelated = new FakeDialog("Delete configuration?", "This cannot be undone"); //$NON-NLS-1$ //$NON-NLS-2$
         FakeDialog restructure = new FakeDialog("Restructure data", null); //$NON-NLS-1$
-        int pressed = LaunchUpdateDialogAutoConfirmer.sweepOpenDialogs(
-            new LaunchUpdateDialogAutoConfirmer.ArmState(true, false, true, false),
+        int pressed = LaunchDialogSweep.sweepOpenDialogs(
+            new LaunchDialogArms.ArmState(true, false, true, false),
             java.util.Arrays.asList(unrelated, restructure));
 
         assertEquals("only the claimed dialog may be pressed", 1, pressed);
@@ -1222,8 +1222,8 @@ public class LaunchUpdateDialogAutoConfirmerTest
     public void testSweepPressesNothingWhenNothingIsArmed()
     {
         FakeDialog update = new FakeDialog("Application update", null); //$NON-NLS-1$
-        int pressed = LaunchUpdateDialogAutoConfirmer.sweepOpenDialogs(
-            new LaunchUpdateDialogAutoConfirmer.ArmState(false, false, false, false),
+        int pressed = LaunchDialogSweep.sweepOpenDialogs(
+            new LaunchDialogArms.ArmState(false, false, false, false),
             java.util.Arrays.asList(update));
 
         assertEquals("an un-armed confirmer must press nothing", 0, pressed);
@@ -1240,10 +1240,10 @@ public class LaunchUpdateDialogAutoConfirmerTest
         for (String title : titles)
         {
             FakeDialog dialog = new FakeDialog(title, null);
-            boolean sweepClaims = LaunchUpdateDialogAutoConfirmer.sweepOpenDialogs(
-                new LaunchUpdateDialogAutoConfirmer.ArmState(true, false, true, false),
+            boolean sweepClaims = LaunchDialogSweep.sweepOpenDialogs(
+                new LaunchDialogArms.ArmState(true, false, true, false),
                 java.util.Arrays.asList(dialog)) == 1;
-            boolean filterClaims = LaunchUpdateDialogAutoConfirmer.shouldAutoConfirm(
+            boolean filterClaims = LaunchDialogMatcher.shouldAutoConfirm(
                 true, false, true, false, title, null);
             assertEquals("sweep and filter must agree on '" + title + "'", filterClaims,
                 sweepClaims);
@@ -1256,14 +1256,14 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // The body walk is a widget-tree traversal per shell; the sweep runs on the UI thread on
         // every arm, so it must keep the filter's laziness rather than reading every dialog.
         FakeDialog claimedByTitle = new FakeDialog("Application update", "irrelevant"); //$NON-NLS-1$ //$NON-NLS-2$
-        LaunchUpdateDialogAutoConfirmer.sweepOpenDialogs(
-            new LaunchUpdateDialogAutoConfirmer.ArmState(true, true, true, false),
+        LaunchDialogSweep.sweepOpenDialogs(
+            new LaunchDialogArms.ArmState(true, true, true, false),
             java.util.Arrays.asList(claimedByTitle));
         assertEquals("a title match must not pay for a body walk", 0, claimedByTitle.bodyReads);
 
         FakeDialog needsBody = new FakeDialog("Question", "irrelevant"); //$NON-NLS-1$ //$NON-NLS-2$
-        LaunchUpdateDialogAutoConfirmer.sweepOpenDialogs(
-            new LaunchUpdateDialogAutoConfirmer.ArmState(true, true, true, false),
+        LaunchDialogSweep.sweepOpenDialogs(
+            new LaunchDialogArms.ArmState(true, true, true, false),
             java.util.Arrays.asList(needsBody));
         assertEquals("an armed body matcher with no title match must read the body", 1,
             needsBody.bodyReads);
@@ -1275,10 +1275,10 @@ public class LaunchUpdateDialogAutoConfirmerTest
         // The back-compat 2-arg arm ties the restructure matcher to the update flag — a
         // pure no-op call here (headless), but the delegation contract is pinned by the
         // 3-arg shouldAutoConfirm tests above; this just exercises the overload safely.
-        LaunchUpdateDialogAutoConfirmer.arm(false, false);
-        LaunchUpdateDialogAutoConfirmer.disarm(false, false);
-        LaunchUpdateDialogAutoConfirmer.arm(false, false, false);
-        LaunchUpdateDialogAutoConfirmer.disarm(false, false, false);
+        LaunchDialogDefaults.arm(false, false);
+        LaunchDialogDefaults.disarm(false, false);
+        LaunchDialogDefaults.arm(false, false, false);
+        LaunchDialogDefaults.disarm(false, false, false);
     }
     /**
      * The UI reconciliation used to block in {@code Display.syncExec} with no bound, ahead of the
@@ -1291,7 +1291,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         AtomicBoolean ran = new AtomicBoolean();
 
         long startedAt = System.nanoTime();
-        boolean finished = LaunchUpdateDialogAutoConfirmer.runBounded(submitted -> {
+        boolean finished = LaunchDialogFilters.runBounded(submitted -> {
             // A blocked UI thread: the runnable is queued and never executed.
         }, () -> ran.set(true), 50L);
         long elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L;
@@ -1306,7 +1306,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
     {
         AtomicBoolean ran = new AtomicBoolean();
 
-        boolean finished = LaunchUpdateDialogAutoConfirmer.runBounded(Runnable::run,
+        boolean finished = LaunchDialogFilters.runBounded(Runnable::run,
             () -> ran.set(true), 50L);
 
         assertTrue("work that ran must be reported as finished", finished);
@@ -1319,7 +1319,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         AtomicBoolean ran = new AtomicBoolean();
         AtomicReference<Thread> worker = new AtomicReference<>();
 
-        boolean finished = LaunchUpdateDialogAutoConfirmer.runBounded(submitted -> {
+        boolean finished = LaunchDialogFilters.runBounded(submitted -> {
             Thread thread = new Thread(submitted, "bounded-handoff-test");
             worker.set(thread);
             thread.start();
@@ -1342,7 +1342,7 @@ public class LaunchUpdateDialogAutoConfirmerTest
         AtomicReference<Runnable> queued = new AtomicReference<>();
         AtomicBoolean ran = new AtomicBoolean();
 
-        boolean finished = LaunchUpdateDialogAutoConfirmer.runBounded(queued::set,
+        boolean finished = LaunchDialogFilters.runBounded(queued::set,
             () -> ran.set(true), 0L);
 
         assertFalse("a zero bound must not claim the work already ran", finished);
@@ -1366,28 +1366,28 @@ public class LaunchUpdateDialogAutoConfirmerTest
     public void testTheNoArgumentArmReportsAHeadlessNoOp()
     {
         assertFalse("arm() must report that nothing was armed without a workbench display",
-            LaunchUpdateDialogAutoConfirmer.arm());
+            LaunchDialogDefaults.arm());
     }
 
     @Test
     public void testTheTwoArgumentArmReportsAHeadlessNoOp()
     {
         assertFalse("arm(update, session) must report that nothing was armed without a display",
-            LaunchUpdateDialogAutoConfirmer.arm(true, true));
+            LaunchDialogDefaults.arm(true, true));
     }
 
     @Test
     public void testTheThreeArgumentArmReportsAHeadlessNoOp()
     {
         assertFalse("arm(update, session, restructure) must report that nothing was armed without a display",
-            LaunchUpdateDialogAutoConfirmer.arm(true, true, true));
+            LaunchDialogDefaults.arm(true, true, true));
     }
 
     @Test
     public void testTheFourArgumentArmReportsAHeadlessNoOp()
     {
         assertFalse("arm(update, session, restructure, policy) must report that nothing was armed without a display",
-            LaunchUpdateDialogAutoConfirmer.arm(true, true, true, ExternalInfobaseChangesPolicy.OVERRIDE));
+            LaunchDialogDefaults.arm(true, true, true, ExternalInfobaseChangesPolicy.OVERRIDE));
     }
 
     /**
@@ -1399,26 +1399,26 @@ public class LaunchUpdateDialogAutoConfirmerTest
     @Test
     public void testANoOpArmDoesNotReleaseTheCountAConcurrentLaunchTook()
     {
-        int before = LaunchUpdateDialogAutoConfirmer.armCountsForTest()[0];
-        boolean armed = LaunchUpdateDialogAutoConfirmer.arm(true, true, true);
+        int before = LaunchDialogFixtures.armCountsForTest()[0];
+        boolean armed = LaunchDialogDefaults.arm(true, true, true);
         // A concurrent launch arms for real between this caller's arm and its finally.
-        LaunchUpdateDialogAutoConfirmer.armMatchersForTest(true, false, false);
+        LaunchDialogFixtures.armMatchersForTest(true, false, false);
         try
         {
             if (armed)
             {
-                LaunchUpdateDialogAutoConfirmer.disarm(true, true, true);
+                LaunchDialogDefaults.disarm(true, true, true);
             }
             assertEquals("the concurrent launch's update arm must survive this caller's release",
-                before + 1, LaunchUpdateDialogAutoConfirmer.armCountsForTest()[0]);
+                before + 1, LaunchDialogFixtures.armCountsForTest()[0]);
         }
         finally
         {
             // Give back exactly the count the simulated concurrent launch took.
-            LaunchUpdateDialogAutoConfirmer.disarm(true, false, false);
+            LaunchDialogDefaults.disarm(true, false, false);
         }
         assertEquals("the test must leave the shared count as it found it", before,
-            LaunchUpdateDialogAutoConfirmer.armCountsForTest()[0]);
+            LaunchDialogFixtures.armCountsForTest()[0]);
     }
 
     /**
@@ -1430,15 +1430,15 @@ public class LaunchUpdateDialogAutoConfirmerTest
     @Test
     public void testAnArmWhoseReconciliationFailsReleasesWhatItCounted()
     {
-        int[] before = LaunchUpdateDialogAutoConfirmer.armCountsForTest();
-        int portsBefore = LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest();
-        int conflictsBefore = LaunchUpdateDialogAutoConfirmer.conflictArmsForTest();
+        int[] before = LaunchDialogFixtures.armCountsForTest();
+        int portsBefore = LaunchDialogFixtures.portConflictArmsForTest();
+        int conflictsBefore = LaunchDialogFixtures.conflictArmsForTest();
         int[] counted = new int[1];
         try
         {
             LaunchUpdateDialogAutoConfirmer.armCounted(true, true, true, ExternalInfobaseChangesPolicy.OVERRIDE,
                 "Trade", StandaloneServerPortConflictPolicy.CANCEL, "Trade server", () -> { //$NON-NLS-1$ //$NON-NLS-2$
-                    counted[0] = LaunchUpdateDialogAutoConfirmer.armCountsForTest()[2];
+                    counted[0] = LaunchDialogFixtures.armCountsForTest()[2];
                     throw new IllegalStateException("the UI thread refused the runnable"); //$NON-NLS-1$
                 });
             fail("the failure of the reconciliation must reach the caller"); //$NON-NLS-1$
@@ -1450,20 +1450,20 @@ public class LaunchUpdateDialogAutoConfirmerTest
 
         assertEquals("the arm was counted when its reconciliation ran", before[2] + 1, counted[0]); //$NON-NLS-1$
         assertArrayEquals("update, session and restructure arms are released", before, //$NON-NLS-1$
-            LaunchUpdateDialogAutoConfirmer.armCountsForTest());
+            LaunchDialogFixtures.armCountsForTest());
         assertEquals("the port-conflict arm is released", portsBefore, //$NON-NLS-1$
-            LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
+            LaunchDialogFixtures.portConflictArmsForTest());
         assertEquals("the external-changes arm is released", conflictsBefore, //$NON-NLS-1$
-            LaunchUpdateDialogAutoConfirmer.conflictArmsForTest());
+            LaunchDialogFixtures.conflictArmsForTest());
     }
 
     /** The other half of the contract: an arm that reconciled stays counted until its one disarm. */
     @Test
     public void testAnArmThatReconciledStaysCountedUntilItsDisarm()
     {
-        int[] before = LaunchUpdateDialogAutoConfirmer.armCountsForTest();
-        int portsBefore = LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest();
-        int conflictsBefore = LaunchUpdateDialogAutoConfirmer.conflictArmsForTest();
+        int[] before = LaunchDialogFixtures.armCountsForTest();
+        int portsBefore = LaunchDialogFixtures.portConflictArmsForTest();
+        int conflictsBefore = LaunchDialogFixtures.conflictArmsForTest();
 
         boolean armed = LaunchUpdateDialogAutoConfirmer.armCounted(false, false, true,
             ExternalInfobaseChangesPolicy.OVERRIDE, "Trade", StandaloneServerPortConflictPolicy.CANCEL, //$NON-NLS-1$
@@ -1471,17 +1471,17 @@ public class LaunchUpdateDialogAutoConfirmerTest
         try
         {
             assertTrue("a disarm is owed", armed); //$NON-NLS-1$
-            assertEquals(before[2] + 1, LaunchUpdateDialogAutoConfirmer.armCountsForTest()[2]);
-            assertEquals(portsBefore + 1, LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
-            assertEquals(conflictsBefore + 1, LaunchUpdateDialogAutoConfirmer.conflictArmsForTest());
+            assertEquals(before[2] + 1, LaunchDialogFixtures.armCountsForTest()[2]);
+            assertEquals(portsBefore + 1, LaunchDialogFixtures.portConflictArmsForTest());
+            assertEquals(conflictsBefore + 1, LaunchDialogFixtures.conflictArmsForTest());
         }
         finally
         {
             LaunchUpdateDialogAutoConfirmer.disarm(false, false, true, ExternalInfobaseChangesPolicy.OVERRIDE,
                 "Trade", StandaloneServerPortConflictPolicy.CANCEL, "Trade server"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        assertArrayEquals(before, LaunchUpdateDialogAutoConfirmer.armCountsForTest());
-        assertEquals(portsBefore, LaunchUpdateDialogAutoConfirmer.portConflictArmsForTest());
-        assertEquals(conflictsBefore, LaunchUpdateDialogAutoConfirmer.conflictArmsForTest());
+        assertArrayEquals(before, LaunchDialogFixtures.armCountsForTest());
+        assertEquals(portsBefore, LaunchDialogFixtures.portConflictArmsForTest());
+        assertEquals(conflictsBefore, LaunchDialogFixtures.conflictArmsForTest());
     }
 }

@@ -21,8 +21,9 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.SseStreamRegistry;
+import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
 
 /**
  * Preset provenance regressions using in-memory stores, with no running EDT or preference files.
@@ -247,15 +248,18 @@ public class ToolSettingsProvenanceTest
                     before.removeAll(entry.getValue());
                 }
             }
+            Set<String> expected = new HashSet<>(ToolPreset.CODE_REVIEW.getDisabledTools());
             if (version < 5)
             {
                 before.remove("launch");
                 before.add("debug_launch");
+                expected.remove("launch");
+                expected.add("debug_launch");
             }
             PreferenceStore legacy = stored(before, version);
             ToolSettingsService.ensureMigratedForTest(legacy);
             assertEquals("legacy version " + version,
-                ToolPreset.CODE_REVIEW.getDisabledTools(), disabled(legacy));
+                expected, disabled(legacy));
             assertEquals("legacy version " + version, "code-review", legacy.getString(PRESET_ID));
         }
     }

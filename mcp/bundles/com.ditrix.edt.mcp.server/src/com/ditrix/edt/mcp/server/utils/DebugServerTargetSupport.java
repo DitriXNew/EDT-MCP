@@ -18,14 +18,14 @@ import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IStackFrame;
 import org.eclipse.debug.core.model.IThread;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.debug.core.model.IRuntimeDebugTargetThread;
 import com._1c.g5.v8.dt.debug.model.base.data.DebugTargetType;
 import com._1c.g5.v8.dt.debug.model.base.data.DebugTargetTypeUtil;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * Bridges EDT's 1C-native debug-server targets (the ones a breakpoint actually
- * suspends on when code runs <em>server-side</em> during {@code debug_yaxunit_tests},
+ * suspends on when code runs <em>server-side</em> during {@code run_yaxunit_tests(debug=true)},
  * or that a user started from the EDT UI via "Debug As") into the generic Eclipse
  * debug model the MCP debug tools already speak.
  *
@@ -74,7 +74,7 @@ import com.ditrix.edt.mcp.server.Activator;
  * <h2>Reflection boundary</h2>
  * Only the <em>discovery</em> of the targets is reflective — obtaining the
  * {@code IRuntimeDebugClientTargetManager} (an OSGi service looked up by class
- * name in {@link Activator#getRuntimeDebugClientTargetManager()}) and calling
+ * name in {@link EdtAccess.Applications#getRuntimeDebugClientTargetManager()}) and calling
  * its {@code listDebugTargets()}. Each returned element is then cast straight to
  * {@link IDebugTarget}; from that point on no reflection is needed.
  */
@@ -205,9 +205,8 @@ public final class DebugServerTargetSupport
     private static List<ServerTarget> listManagedTargets()
     {
         List<ServerTarget> out = new ArrayList<>();
-        Object manager = Activator.getDefault() != null
-            ? Activator.getDefault().getRuntimeDebugClientTargetManager()
-            : null;
+        var services = EdtAccess.applications();
+        Object manager = services == null ? null : services.getRuntimeDebugClientTargetManager();
         if (manager == null)
         {
             return out;
@@ -243,7 +242,7 @@ public final class DebugServerTargetSupport
         }
         catch (Throwable e)
         {
-            Activator.logError("Error enumerating debug-server targets", e); //$NON-NLS-1$
+            Log.error("Error enumerating debug-server targets", e); //$NON-NLS-1$
         }
         return out;
     }
@@ -562,6 +561,11 @@ public final class DebugServerTargetSupport
         String bare = applicationId.startsWith(SERVER_APP_ID_PREFIX)
             ? applicationId.substring(SERVER_APP_ID_PREFIX.length())
             : applicationId;
+        return matchesApplicationTarget(st, applicationId, bare);
+    }
+
+    private static boolean matchesApplicationTarget(ServerTarget st, String applicationId, String bare)
+    {
         if (applicationId.equals(st.applicationId)
             || (st.applicationId != null && st.applicationId.equals(SERVER_APP_ID_PREFIX + bare))
             || bare.equals(st.application)
@@ -907,6 +911,12 @@ public final class DebugServerTargetSupport
         }
         m.put("threadCount", threadCount); //$NON-NLS-1$
         m.put("suspended", anySuspended); //$NON-NLS-1$
+        return appendSuspensionDetails(m, suspendedAt, suspendedThreadName);
+    }
+
+    private static Map<String, Object> appendSuspensionDetails(Map<String, Object> m, String suspendedAt,
+        String suspendedThreadName)
+    {
         if (suspendedAt != null)
         {
             m.put("suspendedAt", suspendedAt); //$NON-NLS-1$

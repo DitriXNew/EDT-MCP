@@ -100,7 +100,7 @@ public class EditorNavigationTest
             assertEquals(saved.length(), document.getLineOffset(1));
             IFile file = diskFile(saved);
             assertEquals("Disk line reader omits the final empty document line", 1,
-                BslModuleUtils.readFileLines(file).size());
+                BslModuleText.readFileLines(file).size());
             ITextEditor editor = editor(document);
             EditorNavigation.openModule(new EditorNavigation.Request("Project", null, MODULE, 2, null),
                 file, openedFile -> editor);

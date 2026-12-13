@@ -20,7 +20,8 @@ import org.eclipse.core.resources.IResourceChangeListener;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.tags.model.Tag;
 import com.ditrix.edt.mcp.server.tags.model.TagStorage;
 
@@ -67,7 +68,7 @@ public class TagService implements IResourceChangeListener {
 
     /** Returns the service, or null when the plugin is not running (get_tags runs headless too). */
     public static TagService getInstanceIfAvailable() {
-        return Activator.getDefault() == null
+        return PluginState.current() == null
             ? null : getInstance();
     }
 
@@ -390,7 +391,7 @@ public class TagService implements IResourceChangeListener {
             try {
                 listener.onTagsChanged(project);
             } catch (Exception e) {
-                Activator.logError("Error notifying tag change listener", e);
+                Log.error("Error notifying tag change listener", e);
             }
         }
     }
@@ -400,7 +401,7 @@ public class TagService implements IResourceChangeListener {
             try {
                 listener.onAssignmentsChanged(project, objectFqn);
             } catch (Exception e) {
-                Activator.logError("Error notifying tag change listener", e);
+                Log.error("Error notifying tag change listener", e);
             }
         }
     }
@@ -426,7 +427,7 @@ public class TagService implements IResourceChangeListener {
                 return true;
             });
         } catch (CoreException e) {
-            Activator.logError("Error processing resource change", e);
+            Log.error("Error processing resource change", e);
         }
     }
 

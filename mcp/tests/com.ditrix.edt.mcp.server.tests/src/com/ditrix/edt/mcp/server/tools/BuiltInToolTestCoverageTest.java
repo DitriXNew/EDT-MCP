@@ -11,10 +11,23 @@ import static org.junit.Assert.assertTrue;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.After;
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.tools.extension.SetExtensionBaseProjectToolTest;
+import com.ditrix.edt.mcp.server.tools.fileexport.ExportConfigurationToFileToolTest;
+import com.ditrix.edt.mcp.server.tools.impl.CreateInfobaseTool;
+import com.ditrix.edt.mcp.server.tools.impl.DeleteInfobaseTool;
+import com.ditrix.edt.mcp.server.tools.impl.ExportConfigurationToFileTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetProjectErrorsTool;
+import com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool;
+import com.ditrix.edt.mcp.server.tools.infobase.CreateInfobaseToolTest;
+import com.ditrix.edt.mcp.server.tools.infobase.DeleteInfobaseToolTest;
+import com.ditrix.edt.mcp.server.tools.problems.GetProjectErrorsToolTest;
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 
 /**
  * Coverage ratchet: every registered {@link IMcpTool} must have a corresponding
@@ -29,6 +42,14 @@ import org.junit.Test;
  */
 public class BuiltInToolTestCoverageTest
 {
+    // These suites also exercise package-private behavior in the tool's owning service.
+    private static final Map<Class<? extends IMcpTool>, Class<?>> SERVICE_PACKAGE_TESTS = Map.of(
+        CreateInfobaseTool.class, CreateInfobaseToolTest.class,
+        DeleteInfobaseTool.class, DeleteInfobaseToolTest.class,
+        ExportConfigurationToFileTool.class, ExportConfigurationToFileToolTest.class,
+        GetProjectErrorsTool.class, GetProjectErrorsToolTest.class,
+        SetExtensionBaseProjectTool.class, SetExtensionBaseProjectToolTest.class);
+
     /**
      * Tools with no {@code XxxToolTest}. RATCHET: a newly added tool that ships
      * without a test fails {@link #everyRegisteredToolHasATestOrIsAllowlisted}
@@ -54,8 +75,7 @@ public class BuiltInToolTestCoverageTest
         for (IMcpTool tool : registry.getAllTools())
         {
             String simpleName = tool.getClass().getSimpleName();
-            String testClassFqn = tool.getClass().getName() + "Test"; //$NON-NLS-1$
-            if (!classExists(testClassFqn) && !KNOWN_UNTESTED.contains(simpleName))
+            if (!hasTest(tool.getClass()) && !KNOWN_UNTESTED.contains(simpleName))
             {
                 missing.add(simpleName);
             }
@@ -76,12 +96,14 @@ public class BuiltInToolTestCoverageTest
         BuiltInToolRegistrar.registerAll(registry);
 
         Set<String> registeredSimpleNames = new HashSet<>();
+        Set<Class<? extends IMcpTool>> serviceTests = new HashSet<>(SERVICE_PACKAGE_TESTS.keySet());
         List<String> nowTested = new ArrayList<>();
         for (IMcpTool tool : registry.getAllTools())
         {
             String simpleName = tool.getClass().getSimpleName();
             registeredSimpleNames.add(simpleName);
-            if (KNOWN_UNTESTED.contains(simpleName) && classExists(tool.getClass().getName() + "Test")) //$NON-NLS-1$
+            serviceTests.remove(tool.getClass());
+            if (KNOWN_UNTESTED.contains(simpleName) && hasTest(tool.getClass()))
             {
                 nowTested.add(simpleName);
             }
@@ -99,6 +121,15 @@ public class BuiltInToolTestCoverageTest
         }
         assertTrue("KNOWN_UNTESTED has entries that are not registered tools (typo / removed tool?): " //$NON-NLS-1$
             + unknown, unknown.isEmpty());
+        assertTrue("Service-package tests list tools that are no longer registered: " + serviceTests, //$NON-NLS-1$
+            serviceTests.isEmpty());
+    }
+
+    private static boolean hasTest(Class<? extends IMcpTool> tool)
+    {
+        Class<?> serviceTest = SERVICE_PACKAGE_TESTS.get(tool);
+        return serviceTest == null ? classExists(tool.getName() + "Test") //$NON-NLS-1$
+            : serviceTest.getSimpleName().equals(tool.getSimpleName() + "Test"); //$NON-NLS-1$
     }
 
     private static boolean classExists(String fqn)

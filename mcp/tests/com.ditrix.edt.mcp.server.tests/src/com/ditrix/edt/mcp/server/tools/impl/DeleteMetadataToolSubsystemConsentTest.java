@@ -24,6 +24,7 @@ import org.eclipse.core.resources.IProject;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.MdClassDelete;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
@@ -94,7 +95,7 @@ public class DeleteMetadataToolSubsystemConsentTest
     private ConsentPreview confirm(Subsystem target, String fqn, boolean force)
     {
         String container = target == a ? "Configuration" : "Subsystem.A";
-        String json = tool.prepareMdClassDelete(project, fqn, target, container,
+        String json = new MdClassDelete(tool).prepareMdClassDelete(project, fqn, target, container,
             true, force, service, resolution);
         JsonObject result = JsonParser.parseString(json).getAsJsonObject();
         assertFalse("rejecting human consent must prevent deletion: " + json,
@@ -146,7 +147,7 @@ public class DeleteMetadataToolSubsystemConsentTest
     public void testConfirmIncludesGrandchildAddedAfterPreview()
     {
         Subsystem b = subsystem("B", a);
-        String json = tool.prepareMdClassDelete(project, "Subsystem.A", a, "Configuration",
+        String json = new MdClassDelete(tool).prepareMdClassDelete(project, "Subsystem.A", a, "Configuration",
             false, false, service, resolution);
         JsonObject result = JsonParser.parseString(json).getAsJsonObject();
         assertTrue(json, result.get("success").getAsBoolean());

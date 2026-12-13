@@ -2,14 +2,17 @@
 // Copyright (C) 2025-2026 DitriX
 package com.ditrix.edt.mcp.server.transport;
 
+import com.ditrix.edt.mcp.server.ipc.*;
 import static org.junit.Assert.*;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Path;
 import java.util.List;
+
 import org.junit.Test;
+
 import com.ditrix.edt.mcp.server.TestFrames;
-import com.ditrix.edt.mcp.server.ipc.*;
 import com.ditrix.edt.mcp.server.tools.HostToolCapabilities;
 import com.google.gson.*;
 
@@ -65,7 +68,7 @@ public class HeadlessBootstrapTest extends StdioTestSupport
         String previous = System.getProperty("eclipse.application");
         try {
             for (boolean hostHeadless : new boolean[]{false, true}) {
-                System.setProperty("eclipse.application", hostHeadless ? com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID : "org.eclipse.ui.ide.workbench");
+                System.setProperty("eclipse.application", hostHeadless ? com.ditrix.edt.mcp.server.host.HostKind.APPLICATION_ID : "org.eclipse.ui.ide.workbench");
                 tools.replaceAll(List.of(new com.ditrix.edt.mcp.server.tools.IMcpTool() {
                     public String getName() { return "open_editor"; }
                     public String getDescription() { return "Mixed-mode sentinel"; }
@@ -75,7 +78,7 @@ public class HeadlessBootstrapTest extends StdioTestSupport
                 var endpoint = registry(); var catalog = catalog(); var output = new ByteArrayOutputStream();
                 catalog.getAsJsonObject("tools").getAsJsonArray("tools").get(0).getAsJsonObject().addProperty("name", "open_editor");
                 JsonObject caps = new JsonObject(); caps.addProperty("open_editor", "WINDOWED_ONLY"); catalog.add("hostCapabilities", caps);
-                try (var listener = new IpcListener(endpoint, "test");
+                try (var listener = TestIpcListeners.open(endpoint);
                      var bootstrap = new StdioBootstrap(() -> endpoint, () -> { fail("Never start a second EDT"); return null; }, output, catalog, !hostHeadless)) {
                     bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized()); bootstrap.accept(TestFrames.call("2", "open_editor"));
                     awaitOutput(output, hostHeadless ? "Remove -headless" : "windowed-sentinel");

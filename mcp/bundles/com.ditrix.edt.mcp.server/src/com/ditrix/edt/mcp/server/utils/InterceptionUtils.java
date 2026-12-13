@@ -17,13 +17,13 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.Resource;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.bsl.common.IModuleExtensionService;
 import com._1c.g5.v8.dt.bsl.common.IModuleExtensionServiceProvider;
 import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.model.Pragma;
 import com._1c.g5.v8.dt.lcore.util.CaseInsensitiveString;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * Surfaces 1C configuration-extension METHOD interception in BSL code output: when
@@ -109,7 +109,7 @@ public final class InterceptionUtils
         }
         catch (RuntimeException e)
         {
-            Activator.logWarning("read_method_source: interception footer unavailable: " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("read_method_source: interception footer unavailable: " + e.getMessage()); //$NON-NLS-1$
             return null;
         }
     }
@@ -162,7 +162,7 @@ public final class InterceptionUtils
         }
         catch (RuntimeException e)
         {
-            Activator.logWarning("module interception footer unavailable: " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("module interception footer unavailable: " + e.getMessage()); //$NON-NLS-1$
             return null;
         }
     }

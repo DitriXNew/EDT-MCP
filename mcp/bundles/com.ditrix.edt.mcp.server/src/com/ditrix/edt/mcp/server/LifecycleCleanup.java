@@ -5,7 +5,7 @@ package com.ditrix.edt.mcp.server;
 import java.util.List;
 import java.util.function.BiConsumer;
 
-import com.ditrix.edt.mcp.server.utils.Log;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.RestartEvidenceSource;
 
 /** Generalizes the restart source's closeAfter guarantee to all independently owned resources. */

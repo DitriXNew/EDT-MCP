@@ -15,6 +15,8 @@ import java.util.Set;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
+
 /**
  * {@code getVisibleTools()} with progressive disclosure OFF (the headless default:
  * no Activator/preference store) must equal {@code getEnabledTools()} — the

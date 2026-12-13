@@ -14,6 +14,7 @@ import java.util.List;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;

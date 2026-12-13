@@ -26,6 +26,8 @@ import org.eclipse.emf.ecore.EClass;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreationModel;
+import com.ditrix.edt.mcp.server.tools.metadata.write.MemberTypeDefaults;
 import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
@@ -61,7 +63,7 @@ public class CreateMetadataToolSessionParameterTypeTest
         SessionParameter parameter = MdClassFactory.eINSTANCE.createSessionParameter();
         doReturn(parameter).when(factory).create(MdClassPackage.Literals.SESSION_PARAMETER, project);
 
-        MdObject created = CreateMetadataTool.newTopObject(factory, MdClassPackage.Literals.SESSION_PARAMETER,
+        MdObject created = CreationModel.newTopObject(factory, MdClassPackage.Literals.SESSION_PARAMETER,
             project, "Param", typeProvider); //$NON-NLS-1$
 
         assertSame(parameter, created);
@@ -83,7 +85,7 @@ public class CreateMetadataToolSessionParameterTypeTest
         constant.setType(initializerType);
         doReturn(constant).when(factory).create(MdClassPackage.Literals.CONSTANT, project);
 
-        MdObject created = CreateMetadataTool.newTopObject(factory, MdClassPackage.Literals.CONSTANT,
+        MdObject created = CreationModel.newTopObject(factory, MdClassPackage.Literals.CONSTANT,
             project, "C", typeProvider); //$NON-NLS-1$
 
         assertSame(constant, created);
@@ -98,12 +100,12 @@ public class CreateMetadataToolSessionParameterTypeTest
         MdObject catalog = MdClassFactory.eINSTANCE.createCatalog();
         doReturn(catalog).when(factory).create(MdClassPackage.Literals.CATALOG, project);
 
-        MdObject created = CreateMetadataTool.newTopObject(factory, MdClassPackage.Literals.CATALOG,
+        MdObject created = CreationModel.newTopObject(factory, MdClassPackage.Literals.CATALOG,
             project, "Goods", null); //$NON-NLS-1$
 
         assertSame(catalog, created);
         assertEquals("Goods", created.getName()); //$NON-NLS-1$
-        assertFalse(CreateMetadataTool.carriesMandatoryType(created.eClass()));
+        assertFalse(MemberTypeDefaults.carriesMandatoryType(created.eClass()));
         verify(factory).create(MdClassPackage.Literals.CATALOG, project);
         verify(factory, never()).create(any(EClass.class), any(Version.class));
     }
@@ -113,18 +115,18 @@ public class CreateMetadataToolSessionParameterTypeTest
     {
         Subsystem subsystem = MdClassFactory.eINSTANCE.createSubsystem();
         doReturn(subsystem).when(factory).create(MdClassPackage.Literals.SUBSYSTEM, project);
-        IEObjectProvider provider = CreateMetadataTool.typeProviderFor(MdClassPackage.Literals.SUBSYSTEM,
+        IEObjectProvider provider = MemberTypeDefaults.typeProviderFor(MdClassPackage.Literals.SUBSYSTEM,
             Version.LATEST);
         assertNull(provider);
 
-        MdObject created = CreateMetadataTool.newTopObject(factory, MdClassPackage.Literals.SUBSYSTEM,
+        MdObject created = CreationModel.newTopObject(factory, MdClassPackage.Literals.SUBSYSTEM,
             project, "Child", provider); //$NON-NLS-1$
 
         assertSame(subsystem, created);
         assertEquals("Child", subsystem.getName()); //$NON-NLS-1$
         assertNull("the caller attaches the detached subsystem to its parent", subsystem.getParentSubsystem()); //$NON-NLS-1$
         assertTrue(subsystem.getSubsystems().isEmpty());
-        assertFalse(CreateMetadataTool.carriesMandatoryType(created.eClass()));
+        assertFalse(MemberTypeDefaults.carriesMandatoryType(created.eClass()));
         verify(factory).create(MdClassPackage.Literals.SUBSYSTEM, project);
         verify(factory, never()).create(any(EClass.class), any(Version.class));
     }
@@ -137,7 +139,7 @@ public class CreateMetadataToolSessionParameterTypeTest
 
         try
         {
-            CreateMetadataTool.newTopObject(factory, MdClassPackage.Literals.SESSION_PARAMETER,
+            CreationModel.newTopObject(factory, MdClassPackage.Literals.SESSION_PARAMETER,
                 project, "P", null); //$NON-NLS-1$
             fail("a missing platform type provider must roll back the create"); //$NON-NLS-1$
         }
@@ -153,7 +155,7 @@ public class CreateMetadataToolSessionParameterTypeTest
     @Test
     public void testAFactoryThatDeclinesTheTopObjectStillReturnsNull()
     {
-        assertNull(CreateMetadataTool.newTopObject(factory, MdClassPackage.Literals.SESSION_PARAMETER,
+        assertNull(CreationModel.newTopObject(factory, MdClassPackage.Literals.SESSION_PARAMETER,
             project, "Missing", typeProvider)); //$NON-NLS-1$
         verify(typeProvider, never()).createProxy(anyString());
     }
@@ -161,12 +163,12 @@ public class CreateMetadataToolSessionParameterTypeTest
     @Test
     public void testTheDefaultTypeSpecOfASessionParameterIsString10()
     {
-        assertTrue(CreateMetadataTool.carriesMandatoryType(MdClassPackage.Literals.SESSION_PARAMETER));
+        assertTrue(MemberTypeDefaults.carriesMandatoryType(MdClassPackage.Literals.SESSION_PARAMETER));
         assertEquals(JsonParser.parseString("{types:[{kind:'String',length:10}]}"), //$NON-NLS-1$
-            CreateMetadataTool.defaultTypeSpec(MdClassPackage.Literals.SESSION_PARAMETER));
-        assertNotNull(CreateMetadataTool.typeProviderFor(MdClassPackage.Literals.SESSION_PARAMETER, Version.LATEST));
-        assertNull(CreateMetadataTool.typeProviderFor(MdClassPackage.Literals.SESSION_PARAMETER, null));
-        assertNull(CreateMetadataTool.typeProviderFor(MdClassPackage.Literals.CATALOG, Version.LATEST));
+            MemberTypeDefaults.defaultTypeSpec(MdClassPackage.Literals.SESSION_PARAMETER));
+        assertNotNull(MemberTypeDefaults.typeProviderFor(MdClassPackage.Literals.SESSION_PARAMETER, Version.LATEST));
+        assertNull(MemberTypeDefaults.typeProviderFor(MdClassPackage.Literals.SESSION_PARAMETER, null));
+        assertNull(MemberTypeDefaults.typeProviderFor(MdClassPackage.Literals.CATALOG, Version.LATEST));
     }
 
     @Test

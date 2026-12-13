@@ -29,7 +29,7 @@ public class SpreadsheetContentTargetTest
 
     private static SpreadsheetContentTarget.Identity target()
     {
-        return new SpreadsheetContentTarget.Identity(17L, FormElementWriter.parse(FQN), FQN);
+        return new SpreadsheetContentTarget.Identity(17L, FormMemberAddress.parse(FQN), FQN);
     }
 
     private static com._1c.g5.v8.dt.form.model.Form form()

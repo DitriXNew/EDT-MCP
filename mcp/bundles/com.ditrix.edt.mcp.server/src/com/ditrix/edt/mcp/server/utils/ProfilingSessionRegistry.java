@@ -100,7 +100,7 @@ public final class ProfilingSessionRegistry
         if (target.isTerminated()) { return true; }
         org.eclipse.debug.core.ILaunch launch = target.getLaunch();
         return launch == null || launch.isTerminated()
-            || !registered.test(launch) && com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils.clientExited(launch);
+            || !registered.test(launch) && com.ditrix.edt.mcp.server.utils.LaunchSessionLookup.clientExited(launch);
     }
 
     /** Whether any application has a tracked profiling owner. */

@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormBatchRules;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberPreparation;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
 
 import static org.junit.Assert.assertEquals;
@@ -58,7 +60,7 @@ public class ModifyMetadataToolAdjustableAndUseAlwaysTest
     public void testRoleValuesResolveEveryRoleInBothLanguagesBeforeWriting()
     {
         Configuration config = configWithRoles("Manager", RU_MANAGER, "Clerk"); //$NON-NLS-1$ //$NON-NLS-2$
-        List<ModifyMetadataTool.HolderChange> prepared = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> prepared = new ArrayList<>();
         String verdict = verdict(config, formAttribute("Price"), "view", //$NON-NLS-1$ //$NON-NLS-2$
             "{\"common\": false, \"roles\": {\"Role.Manager\": true, \"" + RU_ROLE + "." + RU_MANAGER //$NON-NLS-1$ //$NON-NLS-2$
                 + "\": \"false\", \"clerk\": \"default\"}}", prepared); //$NON-NLS-1$
@@ -80,7 +82,7 @@ public class ModifyMetadataToolAdjustableAndUseAlwaysTest
     @Test
     public void testOnlyRolesKeepsTheStoredCommon()
     {
-        List<ModifyMetadataTool.HolderChange> prepared = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> prepared = new ArrayList<>();
         assertNull(verdict(configWithRoles("Manager"), formAttribute("Price"), "edit", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "{\"roles\": {\"Manager\": false}}", prepared)); //$NON-NLS-1$
         assertNull("no 'common' means keep the stored one", //$NON-NLS-1$
@@ -90,7 +92,7 @@ public class ModifyMetadataToolAdjustableAndUseAlwaysTest
     @Test
     public void testThePlainBooleanStillAddressesCommonOnly()
     {
-        List<ModifyMetadataTool.HolderChange> prepared = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> prepared = new ArrayList<>();
         JsonObject prop = new JsonObject();
         prop.addProperty("name", "view"); //$NON-NLS-1$ //$NON-NLS-2$
         prop.addProperty("value", false); //$NON-NLS-1$
@@ -140,7 +142,7 @@ public class ModifyMetadataToolAdjustableAndUseAlwaysTest
         platform.field("ConstantsSet.UseReport", null, UseAlways.Unchecked); //$NON-NLS-1$
         platform.install();
         FormAttribute set = attributeInForm("ConstantsSet", "ConstantsSet"); //$NON-NLS-1$ //$NON-NLS-2$
-        List<ModifyMetadataTool.HolderChange> prepared = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> prepared = new ArrayList<>();
 
         String verdict = verdict(null, set, "useAlways", "{\"ConstantsSet.useReport\": true}", prepared); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -185,11 +187,11 @@ public class ModifyMetadataToolAdjustableAndUseAlwaysTest
         retype.addProperty("name", "type"); //$NON-NLS-1$ //$NON-NLS-2$
         retype.add("value", JsonParser.parseString("{\"types\": [{\"kind\": \"String\"}]}")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String err = ModifyMetadataTool.useAlwaysWithRetypeError(Arrays.asList(useAlways, retype));
+        String err = FormBatchRules.useAlwaysWithRetypeError(Arrays.asList(useAlways, retype));
         assertNotNull(err);
         assertTrue(err, err.contains("Change the type first")); //$NON-NLS-1$
-        assertNull(ModifyMetadataTool.useAlwaysWithRetypeError(List.of(useAlways)));
-        assertNull(ModifyMetadataTool.useAlwaysWithRetypeError(List.of(retype)));
+        assertNull(FormBatchRules.useAlwaysWithRetypeError(List.of(useAlways)));
+        assertNull(FormBatchRules.useAlwaysWithRetypeError(List.of(retype)));
     }
 
     @Test
@@ -205,7 +207,7 @@ public class ModifyMetadataToolAdjustableAndUseAlwaysTest
     // ---- helpers ---------------------------------------------------------------------------------
 
     private static String verdict(Configuration config, org.eclipse.emf.ecore.EObject member, String name,
-        String json, List<ModifyMetadataTool.HolderChange> prepared)
+        String json, List<FormMemberPreparation.HolderChange> prepared)
     {
         JsonObject prop = new JsonObject();
         prop.addProperty("name", name); //$NON-NLS-1$

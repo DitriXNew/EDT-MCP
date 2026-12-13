@@ -11,7 +11,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.sun.jna.Memory;
 import com.sun.jna.Native;
 import com.sun.jna.Pointer;
@@ -115,20 +115,7 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
         WindowsIsolatedClient owner = new WindowsIsolatedClient(jobs, desktops, kernel);
         try
         {
-            String name = "EDT_MCP_" + UUID.randomUUID().toString().replace("-", "");
-            owner.desktop = desktops.CreateDesktopW(
-                new WString(name), null, null, 0, 0x01ff, null);
-            if (owner.desktop == null) { throw WindowsNative.failure("CreateDesktopW"); }
-            owner.job = jobs.CreateJobObjectW(null, null);
-            if (owner.job == null) { throw WindowsNative.failure("CreateJobObjectW"); }
-            ExtendedLimits limits = new ExtendedLimits();
-            limits.basic.flags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            limits.write();
-            if (!jobs.SetInformationJobObject(owner.job, 9, limits.getPointer(), limits.size()))
-            {
-                throw WindowsNative.failure("SetInformationJobObject");
-            }
-            owner.create(command, "WinSta0\\" + name);
+            owner.new Startup().start(command);
             return owner;
         }
         catch (RuntimeException | Error e)
@@ -139,69 +126,84 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
         }
     }
 
-    private void create(List<String> command, String desktopName)
+    /** Own each handle as soon as it is acquired so the common close path can unwind failures. */
+    private final class Startup
     {
-        try (Memory size = new Memory(Native.SIZE_T_SIZE))
+        void start(List<String> command)
         {
-            size.clear();
-            jobs.InitializeProcThreadAttributeList(null, 1, 0, size);
-            long bytes = Native.SIZE_T_SIZE == 8 ? size.getLong(0) : Integer.toUnsignedLong(size.getInt(0));
-            if (bytes == 0) { throw WindowsNative.failure("InitializeProcThreadAttributeList size"); }
-            try (Memory attributes = new Memory(bytes); Memory jobHandles = new Memory(Native.POINTER_SIZE))
+            String name = "EDT_MCP_" + UUID.randomUUID().toString().replace("-", "");
+            desktop = desktops.CreateDesktopW(
+                new WString(name), null, null, 0, 0x01ff, null);
+            if (desktop == null) { throw WindowsNative.failure("CreateDesktopW"); }
+            job = jobs.CreateJobObjectW(null, null);
+            if (job == null) { throw WindowsNative.failure("CreateJobObjectW"); }
+            configureJob();
+            create(command, "WinSta0\\" + name);
+        }
+
+        private void configureJob()
+        {
+            ExtendedLimits limits = new ExtendedLimits();
+            limits.basic.flags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            limits.write();
+            if (!jobs.SetInformationJobObject(job, 9, limits.getPointer(), limits.size()))
             {
-                if (!jobs.InitializeProcThreadAttributeList(attributes, 1, 0, size))
-                {
-                    throw WindowsNative.failure("InitializeProcThreadAttributeList");
-                }
-                try
-                {
-                    jobHandles.setPointer(0, job.getPointer());
-                    if (!jobs.UpdateProcThreadAttribute(attributes, 0, new ULONG_PTR(0x0002000d),
-                        jobHandles, new SIZE_T(Native.POINTER_SIZE), null, null))
-                    {
-                        throw WindowsNative.failure("PROC_THREAD_ATTRIBUTE_JOB_LIST (requires Windows 10 or newer)");
-                    }
-                    StartupInfoEx startup = new StartupInfoEx();
-                    startup.startup.cb = new DWORD(startup.size());
-                    startup.startup.lpDesktop = desktopName;
-                    startup.attributes = attributes;
-                    PROCESS_INFORMATION info = new PROCESS_INFORMATION();
-                    char[] mutable = Native.toCharArray(commandLine(command));
-                    if (!jobs.CreateProcessW(new WString(command.get(0)), mutable, null, null, false,
-                        0x00080000 | 0x08000000, null, null, startup, info))
-                    {
-                        throw WindowsNative.failure("CreateProcessW on the isolated desktop");
-                    }
-                    process = info.hProcess;
-                    pid = info.dwProcessId.longValue();
-                    kernel.CloseHandle(info.hThread);
-                }
-                finally { jobs.DeleteProcThreadAttributeList(attributes); }
+                throw WindowsNative.failure("SetInformationJobObject");
             }
+        }
+
+        private void create(List<String> command, String desktopName)
+        {
+            try (Memory size = new Memory(Native.SIZE_T_SIZE))
+            {
+                size.clear();
+                jobs.InitializeProcThreadAttributeList(null, 1, 0, size);
+                long bytes = Native.SIZE_T_SIZE == 8 ? size.getLong(0) : Integer.toUnsignedLong(size.getInt(0));
+                if (bytes == 0) { throw WindowsNative.failure("InitializeProcThreadAttributeList size"); }
+                try (Memory attributes = new Memory(bytes); Memory jobHandles = new Memory(Native.POINTER_SIZE))
+                {
+                    if (!jobs.InitializeProcThreadAttributeList(attributes, 1, 0, size))
+                    {
+                        throw WindowsNative.failure("InitializeProcThreadAttributeList");
+                    }
+                    try
+                    {
+                        jobHandles.setPointer(0, job.getPointer());
+                        if (!jobs.UpdateProcThreadAttribute(attributes, 0, new ULONG_PTR(0x0002000d),
+                            jobHandles, new SIZE_T(Native.POINTER_SIZE), null, null))
+                        {
+                            throw WindowsNative.failure("PROC_THREAD_ATTRIBUTE_JOB_LIST (requires Windows 10 or newer)");
+                        }
+                        launch(command, desktopName, attributes);
+                    }
+                    finally { jobs.DeleteProcThreadAttributeList(attributes); }
+                }
+            }
+        }
+
+        private void launch(List<String> command, String desktopName, Pointer attributes)
+        {
+            StartupInfoEx startup = new StartupInfoEx();
+            startup.startup.cb = new DWORD(startup.size());
+            startup.startup.lpDesktop = desktopName;
+            startup.attributes = attributes;
+            PROCESS_INFORMATION info = new PROCESS_INFORMATION();
+            char[] mutable = Native.toCharArray(commandLine(command));
+            if (!jobs.CreateProcessW(new WString(command.get(0)), mutable, null, null, false,
+                0x00080000 | 0x08000000, null, null, startup, info))
+            {
+                throw WindowsNative.failure("CreateProcessW on the isolated desktop");
+            }
+            process = info.hProcess;
+            pid = info.dwProcessId.longValue();
+            kernel.CloseHandle(info.hThread);
         }
     }
 
     /** Windows argv quoting, including empty arguments and trailing backslashes. */
     public static String commandLine(List<String> arguments)
     {
-        List<String> quoted = new ArrayList<>();
-        for (String argument : arguments)
-        {
-            boolean needsQuotes = argument.isEmpty() || argument.indexOf(' ') >= 0 || argument.indexOf('\t') >= 0;
-            StringBuilder value = new StringBuilder(needsQuotes ? "\"" : "");
-            int backslashes = 0;
-            for (char ch : argument.toCharArray())
-            {
-                if (ch == '\\') { backslashes++; continue; }
-                value.append("\\".repeat(ch == '"' ? backslashes * 2 + 1 : backslashes));
-                backslashes = 0;
-                value.append(ch);
-            }
-            value.append("\\".repeat(needsQuotes ? backslashes * 2 : backslashes));
-            if (needsQuotes) { value.append('"'); }
-            quoted.add(value.toString());
-        }
-        return String.join(" ", quoted);
+        return arguments.stream().map(WindowsCommandLine::quote).collect(java.util.stream.Collectors.joining(" "));
     }
 
     @Override public long pid() { return pid; }
@@ -289,75 +291,12 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
             }
         }
         closing = true;
-        try { release(); }
+        try { new Release().release(); }
         finally
         {
             closing = false;
             notifyAll();
         }
-    }
-
-    /** Synchronized on its own: the {@code wait(20)} below needs this client's monitor, whoever calls it. */
-    private synchronized void release()
-    {
-        RuntimeException failure = null;
-        if (job != null)
-        {
-            try
-            {
-                if (!jobs.TerminateJobObject(job, 1)) { throw WindowsNative.failure("TerminateJobObject"); }
-                try (Memory accounting = new Memory(48))
-                {
-                    long deadline = System.nanoTime() + 5_000_000_000L;
-                    while (true)
-                    {
-                        if (!jobs.QueryInformationJobObject(job, 1, accounting, 48, null))
-                        {
-                            throw WindowsNative.failure("QueryInformationJobObject");
-                        }
-                        if (accounting.getInt(40) == 0) { break; }
-                        if (System.nanoTime() >= deadline)
-                        {
-                            throw new IllegalStateException("The isolated Windows job still has active processes; retry terminate_launch.");
-                        }
-                        try { wait(20); }
-                        catch (InterruptedException e)
-                        {
-                            Thread.currentThread().interrupt();
-                            throw new IllegalStateException("Interrupted while terminating the isolated Windows job.", e);
-                        }
-                    }
-                }
-            }
-            catch (RuntimeException e) { failure = e; }
-            // Kill-on-close remains the final barrier even when accounting or explicit termination fails.
-            if (kernel.CloseHandle(job)) { job = null; }
-            else { failure = combine(failure, WindowsNative.failure("CloseHandle(job)")); }
-        }
-        if (process != null)
-        {
-            if (kernel.WaitForSingleObject(process, 5000) == 0)
-            {
-                IntByReference code = new IntByReference();
-                if (kernel.GetExitCodeProcess(process, code)) { exitCode = code.getValue(); }
-            }
-            if (kernel.CloseHandle(process)) { process = null; }
-            else { failure = combine(failure, WindowsNative.failure("CloseHandle(process)")); }
-        }
-        desktopWorkers.removeIf(attached -> !attached.isAlive());
-        if (desktop != null && !desktopWorkers.isEmpty())
-        {
-            // CloseDesktop fails while a thread is attached, so a closer waits for the workers to exit.
-            closeWhenDetached(desktop, List.copyOf(desktopWorkers));
-            desktop = null;
-            desktopWorkers.clear();
-        }
-        else if (desktop != null)
-        {
-            if (desktops.CloseDesktop(desktop)) { desktop = null; }
-            else { failure = combine(failure, WindowsNative.failure("CloseDesktop")); }
-        }
-        if (failure != null) { throw failure; }
     }
 
     private void closeWhenDetached(HANDLE owned, List<Thread> attached)
@@ -376,7 +315,7 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
             if (interrupted) { Thread.currentThread().interrupt(); }
             if (!desktops.CloseDesktop(owned))
             {
-                Activator.logWarning("CloseDesktop failed after the inspection workers exited (Windows error " //$NON-NLS-1$
+                Log.warning("CloseDesktop failed after the inspection workers exited (Windows error " //$NON-NLS-1$
                     + Native.getLastError() + ")."); //$NON-NLS-1$
             }
         }, "EDT-MCP isolated desktop closer"); //$NON-NLS-1$
@@ -384,10 +323,88 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
         closer.start();
     }
 
-    private static RuntimeException combine(RuntimeException first, RuntimeException next)
+    /** Runs on the client monitor, preserving later cleanup failures as suppressed exceptions. */
+    private final class Release
     {
-        if (first == null) { return next; }
-        first.addSuppressed(next);
-        return first;
+        private RuntimeException failure;
+
+        void release()
+        {
+            if (job != null) closeJob();
+            if (process != null) closeProcess();
+            desktopWorkers.removeIf(attached -> !attached.isAlive());
+            if (desktop != null && !desktopWorkers.isEmpty())
+            {
+                // CloseDesktop fails while a thread is attached, so a closer waits for the workers to exit.
+                closeWhenDetached(desktop, List.copyOf(desktopWorkers));
+                desktop = null;
+                desktopWorkers.clear();
+            }
+            else if (desktop != null)
+            {
+                if (desktops.CloseDesktop(desktop)) { desktop = null; }
+                else { failure = combine(failure, WindowsNative.failure("CloseDesktop")); }
+            }
+            if (failure != null) throw failure;
+        }
+
+        private void closeJob()
+        {
+            try { terminateJob(); }
+            catch (RuntimeException e) { failure = e; }
+            // Kill-on-close remains the final barrier even when accounting or explicit termination fails.
+            if (kernel.CloseHandle(job)) { job = null; }
+            else { failure = combine(failure, WindowsNative.failure("CloseHandle(job)")); }
+        }
+
+        private void terminateJob()
+        {
+            if (!jobs.TerminateJobObject(job, 1)) { throw WindowsNative.failure("TerminateJobObject"); }
+            try (Memory accounting = new Memory(48))
+            {
+                long deadline = System.nanoTime() + 5_000_000_000L;
+                while (true)
+                {
+                    if (!jobs.QueryInformationJobObject(job, 1, accounting, 48, null))
+                    {
+                        throw WindowsNative.failure("QueryInformationJobObject");
+                    }
+                    if (accounting.getInt(40) == 0) { break; }
+                    if (System.nanoTime() >= deadline)
+                    {
+                        throw new IllegalStateException("The isolated Windows job still has active processes; retry terminate_launch.");
+                    }
+                    waitForJob();
+                }
+            }
+        }
+
+        private void waitForJob()
+        {
+            try { WindowsIsolatedClient.this.wait(20); }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while terminating the isolated Windows job.", e);
+            }
+        }
+
+        private void closeProcess()
+        {
+            if (kernel.WaitForSingleObject(process, 5000) == 0)
+            {
+                IntByReference code = new IntByReference();
+                if (kernel.GetExitCodeProcess(process, code)) { exitCode = code.getValue(); }
+            }
+            if (kernel.CloseHandle(process)) { process = null; }
+            else { failure = combine(failure, WindowsNative.failure("CloseHandle(process)")); }
+        }
+
+        private static RuntimeException combine(RuntimeException first, RuntimeException next)
+        {
+            if (first == null) { return next; }
+            first.addSuppressed(next);
+            return first;
+        }
     }
 }

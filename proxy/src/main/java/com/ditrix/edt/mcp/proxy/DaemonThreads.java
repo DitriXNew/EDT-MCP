@@ -4,7 +4,7 @@
  * Licensed under AGPL-3.0-or-later
  */
 
-// Mirrors com.ditrix.edt.mcp.server.utils.DaemonThreads of the EDT plugin, which this module does not compile against.
+// Mirrors com.ditrix.edt.mcp.server.host.DaemonThreads of the EDT plugin, which this module does not compile against.
 // Everything but this note and the package line is identical to it; MirroredSourcesTest compares the two files.
 package com.ditrix.edt.mcp.proxy;
 

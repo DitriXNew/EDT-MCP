@@ -15,6 +15,8 @@ import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceRegistration;
 import org.osgi.util.tracker.ServiceTracker;
 
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
@@ -23,6 +25,8 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.utils.BslModuleModels;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
@@ -179,7 +183,7 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
     @Override public ModuleFingerprint moduleFingerprint(String projectName, String modulePath)
     {
         ensureOpen();
-        var file = BslModuleUtils.resolveModuleFile(project(projectName), modulePath);
+        var file = BslModuleFiles.resolveModuleFile(project(projectName), modulePath);
         if (file == null || !file.exists()) { throw new IllegalStateException("Saved module disappeared: " + modulePath); }
         try (var in = file.getContents()) {
             byte[] bytes = in.readAllBytes();
@@ -208,7 +212,7 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
     @Override public Module loadModule(String projectName, String modulePath)
     {
         ensureOpen();
-        return BslModuleUtils.loadModuleForIndex(project(projectName), modulePath);
+        return BslModuleModels.loadModuleForIndex(project(projectName), modulePath);
     }
 
     @Override public Kind kind() { ensureOpen(); return HostKind.current() == HostKind.HEADLESS ? Kind.HEADLESS : Kind.GUI; }

@@ -8,9 +8,13 @@ package com.ditrix.edt.mcp.server.preferences;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
+
 import java.lang.reflect.Field;
+
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.Activator;
 
 public class PreferenceInitializerTest

@@ -14,8 +14,8 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.Test;
 import org.eclipse.core.runtime.jobs.Job;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan;
 import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan.Context;

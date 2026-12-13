@@ -424,6 +424,12 @@ public final class PlatformFailures
                 return new FailureMessage(carriedMessage, null);
             }
         }
+        return nestedFailureMessage(failure, allowNonFailingChildren, status);
+    }
+
+    private static FailureMessage nestedFailureMessage(Throwable failure, boolean allowNonFailingChildren,
+        IStatus status)
+    {
         if (hasChildren(status))
         {
             String fromChildren = statusMessage(status, 0, allowNonFailingChildren);
@@ -533,6 +539,11 @@ public final class PlatformFailures
         {
             return own;
         }
+        return matchChildStatus(status, filter, depth, own);
+    }
+
+    private static String matchChildStatus(IStatus status, Predicate<String> filter, int depth, String own)
+    {
         IStatus[] children = status.getChildren();
         if (children != null)
         {
@@ -705,6 +716,12 @@ public final class PlatformFailures
             return null;
         }
         visitedStatuses.put(status, Integer.valueOf(depth));
+        return childStatusMessage(status, depth, allowNonFailingChildren, visitedStatuses);
+    }
+
+    private static String childStatusMessage(IStatus status, int depth,
+        boolean allowNonFailingChildren, IdentityHashMap<IStatus, Integer> visitedStatuses)
+    {
         // CHILDREN FIRST when there are any. EDT wraps its results in a MultiStatus whose own
         // message is the generic headline ("Database update failed") while the reason — the busy
         // port, the rejected object — sits in a child. Returning the root first made this helper

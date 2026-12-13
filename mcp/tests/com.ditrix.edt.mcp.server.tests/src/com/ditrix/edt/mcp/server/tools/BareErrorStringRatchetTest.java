@@ -19,6 +19,8 @@ import java.util.Set;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
+
 /**
  * Ratchet for CLAUDE.md rule #8: a tool must surface failures through
  * {@code ToolResult.error(...)}, never by returning a bare

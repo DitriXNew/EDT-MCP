@@ -10,7 +10,8 @@ import static org.junit.Assert.*;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.UserSignal.SignalType;
+import com.ditrix.edt.mcp.server.execution.UserSignal;
+import com.ditrix.edt.mcp.server.execution.UserSignal.SignalType;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 

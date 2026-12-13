@@ -5,15 +5,20 @@
  */
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.CheckSettingsList;
+import com.ditrix.edt.mcp.server.utils.CheckSettingChanges;
+import com.ditrix.edt.mcp.server.utils.CheckProfileValidation;
+import com.ditrix.edt.mcp.server.utils.CheckProfileMutation;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.core.resources.IProject;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
@@ -193,8 +198,8 @@ public class ProjectChecksTool implements IMcpTool
         switch (action)
         {
             case "list":
-                data = ProjectCheckSettingsSupport.list(repo, project, active,
-                    JsonUtils.extractArrayArgument(params, "checkIds"),
+                data = CheckSettingsList.list(repo, project, active,
+                    JsonArrayArguments.extractArrayArgument(params, "checkIds"),
                     JsonUtils.extractBooleanArgument(params, "onlyCustomized", false),
                     JsonUtils.extractIntArgument(params, "limit", ProjectCheckSettingsSupport.DEFAULT_LIST_LIMIT),
                     JsonUtils.extractIntArgument(params, "offset", 0));
@@ -203,7 +208,7 @@ public class ProjectChecksTool implements IMcpTool
                 data = ProjectCheckSettingsSupport.profiles(repo, project, active);
                 break;
             case "set":
-                Plan plan = ProjectCheckSettingsSupport.prepare(repo, project, active,
+                Plan plan = CheckSettingChanges.prepare(repo, project, active,
                     JsonUtils.extractStringArgument(params, "changes"));
                 if (plan.changed() == 0)
                 {
@@ -225,7 +230,7 @@ public class ProjectChecksTool implements IMcpTool
                 break;
             case "switch":
                 String profile = JsonUtils.extractStringArgument(params, "profile");
-                var switchPlan = ProjectCheckSettingsSupport.prepareSwitch(repo, project, active, profile);
+                var switchPlan = CheckProfileValidation.prepareSwitch(repo, project, active, profile);
                 if (!switchPlan.changed())
                 {
                     data = Map.of("changed", false);
@@ -239,14 +244,14 @@ public class ProjectChecksTool implements IMcpTool
                 {
                     return switchDenied;
                 }
-                data = ProjectCheckSettingsSupport.switchProfile(repo, project, switchPlan);
+                data = CheckProfileMutation.switchProfile(repo, project, switchPlan);
                 refreshWarning = ProjectCheckSettingsSupport.refreshSettings(project, true);
                 break;
             case "createProfile":
             case "copyProfile":
                 String newProfile = JsonUtils.extractStringArgument(params, "profile");
                 String from = JsonUtils.extractStringArgument(params, "from");
-                String source = ProjectCheckSettingsSupport.validateProfileCopy(repo, project, newProfile,
+                String source = CheckProfileValidation.validateProfileCopy(repo, project, newProfile,
                     from, "copyProfile".equals(action));
                 var sourceFingerprint = ProjectCheckSettingsSupport.profileFingerprint(repo, project, source);
                 ConsentPreview copyPreview = new ConsentPreview(
@@ -259,12 +264,12 @@ public class ProjectChecksTool implements IMcpTool
                 {
                     return copyDenied;
                 }
-                data = ProjectCheckSettingsSupport.copyProfile(repo, project, newProfile, source,
+                data = CheckProfileMutation.copyProfile(repo, project, newProfile, source,
                     "createProfile".equals(action) && from == null, sourceFingerprint, active);
                 refreshWarning = ProjectCheckSettingsSupport.refreshSettings(project, true);
                 break;
             case "deleteProfile":
-                String deletedProfile = ProjectCheckSettingsSupport.validateProfileDelete(repo, project,
+                String deletedProfile = CheckProfileValidation.validateProfileDelete(repo, project,
                     JsonUtils.extractStringArgument(params, "profile"));
                 var fingerprint = ProjectCheckSettingsSupport.profileFingerprint(repo, project, deletedProfile);
                 int customized = fingerprint.size();
@@ -277,7 +282,7 @@ public class ProjectChecksTool implements IMcpTool
                 {
                     return deleteDenied;
                 }
-                data = ProjectCheckSettingsSupport.deleteProfile(repo, project, deletedProfile, active, fingerprint);
+                data = CheckProfileMutation.deleteProfile(repo, project, deletedProfile, active, fingerprint);
                 refreshWarning = ProjectCheckSettingsSupport.refreshSettings(project, true);
                 break;
             default:
@@ -321,7 +326,7 @@ public class ProjectChecksTool implements IMcpTool
 
     protected ICheckRepository checkRepository()
     {
-        Activator activator = Activator.getDefault();
+        var activator = EdtAccess.validation();
         return activator == null ? null : activator.getCheckRepository();
     }
 

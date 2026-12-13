@@ -5,21 +5,15 @@
  */
 package com.ditrix.edt.mcp.archcheck;
 
+import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAPackage;
+import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideOutsideOfPackage;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
-import static com.tngtech.archunit.library.freeze.FreezingArchRule.freeze;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
-import java.util.Properties;
-import java.util.Set;
-import java.util.TreeSet;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -32,11 +26,7 @@ import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.lang.ArchRule;
 
-/**
- * Layering rules of the com.ditrix.edt.mcp.server bundle. Plain rules hold today and must keep
- * holding; frozen rules ({@link #FROZEN}) accept the violations recorded in
- * {@code archunit_store} and fail only on a new one.
- */
+/** Strict layering rules for the server bundle. */
 class ArchitectureTest
 {
     private static final String ROOT = "com.ditrix.edt.mcp.server"; //$NON-NLS-1$
@@ -55,9 +45,6 @@ class ArchitectureTest
     static final ArchRule GROUPS_TO_TAGS = noClasses().that().resideInAPackage(ROOT + ".groups..") //$NON-NLS-1$
         .should().dependOnClassesThat().resideInAPackage(ROOT + ".tags..") //$NON-NLS-1$
         .because(TAGS_GROUPS_REASON);
-
-    /** The store is keyed by rule description: rewording one of these orphans its baseline. */
-    static final List<ArchRule> FROZEN = List.of(PACKAGE_CYCLES, TAGS_TO_GROUPS, GROUPS_TO_TAGS);
 
     private static JavaClasses classes;
 
@@ -95,20 +82,42 @@ class ArchitectureTest
     }
 
     @Test
-    void utilsDoNotDependOnTools()
+    void sharedHelpersStayIndependentOfToolsAndUi()
     {
         noClasses().that().resideInAPackage(ROOT + ".utils..") //$NON-NLS-1$
-            .should().dependOnClassesThat().resideInAPackage(ROOT + ".tools.impl..") //$NON-NLS-1$
-            .because("shared helpers must not reach into tool implementations") //$NON-NLS-1$
+            .should().dependOnClassesThat().resideInAnyPackage(ROOT + ".tools..", ROOT + ".ui..", //$NON-NLS-1$ //$NON-NLS-2$
+                ROOT + ".preferences..", ROOT + ".dispatch..", ROOT + ".transport..") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .because("a shared helper must work without tool registration, dispatch or preference UI") //$NON-NLS-1$
             .check(classes);
     }
 
     @Test
-    void protocolDoesNotDependOnTools()
+    void wireTypesStayIndependentOfTheRestOfTheServer()
     {
         noClasses().that().resideInAPackage(ROOT + ".protocol..") //$NON-NLS-1$
-            .should().dependOnClassesThat().resideInAPackage(ROOT + ".tools.impl..") //$NON-NLS-1$
-            .because("the wire protocol must not know tool implementations") //$NON-NLS-1$
+            .should().dependOnClassesThat(resideInAPackage(ROOT + "..") //$NON-NLS-1$
+            .and(resideOutsideOfPackage(ROOT + ".protocol.."))) //$NON-NLS-1$
+            .because("both transports and the bootstrap share the wire types") //$NON-NLS-1$
+            .check(classes);
+    }
+
+    @Test
+    void toolContractsStayIndependentOfRegistrationAndPreferences()
+    {
+        noClasses().that().resideInAPackage(ROOT + ".tools") //$NON-NLS-1$
+            .should().dependOnClassesThat().resideInAnyPackage(ROOT + ".tools.registry..", //$NON-NLS-1$
+                ROOT + ".tools.impl..", ROOT + ".preferences..") //$NON-NLS-1$ //$NON-NLS-2$
+            .because("the registrar supplies the implementations and live tool policy") //$NON-NLS-1$
+            .check(classes);
+    }
+
+    @Test
+    void callLifecycleIsSharedAcrossTransports()
+    {
+        noClasses().that().resideInAPackage(ROOT + ".execution..") //$NON-NLS-1$
+            .should().dependOnClassesThat().resideInAnyPackage(ROOT + ".transport..", //$NON-NLS-1$
+                ROOT + ".dispatch..", ROOT + ".tools..", ROOT + ".ui..") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .because("call state and cancellation must be usable from both HTTP and IPC") //$NON-NLS-1$
             .check(classes);
     }
 
@@ -127,48 +136,42 @@ class ArchitectureTest
     }
 
     @Test
-    void noNewPackageCycleEdges()
+    void onlyTheCompositionRootKnowsThePlugin()
     {
-        freeze(PACKAGE_CYCLES).check(classes);
+        noClasses().that().resideOutsideOfPackage(ROOT)
+            .should().dependOnClassesThat().resideInAPackage(ROOT)
+            .check(classes);
+    }
+
+    @Test
+    void noPackageCycles()
+    {
+        PACKAGE_CYCLES.check(classes);
     }
 
     /** The shared rule must not carry one evaluation's graph into the next. */
     @Test
     void cycleRuleStartsEachEvaluationFromAnEmptyGraph()
     {
-        assertTrue(PACKAGE_CYCLES.evaluate(classes).hasViolation(), "the bundle has known cycles"); //$NON-NLS-1$
+        JavaClasses cycle = new ClassFileImporter().importClasses(
+            fixtures.left.Left.class, fixtures.right.Right.class);
+        ArchRule rule = classes().should(PackageCycleEdges.notCloseAPackageCycle("fixtures")); //$NON-NLS-1$
+        assertTrue(rule.evaluate(cycle).hasViolation());
         JavaClasses one = new ClassFileImporter().importClasses(String.class);
-        assertFalse(PACKAGE_CYCLES.allowEmptyShould(true).evaluate(one).hasViolation(),
+        assertFalse(rule.allowEmptyShould(true).evaluate(one).hasViolation(),
             "edges from the previous evaluation leaked into this one"); //$NON-NLS-1$
     }
 
     @Test
     void tagsDoNotDependOnGroups()
     {
-        freeze(TAGS_TO_GROUPS).check(classes);
+        TAGS_TO_GROUPS.check(classes);
     }
 
     @Test
     void groupsDoNotDependOnTags()
     {
-        freeze(GROUPS_TO_TAGS).check(classes);
-    }
-
-    /** A reworded frozen rule gets a fresh baseline that would admit every current violation. */
-    @Test
-    void storeHoldsExactlyTheFrozenRules() throws IOException
-    {
-        Properties stored = new Properties();
-        // the byte-stream overload, as ArchUnit's own store reads it (ISO-8859-1 plus escapes)
-        try (InputStream in = Files.newInputStream(Path.of("archunit_store/stored.rules"))) //$NON-NLS-1$
-        {
-            stored.load(in);
-        }
-        Set<String> expected = new TreeSet<>();
-        FROZEN.forEach(rule -> expected.add(rule.getDescription()));
-        assertEquals(expected, new TreeSet<>(stored.stringPropertyNames()),
-            "archunit_store/stored.rules must list exactly the frozen rules; a renamed rule keeps its old " //$NON-NLS-1$
-                + "baseline file, it must not get a fresh one"); //$NON-NLS-1$
+        GROUPS_TO_TAGS.check(classes);
     }
 
     private static DescribedPredicate<JavaAccess<?>> workspaceRootGetProject()

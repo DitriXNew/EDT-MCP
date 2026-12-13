@@ -6,8 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
-
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -30,6 +28,10 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.MetadataBatchValidation;
+import com.ditrix.edt.mcp.server.utils.MetadataFormChanges;
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModifyMetadataService;
+import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
 import com._1c.g5.v8.dt.mcore.DerivedField;
 import com._1c.g5.v8.dt.mcore.Field;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
@@ -131,7 +133,7 @@ public class ModifyMetadataToolFieldListTest
     /** The per-property preparation, unwrapped so a refusal arrives as itself. */
     private static List<?> prepared(EObject target, JsonObject... properties) throws Throwable
     {
-        Method prepare = ModifyMetadataTool.class.getDeclaredMethod("prepareFormMemberChanges", //$NON-NLS-1$
+        Method prepare = ModifyMetadataService.class.getDeclaredMethod("prepareFormMemberChanges", //$NON-NLS-1$
             MetadataScope.class, Version.class, EObject.class, List.class, MdNameNormalizer.Report.class);
         prepare.setAccessible(true);
         try
@@ -575,7 +577,7 @@ public class ModifyMetadataToolFieldListTest
     /** The batch guard's own verdict: its refusal as plain text, or {@code null} when it lets the batch pass. */
     private static String batchRefusal(EObject target, JsonObject... properties)
     {
-        String json = MetadataPropertyApplier.fieldListBatchError(target, Arrays.asList(properties));
+        String json = MetadataBatchValidation.fieldListBatchError(target, Arrays.asList(properties));
         return json == null ? null : errorText(json);
     }
 
@@ -1439,7 +1441,7 @@ public class ModifyMetadataToolFieldListTest
     @Test
     public void testAFieldListChangeIsAppliedThroughTheFieldListWriter()
     {
-        MetadataPropertyApplier.PreparedChange change = MetadataPropertyApplier.PreparedChange.fieldList(
+        MetadataPropertyApplier.PreparedChange change = MetadataFormChanges.fieldList(
             MdClassPackage.Literals.BASIC_DB_OBJECT__INPUT_BY_STRING,
             Collections.singletonList("StandardAttribute:Code")); //$NON-NLS-1$
         try

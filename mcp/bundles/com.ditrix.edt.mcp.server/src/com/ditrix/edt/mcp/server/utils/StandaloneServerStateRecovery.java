@@ -29,7 +29,8 @@ import org.eclipse.debug.core.ILaunchConfigurationType;
 import org.eclipse.debug.core.ILaunchManager;
 import org.eclipse.swt.widgets.Shell;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils.Acquisition;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils.LaunchLock;
 import com.e1c.g5.dt.applications.ApplicationException;
@@ -156,7 +157,7 @@ public final class StandaloneServerStateRecovery
      * the job thread that reads it.
      */
     static LongFunction<LaunchLifecycleUtils.ShellProbe> stopShellProbe =
-        LaunchLifecycleUtils::grabActiveShellWithin;
+        LaunchShells::grabActiveShellWithin;
 
     /**
      * A start we cannot observe arms global dialog guards until the cleanup cap, so it is worth
@@ -343,7 +344,7 @@ public final class StandaloneServerStateRecovery
         {
             if (!publication.admitted())
             {
-                throw new CoreException(new Status(IStatus.ERROR, Activator.PLUGIN_ID,
+                throw new CoreException(new Status(IStatus.ERROR, PluginContext.PLUGIN_ID,
                     PublicationAdmission.refusal(publication.reservedBy(), target.projectName)
                         + " Nothing was launched.")); //$NON-NLS-1$
             }
@@ -358,34 +359,7 @@ public final class StandaloneServerStateRecovery
         beginOperation();
         try
         {
-            try
-            {
-                ensureStartable(target.project, null, target.applicationId);
-            }
-            catch (ApplicationException abort)
-            {
-                // The launch path reports the pre-flight refusal in the same CoreException shape.
-                throw new CoreException(
-                    new Status(IStatus.ERROR, Activator.PLUGIN_ID, abort.getMessage(), abort));
-            }
-            try
-            {
-                return launchOnce(config, mode, monitor, abandonedMessage, onLaunched);
-            }
-            catch (CoreException | RuntimeException e)
-            {
-                if (e instanceof CoreException && isAbandonedLaunch((CoreException)e))
-                {
-                    throw e;
-                }
-                String refusal = refusalMessage(e);
-                if (refusal == null)
-                {
-                    throw e;
-                }
-                return relaunchAfterStop(config, mode, monitor, abandonedMessage, onLaunched, e, refusal,
-                    target);
-            }
+            return attemptLaunch(config, mode, monitor, abandonedMessage, onLaunched, target);
         }
         catch (CoreException failure)
         {
@@ -403,12 +377,47 @@ public final class StandaloneServerStateRecovery
             {
                 throw failure;
             }
-            throw new CoreException(new Status(IStatus.ERROR, Activator.PLUGIN_ID, restored,
+            throw new CoreException(new Status(IStatus.ERROR, PluginContext.PLUGIN_ID, restored,
                 failure));
         }
         finally
         {
             endOperation();
+        }
+    }
+
+    /** A refusal permits one retry after a stale stop. A cancelled delegate never does. */
+    private static ILaunch attemptLaunch(ILaunchConfiguration config, String mode,
+        IProgressMonitor monitor, Supplier<String> abandonedMessage,
+        java.util.function.Consumer<ILaunch> onLaunched, Target target) throws CoreException
+    {
+        try
+        {
+            ensureStartable(target.project, null, target.applicationId);
+        }
+        catch (ApplicationException abort)
+        {
+            // The launch path reports the pre-flight refusal in the same CoreException shape.
+            throw new CoreException(
+                new Status(IStatus.ERROR, PluginContext.PLUGIN_ID, abort.getMessage(), abort));
+        }
+        try
+        {
+            return launchOnce(config, mode, monitor, abandonedMessage, onLaunched);
+        }
+        catch (CoreException | RuntimeException e)
+        {
+            if (e instanceof CoreException && isAbandonedLaunch((CoreException)e))
+            {
+                throw e;
+            }
+            String refusal = refusalMessage(e);
+            if (refusal == null)
+            {
+                throw e;
+            }
+            return relaunchAfterStop(config, mode, monitor, abandonedMessage, onLaunched, e, refusal,
+                target);
         }
     }
 
@@ -430,7 +439,7 @@ public final class StandaloneServerStateRecovery
             {
                 message = "The launch delegate cancelled the launch."; //$NON-NLS-1$
             }
-            throw new CoreException(new Status(IStatus.ERROR, Activator.PLUGIN_ID,
+            throw new CoreException(new Status(IStatus.ERROR, PluginContext.PLUGIN_ID,
                 ABANDONED_LAUNCH_STATUS_CODE, message, null));
         }
         return launch;
@@ -468,11 +477,11 @@ public final class StandaloneServerStateRecovery
         {
             // Same CoreException shape as the pre-flight's refusal in launchWithRecovery.
             throw new CoreException(
-                new Status(IStatus.ERROR, Activator.PLUGIN_ID, held.getMessage(), held));
+                new Status(IStatus.ERROR, PluginContext.PLUGIN_ID, held.getMessage(), held));
         }
         if (!recovery.recovered())
         {
-            throw new CoreException(new Status(IStatus.ERROR, Activator.PLUGIN_ID,
+            throw new CoreException(new Status(IStatus.ERROR, PluginContext.PLUGIN_ID,
                 staleStateError(applicationId, refusal, recovery, null), failure));
         }
         try
@@ -491,7 +500,7 @@ public final class StandaloneServerStateRecovery
     public static boolean isAbandonedLaunch(CoreException failure)
     {
         return failure != null && failure.getStatus() != null
-            && Activator.PLUGIN_ID.equals(failure.getStatus().getPlugin())
+            && PluginContext.PLUGIN_ID.equals(failure.getStatus().getPlugin())
             && (failure.getStatus().getCode() == ABANDONED_LAUNCH_STATUS_CODE
                 || failure.getStatus().getCode() == ABANDONED_LAUNCH_WITH_RECOVERY_STATUS_CODE);
     }
@@ -507,7 +516,7 @@ public final class StandaloneServerStateRecovery
     {
         int code = failure instanceof CoreException && isAbandonedLaunch((CoreException)failure)
             ? ABANDONED_LAUNCH_WITH_RECOVERY_STATUS_CODE : 0;
-        return new Status(IStatus.ERROR, Activator.PLUGIN_ID, code, message, failure);
+        return new Status(IStatus.ERROR, PluginContext.PLUGIN_ID, code, message, failure);
     }
 
     /**
@@ -584,8 +593,8 @@ public final class StandaloneServerStateRecovery
             // The pre-flight's own check: no attempt follows it, the pre-flight can wait for the server.
             checkGuard(guard, true);
             ensureStartable(project, application, applicationId, manager);
-            return attemptUpdates(() -> com.ditrix.edt.mcp.server.HostKind.current()
-                == com.ditrix.edt.mcp.server.HostKind.HEADLESS
+            return attemptUpdates(() -> com.ditrix.edt.mcp.server.host.HostKind.current()
+                == com.ditrix.edt.mcp.server.host.HostKind.HEADLESS
                     ? HeadlessInfobaseUpdate.update(application, updateType, context, monitor)
                     : manager.update(application, updateType, context, monitor), guard,
                 refusal -> stopForRetry(project, applicationId,
@@ -969,159 +978,192 @@ public final class StandaloneServerStateRecovery
         }
         try
         {
-            if (guard.startClaim.get() != null)
-            {
-                return Recovery.failed("another standalone start currently claims the server"); //$NON-NLS-1$
-            }
-            StopInFlight running = guard.stopInFlight.get();
-            if (running != null)
-            {
-                // A cleanup dispatched earlier has not reported finishing. A second one would
-                // race it, and neither could then say which server the later one stopped.
-                return Recovery.failedInFlight(stopInFlightDetail(running));
-            }
-            IApplication resolvedApplication = application;
-            if (resolvedApplication == null)
-            {
-                long remainingMs = remainingRecoveryTimeMs(deadline);
-                if (remainingMs <= 0L)
-                {
-                    return Recovery.failed(
-                        "the operation deadline elapsed before the application lookup began"); //$NON-NLS-1$
-                }
-                StandaloneServerSupport.ApplicationLookup lookup =
-                    StandaloneServerSupport.lookupApplicationBounded(manager, project,
-                        applicationId, remainingMs);
-                if (lookup.failure() != null)
-                {
-                    return Recovery.failed(lookup.failure());
-                }
-                resolvedApplication = lookup.application();
-            }
-            Object server = resolveServer(resolvedApplication);
-            if (server == null)
-            {
-                // No server to read means no evidence that stopping is the right thing to do NOW.
-                // The refusal that sent us here (or the state the pre-flight read) is a statement
-                // about a moment that has passed, and somebody else may have recovered and
-                // restarted the server since. Stopping on unverifiable state would take theirs
-                // down, so this reports instead - the caller already turns it into a message that
-                // names the manual way out.
-                Activator.logError("Standalone server: its state could not be re-read, so it was " //$NON-NLS-1$
-                    + "NOT stopped: " + applicationId, null); //$NON-NLS-1$
-                return Recovery.failed("its server could not be resolved, so stopping it would " //$NON-NLS-1$
-                    + "have acted on a state nothing could confirm"); //$NON-NLS-1$
-            }
-            StopDecision decision = decideStop(serverState(server), hasLiveLaunch(server), policy);
-            if (policy == StopPolicy.STALE_ONLY)
-            {
-                if (decision != StopDecision.STOP)
-                {
-                    Activator.logInfo("Standalone server: it is no longer stale (somebody else " //$NON-NLS-1$
-                        + "recovered it); leaving it alone: " + applicationId); //$NON-NLS-1$
-                    return Recovery.stopped();
-                }
-            }
-            else
-            {
-                if (decision == StopDecision.WAIT_SETTLE)
-                {
-                    // The settle wait spends the stop's own deadline, never more than its bound.
-                    long settleMs = Math.min(SETTLE_TIMEOUT_MS, remainingRecoveryTimeMs(deadline));
-                    Integer settled = awaitSettled(server, applicationId, null, settleMs);
-                    decision = decideStop(settled, hasLiveLaunch(server), policy);
-                    if (decision == StopDecision.WAIT_SETTLE)
-                    {
-                        return Recovery.failed("it is " + stateName(settled.intValue()) //$NON-NLS-1$
-                            + " and did not settle within " + settleMs //$NON-NLS-1$
-                            + "ms: another start or stop holds it"); //$NON-NLS-1$
-                    }
-                }
-                if (decision == StopDecision.UNREADABLE)
-                {
-                    return Recovery.failed("its state could not be read, so stopping it would " //$NON-NLS-1$
-                        + "have acted on a state nothing could confirm"); //$NON-NLS-1$
-                }
-                if (decision == StopDecision.NOT_STOPPED)
-                {
-                    Integer now = serverState(server);
-                    return Recovery.failed("it is no longer STOPPED (it is " //$NON-NLS-1$
-                        + (now == null ? "in an unreadable state" : stateName(now.intValue())) //$NON-NLS-1$
-                        + "), and holding it would need its sessions ended first"); //$NON-NLS-1$
-                }
-                if (decision == StopDecision.NOOP)
-                {
-                    guard.hold.compareAndSet(null, new StopHold());
-                    return Recovery.foundStopped();
-                }
-            }
-            long remainingMs = remainingRecoveryTimeMs(deadline);
-            if (remainingMs <= 0L)
-            {
-                return Recovery.failed("the operation deadline elapsed before the stop began"); //$NON-NLS-1$
-            }
-            // The cleanup runs on its own job and can outlive the unlock below, so the guard takes
-            // ownership of it BEFORE it is dispatched - and, for an explicit stop, before the hold
-            // is installed, so nothing can observe the hold without also seeing the stop in flight
-            // (a hold is never released while a stop is in flight). Every non-null write happens
-            // under this lock; the release is identity-scoped and needs none.
-            StopInFlight stop = new StopInFlight(guard);
-            guard.stopInFlight.set(stop);
-            // An explicit stop holds the server stopped from BEFORE its cleanup is dispatched, so
-            // no plugin-driven start can slip in between the stop and the caller's next step.
-            StopHold previousHold = null;
-            StopHold newHold = null;
-            if (policy == StopPolicy.RUNNING)
-            {
-                newHold = new StopHold();
-                previousHold = guard.hold.getAndSet(newHold);
-            }
-            Recovery outcome = null;
-            try
-            {
-                if (beforeDispatch != null)
-                {
-                    try
-                    {
-                        beforeDispatch.accept(server);
-                    }
-                    catch (RuntimeException e) // NOSONAR a failed read must not leave the in-flight record without its stop
-                    {
-                        Activator.logError("Standalone server: the pre-dispatch read failed; the stop " //$NON-NLS-1$
-                            + "proceeds without it: " + applicationId, e); //$NON-NLS-1$
-                    }
-                    catch (Error e)
-                    {
-                        // Nothing was dispatched, so nothing may stay recorded as in flight.
-                        stop.release();
-                        throw e;
-                    }
-                }
-                // The pre-dispatch read spends the same deadline: what is left of it after the
-                // read, not before, bounds the cleanup. With nothing left nothing is dispatched.
-                long dispatchMs = remainingRecoveryTimeMs(deadline);
-                if (dispatchMs <= 0L)
-                {
-                    stop.release();
-                    outcome = Recovery.failed(
-                        "the operation deadline elapsed before the stop could be dispatched"); //$NON-NLS-1$
-                    return outcome;
-                }
-                outcome = runStop(manager, resolvedApplication, applicationId, dispatchMs,
-                    stop, policy == StopPolicy.RUNNING ? EXPLICIT_STOP_LOG : STALE_STOP_LOG);
-            }
-            finally
-            {
-                if (newHold != null)
-                {
-                    settleExplicitHold(guard, server, newHold, previousHold, outcome);
-                }
-            }
-            return outcome;
+            return stopUnderGuard(guard, project, application, applicationId, manager, policy,
+                deadline, beforeDispatch);
         }
         finally
         {
             guard.lock.unlock();
+        }
+    }
+
+    private static Recovery stopUnderGuard(RecoveryGuard guard, IProject project,
+        IApplication application, String applicationId, IApplicationManager manager, StopPolicy policy,
+        long deadline, Consumer<Object> beforeDispatch)
+    {
+        if (guard.startClaim.get() != null)
+        {
+            return Recovery.failed("another standalone start currently claims the server"); //$NON-NLS-1$
+        }
+        StopInFlight running = guard.stopInFlight.get();
+        if (running != null)
+        {
+            // A cleanup dispatched earlier has not reported finishing. A second one would
+            // race it, and neither could then say which server the later one stopped.
+            return Recovery.failedInFlight(stopInFlightDetail(running));
+        }
+        IApplication resolvedApplication = application;
+        if (resolvedApplication == null)
+        {
+            long remainingMs = remainingRecoveryTimeMs(deadline);
+            if (remainingMs <= 0L)
+            {
+                return Recovery.failed(
+                    "the operation deadline elapsed before the application lookup began"); //$NON-NLS-1$
+            }
+            StandaloneServerSupport.ApplicationLookup lookup =
+                StandaloneServerSupport.lookupApplicationBounded(manager, project,
+                    applicationId, remainingMs);
+            if (lookup.failure() != null)
+            {
+                return Recovery.failed(lookup.failure());
+            }
+            resolvedApplication = lookup.application();
+        }
+        Object server = resolveServer(resolvedApplication);
+        if (server == null)
+        {
+            // No server to read means no evidence that stopping is the right thing to do NOW.
+            // The refusal that sent us here (or the state the pre-flight read) is a statement
+            // about a moment that has passed, and somebody else may have recovered and
+            // restarted the server since. Stopping on unverifiable state would take theirs
+            // down, so this reports instead - the caller already turns it into a message that
+            // names the manual way out.
+            Log.error("Standalone server: its state could not be re-read, so it was " //$NON-NLS-1$
+                + "NOT stopped: " + applicationId, null); //$NON-NLS-1$
+            return Recovery.failed("its server could not be resolved, so stopping it would " //$NON-NLS-1$
+                + "have acted on a state nothing could confirm"); //$NON-NLS-1$
+        }
+        Recovery settled = checkStopState(guard, server, applicationId, policy, deadline);
+        if (settled != null)
+        {
+            return settled;
+        }
+        return dispatchStop(guard, server, resolvedApplication, applicationId, manager, policy,
+            deadline, beforeDispatch);
+    }
+
+    /** Returns the final result under the guard, or {@code null} when a stop must be dispatched. */
+    private static Recovery checkStopState(RecoveryGuard guard, Object server,
+        String applicationId, StopPolicy policy, long deadline)
+    {
+        StopDecision decision = decideStop(serverState(server), hasLiveLaunch(server), policy);
+        if (policy == StopPolicy.STALE_ONLY)
+        {
+            if (decision != StopDecision.STOP)
+            {
+                Log.info("Standalone server: it is no longer stale (somebody else " //$NON-NLS-1$
+                    + "recovered it); leaving it alone: " + applicationId); //$NON-NLS-1$
+                return Recovery.stopped();
+            }
+            return null;
+        }
+        if (decision == StopDecision.WAIT_SETTLE)
+        {
+            // The settle wait spends the stop's own deadline, never more than its bound.
+            long settleMs = Math.min(SETTLE_TIMEOUT_MS, remainingRecoveryTimeMs(deadline));
+            Integer settled = awaitSettled(server, applicationId, null, settleMs);
+            decision = decideStop(settled, hasLiveLaunch(server), policy);
+            if (decision == StopDecision.WAIT_SETTLE)
+            {
+                return Recovery.failed("it is " + stateName(settled.intValue()) //$NON-NLS-1$
+                    + " and did not settle within " + settleMs //$NON-NLS-1$
+                    + "ms: another start or stop holds it"); //$NON-NLS-1$
+            }
+        }
+        if (decision == StopDecision.UNREADABLE)
+        {
+            return Recovery.failed("its state could not be read, so stopping it would " //$NON-NLS-1$
+                + "have acted on a state nothing could confirm"); //$NON-NLS-1$
+        }
+        if (decision == StopDecision.NOT_STOPPED)
+        {
+            Integer now = serverState(server);
+            return Recovery.failed("it is no longer STOPPED (it is " //$NON-NLS-1$
+                + (now == null ? "in an unreadable state" : stateName(now.intValue())) //$NON-NLS-1$
+                + "), and holding it would need its sessions ended first"); //$NON-NLS-1$
+        }
+        if (decision == StopDecision.NOOP)
+        {
+            guard.hold.compareAndSet(null, new StopHold());
+            return Recovery.foundStopped();
+        }
+        return null;
+    }
+
+    /** Publishes the in-flight record and any explicit hold while the caller owns the guard. */
+    private static Recovery dispatchStop(RecoveryGuard guard, Object server,
+        IApplication resolvedApplication, String applicationId, IApplicationManager manager,
+        StopPolicy policy, long deadline, Consumer<Object> beforeDispatch)
+    {
+        long remainingMs = remainingRecoveryTimeMs(deadline);
+        if (remainingMs <= 0L)
+        {
+            return Recovery.failed("the operation deadline elapsed before the stop began"); //$NON-NLS-1$
+        }
+        // The cleanup runs on its own job and can outlive the guard lock, so the guard takes
+        // ownership of it BEFORE it is dispatched - and, for an explicit stop, before the hold
+        // is installed, so nothing can observe the hold without also seeing the stop in flight
+        // (a hold is never released while a stop is in flight). Every non-null write happens
+        // under this lock; the release is identity-scoped and needs none.
+        StopInFlight stop = new StopInFlight(guard);
+        guard.stopInFlight.set(stop);
+        // An explicit stop holds the server stopped from BEFORE its cleanup is dispatched, so
+        // no plugin-driven start can slip in between the stop and the caller's next step.
+        StopHold previousHold = null;
+        StopHold newHold = null;
+        if (policy == StopPolicy.RUNNING)
+        {
+            newHold = new StopHold();
+            previousHold = guard.hold.getAndSet(newHold);
+        }
+        Recovery outcome = null;
+        try
+        {
+            readBeforeDispatch(beforeDispatch, server, applicationId, stop);
+            // The pre-dispatch read spends the same deadline: what is left of it after the
+            // read, not before, bounds the cleanup. With nothing left nothing is dispatched.
+            long dispatchMs = remainingRecoveryTimeMs(deadline);
+            if (dispatchMs <= 0L)
+            {
+                stop.release();
+                outcome = Recovery.failed(
+                    "the operation deadline elapsed before the stop could be dispatched"); //$NON-NLS-1$
+                return outcome;
+            }
+            outcome = runStop(manager, resolvedApplication, applicationId, dispatchMs,
+                stop, policy == StopPolicy.RUNNING ? EXPLICIT_STOP_LOG : STALE_STOP_LOG);
+        }
+        finally
+        {
+            if (newHold != null)
+            {
+                settleExplicitHold(guard, server, newHold, previousHold, outcome);
+            }
+        }
+        return outcome;
+    }
+
+    private static void readBeforeDispatch(Consumer<Object> beforeDispatch, Object server,
+        String applicationId, StopInFlight stop)
+    {
+        if (beforeDispatch != null)
+        {
+            try
+            {
+                beforeDispatch.accept(server);
+            }
+            catch (RuntimeException e) // NOSONAR a failed read must not leave the in-flight record without its stop
+            {
+                Log.error("Standalone server: the pre-dispatch read failed; the stop " //$NON-NLS-1$
+                    + "proceeds without it: " + applicationId, e); //$NON-NLS-1$
+            }
+            catch (Error e)
+            {
+                // Nothing was dispatched, so nothing may stay recorded as in flight.
+                stop.release();
+                throw e;
+            }
         }
     }
 
@@ -1224,7 +1266,7 @@ public final class StandaloneServerStateRecovery
             {
                 return false;
             }
-            Activator.logInfo("Standalone server: started outside standalone_server, so its " //$NON-NLS-1$
+            Log.info("Standalone server: started outside standalone_server, so its " //$NON-NLS-1$
                 + "stop hold is released: " + applicationId); //$NON-NLS-1$
             return true;
         }
@@ -1462,129 +1504,177 @@ public final class StandaloneServerStateRecovery
         }
         try
         {
-            if (guard.startClaim.get() != null)
+            return startUnderGuard(guard, project, application, applicationId, manager, service,
+                portPolicy, deadline);
+        }
+        finally
+        {
+            guard.lock.unlock();
+        }
+    }
+
+    private static StartOutcome startUnderGuard(RecoveryGuard guard, IProject project,
+        IApplication application, String applicationId, IApplicationManager manager, Object service,
+        StandaloneServerPortConflictPolicy portPolicy, long deadline)
+    {
+        if (guard.startClaim.get() != null)
+        {
+            return StartOutcome.refused("another standalone start currently claims the server"); //$NON-NLS-1$
+        }
+        StopInFlight running = guard.stopInFlight.get();
+        if (running != null)
+        {
+            return StartOutcome.refused(stopInFlightDetail(running));
+        }
+        Object server = resolveServer(application);
+        if (server == null)
+        {
+            return StartOutcome.refused("EDT could not resolve the application's standalone server"); //$NON-NLS-1$
+        }
+        StartOutcome outcome = checkExplicitStartState(guard, project, application, applicationId,
+            manager, server, deadline);
+        if (outcome != null)
+        {
+            return outcome;
+        }
+        long remainingMs = remainingRecoveryTimeMs(deadline);
+        if (remainingMs < MIN_RESTORATION_START_WAIT_MS)
+        {
+            return StartOutcome.refused("too little time remained to observe a start"); //$NON-NLS-1$
+        }
+        return startWithClaim(guard, application, applicationId, service, server, portPolicy,
+            deadline, remainingMs);
+    }
+
+    /** Returns {@code null} only if the server is confirmed stopped and a start may be attempted. */
+    private static StartOutcome checkExplicitStartState(RecoveryGuard guard, IProject project,
+        IApplication application, String applicationId, IApplicationManager manager, Object server,
+        long deadline)
+    {
+        if (runningWithLiveLaunch(server))
+        {
+            guard.hold.set(null);
+            return new StartOutcome(StartKind.ALREADY_RUNNING, null, true, false, false);
+        }
+        Integer state = serverState(server);
+        if (isTransitional(state))
+        {
+            // The settle wait spends the whole start's deadline, never more than its own bound.
+            long settleMs = Math.min(SETTLE_TIMEOUT_MS, remainingRecoveryTimeMs(deadline));
+            state = awaitSettled(server, applicationId, null, settleMs);
+            if (isTransitional(state))
             {
-                return StartOutcome.refused("another standalone start currently claims the server"); //$NON-NLS-1$
-            }
-            StopInFlight running = guard.stopInFlight.get();
-            if (running != null)
-            {
-                return StartOutcome.refused(stopInFlightDetail(running));
-            }
-            Object server = resolveServer(application);
-            if (server == null)
-            {
-                return StartOutcome.refused("EDT could not resolve the application's standalone server"); //$NON-NLS-1$
+                return StartOutcome.refused("it is " + stateName(state.intValue()) //$NON-NLS-1$
+                    + " and did not settle within " + settleMs //$NON-NLS-1$
+                    + "ms: another start or stop holds it"); //$NON-NLS-1$
             }
             if (runningWithLiveLaunch(server))
             {
                 guard.hold.set(null);
                 return new StartOutcome(StartKind.ALREADY_RUNNING, null, true, false, false);
             }
-            Integer state = serverState(server);
-            if (isTransitional(state))
-            {
-                // The settle wait spends the whole start's deadline, never more than its own bound.
-                long settleMs = Math.min(SETTLE_TIMEOUT_MS, remainingRecoveryTimeMs(deadline));
-                state = awaitSettled(server, applicationId, null, settleMs);
-                if (isTransitional(state))
-                {
-                    return StartOutcome.refused("it is " + stateName(state.intValue()) //$NON-NLS-1$
-                        + " and did not settle within " + settleMs //$NON-NLS-1$
-                        + "ms: another start or stop holds it"); //$NON-NLS-1$
-                }
-                if (runningWithLiveLaunch(server))
-                {
-                    guard.hold.set(null);
-                    return new StartOutcome(StartKind.ALREADY_RUNNING, null, true, false, false);
-                }
-            }
-            Boolean liveLaunch = hasLiveLaunch(server);
-            if (state != null && state.intValue() == STATE_STARTED && Boolean.FALSE.equals(liveLaunch))
-            {
-                long remainingMs = remainingRecoveryTimeMs(deadline);
-                if (remainingMs <= 0L)
-                {
-                    return StartOutcome.refused(
-                        "the deadline elapsed before its stale STARTED state could be normalized"); //$NON-NLS-1$
-                }
-                // Re-entry stays on this thread, exactly as the restoration's normalization does.
-                Recovery normalized = stopStaleServerGuarded(project, application, applicationId,
-                    manager, remainingMs);
-                if (!normalized.recovered())
-                {
-                    return StartOutcome.refused("its stale STARTED state could not be normalized " //$NON-NLS-1$
-                        + "to STOPPED: " + normalized.detail()); //$NON-NLS-1$
-                }
-                state = serverState(server);
-                liveLaunch = hasLiveLaunch(server);
-            }
-            if (state == null || liveLaunch == null)
-            {
-                return StartOutcome.refused("its current state could not be confirmed"); //$NON-NLS-1$
-            }
-            if (state.intValue() != STATE_STOPPED)
-            {
-                return StartOutcome.refused("its current state is " + stateName(state.intValue()) //$NON-NLS-1$
-                    + ", not STOPPED"); //$NON-NLS-1$
-            }
+        }
+        return normalizeForExplicitStart(project, application, applicationId, manager, server, state,
+            deadline);
+    }
+
+    private static StartOutcome normalizeForExplicitStart(IProject project, IApplication application,
+        String applicationId, IApplicationManager manager, Object server, Integer state, long deadline)
+    {
+        Boolean liveLaunch = hasLiveLaunch(server);
+        if (state != null && state.intValue() == STATE_STARTED && Boolean.FALSE.equals(liveLaunch))
+        {
             long remainingMs = remainingRecoveryTimeMs(deadline);
-            if (remainingMs < MIN_RESTORATION_START_WAIT_MS)
+            if (remainingMs <= 0L)
             {
-                return StartOutcome.refused("too little time remained to observe a start"); //$NON-NLS-1$
+                return StartOutcome.refused(
+                    "the deadline elapsed before its stale STARTED state could be normalized"); //$NON-NLS-1$
             }
-            StartClaim claim = new StartClaim(guard);
-            guard.startClaim.set(claim);
-            try
+            // Re-entry stays on this thread, exactly as the restoration's normalization does.
+            Recovery normalized = stopStaleServerGuarded(project, application, applicationId,
+                manager, remainingMs);
+            if (!normalized.recovered())
             {
-                StandaloneServerSupport.GuardedStartResult result =
-                    StandaloneServerSupport.startServerGuarded(service, server,
-                        "Starting standalone server: " + applicationId, ILaunchManager.DEBUG_MODE, //$NON-NLS-1$
-                        LaunchLifecycleUtils.conflictAttributionName(application),
-                        StandaloneServerSupport.nameOfServer(server), portPolicy, remainingMs,
-                        explicitStartGuardCapMs, claim::close, claim::handoff, true);
-                String failure = result.failure();
-                if (failure != null)
-                {
-                    // A start a suspended Job manager still holds has not ended: it may run after
-                    // the resume, so it is inconclusive and its claim waits for its terminal
-                    // notification (see startServerGuarded), never for this return.
-                    boolean mayStillRun = result.mayStillRun();
-                    return new StartOutcome(StartKind.FAILED, mayStillRun && result.conclusive()
-                        ? "EDT's job manager holds the start without running it (it is suspended); " //$NON-NLS-1$
-                            + "it may still run once the manager resumes" //$NON-NLS-1$
-                        : failure, !mayStillRun, result.portsReassigned(),
-                        result.portReassignmentOutcomeUnknown());
-                }
-                // The observation lives inside the whole start's bound, not after it: with no time
-                // left it is one immediate read, and an unobserved STARTED is inconclusive below.
-                long observeMs = Math.min(START_OBSERVE_TIMEOUT_MS, remainingRecoveryTimeMs(deadline));
-                Integer observed = awaitState(server, STATE_STARTED, observeMs);
-                if (observed == null || observed.intValue() != STATE_STARTED)
-                {
-                    // EDT said OK, but the server does not read STARTED: the start is not proven,
-                    // so the hold stays. STARTING (or an unreadable state) may still turn into a
-                    // running server; anything else is a start that did not take.
-                    boolean mayStillStart = observed == null || observed.intValue() == STATE_STARTING;
-                    return new StartOutcome(StartKind.FAILED, "EDT reported the start as done, but the " //$NON-NLS-1$
-                        + "server reads " + (observed == null ? "an unreadable state" //$NON-NLS-1$ //$NON-NLS-2$
-                            : stateName(observed.intValue()))
-                        + " " + observeMs + "ms later", //$NON-NLS-1$ //$NON-NLS-2$
-                        !mayStillStart, result.portsReassigned(), false);
-                }
-                guard.hold.set(null);
-                return new StartOutcome(StartKind.STARTED, null, true, result.portsReassigned(),
-                    false);
+                return StartOutcome.refused("its stale STARTED state could not be normalized " //$NON-NLS-1$
+                    + "to STOPPED: " + normalized.detail()); //$NON-NLS-1$
             }
-            finally
-            {
-                claim.closeIfNotHandedOff();
-            }
+            state = serverState(server);
+            liveLaunch = hasLiveLaunch(server);
+        }
+        return confirmStopped(state, liveLaunch);
+    }
+
+    private static StartOutcome confirmStopped(Integer state, Boolean liveLaunch)
+    {
+        if (state == null || liveLaunch == null)
+        {
+            return StartOutcome.refused("its current state could not be confirmed"); //$NON-NLS-1$
+        }
+        if (state.intValue() != STATE_STOPPED)
+        {
+            return StartOutcome.refused("its current state is " + stateName(state.intValue()) //$NON-NLS-1$
+                + ", not STOPPED"); //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    private static StartOutcome startWithClaim(RecoveryGuard guard, IApplication application,
+        String applicationId, Object service, Object server, StandaloneServerPortConflictPolicy portPolicy,
+        long deadline, long remainingMs)
+    {
+        StartClaim claim = new StartClaim(guard);
+        guard.startClaim.set(claim);
+        try
+        {
+            StandaloneServerSupport.GuardedStartResult result =
+                StandaloneServerSupport.startServerGuarded(service, server,
+                    "Starting standalone server: " + applicationId, ILaunchManager.DEBUG_MODE, //$NON-NLS-1$
+                    LaunchAttribution.conflictAttributionName(application),
+                    StandaloneServerSupport.nameOfServer(server), portPolicy, remainingMs,
+                    explicitStartGuardCapMs, claim::close, claim::handoff, true);
+            return observeExplicitStart(guard, server, result, deadline);
         }
         finally
         {
-            guard.lock.unlock();
+            claim.closeIfNotHandedOff();
         }
+    }
+
+    private static StartOutcome observeExplicitStart(RecoveryGuard guard, Object server,
+        StandaloneServerSupport.GuardedStartResult result, long deadline)
+    {
+        String failure = result.failure();
+        if (failure != null)
+        {
+            // A start a suspended Job manager still holds has not ended: it may run after
+            // the resume, so it is inconclusive and its claim waits for its terminal
+            // notification (see startServerGuarded), never for this return.
+            boolean mayStillRun = result.mayStillRun();
+            return new StartOutcome(StartKind.FAILED, mayStillRun && result.conclusive()
+                ? "EDT's job manager holds the start without running it (it is suspended); " //$NON-NLS-1$
+                    + "it may still run once the manager resumes" //$NON-NLS-1$
+                : failure, !mayStillRun, result.portsReassigned(),
+                result.portReassignmentOutcomeUnknown());
+        }
+        // The observation lives inside the whole start's bound, not after it: with no time
+        // left it is one immediate read, and an unobserved STARTED is inconclusive below.
+        long observeMs = Math.min(START_OBSERVE_TIMEOUT_MS, remainingRecoveryTimeMs(deadline));
+        Integer observed = awaitState(server, STATE_STARTED, observeMs);
+        if (observed == null || observed.intValue() != STATE_STARTED)
+        {
+            // EDT said OK, but the server does not read STARTED: the start is not proven,
+            // so the hold stays. STARTING (or an unreadable state) may still turn into a
+            // running server; anything else is a start that did not take.
+            boolean mayStillStart = observed == null || observed.intValue() == STATE_STARTING;
+            return new StartOutcome(StartKind.FAILED, "EDT reported the start as done, but the " //$NON-NLS-1$
+                + "server reads " + (observed == null ? "an unreadable state" //$NON-NLS-1$ //$NON-NLS-2$
+                    : stateName(observed.intValue()))
+                + " " + observeMs + "ms later", //$NON-NLS-1$ //$NON-NLS-2$
+                !mayStillStart, result.portsReassigned(), false);
+        }
+        guard.hold.set(null);
+        return new StartOutcome(StartKind.STARTED, null, true, result.portsReassigned(),
+            false);
     }
 
     /** Polls, bounded, until the server reaches {@code wanted}; returns the last state read. */
@@ -1652,30 +1742,7 @@ public final class StandaloneServerStateRecovery
             {
                 return Recovery.failedInFlight(stopInFlightDetail(running));
             }
-            Object server = resolveServer(application);
-            if (server == null)
-            {
-                Activator.logError("Standalone server: its state could not be re-read, so it was " //$NON-NLS-1$
-                    + "NOT stopped: " + applicationId, null); //$NON-NLS-1$
-                return Recovery.failed("its server could not be resolved, so stopping it would " //$NON-NLS-1$
-                    + "have acted on a state nothing could confirm"); //$NON-NLS-1$
-            }
-            if (decide(serverState(server), hasLiveLaunch(server)) != Preflight.STOP_STALE)
-            {
-                Activator.logInfo("Standalone server: it is no longer stale (somebody else " //$NON-NLS-1$
-                    + "recovered it); leaving it alone: " + applicationId); //$NON-NLS-1$
-                return Recovery.stopped();
-            }
-            if (monitor != null && monitor.isCanceled())
-            {
-                return Recovery.failed(
-                    "the bounded pre-flight was cancelled before the stop began"); //$NON-NLS-1$
-            }
-            if (stopStarting != null)
-            {
-                stopStarting.run();
-            }
-            return runStopWithinBound(manager, application, applicationId, monitor, stopCompleted);
+            return stopIfStillStale(application, applicationId, manager, monitor, stopStarting, stopCompleted);
         }
         finally
         {
@@ -1683,10 +1750,40 @@ public final class StandaloneServerStateRecovery
         }
     }
 
+    /** Recheck the server under the same guard immediately before stopping it. */
+    private static Recovery stopIfStillStale(IApplication application, String applicationId,
+        IApplicationManager manager, IProgressMonitor monitor, Runnable stopStarting, Runnable stopCompleted)
+    {
+        Object server = resolveServer(application);
+        if (server == null)
+        {
+            Log.error("Standalone server: its state could not be re-read, so it was " //$NON-NLS-1$
+                + "NOT stopped: " + applicationId, null); //$NON-NLS-1$
+            return Recovery.failed("its server could not be resolved, so stopping it would " //$NON-NLS-1$
+                + "have acted on a state nothing could confirm"); //$NON-NLS-1$
+        }
+        if (decide(serverState(server), hasLiveLaunch(server)) != Preflight.STOP_STALE)
+        {
+            Log.info("Standalone server: it is no longer stale (somebody else " //$NON-NLS-1$
+                + "recovered it); leaving it alone: " + applicationId); //$NON-NLS-1$
+            return Recovery.stopped();
+        }
+        if (monitor != null && monitor.isCanceled())
+        {
+            return Recovery.failed(
+                "the bounded pre-flight was cancelled before the stop began"); //$NON-NLS-1$
+        }
+        if (stopStarting != null)
+        {
+            stopStarting.run();
+        }
+        return runStopWithinBound(manager, application, applicationId, monitor, stopCompleted);
+    }
+
     /** Returns EDT's application manager when its plugin is available. */
     private static IApplicationManager applicationManager()
     {
-        Activator activator = Activator.getDefault();
+        EdtAccess.Applications activator = EdtAccess.applications();
         return activator == null ? null : activator.getApplicationManager();
     }
 
@@ -2031,7 +2128,7 @@ public final class StandaloneServerStateRecovery
                 // A suspended Job manager still holds the queued cleanup and runs it after the
                 // resume: not a stop that never ran, but one that may still run. Its record stays
                 // until EDT's terminal notification (done, also sent when it is cancelled first).
-                Activator.logError(logSubject + ": the stop is held by a suspended Job manager and " //$NON-NLS-1$
+                Log.error(logSubject + ": the stop is held by a suspended Job manager and " //$NON-NLS-1$
                     + "may still run: " + applicationId, null); //$NON-NLS-1$
                 return Recovery.failedInFlight("EDT's job manager holds the stop without running it " //$NON-NLS-1$
                     + "(it is suspended); it may still run once the manager resumes"); //$NON-NLS-1$
@@ -2059,7 +2156,7 @@ public final class StandaloneServerStateRecovery
         IApplication application, String applicationId, long timeoutMs,
         BoundedJob.DeferredCleanup ownership, String logSubject)
     {
-        Activator.logInfo(logSubject + ": stopping it" //$NON-NLS-1$
+        Log.info(logSubject + ": stopping it" //$NON-NLS-1$
             + (STALE_STOP_LOG.equals(logSubject) ? " so the operation can proceed: " : ": ") //$NON-NLS-1$ //$NON-NLS-2$
             + applicationId);
         return BoundedJob.run("Stopping standalone server: " + applicationId, //$NON-NLS-1$
@@ -2091,7 +2188,7 @@ public final class StandaloneServerStateRecovery
                 // Only a recovery stop is one the current operation may restore afterwards.
                 recordStoppedServer(applicationId);
             }
-            Activator.logInfo(logSubject + ": stopped: " + applicationId); //$NON-NLS-1$
+            Log.info(logSubject + ": stopped: " + applicationId); //$NON-NLS-1$
             return Recovery.stopped();
         }
         // The OUTCOME is classified before the failure, not after it: an INTERRUPTED run carries
@@ -2101,7 +2198,7 @@ public final class StandaloneServerStateRecovery
         BoundedJob.Outcome outcome = result.getOutcome();
         if (outcome == BoundedJob.Outcome.TIMED_OUT || outcome == BoundedJob.Outcome.INTERRUPTED)
         {
-            Activator.logError(logSubject + ": stopping it did not finish (" //$NON-NLS-1$
+            Log.error(logSubject + ": stopping it did not finish (" //$NON-NLS-1$
                 + outcome + "): " + applicationId, result.getFailure()); //$NON-NLS-1$
             return Recovery.failedInFlight(outcome == BoundedJob.Outcome.INTERRUPTED
                 ? "the wait for it was interrupted" //$NON-NLS-1$
@@ -2110,12 +2207,12 @@ public final class StandaloneServerStateRecovery
         }
         if (result.getFailure() != null)
         {
-            Activator.logError(logSubject + ": stopping it failed: " + applicationId, //$NON-NLS-1$
+            Log.error(logSubject + ": stopping it failed: " + applicationId, //$NON-NLS-1$
                 result.getFailure());
             return Recovery.failedAfterDispatch("stopping it failed: " //$NON-NLS-1$
                 + PlatformFailures.describe(result.getFailure()));
         }
-        Activator.logError(logSubject + ": stopping it did not run (" //$NON-NLS-1$
+        Log.error(logSubject + ": stopping it did not run (" //$NON-NLS-1$
             + outcome + "): " + applicationId, null); //$NON-NLS-1$
         return Recovery.failed("it never ran (" + outcome + ")"); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -2126,7 +2223,7 @@ public final class StandaloneServerStateRecovery
         Runnable stopCompleted)
     {
         ExecutionContext context = stopContext(STOP_SHELL_TIMEOUT_MS);
-        Activator.logInfo("Stale standalone server: stopping it so the operation can proceed: " //$NON-NLS-1$
+        Log.info("Stale standalone server: stopping it so the operation can proceed: " //$NON-NLS-1$
             + applicationId);
         try
         {
@@ -2135,12 +2232,12 @@ public final class StandaloneServerStateRecovery
             {
                 stopCompleted.run();
             }
-            Activator.logInfo("Stale standalone server: stopped: " + applicationId); //$NON-NLS-1$
+            Log.info("Stale standalone server: stopped: " + applicationId); //$NON-NLS-1$
             return Recovery.stopped();
         }
         catch (Exception failure) // NOSONAR the enclosing bounded Job owns timeout classification
         {
-            Activator.logError("Stale standalone server: stopping it failed: " + applicationId, //$NON-NLS-1$
+            Log.error("Stale standalone server: stopping it failed: " + applicationId, //$NON-NLS-1$
                 failure);
             return Recovery.failed("stopping it failed: " + PlatformFailures.describe(failure)); //$NON-NLS-1$
         }
@@ -2240,8 +2337,7 @@ public final class StandaloneServerStateRecovery
         String applicationId = stopped.applicationId;
         RestorationStartOutcome restoration = restarter.restore(applicationId);
         String restoreFailure = restoration.failure;
-        String separator = original.endsWith(".") || original.endsWith("!") //$NON-NLS-1$ //$NON-NLS-2$
-            || original.endsWith("?") ? " " : ". "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String separator = sentenceSeparator(original);
         if (restoration.skippedMessage != null)
         {
             return original + separator + "The standalone server '" + applicationId + "' " //$NON-NLS-1$ //$NON-NLS-2$
@@ -2268,6 +2364,12 @@ public final class StandaloneServerStateRecovery
         return original + separator + "The standalone server '" + applicationId //$NON-NLS-1$
             + "' was stopped for this operation and could NOT be started again: " //$NON-NLS-1$
             + reason + ". Start it with launch(launchConfigurationName='" + name + "')."; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static String sentenceSeparator(String original)
+    {
+        return original.endsWith(".") || original.endsWith("!") //$NON-NLS-1$ //$NON-NLS-2$
+            || original.endsWith("?") ? " " : ". "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /** Starts the stopped server once and retains whether a failed start may still be running. */
@@ -2311,74 +2413,9 @@ public final class StandaloneServerStateRecovery
             new AtomicReference<>(RestorationPreparationStage.PHASE);
         BoundedJob.Result bounded = BoundedJob.run(
             "Preparing standalone-server restoration: " + applicationId, //$NON-NLS-1$
-            StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS, monitor -> {
-            if (project == null)
-            {
-                prepared.set(RestorationPreparation.failed("the project is unknown")); //$NON-NLS-1$
-                return;
-            }
-            if (resolveLaunchConfigurationName)
-            {
-                stage.set(RestorationPreparationStage.LAUNCH_CONFIGURATION);
-                try
-                {
-                    launchConfigurationName.set(
-                        standaloneLaunchConfigurationName(project, applicationId));
-                }
-                catch (Exception failure) // NOSONAR discovery must not prevent restoration
-                {
-                    Activator.logError(
-                        "Standalone server: cannot resolve its launch configuration", failure); //$NON-NLS-1$
-                }
-                if (monitor.isCanceled())
-                {
-                    return;
-                }
-            }
-            stage.set(RestorationPreparationStage.PHASE);
-            Activator activator = Activator.getDefault();
-            IApplicationManager manager = activator == null ? null : activator.getApplicationManager();
-            if (monitor.isCanceled())
-            {
-                return;
-            }
-            if (manager == null)
-            {
-                prepared.set(RestorationPreparation.failed(
-                    "the EDT application manager is not available")); //$NON-NLS-1$
-                return;
-            }
-            stage.set(RestorationPreparationStage.APPLICATION);
-            StandaloneServerSupport.ApplicationLookup lookup =
-                StandaloneServerSupport.lookupApplication(manager, project, applicationId);
-            if (monitor.isCanceled())
-            {
-                return;
-            }
-            IApplication application = lookup.application();
-            if (application == null)
-            {
-                prepared.set(RestorationPreparation.failed(
-                    "the application could not be resolved")); //$NON-NLS-1$
-                return;
-            }
-            Object server = lookup.server();
-            if (server == null)
-            {
-                prepared.set(RestorationPreparation.failed(
-                    "the application's standalone server could not be resolved")); //$NON-NLS-1$
-                return;
-            }
-            stage.set(RestorationPreparationStage.SERVICE);
-            Object service = StandaloneServerSupport.acquireService();
-            if (service == null)
-            {
-                prepared.set(RestorationPreparation.failed(
-                    "the EDT standalone-server service is not available")); //$NON-NLS-1$
-                return;
-            }
-            prepared.set(RestorationPreparation.ready(manager, service, lookup));
-        });
+            StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS, monitor ->
+                prepareRestoration(project, applicationId, resolveLaunchConfigurationName,
+                    launchConfigurationName, stage, prepared, monitor));
 
         RestorationPreparation preparation = prepared.get();
         if (BoundedJob.isInconclusive(bounded.getOutcome()) && preparation != null
@@ -2389,38 +2426,7 @@ public final class StandaloneServerStateRecovery
         }
         if (!bounded.isSuccess())
         {
-            String failure;
-            if (bounded.getFailure() != null
-                && bounded.getOutcome() == BoundedJob.Outcome.COMPLETED)
-            {
-                failure = stage.get() == RestorationPreparationStage.APPLICATION
-                    ? "the application could not be resolved: " //$NON-NLS-1$
-                        + PlatformFailures.describe(bounded.getFailure())
-                    : PlatformFailures.describe(bounded.getFailure());
-            }
-            else if (stage.get() == RestorationPreparationStage.APPLICATION)
-            {
-                failure = StandaloneServerSupport.applicationLookupFailure(applicationId,
-                    StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS, bounded);
-            }
-            else
-            {
-                String target;
-                if (stage.get() == RestorationPreparationStage.SERVICE)
-                {
-                    target = "the EDT standalone-server service lookup"; //$NON-NLS-1$
-                }
-                else if (stage.get() == RestorationPreparationStage.LAUNCH_CONFIGURATION)
-                {
-                    target = "the standalone-server launch-configuration lookup"; //$NON-NLS-1$
-                }
-                else
-                {
-                    target = "the standalone-server restoration precondition phase"; //$NON-NLS-1$
-                }
-                failure = StandaloneServerSupport.boundedPhaseFailure(target,
-                    StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS, bounded);
-            }
+            String failure = preparationFailure(applicationId, bounded, stage);
             return new RestorationAttempt(launchConfigurationName.get(),
                 new RestorationStartOutcome(failure, true));
         }
@@ -2446,6 +2452,114 @@ public final class StandaloneServerStateRecovery
                 preparation.lookup.serverName(), remainingMs,
                 StandaloneServerSupport.INCONCLUSIVE_START_GUARD_CAP_MS, claim));
         return new RestorationAttempt(launchConfigurationName.get(), outcome);
+    }
+
+    private static void prepareRestoration(IProject project, String applicationId,
+        boolean resolveLaunchConfigurationName, AtomicReference<String> launchConfigurationName,
+        AtomicReference<RestorationPreparationStage> stage, AtomicReference<RestorationPreparation> prepared,
+        IProgressMonitor monitor) throws ApplicationException
+    {
+        if (project == null)
+        {
+            prepared.set(RestorationPreparation.failed("the project is unknown")); //$NON-NLS-1$
+            return;
+        }
+        if (resolveLaunchConfigurationName)
+        {
+            stage.set(RestorationPreparationStage.LAUNCH_CONFIGURATION);
+            try
+            {
+                launchConfigurationName.set(
+                    standaloneLaunchConfigurationName(project, applicationId));
+            }
+            catch (Exception failure) // NOSONAR discovery must not prevent restoration
+            {
+                Log.error(
+                    "Standalone server: cannot resolve its launch configuration", failure); //$NON-NLS-1$
+            }
+            if (monitor.isCanceled())
+            {
+                return;
+            }
+        }
+        stage.set(RestorationPreparationStage.PHASE);
+        IApplicationManager manager = applicationManager();
+        if (monitor.isCanceled())
+        {
+            return;
+        }
+        if (manager == null)
+        {
+            prepared.set(RestorationPreparation.failed(
+                "the EDT application manager is not available")); //$NON-NLS-1$
+            return;
+        }
+        stage.set(RestorationPreparationStage.APPLICATION);
+        StandaloneServerSupport.ApplicationLookup lookup =
+            StandaloneServerSupport.lookupApplication(manager, project, applicationId);
+        if (monitor.isCanceled())
+        {
+            return;
+        }
+        prepared.set(resolveRestorationService(manager, lookup, stage));
+    }
+
+    private static RestorationPreparation resolveRestorationService(IApplicationManager manager,
+        StandaloneServerSupport.ApplicationLookup lookup, AtomicReference<RestorationPreparationStage> stage)
+    {
+        IApplication application = lookup.application();
+        if (application == null)
+        {
+            return RestorationPreparation.failed(
+                "the application could not be resolved"); //$NON-NLS-1$
+        }
+        Object server = lookup.server();
+        if (server == null)
+        {
+            return RestorationPreparation.failed(
+                "the application's standalone server could not be resolved"); //$NON-NLS-1$
+        }
+        stage.set(RestorationPreparationStage.SERVICE);
+        Object service = StandaloneServerSupport.acquireService();
+        if (service == null)
+        {
+            return RestorationPreparation.failed(
+                "the EDT standalone-server service is not available"); //$NON-NLS-1$
+        }
+        return RestorationPreparation.ready(manager, service, lookup);
+    }
+
+    private static String preparationFailure(String applicationId, BoundedJob.Result bounded,
+        AtomicReference<RestorationPreparationStage> stage)
+    {
+        if (bounded.getFailure() != null
+            && bounded.getOutcome() == BoundedJob.Outcome.COMPLETED)
+        {
+            return stage.get() == RestorationPreparationStage.APPLICATION
+                ? "the application could not be resolved: " //$NON-NLS-1$
+                    + PlatformFailures.describe(bounded.getFailure())
+                : PlatformFailures.describe(bounded.getFailure());
+        }
+        if (stage.get() == RestorationPreparationStage.APPLICATION)
+        {
+            return StandaloneServerSupport.applicationLookupFailure(applicationId,
+                StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS, bounded);
+        }
+        String target;
+        if (stage.get() == RestorationPreparationStage.SERVICE)
+        {
+            target = "the EDT standalone-server service lookup"; //$NON-NLS-1$
+        }
+        else if (stage.get() == RestorationPreparationStage.LAUNCH_CONFIGURATION)
+        {
+            target = "the standalone-server launch-configuration lookup"; //$NON-NLS-1$
+        }
+        else
+        {
+            target = "the standalone-server restoration precondition phase"; //$NON-NLS-1$
+        }
+        return StandaloneServerSupport.boundedPhaseFailure(target,
+            StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS, bounded);
     }
 
     /** Revalidates current ownership under the same guard used by the stale stop. */
@@ -2501,111 +2615,137 @@ public final class StandaloneServerStateRecovery
         }
         try
         {
-            if (guard.startClaim.get() != null)
-            {
-                return RestorationStartOutcome.skipped(
-                    "is claimed by another launch that has not started it yet, so restoration " //$NON-NLS-1$
-                        + "was skipped."); //$NON-NLS-1$
-            }
-            StopInFlight stopping = guard.stopInFlight.get();
-            if (stopping != null)
-            {
-                return RestorationStartOutcome.skipped("was not restored because " //$NON-NLS-1$
-                    + stopInFlightDetail(stopping) + "."); //$NON-NLS-1$
-            }
-            if (guard.hold.get() != null)
-            {
-                return RestorationStartOutcome.skipped("was not restored because " //$NON-NLS-1$
-                    + "standalone_server(action='stop') holds it stopped; start it with " //$NON-NLS-1$
-                    + "standalone_server(action='start')."); //$NON-NLS-1$
-            }
-            Integer state = serverState(server);
-            Boolean liveLaunch = hasLiveLaunch(server);
-            if (Boolean.TRUE.equals(liveLaunch))
-            {
-                return RestorationStartOutcome.skipped(
-                    "is already running under another launch, so restoration was skipped."); //$NON-NLS-1$
-            }
-            if (state == null)
-            {
-                return RestorationStartOutcome.skipped(
-                    "was not restored because its current state could not be confirmed."); //$NON-NLS-1$
-            }
-            boolean normalizationAttempted = false;
-            if (state.intValue() == STATE_STARTED && Boolean.FALSE.equals(liveLaunch))
-            {
-                long remainingMs = remainingRecoveryTimeMs(deadline);
-                if (remainingMs <= 0L)
-                {
-                    return RestorationStartOutcome.skipped(
-                        "was not restored because its stale state could not be normalized before " //$NON-NLS-1$
-                            + "the operation deadline."); //$NON-NLS-1$
-                }
-                // Re-entry stays on this thread. The reused stop's bounded Job executes only EDT
-                // cleanup; it never waits on the recovery lock held here. Give it the full
-                // remainder so a stop that fits the caller's deadline can confirm STOPPED.
-                Recovery normalization = normalizer.normalize(remainingMs);
-                if (!normalization.recovered())
-                {
-                    return RestorationStartOutcome.skipped(
-                        "was not restored because its stale state could not be normalized to " //$NON-NLS-1$
-                            + "STOPPED: " + normalization.detail() + "."); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-                normalizationAttempted = true;
-                state = serverState(server);
-                liveLaunch = hasLiveLaunch(server);
-                if (Boolean.TRUE.equals(liveLaunch))
-                {
-                    return RestorationStartOutcome.skipped(
-                        "is already running under another launch, so restoration was skipped."); //$NON-NLS-1$
-                }
-                if (state == null)
-                {
-                    return RestorationStartOutcome.skipped(
-                        "was not restored because its current state could not be confirmed."); //$NON-NLS-1$
-                }
-            }
-            if (state.intValue() != STATE_STOPPED)
-            {
-                if (normalizationAttempted)
-                {
-                    return RestorationStartOutcome.skipped(
-                        "was not restored because its stale state could not be normalized to " //$NON-NLS-1$
-                            + "STOPPED; its current state is " + stateName(state.intValue()) + "."); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-                return RestorationStartOutcome.skipped(
-                    "was not restored because its current state is " + stateName(state.intValue()) //$NON-NLS-1$
-                        + ", not STOPPED."); //$NON-NLS-1$
-            }
-            if (liveLaunch == null)
-            {
-                return RestorationStartOutcome.skipped(
-                    "was not restored because its owning launch could not be confirmed."); //$NON-NLS-1$
-            }
-            long remainingMs = remainingRecoveryTimeMs(deadline);
-            if (remainingMs < MIN_RESTORATION_START_WAIT_MS)
-            {
-                return RestorationStartOutcome.skipped(
-                    "was stopped for this operation and was left stopped because too little " //$NON-NLS-1$
-                        + "time remained to observe a restoration start. Start it again with " //$NON-NLS-1$
-                        + "the launch tool."); //$NON-NLS-1$
-            }
-            // The guarded start gets only this remainder; an inconclusive start retains the
-            // claim through cleanup.
-            StartClaim claim = new StartClaim(guard);
-            guard.startClaim.set(claim);
-            try
-            {
-                return restarter.restore(claim, remainingMs);
-            }
-            finally
-            {
-                claim.closeIfNotHandedOff();
-            }
+            RestorationStartOutcome refusal = restorationGuardRefusal(guard);
+            if (refusal != null) { return refusal; }
+            refusal = prepareRestoration(server, deadline, normalizer);
+            if (refusal != null) { return refusal; }
+            return claimAndRestore(guard, deadline, restarter);
         }
         finally
         {
             guard.lock.unlock();
+        }
+    }
+
+    private static RestorationStartOutcome restorationGuardRefusal(RecoveryGuard guard)
+    {
+        if (guard.startClaim.get() != null)
+        {
+            return RestorationStartOutcome.skipped(
+                "is claimed by another launch that has not started it yet, so restoration " //$NON-NLS-1$
+                    + "was skipped."); //$NON-NLS-1$
+        }
+        StopInFlight stopping = guard.stopInFlight.get();
+        if (stopping != null)
+        {
+            return RestorationStartOutcome.skipped("was not restored because " //$NON-NLS-1$
+                + stopInFlightDetail(stopping) + "."); //$NON-NLS-1$
+        }
+        if (guard.hold.get() != null)
+        {
+            return RestorationStartOutcome.skipped("was not restored because " //$NON-NLS-1$
+                + "standalone_server(action='stop') holds it stopped; start it with " //$NON-NLS-1$
+                + "standalone_server(action='start')."); //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    private static RestorationStartOutcome prepareRestoration(Object server, long deadline,
+        StaleStateNormalizer normalizer)
+    {
+        Integer state = serverState(server);
+        Boolean liveLaunch = hasLiveLaunch(server);
+        RestorationStartOutcome refusal = restorationStateRefusal(state, liveLaunch);
+        if (refusal != null) { return refusal; }
+        boolean stale = state.intValue() == STATE_STARTED && Boolean.FALSE.equals(liveLaunch);
+        if (stale)
+        {
+            refusal = normalizeForRestoration(deadline, normalizer);
+            if (refusal != null) { return refusal; }
+            state = serverState(server);
+            liveLaunch = hasLiveLaunch(server);
+            refusal = restorationStateRefusal(state, liveLaunch);
+            if (refusal != null) { return refusal; }
+        }
+        if (state.intValue() != STATE_STOPPED)
+        {
+            if (stale)
+            {
+                return RestorationStartOutcome.skipped(
+                    "was not restored because its stale state could not be normalized to " //$NON-NLS-1$
+                        + "STOPPED; its current state is " + stateName(state.intValue()) + "."); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return RestorationStartOutcome.skipped(
+                "was not restored because its current state is " + stateName(state.intValue()) //$NON-NLS-1$
+                    + ", not STOPPED."); //$NON-NLS-1$
+        }
+        if (liveLaunch == null)
+        {
+            return RestorationStartOutcome.skipped(
+                "was not restored because its owning launch could not be confirmed."); //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    private static RestorationStartOutcome restorationStateRefusal(Integer state, Boolean liveLaunch)
+    {
+        if (Boolean.TRUE.equals(liveLaunch))
+        {
+            return RestorationStartOutcome.skipped(
+                "is already running under another launch, so restoration was skipped."); //$NON-NLS-1$
+        }
+        if (state == null)
+        {
+            return RestorationStartOutcome.skipped(
+                "was not restored because its current state could not be confirmed."); //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    private static RestorationStartOutcome normalizeForRestoration(long deadline, StaleStateNormalizer normalizer)
+    {
+        long remainingMs = remainingRecoveryTimeMs(deadline);
+        if (remainingMs <= 0L)
+        {
+            return RestorationStartOutcome.skipped(
+                "was not restored because its stale state could not be normalized before " //$NON-NLS-1$
+                    + "the operation deadline."); //$NON-NLS-1$
+        }
+        // Re-entry stays on this thread. The reused stop's bounded Job executes only EDT
+        // cleanup; it never waits on the recovery lock held here. Give it the full
+        // remainder so a stop that fits the caller's deadline can confirm STOPPED.
+        Recovery normalization = normalizer.normalize(remainingMs);
+        if (!normalization.recovered())
+        {
+            return RestorationStartOutcome.skipped(
+                "was not restored because its stale state could not be normalized to " //$NON-NLS-1$
+                    + "STOPPED: " + normalization.detail() + "."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return null;
+    }
+
+    private static RestorationStartOutcome claimAndRestore(RecoveryGuard guard, long deadline,
+        ClaimedRestarter restarter)
+    {
+        long remainingMs = remainingRecoveryTimeMs(deadline);
+        if (remainingMs < MIN_RESTORATION_START_WAIT_MS)
+        {
+            return RestorationStartOutcome.skipped(
+                "was stopped for this operation and was left stopped because too little " //$NON-NLS-1$
+                    + "time remained to observe a restoration start. Start it again with " //$NON-NLS-1$
+                    + "the launch tool."); //$NON-NLS-1$
+        }
+        // The guarded start gets only this remainder; an inconclusive start retains the
+        // claim through cleanup.
+        StartClaim claim = new StartClaim(guard);
+        guard.startClaim.set(claim);
+        try
+        {
+            return restarter.restore(claim, remainingMs);
+        }
+        finally
+        {
+            claim.closeIfNotHandedOff();
         }
     }
 
@@ -2632,16 +2772,6 @@ public final class StandaloneServerStateRecovery
         return startRestorationWithPortGuardOutcome(service, server, applicationId, infobaseName,
             serverName, StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS,
             StandaloneServerSupport.INCONCLUSIVE_START_GUARD_CAP_MS, null);
-    }
-
-    /** Same production restoration with its exclusive start claim. */
-    private static RestorationStartOutcome startRestorationWithPortGuardOutcome(Object service,
-        Object server, String applicationId, String infobaseName, String serverName,
-        StartClaim startClaim)
-    {
-        return startRestorationWithPortGuardOutcome(service, server, applicationId, infobaseName,
-            serverName, StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS,
-            StandaloneServerSupport.INCONCLUSIVE_START_GUARD_CAP_MS, startClaim);
     }
 
     /** Runs restoration through the same bounded, composite-guard helper as the direct start. */
@@ -2867,6 +2997,12 @@ public final class StandaloneServerStateRecovery
         {
             return exact.getName();
         }
+        return delegatedConfigurationName(project, applicationId, launchManager, type);
+    }
+
+    private static String delegatedConfigurationName(IProject project, String applicationId,
+        ILaunchManager launchManager, ILaunchConfigurationType type)
+    {
         try
         {
             for (ILaunchConfiguration config : launchManager.getLaunchConfigurations(type))
@@ -2875,7 +3011,7 @@ public final class StandaloneServerStateRecovery
                     LaunchConfigUtils.ATTR_PROJECT_NAME, ""); //$NON-NLS-1$
                 if (project.getName().equals(projectName)
                     && applicationId.equals(
-                        LaunchLifecycleUtils.resolveDelegateApplicationId(config, projectName)))
+                        LaunchApplications.resolveDelegateApplicationId(config, projectName)))
                 {
                     return config.getName();
                 }
@@ -2883,7 +3019,7 @@ public final class StandaloneServerStateRecovery
         }
         catch (CoreException e)
         {
-            Activator.logError("Standalone server: cannot find its launch configuration", e); //$NON-NLS-1$
+            Log.error("Standalone server: cannot find its launch configuration", e); //$NON-NLS-1$
         }
         return applicationId;
     }
@@ -3034,35 +3170,14 @@ public final class StandaloneServerStateRecovery
         refuseWhileHeldResolving(project, application, applicationId, manager);
         try
         {
-            IApplication resolvedApplication = application;
-            if (resolvedApplication == null)
-            {
-                if (manager == null)
-                {
-                    return;
-                }
-                StandaloneServerSupport.ApplicationLookup lookup =
-                    StandaloneServerSupport.lookupApplicationBounded(manager, project,
-                        applicationId, StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS);
-                if (lookup.failure() != null)
-                {
-                    Activator.logError("Standalone server: the pre-flight application lookup " //$NON-NLS-1$
-                        + "did not complete: " + applicationId + ": " + lookup.failure(), null); //$NON-NLS-1$ //$NON-NLS-2$
-                    return;
-                }
-                resolvedApplication = lookup.application();
-            }
+            IApplication resolvedApplication = application != null ? application
+                : lookupPreflightApplication(project, applicationId, manager);
             Object server = resolveServer(resolvedApplication);
             if (server == null)
             {
                 return;
             }
-            Preflight decision = decide(serverState(server), hasLiveLaunch(server));
-            if (decision == Preflight.WAIT_SETTLE)
-            {
-                decision = decide(awaitSettled(server, applicationId), hasLiveLaunch(server));
-            }
-            if (decision == Preflight.STOP_STALE)
+            if (settledPreflight(server, applicationId, null) == Preflight.STOP_STALE)
             {
                 stopStaleServerBeforeStart(project, resolvedApplication, applicationId, manager);
             }
@@ -3076,9 +3191,24 @@ public final class StandaloneServerStateRecovery
         }
         catch (Exception e) // NOSONAR every other pre-flight failure must not break an operation that would otherwise run
         {
-            Activator.logError("Standalone server: the pre-flight state check failed for " //$NON-NLS-1$
+            Log.error("Standalone server: the pre-flight state check failed for " //$NON-NLS-1$
                 + applicationId, e);
         }
+    }
+
+    private static IApplication lookupPreflightApplication(IProject project, String applicationId,
+        IApplicationManager manager)
+    {
+        if (manager == null) { return null; }
+        StandaloneServerSupport.ApplicationLookup lookup = StandaloneServerSupport.lookupApplicationBounded(
+            manager, project, applicationId, StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS);
+        if (lookup.failure() != null)
+        {
+            Log.error("Standalone server: the pre-flight application lookup " //$NON-NLS-1$
+                + "did not complete: " + applicationId + ": " + lookup.failure(), null); //$NON-NLS-1$ //$NON-NLS-2$
+            return null;
+        }
+        return lookup.application();
     }
 
     /** Runs the same pre-flight directly inside a deadline already owned by the caller. */
@@ -3086,9 +3216,7 @@ public final class StandaloneServerStateRecovery
         Object server, String applicationId, IApplicationManager manager, IProgressMonitor monitor,
         Runnable stopStarting, Runnable stopCompleted)
     {
-        if (project == null || application == null || manager == null
-            || !DebugServerTargetSupport.isServerApplicationId(applicationId)
-            || (monitor != null && monitor.isCanceled()))
+        if (!canCheckStart(project, application, applicationId, manager, monitor))
         {
             return;
         }
@@ -3104,13 +3232,7 @@ public final class StandaloneServerStateRecovery
             {
                 return;
             }
-            Preflight decision = decide(serverState(server), hasLiveLaunch(server));
-            if (decision == Preflight.WAIT_SETTLE)
-            {
-                decision = decide(awaitSettled(server, applicationId, monitor),
-                    hasLiveLaunch(server));
-            }
-            if (decision == Preflight.STOP_STALE)
+            if (settledPreflight(server, applicationId, monitor) == Preflight.STOP_STALE)
             {
                 stopStaleServerBeforeStartWithinBound(project, application, applicationId,
                     manager, monitor, stopStarting, stopCompleted);
@@ -3122,9 +3244,26 @@ public final class StandaloneServerStateRecovery
         }
         catch (Exception e) // NOSONAR every other pre-flight failure remains best-effort
         {
-            Activator.logError("Standalone server: the pre-flight state check failed for " //$NON-NLS-1$
+            Log.error("Standalone server: the pre-flight state check failed for " //$NON-NLS-1$
                 + applicationId, e);
         }
+    }
+
+    private static boolean canCheckStart(IProject project, IApplication application,
+        String applicationId, IApplicationManager manager, IProgressMonitor monitor)
+    {
+        return project != null && application != null && manager != null
+            && DebugServerTargetSupport.isServerApplicationId(applicationId)
+            && (monitor == null || !monitor.isCanceled());
+    }
+
+    private static Preflight settledPreflight(Object server, String applicationId, IProgressMonitor monitor)
+    {
+        Preflight decision = decide(serverState(server), hasLiveLaunch(server));
+        if (decision != Preflight.WAIT_SETTLE) { return decision; }
+        Integer state = monitor == null ? awaitSettled(server, applicationId)
+            : awaitSettled(server, applicationId, monitor);
+        return decide(state, hasLiveLaunch(server));
     }
 
     /**
@@ -3153,7 +3292,7 @@ public final class StandaloneServerStateRecovery
             runIfPresent(work);
             return;
         }
-        Activator activator = Activator.getDefault();
+        EdtAccess.Applications activator = EdtAccess.applications();
         IApplicationManager manager = activator == null ? null : activator.getApplicationManager();
         if (manager == null)
         {
@@ -3163,7 +3302,7 @@ public final class StandaloneServerStateRecovery
         LaunchLifecycleUtils.DefaultApplicationLookup defaultApp;
         try
         {
-            defaultApp = LaunchLifecycleUtils.resolveDefaultApplication(project, null, manager,
+            defaultApp = LaunchApplications.resolveDefaultApplication(project, null, manager,
                 ApplicationSupport.LOOKUP_TIMEOUT_MS);
         }
         catch (RuntimeException e) // NOSONAR a lookup that raised establishes nothing, like one that timed out
@@ -3244,7 +3383,7 @@ public final class StandaloneServerStateRecovery
             // channel back to the tool, so the skip otherwise surfaces only much later as EDT's own
             // "can only start a stopped server" refusal — the very refusal the pre-flight exists to
             // prevent — with nothing anywhere saying why the check did not run.
-            Activator.logError("Standalone-server pre-flight skipped for project " //$NON-NLS-1$
+            Log.error("Standalone-server pre-flight skipped for project " //$NON-NLS-1$
                 + project.getName() + ": the project's default application could not be resolved (" //$NON-NLS-1$
                 + defaultApp.failure()
                 + "). A stale STARTED server will not be settled before the next start.", null); //$NON-NLS-1$
@@ -3394,7 +3533,7 @@ public final class StandaloneServerStateRecovery
         }
         if (isTransitional(state) && (monitor == null || !monitor.isCanceled()))
         {
-            Activator.logInfo("Standalone server: it is still " + stateName(state.intValue()) //$NON-NLS-1$
+            Log.info("Standalone server: it is still " + stateName(state.intValue()) //$NON-NLS-1$
                 + " after " + settleTimeoutMs //$NON-NLS-1$
                 + "ms; proceeding and letting EDT decide: " + applicationId); //$NON-NLS-1$
         }
@@ -3421,7 +3560,7 @@ public final class StandaloneServerStateRecovery
     private static void stopStaleServerBeforeStart(IProject project, IApplication application,
         String applicationId, IApplicationManager manager)
     {
-        Activator.logInfo("Standalone server: EDT still has it STARTED while the launch that " //$NON-NLS-1$
+        Log.info("Standalone server: EDT still has it STARTED while the launch that " //$NON-NLS-1$
             + "owned it is gone; stopping it so the operation is not refused: " + applicationId); //$NON-NLS-1$
         Recovery recovery = stopStaleServerGuarded(project, application, applicationId, manager);
         finishPreflightStop(applicationId, recovery);
@@ -3432,7 +3571,7 @@ public final class StandaloneServerStateRecovery
         IApplication application, String applicationId, IApplicationManager manager,
         IProgressMonitor monitor, Runnable stopStarting, Runnable stopCompleted)
     {
-        Activator.logInfo("Standalone server: EDT still has it STARTED while the launch that " //$NON-NLS-1$
+        Log.info("Standalone server: EDT still has it STARTED while the launch that " //$NON-NLS-1$
             + "owned it is gone; stopping it so the operation is not refused: " + applicationId); //$NON-NLS-1$
         Recovery recovery = stopStaleServerGuardedWithinBound(project, application, applicationId,
             manager, monitor, stopStarting, stopCompleted);
@@ -3465,7 +3604,7 @@ public final class StandaloneServerStateRecovery
         // The stop never ran (it was refused outright): nothing is in flight, so the operation
         // still runs, meets EDT's refusal, and the reactive recovery answers it with the same
         // actionable message it always did.
-        Activator.logError("Standalone server: the pre-flight stop did not happen (" //$NON-NLS-1$
+        Log.error("Standalone server: the pre-flight stop did not happen (" //$NON-NLS-1$
             + recovery.detail() + "); the operation proceeds and may be refused: " //$NON-NLS-1$
             + applicationId, null);
         return false;
@@ -3532,7 +3671,7 @@ public final class StandaloneServerStateRecovery
         }
         catch (Throwable t) // NOSONAR deliberate catch-all at a reflective boundary
         {
-            Activator.logError("Standalone server: IServer.getServerState() refl failed", t); //$NON-NLS-1$
+            Log.error("Standalone server: IServer.getServerState() refl failed", t); //$NON-NLS-1$
             return null;
         }
     }
@@ -3563,7 +3702,7 @@ public final class StandaloneServerStateRecovery
         }
         catch (Throwable t) // NOSONAR deliberate catch-all at a reflective boundary
         {
-            Activator.logError("Standalone server: IServer.getLaunch() refl failed", t); //$NON-NLS-1$
+            Log.error("Standalone server: IServer.getLaunch() refl failed", t); //$NON-NLS-1$
             return null;
         }
     }
@@ -3602,13 +3741,13 @@ public final class StandaloneServerStateRecovery
         {
             projectName = config.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, ""); //$NON-NLS-1$
             String applicationId =
-                LaunchLifecycleUtils.resolveDelegateApplicationId(config, projectName);
+                LaunchApplications.resolveDelegateApplicationId(config, projectName);
             ProjectContext ctx = ProjectContext.of(projectName);
             return new Target(ctx.isOpen() ? ctx.project() : null, projectName, applicationId);
         }
         catch (Exception e) // NOSONAR an unreadable config costs the pre-flight and the recovery, never the launch
         {
-            Activator.logError("Standalone server: cannot read the launch configuration", e); //$NON-NLS-1$
+            Log.error("Standalone server: cannot read the launch configuration", e); //$NON-NLS-1$
             // The name read so far still keys the launch's admission against a base project change.
             return new Target(null, projectName, null);
         }

@@ -17,7 +17,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.ActiveToolCall;
+import com.ditrix.edt.mcp.server.execution.ToolCallResponder;
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
 import com.ditrix.edt.mcp.server.Hooked;
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.RecordingResponder;
@@ -26,7 +27,7 @@ import com.ditrix.edt.mcp.server.WireVectors;
 import com.ditrix.edt.mcp.server.ipc.StartupCoordinator;
 import com.ditrix.edt.mcp.server.ipc.StdioBootstrap;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.WireIds;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;

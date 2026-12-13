@@ -18,12 +18,14 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
+
 import org.eclipse.debug.core.model.IDebugTarget;
+
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.profiling.core.IProfileTarget;
 import com._1c.g5.v8.dt.profiling.core.IProfilingResult;
 import com._1c.g5.v8.dt.profiling.core.IProfilingService;
 import com._1c.g5.wiring.ServiceAccess;
-import com.ditrix.edt.mcp.server.Activator;
 
 /** Typed EDT service access and bounded completion of asynchronous measurements. */
 public final class ProfilingSupport
@@ -44,7 +46,7 @@ public final class ProfilingSupport
     {
         if (STATE_WARNING.compareAndSet(false, true))
         {
-            Activator.logWarning("ProfilingService.states is unreadable: " + reason
+            Log.warning("ProfilingService.states is unreadable: " + reason
                 + "; profiling state is unknown.");
         }
         return null;
@@ -140,12 +142,12 @@ public final class ProfilingSupport
             catch (NoSuchFieldException e) { /* not declared here: look in the superclass */ }
             catch (ReflectiveOperationException | RuntimeException e)
             {
-                Activator.logWarning("Profiling session id is unreadable (" + PlatformFailures.describe(e) //$NON-NLS-1$
+                Log.warning("Profiling session id is unreadable (" + PlatformFailures.describe(e) //$NON-NLS-1$
                     + "); stop_profiling will not name measurements."); //$NON-NLS-1$
                 return null;
             }
         }
-        Activator.logWarning("IProfilingService has no session map in this EDT build; stop_profiling will not name measurements."); //$NON-NLS-1$
+        Log.warning("IProfilingService has no session map in this EDT build; stop_profiling will not name measurements."); //$NON-NLS-1$
         return null;
     }
 

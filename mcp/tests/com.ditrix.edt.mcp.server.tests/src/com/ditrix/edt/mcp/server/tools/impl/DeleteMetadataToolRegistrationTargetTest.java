@@ -26,6 +26,8 @@ import org.eclipse.core.resources.IProject;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.base.MetadataWriteTestAccess;
+import com.ditrix.edt.mcp.server.tools.metadata.write.MdClassDelete;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.md.refactoring.core.IMdRefactoringService;
@@ -89,7 +91,7 @@ public class DeleteMetadataToolRegistrationTargetTest
         MetadataNodeResolver.MetadataNode node = MetadataNodeResolver.resolveExisting(config, normFqn);
         assertNotNull(node);
 
-        String json = tool.prepareResolvedDelete(project, node, normFqn, "Catalog.Goods", false, false, service,
+        String json = new MdClassDelete(tool).prepareResolvedDelete(project, node, normFqn, "Catalog.Goods", false, false, service,
             resolution);
 
         JsonObject preview = JsonParser.parseString(json).getAsJsonObject();
@@ -106,7 +108,7 @@ public class DeleteMetadataToolRegistrationTargetTest
         MetadataNodeResolver.MetadataNode node = MetadataNodeResolver.resolveExisting(fixtures.config, normFqn);
         assertNotNull(node);
 
-        String json = tool.prepareResolvedDelete(project, node, normFqn, EDS, false, false, service, resolution);
+        String json = new MdClassDelete(tool).prepareResolvedDelete(project, node, normFqn, EDS, false, false, service, resolution);
 
         assertEquals(TABLE, JsonParser.parseString(json).getAsJsonObject().get("fqn").getAsString());
         assertFalse(json, json.contains(RU_TABLE));
@@ -120,13 +122,13 @@ public class DeleteMetadataToolRegistrationTargetTest
         MetadataNodeResolver.MetadataNode node = MetadataNodeResolver.resolveExisting(fixtures.config, normFqn);
         assertNotNull(node);
 
-        String raw = tool.prepareResolvedDelete(project, node, normFqn, EDS, true, true, service, resolution);
+        String raw = new MdClassDelete(tool).prepareResolvedDelete(project, node, normFqn, EDS, true, true, service, resolution);
         JsonObject executed = JsonParser.parseString(raw).getAsJsonObject();
         assertEquals(raw, "executed", executed.get("action").getAsString());
         assertEquals(TABLE, executed.get("fqn").getAsString());
 
         JsonObject result = JsonParser.parseString(
-            tool.refreshAfterExportAwait(Map.of("projectName", "TestConfiguration"), raw, true)).getAsJsonObject();
+            MetadataWriteTestAccess.refreshAfterExportAwait(tool, Map.of("projectName", "TestConfiguration"), raw, true)).getAsJsonObject();
 
         assertEquals(List.of(TABLE), verifiedTargets);
         assertEquals(TABLE, result.get("fqn").getAsString());
@@ -142,11 +144,11 @@ public class DeleteMetadataToolRegistrationTargetTest
         MetadataNodeResolver.MetadataNode node = MetadataNodeResolver.resolveExisting(fixtures.config, TABLE);
         assertNotNull(node);
 
-        String raw = tool.prepareResolvedDelete(project, node, TABLE, EDS, true, true, service, resolution);
+        String raw = new MdClassDelete(tool).prepareResolvedDelete(project, node, TABLE, EDS, true, true, service, resolution);
         assertFalse(raw, raw.contains("registrationTarget"));
 
         JsonObject result = JsonParser.parseString(
-            tool.refreshAfterExportAwait(Map.of("projectName", "TestConfiguration"), raw, true)).getAsJsonObject();
+            MetadataWriteTestAccess.refreshAfterExportAwait(tool, Map.of("projectName", "TestConfiguration"), raw, true)).getAsJsonObject();
 
         assertEquals(List.of(TABLE), verifiedTargets);
         assertEquals(TABLE, result.get("fqn").getAsString());

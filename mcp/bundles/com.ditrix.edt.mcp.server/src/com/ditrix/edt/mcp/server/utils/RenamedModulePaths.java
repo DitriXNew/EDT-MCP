@@ -70,6 +70,11 @@ public final class RenamedModulePaths
         {
             return null;
         }
+        return validateOldPath(segments);
+    }
+
+    private static String validateOldPath(String[] segments)
+    {
         for (String segment : segments)
         {
             if (segment.isEmpty())

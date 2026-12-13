@@ -11,7 +11,7 @@ import java.util.Map;
 import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IThread;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -157,7 +157,7 @@ public class WaitForBreakTool implements IMcpTool
         ToolWaitBudget.checkActive();
 
         // SERVER-TARGET PATH: a breakpoint hit in code that runs on the 1C server
-        // (the common debug_yaxunit_tests case, or an EDT-UI-started session) suspends
+        // (the common run_yaxunit_tests(debug=true) case, or an EDT-UI-started session) suspends
         // a 1C-native debug-server target, NOT an Eclipse ILaunch thread. This path
         // polls the live target (its SUSPEND events do not reliably key into the
         // launch-based registry) and injects the suspended thread so the rest of the
@@ -198,7 +198,7 @@ public class WaitForBreakTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error in wait_for_break", e); //$NON-NLS-1$
+            Log.error("Error in wait_for_break", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }
@@ -298,7 +298,7 @@ public class WaitForBreakTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error in wait_for_break (server target)", e); //$NON-NLS-1$
+            Log.error("Error in wait_for_break (server target)", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }

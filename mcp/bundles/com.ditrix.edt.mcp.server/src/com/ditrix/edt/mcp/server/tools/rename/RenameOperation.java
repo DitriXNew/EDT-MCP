@@ -1,0 +1,200 @@
+/**
+ * MCP Server for EDT
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.server.tools.rename;
+
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.eclipse.swt.widgets.Display;
+
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.rename.HostedRename.IRenameAction;
+import com.ditrix.edt.mcp.server.tools.rename.HostedRename.RenameWork;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight.CascadeSettler;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
+import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
+import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
+import com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff;
+import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
+import com.ditrix.edt.mcp.server.utils.RenamedModulePaths;
+import com.ditrix.edt.mcp.server.utils.SharedRelease;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
+
+/** Coordinates the preview and confirm paths with their lifecycle guards. */
+public final class RenameOperation
+{
+    @FunctionalInterface
+    public interface Preview
+    {
+        String submit(String projectName, String objectFqn, String newName, boolean excludeText,
+            int maxResults, int waitSeconds, long timeoutMs, IRenameAction action);
+    }
+
+    private final RenameReports reports;
+    private final java.util.function.Function<String, String> lifecycle;
+    private final java.util.function.Function<String, Boolean> registered;
+    private final java.util.function.BiFunction<String, Boolean, String> uiLifecycle;
+    private final Preview preview;
+
+    public RenameOperation(CascadeSettler cascadeSettler, ModuleMarkers.Environment markerEnvironment,
+        RenameReports reports, java.util.function.Function<String, String> lifecycle,
+        java.util.function.Function<String, Boolean> registered,
+        java.util.function.BiFunction<String, Boolean, String> uiLifecycle, Preview preview)
+    {
+        this.cascadeSettler = cascadeSettler;
+        this.markerEnvironment = markerEnvironment;
+        this.reports = reports;
+        this.lifecycle = lifecycle;
+        this.registered = registered;
+        this.uiLifecycle = uiLifecycle;
+        this.preview = preview;
+    }
+
+    /** The platform calls of the marker report that follows a confirm. */
+    private final ModuleMarkers.Environment markerEnvironment;
+
+    private final CascadeSettler cascadeSettler;
+
+    public String execute(Map<String, String> params)
+    {
+        String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
+        String objectFqn = JsonUtils.extractStringArgument(params, RenameOptions.KEY_OBJECT_FQN);
+        String newName = JsonUtils.extractStringArgument(params, RenameOptions.KEY_NEW_NAME);
+        boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$
+        boolean awaitMarkers = JsonUtils.extractBooleanArgument(params, RenameOptions.KEY_AWAIT_MARKERS, true);
+        String disableIndicesStr = JsonUtils.extractStringArgument(params, "disableIndices"); //$NON-NLS-1$
+        String expectedHash = JsonUtils.extractStringArgument(params, "expectedHash"); //$NON-NLS-1$
+        final int maxResults = Math.max(0, JsonUtils.extractIntArgument(params, "maxResults", 20)); //$NON-NLS-1$
+
+        // Parse disable indices. An entry that is not an index is KEPT as a fact rather than thrown
+        // away at the split, because the refusal below has to be able to count it: a value discarded
+        // where it is parsed no longer exists to refuse over (#401).
+        DisableRequest disableRequest = DisableRequest.parse(disableIndicesStr);
+
+        String error = RenameOptions.validate(params, objectFqn, newName, disableRequest, confirm, expectedHash);
+        if (error != null)
+        {
+            return error;
+        }
+        Integer waitSeconds = RenameOptions.waitSeconds(params, confirm);
+        if (waitSeconds == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(RenameOptions.KEY_WAIT_SECONDS,
+                params.get(RenameOptions.KEY_WAIT_SECONDS), RenameOptions.DEFAULT_WAIT_SECONDS, RenameOptions.MAX_WAIT_SECONDS);
+        }
+        String textOccurrences = params.containsKey(RenameOptions.KEY_TEXT_OCCURRENCES)
+            ? JsonUtils.extractStringArgument(params, RenameOptions.KEY_TEXT_OCCURRENCES) : "include"; //$NON-NLS-1$
+        if (!"include".equals(textOccurrences) && !"exclude".equals(textOccurrences)) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            return ToolResult.error("textOccurrences must be 'include' or 'exclude' " //$NON-NLS-1$
+                + "(default 'include'), but was '" + textOccurrences //$NON-NLS-1$
+                + "'. Nothing was renamed.").toJson(); //$NON-NLS-1$ //$NON-NLS-1$
+        }
+        boolean excludeText = "exclude".equals(textOccurrences); //$NON-NLS-1$
+        long timeoutMs = RenameOptions.resolveRenameTimeoutMs(params);
+
+        // Resolve the workbench only INSIDE the bounded action. Preview settling, the hand-off and
+        // the unchanged EDT pipeline all belong to the registry worker, never the HTTP caller.
+        RenameWork rename = (progress, monitor) -> new MetadataRenameService(excludeText).rename(projectName,
+            objectFqn, newName, confirm, disableRequest, expectedHash, maxResults, progress, monitor);
+        // #1106: the confirm's rename is dispatched to the UI thread and may wait there while a restart begins, so
+        // the cheap UI-thread lifecycle re-check runs inside that body, right before the rename.
+        AtomicBoolean registeredAtLateCheck = new AtomicBoolean();
+        IRenameAction hosted = HostedRename.hostedAction(objectFqn, newName, confirm, ReadToolExecution::dispatch, !confirm ? rename
+            : HostedRename.recheckedWork(() -> uiLifecycle.apply(projectName, registeredAtLateCheck.get()), rename));
+        IRenameAction action = (progress, monitor) -> {
+            return HeadlessRename.afterRename(hosted.rename(progress, monitor), progress, projectName, objectFqn,
+                newName);
+        };
+        // #1106: a project EDT is known to be restarting or starting is refused here, before a preview job is
+        // started (which would first answer "accepted") and before the confirm's build wait and settle. The
+        // settler asks again inside the job/pre-flight, and the confirm once more right before the rename.
+        String lifecycle = this.lifecycle.apply(projectName);
+        if (lifecycle != null)
+        {
+            return ToolResult.error(lifecycle).toJson();
+        }
+        if (!confirm)
+        {
+            return preview.submit(projectName, objectFqn, newName, excludeText, maxResults,
+                waitSeconds.intValue(), timeoutMs, action);
+        }
+        return confirm(projectName, objectFqn, newName, timeoutMs, awaitMarkers, action, registeredAtLateCheck);
+    }
+
+    private String confirm(String projectName, String objectFqn, String newName, long timeoutMs,
+        boolean awaitMarkers, IRenameAction action, AtomicBoolean registeredAtLateCheck)
+    {
+        // Drain before confirm too: a busy reference index can produce an incomplete cascade.
+        // This narrows the pre-flight window; EDT may queue fresh derived work while preparing.
+        String building = ToolWaitBudget.call(RenameOptions.NAME + " preflight", RenameOptions.SETTLE_TIMEOUT_MS, //$NON-NLS-1$
+            () -> cascadeSettler.settle(projectName, ToolWaitBudget.innerWaitMs(MetadataCascadeBudget.SETTLE_WAIT_MS)),
+            false);
+        if (building != null)
+        {
+            return ToolResult.isErrorPayload(building) ? building : ToolResult.error(building).toJson();
+        }
+        // Created only after the preflight phase returned: the two phases never share a deadline.
+        ConsentOperationBudget budget = new ConsentOperationBudget(timeoutMs, HostKind.current());
+        // The markers before the rename: taken by the rename worker after the settle, outside the UI thread
+        // and any transaction. A report only - it never changes the rename or its outcome (#1067 part C).
+        boolean uiThread = onUiThread();
+        ProjectMarkerDiff.Observation markers = awaitMarkers && !uiThread
+            ? ProjectMarkerDiff.Observation.of(markerEnvironment) : ProjectMarkerDiff.Observation.unobserved();
+        // Not thread-safe and used by two bounded workers in turn: the LAST holder closes it, so a caller whose
+        // wait expired never closes the build watch under a worker that still runs.
+        SharedRelease observation = new SharedRelease(markers::close);
+        try
+        {
+            IRenameAction withBaseline = (progress, monitor) -> {
+                // After the settle, off the UI thread, right before the rename: a restart that began during the
+                // pre-flight refuses here instead of running into the restarting project (#1106). Registration is
+                // read first: one lost while the rename waits for the UI thread is refused there.
+                registeredAtLateCheck.set(Boolean.TRUE.equals(registered.apply(projectName)));
+                String late = this.lifecycle.apply(projectName);
+                if (late != null)
+                {
+                    return ToolResult.error(late).toJson();
+                }
+                try
+                {
+                    markers.takeBaseline(projectName, RenamedModulePaths.forRename(objectFqn, newName));
+                }
+                catch (RuntimeException e)
+                {
+                    Log.warning("Could not take the marker baseline of the rename: " + e); //$NON-NLS-1$
+                }
+                return action.rename(progress, monitor);
+            };
+            String result = RenameDeadline.runRenameBounded(objectFqn, newName, true,
+                timeoutMs, withBaseline, observation.hold(), budget);
+            if (result == null || !result.startsWith(RenameReports.EXECUTED_PREFIX)) return result;
+            String report = ToolWaitBudget.call(RenameOptions.NAME + " report", //$NON-NLS-1$
+                MetadataCascadeBudget.RENAME_REPORT_TIMEOUT_MS,
+                () -> reports.appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers,
+                    ToolWaitBudget.innerWaitMs(MetadataCascadeBudget.RENAME_REPORT_WAIT_MS)),
+                false, observation.hold());
+            return ToolResult.isErrorPayload(report) ? result
+                + "\nValidation report did not complete within its budget; inspect get_project_errors.\n" : report; //$NON-NLS-1$
+        }
+        finally
+        {
+            observation.creatorHold().run();
+        }
+    }
+
+    /** Whether the calling thread is the SWT thread (the in-process bridge runs on its caller's thread). */
+    private static boolean onUiThread()
+    {
+        return Display.getCurrent() != null;
+    }
+}

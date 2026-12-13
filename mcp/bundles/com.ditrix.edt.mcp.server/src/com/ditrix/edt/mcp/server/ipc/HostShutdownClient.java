@@ -21,11 +21,12 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
-import com.ditrix.edt.mcp.server.utils.DaemonThreads;
+import com.ditrix.edt.mcp.server.host.DaemonThreads;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 

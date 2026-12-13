@@ -21,7 +21,9 @@ import java.util.Set;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModificationRequest;
+import com.ditrix.edt.mcp.server.tools.metadata.write.SectionCommandEdit;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSupport;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceTestEdits;
@@ -55,7 +57,7 @@ public class ModifyMetadataCommandInterfaceTest
             .getAsJsonObject("mainSection"); //$NON-NLS-1$
         assertEquals(JsonParser.parseString("['add','remove']"), field.get("enum")); //$NON-NLS-1$ //$NON-NLS-2$
         List<JsonObject> entries = new ArrayList<>();
-        String refused = ModifyMetadataTool.parseCommandsArg(Map.of("commands", //$NON-NLS-1$
+        String refused = ModificationRequest.parseCommandsArg(Map.of("commands", //$NON-NLS-1$
             "[{command:'CommonCommand.Print', mainSection:'replace'}]"), entries); //$NON-NLS-1$
         assertTrue(refused, refused.contains("replace")); //$NON-NLS-1$
         assertTrue(refused, refused.contains("'add' or 'remove'")); //$NON-NLS-1$
@@ -68,11 +70,11 @@ public class ModifyMetadataCommandInterfaceTest
         for (boolean present : new boolean[] { false, true })
         {
             List<JsonObject> entries = new ArrayList<>();
-            assertNull(ModifyMetadataTool.parseCommandsArg(Map.of("commands", //$NON-NLS-1$
+            assertNull(ModificationRequest.parseCommandsArg(Map.of("commands", //$NON-NLS-1$
                 "[{command:'CommonCommand.Print', mainSection:'add'}]"), entries)); //$NON-NLS-1$
             CommandInterfaceSupport.EditResult edit = new CommandInterfaceSupport.EditResult();
             edit.plan = CommandInterfaceTestSections.mainSection(present).plan(entries, ref -> null).plan;
-            JsonObject result = JsonParser.parseString(ModifyMetadataTool.buildCommandInterfaceResult(
+            JsonObject result = JsonParser.parseString(SectionCommandEdit.buildCommandInterfaceResult(
                 "Configuration.MainSectionCommandInterface", edit, !present)).getAsJsonObject(); //$NON-NLS-1$
             assertEquals(present ? 0 : 1,
                 result.getAsJsonObject("commands").get("mainSection").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -81,7 +83,7 @@ public class ModifyMetadataCommandInterfaceTest
         }
         CommandInterfaceSupport.EditResult edit = new CommandInterfaceSupport.EditResult();
         edit.plan = plan("[{command:'CommonCommand.Print', visible:false}]"); //$NON-NLS-1$
-        JsonObject old = JsonParser.parseString(ModifyMetadataTool.buildCommandInterfaceResult(SECTION, edit, true))
+        JsonObject old = JsonParser.parseString(SectionCommandEdit.buildCommandInterfaceResult(SECTION, edit, true))
             .getAsJsonObject();
         assertEquals(JsonParser.parseString("{visibility:1, placement:0, order:0}"), //$NON-NLS-1$
             old.get("commands")); //$NON-NLS-1$
@@ -122,7 +124,7 @@ public class ModifyMetadataCommandInterfaceTest
     @Test
     public void testCommandsRefusedOnAnObjectWithoutASection()
     {
-        String error = ModifyMetadataTool.commandsOnlyForCommandInterfaceError("Catalog.Products.CommandInterface"); //$NON-NLS-1$
+        String error = SectionCommandEdit.commandsOnlyForCommandInterfaceError("Catalog.Products.CommandInterface"); //$NON-NLS-1$
         assertTrue(error, error.contains("'Subsystem.<Name>.CommandInterface'")); //$NON-NLS-1$
         assertTrue(error, error.contains("'Configuration.MainSectionCommandInterface'")); //$NON-NLS-1$
         assertTrue(error, error.endsWith("only a subsystem and the configuration have a section command interface.")); //$NON-NLS-1$
@@ -131,7 +133,7 @@ public class ModifyMetadataCommandInterfaceTest
     @Test
     public void testCommandsRefusedOnAPlainObjectFqn()
     {
-        String error = ModifyMetadataTool.commandsOnlyForCommandInterfaceError("Справочник.Товары"); //$NON-NLS-1$
+        String error = SectionCommandEdit.commandsOnlyForCommandInterfaceError("Справочник.Товары"); //$NON-NLS-1$
         assertTrue(error, error.contains("'Справочник.Товары' does not qualify: it is not a command interface address.")); //$NON-NLS-1$
     }
 
@@ -139,19 +141,19 @@ public class ModifyMetadataCommandInterfaceTest
     public void testCommandsArgIsParsedStrictly()
     {
         List<JsonObject> entries = new ArrayList<>();
-        assertNull(ModifyMetadataTool.parseCommandsArg(Collections.emptyMap(), entries));
+        assertNull(ModificationRequest.parseCommandsArg(Collections.emptyMap(), entries));
         assertTrue(entries.isEmpty());
 
-        assertNull(ModifyMetadataTool.parseCommandsArg(
+        assertNull(ModificationRequest.parseCommandsArg(
             Map.of("commands", "[{command:'CommonCommand.Print', visible:false}]"), entries)); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(1, entries.size());
 
-        String notArray = ModifyMetadataTool.parseCommandsArg(Map.of("commands", "{command:'X'}"), //$NON-NLS-1$ //$NON-NLS-2$
+        String notArray = ModificationRequest.parseCommandsArg(Map.of("commands", "{command:'X'}"), //$NON-NLS-1$ //$NON-NLS-2$
             new ArrayList<>());
         assertTrue(notArray, notArray.contains("'commands' must be an array")); //$NON-NLS-1$
 
         // A non-object entry is refused rather than skipped: the batch is validated as a whole.
-        String skipped = ModifyMetadataTool.parseCommandsArg(
+        String skipped = ModificationRequest.parseCommandsArg(
             Map.of("commands", "[{command:'CommonCommand.Print', visible:false}, 'CommonCommand.Other']"), //$NON-NLS-1$ //$NON-NLS-2$
             new ArrayList<>());
         assertTrue(skipped, skipped.contains("commands[1] must be an object")); //$NON-NLS-1$
@@ -167,7 +169,7 @@ public class ModifyMetadataCommandInterfaceTest
         edit.stored = JsonParser.parseString("{commands:{'CommonCommand.Print':{visible:{common:false,roles:{}}," //$NON-NLS-1$
             + "group:'NavigationPanelImportant'}},order:{}}").getAsJsonObject(); //$NON-NLS-1$
         JsonObject result = JsonParser.parseString(
-            ModifyMetadataTool.buildCommandInterfaceResult("Subsystem.Sales.CommandInterface", edit, true)) //$NON-NLS-1$
+            SectionCommandEdit.buildCommandInterfaceResult("Subsystem.Sales.CommandInterface", edit, true)) //$NON-NLS-1$
             .getAsJsonObject();
         assertTrue(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("modified", result.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -191,7 +193,7 @@ public class ModifyMetadataCommandInterfaceTest
         edit.stateSwitched = true;
         edit.ownerFqn = "Subsystem.Sales"; //$NON-NLS-1$
         JsonObject result = JsonParser.parseString(
-            ModifyMetadataTool.buildCommandInterfaceResult("Subsystem.Sales.CommandInterface", edit, true)) //$NON-NLS-1$
+            SectionCommandEdit.buildCommandInterfaceResult("Subsystem.Sales.CommandInterface", edit, true)) //$NON-NLS-1$
             .getAsJsonObject();
         assertEquals("Extended", result.get("extensionState").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(result.get("stateSwitched").getAsBoolean()); //$NON-NLS-1$
@@ -206,7 +208,7 @@ public class ModifyMetadataCommandInterfaceTest
         edit.plan = plan("[{command:'CommonCommand.Print', visible:false}]"); //$NON-NLS-1$
         edit.writtenFqn = "Subsystem.Sales.CommandInterface"; //$NON-NLS-1$
         JsonObject result = JsonParser.parseString(
-            ModifyMetadataTool.buildCommandInterfaceResult("Subsystem.Sales.CommandInterface", edit, true)) //$NON-NLS-1$
+            SectionCommandEdit.buildCommandInterfaceResult("Subsystem.Sales.CommandInterface", edit, true)) //$NON-NLS-1$
             .getAsJsonObject();
         assertNull(result.get("extensionState")); //$NON-NLS-1$
         assertNull(result.get("stateSwitched")); //$NON-NLS-1$
@@ -223,7 +225,7 @@ public class ModifyMetadataCommandInterfaceTest
         edit.stateSwitched = true;
         edit.ownerFqn = "Subsystem.Sales"; //$NON-NLS-1$
         JsonObject result = JsonParser.parseString(
-            ModifyMetadataTool.buildCommandInterfaceResult("Subsystem.Sales.CommandInterface", edit, true)) //$NON-NLS-1$
+            SectionCommandEdit.buildCommandInterfaceResult("Subsystem.Sales.CommandInterface", edit, true)) //$NON-NLS-1$
             .getAsJsonObject();
         assertEquals("modified", result.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(result.get("stateSwitched").getAsBoolean()); //$NON-NLS-1$
@@ -237,7 +239,7 @@ public class ModifyMetadataCommandInterfaceTest
         CommandInterfaceSupport.EditResult edit = new CommandInterfaceSupport.EditResult();
         edit.plan = plan("[{command:'CommonCommand.Print', visible:true}]"); //$NON-NLS-1$
         JsonObject result = JsonParser.parseString(
-            ModifyMetadataTool.buildCommandInterfaceResult("Subsystem.Sales.CommandInterface", edit, false)) //$NON-NLS-1$
+            SectionCommandEdit.buildCommandInterfaceResult("Subsystem.Sales.CommandInterface", edit, false)) //$NON-NLS-1$
             .getAsJsonObject();
         assertTrue(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("unchanged", result.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -335,7 +337,7 @@ public class ModifyMetadataCommandInterfaceTest
         edit.plan = plan("[{command:'CommonCommand.Print', visible:false}]"); //$NON-NLS-1$
         edit.writtenFqn = SECTION;
         edit.extensionState = "Extended"; //$NON-NLS-1$
-        JsonObject result = JsonParser.parseString(ModifyMetadataTool.commandInterfaceAnswer(SECTION, edit))
+        JsonObject result = JsonParser.parseString(SectionCommandEdit.commandInterfaceAnswer(SECTION, edit))
             .getAsJsonObject();
         assertEquals("modified", result.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("Extended", result.get("extensionState").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -350,7 +352,7 @@ public class ModifyMetadataCommandInterfaceTest
     {
         CommandInterfaceSupport.EditResult edit = new CommandInterfaceSupport.EditResult();
         edit.error = "commands[0].command 'CommonCommand.Nope' is not in the command interface"; //$NON-NLS-1$
-        JsonObject result = JsonParser.parseString(ModifyMetadataTool.commandInterfaceAnswer(SECTION, edit))
+        JsonObject result = JsonParser.parseString(SectionCommandEdit.commandInterfaceAnswer(SECTION, edit))
             .getAsJsonObject();
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals(edit.error, result.get("error").getAsString()); //$NON-NLS-1$
@@ -417,7 +419,7 @@ public class ModifyMetadataCommandInterfaceTest
             run.events);
         assertNull("not a refusal, so the tool does not answer 'nothing was changed'", run.result.error); //$NON-NLS-1$
 
-        String answer = ModifyMetadataTool.buildCommandInterfaceReadBackFailure(SECTION, run.result);
+        String answer = SectionCommandEdit.buildCommandInterfaceReadBackFailure(SECTION, run.result);
         JsonObject result = JsonParser.parseString(answer).getAsJsonObject();
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertTrue("the answer says the write was committed", result.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -429,7 +431,7 @@ public class ModifyMetadataCommandInterfaceTest
         assertEquals("what the committed plan changed is reported as for a success", //$NON-NLS-1$
             "{\"visibility\":1,\"placement\":0,\"order\":0}", result.get("commands").toString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("the edit's one answer is this one", answer, //$NON-NLS-1$
-            ModifyMetadataTool.commandInterfaceAnswer(SECTION, run.result));
+            SectionCommandEdit.commandInterfaceAnswer(SECTION, run.result));
         assertEquals("The change to Subsystem.Sales.CommandInterface was committed, and the section's command " //$NON-NLS-1$
             + "interface was marked Extended in Subsystem.Sales. Its export to disk was submitted for " //$NON-NLS-1$
             + "Subsystem.Sales.CommandInterface, Subsystem.Sales. Only the read-back of what the section now " //$NON-NLS-1$
@@ -447,7 +449,7 @@ public class ModifyMetadataCommandInterfaceTest
             null, new IllegalStateException("the model was disposed")); //$NON-NLS-1$
 
         JsonObject result = JsonParser.parseString(
-            ModifyMetadataTool.buildCommandInterfaceReadBackFailure(SECTION, run.result)).getAsJsonObject();
+            SectionCommandEdit.buildCommandInterfaceReadBackFailure(SECTION, run.result)).getAsJsonObject();
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertTrue(result.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
         assertFalse("a refused export is not persisted", result.get("persisted").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -463,7 +465,7 @@ public class ModifyMetadataCommandInterfaceTest
             new IllegalStateException("the model was disposed")); //$NON-NLS-1$
 
         JsonObject result = JsonParser.parseString(
-            ModifyMetadataTool.buildCommandInterfaceReadBackFailure(SECTION, run.result)).getAsJsonObject();
+            SectionCommandEdit.buildCommandInterfaceReadBackFailure(SECTION, run.result)).getAsJsonObject();
         assertTrue(result.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
         assertTrue(result.get("persisted").getAsBoolean()); //$NON-NLS-1$
         assertNull(result.get("extensionState")); //$NON-NLS-1$
@@ -476,7 +478,7 @@ public class ModifyMetadataCommandInterfaceTest
     private static JsonObject answer(CommandInterfaceTestEdits.Run run)
     {
         assertNull("the edit itself never throws on these paths", run.thrown); //$NON-NLS-1$
-        return JsonParser.parseString(ModifyMetadataTool.commandInterfaceAnswer(SECTION, run.result))
+        return JsonParser.parseString(SectionCommandEdit.commandInterfaceAnswer(SECTION, run.result))
             .getAsJsonObject();
     }
 

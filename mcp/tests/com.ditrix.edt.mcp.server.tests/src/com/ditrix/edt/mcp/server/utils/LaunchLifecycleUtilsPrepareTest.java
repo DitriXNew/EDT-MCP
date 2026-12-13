@@ -56,7 +56,7 @@ import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
 
 /**
- * Mock-driven tests for {@link LaunchLifecycleUtils#prepareForFreshLaunch}.
+ * Mock-driven tests for {@link LaunchPreparation#prepareForFreshLaunch}.
  * A {@code null} updateScope means the full "all" scope (the configuration plus
  * its dependent extensions) — the same default the production call sites use.
  *
@@ -102,7 +102,7 @@ public class LaunchLifecycleUtilsPrepareTest
         // The up-to-date app manager reads UPDATED; without shrinking, the new
         // settle-before-decide window (default 5s) would make each terminate test
         // sleep needlessly. 20ms settle keeps these terminate-phase tests fast.
-        LaunchLifecycleUtils.setSyncTimingsForTest(20L, 200L, 5L);
+        LaunchSyncStates.setSyncTimingsForTest(20L, 200L, 5L);
         // The change gate is static state shared with every other test in the JVM: start from
         // the production bindings and an empty dirty map, so a verdict left behind by another
         // class cannot decide this class's phases.
@@ -115,7 +115,7 @@ public class LaunchLifecycleUtilsPrepareTest
     public void restoreTimings() throws Exception
     {
         plugin.set(null, previousPlugin);
-        LaunchLifecycleUtils.resetSyncTimingsForTest();
+        LaunchSyncStates.resetSyncTimingsForTest();
         // The change gate is static state shared with every other test in the JVM: restore the
         // production fingerprinter/store/disk-sync and drop the dirty map, or a scope this class
         // prepared would decide another class's verdict.
@@ -134,7 +134,7 @@ public class LaunchLifecycleUtilsPrepareTest
     /**
      * Wires the given mock launch so {@code isTerminated()} flips to true the
      * moment {@code terminate()} is invoked — required for
-     * {@link LaunchLifecycleUtils#terminateAndWait} to observe success without
+     * {@link LaunchTermination#terminateAndWait} to observe success without
      * spinning until the polling timeout.
      */
     private static AtomicBoolean wireSelfTerminating(ILaunch launch) throws Exception
@@ -181,7 +181,7 @@ public class LaunchLifecycleUtilsPrepareTest
     }
 
     /**
-     * Stubs {@code appManager} so that {@link LaunchLifecycleUtils#updateApplicationIfNeeded}
+     * Stubs {@code appManager} so that {@link LaunchApplicationUpdate#updateApplicationIfNeeded}
      * short-circuits as a no-op (state already UPDATED). Lets the test focus on
      * the terminate phase without dragging in the update mock surface.
      */
@@ -212,7 +212,7 @@ public class LaunchLifecycleUtilsPrepareTest
         ILaunchManager launchManager = mock(ILaunchManager.class);
         when(launchManager.getLaunches()).thenReturn(new ILaunch[] { attachLaunch });
 
-        PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+        PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
             launchManager, mockOpenProject(), RUNTIME_APP_ID, mockUpToDateAppManager(), 2, null);
 
         assertTrue("auto-chain must succeed: " + result.getError(), result.isOk());
@@ -244,9 +244,9 @@ public class LaunchLifecycleUtilsPrepareTest
 
         try
         {
-            LaunchLifecycleUtils.registerOwnedLaunch(attachLaunch);
+            OwnedLaunches.registerOwnedLaunch(attachLaunch);
 
-            PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+            PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
                 launchManager, mockOpenProject(), RUNTIME_APP_ID,
                 mockUpToDateAppManager(), 2, null);
 
@@ -258,7 +258,7 @@ public class LaunchLifecycleUtilsPrepareTest
         }
         finally
         {
-            LaunchLifecycleUtils.unregisterOwnedLaunch(attachLaunch);
+            OwnedLaunches.unregisterOwnedLaunch(attachLaunch);
         }
     }
 
@@ -277,7 +277,7 @@ public class LaunchLifecycleUtilsPrepareTest
         ILaunchManager launchManager = mock(ILaunchManager.class);
         when(launchManager.getLaunches()).thenReturn(new ILaunch[] { runtimeLaunch });
 
-        PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+        PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
             launchManager, mockOpenProject(), RUNTIME_APP_ID, mockUpToDateAppManager(), 2, null);
 
         assertTrue("auto-chain must succeed: " + result.getError(), result.isOk());
@@ -314,7 +314,7 @@ public class LaunchLifecycleUtilsPrepareTest
             .reserve(List.of("SomeExtension", PROJECT_NAME), "set_extension_base_project for 'SomeExtension'"))
         {
             assertTrue(change.acquired());
-            PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+            PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
                 launchManager, mockOpenProject(), RUNTIME_APP_ID, appManager, 2, null);
 
             assertFalse("the chain must be refused under a base project change", result.isOk());
@@ -332,7 +332,7 @@ public class LaunchLifecycleUtilsPrepareTest
         assertEquals("a refused chain holds nothing", null, publishingNow(PROJECT_NAME));
 
         // the change is over: the same chain runs
-        PreLaunchResult after = LaunchLifecycleUtils.prepareForFreshLaunch(
+        PreLaunchResult after = LaunchPreparation.prepareForFreshLaunch(
             launchManager, mockOpenProject(), RUNTIME_APP_ID, appManager, 2, null);
         assertTrue("auto-chain must succeed: " + after.getError(), after.isOk());
     }
@@ -360,7 +360,7 @@ public class LaunchLifecycleUtilsPrepareTest
             return ApplicationUpdateState.UPDATED;
         });
 
-        PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+        PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
             launchManager, mockOpenProject(), RUNTIME_APP_ID, appManager, 2, null);
 
         assertTrue("auto-chain must succeed: " + result.getError(), result.isOk());
@@ -387,7 +387,7 @@ public class LaunchLifecycleUtilsPrepareTest
         ILaunchManager launchManager = mock(ILaunchManager.class);
         when(launchManager.getLaunches()).thenReturn(new ILaunch[] { runtimeLaunch });
 
-        PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+        PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
             launchManager, mockOpenProject(), RUNTIME_APP_ID, mockUpToDateAppManager(), 2,
             "extension:NoSuchExtension");
 
@@ -415,7 +415,7 @@ public class LaunchLifecycleUtilsPrepareTest
             .thenReturn(Optional.of(app));
         when(mgr.getUpdateState(app)).thenReturn(ApplicationUpdateState.UPDATED);
 
-        PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+        PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
             launchManager, mockOpenProject(), RUNTIME_APP_ID, mgr, 2, null);
 
         assertTrue("auto-chain must succeed: " + result.getError(), result.isOk());
@@ -444,7 +444,7 @@ public class LaunchLifecycleUtilsPrepareTest
         when(launchManager.getLaunches())
             .thenReturn(new ILaunch[] { runtimeLaunch, attachLaunch });
 
-        PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+        PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
             launchManager, mockOpenProject(), RUNTIME_APP_ID, mockUpToDateAppManager(), 2, null);
 
         assertTrue("auto-chain must succeed: " + result.getError(), result.isOk());
@@ -473,7 +473,7 @@ public class LaunchLifecycleUtilsPrepareTest
         when(launchManager.getLaunches()).thenReturn(new ILaunch[0]);
         IApplicationManager mgr = mock(IApplicationManager.class);
 
-        PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+        PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
             launchManager, mockOpenProject(), SERVER_APP_ID, mgr, 2, null);
 
         assertTrue("auto-chain must succeed for a server application: " + result.getError(),
@@ -500,7 +500,7 @@ public class LaunchLifecycleUtilsPrepareTest
         when(launchManager.getLaunches()).thenReturn(new ILaunch[] { runtimeLaunch });
         IApplicationManager mgr = mock(IApplicationManager.class);
 
-        PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+        PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
             launchManager, mockOpenProject(), SERVER_APP_ID, mgr, 2, null);
 
         assertTrue("auto-chain must succeed: " + result.getError(), result.isOk());
@@ -536,7 +536,7 @@ public class LaunchLifecycleUtilsPrepareTest
         ILaunchManager launchManager = mock(ILaunchManager.class);
         when(launchManager.getLaunches()).thenReturn(new ILaunch[0]);
 
-        PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+        PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
             launchManager, mockOpenProject(), RUNTIME_APP_ID, mgr, 2, null,
             ExternalInfobaseChangesPolicy.DEFAULT, stages::add);
 
@@ -603,7 +603,7 @@ public class LaunchLifecycleUtilsPrepareTest
         ILaunchManager launchManager = mock(ILaunchManager.class);
         when(launchManager.getLaunches()).thenReturn(new ILaunch[0]);
 
-        PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+        PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
             launchManager, mockOpenProject(), RUNTIME_APP_ID, mockUpToDateAppManager(), 2, null,
             ExternalInfobaseChangesPolicy.DEFAULT, stages::add);
 
@@ -631,7 +631,7 @@ public class LaunchLifecycleUtilsPrepareTest
         ILaunchManager launchManager = mock(ILaunchManager.class);
         when(launchManager.getLaunches()).thenReturn(new ILaunch[0]);
 
-        PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+        PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
             launchManager, mockOpenProject(), RUNTIME_APP_ID, mockUpToDateAppManager(), 2, null,
             ExternalInfobaseChangesPolicy.DEFAULT, stages::add);
 
@@ -654,7 +654,7 @@ public class LaunchLifecycleUtilsPrepareTest
         ILaunchManager launchManager = mock(ILaunchManager.class);
         when(launchManager.getLaunches()).thenReturn(new ILaunch[0]);
 
-        PreLaunchResult result = LaunchLifecycleUtils.prepareForFreshLaunch(
+        PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
             launchManager, mockOpenProject(), RUNTIME_APP_ID, mockUpToDateAppManager(), 2, null);
 
         assertTrue("a caller without a phase sink must still succeed: " + result.getError(),
@@ -682,7 +682,7 @@ public class LaunchLifecycleUtilsPrepareTest
         wireGate("edited-extension", "old-extension", new ArrayList<>(), new AtomicReference<>());
         when(v8Projects.getProject(dtProject)).thenReturn(mock(IExtensionProject.class));
         List<String> phases = new ArrayList<>();
-        LaunchLifecycleUtils.recomputeAndSettleIfDirty(Arrays.asList(mockOpenProject()), phases::add);
+        LaunchBuildPreparation.recomputeAndSettleIfDirty(Arrays.asList(mockOpenProject()), phases::add);
 
         org.mockito.InOrder order = inOrder(derivedData);
         order.verify(derivedData).recomputeAll();
@@ -827,7 +827,7 @@ public class LaunchLifecycleUtilsPrepareTest
         when(v8Projects.getProject(extensionDtProject)).thenReturn(mock(IExtensionProject.class));
         when(extensionData.waitAllComputations(anyLong())).thenReturn(true);
 
-        LaunchLifecycleUtils.recomputeAndSettleIfDirty(Arrays.asList(configuration, extension));
+        LaunchBuildPreparation.recomputeAndSettleIfDirty(Arrays.asList(configuration, extension));
 
         org.mockito.InOrder order = inOrder(extensionData, derivedData);
         order.verify(extensionData).recomputeAll();
@@ -840,7 +840,7 @@ public class LaunchLifecycleUtilsPrepareTest
     {
         ILaunchManager launches = mock(ILaunchManager.class);
         when(launches.getLaunches()).thenReturn(new ILaunch[0]);
-        return LaunchLifecycleUtils.prepareForFreshLaunch(launches, mockOpenProject(),
+        return LaunchPreparation.prepareForFreshLaunch(launches, mockOpenProject(),
             RUNTIME_APP_ID, applications, 2, "configuration");
     }
 

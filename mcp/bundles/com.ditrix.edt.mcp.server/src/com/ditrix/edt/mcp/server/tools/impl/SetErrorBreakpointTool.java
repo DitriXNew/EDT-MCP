@@ -10,8 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -183,7 +182,7 @@ public class SetErrorBreakpointTool implements IMcpTool
             // The ids are the whole point of the separate catch: this mutation cannot be undone
             // by withdrawing anything - the members the loop reached keep whatever the setters
             // managed to write - and a plain error would leave them unnameable.
-            Activator.logError("Failed to set workspace-wide error breakpoint", partial); //$NON-NLS-1$
+            Log.error("Failed to set workspace-wide error breakpoint", partial); //$NON-NLS-1$
             return ToolResult.error("Failed to set workspace-wide error breakpoint: " //$NON-NLS-1$
                 + endSentence(partial.getMessage())
                 + " This call had already begun changing " //$NON-NLS-1$
@@ -196,7 +195,7 @@ public class SetErrorBreakpointTool implements IMcpTool
             if (e.getMessage() == null
                 || !e.getMessage().contains(BreakpointUtils.BSL_BREAKPOINT_FACTORY_SERVICE))
             {
-                Activator.logError("Failed to set workspace-wide error breakpoint", e); //$NON-NLS-1$
+                Log.error("Failed to set workspace-wide error breakpoint", e); //$NON-NLS-1$
             }
             return ToolResult.error("Failed to set workspace-wide error breakpoint: " //$NON-NLS-1$
                 + endSentence(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())

@@ -113,20 +113,14 @@ from harness import (
     wait_for_project_ready,
     assert_error,
     assert_error_quality,
-    assert_ok,
     assert_no_diff,
     assert_no_substantive_diff,
     e2e_test,
     E2ESkip,
-    follow_pending,
     extract_application_id,
-    requires_live_infobase,
-    wait_for_project_ready,
-    wait_until_no_running_launch,
     LIVE_LAUNCH_CONFIG,
     PROJECT,
     TESTS_PROJECT,
-    LIVE_LAUNCH_CONFIG,
 )
 
 
@@ -533,7 +527,7 @@ def test_tags_filter_also_accepts_a_comma_separated_string():
     `extensions`/`modules`/`tests` are declared as arrays but a comma-separated string
     is accepted too (shared extractArrayArgument). A new family that took only one of
     the two shapes would be an inconsistency callers trip over, so pin the string form
-    explicitly — it is the shape the deprecated debug_yaxunit_tests alias forwards."""
+    explicitly."""
     bad_cfg = "NoSuchLaunchConfig_FilteredCsv_e2e"
     r = call(
         "run_yaxunit_tests",
@@ -563,3 +557,39 @@ def test_unknown_standalone_server_port_conflict_value_is_rejected():
     e = assert_error(r, "unknown standaloneServerPortConflict value")
     assert_error_quality(e, names=[bad], suggests=["cancel", "reassign"],
                          ctx="unknown standaloneServerPortConflict names the bad value and lists the accepted ones")
+
+
+@e2e_test(tool="run_yaxunit_tests", kind="read")
+def test_debug_mode_requires_a_launch_target():
+    """A blank configuration falls back to the same required project/application pair."""
+    for args, missing in (({}, "projectName"), ({"launchConfigurationName": ""}, "projectName"),
+                          ({"projectName": PROJECT}, "applicationId")):
+        result = call("run_yaxunit_tests", {"debug": True, **args})
+        error = assert_error(result, "incomplete debug launch target %r" % args)
+        assert_error_quality(error, names=[missing + " is required"], suggests=["launchConfigurationName"],
+                             ctx="debug mode names the missing selector and its alternative")
+    assert_no_diff("an incomplete debug launch must leave the project untouched")
+
+
+@e2e_test(tool="run_yaxunit_tests", kind="read")
+def test_debug_mode_names_the_project_and_application_missing_a_launch_configuration():
+    """Configuration lookup precedes project validation, even for a missing project."""
+    app = "no_such_app_e2e"
+    for project in (PROJECT, "NoSuchProject_ZZZ_e2e"):
+        result = call("run_yaxunit_tests", {"debug": True, "projectName": project, "applicationId": app})
+        error = assert_error(result, "missing debug launch configuration for " + project)
+        assert_error_quality(error, names=[project, app], suggests=["Create a launch configuration"],
+                             ctx="debug launch identifies both selectors and explains how to configure them")
+    assert_no_diff("unresolved debug targets must leave the project untouched")
+
+
+@e2e_test(tool="run_yaxunit_tests", kind="read")
+def test_debug_mode_resolves_named_configuration_with_or_without_timeout():
+    """Both start-call wait settings must reach the named configuration resolver."""
+    name = "NoSuchDebugConfig_e2e"
+    for wait in ({}, {"timeout": 1}):
+        result = call("run_yaxunit_tests", {"debug": True, "launchConfigurationName": name, **wait})
+        error = assert_error(result, "missing named debug launch configuration")
+        assert_error_quality(error, names=["Launch configuration not found", name],
+                             suggests=["list_configurations"], ctx="debug start offers configuration discovery")
+    assert_no_diff("a rejected debug launch must leave the project untouched")

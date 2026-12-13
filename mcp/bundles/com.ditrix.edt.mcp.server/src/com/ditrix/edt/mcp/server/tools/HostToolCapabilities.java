@@ -5,7 +5,8 @@ package com.ditrix.edt.mcp.server.tools;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import com.ditrix.edt.mcp.server.HostKind;
+
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 
 /** Explicit admission inventory; moved entries name real host evidence and remaining limitations. */
@@ -92,7 +93,6 @@ public final class HostToolCapabilities
         define("resume", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");
         define("debug_pause", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");
         define("evaluate_expression", Capability.HEADLESS_DEGRADED, "Real headless call reaches frame lookup and returns stale frameRef without consent refusal; evaluation in a paused runtime remains unmeasured");
-        define("debug_yaxunit_tests", Capability.HEADLESS_DEGRADED, "Deprecated alias shares run_yaxunit_tests limitations");
         define("debug_status", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");
         define("start_profiling", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");
         define("stop_profiling", Capability.HEADLESS, "Core/file service path; platform readiness and ordinary tool preconditions still apply");

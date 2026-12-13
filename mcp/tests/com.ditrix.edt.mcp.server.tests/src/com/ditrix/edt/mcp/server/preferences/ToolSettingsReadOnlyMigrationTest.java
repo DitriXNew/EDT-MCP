@@ -16,6 +16,8 @@ import java.util.Set;
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+
 /** Version 14 owes six writers to recorded read-only profiles, once, retaining owner edits. */
 public class ToolSettingsReadOnlyMigrationTest
 {

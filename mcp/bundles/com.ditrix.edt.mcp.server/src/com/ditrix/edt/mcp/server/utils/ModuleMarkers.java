@@ -17,13 +17,13 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.validation.marker.BmObjectMarker;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com._1c.g5.v8.dt.validation.marker.Marker;
 import com._1c.g5.v8.dt.validation.marker.MarkerFilter;
 import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * The EDT validation markers of ONE BSL module around a write to it (issue #1067): the markers the module
@@ -623,7 +623,7 @@ public final class ModuleMarkers
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not watch the workspace build for a module write: " + e); //$NON-NLS-1$
+                Log.warning("Could not watch the workspace build for a module write: " + e); //$NON-NLS-1$
             }
             return observation;
         }
@@ -659,7 +659,7 @@ public final class ModuleMarkers
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not read the markers of " + modulePath + " before the write: " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                Log.warning("Could not read the markers of " + modulePath + " before the write: " + e); //$NON-NLS-1$ //$NON-NLS-2$
             }
             unconfirmed = moduleExists && baseline != null;
         }
@@ -743,7 +743,7 @@ public final class ModuleMarkers
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not confirm the markers of " + modulePath + " before the write: " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                Log.warning("Could not confirm the markers of " + modulePath + " before the write: " + e); //$NON-NLS-1$ //$NON-NLS-2$
             }
             if (!unmoved)
             {
@@ -801,7 +801,7 @@ public final class ModuleMarkers
                 // Fail closed: an unreadable setting is neither "on" nor "off"; nothing established that this write
                 // scheduled a validation.
                 outcome = Pass.UNOBSERVABLE;
-                Activator.logWarning("Could not read the auto-build setting: " + e); //$NON-NLS-1$
+                Log.warning("Could not read the auto-build setting: " + e); //$NON-NLS-1$
             }
             if (autoBuildOff || outcome != null)
             {
@@ -835,7 +835,7 @@ public final class ModuleMarkers
             {
                 // Another save landed after the write: the markers read may be that save's.
                 unobservable = true;
-                Activator.logInfo("The module " + modulePath + " changed after the write: markers not attributed"); //$NON-NLS-1$ //$NON-NLS-2$
+                Log.info("The module " + modulePath + " changed after the write: markers not attributed"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             boolean checksDisabled = false;
             try
@@ -846,13 +846,13 @@ public final class ModuleMarkers
             {
                 // Fail closed: whether the checks ran at all is not known, so the list is not confirmed complete.
                 unobservable = true;
-                Activator.logWarning("Could not read whether project checks are disabled: " + e); //$NON-NLS-1$
+                Log.warning("Could not read whether project checks are disabled: " + e); //$NON-NLS-1$
             }
             Reason reason = reasonOf(reading.failed, autoBuildOff, unobservable, pending, checksDisabled);
             List<Entry> before = baseline();
             List<Entry> added =
                 before == null || !reading.known || !sameRevision ? null : newEntries(before, reading.entries);
-            Activator.logInfo("Module validation of " + modulePath + " in " + projectName + ": " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Log.info("Module validation of " + modulePath + " in " + projectName + ": " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + (reason == null ? "complete" : reason.wire()) + ", " + reading.entries.size() //$NON-NLS-1$ //$NON-NLS-2$
                 + " marker(s) (budget " + budgetMs + "ms)"); //$NON-NLS-1$ //$NON-NLS-2$
             return new Report(modulePath, reason, sorted(reading.entries), added == null ? null : sorted(added),
@@ -927,7 +927,7 @@ public final class ModuleMarkers
             catch (RuntimeException e)
             {
                 // A degraded report, not a failed write.
-                Activator.logWarning("Could not wait for the validation of " + modulePath + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                Log.warning("Could not wait for the validation of " + modulePath + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
                 return Pass.UNOBSERVABLE;
             }
         }
@@ -941,12 +941,12 @@ public final class ModuleMarkers
             }
             catch (WrittenObjectMarkers.ReadTimedOut e)
             {
-                Activator.logInfo("Markers of " + modulePath + " not read in time: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+                Log.info("Markers of " + modulePath + " not read in time: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
                 return new Reading(Collections.<Entry> emptyList(), false, false);
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not read the markers of " + modulePath + " after the write: " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                Log.warning("Could not read the markers of " + modulePath + " after the write: " + e); //$NON-NLS-1$ //$NON-NLS-2$
                 return new Reading(Collections.<Entry> emptyList(), false, true);
             }
         }
@@ -961,7 +961,7 @@ public final class ModuleMarkers
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not probe the validation of " + projectName + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                Log.warning("Could not probe the validation of " + projectName + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
                 return BuildUtils.Validation.UNKNOWN;
             }
         }
@@ -975,7 +975,7 @@ public final class ModuleMarkers
             }
             catch (RuntimeException e)
             {
-                Activator.logWarning("Could not read the workspace build watch: " + e); //$NON-NLS-1$
+                Log.warning("Could not read the workspace build watch: " + e); //$NON-NLS-1$
                 return null;
             }
         }
@@ -1021,7 +1021,7 @@ public final class ModuleMarkers
 
         private List<Entry> unknownBecause(String why)
         {
-            Activator.logInfo("Markers of " + modulePath + " before the write are unknown: " + why); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.info("Markers of " + modulePath + " before the write are unknown: " + why); //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
     }
@@ -1342,7 +1342,7 @@ public final class ModuleMarkers
         private List<Entry> readNow(String projectName, String modulePath)
         {
             ProjectContext context = ProjectContext.of(projectName);
-            IMarkerManager markerManager = Activator.getDefault().getMarkerManager();
+            IMarkerManager markerManager = EdtAccess.validation().getMarkerManager();
             if (!context.exists() || markerManager == null)
             {
                 throw new IllegalStateException("marker manager or project unavailable"); //$NON-NLS-1$
@@ -1355,7 +1355,7 @@ public final class ModuleMarkers
             // model read of a row) is not requested.
             markerManager.markers(MarkerFilter.createProjectFilter(context.project())).forEach(marker -> {
                 MarkerRows.Row row = MarkerRows.buildIfMatches(marker, null, null, Collections.<String> emptySet(),
-                    moduleKeys, Activator.getDefault().getCheckRepository(), null, new int[1], new int[1], false,
+                    moduleKeys, EdtAccess.validation().getCheckRepository(), null, new int[1], new int[1], false,
                     false, MarkerRows.Row::new);
                 if (row != null)
                 {
@@ -1382,7 +1382,7 @@ public final class ModuleMarkers
         private List<Entry> readProjectNow(String projectName, boolean keepHandles)
         {
             ProjectContext context = ProjectContext.of(projectName);
-            IMarkerManager markerManager = Activator.getDefault().getMarkerManager();
+            IMarkerManager markerManager = EdtAccess.validation().getMarkerManager();
             if (!context.exists() || markerManager == null)
             {
                 throw new IllegalStateException("marker manager or project unavailable"); //$NON-NLS-1$
@@ -1391,7 +1391,7 @@ public final class ModuleMarkers
             // One complete pass, no module filter: outside a transaction, the object presentation is not read.
             markerManager.markers(MarkerFilter.createProjectFilter(context.project())).forEach(marker -> {
                 MarkerRows.Row row = MarkerRows.buildIfMatches(marker, null, null, Collections.<String> emptySet(),
-                    Collections.<String> emptySet(), Activator.getDefault().getCheckRepository(), null, new int[1],
+                    Collections.<String> emptySet(), EdtAccess.validation().getCheckRepository(), null, new int[1],
                     new int[1], false, false, MarkerRows.Row::new);
                 if (row != null)
                 {
@@ -1438,8 +1438,8 @@ public final class ModuleMarkers
                         continue;
                     }
                     MarkerRows.Row row = MarkerRows.buildIfMatches((Marker) entry.handle, null, null,
-                        Collections.<String> emptySet(), Activator.getDefault().getCheckRepository(),
-                        Activator.getDefault().getFixRepository(), new int[1], new int[1], false,
+                        Collections.<String> emptySet(), EdtAccess.validation().getCheckRepository(),
+                        EdtAccess.validation().getFixRepository(), new int[1], new int[1], false,
                         MarkerRows.Row::new);
                     described.add(row == null ? entry : entry.withLocation(row.objectPresentation));
                 }

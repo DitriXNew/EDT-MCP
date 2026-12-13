@@ -14,8 +14,9 @@ import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IStep;
 import org.eclipse.debug.core.model.IThread;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -107,7 +108,7 @@ public class StepTool implements IMcpTool
 
     private String executeBounded(Map<String, String> params, int timeout)
     {
-        long threadId = JsonUtils.extractLongArgument(params, KEY_THREAD_ID, -1L);
+        long threadId = JsonNumbers.extractLongArgument(params, KEY_THREAD_ID, -1L);
         String kind = JsonUtils.extractStringArgument(params, "kind"); //$NON-NLS-1$
 
         if (threadId <= 0)
@@ -209,7 +210,7 @@ public class StepTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error in step", e); //$NON-NLS-1$
+            Log.error("Error in step", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }

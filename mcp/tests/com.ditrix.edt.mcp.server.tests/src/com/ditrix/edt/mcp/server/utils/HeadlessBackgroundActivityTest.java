@@ -4,15 +4,18 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
+
 import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.junit.Test;
+
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HeadlessLifetime;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 
 public class HeadlessBackgroundActivityTest
 {

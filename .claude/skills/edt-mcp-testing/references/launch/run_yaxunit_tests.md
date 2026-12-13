@@ -1,6 +1,6 @@
 # run_yaxunit_tests — how to test
 
-**Purpose.** Run YAXUnit tests inside a launched 1C:Enterprise thin client and return the result as a Markdown JUnit report. The tool starts a named `BackgroundJobs` job that resolves a runtime-client launch configuration (by `launchConfigurationName`, or by `projectName` + `applicationId`), writes a YAXUnit `xUnitParams.json` (report path + optional `filter`), launches the client via the EDT debug platform with the `RunUnitTests=<paramsFile>` startup option, waits up to the start-call window (`timeout`, default and maximum 45s), then parses the produced `junit.xml` and renders it as Markdown. A short run returns the report directly; otherwise the start call returns **Pending** with a `jobId`, while the job continues. Source: `RunYaxunitTestsTool` → `BackgroundJobs` + `LaunchConfigUtils.resolveLaunchConfig` + `ILaunchConfigurationWorkingCopy.launch(RUN_MODE, …)` + `YaxunitReportUtils`. The full Markdown is also written to `report.md` next to `junit.xml` on disk.
+**Purpose.** `run_yaxunit_tests` starts a named background job for a runtime-client launch. Normal mode returns a Markdown JUnit report. [Debug mode](#debug-a-single-test) returns a queued launch handle. Both modes may first return **Pending** with a `jobId`. The start-call window defaults to 45 seconds and is capped at 45 seconds. It does not limit the lifetime of the job.
 
 > **HEAVY / mutating launch — explicit-request-only.** This actually **spawns a 1C client process**, runs code in the infobase, and (by default `updateBeforeLaunch=true`) first **terminates any live client on this configuration and silently updates the database**. It needs **exclusive** infobase access and produces real side effects (DB update, a running 1cv8c process). Do **not** run it live as part of routine reference drafting — document the procedure and only execute on an explicit request, against `TestConfiguration` only.
 
@@ -11,7 +11,7 @@
 - **YAXUnit extension installed in the infobase.** YAXUnit is what actually interprets the `RunUnitTests` startup parameter, runs the tests, and writes `junit.xml`. Without it the client launches, terminates, and the tool reports `No JUnit XML report found …` (see error contract). The `TestConfiguration` repo project must therefore have a YAXUnit extension applied to its infobase for a real run.
 - **Exclusive infobase access** (or rely on the auto-chain). With `updateBeforeLaunch=true` (default) the tool politely terminates any *EDT-started* live launch on this config and runs a silent DB update before spawning, so EDT's launch delegate does not pop a modal "Update database?" dialog. An **elevated/external** `1cv8`/`1cv8c` holding the IB cannot be terminated from a non-elevated shell and will block/stall the pre-launch DB update.
 
-**Call (DOCUMENTED — not executed here).** Target the config by name (preferred) and run every test in the infobase:
+**Call (DOCUMENTED — not executed here).** Target the config by name (preferred) and run the default test selection:
 ```
 run_yaxunit_tests(launchConfigurationName="TestConfiguration Thin Client")
 ```
@@ -31,7 +31,7 @@ run_yaxunit_tests(
   modules="ПервыйТестовыйМодуль,ВторойТестовыйМодуль",
   tests="ПервыйТестовыйМодуль.ТестДолженПроверитьСложение",
   extensions="ТестовоеРасширение",
-  timeout=120
+  timeout=30
 )
 ```
 
@@ -46,7 +46,7 @@ run_yaxunit_tests(
    `git reset -q -- tests/TestConfiguration && git checkout HEAD -- tests/TestConfiguration && git clean -fd -- tests/TestConfiguration`.
    **Note on the infobase:** the auto-chain DB update already restructured the *infobase database*; `git checkout`/`git clean` only restores `tests/TestConfiguration/src`. To realign the DB with the reverted source, run `update_database` (or another `run_yaxunit_tests` with `updateBeforeLaunch=true`) afterwards. The temp report directory is left on disk on purpose; the completed result also remains fetchable through its `jobId` until the bounded registry evicts it. A new start after completion is always a fresh run and cleans the stable report directory before launching.
 
-**Result.** `ResponseType.MARKDOWN` — the tool returns **plain Markdown text for both success and errors** (it does NOT use the `{success:false,error}` JSON envelope; see Gotchas). **Representative success shape from source** (`JUnitMarkdownFormatter.format` + the `readResults` footer) — *not a live capture*:
+**Report mode.** The successful response is Markdown. This example illustrates the summary and footer produced by `JUnitMarkdownFormatter` and `readResults`.
 ````
 # YAXUnit Test Results
 
@@ -101,7 +101,7 @@ Report fields (from `JUnitTestResults` / `JUnitMarkdownFormatter`):
 - **Footer** — `*Full report saved to:* <path>` only when `report.md` was actually written; the raw, un-compacted trace stays in the on-disk `junit.xml`.
 
 **Gotchas.**
-- **Error contract deviates from the rest of the server.** Because the whole tool is `ResponseType.MARKDOWN`, its failures are emitted as **bare `**Error:** …` Markdown strings**, *not* the `ToolResult.error(...)` → `{success:false,error:…}` JSON envelope with `isError:true` that most tools use. So a YAXUnit "failure" arrives as readable text, and you cannot key off `success:false`/`isError` here — parse the `**Error:**` / `**Pending:**` prefix instead. Representative messages from source: `**Error:** projectName is required (or pass launchConfigurationName)`; `**Error:** applicationId is required (or pass launchConfigurationName). Use get_applications or list_configurations.`; `**Error:** Launch configuration not found: '<name>'. Use list_configurations to see what's available.`; `**Error:** Launch configuration '<name>' is not a runtime-client config — YAXUnit tests require one.`; the `ProjectStateChecker` not-ready message; `**Error:** Project not found/closed: <name>`; `**Error:** Application not found: <id>. Use get_applications to get valid application IDs.`; `**Error:** No JUnit XML report found in <dir>. Make sure YAXUnit extension is installed in the infobase and test configuration is correct.`; `**Error:** Pre-launch preparation failed: <reason>` (with hint to call `terminate_launch force=true` / pass `updateBeforeLaunch=false`); `**Error:** Launch failed: <msg>`; `**Error:** Test execution was interrupted`.
+- **Distinguish transport errors from test verdicts.** A missing launch configuration, failed preparation or missing JUnit XML produces a `ToolResult.error` payload with `success:false` and actionable `error` text. MCP marks it with `isError:true`. A completed report with failed assertions is a test verdict. A Pending reply means work continues.
 - **It launches a process and updates the DB.** This is genuinely heavy and mutating: a 1cv8c client is spawned and (default) a silent DB update runs first. Run only on `TestConfiguration`, only on explicit request. The launch is **not** terminated when the polling window expires — it keeps running in the background until it self-terminates (YAXUnit params set `closeAfterTests:true`, so the client closes once tests finish).
 - **Pending is normal, not an error — poll the id.** `timeout` is a start-call wait window, not a kill timer and not the job lifetime. On expiry, poll the returned `jobId` with `get_job_status`. Do not bump `timeout` above 45 (it is silently clamped), and do not retry-spam the starting tool.
 - **Terminal delivery is durable by id.** A completed report remains fetchable through `get_job_status` until the bounded job registry evicts it; fetching does not consume it. A later `run_yaxunit_tests` start is always a fresh execution, never a cached report.
@@ -111,4 +111,23 @@ Report fields (from `JUnitTestResults` / `JUnitMarkdownFormatter`):
 - **Infobase exclusivity / elevation.** A running client holds the IB exclusively. The auto-chain frees *EDT-started* launches; an elevated/external `1cv8`/`1cv8c` cannot be killed from a non-elevated shell and will **stall the pre-launch update at "Connecting to designer agent"**. Resolve the external holder first.
 - **Resolution precedence.** If `launchConfigurationName` is given it wins and *derives* `projectName`/`applicationId` from the config's `ATTR_PROJECT_NAME`/`ATTR_APPLICATION_ID` (any passed values are filled only if empty). Only when the name is omitted are `projectName` **and** `applicationId` both required.
 - **Flaky output channel.** If the result comes back garbled/empty (a bare `Error`/`Done` instead of the Markdown), do **not** retry-spam — a retry may spawn another client / re-run the DB update. Re-verify independently: read the on-disk `report.md`/`junit.xml` at the path in the footer, check `list_configurations`/`Get-Process 1cv8c` for the live launch, and read the EDT log `D:\WS\EDT\.metadata\.log` (it logs the params file, the launch line, and `YAXUnit tests completed`).
-- **Bilingual.** Test/module names in `tests`/`modules`/`extensions` and in the report are **programmatic 1C identifiers**, not synonyms — pass and match the literal `Name` (typically Cyrillic for a Russian configuration), never a translated label. The report's trace compaction (`JUnitMarkdownFormatter`) deliberately keys on language-independent signals: it collapses YAXUnit-internal frames by Cyrillic module-name tokens (`ЮТУтверждения`, `ЮТМетодыСлужебный`, …) — the surrounding `ОбщийМодуль`/`CommonModule` kind word is localized and is ignored on purpose, so the compaction works on any platform UI language. For the in-IDE/debug variant of running these tests see `debug_yaxunit_tests`.
+- **Bilingual.** Test/module names in `tests`/`modules`/`extensions` and in the report are **programmatic 1C identifiers**, not synonyms — pass and match the literal `Name` (typically Cyrillic for a Russian configuration), never a translated label. The report's trace compaction (`JUnitMarkdownFormatter`) deliberately keys on language-independent signals: it collapses YAXUnit-internal frames by Cyrillic module-name tokens (`ЮТУтверждения`, `ЮТМетодыСлужебный`, …) — the surrounding `ОбщийМодуль`/`CommonModule` kind word is localized and is ignored on purpose, so the compaction works on any platform UI language.
+
+## Debug a single test
+
+Use the same launch configuration, preparation settings and filters as a normal run. Set a breakpoint on an executable line first. Substitute the actual module path, line number and test method.
+
+```
+set_breakpoint(projectName="TestConfiguration",
+               modulePath="CommonModules/<ModuleUnderTest>/Module.bsl",
+               lineNumber=<executable-line>)
+run_yaxunit_tests(launchConfigurationName="TestConfiguration Thin Client",
+                  tests=["<TestModule.TestMethod>"], debug=true, timeout=30)
+```
+
+1. If Pending, keep the `jobId` and poll `get_job_status(jobId="<returned-id>", waitSeconds=45)`. The owning tool is `run_yaxunit_tests`. Check the current phase and any EDT modal dialog if progress stalls.
+2. The terminal **YAXUnit Debug Launch** handle contains `applicationId`, `projectName`, `reportDir` and `junitXml`. It confirms that the launch was queued. Check `debug_status` and call `wait_for_break(applicationId="<resolved id>", timeout=30)`. A timeout leaves the client running.
+3. On a hit, use the returned frame and thread identifiers with `get_variables`, `evaluate_expression`, `step` and `resume`. Check `junitXml` after the test finishes to verify its verdict. Remove the breakpoint you created and check that the launch left project sources unchanged.
+4. While the job is live, preview `cancel_job` before confirming a destructive stop. It can leave partial XML and cannot undo database changes. Once the job has returned the handle, stop the debug session with `terminate_launch` if needed.
+
+See [debug setup](../debug/SETUP.md) and [wait_for_break](../debug/wait_for_break.md).

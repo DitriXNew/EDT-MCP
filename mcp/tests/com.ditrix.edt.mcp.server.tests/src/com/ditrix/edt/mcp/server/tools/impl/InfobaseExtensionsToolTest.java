@@ -14,7 +14,7 @@ import java.util.List;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.protocol.ToolAnnotationClassifier;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.ReadResult;
@@ -26,8 +26,8 @@ public class InfobaseExtensionsToolTest
 {
     @Test public void consentDoesNotConsumeTheOperationDeadline()
     {
-        var windowed = com.ditrix.edt.mcp.server.HostKind.WINDOWED;
-        var headless = com.ditrix.edt.mcp.server.HostKind.HEADLESS;
+        var windowed = com.ditrix.edt.mcp.server.host.HostKind.WINDOWED;
+        var headless = com.ditrix.edt.mcp.server.host.HostKind.HEADLESS;
         var budget = InfobaseExtensionsTool.operationBudget(InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS, true, windowed);
         assertNotNull(budget);
         assertNotNull(InfobaseExtensionsTool.operationBudget(InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS, true,

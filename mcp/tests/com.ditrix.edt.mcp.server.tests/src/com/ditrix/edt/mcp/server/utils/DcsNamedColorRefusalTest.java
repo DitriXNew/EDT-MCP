@@ -24,7 +24,7 @@ public class DcsNamedColorRefusalTest
     @Test
     public void testEmptyCandidateRefusalOnTheDcsTypedPathIsPinnedVerbatim()
     {
-        var result = DcsSettingsWriter.buildTypedParameterValue(
+        var result = DcsSettingsValues.buildTypedParameterValue(
             JsonParser.parseString("{color:{web:'Missing'}}"), McoreFactory.eINSTANCE.createColorValue(),
             null, "value");
         assertEquals("Typed parameter value at 'value' is invalid: Unknown Web color 'Missing'. "

@@ -6,8 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
-
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -20,7 +18,6 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -45,6 +42,28 @@ import org.eclipse.xtext.resource.IEObjectDescription;
 import org.junit.Test;
 import org.mockito.Mockito;
 
+import com.ditrix.edt.mcp.server.utils.MetadataAppearancePreparation;
+import com.ditrix.edt.mcp.server.utils.MetadataBatchValidation;
+import com.ditrix.edt.mcp.server.utils.MetadataContainedPreparation;
+import com.ditrix.edt.mcp.server.utils.MetadataPropertyPreparation;
+import com.ditrix.edt.mcp.server.utils.MetadataPropertyTypePreparation;
+import com.ditrix.edt.mcp.server.utils.MetadataPropertyValues;
+import com.ditrix.edt.mcp.server.utils.MetadataReferenceCheckPreparation;
+import com.ditrix.edt.mcp.server.utils.MetadataReferenceLookupPreparation;
+import com.ditrix.edt.mcp.server.utils.MetadataReferencePreparation;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeChanges;
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModificationConsent;
+import com.ditrix.edt.mcp.server.tools.metadata.write.DynamicListQueryEdit;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormBatchRules;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormCommandBinding;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormItemPairing;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberPreparation;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormModificationRoute;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormPropertyReceiver;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormRetypeCheck;
+import com.ditrix.edt.mcp.server.tools.metadata.write.XdtoModification;
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModifyMetadataService;
+import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.mcore.McorePackage;
@@ -72,10 +91,12 @@ import com._1c.g5.v8.dt.metadata.mdclass.XDTOPackage;
 import com._1c.g5.v8.dt.platform.IEObjectProvider;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
-import com.ditrix.edt.mcp.server.tools.impl.ModifyMetadataTool.FormHolder;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormPropertyReceiver.FormHolder;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
+import com.ditrix.edt.mcp.server.utils.FormTableBindingRules;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.MetadataLanguageUtils;
 import com.ditrix.edt.mcp.server.utils.McoreValueListBuilder;
@@ -85,6 +106,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeBuilder;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils.MetadataTypeInfo;
+import com.ditrix.edt.mcp.server.utils.PredefinedProperties;
 import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -139,7 +161,7 @@ public class ModifyMetadataToolTest
         EStructuralFeature source = MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE;
         assertSame(McorePackage.Literals.TYPE_DESCRIPTION, source.getEType());
         assertSame(MetadataTypeBuilder.TypeTarget.EVENT_SOURCE,
-            MetadataPropertyApplier.typeTargetForFeature(
+            MetadataPropertyTypePreparation.typeTargetForFeature(
                 MetadataTypeBuilder.TypeTarget.METADATA, source));
 
         CatalogAttribute attribute = MdClassFactory.eINSTANCE.createCatalogAttribute();
@@ -147,10 +169,10 @@ public class ModifyMetadataToolTest
         assertNotNull(attributeType);
         assertSame(McorePackage.Literals.TYPE_DESCRIPTION, attributeType.getEType());
         assertSame(MetadataTypeBuilder.TypeTarget.METADATA,
-            MetadataPropertyApplier.typeTargetForFeature(
+            MetadataPropertyTypePreparation.typeTargetForFeature(
                 MetadataTypeBuilder.TypeTarget.METADATA, attributeType));
         assertSame(MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE,
-            MetadataPropertyApplier.typeTargetForFeature(
+            MetadataPropertyTypePreparation.typeTargetForFeature(
                 MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE, source));
     }
 
@@ -162,9 +184,9 @@ public class ModifyMetadataToolTest
         assertSame("modify_metadata resolves 'type' to this literal", //$NON-NLS-1$
             MdClassPackage.Literals.SESSION_PARAMETER__TYPE, type);
         assertSame(MetadataTypeBuilder.TypeTarget.SESSION_PARAMETER,
-            MetadataPropertyApplier.typeTargetForFeature(MetadataTypeBuilder.TypeTarget.METADATA, type));
+            MetadataPropertyTypePreparation.typeTargetForFeature(MetadataTypeBuilder.TypeTarget.METADATA, type));
         assertSame(MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE,
-            MetadataPropertyApplier.typeTargetForFeature(MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE, type));
+            MetadataPropertyTypePreparation.typeTargetForFeature(MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE, type));
     }
 
     @Test
@@ -197,29 +219,29 @@ public class ModifyMetadataToolTest
         String russianOwned = MetadataTypeUtils.normalizeFqn("Справочник.X.Форма.Y"); //$NON-NLS-1$
         String commonPath = MetadataTypeUtils.normalizeFqn("CommonForm.Y"); //$NON-NLS-1$
 
-        assertSame(owned, ModifyMetadataTool.resolveFormRootForDispatch(scope, englishOwned));
-        assertSame(owned, ModifyMetadataTool.resolveFormRootForDispatch(scope, russianOwned));
+        assertSame(owned, FormModificationRoute.resolveFormRootForDispatch(scope, englishOwned));
+        assertSame(owned, FormModificationRoute.resolveFormRootForDispatch(scope, russianOwned));
         assertTrue("an English owned-form address always takes the content-root path", //$NON-NLS-1$
-            ModifyMetadataTool.shouldDispatchFormRoot(
-                FormElementWriter.parseFormPath(englishOwned), null,
+            FormModificationRoute.shouldDispatchFormRoot(
+                FormMemberAddress.parseFormPath(englishOwned), null,
                 Collections.singletonList(prop("comment", "x")))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("a Russian owned-form address always takes the content-root path", //$NON-NLS-1$
-            ModifyMetadataTool.shouldDispatchFormRoot(
-                FormElementWriter.parseFormPath(russianOwned), null,
+            FormModificationRoute.shouldDispatchFormRoot(
+                FormMemberAddress.parseFormPath(russianOwned), null,
                 Collections.singletonList(prop("comment", "x")))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertSame(common, ModifyMetadataTool.resolveFormRootForDispatch(scope, commonPath));
+        assertSame(common, FormModificationRoute.resolveFormRootForDispatch(scope, commonPath));
         assertFalse("an mdclass-assignable property keeps CommonForm.Y on the mdclass path", //$NON-NLS-1$
-            ModifyMetadataTool.shouldDispatchFormRoot(
-                FormElementWriter.parseFormPath(commonPath), common,
+            FormModificationRoute.shouldDispatchFormRoot(
+                FormMemberAddress.parseFormPath(commonPath), common,
                 Collections.singletonList(prop("usePurposes", "PersonalComputer")))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("root-only properties make CommonForm.Y fall back to the content root", //$NON-NLS-1$
-            ModifyMetadataTool.shouldDispatchFormRoot(
-                FormElementWriter.parseFormPath(commonPath), common,
+            FormModificationRoute.shouldDispatchFormRoot(
+                FormMemberAddress.parseFormPath(commonPath), common,
                 Collections.singletonList(prop("autoTitle", "false")))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("a mixed CommonForm.Y call stays wholly on the mdclass path", //$NON-NLS-1$
-            ModifyMetadataTool.shouldDispatchFormRoot(
-                FormElementWriter.parseFormPath(commonPath), common,
+            FormModificationRoute.shouldDispatchFormRoot(
+                FormMemberAddress.parseFormPath(commonPath), common,
                 Arrays.asList(prop("autoTitle", "false"), //$NON-NLS-1$ //$NON-NLS-2$
                     prop("comment", "x")))); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -234,9 +256,9 @@ public class ModifyMetadataToolTest
         MetadataScope scope = MetadataScope.ofConfiguration(config);
         String normFqn = MetadataTypeUtils.normalizeFqn("Catalog.X.Form.Nope"); //$NON-NLS-1$
 
-        assertNull(ModifyMetadataTool.resolveFormRootForDispatch(scope, normFqn));
-        String error = ModifyMetadataTool.formRootNotFoundError(
-            FormElementWriter.parseFormPath(normFqn));
+        assertNull(FormModificationRoute.resolveFormRootForDispatch(scope, normFqn));
+        String error = FormModificationRoute.formRootNotFoundError(
+            FormMemberAddress.parseFormPath(normFqn));
         assertTrue(error, error.contains("Form 'Nope' not found")); //$NON-NLS-1$
         assertTrue(error, error.contains("Catalog.X")); //$NON-NLS-1$
         assertTrue(error, error.contains("get_metadata_details")); //$NON-NLS-1$
@@ -272,7 +294,6 @@ public class ModifyMetadataToolTest
     {
         // Setting a StyleItem's Color / Font value is part of the tool surface, so the description
         // and the guide must advertise the 'value' property with its color / font shape.
-        String desc = new ModifyMetadataTool().getDescription();
         assertTrue("description should advertise the StyleItem value", //$NON-NLS-1$
             new ModifyMetadataTool().getGuide().contains("StyleItem")); //$NON-NLS-1$
         assertTrue("description should mention the color shape", new ModifyMetadataTool().getGuide().contains("color")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -291,7 +312,6 @@ public class ModifyMetadataToolTest
     {
         // Setting a dynamic-list custom query is part of the tool surface, so the description and the
         // guide must advertise the queryText / customQuery properties on a list-form attribute.
-        String desc = new ModifyMetadataTool().getDescription();
         assertTrue("description should advertise queryText", new ModifyMetadataTool().getGuide().contains("queryText")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("description should mention the dynamic list", //$NON-NLS-1$
             new ModifyMetadataTool().getGuide().contains("DynamicList") || new ModifyMetadataTool().getGuide().contains("dynamic list")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -307,11 +327,11 @@ public class ModifyMetadataToolTest
     public void testDynamicListQueryPropertyRecognitionIsBilingual()
     {
         // English names, any case.
-        assertTrue(ModifyMetadataTool.isQueryTextProp("queryText")); //$NON-NLS-1$
-        assertTrue(ModifyMetadataTool.isQueryTextProp("QUERYTEXT")); //$NON-NLS-1$
-        assertTrue(ModifyMetadataTool.isCustomQueryProp("customQuery")); //$NON-NLS-1$
-        assertFalse(ModifyMetadataTool.isQueryTextProp("title")); //$NON-NLS-1$
-        assertFalse(ModifyMetadataTool.isCustomQueryProp("queryText")); //$NON-NLS-1$
+        assertTrue(DynamicListQueryEdit.isQueryTextProp("queryText")); //$NON-NLS-1$
+        assertTrue(DynamicListQueryEdit.isQueryTextProp("QUERYTEXT")); //$NON-NLS-1$
+        assertTrue(DynamicListQueryEdit.isCustomQueryProp("customQuery")); //$NON-NLS-1$
+        assertFalse(DynamicListQueryEdit.isQueryTextProp("title")); //$NON-NLS-1$
+        assertFalse(DynamicListQueryEdit.isCustomQueryProp("queryText")); //$NON-NLS-1$
         // Russian names via codepoints (independent of the production constants): TekstZaprosa /
         // ProizvolnyjZapros - proving the tool recognizes both script variants.
         String ruQueryText = MetadataLanguageUtils.cp(0x0422, 0x0435, 0x043a, 0x0441, 0x0442, 0x0417,
@@ -319,30 +339,30 @@ public class ModifyMetadataToolTest
         String ruCustomQuery = MetadataLanguageUtils.cp(0x041f, 0x0440, 0x043e, 0x0438, 0x0437, 0x0432,
             0x043e, 0x043b, 0x044c, 0x043d, 0x044b, 0x0439, 0x0417, 0x0430, 0x043f, 0x0440, 0x043e, 0x0441);
         assertTrue("Russian queryText name must be recognized", //$NON-NLS-1$
-            ModifyMetadataTool.isQueryTextProp(ruQueryText));
+            DynamicListQueryEdit.isQueryTextProp(ruQueryText));
         assertTrue("Russian customQuery name must be recognized", //$NON-NLS-1$
-            ModifyMetadataTool.isCustomQueryProp(ruCustomQuery));
+            DynamicListQueryEdit.isCustomQueryProp(ruCustomQuery));
 
         // mainTable - English + Russian OsnovnayaTablica (via codepoints, no raw Cyrillic).
-        assertTrue(ModifyMetadataTool.isMainTableProp("mainTable")); //$NON-NLS-1$
-        assertFalse(ModifyMetadataTool.isMainTableProp("queryText")); //$NON-NLS-1$
+        assertTrue(DynamicListQueryEdit.isMainTableProp("mainTable")); //$NON-NLS-1$
+        assertFalse(DynamicListQueryEdit.isMainTableProp("queryText")); //$NON-NLS-1$
         String ruMainTable = MetadataLanguageUtils.cp(0x041e, 0x0441, 0x043d, 0x043e, 0x0432, 0x043d,
             0x0430, 0x044f, 0x0422, 0x0430, 0x0431, 0x043b, 0x0438, 0x0446, 0x0430);
         assertTrue("Russian mainTable name must be recognized", //$NON-NLS-1$
-            ModifyMetadataTool.isMainTableProp(ruMainTable));
+            DynamicListQueryEdit.isMainTableProp(ruMainTable));
     }
 
     @Test
     public void testParseBooleanFlag()
     {
         // A JSON boolean or the strings "true"/"false" (any case) parse; anything else is not a flag.
-        assertEquals(Boolean.TRUE, ModifyMetadataTool.parseBooleanFlag(new JsonPrimitive(true)));
-        assertEquals(Boolean.FALSE, ModifyMetadataTool.parseBooleanFlag(new JsonPrimitive(false)));
-        assertEquals(Boolean.TRUE, ModifyMetadataTool.parseBooleanFlag(new JsonPrimitive("true"))); //$NON-NLS-1$
-        assertEquals(Boolean.FALSE, ModifyMetadataTool.parseBooleanFlag(new JsonPrimitive("FALSE"))); //$NON-NLS-1$
+        assertEquals(Boolean.TRUE, DynamicListQueryEdit.parseBooleanFlag(new JsonPrimitive(true)));
+        assertEquals(Boolean.FALSE, DynamicListQueryEdit.parseBooleanFlag(new JsonPrimitive(false)));
+        assertEquals(Boolean.TRUE, DynamicListQueryEdit.parseBooleanFlag(new JsonPrimitive("true"))); //$NON-NLS-1$
+        assertEquals(Boolean.FALSE, DynamicListQueryEdit.parseBooleanFlag(new JsonPrimitive("FALSE"))); //$NON-NLS-1$
         assertNull("a non-boolean string is not a flag", //$NON-NLS-1$
-            ModifyMetadataTool.parseBooleanFlag(new JsonPrimitive("maybe"))); //$NON-NLS-1$
-        assertNull("null is not a flag", ModifyMetadataTool.parseBooleanFlag(null)); //$NON-NLS-1$
+            DynamicListQueryEdit.parseBooleanFlag(new JsonPrimitive("maybe"))); //$NON-NLS-1$
+        assertNull("null is not a flag", DynamicListQueryEdit.parseBooleanFlag(null)); //$NON-NLS-1$
     }
 
     @Test
@@ -374,7 +394,7 @@ public class ModifyMetadataToolTest
     @Test
     public void testMalformedPictureRefusalHasExactActionableWording()
     {
-        MetadataPropertyApplier.PicturePreparation prepared = MetadataPropertyApplier.buildPictureValue(
+        MetadataPropertyApplier.PicturePreparation prepared = MetadataAppearancePreparation.buildPictureValue(
             "headerPicture", new JsonPrimitive("Change"), //$NON-NLS-1$ //$NON-NLS-2$
             MetadataScope.ofConfiguration(null), null);
 
@@ -390,7 +410,7 @@ public class ModifyMetadataToolTest
     public void testAnEmptyPictureValueIsRefusedWithTheClearShapeNamed()
     {
         List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
-        String error = MetadataPropertyApplier.preparePictureClear("headerPicture", //$NON-NLS-1$
+        String error = MetadataAppearancePreparation.preparePictureClear("headerPicture", //$NON-NLS-1$
             new JsonPrimitive(""), null, out); //$NON-NLS-1$
 
         assertEquals("Property 'headerPicture' needs a non-empty 'value'. An empty value does not remove " //$NON-NLS-1$
@@ -403,7 +423,7 @@ public class ModifyMetadataToolTest
     @Test
     public void testAClearRequestThatIsNotExactlyClearTrueIsRefusedAsMalformed()
     {
-        MetadataPropertyApplier.PicturePreparation prepared = MetadataPropertyApplier.buildPictureValue(
+        MetadataPropertyApplier.PicturePreparation prepared = MetadataAppearancePreparation.buildPictureValue(
             "headerPicture", JsonParser.parseString("{\"clear\":false}"), //$NON-NLS-1$ //$NON-NLS-2$
             MetadataScope.ofConfiguration(null), null);
 
@@ -415,7 +435,7 @@ public class ModifyMetadataToolTest
     @Test
     public void testUnresolvableStandardPictureRefusalHasExactActionableWording()
     {
-        MetadataPropertyApplier.PicturePreparation prepared = MetadataPropertyApplier.buildPictureValue(
+        MetadataPropertyApplier.PicturePreparation prepared = MetadataAppearancePreparation.buildPictureValue(
             "headerPicture", new JsonPrimitive("StdPicture.Nope"), //$NON-NLS-1$ //$NON-NLS-2$
             MetadataScope.ofConfiguration(null), null);
 
@@ -434,7 +454,7 @@ public class ModifyMetadataToolTest
         Mockito.when(liveCommonPicture.bmGetId()).thenReturn(497L);
 
         MetadataPropertyApplier.PicturePreparation prepared =
-            MetadataPropertyApplier.prepareResolvedPicture((EObject)liveCommonPicture);
+            MetadataAppearancePreparation.prepareResolvedPicture((EObject)liveCommonPicture);
 
         assertNull(prepared.error);
         assertNull("a live CommonPicture must not cross the prepare/write boundary", //$NON-NLS-1$
@@ -449,7 +469,7 @@ public class ModifyMetadataToolTest
         JsonObject raw = new JsonObject();
         raw.addProperty("name", "string"); //$NON-NLS-1$ //$NON-NLS-2$
         MetadataPropertyApplier.ContainedValuePreparation prepared =
-            MetadataPropertyApplier.buildQNameValue("xdtoValueType", raw); //$NON-NLS-1$
+            MetadataContainedPreparation.buildQNameValue("xdtoValueType", raw); //$NON-NLS-1$
 
         assertEquals("Invalid QName value for property 'xdtoValueType': {\"name\":\"string\"}; the " //$NON-NLS-1$
             + "object form requires exactly the 'name' and 'nsUri' members. Use either " //$NON-NLS-1$
@@ -460,7 +480,7 @@ public class ModifyMetadataToolTest
     @Test
     public void testBadCompactQNameRefusalHasExactActionableWording()
     {
-        MetadataPropertyApplier.ContainedValuePreparation prepared = MetadataPropertyApplier.buildQNameValue(
+        MetadataPropertyApplier.ContainedValuePreparation prepared = MetadataContainedPreparation.buildQNameValue(
             "xdtoReturningValueType", //$NON-NLS-1$
             new JsonPrimitive("{http://www.w3.org/2001/XMLSchema}")); //$NON-NLS-1$
 
@@ -479,7 +499,7 @@ public class ModifyMetadataToolTest
         raw.addProperty("nsUri", "http://www.w3.org/2001/XMLSchema"); //$NON-NLS-1$ //$NON-NLS-2$
 
         MetadataPropertyApplier.ContainedValuePreparation prepared =
-            MetadataPropertyApplier.buildQNameValue("xdtoValueType", raw); //$NON-NLS-1$
+            MetadataContainedPreparation.buildQNameValue("xdtoValueType", raw); //$NON-NLS-1$
 
         assertNull(prepared.error);
         QName qname = (QName)prepared.value;
@@ -490,7 +510,7 @@ public class ModifyMetadataToolTest
     @Test
     public void testCompactQNameBuildsBothRequiredMembers()
     {
-        MetadataPropertyApplier.ContainedValuePreparation prepared = MetadataPropertyApplier.buildQNameValue(
+        MetadataPropertyApplier.ContainedValuePreparation prepared = MetadataContainedPreparation.buildQNameValue(
             "xdtoReturningValueType", //$NON-NLS-1$
             new JsonPrimitive("{http://www.w3.org/2001/XMLSchema}string")); //$NON-NLS-1$
 
@@ -504,7 +524,7 @@ public class ModifyMetadataToolTest
     public void testInvalidMcoreValueListRefusalHasExactActionableWording()
     {
         MetadataPropertyApplier.McoreValueListPreparation prepared =
-            MetadataPropertyApplier.buildMcoreValueListValue("xdtoPackages", //$NON-NLS-1$
+            MetadataContainedPreparation.buildMcoreValueListValue("xdtoPackages", //$NON-NLS-1$
                 JsonParser.parseString("[\"XDTOPackege.Nope\"]"), //$NON-NLS-1$
                 MetadataScope.ofConfiguration(null));
 
@@ -526,7 +546,7 @@ public class ModifyMetadataToolTest
             McoreValueListBuilder.Item.namespace("urn:e2e:platform")); //$NON-NLS-1$
 
         MetadataPropertyApplier.McoreValueListPreparation prepared =
-            MetadataPropertyApplier.prepareResolvedMcoreValueList(items);
+            MetadataContainedPreparation.prepareResolvedMcoreValueList(items);
 
         assertNull(prepared.error);
         assertEquals(2, prepared.values.size());
@@ -594,7 +614,7 @@ public class ModifyMetadataToolTest
 
     private static Object preparedManyEnumChange(JsonElement value) throws Exception
     {
-        Method prepare = ModifyMetadataTool.class.getDeclaredMethod("prepareFormMemberChanges", //$NON-NLS-1$
+        Method prepare = ModifyMetadataService.class.getDeclaredMethod("prepareFormMemberChanges", //$NON-NLS-1$
             MetadataScope.class, Version.class, EObject.class, List.class, MdNameNormalizer.Report.class);
         prepare.setAccessible(true);
         List<?> changes = (List<?>)prepare.invoke(new ModifyMetadataTool(), null, null,
@@ -718,16 +738,16 @@ public class ModifyMetadataToolTest
     @Test
     public void testHandlerRebindMixDetection()
     {
-        assertNull(ModifyMetadataTool.firstNonHandlerRebindProperty(
+        assertNull(FormCommandBinding.firstNonHandlerRebindProperty(
             Collections.singletonList(prop("procedure", "MyProc")))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(ModifyMetadataTool.firstNonHandlerRebindProperty(
+        assertNull(FormCommandBinding.firstNonHandlerRebindProperty(
             Collections.singletonList(prop("Handler", "MyProc")))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(ModifyMetadataTool.firstNonHandlerRebindProperty(
+        assertNull(FormCommandBinding.firstNonHandlerRebindProperty(
             Arrays.asList(prop("PROCEDURE", "A"), prop("handler", "B")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         // The first foreign property is reported by name, wherever it sits in the list.
-        assertEquals("title", ModifyMetadataTool.firstNonHandlerRebindProperty( //$NON-NLS-1$
+        assertEquals("title", FormCommandBinding.firstNonHandlerRebindProperty( //$NON-NLS-1$
             Arrays.asList(prop("procedure", "MyProc"), prop("title", "T")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertEquals("visible", ModifyMetadataTool.firstNonHandlerRebindProperty( //$NON-NLS-1$
+        assertEquals("visible", FormCommandBinding.firstNonHandlerRebindProperty( //$NON-NLS-1$
             Arrays.asList(prop("visible", "false"), prop("handler", "MyProc")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
@@ -748,11 +768,11 @@ public class ModifyMetadataToolTest
         for (String spelling : new String[] { "action", "Action", "ACTION", "procedure", "Procedure", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             "handler", "HANDLER", RU_ACTION, RU_ACTION.toLowerCase(java.util.Locale.ROOT) }) //$NON-NLS-1$ //$NON-NLS-2$
         {
-            assertEquals(spelling, ModifyMetadataTool.firstCommandActionProperty(
+            assertEquals(spelling, FormCommandBinding.firstCommandActionProperty(
                 Collections.singletonList(prop(spelling, "Proc")))); //$NON-NLS-1$
         }
         assertEquals("the first action-like name is reported wherever it sits", "action", //$NON-NLS-1$ //$NON-NLS-2$
-            ModifyMetadataTool.firstCommandActionProperty(
+            FormCommandBinding.firstCommandActionProperty(
                 Arrays.asList(prop("title", "T"), prop("action", "Proc")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
@@ -764,9 +784,9 @@ public class ModifyMetadataToolTest
     @Test
     public void testAPropertyThatOnlyStartsLikeActionIsNotTheAction()
     {
-        assertNull(ModifyMetadataTool.firstCommandActionProperty(Arrays.asList(
+        assertNull(FormCommandBinding.firstCommandActionProperty(Arrays.asList(
             prop("actionPurpose", "ForList"), prop("title", "T"), prop("use", "true")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-        assertNull(ModifyMetadataTool.firstCommandActionProperty(Collections.emptyList()));
+        assertNull(FormCommandBinding.firstCommandActionProperty(Collections.emptyList()));
     }
 
     /**
@@ -778,7 +798,7 @@ public class ModifyMetadataToolTest
     @Test
     public void testTheActionRefusalNamesTheHandlerMember()
     {
-        JsonObject result = JsonParser.parseString(ModifyMetadataTool.commandActionPropertyRefusal(
+        JsonObject result = JsonParser.parseString(FormCommandBinding.commandActionPropertyRefusal(
             "DataProcessor.Obj.Form.F.Command.C1", "action")).getAsJsonObject(); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("a refusal is an error result", result.get("success").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
         String error = result.get("error").getAsString(); //$NON-NLS-1$
@@ -806,17 +826,17 @@ public class ModifyMetadataToolTest
     public void testOnlyAFormCommandRoutesItsActionProperties()
     {
         List<JsonObject> batch = Arrays.asList(prop("procedure", "P"), prop("action", "A")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertEquals("procedure", ModifyMetadataTool.commandActionPropertyOf( //$NON-NLS-1$
+        assertEquals("procedure", FormCommandBinding.commandActionPropertyOf( //$NON-NLS-1$
             FormElementWriter.Kind.COMMAND, batch));
         for (FormElementWriter.Kind kind : FormElementWriter.Kind.values())
         {
             if (kind != FormElementWriter.Kind.COMMAND)
             {
-                assertNull(kind.name(), ModifyMetadataTool.commandActionPropertyOf(kind, batch));
+                assertNull(kind.name(), FormCommandBinding.commandActionPropertyOf(kind, batch));
             }
         }
         assertNull("an unrecognized kind token has no action either", //$NON-NLS-1$
-            ModifyMetadataTool.commandActionPropertyOf(null, batch));
+            FormCommandBinding.commandActionPropertyOf(null, batch));
     }
 
     /**
@@ -851,7 +871,7 @@ public class ModifyMetadataToolTest
         MdNameNormalizer.Report report = new MdNameNormalizer.Report(true);
         String uri = "http://v8.1c.ru/packages/pak\u0451t"; //$NON-NLS-1$
         assertSame("namespace-like value must be returned verbatim", uri, //$NON-NLS-1$ //$NON-NLS-2$
-            MetadataPropertyApplier.normalizeStringPropertyValue("namespace", uri, report)); //$NON-NLS-1$
+            MetadataPropertyValues.normalizeStringPropertyValue("namespace", uri, report)); //$NON-NLS-1$
         assertFalse("a verbatim value must not be reported as normalized", report.hasChanges()); //$NON-NLS-1$
     }
 
@@ -861,7 +881,7 @@ public class ModifyMetadataToolTest
         // 'comment' IS presentation text checked by std474: its yo (U+0451) is normalized
         // to ye (U+0435) and the rewrite is reported under the property name.
         MdNameNormalizer.Report report = new MdNameNormalizer.Report(true);
-        String result = MetadataPropertyApplier.normalizeStringPropertyValue("comment", //$NON-NLS-1$
+        String result = MetadataPropertyValues.normalizeStringPropertyValue("comment", //$NON-NLS-1$
             "ozhidani\u0451", report); //$NON-NLS-1$
         assertEquals("ozhidani\u0435", result); //$NON-NLS-1$
         assertTrue("the comment normalization must be reported", report.hasChanges()); //$NON-NLS-1$
@@ -874,7 +894,7 @@ public class ModifyMetadataToolTest
         // normalizeYo=false: even the comment keeps the caller's text verbatim.
         MdNameNormalizer.Report report = new MdNameNormalizer.Report(false);
         String raw = "comment with \u0451"; //$NON-NLS-1$
-        assertSame(raw, MetadataPropertyApplier.normalizeStringPropertyValue("comment", raw, report)); //$NON-NLS-1$
+        assertSame(raw, MetadataPropertyValues.normalizeStringPropertyValue("comment", raw, report)); //$NON-NLS-1$
         assertFalse(report.hasChanges());
     }
 
@@ -886,7 +906,6 @@ public class ModifyMetadataToolTest
         // Attaching / detaching an owner in a CommonAttribute's content list is part of the tool
         // surface, so the description and the guide must advertise the 'content' payload with its
         // add/remove op and the 'use' values.
-        String desc = new ModifyMetadataTool().getDescription();
         assertTrue("description should advertise the CommonAttribute content payload", //$NON-NLS-1$
             new ModifyMetadataTool().getGuide().contains("CommonAttribute") && new ModifyMetadataTool().getGuide().contains("content")); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -974,7 +993,6 @@ public class ModifyMetadataToolTest
         // The v2 content[] dispatch adds ExchangePlan content objects, Catalog owners and Document
         // register records to the v1 CommonAttribute owners - all four kinds must be advertised in the
         // description so a schema-driven client sees which FQNs accept a 'content' payload.
-        String desc = new ModifyMetadataTool().getDescription();
         assertTrue("description should still advertise CommonAttribute content", //$NON-NLS-1$
             new ModifyMetadataTool().getGuide().contains("CommonAttribute") && new ModifyMetadataTool().getGuide().contains("content")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("description should advertise ExchangePlan content", //$NON-NLS-1$
@@ -1088,7 +1106,6 @@ public class ModifyMetadataToolTest
         // CommonAttribute rejects), so they are covered by the writer unit tests and the E2E suite. The
         // surface here asserts the four supported kinds are documented so a rejected caller is steered
         // to the right FQN kind.
-        String desc = new ModifyMetadataTool().getDescription();
         assertTrue("all four content kinds must be named on the surface", //$NON-NLS-1$
             new ModifyMetadataTool().getGuide().contains("CommonAttribute") && new ModifyMetadataTool().getGuide().contains("ExchangePlan") //$NON-NLS-1$ //$NON-NLS-2$
                 && new ModifyMetadataTool().getGuide().contains("Catalog") && new ModifyMetadataTool().getGuide().contains("Document")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1105,7 +1122,7 @@ public class ModifyMetadataToolTest
     // set at all: the generic mdclass node resolver only walks the child-token containment tree
     // (attributes / tabular sections / commands / ...), which has no "Form" token - forms live in the
     // owner's OWN getForms() collection. resolveReferenceTarget now falls back to the SAME
-    // FormElementWriter.parseFormPath + FormStructureReader.resolveMdForm pair get_metadata_details
+    // FormMemberAddress.parseFormPath + FormStructureReader.resolveMdForm pair get_metadata_details
     // already uses to read an existing form, plus a short-Name shorthand against a supplied owner.
     // Exercised headlessly: pure EMF containment reads, no BM/live project needed.
 
@@ -1126,7 +1143,7 @@ public class ModifyMetadataToolTest
         config.getDataProcessors().add(dp);
         DataProcessorForm form = addOwnedForm(dp, "MyForm"); //$NON-NLS-1$
 
-        MdObject resolved = MetadataPropertyApplier.resolveReferenceTarget(config, dp,
+        MdObject resolved = MetadataReferenceLookupPreparation.resolveReferenceTarget(config, dp,
             "DataProcessor.MyProcessor.Form.MyForm"); //$NON-NLS-1$
         assertSame("the full Type.Name.Form.FormName path must resolve the owned form", form, resolved); //$NON-NLS-1$
     }
@@ -1142,7 +1159,7 @@ public class ModifyMetadataToolTest
         config.getDataProcessors().add(dp);
         DataProcessorForm form = addOwnedForm(dp, "MyForm"); //$NON-NLS-1$
 
-        MdObject resolved = MetadataPropertyApplier.resolveReferenceTarget(config, dp, "MyForm"); //$NON-NLS-1$
+        MdObject resolved = MetadataReferenceLookupPreparation.resolveReferenceTarget(config, dp, "MyForm"); //$NON-NLS-1$
         assertSame("a short form Name must resolve against the supplied owner", form, resolved); //$NON-NLS-1$
     }
 
@@ -1157,7 +1174,7 @@ public class ModifyMetadataToolTest
         config.getDataProcessors().add(dp);
         addOwnedForm(dp, "MyForm"); //$NON-NLS-1$
 
-        assertNull(MetadataPropertyApplier.resolveReferenceTarget(config, null, "MyForm")); //$NON-NLS-1$
+        assertNull(MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null, "MyForm")); //$NON-NLS-1$
     }
 
     @Test
@@ -1168,9 +1185,9 @@ public class ModifyMetadataToolTest
         dp.setName("MyProcessor"); //$NON-NLS-1$
         config.getDataProcessors().add(dp);
 
-        assertNull(MetadataPropertyApplier.resolveReferenceTarget(config, dp,
+        assertNull(MetadataReferenceLookupPreparation.resolveReferenceTarget(config, dp,
             "DataProcessor.MyProcessor.Form.NoSuchForm")); //$NON-NLS-1$
-        assertNull(MetadataPropertyApplier.resolveReferenceTarget(config, dp, "NoSuchForm")); //$NON-NLS-1$
+        assertNull(MetadataReferenceLookupPreparation.resolveReferenceTarget(config, dp, "NoSuchForm")); //$NON-NLS-1$
     }
 
     @Test
@@ -1183,7 +1200,7 @@ public class ModifyMetadataToolTest
         group.setName("MyGroup"); //$NON-NLS-1$
         config.getCommandGroups().add(group);
 
-        MdObject resolved = MetadataPropertyApplier.resolveReferenceTarget(config, null, "CommandGroup.MyGroup"); //$NON-NLS-1$
+        MdObject resolved = MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null, "CommandGroup.MyGroup"); //$NON-NLS-1$
         assertSame(group, resolved);
     }
 
@@ -1198,7 +1215,7 @@ public class ModifyMetadataToolTest
         // merged refusal naming BOTH addressable forms - the 'CommandGroup.<Name>' FQN of a
         // configuration group, and the bare name of a platform STANDARD group - plus the catalogue
         // of standard names in both identifiers, so the caller can copy one out (issue #508).
-        String err = MetadataPropertyApplier.validateReferenceTarget("group", commandGroupFeature(), //$NON-NLS-1$
+        String err = MetadataReferenceCheckPreparation.validateReferenceTarget("group", commandGroupFeature(), //$NON-NLS-1$
             null, "NotAGroupAtAll", commandGroupCatalogue()); //$NON-NLS-1$
         assertNotNull(err);
         assertTrue(err, err.contains("NotAGroupAtAll")); //$NON-NLS-1$
@@ -1219,7 +1236,7 @@ public class ModifyMetadataToolTest
         // both forms rather than losing the standard-group half altogether. It must not degrade back
         // into the retired "...are not supported here", which also named the FQN form and also carried
         // the words "STANDARD command group" - which is why the affirmative clause is what is pinned.
-        String err = MetadataPropertyApplier.validateReferenceTarget("group", commandGroupFeature(), //$NON-NLS-1$
+        String err = MetadataReferenceCheckPreparation.validateReferenceTarget("group", commandGroupFeature(), //$NON-NLS-1$
             null, "CommandGroup.Bogus", null); //$NON-NLS-1$
         assertNotNull(err);
         assertTrue(err, err.contains("CommandGroup.<Name>")); //$NON-NLS-1$
@@ -1232,7 +1249,7 @@ public class ModifyMetadataToolTest
     {
         // The overload every OTHER caller uses (a MANY_REFERENCE never carries a catalogue) must not
         // be left behind on the retired wording.
-        String err = MetadataPropertyApplier.validateReferenceTarget("group", commandGroupFeature(), //$NON-NLS-1$
+        String err = MetadataReferenceCheckPreparation.validateReferenceTarget("group", commandGroupFeature(), //$NON-NLS-1$
             null, "CommandGroup.Bogus"); //$NON-NLS-1$
         assertNotNull(err);
         assertTrue(err, err.contains("CommandGroup.<Name>")); //$NON-NLS-1$
@@ -1243,7 +1260,7 @@ public class ModifyMetadataToolTest
     // ===== issue #508: a platform STANDARD command group is settable by its bare name =============
     //
     // A StandardCommandGroup is not an MdObject and carries no BM id, so it can never travel as a
-    // PreparedChange.reference: it is written as the platform's own UNRESOLVED proxy in a SCALAR set,
+    // MetadataCollectionChanges.reference: it is written as the platform's own UNRESOLVED proxy in a SCALAR set,
     // which is the only shape the transaction's ReferenceValueFactory can persist.
 
     @Test
@@ -1257,7 +1274,7 @@ public class ModifyMetadataToolTest
         assertNotNull("precondition: 'group' must be an addressable property", info); //$NON-NLS-1$
         List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
 
-        String err = MetadataPropertyApplier.prepareReferenceWith(commandGroupCatalogue(),
+        String err = MetadataReferencePreparation.prepareReferenceWith(commandGroupCatalogue(),
             MetadataScope.ofConfiguration(MdClassFactory.eINSTANCE.createConfiguration()), command,
             "group", "ActionsPanelTools", info, out); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -1274,7 +1291,7 @@ public class ModifyMetadataToolTest
         PropertyInfo info = MetadataPropertyIntrospector.find(command, "group"); //$NON-NLS-1$
         List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
 
-        String err = MetadataPropertyApplier.prepareReferenceWith(commandGroupCatalogue(),
+        String err = MetadataReferencePreparation.prepareReferenceWith(commandGroupCatalogue(),
             MetadataScope.ofConfiguration(MdClassFactory.eINSTANCE.createConfiguration()), command,
             "group", "NotAGroupAtAll", info, out); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -1291,7 +1308,7 @@ public class ModifyMetadataToolTest
         List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
 
         assertTrue("a bare standard-group name must be queued by the standard-group branch", //$NON-NLS-1$
-            MetadataPropertyApplier.queueStandardCommandGroup(commandGroupFeature(),
+            MetadataReferencePreparation.queueStandardCommandGroup(commandGroupFeature(),
                 "ActionsPanelTools", commandGroupCatalogue(), out)); //$NON-NLS-1$
 
         assertEquals(1, out.size());
@@ -1310,7 +1327,7 @@ public class ModifyMetadataToolTest
         List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
 
         assertTrue("the Russian nameRu identifier addresses the same group", //$NON-NLS-1$
-            MetadataPropertyApplier.queueStandardCommandGroup(commandGroupFeature(),
+            MetadataReferencePreparation.queueStandardCommandGroup(commandGroupFeature(),
                 ACTIONS_PANEL_TOOLS_RU, commandGroupCatalogue(), out));
 
         assertEquals(1, out.size());
@@ -1323,7 +1340,7 @@ public class ModifyMetadataToolTest
         List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
 
         assertFalse("an unknown token must not be queued", //$NON-NLS-1$
-            MetadataPropertyApplier.queueStandardCommandGroup(commandGroupFeature(),
+            MetadataReferencePreparation.queueStandardCommandGroup(commandGroupFeature(),
                 "NotAGroupAtAll", commandGroupCatalogue(), out)); //$NON-NLS-1$
         assertTrue("nothing may be queued when nothing resolved", out.isEmpty()); //$NON-NLS-1$
     }
@@ -1338,7 +1355,7 @@ public class ModifyMetadataToolTest
         List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
 
         assertFalse("a dotted value belongs to the FQN address space", //$NON-NLS-1$
-            MetadataPropertyApplier.queueStandardCommandGroup(commandGroupFeature(),
+            MetadataReferencePreparation.queueStandardCommandGroup(commandGroupFeature(),
                 "CommandGroup.MyGroup", trap, out)); //$NON-NLS-1$
         assertTrue(out.isEmpty());
     }
@@ -1352,7 +1369,7 @@ public class ModifyMetadataToolTest
         List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
 
         assertFalse("a dotless value on a NON-command-group reference keeps the FQN path", //$NON-NLS-1$
-            MetadataPropertyApplier.queueStandardCommandGroup(parentFeature, "ActionsPanelTools", //$NON-NLS-1$
+            MetadataReferencePreparation.queueStandardCommandGroup(parentFeature, "ActionsPanelTools", //$NON-NLS-1$
                 commandGroupCatalogue(), out));
         assertTrue(out.isEmpty());
     }
@@ -1363,7 +1380,7 @@ public class ModifyMetadataToolTest
         List<MetadataPropertyApplier.PreparedChange> out = new ArrayList<>();
 
         assertFalse("no catalogue means no value to write - never a fabricated one", //$NON-NLS-1$
-            MetadataPropertyApplier.queueStandardCommandGroup(commandGroupFeature(),
+            MetadataReferencePreparation.queueStandardCommandGroup(commandGroupFeature(),
                 "ActionsPanelTools", null, out)); //$NON-NLS-1$
         assertTrue(out.isEmpty());
     }
@@ -1419,7 +1436,7 @@ public class ModifyMetadataToolTest
         EStructuralFeature parentFeature = MdClassFactory.eINSTANCE.createSubsystem()
             .eClass().getEStructuralFeature("parentSubsystem"); //$NON-NLS-1$
         assertNotNull("precondition: Subsystem must declare 'parentSubsystem'", parentFeature); //$NON-NLS-1$
-        String err = MetadataPropertyApplier.validateReferenceTarget("parentSubsystem", parentFeature, null, //$NON-NLS-1$
+        String err = MetadataReferenceCheckPreparation.validateReferenceTarget("parentSubsystem", parentFeature, null, //$NON-NLS-1$
             "Subsystem.Bogus"); //$NON-NLS-1$
         assertNotNull(err);
         assertFalse("a non-group reference must NOT get the CommandGroup-specific hint", //$NON-NLS-1$
@@ -1437,7 +1454,7 @@ public class ModifyMetadataToolTest
 
         assertNotNull("precondition: Report must declare mainDataCompositionSchema", feature); //$NON-NLS-1$
         assertNull("a BasicTemplate member has a BM id and is re-fetchable inside the write tx", //$NON-NLS-1$
-            MetadataPropertyApplier.validateReferenceTarget("mainDataCompositionSchema", feature, //$NON-NLS-1$
+            MetadataReferenceCheckPreparation.validateReferenceTarget("mainDataCompositionSchema", feature, //$NON-NLS-1$
                 template, "Report.Sales.Template.MainDCS")); //$NON-NLS-1$
     }
 
@@ -1526,17 +1543,17 @@ public class ModifyMetadataToolTest
         EObject group = newGroupWithExtInfo(pkg, extInfoOut);
         EObject extInfo = extInfoOut[0];
 
-        FormHolder g = ModifyMetadataTool.resolveFormHolder(group, "group"); //$NON-NLS-1$
+        FormHolder g = FormPropertyReceiver.resolveFormHolder(group, "group"); //$NON-NLS-1$
         assertTrue("the grouping enum lives under <extInfo> -> onExtInfo", g.onExtInfo); //$NON-NLS-1$
         assertSame("the group prop must be classified against the extInfo instance", //$NON-NLS-1$
             extInfo, g.classifyExtInfo);
 
-        FormHolder u = ModifyMetadataTool.resolveFormHolder(group, "united"); //$NON-NLS-1$
+        FormHolder u = FormPropertyReceiver.resolveFormHolder(group, "united"); //$NON-NLS-1$
         assertTrue("the united flag lives under <extInfo> -> onExtInfo", u.onExtInfo); //$NON-NLS-1$
 
         // Case-insensitive, mirroring findFeature.
         assertTrue("routing must be case-insensitive", //$NON-NLS-1$
-            ModifyMetadataTool.resolveFormHolder(group, "GROUP").onExtInfo); //$NON-NLS-1$
+            FormPropertyReceiver.resolveFormHolder(group, "GROUP").onExtInfo); //$NON-NLS-1$
     }
 
     @Test
@@ -1548,7 +1565,7 @@ public class ModifyMetadataToolTest
         EObject[] extInfoOut = new EObject[1];
         EObject group = newGroupWithExtInfo(pkg, extInfoOut);
 
-        FormHolder v = ModifyMetadataTool.resolveFormHolder(group, "visible"); //$NON-NLS-1$
+        FormHolder v = FormPropertyReceiver.resolveFormHolder(group, "visible"); //$NON-NLS-1$
         assertFalse("a direct feature must stay on the member (not the extInfo)", v.onExtInfo); //$NON-NLS-1$
         assertSame("the extInfo is still threaded for classification", //$NON-NLS-1$
             extInfoOut[0], v.classifyExtInfo);
@@ -1563,7 +1580,7 @@ public class ModifyMetadataToolTest
         EObject[] extInfoOut = new EObject[1];
         EObject group = newGroupWithExtInfo(pkg, extInfoOut);
 
-        FormHolder n = ModifyMetadataTool.resolveFormHolder(group, "noSuchProp_zz235"); //$NON-NLS-1$
+        FormHolder n = FormPropertyReceiver.resolveFormHolder(group, "noSuchProp_zz235"); //$NON-NLS-1$
         assertFalse("an unknown property must not be routed to the extInfo", n.onExtInfo); //$NON-NLS-1$
     }
 
@@ -1577,7 +1594,7 @@ public class ModifyMetadataToolTest
         // A UsualGroupExtInfo has a direct `united` but NO nested `extInfo` feature of its own.
         EObject plain = pkg.getEFactoryInstance().create(extInfoClass);
 
-        FormHolder h = ModifyMetadataTool.resolveFormHolder(plain, "united"); //$NON-NLS-1$
+        FormHolder h = FormPropertyReceiver.resolveFormHolder(plain, "united"); //$NON-NLS-1$
         assertFalse("a member with no extInfo feature routes directly", h.onExtInfo); //$NON-NLS-1$
         assertNull("no extInfo instance is threaded when the element has no extInfo feature", //$NON-NLS-1$
             h.classifyExtInfo);
@@ -1599,7 +1616,7 @@ public class ModifyMetadataToolTest
         EPackage pkg = buildFormLikePackage();
         EObject group = newGroupWithExtInfo(pkg, new EObject[1]);
 
-        String err = ModifyMetadataTool.formTypeExtInfoComboError(group,
+        String err = FormBatchRules.formTypeExtInfoComboError(group,
             Arrays.asList(prop("type", "Pages"), prop("group", "Horizontal"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertNotNull("combining a group type change with an extInfo prop must be rejected", err); //$NON-NLS-1$
         assertTrue("the error must be a ToolResult error json", err.contains("\"error\"")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1607,7 +1624,7 @@ public class ModifyMetadataToolTest
             err.contains("separate call")); //$NON-NLS-1$
         // Order-independent: the reverse batch (extInfo prop first) is refused just the same.
         assertNotNull("the reverse order must be rejected identically", //$NON-NLS-1$
-            ModifyMetadataTool.formTypeExtInfoComboError(group,
+            FormBatchRules.formTypeExtInfoComboError(group,
                 Arrays.asList(prop("group", "Horizontal"), prop("type", "Pages")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
@@ -1620,7 +1637,7 @@ public class ModifyMetadataToolTest
         EObject group = newGroupWithExtInfo(pkg, new EObject[1]);
 
         assertNull("an extInfo prop with no type change must be allowed", //$NON-NLS-1$
-            ModifyMetadataTool.formTypeExtInfoComboError(group,
+            FormBatchRules.formTypeExtInfoComboError(group,
                 Collections.singletonList(prop("group", "Horizontal")))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -1633,7 +1650,7 @@ public class ModifyMetadataToolTest
         EObject group = newGroupWithExtInfo(pkg, new EObject[1]);
 
         assertNull("a type change with no extInfo prop must be allowed", //$NON-NLS-1$
-            ModifyMetadataTool.formTypeExtInfoComboError(group,
+            FormBatchRules.formTypeExtInfoComboError(group,
                 Collections.singletonList(prop("type", "Pages")))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -1649,19 +1666,19 @@ public class ModifyMetadataToolTest
         EPackage pkg = buildAttributeLikePackage();
         EObject attribute = newAttributeWithExtInfo(pkg);
 
-        String err = ModifyMetadataTool.formTypeExtInfoComboError(attribute, Arrays.asList(
+        String err = FormBatchRules.formTypeExtInfoComboError(attribute, Arrays.asList(
             prop("type", "SpreadsheetDocument"), prop("itemValueType", "String"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertNotNull("combining an attribute retype with an extInfo prop must be rejected", err); //$NON-NLS-1$
         assertTrue("the error must point at making the type change separately", //$NON-NLS-1$
             err.contains("separate call")); //$NON-NLS-1$
 
         assertNotNull("the reverse order must be rejected identically", //$NON-NLS-1$
-            ModifyMetadataTool.formTypeExtInfoComboError(attribute, Arrays.asList(
+            FormBatchRules.formTypeExtInfoComboError(attribute, Arrays.asList(
                 prop("itemValueType", "String"), prop("type", "SpreadsheetDocument")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
         // The already-normalized spelling must be caught too - a caller may send `valueType` itself.
         assertNotNull("the valueType spelling must be caught as well", //$NON-NLS-1$
-            ModifyMetadataTool.formTypeExtInfoComboError(attribute, Arrays.asList(
+            FormBatchRules.formTypeExtInfoComboError(attribute, Arrays.asList(
                 prop("valueType", "SpreadsheetDocument"), prop("itemValueType", "String")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
@@ -1674,10 +1691,10 @@ public class ModifyMetadataToolTest
         EObject attribute = newAttributeWithExtInfo(pkg);
 
         assertNull("a lone attribute retype must be allowed", //$NON-NLS-1$
-            ModifyMetadataTool.formTypeExtInfoComboError(attribute,
+            FormBatchRules.formTypeExtInfoComboError(attribute,
                 Collections.singletonList(prop("type", "SpreadsheetDocument")))); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("a retype batched with a DIRECT feature must be allowed", //$NON-NLS-1$
-            ModifyMetadataTool.formTypeExtInfoComboError(attribute, Arrays.asList(
+            FormBatchRules.formTypeExtInfoComboError(attribute, Arrays.asList(
                 prop("type", "SpreadsheetDocument"), prop("main", "true")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
@@ -1749,7 +1766,7 @@ public class ModifyMetadataToolTest
         EObject group = newGroupWithExtInfo(pkg, new EObject[1]);
 
         assertNull("a direct + extInfo batch without a type change must still be allowed", //$NON-NLS-1$
-            ModifyMetadataTool.formTypeExtInfoComboError(group,
+            FormBatchRules.formTypeExtInfoComboError(group,
                 Arrays.asList(prop("visible", "true"), prop("group", "Horizontal")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
@@ -1777,7 +1794,7 @@ public class ModifyMetadataToolTest
     public void testMethodReferenceGuardTriggersOnScheduledJobMethodName()
     {
         ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
-        String err = MetadataPropertyApplier.validateMethodReference(null, null, job, "methodName", "NoDotHere"); //$NON-NLS-1$ //$NON-NLS-2$
+        String err = MetadataPropertyPreparation.validateMethodReference(null, null, job, "methodName", "NoDotHere"); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull("a methodName value with no dot must be rejected", err); //$NON-NLS-1$
         assertTrue("the refusal must be a ToolResult error json", err.contains("\"error\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the refusal must name the bad value", err.contains("NoDotHere")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1787,7 +1804,7 @@ public class ModifyMetadataToolTest
     public void testMethodReferenceGuardTriggersOnEventSubscriptionHandler()
     {
         EventSubscription sub = MdClassFactory.eINSTANCE.createEventSubscription();
-        String err = MetadataPropertyApplier.validateMethodReference(null, null, sub, "handler", "NoDotHere"); //$NON-NLS-1$ //$NON-NLS-2$
+        String err = MetadataPropertyPreparation.validateMethodReference(null, null, sub, "handler", "NoDotHere"); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull("a handler value with no dot must be rejected", err); //$NON-NLS-1$
         assertTrue("the refusal must name the bad value", err.contains("NoDotHere")); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -1799,7 +1816,7 @@ public class ModifyMetadataToolTest
         // -ScheduledJob target: the guard is scoped by TYPE first.
         DataProcessor dp = MdClassFactory.eINSTANCE.createDataProcessor();
         assertNull("the guard must not fire on a non-ScheduledJob/EventSubscription target", //$NON-NLS-1$
-            MetadataPropertyApplier.validateMethodReference(null, null, dp, "methodName", "NoDotHere")); //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataPropertyPreparation.validateMethodReference(null, null, dp, "methodName", "NoDotHere")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -1808,7 +1825,7 @@ public class ModifyMetadataToolTest
         // A ScheduledJob's 'comment' (or any property other than methodName) is not the guarded one.
         ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
         assertNull("the guard must only fire on 'methodName', not any other property", //$NON-NLS-1$
-            MetadataPropertyApplier.validateMethodReference(null, null, job, "comment", "NoDotHere")); //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataPropertyPreparation.validateMethodReference(null, null, job, "comment", "NoDotHere")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -1819,9 +1836,9 @@ public class ModifyMetadataToolTest
         // property; modify_metadata never clears a property on an empty value).
         ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
         assertNull("an empty methodName value must not be validated by this guard", //$NON-NLS-1$
-            MetadataPropertyApplier.validateMethodReference(null, null, job, "methodName", "")); //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataPropertyPreparation.validateMethodReference(null, null, job, "methodName", "")); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("a null methodName value must not be validated by this guard", //$NON-NLS-1$
-            MetadataPropertyApplier.validateMethodReference(null, null, job, "methodName", null)); //$NON-NLS-1$
+            MetadataPropertyPreparation.validateMethodReference(null, null, job, "methodName", null)); //$NON-NLS-1$
     }
 
     @Test
@@ -1833,7 +1850,7 @@ public class ModifyMetadataToolTest
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
         ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
         String err =
-            MetadataPropertyApplier.validateMethodReference(null, config, job, "methodName", "NoSuchModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataPropertyPreparation.validateMethodReference(null, config, job, "methodName", "NoSuchModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull("a reference to a non-existent module must be rejected", err); //$NON-NLS-1$
         assertTrue("the refusal must name the missing module", err.contains("NoSuchModule")); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -1848,12 +1865,12 @@ public class ModifyMetadataToolTest
         ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
         assertEquals("a validated methodName must serialize with the English CommonModule prefix", //$NON-NLS-1$
             "CommonModule.Calc.Add", //$NON-NLS-1$
-            MetadataPropertyApplier.canonicalMethodReference(config, job, "methodName", "CommonModule.Calc.Add")); //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataPropertyPreparation.canonicalMethodReference(config, job, "methodName", "CommonModule.Calc.Add")); //$NON-NLS-1$ //$NON-NLS-2$
         EventSubscription sub = MdClassFactory.eINSTANCE.createEventSubscription();
         assertEquals("a validated handler must serialize WITH the English CommonModule prefix", //$NON-NLS-1$
-            "CommonModule.Calc.Add", MetadataPropertyApplier.canonicalMethodReference(config, sub, "handler", "Calc.Add")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "CommonModule.Calc.Add", MetadataPropertyPreparation.canonicalMethodReference(config, sub, "handler", "Calc.Add")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // Unguarded combo: value passes through unchanged.
-        assertEquals("x.y", MetadataPropertyApplier.canonicalMethodReference(config, module, "methodName", "x.y")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("x.y", MetadataPropertyPreparation.canonicalMethodReference(config, module, "methodName", "x.y")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Test
@@ -1867,7 +1884,7 @@ public class ModifyMetadataToolTest
 
         assertEquals("a short ScheduledJob methodName must be stored with the CommonModule prefix", //$NON-NLS-1$
             "CommonModule.Calc.Add", //$NON-NLS-1$
-            MetadataPropertyApplier.canonicalMethodReference(config, job, "methodName", "Calc.Add")); //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataPropertyPreparation.canonicalMethodReference(config, job, "methodName", "Calc.Add")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ===== XDTO package member payload dispatch guards (issue #183 stream 1) =========================
@@ -1882,7 +1899,7 @@ public class ModifyMetadataToolTest
     @Test
     public void testXdtoMemberPayloadRefusesRoleAndContentPayloads()
     {
-        String roleMix = ModifyMetadataTool.xdtoMemberPayloadError("XDTOPackage.MyPackage.ObjectType.MyType", //$NON-NLS-1$
+        String roleMix = XdtoModification.xdtoMemberPayloadError("XDTOPackage.MyPackage.ObjectType.MyType", //$NON-NLS-1$
             true, false, Collections.singletonList(prop("open", "true"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull("an XDTO member FQN carrying a Role payload must be refused", roleMix); //$NON-NLS-1$
         assertTrue("the refusal must be a ToolResult error json", roleMix.contains("\"error\"")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1890,7 +1907,7 @@ public class ModifyMetadataToolTest
             roleMix.contains("XDTOPackage.MyPackage.ObjectType.MyType")); //$NON-NLS-1$
         assertTrue("the refusal must point at 'properties'", roleMix.contains("properties")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String contentMix = ModifyMetadataTool.xdtoMemberPayloadError(
+        String contentMix = XdtoModification.xdtoMemberPayloadError(
             "XDTOPackage.MyPackage.Property.MyProp", false, true, //$NON-NLS-1$
             Collections.singletonList(prop("type", "string"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull("an XDTO member FQN carrying a membership content payload must be refused", //$NON-NLS-1$
@@ -1900,7 +1917,7 @@ public class ModifyMetadataToolTest
     @Test
     public void testXdtoMemberPayloadRequiresNonEmptyProperties()
     {
-        String empty = ModifyMetadataTool.xdtoMemberPayloadError("XDTOPackage.MyPackage.ObjectType.MyType", //$NON-NLS-1$
+        String empty = XdtoModification.xdtoMemberPayloadError("XDTOPackage.MyPackage.ObjectType.MyType", //$NON-NLS-1$
             false, false, Collections.<JsonObject> emptyList());
         assertNotNull("an XDTO member modify with no 'properties' must be refused", empty); //$NON-NLS-1$
         assertTrue("the refusal must be a ToolResult error json", empty.contains("\"error\"")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1910,7 +1927,7 @@ public class ModifyMetadataToolTest
     @Test
     public void testXdtoMemberPayloadValidIsNotRefused()
     {
-        String ok = ModifyMetadataTool.xdtoMemberPayloadError("XDTOPackage.MyPackage.ObjectType.MyType", //$NON-NLS-1$
+        String ok = XdtoModification.xdtoMemberPayloadError("XDTOPackage.MyPackage.ObjectType.MyType", //$NON-NLS-1$
             false, false, Collections.singletonList(prop("open", "true"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("a lone 'properties' payload on an XDTO member FQN is not refused", ok); //$NON-NLS-1$
     }
@@ -1921,7 +1938,7 @@ public class ModifyMetadataToolTest
         com.ditrix.edt.mcp.server.utils.XdtoWriter.MemberRef ref =
             com.ditrix.edt.mcp.server.utils.XdtoWriter.parseMemberRef("XDTOPackage.MyPackage.ObjectType.Missing"); //$NON-NLS-1$
         assertNotNull(ref);
-        String err = ModifyMetadataTool.xdtoObjectTypeNotFoundError(ref);
+        String err = XdtoModification.xdtoObjectTypeNotFoundError(ref);
         assertTrue("the refusal must be a ToolResult error json", err.contains("\"error\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the refusal must name the missing ObjectType", err.contains("Missing")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the refusal must name the owning package", err.contains("XDTOPackage.MyPackage")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1932,7 +1949,7 @@ public class ModifyMetadataToolTest
     {
         com.ditrix.edt.mcp.server.utils.XdtoWriter.MemberRef packageGlobal =
             com.ditrix.edt.mcp.server.utils.XdtoWriter.parseMemberRef("XDTOPackage.MyPackage.Property.Missing"); //$NON-NLS-1$
-        String globalErr = ModifyMetadataTool.xdtoPropertyNotFoundError(packageGlobal);
+        String globalErr = XdtoModification.xdtoPropertyNotFoundError(packageGlobal);
         assertTrue("a package-global property error must name the package", //$NON-NLS-1$
             globalErr.contains("XDTOPackage.MyPackage"));
         assertFalse("a package-global property error must not mention an ObjectType owner", //$NON-NLS-1$
@@ -1940,7 +1957,7 @@ public class ModifyMetadataToolTest
 
         com.ditrix.edt.mcp.server.utils.XdtoWriter.MemberRef nested = com.ditrix.edt.mcp.server.utils.XdtoWriter
             .parseMemberRef("XDTOPackage.MyPackage.ObjectType.MyType.Property.Missing"); //$NON-NLS-1$
-        String nestedErr = ModifyMetadataTool.xdtoPropertyNotFoundError(nested);
+        String nestedErr = XdtoModification.xdtoPropertyNotFoundError(nested);
         assertTrue("a nested property error must name its owning ObjectType", //$NON-NLS-1$
             nestedErr.contains("ObjectType.MyType")); //$NON-NLS-1$
     }
@@ -1949,7 +1966,7 @@ public class ModifyMetadataToolTest
     public void testModifyMemberLookupToleratesYoSpelledObjectTypeName()
     {
         // issue #183 P2 #4: modifyXdtoMemberInTx resolves its target ObjectType/Property via
-        // XdtoWriter.findObjectType / findProperty - the SAME shared lookup create_metadata's owner
+        // XdtoMembers.findObjectType / findProperty - the SAME shared lookup create_metadata's owner
         // lookup and delete_metadata's locateXdtoMember use. It now falls back to the yo-normalized
         // stored name on an exact miss, so a modify_metadata FQN that still spells an ObjectType's name
         // with the original "yo" (create_metadata normalizes 'yo'->'ye' in a member's own NAME by
@@ -1965,7 +1982,7 @@ public class ModifyMetadataToolTest
         // The modify_metadata FQN's target segment, still spelled with the original "yo".
         String yoSpelledName = MetadataLanguageUtils.cp(0x0417, 0x0430, 0x043a, 0x0430, 0x0437, 0x0451);
         assertEquals("modifyXdtoMemberInTx's own target resolution must tolerate a yo-spelled FQN segment", //$NON-NLS-1$
-            type, com.ditrix.edt.mcp.server.utils.XdtoWriter.findObjectType(pkg, yoSpelledName));
+            type, com.ditrix.edt.mcp.server.utils.XdtoMembers.findObjectType(pkg, yoSpelledName));
     }
 
     // ==================== predefined-item dispatch (issue #293) ====================
@@ -1988,7 +2005,6 @@ public class ModifyMetadataToolTest
     @Test
     public void testDescriptionMentionsPredefinedItems()
     {
-        String desc = new ModifyMetadataTool().getDescription();
         assertTrue("the guide documents predefined items", //$NON-NLS-1$
             new ModifyMetadataTool().getGuide().contains("## Predefined items (")); //$NON-NLS-1$
     }
@@ -2003,14 +2019,14 @@ public class ModifyMetadataToolTest
         nameProp.addProperty("name", "name"); //$NON-NLS-1$ //$NON-NLS-2$
         nameProp.addProperty("value", "NewName"); //$NON-NLS-1$ //$NON-NLS-2$
         String nameErr =
-            PredefinedWriter.parseProperties(java.util.List.of(nameProp), true, out);
+            PredefinedProperties.parseProperties(java.util.List.of(nameProp), true, out);
         assertNotNull("renaming a predefined item must be refused", nameErr); //$NON-NLS-1$
 
         JsonObject parentProp = new JsonObject();
         parentProp.addProperty("name", "parent"); //$NON-NLS-1$ //$NON-NLS-2$
         parentProp.addProperty("value", "Folder"); //$NON-NLS-1$ //$NON-NLS-2$
         String parentErr =
-            PredefinedWriter.parseProperties(java.util.List.of(parentProp), true, out);
+            PredefinedProperties.parseProperties(java.util.List.of(parentProp), true, out);
         assertNull("'parent' on modify is a move", parentErr); //$NON-NLS-1$
         assertTrue(out.parentSet);
         assertEquals("Folder", out.parentName); //$NON-NLS-1$
@@ -2067,7 +2083,7 @@ public class ModifyMetadataToolTest
         RecordingConsent consent = new RecordingConsent(ConsentDecision.REJECT);
         RecordingWrite write = new RecordingWrite();
 
-        String result = new ModifyMetadataTool(consent).gateFormRetype(() -> retypePreview(),
+        String result = new ModificationConsent(consent).gateFormRetype(() -> retypePreview(),
             () -> REFUSAL, write);
 
         assertEquals("a refused retype must never raise the destructive prompt", 0, consent.asked); //$NON-NLS-1$
@@ -2085,7 +2101,7 @@ public class ModifyMetadataToolTest
         RecordingConsent consent = new RecordingConsent(ConsentDecision.REJECT);
         RecordingWrite write = new RecordingWrite();
 
-        String result = new ModifyMetadataTool(consent).gateFormRetype(() -> retypePreview(), () -> "", write); //$NON-NLS-1$
+        String result = new ModificationConsent(consent).gateFormRetype(() -> retypePreview(), () -> "", write); //$NON-NLS-1$
 
         assertEquals("a benign change must not prompt", 0, consent.asked); //$NON-NLS-1$
         assertEquals("a benign change is written exactly once", 1, write.calls); //$NON-NLS-1$
@@ -2101,7 +2117,7 @@ public class ModifyMetadataToolTest
             RecordingConsent consent = new RecordingConsent(refused);
             RecordingWrite write = new RecordingWrite();
             String result =
-                new ModifyMetadataTool(consent).gateFormRetype(() -> retypePreview(), () -> null, write);
+                new ModificationConsent(consent).gateFormRetype(() -> retypePreview(), () -> null, write);
             assertEquals("a real retype must be authorized (" + refused + ")", 1, consent.asked); //$NON-NLS-1$ //$NON-NLS-2$
             assertEquals("a refused retype must not write (" + refused + ")", 0, write.calls); //$NON-NLS-1$ //$NON-NLS-2$
             assertTrue(result.contains("error")); //$NON-NLS-1$
@@ -2109,7 +2125,7 @@ public class ModifyMetadataToolTest
 
         RecordingConsent allowed = new RecordingConsent(ConsentDecision.ALLOW);
         RecordingWrite write = new RecordingWrite();
-        String ok = new ModifyMetadataTool(allowed).gateFormRetype(() -> retypePreview(), () -> null, write);
+        String ok = new ModificationConsent(allowed).gateFormRetype(() -> retypePreview(), () -> null, write);
         assertEquals("an allowed retype is written exactly once", 1, write.calls); //$NON-NLS-1$
         assertEquals(WRITTEN, ok);
     }
@@ -2282,7 +2298,7 @@ public class ModifyMetadataToolTest
     public void testARetypeThatOrphansExistingItemsIsRefusedBeforeThePrompt()
     {
         // Driven through formRetypeVerdict, the point the property branch's pre-check calls, NOT
-        // through the FormElementWriter helper: computing the guard and never consulting it passes a
+        // through the FormAttributeUsage helper: computing the guard and never consulting it passes a
         // helper-level test, which is exactly the hole a revert exposed here.
         //
         // The link it still cannot pin, said plainly: formRetypePreflight's own call to
@@ -2366,16 +2382,16 @@ public class ModifyMetadataToolTest
         // Both sides of "may a tail survive here" must come from ONE rule, or creating and editing
         // drift apart again. Asserted directly on the exported predicate, in both languages.
         assertTrue("a reference carries members of its own", //$NON-NLS-1$
-            FormElementWriter.carriesMembersOutsideThisModel(
+            FormTableBindingRules.carriesMembersOutsideThisModel(
                 Arrays.asList("ValueTable", "CatalogRef.Products"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("a pure collection does not", //$NON-NLS-1$
-            FormElementWriter.carriesMembersOutsideThisModel(
+            FormTableBindingRules.carriesMembersOutsideThisModel(
                 Arrays.asList("ValueTable", "ValueTree"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("nor does a collection mixed with memberless types", //$NON-NLS-1$
-            FormElementWriter.carriesMembersOutsideThisModel(
+            FormTableBindingRules.carriesMembersOutsideThisModel(
                 Arrays.asList("ValueTable", "String", "UUID"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue("the Russian collection name is read the same way", //$NON-NLS-1$
-            FormElementWriter.carriesMembersOutsideThisModel(Arrays.asList(
+            FormTableBindingRules.carriesMembersOutsideThisModel(Arrays.asList(
                 MetadataLanguageUtils.cp(0x0422, 0x0430, 0x0431, 0x043b, 0x0438, 0x0446, 0x0430, 0x0417,
                     0x043d, 0x0430, 0x0447, 0x0435, 0x043d, 0x0438, 0x0439), // TablicaZnachenij
                 "DocumentRef.Invoice"))); //$NON-NLS-1$
@@ -2447,7 +2463,7 @@ public class ModifyMetadataToolTest
     /** Reads the scalar built by the same private preparation path the write transaction applies. */
     private static Object preparedScalarValue(EObject member, String name, String value) throws Exception
     {
-        Method prepare = ModifyMetadataTool.class.getDeclaredMethod("prepareFormMemberChanges", //$NON-NLS-1$
+        Method prepare = ModifyMetadataService.class.getDeclaredMethod("prepareFormMemberChanges", //$NON-NLS-1$
             MetadataScope.class, Version.class, EObject.class, List.class, MdNameNormalizer.Report.class);
         prepare.setAccessible(true);
         List<?> changes = (List<?>)prepare.invoke(new ModifyMetadataTool(), null, null, member,
@@ -2677,7 +2693,7 @@ public class ModifyMetadataToolTest
         // Scope, stated because the comment here claimed more: this pins the VERDICT. That
         // configureDynamicListQuery hands this verdict to gateFormRetype as its pre-check is one
         // production line that a headless test cannot reach (it needs a resolved FormEditContext).
-        String verdict = MetadataPropertyApplier.dynamicListRetypeVerdict(null, null, formSupportingLists(),
+        String verdict = MetadataBatchValidation.dynamicListRetypeVerdict(null, null, formSupportingLists(),
             collectionAttribute(), null);
 
         assertNotNull("an unbuildable DynamicList type must be refused before the prompt", verdict); //$NON-NLS-1$
@@ -2692,7 +2708,7 @@ public class ModifyMetadataToolTest
     {
         // The main table used to be resolved only inside the write callback, so a nonexistent one
         // raised the conversion prompt FIRST and answered the resolution failure only after ALLOW.
-        String verdict = MetadataPropertyApplier.dynamicListRetypeVerdict(null, Version.LATEST,
+        String verdict = MetadataBatchValidation.dynamicListRetypeVerdict(null, Version.LATEST,
             formSupportingLists(), collectionAttribute(), "Catalog.NoSuchObject"); //$NON-NLS-1$
 
         assertNotNull("an unresolvable main table must be refused before the prompt", verdict); //$NON-NLS-1$
@@ -2706,7 +2722,7 @@ public class ModifyMetadataToolTest
     {
         // The last deterministic refusal that still lived below the gate: a form metamodel with no
         // DynamicListExtInfo classifier cannot be converted whatever the user answers.
-        String verdict = MetadataPropertyApplier.dynamicListRetypeVerdict(null, Version.LATEST, formWithoutLists(),
+        String verdict = MetadataBatchValidation.dynamicListRetypeVerdict(null, Version.LATEST, formWithoutLists(),
             collectionAttribute(), null);
 
         assertNotNull("a form that cannot hold a list must be refused before the prompt", verdict); //$NON-NLS-1$
@@ -2718,7 +2734,7 @@ public class ModifyMetadataToolTest
     public void testAnAbsentAttributeIsNotPromptedForAConversion()
     {
         assertEquals("an absent attribute must not prompt", "", //$NON-NLS-1$ //$NON-NLS-2$
-            MetadataPropertyApplier.dynamicListRetypeVerdict(null, Version.LATEST, formSupportingLists(),
+            MetadataBatchValidation.dynamicListRetypeVerdict(null, Version.LATEST, formSupportingLists(),
                 null, null));
         // The "reach the gate" case cannot be produced headlessly: the LAST pre-check builds the
         // DynamicList value type, and a unit test has no platform type provider (the limit
@@ -2919,18 +2935,18 @@ public class ModifyMetadataToolTest
     {
         for (String yes : new String[]{"true", "1", "yes", "YES"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         {
-            assertEquals(yes, Boolean.TRUE, ModifyMetadataTool.mainFlagIn(props("main", yes))); //$NON-NLS-1$
+            assertEquals(yes, Boolean.TRUE, FormRetypeCheck.mainFlagIn(props("main", yes))); //$NON-NLS-1$
         }
         for (String no : new String[]{"false", "0", "no", "No"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         {
-            assertEquals(no, Boolean.FALSE, ModifyMetadataTool.mainFlagIn(props("main", no))); //$NON-NLS-1$
+            assertEquals(no, Boolean.FALSE, FormRetypeCheck.mainFlagIn(props("main", no))); //$NON-NLS-1$
         }
         assertEquals("a JSON boolean is the ordinary form", //$NON-NLS-1$
-            Boolean.TRUE, ModifyMetadataTool.mainFlagIn(List.of(boolProp("main", true)))); //$NON-NLS-1$
+            Boolean.TRUE, FormRetypeCheck.mainFlagIn(List.of(boolProp("main", true)))); //$NON-NLS-1$
         assertNull("a list that writes no main flag asks for no consent", //$NON-NLS-1$
-            ModifyMetadataTool.mainFlagIn(props("savedData", "true"))); //$NON-NLS-1$ //$NON-NLS-2$
+            FormRetypeCheck.mainFlagIn(props("savedData", "true"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("a value the write itself refuses is not a main write either", //$NON-NLS-1$
-            ModifyMetadataTool.mainFlagIn(props("main", "maybe"))); //$NON-NLS-1$ //$NON-NLS-2$
+            FormRetypeCheck.mainFlagIn(props("main", "maybe"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -2944,10 +2960,10 @@ public class ModifyMetadataToolTest
     {
         assertEquals("the LAST write is what the model ends up with", //$NON-NLS-1$
             Boolean.FALSE,
-            ModifyMetadataTool.mainFlagIn(List.of(boolProp("main", true), //$NON-NLS-1$
+            FormRetypeCheck.mainFlagIn(List.of(boolProp("main", true), //$NON-NLS-1$
                 boolProp("main", false)))); //$NON-NLS-1$
         assertEquals("and the other way round", Boolean.TRUE, //$NON-NLS-1$
-            ModifyMetadataTool.mainFlagIn(List.of(boolProp("main", false), //$NON-NLS-1$
+            FormRetypeCheck.mainFlagIn(List.of(boolProp("main", false), //$NON-NLS-1$
                 boolProp("main", true)))); //$NON-NLS-1$
     }
 
@@ -2959,20 +2975,20 @@ public class ModifyMetadataToolTest
     @Test
     public void testTheConsentPreviewNamesEveryLossTheBatchCarries()
     {
-        FormElementWriter.FormMemberRef ref = FormElementWriter.parse(
+        FormElementWriter.FormMemberRef ref = FormMemberAddress.parse(
             "InformationRegister.Reg.Form.RecordForm.Attribute.Record"); //$NON-NLS-1$
         String fqn = "InformationRegister.Reg.Form.RecordForm.Attribute.Record"; //$NON-NLS-1$
 
-        ConsentPreview retypeOnly = ModifyMetadataTool.formRetypePreview(fqn, ref, true, false);
+        ConsentPreview retypeOnly = FormRetypeCheck.formRetypePreview(fqn, ref, true, false);
         assertEquals(List.of("valueType"), retypeOnly.getTopNames()); //$NON-NLS-1$
 
-        ConsentPreview mainOnly = ModifyMetadataTool.formRetypePreview(fqn, ref, false, true);
+        ConsentPreview mainOnly = FormRetypeCheck.formRetypePreview(fqn, ref, false, true);
         assertEquals(List.of("main"), mainOnly.getTopNames()); //$NON-NLS-1$
         assertTrue("a main-only prompt is about the ext-info, not about stored values: " //$NON-NLS-1$
             + mainOnly.getSubtitle(),
             mainOnly.getSubtitle().contains("ext-info")); //$NON-NLS-1$
 
-        ConsentPreview both = ModifyMetadataTool.formRetypePreview(fqn, ref, true, true);
+        ConsentPreview both = FormRetypeCheck.formRetypePreview(fqn, ref, true, true);
         assertEquals("both losses are named", List.of("valueType", "main"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             both.getTopNames());
         assertTrue("and the subtitle spells out the second one: " + both.getSubtitle(), //$NON-NLS-1$
@@ -2989,11 +3005,11 @@ public class ModifyMetadataToolTest
     @Test
     public void testThePreviewDoesNotClaimALossThePreCheckDidNotFind()
     {
-        FormElementWriter.FormMemberRef ref = FormElementWriter.parse(
+        FormElementWriter.FormMemberRef ref = FormMemberAddress.parse(
             "InformationRegister.Reg.Form.RecordForm.Attribute.Record"); //$NON-NLS-1$
         String fqn = "InformationRegister.Reg.Form.RecordForm.Attribute.Record"; //$NON-NLS-1$
 
-        ConsentPreview harmlessMain = ModifyMetadataTool.formRetypePreview(fqn, ref, true, false);
+        ConsentPreview harmlessMain = FormRetypeCheck.formRetypePreview(fqn, ref, true, false);
         assertEquals("only the retype is at stake", List.of("valueType"), //$NON-NLS-1$ //$NON-NLS-2$
             harmlessMain.getTopNames());
         assertFalse("so the dialog must not promise a deletion that will not happen: " //$NON-NLS-1$
@@ -3001,7 +3017,7 @@ public class ModifyMetadataToolTest
 
         // The mirror case: the batch WROTE valueType, but the pre-check found the resulting type
         // equal to the stored one, so only the ext-info loss is at stake.
-        ConsentPreview noRealRetype = ModifyMetadataTool.formRetypePreview(fqn, ref, false, true);
+        ConsentPreview noRealRetype = FormRetypeCheck.formRetypePreview(fqn, ref, false, true);
         assertEquals("a valueType write that retypes nothing is not named", List.of("main"), //$NON-NLS-1$ //$NON-NLS-2$
             noRealRetype.getTopNames());
         assertFalse("and the subtitle may not talk about stored values: " //$NON-NLS-1$
@@ -3020,13 +3036,13 @@ public class ModifyMetadataToolTest
         EPackage pkg = buildAttributeLikePackage();
         EObject attribute = newAttributeWithExtInfo(pkg);
 
-        String err = ModifyMetadataTool.formTypeExtInfoComboError(attribute, Arrays.asList(
+        String err = FormBatchRules.formTypeExtInfoComboError(attribute, Arrays.asList(
             prop("valueType", "String"), prop("valueType", "ValueList"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertNotNull("a repeated value type must be refused", err); //$NON-NLS-1$
         assertTrue(err, err.contains("only ONCE per call")); //$NON-NLS-1$
         // Both spellings are one classifier on an attribute: `type` normalizes to `valueType`.
         assertNotNull("a `type` + `valueType` pair is the same repeat", //$NON-NLS-1$
-            ModifyMetadataTool.formTypeExtInfoComboError(attribute, Arrays.asList(
+            FormBatchRules.formTypeExtInfoComboError(attribute, Arrays.asList(
                 prop("type", "String"), prop("valueType", "ValueList")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
@@ -3069,20 +3085,20 @@ public class ModifyMetadataToolTest
         item.eSet(type, kinds.getEEnumLiteral("LabelField").getInstance()); //$NON-NLS-1$
         item.eSet(extInfo, EcoreUtil.create(labelExt));
 
-        List<Object> before = ModifyMetadataTool.itemPairingOf(item);
+        List<Object> before = FormItemPairing.itemPairingOf(item);
         assertFalse("rewriting a consistent pairing must prune nothing", //$NON-NLS-1$
-            ModifyMetadataTool.pairingChanged(true, before, item));
-        assertFalse("no kind write, no pruning", ModifyMetadataTool.pairingChanged(false, before, item)); //$NON-NLS-1$
+            FormItemPairing.pairingChanged(true, before, item));
+        assertFalse("no kind write, no pruning", FormItemPairing.pairingChanged(false, before, item)); //$NON-NLS-1$
 
         // The same kind whose STALE ext-info the write repaired: the published events changed.
         item.eSet(extInfo, EcoreUtil.create(inputExt));
-        List<Object> stale = ModifyMetadataTool.itemPairingOf(item);
+        List<Object> stale = FormItemPairing.itemPairingOf(item);
         item.eSet(extInfo, EcoreUtil.create(labelExt));
-        assertTrue(ModifyMetadataTool.pairingChanged(true, stale, item));
+        assertTrue(FormItemPairing.pairingChanged(true, stale, item));
 
         // A real kind change.
         item.eSet(type, kinds.getEEnumLiteral("InputField").getInstance()); //$NON-NLS-1$
-        assertTrue(ModifyMetadataTool.pairingChanged(true, before, item));
+        assertTrue(FormItemPairing.pairingChanged(true, before, item));
     }
 
     @Test
@@ -3091,7 +3107,7 @@ public class ModifyMetadataToolTest
         EPackage pkg = buildFormLikePackage();
         EObject group = newGroupWithExtInfo(pkg, new EObject[1]);
 
-        String err = ModifyMetadataTool.formTypeExtInfoComboError(group, Arrays.asList(
+        String err = FormBatchRules.formTypeExtInfoComboError(group, Arrays.asList(
             prop("type", "ContextMenu"), prop("type", "Pages"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertNotNull("a repeated item kind must be refused", err); //$NON-NLS-1$
         assertTrue(err, err.contains("'type' can be set only ONCE per call")); //$NON-NLS-1$
@@ -3108,18 +3124,18 @@ public class ModifyMetadataToolTest
     {
         EAttribute valueTypeFeature = EcoreFactory.eINSTANCE.createEAttribute();
         valueTypeFeature.setName("valueType"); //$NON-NLS-1$
-        List<ModifyMetadataTool.HolderChange> prepared = List.of(
-            new ModifyMetadataTool.HolderChange(false,
-                MetadataPropertyApplier.PreparedChange.typeDescription(valueTypeFeature,
+        List<FormMemberPreparation.HolderChange> prepared = List.of(
+            new FormMemberPreparation.HolderChange(false,
+                MetadataTypeChanges.typeDescription(valueTypeFeature,
                     singleType("CatalogObject.Goods"))), //$NON-NLS-1$
-            new ModifyMetadataTool.HolderChange(false,
-                MetadataPropertyApplier.PreparedChange.typeDescription(valueTypeFeature,
+            new FormMemberPreparation.HolderChange(false,
+                MetadataTypeChanges.typeDescription(valueTypeFeature,
                     singleType("String")))); //$NON-NLS-1$
 
         assertEquals("the LAST write is what the model ends up with", //$NON-NLS-1$
-            "String", ModifyMetadataTool.categoryAfter(prepared, null)); //$NON-NLS-1$
+            "String", FormRetypeCheck.categoryAfter(prepared, null)); //$NON-NLS-1$
         assertNull("a batch that retypes nothing falls back to the member", //$NON-NLS-1$
-            ModifyMetadataTool.categoryAfter(List.of(), null));
+            FormRetypeCheck.categoryAfter(List.of(), null));
     }
 
     /**
@@ -3132,10 +3148,10 @@ public class ModifyMetadataToolTest
         EObject attribute = attributeTyped(singleType("CatalogObject.Goods")); //$NON-NLS-1$
 
         assertFalse("the resulting type equals the stored one, so nothing is destroyed", //$NON-NLS-1$
-            ModifyMetadataTool.retypesMember(
+            FormRetypeCheck.retypesMember(
                 preparedTypes(singleType("CatalogObject.Goods")), attribute)); //$NON-NLS-1$
         assertTrue("...and the mirror case must still ask", //$NON-NLS-1$
-            ModifyMetadataTool.retypesMember(preparedTypes(singleType("String")), attribute)); //$NON-NLS-1$
+            FormRetypeCheck.retypesMember(preparedTypes(singleType("String")), attribute)); //$NON-NLS-1$
     }
 
     /**
@@ -3150,10 +3166,10 @@ public class ModifyMetadataToolTest
         EObject attribute = attributeTyped(singleType("CatalogObject.Goods")); //$NON-NLS-1$
 
         assertFalse("the batch ends on the type it started with", //$NON-NLS-1$
-            ModifyMetadataTool.retypesMember(preparedTypes(singleType("String"), //$NON-NLS-1$
+            FormRetypeCheck.retypesMember(preparedTypes(singleType("String"), //$NON-NLS-1$
                 singleType("CatalogObject.Goods")), attribute)); //$NON-NLS-1$
         assertTrue("and the other way round it really retypes", //$NON-NLS-1$
-            ModifyMetadataTool.retypesMember(preparedTypes(singleType("CatalogObject.Goods"), //$NON-NLS-1$
+            FormRetypeCheck.retypesMember(preparedTypes(singleType("CatalogObject.Goods"), //$NON-NLS-1$
                 singleType("String")), attribute)); //$NON-NLS-1$
     }
 
@@ -3165,13 +3181,13 @@ public class ModifyMetadataToolTest
     public void testAnUndecidableRetypeStillAsks()
     {
         assertTrue("a batch with no prepared type write cannot claim the type is unchanged", //$NON-NLS-1$
-            ModifyMetadataTool.retypesMember(List.of(), attributeTyped(singleType("String")))); //$NON-NLS-1$
+            FormRetypeCheck.retypesMember(List.of(), attributeTyped(singleType("String")))); //$NON-NLS-1$
         assertTrue("nor can one with no member to compare against", //$NON-NLS-1$
-            ModifyMetadataTool.retypesMember(preparedTypes(singleType("String")), null)); //$NON-NLS-1$
+            FormRetypeCheck.retypesMember(preparedTypes(singleType("String")), null)); //$NON-NLS-1$
         assertTrue("a member whose valueType is unset is not the type about to be written", //$NON-NLS-1$
-            ModifyMetadataTool.retypesMember(preparedTypes(singleType("String")), plainColumn())); //$NON-NLS-1$
+            FormRetypeCheck.retypesMember(preparedTypes(singleType("String")), plainColumn())); //$NON-NLS-1$
         assertTrue("nor is a member carrying no valueType feature at all", //$NON-NLS-1$
-            ModifyMetadataTool.retypesMember(preparedTypes(singleType("String")), //$NON-NLS-1$
+            FormRetypeCheck.retypesMember(preparedTypes(singleType("String")), //$NON-NLS-1$
                 attributeWithAnAdjustableFlag()));
     }
 
@@ -3184,13 +3200,13 @@ public class ModifyMetadataToolTest
     {
         EAttribute valueTypeFeature = EcoreFactory.eINSTANCE.createEAttribute();
         valueTypeFeature.setName("valueType"); //$NON-NLS-1$
-        List<ModifyMetadataTool.HolderChange> onExtInfo = List.of(
-            new ModifyMetadataTool.HolderChange(true,
-                MetadataPropertyApplier.PreparedChange.typeDescription(valueTypeFeature,
+        List<FormMemberPreparation.HolderChange> onExtInfo = List.of(
+            new FormMemberPreparation.HolderChange(true,
+                MetadataTypeChanges.typeDescription(valueTypeFeature,
                     singleType("CatalogObject.Goods")))); //$NON-NLS-1$
 
         assertTrue("no type write on the member itself - so the verdict is 'ask'", //$NON-NLS-1$
-            ModifyMetadataTool.retypesMember(onExtInfo,
+            FormRetypeCheck.retypesMember(onExtInfo,
                 attributeTyped(singleType("CatalogObject.Goods")))); //$NON-NLS-1$
     }
 
@@ -3224,15 +3240,15 @@ public class ModifyMetadataToolTest
     }
 
     /** The prepared {@code valueType} writes of one batch, in the order they would be applied. */
-    private static List<ModifyMetadataTool.HolderChange> preparedTypes(TypeDescription... written)
+    private static List<FormMemberPreparation.HolderChange> preparedTypes(TypeDescription... written)
     {
         EAttribute valueTypeFeature = EcoreFactory.eINSTANCE.createEAttribute();
         valueTypeFeature.setName("valueType"); //$NON-NLS-1$
-        List<ModifyMetadataTool.HolderChange> prepared = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> prepared = new ArrayList<>();
         for (TypeDescription description : written)
         {
-            prepared.add(new ModifyMetadataTool.HolderChange(false,
-                MetadataPropertyApplier.PreparedChange.typeDescription(valueTypeFeature, description)));
+            prepared.add(new FormMemberPreparation.HolderChange(false,
+                MetadataTypeChanges.typeDescription(valueTypeFeature, description)));
         }
         return prepared;
     }
@@ -3277,7 +3293,7 @@ public class ModifyMetadataToolTest
         assertNull("A palette color has no StyleItem value wrapper",
             MetadataPropertyIntrospector.find(item, "value"));
         List<MetadataPropertyApplier.PreparedChange> changes = new ArrayList<>();
-        assertNull(MetadataPropertyApplier.prepareAppearanceWith(true, "color",
+        assertNull(MetadataAppearancePreparation.prepareAppearanceWith(true, "color",
             JsonParser.parseString("{color:{red:12,green:34,blue:56}}"),
             MdClassFactory.eINSTANCE.createConfiguration(), null, info.feature, changes));
         assertEquals(1, changes.size());
@@ -3288,7 +3304,7 @@ public class ModifyMetadataToolTest
         assertEquals(56, color.getBlue());
         assertNull(item.getAppearanceItem());
         changes.clear();
-        String refusal = MetadataPropertyApplier.prepareAppearanceWith(true, "color",
+        String refusal = MetadataAppearancePreparation.prepareAppearanceWith(true, "color",
             JsonParser.parseString("{color:{red:256,green:0,blue:0}}"),
             MdClassFactory.eINSTANCE.createConfiguration(), null, info.feature, changes);
         assertNotNull(refusal);

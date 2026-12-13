@@ -17,6 +17,9 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.AttributeDelete;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormAttributeRegistration;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberPreview;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.form.model.AbstractDataPath;
 import com._1c.g5.v8.dt.form.model.AbstractFormAttribute;
@@ -28,7 +31,7 @@ import com.ditrix.edt.mcp.server.EdtServices;
 import com.ditrix.edt.mcp.server.utils.AdditionalColumnFixture;
 import com.ditrix.edt.mcp.server.utils.ComposerDataTreeFake;
 import com.ditrix.edt.mcp.server.utils.FormAttributeDeletion;
-import com.ditrix.edt.mcp.server.utils.FormElementWriter;
+import com.ditrix.edt.mcp.server.utils.FormMemberLookup;
 
 public class AdditionalColumnDeleteTest
 {
@@ -36,7 +39,7 @@ public class AdditionalColumnDeleteTest
     public void testFormCheckCarriesTheAdditionalColumnTablePath()
     {
         var ref = AdditionalColumnFixture.ref(AdditionalColumnFixture.PREFIX + "Goods.Extra");
-        var check = new DeleteMetadataTool.AttributeDeleteOutcome().formCheck(ref);
+        var check = new AttributeDelete.AttributeDeleteOutcome().formCheck(ref);
         assertEquals("Object", check.get("attribute"));
         assertEquals("Extra", check.get("column"));
         assertEquals("Object.Goods", check.get("tablePath"));
@@ -56,7 +59,7 @@ public class AdditionalColumnDeleteTest
             assertEquals(DeleteMetadataTool.RegistrationState.ABSENT, state(xml, "DirectOnly", "Object.Goods"));
             assertEquals(DeleteMetadataTool.RegistrationState.ABSENT, state(xml, "Missing", "Object.Goods"));
             assertEquals(DeleteMetadataTool.RegistrationState.PRESENT,
-                DeleteMetadataTool.formAttributeState(xml, "Object", "DirectOnly"));
+                FormAttributeRegistration.formAttributeState(xml, "Object", "DirectOnly"));
         }
     }
 
@@ -74,7 +77,7 @@ public class AdditionalColumnDeleteTest
             field.setDataPath(ComposerDataTreeFake.dataPath("Object.Goods.Extra"));
             f.form.getItems().add(field);
             var ref = AdditionalColumnFixture.ref(AdditionalColumnFixture.PREFIX + "Goods.Extra");
-            EObject resolved = FormElementWriter.resolveFormMember(f.form, ref);
+            EObject resolved = FormMemberLookup.resolveFormMember(f.form, ref);
             assertSame(column, resolved);
             PropertyInfo info = mock(PropertyInfo.class);
             when(info.getDataPath(any())).thenReturn(field.getDataPath());
@@ -105,16 +108,16 @@ public class AdditionalColumnDeleteTest
                     nested.forEach(EcoreUtil::remove);
                 }
             };
-            var preview = new DeleteMetadataTool.FormDeletePreview();
-            DeleteMetadataTool.readAttributeDeletePreview(f.form, resolved, deleter, preview);
+            var preview = new FormMemberPreview.FormDeletePreview();
+            AttributeDelete.readAttributeDeletePreview(f.form, resolved, deleter, preview);
             assertTrue(preview.attribute);
             assertEquals(List.of(field), edt.plan(f.form, resolved).bound);
             assertTrue(preview.scope.toString(), preview.scope.toString().contains("Object.Goods"));
-            var outcome = DeleteMetadataTool.deleteAttributeInTx(f.form, resolved, mock(IBmTransaction.class),
+            var outcome = AttributeDelete.deleteAttributeInTx(f.form, resolved, mock(IBmTransaction.class),
                 deleter, AdditionalColumnFixture.PREFIX + "Goods.Extra", preview.scope);
             assertTrue(f.owner.getAdditionalColumns().isEmpty());
             assertTrue(f.form.getItems().isEmpty());
-            assertNull(FormElementWriter.resolveFormMember(f.form, ref));
+            assertNull(FormMemberLookup.resolveFormMember(f.form, ref));
             assertTrue(outcome.removed.toString(), outcome.removed.stream()
                 .anyMatch(removed -> "BoundExtra".equals(removed.get("name"))));
             assertTrue(outcome.removed.toString(), outcome.removed.stream()
@@ -126,6 +129,6 @@ public class AdditionalColumnDeleteTest
 
     private static DeleteMetadataTool.RegistrationState state(byte[] xml, String column, String path)
     {
-        return DeleteMetadataTool.formAttributeState(xml, "Object", column, path);
+        return FormAttributeRegistration.formAttributeState(xml, "Object", column, path);
     }
 }

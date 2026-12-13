@@ -1,5 +1,8 @@
 package com.ditrix.edt.mcp.server.transport;
 
+import com.ditrix.edt.mcp.server.tools.*;
+import com.ditrix.edt.mcp.server.protocol.*;
+import com.ditrix.edt.mcp.server.ipc.*;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.when;
 
@@ -11,20 +14,22 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
+
 import org.junit.*;
+
+import com.ditrix.edt.mcp.server.dispatch.ToolInvocation;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.execution.ToolsChangedListeners;
 import com.ditrix.edt.mcp.server.ToolAnswers;
 import com.ditrix.edt.mcp.server.GatedDispatcher;
-import com.ditrix.edt.mcp.server.ActiveToolCall;
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
 import com.ditrix.edt.mcp.server.ActivatorSwap;
-import com.ditrix.edt.mcp.server.HeadlessLifetime;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.Hooked;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.Poller;
 import com.ditrix.edt.mcp.server.TestFrames;
-import com.ditrix.edt.mcp.server.ipc.*;
-import com.ditrix.edt.mcp.server.protocol.*;
-import com.ditrix.edt.mcp.server.tools.*;
 import com.google.gson.*;
 
 public class IpcConnectionTest extends StdioTestSupport
@@ -217,7 +222,7 @@ public class IpcConnectionTest extends StdioTestSupport
                 JsonParser.parseString(byProtocol).getAsJsonObject().get("result"),
                 JsonParser.parseString(byTransport).getAsJsonObject().get("result"));
             assertEquals(type + ": nothing ran - the one form of a call ended without its tool's result",
-                McpProtocolHandler.shuttingDownResponse(4L), byTransport);
+                ToolInvocation.shuttingDownResponse(4L), byTransport);
             assertEquals("the tool never ran", 1, fixture.executed.getCount());
             if (callPending) {
                 fixture.dispatch.countDown();
@@ -257,7 +262,7 @@ public class IpcConnectionTest extends StdioTestSupport
                 }, "tool", (long)id, null); //$NON-NLS-1$
                 call.deliveredOn(connection::deliverOutcome);
                 assertTrue(server.interruptToolCall(call,
-                    new com.ditrix.edt.mcp.server.UserSignal(com.ditrix.edt.mcp.server.UserSignal.SignalType.BACKGROUND, "Return"))); //$NON-NLS-1$
+                    new com.ditrix.edt.mcp.server.execution.UserSignal(com.ditrix.edt.mcp.server.execution.UserSignal.SignalType.BACKGROUND, "Return"))); //$NON-NLS-1$
                 if (first)
                 {
                     assertTrue("the first answer is being written", writing.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
@@ -290,7 +295,7 @@ public class IpcConnectionTest extends StdioTestSupport
                 }, "tool", (long)id, null); //$NON-NLS-1$
                 call.deliveredOn(connection::deliverOutcome);
                 assertTrue(server.interruptToolCall(call,
-                    new com.ditrix.edt.mcp.server.UserSignal(com.ditrix.edt.mcp.server.UserSignal.SignalType.BACKGROUND, "Return"))); //$NON-NLS-1$
+                    new com.ditrix.edt.mcp.server.execution.UserSignal(com.ditrix.edt.mcp.server.execution.UserSignal.SignalType.BACKGROUND, "Return"))); //$NON-NLS-1$
                 if (first) { assertTrue(writing.await(5, TimeUnit.SECONDS)); }
             }
             int before = frames.size();
@@ -401,7 +406,7 @@ public class IpcConnectionTest extends StdioTestSupport
     {
         var frames = new CopyOnWriteArrayList<String>();
         var drained = new CountDownLatch(1);
-        try (var lifetime = new com.ditrix.edt.mcp.server.HeadlessLifetime(java.time.Duration.ZERO, () -> { });
+        try (var lifetime = new com.ditrix.edt.mcp.server.host.HeadlessLifetime(java.time.Duration.ZERO, () -> { });
              var running = lifetime.tool();
              var connection = new IpcConnection(new com.ditrix.edt.mcp.server.McpServer(),
                  new McpProtocolHandler(), frames::add, null, () -> { }, lifetime))
@@ -410,7 +415,7 @@ public class IpcConnectionTest extends StdioTestSupport
             lifetime.requestShutdown(drained::countDown);
             connection.accept(TestFrames.call("2", "test_shutdown"));
             assertEquals(2, frames.size());
-            assertEquals(McpProtocolHandler.shuttingDownResponse(2L), frames.get(1));
+            assertEquals(ToolInvocation.shuttingDownResponse(2L), frames.get(1));
             running.close();
             assertTrue(drained.await(5, TimeUnit.SECONDS));
         }
@@ -436,7 +441,7 @@ public class IpcConnectionTest extends StdioTestSupport
         var deadlines = Executors.newSingleThreadScheduledExecutor();
         var detached = new CountDownLatch(1);
         var drained = new CountDownLatch(1);
-        try (var lifetime = new com.ditrix.edt.mcp.server.HeadlessLifetime(java.time.Duration.ZERO, () -> { });
+        try (var lifetime = new com.ditrix.edt.mcp.server.host.HeadlessLifetime(java.time.Duration.ZERO, () -> { });
              var lease = lifetime.tool())
         {
             IpcListener.withWriteDeadline(deadlines, 100, lifetime::isStopping, detached::countDown, () -> {
@@ -457,7 +462,7 @@ public class IpcConnectionTest extends StdioTestSupport
     @Test public void concurrentBridgesDeliverTheirOwnModes() throws Exception
     {
         var preferences = com.ditrix.edt.mcp.server.Activator.getDefault().getPreferenceStore();
-        String key = com.ditrix.edt.mcp.server.preferences.PreferenceConstants.PREF_PLAIN_TEXT_MODE;
+        String key = com.ditrix.edt.mcp.server.settings.PreferenceConstants.PREF_PLAIN_TEXT_MODE;
         boolean previous = preferences.getBoolean(key);
         var entered = new CountDownLatch(2);
         String payload = "{\"value\":\"" + "complete result ".repeat(100) + "\"}";
@@ -788,7 +793,7 @@ public class IpcConnectionTest extends StdioTestSupport
     @Test public void actualUdsCarriesHandshakeRequestsAndPushedNotifications() throws Exception
     {
         var registry = registry();
-        try (var listener = new IpcListener(registry, "test");
+        try (var listener = TestIpcListeners.open(registry);
              var socket = new JsonFrames.Socket(SocketChannel.open(StandardProtocolFamily.UNIX)))
         {
             var endpoint = registry.read(); socket.connect(UnixDomainSocketAddress.of(endpoint.socket()));

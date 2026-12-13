@@ -21,7 +21,7 @@ import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Spinner;
 import org.eclipse.swt.widgets.Text;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.PluginState;
 import com.ditrix.edt.mcp.server.history.HistoryConfig;
 import com.ditrix.edt.mcp.server.history.McpCallHistory;
 import com.ditrix.edt.mcp.server.history.McpCallHistoryFileLog;
@@ -49,7 +49,7 @@ public class HistoryTab
 
     public HistoryTab(Composite parent)
     {
-        this.store = Activator.getDefault().getPreferenceStore();
+        this.store = PluginState.current().getPreferenceStore();
 
         composite = new Composite(parent, SWT.NONE);
         GridLayout layout = new GridLayout(3, false);

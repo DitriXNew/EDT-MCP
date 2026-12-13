@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFileAttributeView;
@@ -431,8 +432,24 @@ public class DesignerBatchRunnerTest
     @Test
     public void quoteInAPathIsRefusedCentrallyWithoutLaunching() throws Exception
     {
-        // The batch directory is not checked by any constructor: only the file writer stands between it and the file.
-        Path quoted = temp.getRoot().toPath().toRealPath().resolve("a\"b"); //$NON-NLS-1$
+        Path root = temp.getRoot().toPath().toRealPath();
+        String quotedName = "a\"b"; //$NON-NLS-1$
+        Path quoted;
+        try
+        {
+            quoted = root.resolve(quotedName);
+        }
+        catch (InvalidPathException unsupported)
+        {
+            // Exercise the same writer directly when the filesystem cannot represent the path.
+            String value = root + java.io.File.separator + quotedName;
+            IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                () -> DesignerCommand.parameterFile(List.of(DesignerCommand.Parameter.key("/Out"), //$NON-NLS-1$
+                    DesignerCommand.Parameter.value(value))));
+            assertTrue(failure.getMessage(), failure.getMessage().contains("double quote")); //$NON-NLS-1$
+            assertFalse(failure.getMessage(), failure.getMessage().contains(value));
+            return;
+        }
         FakeDesigner designer = FakeDesigner.exiting(0, ""); //$NON-NLS-1$
         DesignerBatchRunner runner = new DesignerBatchRunner(quoted, designer, new RepositoryOperationLock());
         DesignerRunException failure = assertThrows(DesignerRunException.class,

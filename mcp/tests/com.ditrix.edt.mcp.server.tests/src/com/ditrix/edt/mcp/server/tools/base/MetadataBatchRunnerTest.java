@@ -647,12 +647,12 @@ public class MetadataBatchRunnerTest
     {
         Function<String, IMcpTool> registered = name -> name.equals("gone") ? null : create;
         java.util.function.Predicate<String> windowed = MetadataBatchRunner.stepToolEnabled(registered,
-            name -> !name.equals("off"), () -> com.ditrix.edt.mcp.server.HostKind.WINDOWED, name -> true);
+            name -> !name.equals("off"), () -> com.ditrix.edt.mcp.server.host.HostKind.WINDOWED, name -> true);
         assertTrue(windowed.test("create_metadata"));
         assertFalse(windowed.test("off"));
         assertFalse(windowed.test("gone"));
         java.util.function.Predicate<String> headless = MetadataBatchRunner.stepToolEnabled(registered,
-            name -> false, () -> com.ditrix.edt.mcp.server.HostKind.HEADLESS, name -> !name.equals("windowedOnly"));
+            name -> false, () -> com.ditrix.edt.mcp.server.host.HostKind.HEADLESS, name -> !name.equals("windowedOnly"));
         assertTrue("a headless host serves every registered tool", headless.test("create_metadata"));
         assertFalse("a windowed-only tool is refused under a headless host", headless.test("windowedOnly"));
     }
@@ -660,11 +660,11 @@ public class MetadataBatchRunnerTest
     @Test
     public void formPathIsRecognisedInRussianAndEnglishPluralSpelling()
     {
-        assertEquals("Catalog.A.Form.F", MetadataBatchRunner.formPathOf(
+        assertEquals("Catalog.A.Form.F", MetadataBatchForms.formPathOf(
             com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch.canonicalFqn("Справочник.A.Формы.F.Реквизит.X")));
-        assertEquals("Catalog.A.Form.F", MetadataBatchRunner.formPathOf(
+        assertEquals("Catalog.A.Form.F", MetadataBatchForms.formPathOf(
             com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch.canonicalFqn("Catalog.A.Forms.F.Attribute.X")));
-        assertEquals("a delete of the form itself does not reach INTO it", null, MetadataBatchRunner.formPathOf(
+        assertEquals("a delete of the form itself does not reach INTO it", null, MetadataBatchForms.formPathOf(
             com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch.canonicalFqn("Catalog.A.Forms.F")));
     }
 
@@ -727,7 +727,7 @@ public class MetadataBatchRunnerTest
         {
             com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission admission =
                 new com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission(jobs, "create_metadata", "accepted");
-            String holder = null;
+            var holders = new java.util.HashSet<String>();
             for (String project : new String[] {"X1", "X2"})
             {
                 MetadataWriteJobs.Capped started = MetadataWriteJobs.startCapped(jobs, "create_metadata",
@@ -736,7 +736,7 @@ public class MetadataBatchRunnerTest
                         return "done";
                     }));
                 assertTrue(started.submission().admitted());
-                holder = started.submission().job().getId();
+                holders.add(started.submission().job().getId());
             }
             Map<String, String> params = new java.util.LinkedHashMap<>();
             params.put("projectName", "P");
@@ -746,6 +746,7 @@ public class MetadataBatchRunnerTest
             JsonObject out = JsonParser.parseString(MetadataBatchRunner.execute(env(), params)).getAsJsonObject();
             assertFalse(out.toString(), out.get("success").getAsBoolean());
             assertTrue(out.toString(), out.has("blockingJobId"));
+            assertTrue(out.toString(), holders.contains(out.get("blockingJobId").getAsString()));
             assertTrue(out.toString(), out.get("error").getAsString().contains("Nothing ran"));
             assertTrue(out.toString(), out.get("error").getAsString().contains("limit of 2"));
             assertTrue("the refused batch started no job", executed.isEmpty());

@@ -1,0 +1,243 @@
+/**
+ * MCP Server for EDT
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.server.tools.hierarchy;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+
+import org.eclipse.core.resources.IFile;
+import org.eclipse.emf.ecore.EObject;
+
+import com._1c.g5.v8.dt.bsl.model.Invocation;
+import com._1c.g5.v8.dt.bsl.model.Module;
+import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.CallerNode;
+import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.TransitiveContext;
+import com.ditrix.edt.mcp.server.tools.hierarchy.CallerLocations.CallerInfo;
+import com.ditrix.edt.mcp.server.tools.hierarchy.CandidateModules.CandidateScan;
+import com.ditrix.edt.mcp.server.utils.BslCallPreparation;
+import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver.Match;
+import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
+import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
+
+/** Finds single-hop caller invocations with semantic verification. */
+final class DirectCallers
+{
+    private final BslCallTargetResolver callResolver;
+
+    DirectCallers(BslCallTargetResolver callResolver)
+    {
+        this.callResolver = callResolver;
+    }
+
+    /** Collects direct call sites using the same bounded read host as the transitive walk. */
+    String findSingleHopCallers(TransitiveContext ctx, CallerNode root, int limit,
+        BooleanSupplier expired)
+    {
+        var diag = new CallGraphTraversal.Diagnostics();
+        CandidateScan scan = CandidateModules.collectCandidatesMentioningAny(ctx.project, Set.of(CandidateModules.foldCase(root.methodName)),
+            diag, expired, ctx.unreadable);
+        CallerSearch search = new CallerSearch(new BslCallTargetResolver.Target(
+            root.methodUri, root.methodName, root.modulePath, root.exported), limit, expired);
+        search.preparation = ctx.preparation;
+        List<CallerInfo> callers = new ArrayList<>();
+        search.cutShort = scan.cutShort;
+        scanSingleHopCandidates(ctx, scan.files, search, callers, diag);
+        List<String> reasons = CallerReport.searchGapReasons(diag, search.cutShort);
+        if (search.unresolved > 0)
+        {
+            reasons.add(CallerReport.semanticGapReason(search.unresolved));
+        }
+        return CallerReport.formatCallersOutput(root.modulePath, root.methodName, callers, search.totalReferences,
+            String.join("; ", reasons)); //$NON-NLS-1$
+    }
+
+    /** Each chunk releases both the UI dispatcher and the BM read boundary before the next. */
+    private void scanSingleHopCandidates(TransitiveContext ctx, List<IFile> candidates, CallerSearch search,
+        List<CallerInfo> callers, CallGraphTraversal.Diagnostics diag)
+    {
+        for (int from = 0; from < candidates.size(); from += CandidateModules.UI_CHUNK_SIZE)
+        {
+            if (search.expired.getAsBoolean())
+            {
+                search.cutShort = true;
+                break;
+            }
+            List<IFile> chunk = candidates.subList(from, Math.min(from + CandidateModules.UI_CHUNK_SIZE, candidates.size()));
+            List<IFile> deferred = new ArrayList<>();
+            Map<IFile, CandidateCallers> results = new HashMap<>();
+            ctx.readExecutor.accept(() -> matchSingleHopChunk(ctx, chunk, search, callers, diag, results, deferred));
+            if (!search.cutShort && !deferred.isEmpty())
+            {
+                ctx.preparation.preparePending(ctx.project, search.expired);
+                ctx.readExecutor.accept(() -> matchSingleHopChunk(ctx, deferred, search, callers, diag, results, null));
+            }
+            // Preserve source order and the row limit even when an earlier file needed preparation.
+            for (IFile file : chunk)
+            {
+                CandidateCallers result = results.get(file);
+                if (result == null)
+                {
+                    continue;
+                }
+                search.totalReferences += result.total();
+                search.unresolved += result.unresolved();
+                int remaining = Math.max(0, search.limit - callers.size());
+                callers.addAll(result.callers().subList(0, Math.min(remaining, result.callers().size())));
+            }
+            if (search.cutShort)
+            {
+                break;
+            }
+        }
+    }
+
+    /** Keep module results local until its unresolved calls have had one preparation attempt. */
+    private void matchSingleHopChunk(TransitiveContext ctx, List<IFile> chunk, CallerSearch search,
+        List<CallerInfo> callers, CallGraphTraversal.Diagnostics diag,
+        Map<IFile, CandidateCallers> results, List<IFile> deferred)
+    {
+        for (IFile file : chunk)
+        {
+            if (search.expired.getAsBoolean())
+            {
+                search.cutShort = true;
+                break;
+            }
+            String path = file.getProjectRelativePath().removeFirstSegments(1).toString();
+            Module module = CandidateModules.loadCandidate(ctx, path, diag);
+            if (module == null)
+            {
+                continue;
+            }
+            var local = new CallerSearch(search.target, Math.max(0, search.limit - callers.size()), search.expired);
+            local.preparation = ctx.preparation;
+            List<CallerInfo> matches = new ArrayList<>();
+            int count = scanCandidateInvocations(module, local,
+                path.equalsIgnoreCase(search.target.modulePath()), path, matches);
+            results.put(file, new CandidateCallers(count, local.unresolved, List.copyOf(matches)));
+            if (!local.cutShort && deferred != null && ctx.preparation.hasPending(module))
+            {
+                deferred.add(file);
+            }
+            if (local.cutShort)
+            {
+                search.cutShort = true;
+                break;
+            }
+        }
+    }
+
+    private record CandidateCallers(int total, int unresolved, List<CallerInfo> callers) { }
+
+    /**
+     * Scans a single candidate module for invocations that resolve to the target method, appending a
+     * {@link CallerInfo} for each match (up to {@code limit} total across all candidates) into the
+     * shared {@code callers} list. The deadline is also passed into EDT's native resolver.
+     *
+     * @param candidateModule the module to scan
+     * @param search the loop-invariant target-method identity (URI, name, declaring module, limit)
+     * @param candidateIsTarget {@code true} when this candidate is the module declaring the method
+     * @param relToSrc the candidate's source-relative path, used when building a {@link CallerInfo}
+     * @param callers the shared accumulator of matched callers (appended to, never reassigned)
+     * @return the number of invocations in this candidate that target the method
+     */
+    private int scanCandidateInvocations(Module candidateModule, CallerSearch search,
+        boolean candidateIsTarget, String relToSrc, List<CallerInfo> callers)
+    {
+        int matched = 0;
+        var preparation = preparationFor(search);
+        var prepared = preparation.preparedCalls(candidateModule);
+        for (Iterator<EObject> iter = candidateModule.eAllContents(); iter.hasNext();) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
+        {
+            if (Thread.currentThread().isInterrupted())
+            {
+                throw new org.eclipse.core.runtime.OperationCanceledException();
+            }
+            if (search.expired.getAsBoolean())
+            {
+                search.cutShort = true;
+                break;
+            }
+            EObject obj = iter.next();
+            if (!(obj instanceof Invocation))
+            {
+                continue;
+            }
+            Invocation inv = (Invocation)obj;
+            if (!matchesName(inv, search.target.name()))
+            {
+                continue;
+            }
+            var resolved = prepared.resolve(inv, search.expired);
+            if (search.expired.getAsBoolean())
+            {
+                search.cutShort = true;
+                break;
+            }
+            if (recordMatch(resolved.match(search.target, candidateIsTarget), search, inv, relToSrc, callers))
+            {
+                matched++;
+            }
+        }
+        return matched;
+    }
+
+    private static boolean matchesName(Invocation inv, String expected)
+    {
+        String name = InvocationText.resolveInvocationName(inv);
+        return name != null && name.equalsIgnoreCase(expected);
+    }
+
+    private static boolean recordMatch(Match match, CallerSearch search, Invocation inv, String relToSrc,
+        List<CallerInfo> callers)
+    {
+        if (match == Match.UNRESOLVED)
+        {
+            search.unresolved++;
+        }
+        if (match != Match.MATCH)
+        {
+            return false;
+        }
+        if (callers.size() < search.limit)
+        {
+            callers.add(CallerLocations.buildCallerInfo(inv, relToSrc, search.target.name()));
+        }
+        return true;
+    }
+
+    /**
+     * Per-search target identity, deadline and counters shared by all direct-caller read slices.
+     */
+    private static final class CallerSearch
+    {
+        final BslCallTargetResolver.Target target;
+        final int limit;
+        final BooleanSupplier expired;
+        int unresolved;
+        int totalReferences;
+        boolean cutShort;
+        BslCallPreparation preparation;
+
+        CallerSearch(BslCallTargetResolver.Target target, int limit, BooleanSupplier expired)
+        {
+            this.target = target;
+            this.limit = limit;
+            this.expired = expired;
+        }
+    }
+
+    private BslCallPreparation preparationFor(CallerSearch search)
+    {
+        return search.preparation == null ? new BslCallPreparation(callResolver) : search.preparation;
+    }
+}

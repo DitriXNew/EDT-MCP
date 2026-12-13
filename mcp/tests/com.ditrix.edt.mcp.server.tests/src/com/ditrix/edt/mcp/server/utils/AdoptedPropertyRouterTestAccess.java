@@ -198,7 +198,7 @@ public final class AdoptedPropertyRouterTestAccess
     /** A router over {@code platform}. */
     public static Function<AdoptedPropertyRouter.Request, AdoptedPropertyRouter.Routing> router(FakePlatform platform)
     {
-        return request -> AdoptedPropertyRouter.route(request, platform);
+        return request -> AdoptedBatchRouting.route(request, platform);
     }
 
     /**

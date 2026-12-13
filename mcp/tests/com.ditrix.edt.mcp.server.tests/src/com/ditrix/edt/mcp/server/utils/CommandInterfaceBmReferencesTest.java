@@ -68,7 +68,7 @@ public class CommandInterfaceBmReferencesTest
         CommonCommand b = command("B", group); //$NON-NLS-1$
         CommandInterface ci = CmiFactory.eINSTANCE.createCommandInterface();
 
-        CommandInterfaceSupport.applyCustomizations(namespaceCheckingTransaction(), null,
+        CommandCustomization.applyCustomizations(namespaceCheckingTransaction(), null,
             MdClassFactory.eINSTANCE.createConfiguration(), ci, orderPlan(group, a, b));
 
         CommandsOrderFragment fragment = ci.getCommandsOrder().getOrderFragments().get(0);
@@ -95,7 +95,7 @@ public class CommandInterfaceBmReferencesTest
         setEngine(b);
         CommandInterface ci = CmiFactory.eINSTANCE.createCommandInterface();
 
-        CommandInterfaceSupport.applyCustomizations(tx, null, MdClassFactory.eINSTANCE.createConfiguration(), ci, plan);
+        CommandCustomization.applyCustomizations(tx, null, MdClassFactory.eINSTANCE.createConfiguration(), ci, plan);
 
         CommandsOrderFragment fragment = ci.getCommandsOrder().getOrderFragments().get(0);
         assertSame(txGroup, fragment.getGroup());

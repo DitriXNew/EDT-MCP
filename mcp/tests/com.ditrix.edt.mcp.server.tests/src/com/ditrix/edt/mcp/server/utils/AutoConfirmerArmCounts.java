@@ -30,7 +30,7 @@ public final class AutoConfirmerArmCounts
      */
     public static void arm(boolean updateDialog, boolean sessionDialog, boolean restructureDialog)
     {
-        LaunchUpdateDialogAutoConfirmer.armMatchersForTest(updateDialog, sessionDialog,
+        LaunchDialogFixtures.armMatchersForTest(updateDialog, sessionDialog,
             restructureDialog);
     }
 
@@ -39,6 +39,6 @@ public final class AutoConfirmerArmCounts
      */
     public static int[] counts()
     {
-        return LaunchUpdateDialogAutoConfirmer.armCountsForTest();
+        return LaunchDialogFixtures.armCountsForTest();
     }
 }

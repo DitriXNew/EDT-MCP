@@ -9,26 +9,22 @@ package com.ditrix.edt.mcp.server.utils.eventlog;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-
-import org.eclipse.core.resources.IProject;
 
 import com._1c.g5.v8.dt.platform.services.model.FileConnectionString;
 import com._1c.g5.v8.dt.platform.services.model.IConnectionString;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com._1c.g5.v8.dt.platform.services.model.ServerConnectionString;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
-import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerSupport;
 import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
-import com.e1c.g5.dt.applications.infobases.IInfobaseApplication;
+
+import org.eclipse.core.resources.IProject;
 
 /**
  * Locates the {@code 1Cv8Log} directory of an infobase so that {@code get_event_log} can read it,
@@ -172,14 +168,14 @@ public final class EventLogLocator
         }
         catch (ApplicationException e)
         {
-            Activator.logError("get_event_log: could not list applications for project " + projectName, e); //$NON-NLS-1$
+            Log.error("get_event_log: could not list applications for project " + projectName, e); //$NON-NLS-1$
             return Resolution.failed(ToolResult.error(
                 "Could not list applications for project '" + projectName + "': " //$NON-NLS-1$ //$NON-NLS-2$
                     + e.getMessage()).toJson());
         }
         if (!found.concluded())
         {
-            Activator.logError("get_event_log: " + found.deadlineFailure(), null); //$NON-NLS-1$
+            Log.error("get_event_log: " + found.deadlineFailure(), null); //$NON-NLS-1$
             return Resolution.failed(ToolResult.error(
                 "Could not list applications for project '" + projectName + "': " //$NON-NLS-1$ //$NON-NLS-2$
                     + found.deadlineFailure()
@@ -195,28 +191,7 @@ public final class EventLogLocator
                 dependents));
         }
 
-        SelectResult sel = selectInfobase(apps, applicationId, inheritedFrom == null ? projectName : inheritedFrom);
-        if (sel.errorJson != null)
-        {
-            return Resolution.failed(ApplicationSupport.markInherited(sel.errorJson, projectName,
-                inheritedFrom, null));
-        }
-        // Every listing above is a bounded wait - the project's own as much as its base's: the shared
-        // re-check confirms, right before a log is read, that the request still resolves the way it did when
-        // it was pinned (project open, same kind, same base). A project with applications of its own is
-        // checked too; only the base-specific parts of the check do not apply to it.
-        String stale = targetChanged(target, found, sel.app.getId());
-        if (stale != null)
-        {
-            return Resolution.failed(ApplicationSupport.markInherited(ToolResult.error(stale
-                + " No event log was read.").toJson(), projectName, inheritedFrom, null)); //$NON-NLS-1$
-        }
-        // An ordinary infobase and a standalone server (wst-server) take the same selection and the same
-        // re-check above; only where the log directory comes from differs.
-        Resolution resolved = sel.app instanceof IInfobaseApplication
-            ? fromInfobaseReference(((IInfobaseApplication)sel.app).getInfobase())
-            : fromStandaloneServer(sel.app);
-        return resolved.withInheritedFrom(projectName, inheritedFrom);
+        return EventLogApplications.resolveSelected(projectName, applicationId, found, target);
     }
 
     /**
@@ -234,7 +209,7 @@ public final class EventLogLocator
         }
         catch (Exception e)
         {
-            Activator.logError("get_event_log: could not read the standalone server's database directory", e); //$NON-NLS-1$
+            Log.error("get_event_log: could not read the standalone server's database directory", e); //$NON-NLS-1$
             return Resolution.failed(ToolResult.error(
                 "Could not read the database directory of the standalone server '" + id + "': " //$NON-NLS-1$ //$NON-NLS-2$
                     + e.getMessage() + "; pass logDir to point at the 1Cv8Log directory directly.").toJson()); //$NON-NLS-1$
@@ -283,63 +258,7 @@ public final class EventLogLocator
      */
     static SelectResult selectInfobase(List<IApplication> apps, String applicationId, String projectName)
     {
-        List<IApplication> infobases = new ArrayList<>();
-        List<IApplication> servers = new ArrayList<>();
-        if (apps != null)
-        {
-            for (IApplication app : apps)
-            {
-                if (app instanceof IInfobaseApplication)
-                {
-                    infobases.add(app);
-                }
-                else if (InfobaseSessionSupport.appliesTo(app))
-                {
-                    servers.add(app);
-                }
-            }
-        }
-
-        boolean hasId = applicationId != null && !applicationId.trim().isEmpty();
-        if (hasId)
-        {
-            String wanted = applicationId.trim();
-            for (List<IApplication> group : Arrays.asList(infobases, servers))
-            {
-                for (IApplication candidate : group)
-                {
-                    if (wanted.equals(candidate.getId()))
-                    {
-                        return SelectResult.of(candidate);
-                    }
-                }
-            }
-            return SelectResult.failed(ToolResult.error(
-                "Infobase application '" + wanted + "' not found in project '" + projectName //$NON-NLS-1$ //$NON-NLS-2$
-                    + "'. Use get_applications to list available application IDs.").toJson()); //$NON-NLS-1$
-        }
-
-        List<IApplication> candidates = new ArrayList<>(infobases);
-        candidates.addAll(servers);
-        if (candidates.isEmpty())
-        {
-            return SelectResult.failed(ToolResult.error(
-                "No infobase applications found in project '" + projectName //$NON-NLS-1$
-                    + "'. The event log is stored per infobase; create/associate a FILE infobase " //$NON-NLS-1$
-                    + "(see create_infobase) or pass logDir to point at a 1Cv8Log directory " //$NON-NLS-1$
-                    + "directly.").toJson()); //$NON-NLS-1$
-        }
-        if (candidates.size() > 1)
-        {
-            return SelectResult.failed(ToolResult.error(
-                "Project '" + projectName + "' has " + candidates.size() //$NON-NLS-1$ //$NON-NLS-2$
-                    + (servers.isEmpty() ? " infobase applications" //$NON-NLS-1$
-                        : infobases.isEmpty() ? " standalone server applications" //$NON-NLS-1$
-                            : " infobase and standalone server applications") //$NON-NLS-1$
-                    + "; pass applicationId to select one. Available IDs: " //$NON-NLS-1$
-                    + joinIds(candidates) + " (see get_applications).").toJson()); //$NON-NLS-1$
-        }
-        return SelectResult.of(candidates.get(0));
+        return EventLogApplications.selectInfobase(apps, applicationId, projectName);
     }
 
     /**
@@ -361,20 +280,12 @@ public final class EventLogLocator
             cs = (ref != null) ? ref.getConnectionString() : null;
             if (cs instanceof FileConnectionString)
             {
-                String file = ((FileConnectionString)cs).getFile();
-                if (file == null || file.trim().isEmpty())
-                {
-                    return Resolution.failed(ToolResult.error(
-                        "The file infobase has no directory path, so its 1Cv8Log cannot be located. " //$NON-NLS-1$
-                            + "Pass logDir to point at the log directory directly.").toJson()); //$NON-NLS-1$
-                }
-                Path logDir = Paths.get(file.trim()).resolve(LOG_DIR_NAME);
-                return validateExistingLogDir(logDir, TYPE_FILE);
+                return fileLog((FileConnectionString)cs);
             }
         }
         catch (Exception e)
         {
-            Activator.logError("get_event_log: could not resolve the file infobase's log directory", e); //$NON-NLS-1$
+            Log.error("get_event_log: could not resolve the file infobase's log directory", e); //$NON-NLS-1$
             return Resolution.failed(ToolResult.error(
                 "Could not resolve the file infobase's log directory: " + e.getMessage() //$NON-NLS-1$
                     + "; pass logDir to point at the 1Cv8Log directory directly.").toJson()); //$NON-NLS-1$
@@ -399,6 +310,20 @@ public final class EventLogLocator
                 + ". Pass logDir with the absolute path to its 1Cv8Log directory.").toJson()); //$NON-NLS-1$
     }
 
+    private static Resolution fileLog(FileConnectionString cs)
+    {
+        String file = cs.getFile();
+        if (file == null || file.trim().isEmpty())
+        {
+            return Resolution.failed(ToolResult.error(
+                "The file infobase has no directory path, so its 1Cv8Log cannot be located. " //$NON-NLS-1$
+                    + "Pass logDir to point at the log directory directly.").toJson()); //$NON-NLS-1$
+        }
+        Path logDir = Paths.get(file.trim()).resolve(LOG_DIR_NAME);
+        return validateExistingLogDir(logDir, TYPE_FILE);
+    }
+
+
     /**
      * Confirms a resolved {@code 1Cv8Log} directory exists (a missing/never-logged directory is an
      * actionable error naming the path). Format detection (text vs SQLite) is deferred to the reader.
@@ -413,21 +338,6 @@ public final class EventLogLocator
                     + "is off. Pass logDir if the log lives elsewhere.").toJson()); //$NON-NLS-1$
         }
         return Resolution.of(logDir, infobaseType);
-    }
-
-    /** Joins the infobase application ids for an ambiguity message. */
-    private static String joinIds(List<IApplication> infobases)
-    {
-        StringBuilder ids = new StringBuilder();
-        for (IApplication ib : infobases)
-        {
-            if (ids.length() > 0)
-            {
-                ids.append(", "); //$NON-NLS-1$
-            }
-            ids.append(ib.getId());
-        }
-        return ids.toString();
     }
 
     /** @return the trimmed string, or an empty string for {@code null}. */

@@ -40,9 +40,9 @@ public class FormElementWriterComposerDataPathTest
         for (boolean russian : new boolean[] {false, true})
         {
             String name = russian ? "FilterRu" : "Filter";
-            assertNull(FormElementWriter.createTable(form, name, null, "K.Settings.Filter",
+            assertNull(FormTableWriter.createTable(form, name, null, "K.Settings.Filter",
                 List.of("WrongMetadataColumn"), null, null, russian, new String[1]));
-            Table table = (Table)FormElementWriter.findFormItem(form, name);
+            Table table = (Table)FormMemberLookup.findFormItem(form, name);
             assertEquals("a platform collection has no generated columns", 0, table.getItems().size());
         }
     }
@@ -57,15 +57,15 @@ public class FormElementWriterComposerDataPathTest
         }
         tree.install();
         Form form = form();
-        assertNull(FormElementWriter.createTable(form, "Filter", null, "K.Settings.Filter",
+        assertNull(FormTableWriter.createTable(form, "Filter", null, "K.Settings.Filter",
             List.of(), null, null, false, new String[1]));
         for (String column : List.of("Use", "LeftValue", "ComparisonType", "RightValue"))
         {
             String path = "K.Settings.Filter." + column;
             assertNull(createField(form, column, "Filter", path));
-            FormField field = (FormField)FormElementWriter.findFormItem(form, column);
+            FormField field = (FormField)FormMemberLookup.findFormItem(form, column);
             assertEquals(path, String.join(".", field.getDataPath().getSegments()));
-            assertEquals(FormElementWriter.findFormItem(form, "Filter"), field.eContainer());
+            assertEquals(FormMemberLookup.findFormItem(form, "Filter"), field.eContainer());
         }
     }
 
@@ -80,7 +80,7 @@ public class FormElementWriterComposerDataPathTest
         Form form = ComposerDataTreeFake.form(head, "DataCompositionSettingsComposer");
         assertNull(createField(form, "RightValue", null, path));
         assertEquals(canonical, String.join(".",
-            ((FormField)FormElementWriter.findFormItem(form, "RightValue")).getDataPath().getSegments()));
+            ((FormField)FormMemberLookup.findFormItem(form, "RightValue")).getDataPath().getSegments()));
     }
 
     @Test
@@ -95,7 +95,7 @@ public class FormElementWriterComposerDataPathTest
         {
             tree.path(path, false);
             assertNull(createField(form, "Field" + index++, null, path));
-            FormField field = (FormField)FormElementWriter.findFormItem(form, "Field" + (index - 1));
+            FormField field = (FormField)FormMemberLookup.findFormItem(form, "Field" + (index - 1));
             assertEquals("normalization must preserve a requested row index", path,
                 String.join(".", field.getDataPath().getSegments()));
         }
@@ -106,10 +106,10 @@ public class FormElementWriterComposerDataPathTest
     {
         tree.path("Other.FutureCollection", true).path("Other.FutureCollection.NewProperty", false).install();
         Form form = ComposerDataTreeFake.form("Other", "FuturePlatformType");
-        assertNull(FormElementWriter.createTable(form, "Future", null, "Other.FutureCollection",
+        assertNull(FormTableWriter.createTable(form, "Future", null, "Other.FutureCollection",
             List.of(), null, null, false, new String[1]));
         assertNull(createField(form, "FutureField", "Future", "Other.FutureCollection.NewProperty"));
-        assertTrue(((Table)FormElementWriter.findFormItem(form, "Future")).getItems().size() == 1);
+        assertTrue(((Table)FormMemberLookup.findFormItem(form, "Future")).getItems().size() == 1);
     }
 
     @Test
@@ -131,7 +131,7 @@ public class FormElementWriterComposerDataPathTest
     {
         tree.path("K", false).path("K.Settings", false).install();
         Form form = form();
-        String error = FormElementWriter.createTable(form, "Bad", null, "K.Settings.Ghost",
+        String error = FormTableWriter.createTable(form, "Bad", null, "K.Settings.Ghost",
             List.of(), null, null, false, new String[1]);
         assertNotNull(error);
         assertTrue(error, error.contains("first unresolved segment 'Ghost'"));
@@ -143,7 +143,7 @@ public class FormElementWriterComposerDataPathTest
     {
         tree.path("K.Settings.Filter.Use", false).install();
         Form form = form();
-        String error = FormElementWriter.createTable(form, "Bad", null, "K.Settings.Filter.Use",
+        String error = FormTableWriter.createTable(form, "Bad", null, "K.Settings.Filter.Use",
             List.of(), null, null, false, new String[1]);
         assertNotNull(error);
         assertTrue(error, error.contains("K.Settings.Filter.Use"));
@@ -164,7 +164,7 @@ public class FormElementWriterComposerDataPathTest
                 try
                 {
                     String error = kind == Kind.TABLE
-                        ? FormElementWriter.createTable(form, "Bad", null, path, List.of(), null,
+                        ? FormTableWriter.createTable(form, "Bad", null, path, List.of(), null,
                             null, false, new String[1])
                         : createField(form, "Bad", null, path);
                     fail("a missing EDT service must raise an honest readiness error: " + error);
@@ -185,10 +185,10 @@ public class FormElementWriterComposerDataPathTest
     {
         tree.tabularSection("Backup.Goods").install();
         Form form = ComposerDataTreeFake.form("Backup", "DocumentObject.Order");
-        assertNull(FormElementWriter.createTable(form, "Goods", null, "Backup.Goods",
+        assertNull(FormTableWriter.createTable(form, "Goods", null, "Backup.Goods",
             List.of("Product"), null, null, false, new String[1]));
-        assertNotNull(FormElementWriter.findFormItem(form, "GoodsLineNumber"));
-        assertNotNull(FormElementWriter.findFormItem(form, "GoodsProduct"));
+        assertNotNull(FormMemberLookup.findFormItem(form, "GoodsLineNumber"));
+        assertNotNull(FormMemberLookup.findFormItem(form, "GoodsProduct"));
     }
 
     @Test
@@ -196,10 +196,10 @@ public class FormElementWriterComposerDataPathTest
     {
         Form form = ComposerDataTreeFake.form("Object", "DocumentObject.Order");
         form.getAttributes().get(0).setMain(true);
-        assertNull(FormElementWriter.createTable(form, "Goods", null, "Object.Goods",
+        assertNull(FormTableWriter.createTable(form, "Goods", null, "Object.Goods",
             List.of("Product"), null, null, false, new String[1]));
-        assertNotNull(FormElementWriter.findFormItem(form, "GoodsLineNumber"));
-        assertNotNull(FormElementWriter.findFormItem(form, "GoodsProduct"));
+        assertNotNull(FormMemberLookup.findFormItem(form, "GoodsLineNumber"));
+        assertNotNull(FormMemberLookup.findFormItem(form, "GoodsProduct"));
     }
 
     private static Form form()
@@ -209,7 +209,7 @@ public class FormElementWriterComposerDataPathTest
 
     private static String createField(Form form, String name, String parent, String path)
     {
-        return FormElementWriter.createMember(form, Kind.FIELD, name, parent, path,
+        return FormMemberCreation.createMember(form, Kind.FIELD, name, parent, path,
             null, null, false, new String[1]);
     }
 }

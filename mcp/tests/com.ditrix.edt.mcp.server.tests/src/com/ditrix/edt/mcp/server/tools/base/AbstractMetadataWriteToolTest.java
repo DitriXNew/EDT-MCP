@@ -21,9 +21,11 @@ import java.util.Map;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.WriteScope;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
 import com.google.gson.JsonArray;
@@ -356,7 +358,7 @@ public class AbstractMetadataWriteToolTest
         WriteScope.runWithScope(scope, WriteScope::recordMutationCommitted);
         String result = ToolResult.error("Could not submit export").toJson(); //$NON-NLS-1$
         String answer = new StubTool(environment).awaitDiskExport(params(PROJECT), result, scope);
-        assertEquals(ToolResult.markErrorAfterMutation(result), answer);
+        assertEquals(MutationMarkers.markErrorAfterMutation(result), answer);
         assertEquals(Collections.singletonList(PROJECT), environment.asked);
     }
 

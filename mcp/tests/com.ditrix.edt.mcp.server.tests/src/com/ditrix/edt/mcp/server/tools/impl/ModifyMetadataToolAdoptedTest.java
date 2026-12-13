@@ -6,8 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
-
 import static com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouterTestAccess.adoptedDefinedType;
 import static com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouterTestAccess.adoptedSubscription;
 import static com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouterTestAccess.adoptedSubsystem;
@@ -41,6 +39,16 @@ import java.util.List;
 import org.eclipse.core.resources.IProject;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.MetadataTypeChanges;
+import com.ditrix.edt.mcp.server.utils.MetadataValueChanges;
+import com.ditrix.edt.mcp.server.tools.metadata.details.AssignableProperties;
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModificationConsent;
+import com.ditrix.edt.mcp.server.tools.metadata.write.MembershipModification;
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModificationResult;
+import com.ditrix.edt.mcp.server.tools.metadata.write.PredefinedModification;
+import com.ditrix.edt.mcp.server.tools.metadata.write.PropertyChangePlan;
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModifyMetadataService;
+import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.mcore.TypeItem;
@@ -68,6 +76,7 @@ import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouterTestAccess;
 import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouterTestAccess.FakePlatform;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
+import com.ditrix.edt.mcp.server.utils.PredefinedLookup;
 import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
 import com.ditrix.edt.mcp.server.utils.TypeChangeDefaults;
 import com.google.gson.JsonObject;
@@ -75,7 +84,7 @@ import com.google.gson.JsonParser;
 
 /**
  * Issues #709 / #710 through modify_metadata's own seams: the generic path routes the prepared batch of an
- * object an extension ADOPTED ({@link ModifyMetadataTool#routeAdopted}) before the consent gate and the write,
+ * object an extension ADOPTED ({@link PropertyChangePlan#routeAdopted}) before the consent gate and the write,
  * applies the routed changes in the write ({@link ModifyMetadataTool#applyChanges}), and says in its
  * confirmation what they did; the membership {@code content} writers are guarded the same way. The platform
  * the router consults is {@link FakePlatform}; the objects are headless.
@@ -92,9 +101,9 @@ public class ModifyMetadataToolAdoptedTest
         // e2e refusal tests of test_modify_metadata_adopted.py.
         Catalog catalog = adoptedCatalog();
         List<MetadataPropertyApplier.PreparedChange> changes = new ArrayList<>();
-        MetadataPropertyApplier.PreparedChange comment = MetadataPropertyApplier.PreparedChange.scalar(
+        MetadataPropertyApplier.PreparedChange comment = MetadataValueChanges.scalar(
             MdClassPackage.Literals.MD_OBJECT__COMMENT, "note"); //$NON-NLS-1$
-        MetadataPropertyApplier.PreparedChange synonym = MetadataPropertyApplier.PreparedChange.localized(
+        MetadataPropertyApplier.PreparedChange synonym = MetadataValueChanges.localized(
             MdClassPackage.Literals.MD_OBJECT__SYNONYM, "en", "Goods"); //$NON-NLS-1$ //$NON-NLS-2$
         changes.add(comment);
         changes.add(synonym);
@@ -117,7 +126,7 @@ public class ModifyMetadataToolAdoptedTest
         TypeDescription request = description(type("String"), own); //$NON-NLS-1$
         request.setStringQualifiers(stringQualifiers(10));
         List<MetadataPropertyApplier.PreparedChange> changes = new ArrayList<>();
-        changes.add(MetadataPropertyApplier.PreparedChange.typeDescription(MdClassPackage.Literals.DEFINED_TYPE__TYPE,
+        changes.add(MetadataTypeChanges.typeDescription(MdClassPackage.Literals.DEFINED_TYPE__TYPE,
             request));
         FakePlatform platform = new FakePlatform().baseWithString(10, "String").offer("String") //$NON-NLS-1$ //$NON-NLS-2$
             .offer("CatalogRef.Own"); //$NON-NLS-1$
@@ -127,7 +136,7 @@ public class ModifyMetadataToolAdoptedTest
         assertEquals(1, changes.size());
         MetadataPropertyApplier.PreparedChange routed = changes.get(0);
         assertTrue("the consent gate still sees a type change", routed.isTypeChange()); //$NON-NLS-1$
-        assertNotNull("with its own warning", routed.routedConsentWarning()); //$NON-NLS-1$
+        assertNotNull("with its own warning", MetadataTypeChanges.routedConsentWarning(routed)); //$NON-NLS-1$
         assertEquals("type", routed.featureName()); //$NON-NLS-1$
 
         TypeChangeDefaults.Reset reset = MetadataPropertyApplier.applyChanges(definedType, changes,
@@ -141,11 +150,11 @@ public class ModifyMetadataToolAdoptedTest
         assertEquals(MdPropertyState.EXTENDED, written.getTypes().get(1).getState());
         assertTrue("the native type stays empty", definedType.getType().getTypes().isEmpty()); //$NON-NLS-1$
 
-        String note = routed.routedNote();
+        String note = MetadataTypeChanges.routedNote(routed);
         assertNotNull(note);
         assertTrue(note, note.contains("added (Extended): CatalogRef.Own")); //$NON-NLS-1$
         assertTrue(note, note.contains("already base types, left as they stand: String")); //$NON-NLS-1$
-        String message = ModifyMetadataTool.modifiedMessage("DefinedType.Amount", List.of("type"), List.of(), //$NON-NLS-1$ //$NON-NLS-2$
+        String message = ModificationResult.modifiedMessage("DefinedType.Amount", List.of("type"), List.of(), //$NON-NLS-1$ //$NON-NLS-2$
             TypeChangeDefaults.Reset.NONE, List.of(note));
         assertTrue(message, message.startsWith("Modified DefinedType.Amount (type); DefinedType.Amount is adopted")); //$NON-NLS-1$
     }
@@ -162,7 +171,7 @@ public class ModifyMetadataToolAdoptedTest
         command.setCommandParameterType(nativeType);
         TypeItem own = catalogRefType("Own", ObjectBelonging.NATIVE);
         List<MetadataPropertyApplier.PreparedChange> changes = new ArrayList<>();
-        changes.add(MetadataPropertyApplier.PreparedChange.typeDescription(
+        changes.add(MetadataTypeChanges.typeDescription(
             MdClassPackage.Literals.BASIC_COMMAND__COMMAND_PARAMETER_TYPE, description(own)));
         FakePlatform platform = new FakePlatform().base("CatalogRef.Base").offer("CatalogRef.Base")
             .offer("CatalogRef.Own");
@@ -171,7 +180,8 @@ public class ModifyMetadataToolAdoptedTest
         var routed = changes.get(0);
         assertEquals("commandParameterType", routed.featureName());
         assertTrue(routed.isTypeChange());
-        assertTrue(routed.routedConsentWarning(), routed.routedConsentWarning().contains("adopted command"));
+        String warning = MetadataTypeChanges.routedConsentWarning(routed);
+        assertTrue(warning, warning.contains("adopted command"));
 
         assertEquals(TypeChangeDefaults.Reset.NONE, MetadataPropertyApplier.applyChanges(command, changes,
             mock(IBmTransaction.class)));
@@ -180,8 +190,9 @@ public class ModifyMetadataToolAdoptedTest
         var added = block.getCommandParameterTypeExtension().getTypes().get(0);
         assertSame(own, added.getType());
         assertEquals(MdPropertyState.EXTENDED, added.getState());
-        assertTrue(routed.routedNote(), routed.routedNote().contains("commandParameterTypeExtension"));
-        String details = GetMetadataDetailsTool.formatAssignable("CommonCommand.Print", command);
+        String note = MetadataTypeChanges.routedNote(routed);
+        assertTrue(note, note.contains("commandParameterTypeExtension"));
+        String details = AssignableProperties.formatAssignable("CommonCommand.Print", command);
         assertTrue(details, details.lines().anyMatch(row -> row.startsWith("| commandParameterType |")
             && row.contains("CatalogRef.Own (Extended)")));
     }
@@ -193,7 +204,7 @@ public class ModifyMetadataToolAdoptedTest
         EventSubscription subscription = adoptedSubscription("OnWrite", description(base), null); //$NON-NLS-1$
         TypeItem own = type("CatalogObject.Own"); //$NON-NLS-1$
         List<MetadataPropertyApplier.PreparedChange> changes = new ArrayList<>();
-        changes.add(MetadataPropertyApplier.PreparedChange.typeDescription(
+        changes.add(MetadataTypeChanges.typeDescription(
             MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE, description(own)));
         FakePlatform platform = new FakePlatform().base("CatalogObject.Goods").buildable("CatalogObject.Goods", base); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -203,7 +214,7 @@ public class ModifyMetadataToolAdoptedTest
         assertEquals(List.of(base, own), subscription.getSource().getTypes());
         assertEquals(MdPropertyState.EXTENDED, AdoptedPropertyRouter.stateOf(subscription,
             MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE));
-        assertTrue(changes.get(0).routedNote(), changes.get(0).routedNote().contains("its source is Extended")); //$NON-NLS-1$
+        assertTrue(MetadataTypeChanges.routedNote(changes.get(0)), MetadataTypeChanges.routedNote(changes.get(0)).contains("its source is Extended")); //$NON-NLS-1$
     }
 
     @Test
@@ -213,7 +224,7 @@ public class ModifyMetadataToolAdoptedTest
         TypeItem base = type("CatalogObject.Goods"); //$NON-NLS-1$
         EventSubscription subscription = adoptedSubscription("OnWrite", null, MdPropertyState.NONE); //$NON-NLS-1$
         List<MetadataPropertyApplier.PreparedChange> changes = new ArrayList<>();
-        changes.add(MetadataPropertyApplier.PreparedChange.typeDescription(
+        changes.add(MetadataTypeChanges.typeDescription(
             MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE, description(base)));
         FakePlatform platform = new FakePlatform().base("CatalogObject.Goods").buildable("CatalogObject.Goods", base); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -221,7 +232,7 @@ public class ModifyMetadataToolAdoptedTest
 
         assertTrue("an unchanged source is not applied", changes.isEmpty()); //$NON-NLS-1$
         assertEquals(1, routing.notes().size());
-        String message = ModifyMetadataTool.modifiedMessage("EventSubscription.OnWrite", List.of(), List.of(), //$NON-NLS-1$
+        String message = ModificationResult.modifiedMessage("EventSubscription.OnWrite", List.of(), List.of(), //$NON-NLS-1$
             TypeChangeDefaults.Reset.NONE, routing.notes());
         assertTrue(message, message.startsWith("Nothing was changed on EventSubscription.OnWrite; 'source' of")); //$NON-NLS-1$
     }
@@ -233,12 +244,12 @@ public class ModifyMetadataToolAdoptedTest
         DefinedType definedType = adoptedDefinedType("Amount", //$NON-NLS-1$
             typeExtension(type("String"), MdPropertyState.CHECKED)); //$NON-NLS-1$
         List<MetadataPropertyApplier.PreparedChange> changes = new ArrayList<>();
-        changes.add(MetadataPropertyApplier.PreparedChange.typeDescription(MdClassPackage.Literals.DEFINED_TYPE__TYPE,
+        changes.add(MetadataTypeChanges.typeDescription(MdClassPackage.Literals.DEFINED_TYPE__TYPE,
             description(catalogRefType("Own", ObjectBelonging.NATIVE)))); //$NON-NLS-1$
         route("DefinedType.Amount", definedType, changes, new FakePlatform().base("String") //$NON-NLS-1$ //$NON-NLS-2$
             .offer("String").offer("CatalogRef.Own")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        ConsentPreview routed = ModifyMetadataTool.typeChangePreview("DefinedType.Amount", changes); //$NON-NLS-1$
+        ConsentPreview routed = PropertyChangePlan.typeChangePreview("DefinedType.Amount", changes); //$NON-NLS-1$
 
         assertEquals("Change adopted DefinedType.Amount in the extension", routed.getTitle()); //$NON-NLS-1$
         assertTrue(routed.getSubtitle(), routed.getSubtitle().startsWith("Adds CatalogRef.Own to the type extension")); //$NON-NLS-1$
@@ -249,15 +260,15 @@ public class ModifyMetadataToolAdoptedTest
         DefinedType own = adoptedDefinedType("Own", typeExtension()); //$NON-NLS-1$
         own.setObjectBelonging(ObjectBelonging.NATIVE);
         List<MetadataPropertyApplier.PreparedChange> nativeChanges = new ArrayList<>();
-        nativeChanges.add(MetadataPropertyApplier.PreparedChange.typeDescription(MdClassPackage.Literals.DEFINED_TYPE__TYPE,
+        nativeChanges.add(MetadataTypeChanges.typeDescription(MdClassPackage.Literals.DEFINED_TYPE__TYPE,
             description(type("String")))); //$NON-NLS-1$
         route("DefinedType.Own", own, nativeChanges, new FakePlatform()); //$NON-NLS-1$
-        ConsentPreview retype = ModifyMetadataTool.typeChangePreview("DefinedType.Own", nativeChanges); //$NON-NLS-1$
+        ConsentPreview retype = PropertyChangePlan.typeChangePreview("DefinedType.Own", nativeChanges); //$NON-NLS-1$
         assertEquals("Change the data type of DefinedType.Own", retype.getTitle()); //$NON-NLS-1$
         assertTrue(retype.getSubtitle(), retype.getSubtitle().startsWith("Retyping stored data")); //$NON-NLS-1$
 
-        assertNull("no type change, no preview", ModifyMetadataTool.typeChangePreview("Catalog.Goods", //$NON-NLS-1$ //$NON-NLS-2$
-            List.of(MetadataPropertyApplier.PreparedChange.scalar(MdClassPackage.Literals.MD_OBJECT__COMMENT, "x")))); //$NON-NLS-1$
+        assertNull("no type change, no preview", PropertyChangePlan.typeChangePreview("Catalog.Goods", //$NON-NLS-1$ //$NON-NLS-2$
+            List.of(MetadataValueChanges.scalar(MdClassPackage.Literals.MD_OBJECT__COMMENT, "x")))); //$NON-NLS-1$
     }
 
     @Test
@@ -269,8 +280,8 @@ public class ModifyMetadataToolAdoptedTest
         CatalogExtension block = (CatalogExtension)catalog.getExtension();
         block.setSynonym(MdPropertyState.EXTENDED);
         List<MetadataPropertyApplier.PreparedChange> changes = new ArrayList<>();
-        changes.add(MetadataPropertyApplier.PreparedChange.scalar(MdClassPackage.Literals.MD_OBJECT__COMMENT, "note")); //$NON-NLS-1$
-        changes.add(MetadataPropertyApplier.PreparedChange.localized(MdClassPackage.Literals.MD_OBJECT__SYNONYM, "en", //$NON-NLS-1$
+        changes.add(MetadataValueChanges.scalar(MdClassPackage.Literals.MD_OBJECT__COMMENT, "note")); //$NON-NLS-1$
+        changes.add(MetadataValueChanges.localized(MdClassPackage.Literals.MD_OBJECT__SYNONYM, "en", //$NON-NLS-1$
             "Goods")); //$NON-NLS-1$
         AdoptedPropertyRouter.Routing routing = route("Catalog.Goods", catalog, changes, new FakePlatform()); //$NON-NLS-1$
         assertFalse(routing.refusal(), routing.isRefused());
@@ -298,7 +309,7 @@ public class ModifyMetadataToolAdoptedTest
 
     /** The source read to pin the call sites no headless test can drive. */
     private static final String TOOL_SOURCE = "mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/" //$NON-NLS-1$
-        + "server/tools/impl/ModifyMetadataTool.java"; //$NON-NLS-1$
+        + "server/tools/metadata/write/PropertyModification.java"; //$NON-NLS-1$
 
     @Test
     public void testTheWritePathsCallTheChecksTheTestsAbovePin()
@@ -312,7 +323,7 @@ public class ModifyMetadataToolAdoptedTest
             + System.getProperty("user.dir"), source); //$NON-NLS-1$
         String text = read(source);
 
-        String entry = code(methodBody(text, "private String applyGenericPropertyChanges(")); //$NON-NLS-1$
+        String entry = code(methodBody(text, "String applyGenericPropertyChanges(")); //$NON-NLS-1$
         assertTrue("the generic entry must run aggregate preparation: " + entry,
             entry.contains("prepareWrite(ctx.project,"));
         assertTrue("the generic entry must delegate to the checked preparation: " + entry,
@@ -325,12 +336,15 @@ public class ModifyMetadataToolAdoptedTest
         assertTrue("the generic write must check the prepared changes again in the transaction (T3): " //$NON-NLS-1$
             + generic, generic.contains("applyChanges(applyTo, changes, tx, normFqn)")); //$NON-NLS-1$
 
-        String predefinedEntry = code(methodBody(text, "private String dispatchPredefinedItemFqn(")); //$NON-NLS-1$
+        File predefinedSource = locate(TOOL_SOURCE.replace("PropertyModification.java", "PredefinedModification.java"));
+        assertNotNull("could not locate the predefined write path", predefinedSource);
+        String predefinedText = read(predefinedSource);
+        String predefinedEntry = code(methodBody(predefinedText, "String dispatchPredefinedItemFqn(")); //$NON-NLS-1$
         assertTrue("the predefined entry must run aggregate preparation: " + predefinedEntry,
             predefinedEntry.contains("prepareWrite(ctx.project,"));
         assertTrue("the predefined entry must delegate to the checked preparation: " + predefinedEntry,
             predefinedEntry.contains("preparePredefinedModification(current, normFqn, ref, args)"));
-        String predefined = code(methodBody(text, "private java.util.function.Supplier<String> preparePredefinedModification(")); //$NON-NLS-1$
+        String predefined = code(methodBody(predefinedText, "private java.util.function.Supplier<String> preparePredefinedModification(")); //$NON-NLS-1$
         assertTrue("the predefined write must check the owner's state again in the transaction (T3): " //$NON-NLS-1$
             + predefined, predefined.contains("modifyPredefinedInWrite(txOwner, itemName, props, ownerFqn)")); //$NON-NLS-1$
         assertFalse("the predefined write must not call the writer past that check", //$NON-NLS-1$
@@ -397,12 +411,12 @@ public class ModifyMetadataToolAdoptedTest
         PredefinedWriter.ItemProps props = new PredefinedWriter.ItemProps();
         props.description = "Sky blue"; //$NON-NLS-1$
         props.descriptionSet = true;
-        String before = PredefinedWriter.findByName(catalog, "Blue").getDescription(); //$NON-NLS-1$
+        String before = PredefinedLookup.findByName(catalog, "Blue").getDescription(); //$NON-NLS-1$
 
         block.setPredefined(MdPropertyState.NONE);
         try
         {
-            ModifyMetadataTool.modifyPredefinedInWrite(catalog, "Blue", props, "Catalog.Goods"); //$NON-NLS-1$ //$NON-NLS-2$
+            PredefinedModification.modifyPredefinedInWrite(catalog, "Blue", props, "Catalog.Goods"); //$NON-NLS-1$ //$NON-NLS-2$
             fail("predefined items EDT would now drop must roll the write back"); //$NON-NLS-1$
         }
         catch (IllegalStateException e)
@@ -411,15 +425,15 @@ public class ModifyMetadataToolAdoptedTest
                 + "Catalog.Goods is adopted, and the extension state of 'predefined' became None while the call " //$NON-NLS-1$
                 + "waited")); //$NON-NLS-1$
         }
-        assertEquals("the item was not changed", before, PredefinedWriter.findByName(catalog, "Blue").getDescription()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("the item was not changed", before, PredefinedLookup.findByName(catalog, "Blue").getDescription()); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("Sky blue".equals(before)); //$NON-NLS-1$
 
         // While the state stays Extended the item is written.
         block.setPredefined(MdPropertyState.EXTENDED);
-        PredefinedWriter.WriteResult written = ModifyMetadataTool.modifyPredefinedInWrite(catalog, "Blue", props, //$NON-NLS-1$
+        PredefinedWriter.WriteResult written = PredefinedModification.modifyPredefinedInWrite(catalog, "Blue", props, //$NON-NLS-1$
             "Catalog.Goods"); //$NON-NLS-1$
         assertFalse(written.error, written.isError());
-        assertEquals("Sky blue", PredefinedWriter.findByName(catalog, "Blue").getDescription()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Sky blue", PredefinedLookup.findByName(catalog, "Blue").getDescription()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -430,7 +444,7 @@ public class ModifyMetadataToolAdoptedTest
         TypeItem goods = type("CatalogObject.Goods"); //$NON-NLS-1$
         EventSubscription subscription = adoptedSubscription("OnWrite", null, null); //$NON-NLS-1$
         List<MetadataPropertyApplier.PreparedChange> changes = new ArrayList<>();
-        changes.add(MetadataPropertyApplier.PreparedChange.typeDescription(
+        changes.add(MetadataTypeChanges.typeDescription(
             MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE, description(type("CatalogObject.Own")))); //$NON-NLS-1$
         FakePlatform platform = new FakePlatform().base("CatalogObject.Goods").buildable("CatalogObject.Goods", goods); //$NON-NLS-1$ //$NON-NLS-2$
         AdoptedPropertyRouter.Routing routing = route("EventSubscription.OnWrite", subscription, changes, platform); //$NON-NLS-1$
@@ -438,7 +452,7 @@ public class ModifyMetadataToolAdoptedTest
         int reads = platform.baseReads();
 
         // Consent given while the base gained a source: refused, naming it.
-        ModifyMetadataTool changedMeanwhile = new ModifyMetadataTool((tool, preview) -> {
+        ModificationConsent changedMeanwhile = new ModificationConsent((tool, preview) -> {
             platform.base("CatalogObject.Goods", "CatalogObject.Other"); //$NON-NLS-1$ //$NON-NLS-2$
             return ConsentDecision.ALLOW;
         });
@@ -449,7 +463,7 @@ public class ModifyMetadataToolAdoptedTest
 
         // Consent denied: the denial, and the base is not read.
         int before = platform.baseReads();
-        String denied = new ModifyMetadataTool((tool, preview) -> ConsentDecision.REJECT)
+        String denied = new ModificationConsent((tool, preview) -> ConsentDecision.REJECT)
             .consentThenBaseCheck("EventSubscription.OnWrite", changes, routing); //$NON-NLS-1$
         assertNotNull(denied);
         assertFalse(denied, denied.contains("changed the base value")); //$NON-NLS-1$
@@ -457,7 +471,7 @@ public class ModifyMetadataToolAdoptedTest
 
         // The base as it was: the write goes on.
         platform.base("CatalogObject.Goods"); //$NON-NLS-1$
-        assertNull(new ModifyMetadataTool((tool, preview) -> ConsentDecision.ALLOW)
+        assertNull(new ModificationConsent((tool, preview) -> ConsentDecision.ALLOW)
             .consentThenBaseCheck("EventSubscription.OnWrite", changes, routing)); //$NON-NLS-1$
         assertTrue("the base was read again", platform.baseReads() > reads); //$NON-NLS-1$
     }
@@ -468,7 +482,7 @@ public class ModifyMetadataToolAdoptedTest
         Catalog catalog = adoptedCatalog();
         catalog.setObjectBelonging(ObjectBelonging.NATIVE);
         List<MetadataPropertyApplier.PreparedChange> changes = new ArrayList<>();
-        MetadataPropertyApplier.PreparedChange synonym = MetadataPropertyApplier.PreparedChange.localized(
+        MetadataPropertyApplier.PreparedChange synonym = MetadataValueChanges.localized(
             MdClassPackage.Literals.MD_OBJECT__SYNONYM, "en", "Goods"); //$NON-NLS-1$ //$NON-NLS-2$
         changes.add(synonym);
 
@@ -483,16 +497,16 @@ public class ModifyMetadataToolAdoptedTest
     public void testTheMembershipListOfEachKind()
     {
         MdClassFactory md = MdClassFactory.eINSTANCE;
-        assertSame(MdClassPackage.Literals.CATALOG__OWNERS, ModifyMetadataTool.membershipList(md.createCatalog()));
+        assertSame(MdClassPackage.Literals.CATALOG__OWNERS, MembershipModification.membershipList(md.createCatalog()));
         assertSame(MdClassPackage.Literals.COMMON_ATTRIBUTE__CONTENT,
-            ModifyMetadataTool.membershipList(md.createCommonAttribute()));
+            MembershipModification.membershipList(md.createCommonAttribute()));
         assertSame(MdClassPackage.Literals.EXCHANGE_PLAN__CONTENT,
-            ModifyMetadataTool.membershipList(md.createExchangePlan()));
+            MembershipModification.membershipList(md.createExchangePlan()));
         assertSame(MdClassPackage.Literals.DOCUMENT__REGISTER_RECORDS,
-            ModifyMetadataTool.membershipList(md.createDocument()));
+            MembershipModification.membershipList(md.createDocument()));
         assertSame(MdClassPackage.Literals.SUBSYSTEM__CONTENT,
-            ModifyMetadataTool.membershipList(md.createSubsystem()));
-        assertNull(ModifyMetadataTool.membershipList(md.createConstant()));
+            MembershipModification.membershipList(md.createSubsystem()));
+        assertNull(MembershipModification.membershipList(md.createConstant()));
         // The kinds are told apart by class, never confused by an unrelated one.
         assertFalse(CommonAttribute.class.isAssignableFrom(Catalog.class));
         assertFalse(ExchangePlan.class.isAssignableFrom(Document.class));
@@ -505,7 +519,7 @@ public class ModifyMetadataToolAdoptedTest
         // The production guard of the content payload (PLATFORM services; headless, a missing service only
         // changes the wording): refused at None, written at Checked and on the extension's own catalog.
         Catalog catalog = adoptedCatalog();
-        String refusal = AdoptedPropertyRouter.refusalIfDropped(catalog, ModifyMetadataTool.membershipList(catalog),
+        String refusal = AdoptedPropertyRouter.refusalIfDropped(catalog, MembershipModification.membershipList(catalog),
             "Catalog.Goods", null, V8_5_1); //$NON-NLS-1$
         assertNotNull("the owners of an adopted catalog in state None are refused", refusal); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("'owners' of Catalog.Goods was not written")); //$NON-NLS-1$
@@ -513,12 +527,12 @@ public class ModifyMetadataToolAdoptedTest
 
         ((CatalogExtension)catalog.getExtension()).setOwners(MdPropertyState.CHECKED);
         assertNull("Checked owners are written", AdoptedPropertyRouter.refusalIfDropped(catalog, //$NON-NLS-1$
-            ModifyMetadataTool.membershipList(catalog), "Catalog.Goods", null, V8_5_1)); //$NON-NLS-1$
+            MembershipModification.membershipList(catalog), "Catalog.Goods", null, V8_5_1)); //$NON-NLS-1$
 
         Catalog own = adoptedCatalog();
         own.setObjectBelonging(ObjectBelonging.NATIVE);
         assertNull("the extension's own catalog is written", AdoptedPropertyRouter.refusalIfDropped(own, //$NON-NLS-1$
-            ModifyMetadataTool.membershipList(own), "Catalog.Goods", null, V8_5_1)); //$NON-NLS-1$
+            MembershipModification.membershipList(own), "Catalog.Goods", null, V8_5_1)); //$NON-NLS-1$
     }
 
     @Test
@@ -592,7 +606,7 @@ public class ModifyMetadataToolAdoptedTest
         throws ReflectiveOperationException
     {
         Method dispatch = null;
-        for (Method method : ModifyMetadataTool.class.getDeclaredMethods())
+        for (Method method : ModifyMetadataService.class.getDeclaredMethods())
         {
             if ("dispatchSubsystemContentPayload".equals(method.getName())) //$NON-NLS-1$
             {
@@ -658,7 +672,7 @@ public class ModifyMetadataToolAdoptedTest
     private static AdoptedPropertyRouter.Routing route(String fqn, MdObject target,
         List<MetadataPropertyApplier.PreparedChange> changes, FakePlatform platform)
     {
-        return ModifyMetadataTool.routeAdopted(fqn, null, null, null, V8_5_1, target, changes,
+        return PropertyChangePlan.routeAdopted(fqn, null, null, null, V8_5_1, target, changes,
             AdoptedPropertyRouterTestAccess.router(platform));
     }
 }

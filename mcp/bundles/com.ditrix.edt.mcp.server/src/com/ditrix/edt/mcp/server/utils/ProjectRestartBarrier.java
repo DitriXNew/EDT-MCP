@@ -13,10 +13,10 @@ import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
 
 /**
@@ -65,7 +65,7 @@ public final class ProjectRestartBarrier implements AutoCloseable
      */
     public static ProjectRestartBarrier prepare(IProject project, Collection<String> bases)
     {
-        Activator activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         if (activator == null || project == null)
         {
             return null;
@@ -207,7 +207,7 @@ public final class ProjectRestartBarrier implements AutoCloseable
         }
         catch (RuntimeException e)
         {
-            Activator.logWarning("Could not ask EDT for pending restarts: " + e); //$NON-NLS-1$
+            Log.warning("Could not ask EDT for pending restarts: " + e); //$NON-NLS-1$
             return true;
         }
     }

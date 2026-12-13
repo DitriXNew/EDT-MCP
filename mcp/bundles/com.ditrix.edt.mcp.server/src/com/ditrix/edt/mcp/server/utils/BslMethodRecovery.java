@@ -20,8 +20,8 @@ import org.eclipse.xtext.parser.IParseResult;
 import org.eclipse.xtext.resource.XtextResource;
 import org.eclipse.xtext.resource.XtextSyntaxDiagnostic;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.bsl.model.Module;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils.MethodSpan;
 
 /** Saved-source evidence for method declarations missing from EDT's model. */
@@ -84,7 +84,7 @@ public final class BslMethodRecovery
 
         public boolean exported(MethodSpan span)
         {
-            return BslModuleUtils.isExportDeclaration(masked, span.declarationLine, span.endLine);
+            return BslExports.isExportDeclaration(masked, span.declarationLine, span.endLine);
         }
 
         public List<String> names()
@@ -94,12 +94,12 @@ public final class BslMethodRecovery
 
         public String region(MethodSpan span)
         {
-            return BslModuleUtils.findRegionForLine(masked, span.declarationLine + 1);
+            return BslRegions.findRegionForLine(masked, span.declarationLine + 1);
         }
 
         public Map<Integer, String> regions(List<MethodSpan> recovered)
         {
-            return BslModuleUtils.findMethodRegions(masked, recovered);
+            return BslRegions.findMethodRegions(masked, recovered);
         }
 
         public List<String> availableNames(List<String> modelNames)
@@ -126,18 +126,18 @@ public final class BslMethodRecovery
 
     public static TextScan scanSavedModule(IProject project, String modulePath)
     {
-        IFile file = BslModuleUtils.resolveModuleFile(project, modulePath);
+        IFile file = BslModuleFiles.resolveModuleFile(project, modulePath);
         if (file == null || !file.exists())
         {
             return null;
         }
         try
         {
-            return scan(BslModuleUtils.readFileLines(file));
+            return scan(BslModuleText.readFileLines(file));
         }
         catch (Exception e)
         {
-            Activator.logWarning("Could not scan saved BSL module '" + modulePath + "': " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.warning("Could not scan saved BSL module '" + modulePath + "': " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
     }
@@ -155,22 +155,22 @@ public final class BslMethodRecovery
 
     public static String missingMethodForAnalysis(Module module, String modulePath, String name, TextScan text)
     {
-        List<String> names = BslModuleUtils.methodNames(module);
+        List<String> names = BslMethodDescription.methodNames(module);
         if (text == null)
         {
-            return BslModuleUtils.buildTextMethodNotFoundResponse(name, modulePath, names);
+            return BslMethodDescription.buildTextMethodNotFoundResponse(name, modulePath, names);
         }
         MethodSpan span = text.find(name);
         List<String> available = text.availableNames(names);
         if (span == null)
         {
-            return BslModuleUtils.buildTextMethodNotFoundResponse(name, modulePath, available);
+            return BslMethodDescription.buildTextMethodNotFoundResponse(name, modulePath, available);
         }
         StringBuilder message = new StringBuilder("Method '").append(name).append("' in ").append(modulePath) //$NON-NLS-1$ //$NON-NLS-2$
             .append(" was found in saved source at lines ").append(span.startLine + 1).append('-') //$NON-NLS-1$
             .append(span.endLine + 1).append(". ").append(recoveredSpanNotice(span)) //$NON-NLS-1$
             .append(" Use read_method_source to inspect it, then fix or refresh the EDT parse and retry the analysis.\n\n"); //$NON-NLS-1$
-        BslModuleUtils.appendAvailableMethods(message, available);
+        BslMethodDescription.appendAvailableMethods(message, available);
         return message.toString();
     }
 }

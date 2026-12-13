@@ -6,8 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
-
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -25,12 +23,15 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EClass;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModifyMetadataService;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService;
+import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com._1c.g5.v8.dt.platform.version.Version;
-import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.google.gson.JsonArray;
@@ -199,13 +200,13 @@ public class CreateMetadataToolSubsystemPropertiesTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("properties", "true");
-        String error = (String)invokeStatic(JsonUtils.class, "objectArrayShapeError",
+        String error = (String)invokeStatic(JsonArrayArguments.class, "objectArrayShapeError",
             new Class<?>[] {Map.class, String.class}, params, "properties");
         assertNotNull(error);
         assertTrue(error, error.contains("'properties' must be an array"));
         assertTrue(error, error.contains("a single value"));
         params.put("properties", "not json at all {");
-        error = (String)invokeStatic(JsonUtils.class, "objectArrayShapeError",
+        error = (String)invokeStatic(JsonArrayArguments.class, "objectArrayShapeError",
             new Class<?>[] {Map.class, String.class}, params, "properties");
         assertNotNull(error);
     }
@@ -242,7 +243,7 @@ public class CreateMetadataToolSubsystemPropertiesTest
     private static String prepare(CreateMetadataTool.Props props)
     {
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
-        return (String)invokeStatic(CreateMetadataTool.class, "prepareWriterChanges",
+        return (String)invokeStatic(CreateMetadataService.class, "prepareWriterChanges",
             new Class<?>[] {IProject.class, MetadataScope.class, Configuration.class, Version.class, EClass.class,
                 CreateMetadataTool.Props.class, MdNameNormalizer.Report.class, boolean.class},
             null, MetadataScope.ofConfiguration(config), config, null, MdClassPackage.Literals.SUBSYSTEM, props,
@@ -272,13 +273,13 @@ public class CreateMetadataToolSubsystemPropertiesTest
         {
             params.put("properties", properties);
         }
-        return (String)invokeStatic(CreateMetadataTool.class, "propertiesShapeRefusal",
+        return (String)invokeStatic(CreateMetadataService.class, "propertiesShapeRefusal",
             new Class<?>[] {Map.class}, params);
     }
 
     private static String modifyArgsError(Map<String, String> params)
     {
-        Object args = invokeStatic(ModifyMetadataTool.class, "parseModifyArgs", new Class<?>[] {Map.class}, params);
+        Object args = invokeStatic(ModifyMetadataService.class, "parseModifyArgs", new Class<?>[] {Map.class}, params);
         return (String)field(args, "error");
     }
 
@@ -294,7 +295,7 @@ public class CreateMetadataToolSubsystemPropertiesTest
     {
         try
         {
-            Method method = target.getClass().getDeclaredMethod(name, types);
+            Method method = CreateMetadataService.class.getDeclaredMethod(name, types);
             method.setAccessible(true);
             return method.invoke(target, arguments);
         }

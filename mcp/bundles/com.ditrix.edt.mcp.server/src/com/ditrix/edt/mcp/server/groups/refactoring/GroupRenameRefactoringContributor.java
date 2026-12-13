@@ -8,7 +8,7 @@ package com.ditrix.edt.mcp.server.groups.refactoring;
 
 import org.eclipse.core.resources.IProject;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.groups.GroupServices;
 import com.ditrix.edt.mcp.server.groups.IGroupService;
 import com.ditrix.edt.mcp.server.groups.model.Group;
 import com.ditrix.edt.mcp.server.refactoring.AbstractObjectRenameRefactoringContributor;
@@ -25,7 +25,7 @@ public class GroupRenameRefactoringContributor extends AbstractObjectRenameRefac
 
     @Override
     protected boolean hasAssociation(IProject project, String fqn) {
-        IGroupService groupService = Activator.getGroupServiceStatic();
+        IGroupService groupService = GroupServices.current();
 
         // The optional group service is absent in headless mode and during shutdown.
         if (groupService == null) {
@@ -39,7 +39,7 @@ public class GroupRenameRefactoringContributor extends AbstractObjectRenameRefac
 
     @Override
     protected boolean performRename(IProject project, String oldFqn, String newFqn) {
-        IGroupService groupService = Activator.getGroupServiceStatic();
+        IGroupService groupService = GroupServices.current();
         return groupService != null && groupService.renameObject(project, oldFqn, newFqn);
     }
 

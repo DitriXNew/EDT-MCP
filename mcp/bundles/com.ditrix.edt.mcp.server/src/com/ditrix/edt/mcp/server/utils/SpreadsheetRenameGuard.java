@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
-
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 
@@ -36,8 +35,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 import com._1c.g5.v8.dt.moxel.LanguageInfo;
 import com._1c.g5.v8.dt.moxel.SpreadsheetDocument;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 /** Protects an owned spreadsheet when EDT's editor has blanked its in-memory language description. */
 public final class SpreadsheetRenameGuard
@@ -94,7 +92,7 @@ public final class SpreadsheetRenameGuard
         {
             return null;
         }
-        var activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         if (activator == null)
         {
             return unavailableNames(project.getName(), ownerFqn);

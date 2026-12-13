@@ -8,6 +8,10 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.*;
 import static com.ditrix.edt.mcp.server.utils.BslCallTargetResolverTest.*;
 
+import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion;
+import com.ditrix.edt.mcp.server.tools.hierarchy.CallerReport;
+import com.ditrix.edt.mcp.server.tools.hierarchy.CandidateModules;
+import com.ditrix.edt.mcp.server.tools.hierarchy.HierarchyRequest;
 import java.lang.reflect.Constructor;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -40,9 +44,11 @@ public class GetMethodCallHierarchyResolutionTest
     private static final String CALLER = "CommonModules/OK/Module.bsl";
     private static final String NAME = "Probe1094";
 
-    private static Class<?> nested(String name)
+    private static Class<?> nested(String name) throws Exception
     {
-        return java.util.Arrays.stream(GetMethodCallHierarchyTool.class.getDeclaredClasses())
+        return java.util.stream.Stream.of(CallerExpansion.class, HierarchyRequest.class,
+            Class.forName("com.ditrix.edt.mcp.server.tools.hierarchy.DirectCallers"))
+            .flatMap(owner -> java.util.Arrays.stream(owner.getDeclaredClasses()))
             .filter(type -> type.getSimpleName().equals(name)).findFirst().orElseThrow();
     }
 
@@ -59,19 +65,24 @@ public class GetMethodCallHierarchyResolutionTest
 
     private static Object invoke(GetMethodCallHierarchyTool tool, String name, Object... args) throws Exception
     {
-        var method = java.util.Arrays.stream(GetMethodCallHierarchyTool.class.getDeclaredMethods())
+        Object service = field(tool, "service");
+        Object direct = field(service, "direct");
+        var method = java.util.stream.Stream.of(service.getClass(), direct.getClass(), CallerReport.class,
+            CandidateModules.class, CallerExpansion.class,
+            Class.forName("com.ditrix.edt.mcp.server.tools.hierarchy.CallerMatching"))
+            .flatMap(owner -> java.util.Arrays.stream(owner.getDeclaredMethods()))
             .filter(m -> m.getName().equals(name)).findFirst().orElseThrow();
         if ("scanForTargets".equals(name) && args.length == 7) //$NON-NLS-1$
         {
             args = java.util.Arrays.copyOf(args, args.length + 1);
-            var resolver = (BslCallTargetResolver)field(tool, "callResolver"); //$NON-NLS-1$
+            var resolver = (BslCallTargetResolver)field(service, "callResolver"); //$NON-NLS-1$
             args[args.length - 1] = new BslCallPreparation(resolver);
         }
         if ("matchChunk".equals(name) && args.length == 6) //$NON-NLS-1$
         {
             args = java.util.Arrays.copyOf(args, args.length + 1);
         }
-        method.setAccessible(true); return method.invoke(tool, args);
+        method.setAccessible(true); return method.invoke(method.getDeclaringClass() == direct.getClass() ? direct : service, args);
     }
 
     private static GetMethodCallHierarchyTool tool(BslCallTargetResolver resolver)
@@ -102,7 +113,7 @@ public class GetMethodCallHierarchyResolutionTest
             var diag = new CallGraphTraversal.Diagnostics();
             Map<String, Object> found = new HashMap<>();
             assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, //$NON-NLS-1$
-                Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(OBJECT), target(MANAGER))),
+                Map.of(CandidateModules.foldCase(NAME), List.of(target(OBJECT), target(MANAGER))),
                 found, diag, new HashSet<URI>(), (BooleanSupplier)() -> false, preparation));
             assertEquals(1, found.size()); assertEquals(0, diag.getUnresolvedCalls());
             var parent = (CallGraphTraversal.Node)field(found.values().iterator().next(), "parent"); //$NON-NLS-1$
@@ -128,7 +139,7 @@ public class GetMethodCallHierarchyResolutionTest
         for (String name : List.of("\u0130", "\u0131", //$NON-NLS-1$ //$NON-NLS-2$
             "I", "i")) //$NON-NLS-1$ //$NON-NLS-2$
         {
-            assertEquals(GetMethodCallHierarchyTool.foldCase("i"), BslCallTargetResolver.foldCase(name)); //$NON-NLS-1$
+            assertEquals(CandidateModules.foldCase("i"), BslCallTargetResolver.foldCase(name)); //$NON-NLS-1$
             for (boolean transitive : List.of(false, true))
             {
                 var call = com.ditrix.edt.mcp.server.utils.BslCallPreparationTest.call("Object", name); //$NON-NLS-1$
@@ -193,7 +204,7 @@ public class GetMethodCallHierarchyResolutionTest
             {
                 Map<String, Object> found = new HashMap<>();
                 assertEquals(false, invoke(tool, "scanAndPrepareChunk", ctx, List.of(file), //$NON-NLS-1$
-                    Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(OBJECT))), found, diag,
+                    Map.of(CandidateModules.foldCase(NAME), List.of(target(OBJECT))), found, diag,
                     (BooleanSupplier)() -> false));
                 assertEquals(1, found.size()); assertEquals(0, diag.getUnresolvedCalls());
             }
@@ -261,7 +272,7 @@ public class GetMethodCallHierarchyResolutionTest
             {
                 Map<String, Object> found = new HashMap<>();
                 assertEquals(false, invoke(tool, "scanAndPrepareChunk", ctx, files, //$NON-NLS-1$
-                    Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(OBJECT))), found, diag,
+                    Map.of(CandidateModules.foldCase(NAME), List.of(target(OBJECT))), found, diag,
                     (BooleanSupplier)() -> false));
                 assertEquals(2, found.size()); assertEquals(0, diag.getUnresolvedCalls());
             }
@@ -288,7 +299,7 @@ public class GetMethodCallHierarchyResolutionTest
         String saved = System.getProperty("eclipse.application");
         try
         {
-            System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID);
+            System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.host.HostKind.APPLICATION_ID);
             // An absent project skips BM lookup; this isolates the real host dispatcher from OSGi/SWT.
             @SuppressWarnings("unchecked")
             var executor = (java.util.function.Consumer<Runnable>)invoke(
@@ -350,7 +361,7 @@ public class GetMethodCallHierarchyResolutionTest
             var activator = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.Activator.class);
             org.mockito.Mockito.when(activator.getProjectRestartEvidence()).thenReturn(journal);
             plugin.set(null, activator);
-            System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID); //$NON-NLS-1$
+            System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.host.HostKind.APPLICATION_ID); //$NON-NLS-1$
             if (eventProject != null)
             {
                 journal.record(com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.context(eventProject),
@@ -385,7 +396,7 @@ public class GetMethodCallHierarchyResolutionTest
                     files.add(file);
                 }
                 var ctx = construct("TransitiveContext", null, "Ext", resources, executor, //$NON-NLS-1$ //$NON-NLS-2$
-                    field(tool, "callResolver")); //$NON-NLS-1$
+                    field(field(tool, "service"), "callResolver")); //$NON-NLS-1$
                 for (boolean transitive : List.of(false, true))
                 {
                     var diag = new CallGraphTraversal.Diagnostics();
@@ -400,11 +411,11 @@ public class GetMethodCallHierarchyResolutionTest
                             // expandCallers uses this same executor around each matchChunk call.
                             executor.accept(() -> invokeUnchecked(tool,
                                 "matchChunk", ctx, files.subList(0, 25), //$NON-NLS-1$
-                                Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(uncheckedTarget(OBJECT))),
+                                Map.of(CandidateModules.foldCase(NAME), List.of(uncheckedTarget(OBJECT))),
                                 found, diag, (BooleanSupplier)() -> false));
                             executor.accept(() -> invokeUnchecked(tool,
                                 "matchChunk", ctx, files.subList(25, 26), //$NON-NLS-1$
-                                Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(uncheckedTarget(OBJECT))),
+                                Map.of(CandidateModules.foldCase(NAME), List.of(uncheckedTarget(OBJECT))),
                                 found, diag, (BooleanSupplier)() -> false));
                         }
                         else
@@ -512,7 +523,7 @@ public class GetMethodCallHierarchyResolutionTest
                 int gaps = 1;
                 assertEquals(gaps, field(search, "unresolved"));
                 String output = (String)invoke(tool, "formatCallersOutput", path, NAME, found, 0,
-                    GetMethodCallHierarchyTool.semanticGapReason(gaps));
+                    CallerReport.semanticGapReason(gaps));
                 assertTrue(output, output.contains("**Complete:** no"));
                 assertFalse(output, output.contains("No callers found."));
             }
@@ -528,7 +539,7 @@ public class GetMethodCallHierarchyResolutionTest
             Module module = moduleWithCall(variableCall(receiver, NAME));
             for (String path : List.of(MANAGER, OBJECT))
             {
-                Map<String, List<Object>> targets = Map.of(GetMethodCallHierarchyTool.foldCase(NAME),
+                Map<String, List<Object>> targets = Map.of(CandidateModules.foldCase(NAME),
                     List.of(target(path)));
                 var diag = new CallGraphTraversal.Diagnostics();
                 Map<String, Object> found = new HashMap<>();
@@ -557,7 +568,7 @@ public class GetMethodCallHierarchyResolutionTest
         assertEquals(0, invoke(tool, "scanCandidateInvocations", module, search, false, CALLER, found));
         assertEquals(1, field(search, "unresolved"));
         String output = (String)invoke(tool, "formatCallersOutput", OBJECT, NAME, found, 0,
-            GetMethodCallHierarchyTool.semanticGapReason(1));
+            CallerReport.semanticGapReason(1));
         assertTrue(output, output.contains("**Complete:** no - 1 same-name call(s) could not be resolved"));
         assertFalse(output, output.contains("No callers found."));
         assertTrue(output, output.contains("the search is incomplete; retry the call"));
@@ -578,7 +589,7 @@ public class GetMethodCallHierarchyResolutionTest
         });
         var tool = tool(resolver);
         var module = moduleWithCall(variableCall("DocObject", NAME));
-        Map<String, List<Object>> targets = Map.of(GetMethodCallHierarchyTool.foldCase(NAME),
+        Map<String, List<Object>> targets = Map.of(CandidateModules.foldCase(NAME),
             List.of(target(MANAGER), target(OBJECT)));
         Map<String, Object> found = new HashMap<>();
         var diag = new CallGraphTraversal.Diagnostics();
@@ -595,7 +606,7 @@ public class GetMethodCallHierarchyResolutionTest
     {
         var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
         var module = moduleWithCall(variableCall("Unknown", NAME));
-        Map<String, List<Object>> targets = Map.of(GetMethodCallHierarchyTool.foldCase(NAME),
+        Map<String, List<Object>> targets = Map.of(CandidateModules.foldCase(NAME),
             List.of(target(MANAGER), target(OBJECT)));
         var diag = new CallGraphTraversal.Diagnostics();
         Set<URI> gaps = new HashSet<>();
@@ -627,7 +638,7 @@ public class GetMethodCallHierarchyResolutionTest
         Map<String, Object> found = new HashMap<>();
         var diag = new CallGraphTraversal.Diagnostics();
         assertEquals(true, invoke(tool(resolver), "scanForTargets", module, CALLER,
-            Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(MANAGER))), found, diag,
+            Map.of(CandidateModules.foldCase(NAME), List.of(target(MANAGER))), found, diag,
             new HashSet<URI>(), (BooleanSupplier)expired::get));
         assertTrue(found.isEmpty()); assertEquals(0, diag.getUnresolvedCalls());
         assertFalse(((DynamicFeatureAccess)call.getMethodAccess()).isSetFeatureEntries());
@@ -674,7 +685,7 @@ public class GetMethodCallHierarchyResolutionTest
                 Map<String, Object> found = new HashMap<>();
                 var diag = new CallGraphTraversal.Diagnostics();
                 assertEquals(true, invoke(tool, "scanForTargets", module, CALLER, //$NON-NLS-1$
-                    Map.of(GetMethodCallHierarchyTool.foldCase(NAME), List.of(target(MANAGER))), found, diag,
+                    Map.of(CandidateModules.foldCase(NAME), List.of(target(MANAGER))), found, diag,
                     new HashSet<URI>(), (BooleanSupplier)expired::get));
                 assertTrue(found.isEmpty());
                 assertEquals(0, diag.getUnresolvedCalls());
@@ -768,7 +779,7 @@ public class GetMethodCallHierarchyResolutionTest
             }
         };
         var ctx = construct("TransitiveContext", null, "TestConfiguration", resources,
-            (java.util.function.Consumer<Runnable>)Runnable::run, field(tool, "callResolver")); //$NON-NLS-1$
+            (java.util.function.Consumer<Runnable>)Runnable::run, field(field(tool, "service"), "callResolver")); //$NON-NLS-1$
         var diag = new CallGraphTraversal.Diagnostics();
         var failure = assertThrows(java.lang.reflect.InvocationTargetException.class,
             () -> invoke(tool, "loadCandidate", ctx, CALLER, diag));

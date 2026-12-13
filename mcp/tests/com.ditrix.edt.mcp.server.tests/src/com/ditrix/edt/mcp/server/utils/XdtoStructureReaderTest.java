@@ -15,6 +15,7 @@ import java.util.List;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.mcore.QName;
 import com._1c.g5.v8.dt.xdto.model.Enumeration;

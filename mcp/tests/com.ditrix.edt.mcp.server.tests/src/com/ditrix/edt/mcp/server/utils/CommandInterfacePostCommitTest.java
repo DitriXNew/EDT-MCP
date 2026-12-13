@@ -27,7 +27,6 @@ import java.util.List;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceSupport.EditResult;
 import com.ditrix.edt.mcp.server.utils.CommandInterfaceTestEdits.Run;
 
@@ -170,20 +169,20 @@ public class CommandInterfacePostCommitTest
         List<String> asked = new ArrayList<>();
         EditResult stateOnly = new EditResult();
         stateOnly.ownerFqn = OWNER;
-        CommandInterfaceSupport.submitExports(stateOnly, asked::add);
+        CommandEdits.submitExports(stateOnly, asked::add);
         assertEquals("a state-only write exports only the owner", Collections.singletonList(OWNER), asked); //$NON-NLS-1$
         assertTrue(stateOnly.persisted);
 
         asked.clear();
         EditResult sectionOnly = new EditResult();
         sectionOnly.writtenFqn = SECTION_FQN;
-        CommandInterfaceSupport.submitExports(sectionOnly, asked::add);
+        CommandEdits.submitExports(sectionOnly, asked::add);
         assertEquals(Collections.singletonList(SECTION_FQN), asked);
         assertTrue(sectionOnly.persisted);
 
         asked.clear();
         EditResult nothing = new EditResult();
-        CommandInterfaceSupport.submitExports(nothing, asked::add);
+        CommandEdits.submitExports(nothing, asked::add);
         assertTrue("nothing written, nothing submitted", asked.isEmpty()); //$NON-NLS-1$
         assertFalse("nothing written, nothing persisted", nothing.persisted); //$NON-NLS-1$
         assertTrue(nothing.exports.isEmpty());
@@ -192,12 +191,12 @@ public class CommandInterfacePostCommitTest
     @Test
     public void testAChangeWhoseTopObjectHasNoFqnIsRefusedInsideTheWrite()
     {
-        assertEquals(OWNER, CommandInterfaceSupport.exportFqn(OWNER, "its owner", SECTION_FQN)); //$NON-NLS-1$
+        assertEquals(OWNER, CommandCommit.exportFqn(OWNER, "its owner", SECTION_FQN)); //$NON-NLS-1$
         for (String missing : new String[] { null, "" }) //$NON-NLS-1$
         {
             try
             {
-                CommandInterfaceSupport.exportFqn(missing, "its owner", SECTION_FQN); //$NON-NLS-1$
+                CommandCommit.exportFqn(missing, "its owner", SECTION_FQN); //$NON-NLS-1$
                 fail("a change that cannot be exported must roll the write back"); //$NON-NLS-1$
             }
             catch (IllegalStateException e)

@@ -19,7 +19,7 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Listener;
 import org.eclipse.swt.widgets.Shell;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /**
  * Auto-dismisses the unattended-blocking dialogs that EDT / Eclipse can raise around infobase
@@ -224,7 +224,7 @@ public final class InfobaseAuthDialogSuppressor
     /**
      * Marks the start of an MCP tool call: increments the {@link #IN_FLIGHT} counter so an auth dialog
      * raised while the call runs is auto-cancelled. Paired with {@link #markActivityEnd()} in the
-     * dispatch {@code finally} ({@code McpProtocolHandler.executeToolTimed}), where the pair is now
+     * dispatch {@code finally} ({@code ToolInvocation.executeToolTimed}), where the pair is now
      * called only for a tool flagged {@code connectsToInfobase()} (issue #270) — a plain read/model
      * tool never arms this counter. Also armed around the <em>fire-and-forget</em> launch in
      * {@code LaunchTool} (whose infobase connect happens in a background Job after
@@ -511,13 +511,13 @@ public final class InfobaseAuthDialogSuppressor
             }
             if (isHint)
             {
-                Activator.logInfo("Auto-declining Eclipse Secure Storage password-hint dialog '" //$NON-NLS-1$
+                Log.info("Auto-declining Eclipse Secure Storage password-hint dialog '" //$NON-NLS-1$
                     + safeShellText(shell) + "' (master password is supplied programmatically by " //$NON-NLS-1$
                     + "McpSecureStorageProvider — no recovery hint needed)"); //$NON-NLS-1$
             }
             else
             {
-                Activator.logInfo("Auto-cancelling infobase access-settings dialog '" //$NON-NLS-1$
+                Log.info("Auto-cancelling infobase access-settings dialog '" //$NON-NLS-1$
                     + safeShellText(shell) + "' (no/invalid stored credentials — set them with " //$NON-NLS-1$
                     + "set_infobase_credentials)"); //$NON-NLS-1$
             }
@@ -526,7 +526,7 @@ public final class InfobaseAuthDialogSuppressor
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Failed to auto-dismiss an unattended-blocking dialog", e); //$NON-NLS-1$
+            Log.error("Failed to auto-dismiss an unattended-blocking dialog", e); //$NON-NLS-1$
         }
     }
 
@@ -544,11 +544,11 @@ public final class InfobaseAuthDialogSuppressor
 
     /**
      * Returns the workbench {@link Display} or {@code null} when no workbench is running (headless),
-     * via {@link LaunchLifecycleUtils#workbenchDisplayOrNull()} — never creates a display.
+     * via {@link LaunchShells#workbenchDisplayOrNull()} — never creates a display.
      */
     private static Display safeDisplay()
     {
-        Display display = LaunchLifecycleUtils.workbenchDisplayOrNull();
+        Display display = LaunchShells.workbenchDisplayOrNull();
         return display != null && !display.isDisposed() ? display : null;
     }
 }

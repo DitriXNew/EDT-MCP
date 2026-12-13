@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.protocol.InFlightToolCalls;
+import com.ditrix.edt.mcp.server.execution.InFlightToolCalls;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.google.gson.JsonArray;

@@ -775,7 +775,7 @@ public class InfobaseExtensionLifecycleTest
         backend.failUpdate = true;
         Request request = previewed(request("install", true), backend); //$NON-NLS-1$
         ConsentOperationBudget budget = new ConsentOperationBudget(10_000L,
-            com.ditrix.edt.mcp.server.HostKind.HEADLESS);
+            com.ditrix.edt.mcp.server.host.HostKind.HEADLESS);
         AtomicReference<ToolResult> raw = new AtomicReference<>();
         BoundedJob.Result bounded = ConsentOperationBudget.run("extension failure", 10_000L, budget, //$NON-NLS-1$
             monitor -> raw.set(execute(request, backend, preview -> true, () -> {},

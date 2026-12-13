@@ -8,10 +8,14 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 import static com.ditrix.edt.mcp.server.utils.ExternalDataSourceFixtures.*;
+
 import java.lang.reflect.Method;
 import java.util.List;
-import org.eclipse.emf.ecore.EObject;
+
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.tools.metadata.write.MemberInitialization;
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService;
 import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
@@ -27,7 +31,7 @@ public class CreateMetadataToolExternalDataSourceTest
 {
     @Test public void genericCreateHintNamesEdsMembers() throws Exception
     {
-        Method hint = CreateMetadataTool.class.getDeclaredMethod("createTargetNotFound", String.class, String.class);
+        Method hint = CreateMetadataService.class.getDeclaredMethod("createTargetNotFound", String.class, String.class);
         hint.setAccessible(true);
         String json = (String)hint.invoke(null, TABLE, "");
         assertTrue(json, json.contains("Table/Field/Function (ExternalDataSource)"));
@@ -36,7 +40,7 @@ public class CreateMetadataToolExternalDataSourceTest
     @Test public void referencedCollectionsTakeTheTopAttachBranch() throws Exception
     {
         var f = new ExternalDataSourceFixtures();
-        Method dispatch = CreateMetadataTool.class.getDeclaredMethod("isReferencedTopTarget",
+        Method dispatch = CreateMetadataService.class.getDeclaredMethod("isReferencedTopTarget",
             MetadataNodeResolver.CreateTarget.class);
         dispatch.setAccessible(true);
         for (String fqn : List.of(TABLE, CUBE, FUNCTION, FIELD, DIMENSION_TABLE, DIMENSION_FIELD, DIMENSION, RESOURCE))
@@ -51,7 +55,7 @@ public class CreateMetadataToolExternalDataSourceTest
     @Test public void unsupportedKindsNameTheActualEdsAndTableChildren() throws Exception
     {
         var f = new ExternalDataSourceFixtures();
-        Method refusal = CreateMetadataTool.class.getDeclaredMethod("unsupportedChildKindRefusal",
+        Method refusal = CreateMetadataService.class.getDeclaredMethod("unsupportedChildKindRefusal",
             MetadataScope.class, String.class);
         refusal.setAccessible(true);
         String eds = (String)refusal.invoke(null, f.scope(), EDS + ".Column.X");
@@ -78,7 +82,7 @@ public class CreateMetadataToolExternalDataSourceTest
         {
             var target = MetadataNodeResolver.resolveForCreate(f.config, fqn);
             assertNotNull(fqn, target);
-            var child = CreateMetadataTool.createMemberChild(new CreateMetadataTool.MemberChildSpec(factory,
+            var child = MemberInitialization.createMemberChild(new MemberInitialization.MemberChildSpec(factory,
                 target.elementType, target.owner, Version.LATEST, target.childName, new CreateMetadataTool.Props(),
                 null, target.feature, provider));
             assertSame(child, MetadataNodeResolver.resolveExisting(f.config, fqn).object);
@@ -107,7 +111,7 @@ public class CreateMetadataToolExternalDataSourceTest
         IEObjectProvider provider = mock(IEObjectProvider.class);
         var stringType = McoreFactory.eINSTANCE.createType();
         doReturn(stringType).when(provider).createProxy("String");
-        var child = CreateMetadataTool.createMemberChild(new CreateMetadataTool.MemberChildSpec(factory,
+        var child = MemberInitialization.createMemberChild(new MemberInitialization.MemberChildSpec(factory,
             target.elementType, f.table, Version.LATEST, "F", new CreateMetadataTool.Props(), null,
             target.feature, provider));
         assertSame(child, f.table.getTableFields().get(0));
@@ -129,7 +133,7 @@ public class CreateMetadataToolExternalDataSourceTest
         initialized.setType(type);
         initialized.setAllowNull(true);
         doReturn(initialized).when(factory).create(MdClassPackage.Literals.FIELD, f.table, Version.LATEST);
-        assertSame(initialized, CreateMetadataTool.createMemberChild(new CreateMetadataTool.MemberChildSpec(factory,
+        assertSame(initialized, MemberInitialization.createMemberChild(new MemberInitialization.MemberChildSpec(factory,
             target.elementType, f.table, Version.LATEST, "F", new CreateMetadataTool.Props(), null,
             target.feature, null)));
         assertSame(type, initialized.getType());
@@ -145,7 +149,7 @@ public class CreateMetadataToolExternalDataSourceTest
         IModelObjectFactory factory = mock(IModelObjectFactory.class);
         IEObjectProvider provider = mock(IEObjectProvider.class);
         doReturn(McoreFactory.eINSTANCE.createType()).when(provider).createProxy("String");
-        var child = CreateMetadataTool.createMemberChild(new CreateMetadataTool.MemberChildSpec(factory,
+        var child = MemberInitialization.createMemberChild(new MemberInitialization.MemberChildSpec(factory,
             target.elementType, f.eds, Version.LATEST, "Fn", new CreateMetadataTool.Props(), null,
             target.feature, provider));
         assertSame(child, f.eds.getFunctions().get(0));

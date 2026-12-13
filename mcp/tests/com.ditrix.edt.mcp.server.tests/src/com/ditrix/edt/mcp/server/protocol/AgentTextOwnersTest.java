@@ -38,8 +38,8 @@ public class AgentTextOwnersTest
     private static final List<String> TOOL_SOURCES = List.of("tools/", "utils/"); //$NON-NLS-1$ //$NON-NLS-2$
 
     /** The transport's own helpers that live under {@link #TOOL_SOURCES}: they get no {@link #TOOL_WORDS}. */
-    private static final Set<String> TRANSPORT_HELPERS = Set.of("utils/DaemonThreads.java", "utils/Runnables.java", //$NON-NLS-1$ //$NON-NLS-2$
-        "utils/Log.java", "utils/McpJobs.java", "utils/ExecutingToolCall.java", "utils/OutputSizeGuard.java"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    private static final Set<String> TRANSPORT_HELPERS = Set.of("host/DaemonThreads.java", "host/Runnables.java", //$NON-NLS-1$ //$NON-NLS-2$
+        "host/Log.java", "utils/McpJobs.java", "utils/ExecutingToolCall.java"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     /**
      * Words a tool's own text uses for its own advice - fix the input, then retry; a step only the user can take. No
@@ -73,29 +73,29 @@ public class AgentTextOwnersTest
         // OPERATION_DID_NOT_FINISH, NOTHING_RAN_RETRY_IS_SAFE and RETRY_SAME_CALL: kept as master wrote them, and no
         // pattern for a new tool (SETTLE).
         excluded(MASTER, "did not start within ", "tools/base/AbstractMetadataWriteTool.java", "utils/ApplicationSupport.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "tools/impl/SetExtensionBaseProjectTool.java"), //$NON-NLS-1$
+            "tools/extension/ParentChange.java"), //$NON-NLS-1$
         excluded(MASTER, "did not finish within ", "tools/base/AbstractMetadataWriteTool.java", //$NON-NLS-1$ //$NON-NLS-2$
-            "utils/ApplicationSupport.java", "tools/impl/CompareConfigurationsTool.java", //$NON-NLS-1$ //$NON-NLS-2$
-            "tools/impl/DeleteInfobaseTool.java", "tools/impl/DeleteMetadataTool.java", //$NON-NLS-1$ //$NON-NLS-2$
-            "tools/impl/ExportConfigurationToFileTool.java", "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+            "utils/ApplicationSupport.java", "tools/compare/ComparisonJob.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/infobase/StandaloneDeletion.java", "tools/metadata/write/DeleteMetadataDeadline.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/fileexport/FileExportPreparation.java", "tools/rename/RenamePreflight.java", "tools/rename/RenameOutcome.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "so it read nothing and changed nothing; retrying is safe", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "did not START within ", "tools/impl/CleanProjectTool.java", "tools/impl/DeleteMetadataTool.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$
+        excluded(MASTER, "did not START within ", "tools/impl/CleanProjectTool.java", "tools/metadata/write/DeleteMetadataDeadline.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "tools/rename/RenameOutcome.java"), //$NON-NLS-1$
         excluded(MASTER, "Clean build did not finish within ", "tools/impl/CleanProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "Could not start ", "tools/impl/AskWorkmateTool.java", "tools/impl/CompareConfigurationsTool.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "tools/impl/ExportConfigurationToFileTool.java", "tools/impl/ImportProjectFromFileTool.java", //$NON-NLS-1$ //$NON-NLS-2$
-            "tools/impl/RenameMetadataObjectTool.java", "tools/impl/RunYaxunitTestsTool.java", //$NON-NLS-1$ //$NON-NLS-2$
-            "tools/impl/SetExtensionBaseProjectTool.java", "tools/impl/UpdateDatabaseTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "Could not start ", "tools/impl/AskWorkmateTool.java", "tools/compare/ComparisonJob.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "tools/fileexport/FileExport.java", "tools/impl/ImportProjectFromFileTool.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/rename/RenamePreviewJobs.java", "tools/launch/YaxunitJobSubmission.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/extension/BaseProjectWrite.java", "tools/launch/UpdateDatabaseTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "but project creation did not finish within the wait window.", "tools/impl/CreateProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "Nothing was exported; retrying is safe.", "tools/impl/ExportConfigurationToFileTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "; retrying is safe.", "tools/impl/ExportConfigurationToFileTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "The dump did not finish within ", "tools/impl/ExportConfigurationToFileTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "retry the same call once the project is ready.", "tools/impl/GetMetadataDetailsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "The clone could not start: ", "tools/impl/GitTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "Nothing was exported; retrying is safe.", "tools/fileexport/FileExportPreparation.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "; retrying is safe.", "tools/fileexport/FileDump.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "The dump did not finish within ", "tools/fileexport/FileDump.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "retry the same call once the project is ready.", "tools/metadata/details/MetadataResolution.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "The clone could not start: ", "tools/git/GitClone.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "Session termination did not start: ", "tools/impl/InfobaseSessionsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "EDT did not finish computing the change points", "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "EDT did not start changing the base project of '", "tools/impl/SetExtensionBaseProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "' did not start (", "tools/impl/SetExtensionBaseProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "EDT did not finish computing the change points", "tools/rename/RenameOutcome.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "EDT did not start changing the base project of '", "tools/extension/BaseProjectWrite.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "' did not start (", "tools/extension/BaseRecovery.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "EDT did not finish read-back verification", "tools/impl/SetInfobaseCredentialsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "Query validation did not finish in time", "tools/impl/ValidateQueryTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "Query validation could not start: ", "tools/impl/ValidateQueryTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
@@ -103,66 +103,66 @@ public class AgentTextOwnersTest
         excluded(MASTER, "The unattended database update did not start.", "utils/HeadlessInfobaseUpdate.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "clean_project on the project and retry the same call", "utils/RoleRightsWriter.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "the project, then retry the same call.", "utils/RoleRightsWriter.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "comparison was not started", "tools/impl/CompareConfigurationsTool.java", //$NON-NLS-1$ //$NON-NLS-2$
-            "utils/compare/ComparisonEngine.java", "utils/compare/ComparisonSessionRegistry.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "**Not started:** EDT accepted comparison", "tools/impl/CompareConfigurationsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "EDT has not started the comparison yet", "tools/impl/CompareConfigurationsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "so the rename preview was not started", "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "A new preview of the same rename is not started beside it", "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "cascade had not started rewriting the model", "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "comparison was not started", "tools/compare/ComparisonLaunch.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "utils/compare/MergeRulesSnapshot.java", "utils/compare/ComparisonSessionRegistry.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "**Not started:** EDT accepted comparison", "tools/compare/ComparisonJob.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "EDT has not started the comparison yet", "tools/compare/ComparisonPolling.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "so the rename preview was not started", "tools/rename/RenamePreviewJobs.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "A new preview of the same rename is not started beside it", "tools/rename/RenamePreviewResponse.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "cascade had not started rewriting the model", "tools/rename/RenameOutcome.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, " was not started: the caller had no time left to wait for it", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "Infobase operation was not started: ", "utils/InfobaseBindings.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "Nothing was changed; retry", "tools/impl/GitTool.java", "tools/impl/ModifyMetadataTool.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "tools/impl/SetBranchInfobaseTool.java", "tools/impl/SetExtensionBaseProjectTool.java", //$NON-NLS-1$ //$NON-NLS-2$
-            "tools/impl/SwitchGitBranchTool.java", "utils/git/BranchContexts.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "Nothing was changed; retry", "tools/git/GitRepositoryCommand.java", "tools/metadata/write/ModifyMetadataService.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "tools/git/SetBranchInfobaseTool.java", "tools/extension/BaseProjectWrite.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/impl/SwitchGitBranchTool.java", "utils/BranchContexts.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "Nothing was changed. Retry once list_projects reports the project", //$NON-NLS-1$
             "utils/TypeChangeDefaults.java", "utils/VendorSupportGuard.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "was cancelled before it started", "tools/base/AbstractMetadataWriteTool.java", //$NON-NLS-1$ //$NON-NLS-2$
-            "tools/impl/CleanProjectTool.java", "tools/impl/RenameMetadataObjectTool.java", //$NON-NLS-1$ //$NON-NLS-2$
-            "tools/impl/UpdateDatabaseTool.java"), //$NON-NLS-1$
+            "tools/impl/CleanProjectTool.java", "tools/rename/RenameDeadline.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/launch/UpdateDatabaseTool.java"), //$NON-NLS-1$
         excluded(MASTER, "was cancelled before it began", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, " never ran: it left EDT's background job queue", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "` and has not begun it in ", "tools/impl/CompareConfigurationsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "` and has not begun it in ", "tools/compare/ComparisonJob.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "EDT had accepted the launch but had not begun it", //$NON-NLS-1$
             "utils/compare/ComparisonSessionRegistry.java"), //$NON-NLS-1$
         excluded(MASTER, "never started (EDT's job queue did not run it)", //$NON-NLS-1$
-            "tools/impl/ExportConfigurationToFileTool.java"), //$NON-NLS-1$
-        excluded(MASTER, "to disk did not run", "tools/impl/ResyncToDiskTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "the call was interrupted before it started", "tools/impl/SetExtensionBaseProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "EDT's job manager did not run it", "tools/impl/SetExtensionBaseProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/fileexport/FileExportPreparation.java", "tools/fileexport/FileDump.java"), //$NON-NLS-1$
+        excluded(MASTER, "to disk did not run", "tools/resync/ResyncReport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "the call was interrupted before it started", "tools/extension/ParentChange.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "EDT's job manager did not run it", "tools/extension/ParentChange.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "job timed out before it started", "utils/InfobaseSessionSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "the workspace did not run the write", "tools/impl/WriteModuleSourceTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(MASTER, "' was not run", "utils/DcsTemplateWriter.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(MASTER, "' was not run", "utils/DcsTemplateRequest.java"), //$NON-NLS-1$ //$NON-NLS-2$
         // What became of a process, job or message of a tool's own, not of the call that asked for it.
-        excluded(OWN, "was stopped before it", "tools/impl/CompareConfigurationsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(OWN, " did not finish within ", "tools/impl/CreateInfobaseTool.java", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        excluded(OWN, "could not start standalone-server bundle", "tools/impl/CreateInfobaseTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(OWN, "could not start platform-services.core bundle", "tools/impl/CreateInfobaseTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "was stopped before it", "tools/compare/ComparisonJob.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, " did not finish within ", "tools/infobase/InfobaseCreationCredentials.java", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        excluded(OWN, "could not start standalone-server bundle", "tools/infobase/InfobaseCreationServices.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "could not start platform-services.core bundle", "tools/infobase/InfobaseCreationServices.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "standalone server could not start because its network ports", //$NON-NLS-1$
-            "tools/impl/ExportConfigurationToFileTool.java", "utils/LaunchUpdateDialogAutoConfirmer.java"), //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/fileexport/FileExportPreparation.java", "utils/LaunchPortConflictMessages.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "the form did not finish rendering", "tools/impl/GetFormScreenshotTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(OWN, "stopping it did not finish", "tools/impl/LaunchTool.java", "utils/StandaloneServerStateRecovery.java"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        excluded(OWN, "stopping it did not finish", "tools/launch/StandaloneLaunchPublication.java", "utils/StandaloneServerStateRecovery.java"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         excluded(OWN, "' did not finish (", "tools/impl/StandaloneServerTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(OWN, "This decision was NOT sent by this call", "tools/impl/MergeRulesTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "This decision was NOT sent by this call", "tools/compare/MergeRuleValidation.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "cancellation handler could not start", "utils/BackgroundJobs.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "did not start a second one", "utils/BackgroundJobs.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "EDT UI did not finish open_editor", "utils/BoundedUiCall.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "Launch Services could not start the hidden 1C app", "utils/clientwindow/MacIsolatedClient.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "when it has reported that it could not start.", "utils/compare/ComparisonFailures.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(OWN, "refresh after the checkout did not finish", "utils/git/GitCheckoutSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "refresh after the checkout did not finish", "utils/git/GitCheckoutRefresh.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "an earlier save did not finish in time", "utils/ModuleMarkers.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "restoration start did not finish", "utils/StandaloneServerStateRecovery.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "could not start the standalone-server bundle", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, " did not start within ", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "starting it did not finish within ", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(OWN, "so it was not sent", "utils/WorkmateGateway.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(OWN, "git was not started", "tools/impl/GitTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(OWN, "and was not started by this tool (EDT's UI)", "tools/impl/LaunchTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "so it was not sent", "utils/WorkmatePrompts.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "git was not started", "tools/git/GitClone.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "and was not started by this tool (EDT's UI)", "tools/launch/StartingClientLaunch.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "The server was not started", "tools/impl/StandaloneServerTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "it was NOT started again", "tools/impl/StandaloneServerTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "it was not started again: ", "tools/impl/StandaloneServerTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "' was not started: ", "tools/impl/StandaloneServerTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(OWN, "' was not run: ", "tools/impl/GitTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "' was not run: ", "tools/git/GitRepositoryCommand.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "it never ran (", "utils/StandaloneServerStateRecovery.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, " never ran (", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "the bounded start timed out before it began", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
@@ -174,7 +174,7 @@ public class AgentTextOwnersTest
         // Per-object steps of one build: earlier objects may already be stamped and built.
         excluded(TOOL_STEP, "Requested objects not attempted", "tools/impl/BuildExternalObjectsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(TOOL_STEP, " Not attempted after the failure: ", "tools/impl/BuildExternalObjectsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(TOOL_STEP, "bounded store operation never ran (", "tools/impl/CreateInfobaseTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(TOOL_STEP, "bounded store operation never ran (", "tools/infobase/InfobaseCreationCredentials.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(TOOL_STEP, "EDT's job scheduler never ran it", "tools/impl/ImportConfigurationFromXmlTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(TOOL_STEP, "was not run: Eclipse automatic build is off", "utils/ModuleMarkers.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(TOOL_STEP, "the rollback must not run on the UI thread; nothing was attempted", //$NON-NLS-1$
@@ -187,7 +187,7 @@ public class AgentTextOwnersTest
         excluded(STATE, "the BSL UI plugin is not started", "tools/doc/PlatformHelpService.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "state: not started yet", "tools/impl/ImportExistingProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "project whose context is not started", "utils/ProjectStateChecker.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(STATE, "(EDT is still starting), so it cannot run", "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(STATE, "(EDT is still starting), so it cannot run", "tools/rename/RenamePreflight.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "The standalone server is not running.", "tools/impl/StandaloneServerTool.java", //$NON-NLS-1$ //$NON-NLS-2$
             "utils/InfobaseSessionSupport.java"), //$NON-NLS-1$
         excluded(STATE, "no application (or could not run)", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
@@ -197,18 +197,18 @@ public class AgentTextOwnersTest
         excluded(STATE, "EDT is not running comparison '", "utils/compare/SlotHandback.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "the processor silently not running", "utils/LaunchOverrides.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "type-change resets cannot run", "utils/TypeChangeDefaults.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(STATE, "EDT-MCP is not running in an active OSGi BundleContext", "utils/WorkmateGateway.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(POLICY, "this tool does not run arbitrary programs", "tools/impl/GitTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(STATE, "EDT-MCP is not running in an active OSGi BundleContext", "utils/WorkmateBundles.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(POLICY, "this tool does not run arbitrary programs", "tools/git/GitCommand.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(POLICY, "a REMOTE thick client it cannot run (", "utils/ConfigurationFileExportSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, "(disconnected, server keeps running)", "tools/impl/TerminateLaunchTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(NOT_AN_ANSWER, "auto-chain disconnected stale Attach launch", "utils/LaunchLifecycleUtils.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(NOT_AN_ANSWER, "auto-chain disconnected stale Attach launch", "utils/LaunchPreparation.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, "The workspace build did not finish within ", "utils/BuildUtils.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, "Failed to send error response, client disconnected", "transport/McpHttpHandler.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(NOT_AN_ANSWER, "The handler note of the rename was not started", "tools/impl/RenameMetadataObjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(NOT_AN_ANSWER, "The handler note of the rename was not started", "tools/rename/RenameReports.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, "the command is NOT run through a shell", "tools/impl/GitTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, "so the deletion was deliberately not attempted", //$NON-NLS-1$
             "tools/impl/DeleteInfobaseTool.java"), //$NON-NLS-1$
-        excluded(NOT_AN_ANSWER, "Pre-launch: recompute did not run for ", "utils/LaunchLifecycleUtils.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(NOT_AN_ANSWER, "Pre-launch: recompute did not run for ", "utils/LaunchBuildPreparation.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, ": stopping it did not run (", "utils/StandaloneServerStateRecovery.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(INPUT, " and retry callTool.", "bridge/EdtMcpBridge.java")); //$NON-NLS-1$ //$NON-NLS-2$
 

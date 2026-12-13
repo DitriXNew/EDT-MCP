@@ -8,8 +8,8 @@ package com.ditrix.edt.mcp.server;
 
 import java.util.concurrent.atomic.AtomicLong;
 
-import org.osgi.framework.BundleContext;
 
+import com.ditrix.edt.mcp.server.preferences.UpdateChecker;
 import com.ditrix.edt.mcp.server.groups.IGroupService;
 import com.ditrix.edt.mcp.server.groups.internal.GroupServiceImpl;
 import com.ditrix.edt.mcp.server.utils.WorkmateChatSessionPublisher;

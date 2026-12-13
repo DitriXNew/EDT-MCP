@@ -22,12 +22,8 @@ import java.util.TreeSet;
 
 import java.util.function.Predicate;
 import org.junit.Test;
-import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
-import com.ditrix.edt.mcp.server.utils.SubsystemUtils;
-import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
 
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils.MetadataTypeInfo;
-import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 
 /**
  * Tests for {@link MetadataTypeUtils}.
@@ -382,11 +378,11 @@ public class MetadataTypeUtilsTest
     @Test
     public void testStandaloneTypesCarryAnObjectFormMainAttribute()
     {
-        assertTrue(MetadataTypeBuilder.hasObjectFormMainAttribute("ExternalDataProcessor")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.hasObjectFormMainAttribute("ExternalReport")); //$NON-NLS-1$
+        assertTrue(MetadataTypeObjects.hasObjectFormMainAttribute("ExternalDataProcessor")); //$NON-NLS-1$
+        assertTrue(MetadataTypeObjects.hasObjectFormMainAttribute("ExternalReport")); //$NON-NLS-1$
         // The configuration twins keep theirs, and a record-based owner still has none.
-        assertTrue(MetadataTypeBuilder.hasObjectFormMainAttribute("DataProcessor")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.hasObjectFormMainAttribute("InformationRegister")); //$NON-NLS-1$
+        assertTrue(MetadataTypeObjects.hasObjectFormMainAttribute("DataProcessor")); //$NON-NLS-1$
+        assertFalse(MetadataTypeObjects.hasObjectFormMainAttribute("InformationRegister")); //$NON-NLS-1$
     }
 
     /** A configuration type is NOT standalone - the flag must not spread. */
@@ -749,7 +745,7 @@ public class MetadataTypeUtilsTest
         // Form-content kinds: the form parser resolves the element and then checks the KIND token.
         for (FormElementWriter.Kind kind : FormElementWriter.Kind.values())
         {
-            List<String> tokens = FormElementWriter.tokensForKind(kind);
+            List<String> tokens = FormKindTokens.tokensForKind(kind);
             if (tokens.isEmpty())
             {
                 continue;
@@ -759,11 +755,11 @@ public class MetadataTypeUtilsTest
             assertNotNull("the form parser accepts '" + tokens.get(0) + "' but this map does not",
                 info);
             owners.computeIfAbsent(info.getEnglish(), k -> new ArrayList<>())
-                .add(t -> FormElementWriter.kindForToken(t) == kind);
+                .add(t -> FormKindTokens.kindForToken(t) == kind);
         }
         // The structural tokens that route an address to a branch rather than to an element kind.
-        addOwner(owners, "Form", FormElementWriter::isFormToken);
-        addOwner(owners, "Handler", FormElementWriter::isHandlerToken);
+        addOwner(owners, "Form", FormMemberAddress::isFormToken);
+        addOwner(owners, "Handler", FormKindTokens::isHandlerToken);
         addOwner(owners, "Subsystem", SubsystemUtils::isSubsystemTypeToken);
         // ...and the create_metadata dispatch gate for a NESTED subsystem (issue #351), which reads
         // the token at BOTH positions of the chain. Its own owner entry on purpose: the single-token
@@ -897,11 +893,11 @@ public class MetadataTypeUtilsTest
             // 2. The FORM consumer, in the SAME place and in the reverse direction too: its token
             // list must equal the catalogue's aliases exactly, so a token the form parser accepts
             // but the catalogue does not publish is caught here rather than in a second test.
-            FormElementWriter.Kind formKind = FormElementWriter.kindForToken(canonical);
+            FormElementWriter.Kind formKind = FormKindTokens.kindForToken(canonical);
             if (formKind != null)
             {
                 Set<String> formTokens = new TreeSet<>();
-                for (String token : FormElementWriter.tokensForKind(formKind))
+                for (String token : FormKindTokens.tokensForKind(formKind))
                 {
                     formTokens.add(token.toLowerCase(Locale.ROOT));
                 }
@@ -986,9 +982,9 @@ public class MetadataTypeUtilsTest
             {
                 String why = "'" + token + "' is a content-only segment (" + canonical
                     + "), so no address parser may accept it as a kind";
-                assertNull(why, FormElementWriter.kindForToken(token));
-                assertFalse(why, FormElementWriter.isFormToken(token));
-                assertFalse(why, FormElementWriter.isHandlerToken(token));
+                assertNull(why, FormKindTokens.kindForToken(token));
+                assertFalse(why, FormMemberAddress.isFormToken(token));
+                assertFalse(why, FormKindTokens.isHandlerToken(token));
                 assertFalse(why, SubsystemUtils.isSubsystemTypeToken(token));
                 assertFalse(why, predefinedTokenAccepted(token));
                 assertFalse(why, standardAttributeTokenAccepted(token));
@@ -1010,8 +1006,8 @@ public class MetadataTypeUtilsTest
     static
     {
         Map<String, String> derived = new LinkedHashMap<>();
-        derived.put("Form", "FormElementWriter.isFormToken -> isNestedKind -> resolveNestedKind");
-        derived.put("Handler", "FormElementWriter.isHandlerToken -> isNestedKind -> resolveNestedKind");
+        derived.put("Form", "FormMemberAddress.isFormToken -> isNestedKind -> resolveNestedKind");
+        derived.put("Handler", "FormKindTokens.isHandlerToken -> isNestedKind -> resolveNestedKind");
         derived.put("StandardAttribute", "FieldListSupport.resolve -> parse -> resolveNestedKind");
         CATALOG_DERIVED_KINDS = Collections.unmodifiableMap(derived);
     }
@@ -1332,7 +1328,7 @@ public class MetadataTypeUtilsTest
             {
                 continue;
             }
-            List<String> tokens = FormElementWriter.tokensForKind(kind);
+            List<String> tokens = FormKindTokens.tokensForKind(kind);
             assertFalse("the form parser must publish the tokens it accepts for " + kind, //$NON-NLS-1$
                 tokens.isEmpty());
             MetadataTypeUtils.NestedKindInfo canon = null;
@@ -1374,7 +1370,7 @@ public class MetadataTypeUtilsTest
         assertNotNull(MetadataTypeUtils.resolveNestedKind(
             "\u041A\u043E\u043B\u043E\u043D\u043A\u0430")); //$NON-NLS-1$
         assertNotNull(MetadataTypeUtils.resolveNestedKind("Handler")); //$NON-NLS-1$
-        assertTrue(FormElementWriter.isHandlerToken(
+        assertTrue(FormKindTokens.isHandlerToken(
             "\u043E\u0431\u0440\u0430\u0431\u043E\u0442\u0447\u0438\u043A")); //$NON-NLS-1$
     }
 

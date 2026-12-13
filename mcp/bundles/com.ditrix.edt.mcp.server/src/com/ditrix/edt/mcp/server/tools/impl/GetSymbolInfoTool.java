@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import java.util.Map;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -93,6 +94,11 @@ public class GetSymbolInfoTool implements IMcpTool
         {
             return ToolResult.error("modulePath is required (or the deprecated alias filePath)").toJson(); //$NON-NLS-1$
         }
+        return resolveLine(params, projectName, filePath);
+    }
+
+    private String resolveLine(Map<String, String> params, String projectName, String filePath)
+    {
         String lineStr = JsonUtils.extractStringArgument(params, "line"); //$NON-NLS-1$
         String columnStr = JsonUtils.extractStringArgument(params, KEY_COLUMN);
 
@@ -107,8 +113,8 @@ public class GetSymbolInfoTool implements IMcpTool
             {
                 return ToolResult.error("Line and column must be >= 1").toJson(); //$NON-NLS-1$
             }
-            line = JsonUtils.extractStrictInt(params, "line", 0, 1, Integer.MAX_VALUE); //$NON-NLS-1$
-            column = JsonUtils.extractStrictInt(params, KEY_COLUMN, 0, 1, Integer.MAX_VALUE);
+            line = JsonNumbers.extractStrictInt(params, "line", 0, 1, Integer.MAX_VALUE); //$NON-NLS-1$
+            column = JsonNumbers.extractStrictInt(params, KEY_COLUMN, 0, 1, Integer.MAX_VALUE);
         }
         catch (IllegalArgumentException | NullPointerException e)
         {

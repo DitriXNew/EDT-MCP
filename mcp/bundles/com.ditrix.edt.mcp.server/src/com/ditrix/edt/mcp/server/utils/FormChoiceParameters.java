@@ -2,30 +2,23 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-import java.util.TreeSet;
 
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
 import com._1c.g5.v8.bm.core.IBmTransaction;
-import com._1c.g5.v8.dt.form.model.AbstractDataPath;
-import com._1c.g5.v8.dt.form.model.DataPath;
 import com._1c.g5.v8.dt.form.model.Form;
 import com._1c.g5.v8.dt.form.model.FormChoiceListDesTimeValue;
 import com._1c.g5.v8.dt.form.model.FormChoiceParameterLink;
 import com._1c.g5.v8.dt.form.model.FormFactory;
 import com._1c.g5.v8.dt.form.model.FormPackage;
 import com._1c.g5.v8.dt.form.model.InputFieldExtInfo;
-import com._1c.g5.v8.dt.form.model.PropertyInfo;
-import com._1c.g5.v8.dt.form.service.datasourceinfo.IDataSourceInfoAssociationService;
 import com._1c.g5.v8.dt.mcore.FixedArrayValue;
 import com._1c.g5.v8.dt.mcore.Value;
 import com._1c.g5.v8.dt.metadata.common.ChoiceParameter;
 import com._1c.g5.v8.dt.metadata.common.CommonFactory;
 import com._1c.g5.v8.dt.metadata.common.LinkedValueChangeMode;
-import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -49,7 +42,7 @@ public final class FormChoiceParameters
 
     public static void requireInputField(EObject item, String property)
     {
-        if (FormElementWriter.resolveExtInfoEClass(item) != FormPackage.Literals.INPUT_FIELD_EXT_INFO)
+        if (FormItemExtInfo.resolveExtInfoEClass(item) != FormPackage.Literals.INPUT_FIELD_EXT_INFO)
             throw new IllegalArgumentException("Property '" + property + "' requires an InputField item; '"
                 + FormStructureReader.nameOf(item) + "' is not an input field. "
                 + "Use get_metadata_details to find a Field with type InputField.");
@@ -105,7 +98,7 @@ public final class FormChoiceParameters
                 {
                     FormChoiceParameterLink link = FormFactory.eINSTANCE.createFormChoiceParameterLink();
                     link.setName(entry.name());
-                    link.setDatapath(dataPath(resolvePath(form, entry.dataPath())));
+                    link.setDatapath(FormChoicePath.dataPath(FormChoicePath.resolvePath(form, entry.dataPath())));
                     link.setChangeMode(entry.mode());
                     replacement.add(link);
                 }
@@ -124,75 +117,28 @@ public final class FormChoiceParameters
             throw ScalarValueCodec.bad(property, String.valueOf(raw), "Pass an array of objects; [] clears the list.");
         List<Entry> entries = new ArrayList<>();
         for (JsonElement value : raw.getAsJsonArray())
-        {
-            String path = property + '[' + entries.size() + ']';
-            if (!value.isJsonObject()) throw ScalarValueCodec.bad(path, value.toString(), "Pass an object with 'name'.");
-            JsonObject object = value.getAsJsonObject();
-            boolean parameter = "choiceParameters".equals(property);
-            String unknown = JsonUtils.unknownMemberError(object, path, parameter
-                ? new String[] { "name", "value" } : new String[] { "name", "dataPath", "changeMode" });
-            if (unknown != null) throw new IllegalArgumentException(unknown);
-            String name = ScalarValueCodec.string(object.get("name"), path + ".name");
-            if (parameter)
-                entries.add(new Entry(name, MetadataValueCodec.parse(object.get("value"), path + ".value",
-                    ref -> MetadataValueCodec.resolve(scope, ref)), null, null));
-            else
-            {
-                String requested = ScalarValueCodec.string(object.get("dataPath"), path + ".dataPath");
-                String canonical = resolvePath(form, requested);
-                String mode = ScalarValueCodec.string(object.get("changeMode"), path + ".changeMode");
-                LinkedValueChangeMode changeMode = LinkedValueChangeMode.get(mode);
-                if (changeMode == null) throw ScalarValueCodec.bad(path + ".changeMode", mode, "Use Clear or DontChange.");
-                entries.add(new Entry(name, null, canonical, changeMode));
-            }
-        }
+            entries.add(parseEntry(scope, form, property, value, property + '[' + entries.size() + ']'));
         return new Plan(property, List.copyOf(entries));
     }
 
-    private static DataPath dataPath(String text)
+    private static Entry parseEntry(MetadataScope scope, Form form, String property, JsonElement value, String path)
     {
-        DataPath path = FormFactory.eINSTANCE.createDataPath();
-        path.getSegments().addAll(Arrays.asList(text.split("\\.", -1)));
-        return path;
-    }
-
-    /** The platform resolves both dialects; never interpret a form path as a metadata field FQN. */
-    private static String resolvePath(Form form, String requested)
-    {
-        IDataSourceInfoAssociationService service = FormElementWriter.dataSourcesSource.get();
-        if (service == null)
-            throw new IllegalStateException("Cannot resolve choiceParameterLinks dataPath '" + requested
-                + "': EDT's data tree service is unavailable. Retry after the form finishes loading.");
-        DataPath path = dataPath(requested);
-        PropertyInfo info = requested.isBlank() || path.getSegments().stream().anyMatch(String::isBlank)
-            ? null : service.findPropertyInfo(form, path);
-        if (info != null)
-        {
-            AbstractDataPath canonical = info.getDataPath(ScriptVariant.ENGLISH);
-            if (canonical != null && canonical.getSegments().size() == path.getSegments().size())
-                return String.join(".", FormElementWriter.withRequestedIndices(canonical.getSegments(), path.getSegments()));
-            throw new IllegalStateException("EDT cannot provide an English dataPath for '" + requested
-                + "'. Retry after the form finishes loading.");
-        }
-        // Offer siblings under the deepest resolved prefix, or form roots for a bad first segment.
-        List<PropertyInfo> valid = null;
-        for (int count = path.getSegments().size() - 1; count > 0; count--)
-        {
-            DataPath prefix = dataPath(String.join(".", path.getSegments().subList(0, count)));
-            PropertyInfo parent = service.findPropertyInfo(form, prefix);
-            if (parent != null) { valid = parent.getPropertyInfos(); break; }
-        }
-        if (valid == null) valid = form.propertyInfos();
-        TreeSet<String> allowed = new TreeSet<>();
-        for (PropertyInfo child : valid)
-        {
-            AbstractDataPath offered = child.getDataPath(ScriptVariant.ENGLISH);
-            if (offered != null && !offered.getSegments().isEmpty())
-                allowed.add(String.join(".", offered.getSegments()));
-        }
-        throw new IllegalArgumentException("choiceParameterLinks dataPath '" + requested
-            + "' does not resolve. Use a valid form data path at this level: " + allowed
-            + ". Use programmatic Names, not synonyms; retry after indexing if no paths are listed.");
+        if (!value.isJsonObject()) throw ScalarValueCodec.bad(path, value.toString(), "Pass an object with 'name'.");
+        JsonObject object = value.getAsJsonObject();
+        boolean parameter = "choiceParameters".equals(property);
+        String unknown = JsonUtils.unknownMemberError(object, path, parameter
+            ? new String[] { "name", "value" } : new String[] { "name", "dataPath", "changeMode" });
+        if (unknown != null) throw new IllegalArgumentException(unknown);
+        String name = ScalarValueCodec.string(object.get("name"), path + ".name");
+        if (parameter)
+            return new Entry(name, MetadataValueCodec.parse(object.get("value"), path + ".value",
+                ref -> MetadataValueCodec.resolve(scope, ref)), null, null);
+        String requested = ScalarValueCodec.string(object.get("dataPath"), path + ".dataPath");
+        String canonical = FormChoicePath.resolvePath(form, requested);
+        String mode = ScalarValueCodec.string(object.get("changeMode"), path + ".changeMode");
+        LinkedValueChangeMode changeMode = LinkedValueChangeMode.get(mode);
+        if (changeMode == null) throw ScalarValueCodec.bad(path + ".changeMode", mode, "Use Clear or DontChange.");
+        return new Entry(name, null, canonical, changeMode);
     }
 
     /** Matches FormModelFactory.wrapIntoDesTimeValue, including array elements. */

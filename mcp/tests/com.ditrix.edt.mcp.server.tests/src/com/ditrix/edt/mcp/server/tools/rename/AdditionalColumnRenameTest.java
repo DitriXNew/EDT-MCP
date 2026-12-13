@@ -59,7 +59,7 @@ public class AdditionalColumnRenameTest
     private static String refusal(AdditionalColumnFixture f, EObject member, FormMemberRef ref,
         String name) throws Exception
     {
-        Method method = MetadataRenameService.class.getDeclaredMethod("duplicateNameRefusal",
+        Method method = RenameFormRules.class.getDeclaredMethod("duplicateNameRefusal",
             EObject.class, EObject.class, FormMemberRef.class, String.class);
         method.setAccessible(true);
         return (String)method.invoke(null, f.form, member, ref, name);

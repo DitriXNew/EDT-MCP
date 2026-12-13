@@ -146,14 +146,14 @@ public class DcsFontReproducibilityGuardTest
             var planned = DcsSettingsWriter.planFormConditionalAppearance(appearance, "replace",
                 "conditionalAppearance", target, new JsonObject(), null, VERSION, null);
             assertTrue(planned.error(), planned.isSuccess());
-            DcsSettingsWriter.commitConditionalAppearance(appearance, planned.settings().getConditionalAppearance());
+            DcsSettingsCommit.commitConditionalAppearance(appearance, planned.settings().getConditionalAppearance());
         }
         else
         {
             var planned = DcsSettingsWriter.planDynamicList(settings, "replace", "userSettings", target,
                 new JsonObject(), null, VERSION);
             assertTrue(planned.error(), planned.isSuccess());
-            DcsSettingsWriter.commitSettings(settings, planned.settings());
+            DcsSettingsCommit.commitSettings(settings, planned.settings());
         }
         return null;
     }

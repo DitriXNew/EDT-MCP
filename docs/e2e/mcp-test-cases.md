@@ -366,7 +366,8 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 
 ### run_yaxunit_tests
 - **Type:** app/test · **Runnable on IRP:** error‑only here
-- **Cases:** `{projectName:"IRP"}` → error (no app); (sandbox) with config + YAXUnit → JUnit Markdown; `Pending` on timeout (call again); `modules`/`tests`/`extensions` filters; `updateBeforeLaunch`.
+- **Cases:** `{projectName:"IRP"}` → error (no app); (sandbox) with config + YAXUnit → JUnit Markdown; `Pending` on timeout (poll `get_job_status` with the returned `jobId`); `modules`/`tests`/`extensions` filters; `updateBeforeLaunch`.
+- **Debug case (sandbox):** Set a breakpoint and pass `debug:true` with `tests:"Module.Method"` and a valid launch configuration. If the start returns **Pending**, poll `get_job_status` with the same `jobId`. Once the launch handle arrives, call `wait_for_break`.
 - **Assert:** missing app → `**Error:** applicationId is required …`.
 - **Validated 2026‑06‑01:** PASS (error path).
 
@@ -376,7 +377,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 
 > Breakpoints (set/list/remove) and `debug_status` work without a running session.
 > The suspend/inspect/step family needs a live debug target → here only the
-> stale/empty paths are validated. Full cycle: `debug_yaxunit_tests` → `wait_for_break`
+> stale/empty paths are validated. Full cycle: `set_breakpoint` → `run_yaxunit_tests(debug=true)` → `wait_for_break`
 > → `get_variables`/`evaluate_expression` → `step` → `resume` (needs infobase + YAXUnit).
 
 ### set_breakpoint
@@ -431,12 +432,6 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 - **Type:** debug (needs session; runs arbitrary BSL) · **Runnable on IRP:** error path
 - **Cases:** `{frameRef:<stale>, expression:"1+1"}` → error; (sandbox) live frame → evaluates.
 - **Assert:** stale → `"stale frameRef …"`.
-- **Validated 2026‑06‑01:** PASS (error path).
-
-### debug_yaxunit_tests
-- **Type:** app/test (debug) · **Runnable on IRP:** error‑only here
-- **Cases:** `{projectName:"IRP"}` → error (no app); (sandbox) with config + YAXUnit, pin `tests:"Module.Method"` → launches, then `wait_for_break`.
-- **Assert:** missing app → `success:false`, `"applicationId is required …"`.
 - **Validated 2026‑06‑01:** PASS (error path).
 
 ### start_profiling

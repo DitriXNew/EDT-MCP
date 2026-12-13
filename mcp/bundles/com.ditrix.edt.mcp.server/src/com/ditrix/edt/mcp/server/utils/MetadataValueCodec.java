@@ -87,6 +87,12 @@ public final class MetadataValueCodec
         String unknown = JsonUtils.unknownMemberError(object, path,
             "ref".equals(kind) ? new String[] { "kind", "ref" } : new String[] { "kind", "values" });
         if (unknown != null) throw new IllegalArgumentException(unknown);
+        return parseReferenceOrArray(path, resolver, object, kind);
+    }
+
+    private static Plan parseReferenceOrArray(String path, Function<String, Reference> resolver,
+        JsonObject object, String kind)
+    {
         if ("ref".equals(kind))
         {
             String ref = ScalarValueCodec.string(object.get("ref"), path + ".ref");
@@ -141,11 +147,16 @@ public final class MetadataValueCodec
             }
             else
             {
-                PredefinedItem item = PredefinedWriter.findByName(owner, parts[2]);
+                PredefinedItem item = PredefinedLookup.findByName(owner, parts[2]);
                 target = item;
                 if (item != null) canonical = MetadataNodeResolver.addressOf(owner) + '.' + item.getName();
             }
         }
+        return resolveOwnedTarget(canonical, target, owner);
+    }
+
+    private static Reference resolveOwnedTarget(String canonical, EObject target, MdObject owner)
+    {
         if (target == null || owner == null || target.eIsProxy()) return null;
         String ownerAddress = MetadataNodeResolver.addressOf(owner);
         int dot = ownerAddress.indexOf('.');

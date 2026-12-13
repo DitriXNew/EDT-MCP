@@ -71,7 +71,7 @@ public class MetadataPathResolverTest
             MetadataPathResolver.resolveFormFilePath("Catalog.Products.FORMS.ItemForm")); //$NON-NLS-1$
     }
 
-    // ==================== form-token parity (shared FormElementWriter.isFormToken) ====================
+    // ==================== form-token parity (shared FormMemberAddress.isFormToken) ====================
 
     @Test
     public void testSingularFormTokenResolvesSamePathAsPlural()

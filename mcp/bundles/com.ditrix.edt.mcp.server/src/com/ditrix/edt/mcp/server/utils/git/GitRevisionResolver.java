@@ -21,7 +21,7 @@ import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevObject;
 import org.eclipse.jgit.revwalk.RevWalk;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /**
@@ -207,18 +207,7 @@ public final class GitRevisionResolver
             {
                 return failed(wanted, unknownRevisionMessage(wanted, workTree));
             }
-            try (RevWalk walk = new RevWalk(repository))
-            {
-                RevObject peeled = walk.peel(walk.parseAny(resolved));
-                if (!(peeled instanceof RevCommit))
-                {
-                    return failed(wanted, "Git revision '" + wanted + "' names a " //$NON-NLS-1$ //$NON-NLS-2$
-                        + Constants.typeString(peeled.getType())
-                        + ", not a commit. A comparison side has to be a commit: use a branch, a tag or a " //$NON-NLS-1$
-                        + "commit hash."); //$NON-NLS-1$
-                }
-                return new Revision(wanted, peeled.name(), workTree, null);
-            }
+            return resolveCommit(repository, resolved, wanted, workTree);
         }
         catch (AmbiguousObjectException e)
         {
@@ -245,12 +234,29 @@ public final class GitRevisionResolver
             // Sanitized for the reason spelled out on GitRepositoryResolver.discoverFromLocation:
             // reading refs and objects can surface a configuration-parse failure, whose message quotes
             // the offending line - credentials included. Only the exception types are logged.
-            Activator.logError(GitFailureLog.typesOnly(
+            Log.error(GitFailureLog.typesOnly(
                 "git revision resolution failed for '" + wanted + "'", e), null); //$NON-NLS-1$ //$NON-NLS-2$
             return failed(wanted, "Git revision '" + wanted + "' could not be read from the repository. " //$NON-NLS-1$ //$NON-NLS-2$
                 + "Check the repository in a terminal ('git rev-parse " + wanted + "'); this plug-in logs " //$NON-NLS-1$ //$NON-NLS-2$
                 + "only the failure's exception types, because the message itself can quote the git " //$NON-NLS-1$
                 + "configuration, credentials included."); //$NON-NLS-1$
+        }
+    }
+
+    private static Revision resolveCommit(Repository repository, ObjectId resolved, String wanted,
+        Path workTree) throws IOException
+    {
+        try (RevWalk walk = new RevWalk(repository))
+        {
+            RevObject peeled = walk.peel(walk.parseAny(resolved));
+            if (!(peeled instanceof RevCommit))
+            {
+                return failed(wanted, "Git revision '" + wanted + "' names a " //$NON-NLS-1$ //$NON-NLS-2$
+                    + Constants.typeString(peeled.getType())
+                    + ", not a commit. A comparison side has to be a commit: use a branch, a tag or a " //$NON-NLS-1$
+                    + "commit hash."); //$NON-NLS-1$
+            }
+            return new Revision(wanted, peeled.name(), workTree, null);
         }
     }
 

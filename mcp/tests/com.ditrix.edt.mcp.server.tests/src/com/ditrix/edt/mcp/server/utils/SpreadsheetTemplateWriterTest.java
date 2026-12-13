@@ -627,6 +627,26 @@ public class SpreadsheetTemplateWriterTest
     }
 
     @Test
+    public void testMissingAreaRejectsUnmergeRemovalAndCellWriteTogether()
+    {
+        SpreadsheetDocument doc = newDocument();
+        assertFalse(SpreadsheetTemplateWriter.apply(doc, json("""
+            {"areas":[{"name":"Header","fromRow":0,"fromCol":0,"toRow":0,"toCol":2}],
+             "merges":[{"fromRow":0,"fromCol":0,"toRow":0,"toCol":2}],
+             "cells":[{"row":0,"col":0,"text":"Keep"}]}
+            """)).hasError());
+        SpreadsheetDocument before = EcoreUtil.copy(doc);
+        Result result = SpreadsheetTemplateWriter.apply(doc, json("""
+            {"removeAreas":["Header","Missing"],
+             "unmerges":[{"fromRow":0,"fromCol":0,"toRow":0,"toCol":2}],
+             "cells":[{"row":0,"col":0,"text":"Changed","bold":true}]}
+            """));
+        assertTrue(result.hasError());
+        assertTrue(result.error, result.error.contains("Missing")); //$NON-NLS-1$
+        assertTrue(EcoreUtil.equals(before, doc));
+    }
+
+    @Test
     public void testSingleCellMergeIsError()
     {
         SpreadsheetDocument doc = newDocument();

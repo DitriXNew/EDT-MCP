@@ -28,10 +28,10 @@ final class DcsParserConcurrencyTestSupport
     @SuppressWarnings("unchecked")
     private static ThreadLocalScope<Object> activeParserScope() throws ReflectiveOperationException
     {
-        var field = DcsSettingsWriter.class.getDeclaredField("PARSE_SCRATCH");
+        var field = DcsSettingsScope.class.getDeclaredField("PARSE_SCRATCH");
         field.setAccessible(true);
         ThreadLocalScope.Slot<Object> local = (ThreadLocalScope.Slot<Object>)field.get(null);
-        var constructor = Class.forName(DcsSettingsWriter.class.getName() + "$ParseScratch").getDeclaredConstructor();
+        var constructor = Class.forName(DcsSettingsScope.class.getName() + "$ParseScratch").getDeclaredConstructor();
         constructor.setAccessible(true);
         return ThreadLocalScope.open(local, local.get() == null ? constructor.newInstance() : local.get());
     }
@@ -40,7 +40,7 @@ final class DcsParserConcurrencyTestSupport
     {
         try
         {
-            var accessor = DcsSettingsWriter.class.getDeclaredMethod("parseScratch");
+            var accessor = DcsSettingsScope.class.getDeclaredMethod("parseScratch");
             accessor.setAccessible(true);
             Object state = accessor.invoke(null);
             var field = state.getClass().getDeclaredField("primitiveStringError");
@@ -84,7 +84,7 @@ final class DcsParserConcurrencyTestSupport
             // Observe a live scope; a completed standalone parser must now release its scratch.
             try (var scope = activeParserScope())
             {
-                var bad = DcsSettingsWriter.buildValue(JsonParser.parseString("{kind:'field',value:''}"), "first");
+                var bad = DcsSettingsValues.buildValue(JsonParser.parseString("{kind:'field',value:''}"), "first");
                 assertNotNull(bad.error);
                 before.set(primitiveStringError());
                 assertNotNull(before.get());

@@ -10,8 +10,6 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Collections;
@@ -26,7 +24,6 @@ import org.eclipse.xtext.resource.IReferenceDescription;
 import org.eclipse.xtext.resource.IResourceDescription;
 import org.eclipse.xtext.resource.IResourceDescriptions;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
-import org.eclipse.xtext.ui.editor.findrefs.IReferenceFinder;
 import org.eclipse.xtext.util.IAcceptor;
 import org.junit.Test;
 
@@ -107,7 +104,7 @@ public class BslReferenceSearchCancellationTest
         IProject base = project("Base"); //$NON-NLS-1$
         AtomicInteger handedOut = new AtomicInteger();
         IResourceDescriptions index = countingIndex(handedOut, null);
-        IReferenceFinder finder = mock(IReferenceFinder.class);
+        var finder = new RecordingReferenceFinder();
         AtomicInteger polls = new AtomicInteger();
         NullProgressMonitor monitor = new NullProgressMonitor()
         {
@@ -121,7 +118,7 @@ public class BslReferenceSearchCancellationTest
 
         try
         {
-            BslReferenceSearch.findReferences(provider(index), finder, base,
+            new BslReferenceSearch(provider(index), finder).findReferences(base,
                 Collections.singletonList(URI.createURI("bm:/target")), acceptor, monitor, //$NON-NLS-1$
                 readyEnvironment(base));
             fail("a cancelled enumeration must not go on to a search"); //$NON-NLS-1$
@@ -133,8 +130,7 @@ public class BslReferenceSearchCancellationTest
 
         assertTrue("enumeration stops at the cancellation, not after 2 x " + INDEX_SIZE + ": " //$NON-NLS-1$ //$NON-NLS-2$
             + handedOut.get(), handedOut.get() <= 6);
-        verify(finder, never()).findReferences(any(), any(), any(), any(), any());
-        verify(finder, never()).findAllReferences(any(), any(), any(), any());
+        finder.assertUnused();
     }
 
     /**
@@ -147,12 +143,12 @@ public class BslReferenceSearchCancellationTest
     {
         IProject base = project("Base"); //$NON-NLS-1$
         IResourceDescriptions index = countingIndex(new AtomicInteger(), new OperationCanceledException());
-        IReferenceFinder finder = mock(IReferenceFinder.class);
+        var finder = new RecordingReferenceFinder();
         IAcceptor<IReferenceDescription> acceptor = ignored -> { };
 
         try
         {
-            BslReferenceSearch.findReferences(provider(index), finder, base,
+            new BslReferenceSearch(provider(index), finder).findReferences(base,
                 Collections.singletonList(URI.createURI("bm:/target")), acceptor, new NullProgressMonitor(), //$NON-NLS-1$
                 readyEnvironment(base));
             fail("the cancellation must propagate"); //$NON-NLS-1$
@@ -162,7 +158,6 @@ public class BslReferenceSearchCancellationTest
             // propagated, not swallowed into a fallback
         }
 
-        verify(finder, never()).findAllReferences(any(), any(), any(), any());
-        verify(finder, never()).findReferences(any(), any(), any(), any(), any());
+        finder.assertUnused();
     }
 }

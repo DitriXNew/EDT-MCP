@@ -16,7 +16,7 @@ import java.util.function.Supplier;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.e1c.g5.dt.applications.ApplicationException;
@@ -96,7 +96,7 @@ public final class ApplicationSupport
         }
         IProject project = ctx.project();
 
-        IApplicationManager manager = Activator.getDefault().getApplicationManager();
+        IApplicationManager manager = EdtAccess.applications().getApplicationManager();
         if (manager == null)
         {
             return new ManagerResult(project, null,
@@ -483,7 +483,7 @@ public final class ApplicationSupport
                 // call simply worked, so it must not now come out as an unhandled throw from a
                 // shutting-down EDT: it is one more read that did not conclude, with its own
                 // sentence, because no retry can help until EDT is running again.
-                Activator.logError("Bounded application read could not be scheduled: " + jobName, e); //$NON-NLS-1$
+                Log.error("Bounded application read could not be scheduled: " + jobName, e); //$NON-NLS-1$
                 return new BoundedRead<>(null, null, BoundedJob.Outcome.NOT_RUN,
                     jobManagerUnavailableFailure(target));
             }
@@ -523,7 +523,7 @@ public final class ApplicationSupport
         }
         catch (RuntimeException | Error e) // NOSONAR the guard release must not replace the answer
         {
-            Activator.logError("Bounded application read completion callback failed: " //$NON-NLS-1$
+            Log.error("Bounded application read completion callback failed: " //$NON-NLS-1$
                 + jobName, e);
         }
     }
@@ -835,6 +835,12 @@ public final class ApplicationSupport
             return new InheritedApplications(ownApplications, project, null, null);
         }
         IProject base = dependents.baseOf(project);
+        return listBaseApplications(manager, project, timeoutMs, ownApplications, base);
+    }
+
+    private static InheritedApplications listBaseApplications(IApplicationManager manager, IProject project, long timeoutMs,
+        List<IApplication> ownApplications, IProject base)
+    {
         if (base != null && base.exists() && base.isOpen())
         {
             BoundedRead<List<IApplication>> inherited = getApplicationsBounded(manager, base, timeoutMs);
@@ -911,7 +917,7 @@ public final class ApplicationSupport
         }
         catch (ApplicationException e)
         {
-            Activator.logError("Could not list the applications of dependent project " + name, e); //$NON-NLS-1$
+            Log.error("Could not list the applications of dependent project " + name, e); //$NON-NLS-1$
             return refusedOwner("Could not list the applications of project '" + name //$NON-NLS-1$
                 + "' or of its base project: " + e.getMessage() + ". " + nothingDone //$NON-NLS-1$ //$NON-NLS-2$
                 + ". Retry once EDT is responsive."); //$NON-NLS-1$
@@ -983,6 +989,11 @@ public final class ApplicationSupport
                         + "base configuration project name."; //$NON-NLS-1$
             }
         }
+        return explainBaseAvailability(project, name, base);
+    }
+
+    private static String explainBaseAvailability(IProject project, String name, IProject base)
+    {
         if (!base.exists() || !base.isOpen())
         {
             return "Base project '" + base.getName() + "' of '" + name + "' is " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -1236,7 +1247,7 @@ public final class ApplicationSupport
             }
             catch (RuntimeException e)
             {
-                Activator.logError("Error re-checking the application target of " + requestedProject, e); //$NON-NLS-1$
+                Log.error("Error re-checking the application target of " + requestedProject, e); //$NON-NLS-1$
                 return "The target of '" + requestedProject + "' could not be checked again (" //$NON-NLS-1$ //$NON-NLS-2$
                     + e.getClass().getSimpleName() + "), so it cannot be confirmed."; //$NON-NLS-1$
             }
@@ -1338,7 +1349,7 @@ public final class ApplicationSupport
             catch (RuntimeException e)
             {
                 // A failed read is not "no owner": it proves nothing, so the target is refused.
-                Activator.logError("Error re-resolving the application owner of " + requestedProject, e); //$NON-NLS-1$
+                Log.error("Error re-resolving the application owner of " + requestedProject, e); //$NON-NLS-1$
             }
         }
 
@@ -1353,7 +1364,7 @@ public final class ApplicationSupport
             catch (RuntimeException e)
             {
                 // A rule that could not run selected nothing: the target is refused, never assumed unchanged.
-                Activator.logError("Error re-selecting the application of " + requestedProject, e); //$NON-NLS-1$
+                Log.error("Error re-selecting the application of " + requestedProject, e); //$NON-NLS-1$
             }
         }
 

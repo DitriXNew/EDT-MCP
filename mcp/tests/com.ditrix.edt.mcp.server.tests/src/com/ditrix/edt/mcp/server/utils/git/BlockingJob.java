@@ -18,6 +18,8 @@ import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 
+import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
+
 /**
  * A test stand-in for a branch change of this server that outlives its caller's wait (#656): a scheduled
  * {@link Job} that runs until {@link #finish()} - like a hung checkout, it ignores a cancellation request, and only

@@ -20,8 +20,10 @@ import org.eclipse.swt.widgets.Control;
 import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.McpServer;
+import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.execution.ServerRuntime;
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 
 /**
@@ -40,7 +42,7 @@ public class McpServerPreferencePage extends PreferencePage implements IWorkbenc
 
     public McpServerPreferencePage()
     {
-        setPreferenceStore(Activator.getDefault().getPreferenceStore());
+        setPreferenceStore(PluginState.current().getPreferenceStore());
         setDescription(NLS.bind(Messages.McpServerPreferencePage_Description,
             McpConstants.PLUGIN_VERSION, McpConstants.AUTHOR));
     }
@@ -111,17 +113,17 @@ public class McpServerPreferencePage extends PreferencePage implements IWorkbenc
         // If tool enablement changed and server is running, restart to apply
         if (toolsChanged)
         {
-            McpServer server = Activator.getDefault().getMcpServer();
+            ServerRuntime server = ServerAccess.current();
             if (server != null && server.isRunning())
             {
                 try
                 {
                     server.restart(generalTab.getPort());
-                    Activator.logInfo("MCP Server restarted after tool configuration change"); //$NON-NLS-1$
+                    Log.info("MCP Server restarted after tool configuration change"); //$NON-NLS-1$
                 }
                 catch (IOException e)
                 {
-                    Activator.logError("Failed to restart MCP Server after tool change", e); //$NON-NLS-1$
+                    Log.error("Failed to restart MCP Server after tool change", e); //$NON-NLS-1$
                 }
                 // The General tab saved and repainted BEFORE this restart, so everything it says
                 // about the live server is now one bind out of date - including the warning that

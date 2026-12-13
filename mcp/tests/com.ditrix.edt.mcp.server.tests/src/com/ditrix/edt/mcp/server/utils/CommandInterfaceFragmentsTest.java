@@ -87,7 +87,7 @@ public class CommandInterfaceFragmentsTest
         plan.order.put(sectionGroup, Arrays.asList(item, new Item("CommonCommand.B", null, b, //$NON-NLS-1$
             new Visibility(true, Collections.emptyMap()), false, false, true)));
 
-        CommandInterfaceSupport.applyCustomizations(transaction(), null,
+        CommandCustomization.applyCustomizations(transaction(), null,
             MdClassFactory.eINSTANCE.createConfiguration(), ci, plan);
 
         assertEquals(Arrays.asList(keep, last), ci.getCommandsOrder().getOrderFragments());
@@ -109,7 +109,7 @@ public class CommandInterfaceFragmentsTest
         sectionGroup.items.add(item);
         CommandInterfaceSection section = new CommandInterfaceSection("Configuration", //$NON-NLS-1$
             "Configuration.MainSectionCommandInterface", Collections.singletonList(sectionGroup)); //$NON-NLS-1$
-        CommandInterfaceSupport.prepareMainSection(section, MdClassFactory.eINSTANCE.createConfiguration(), ci);
+        MainSectionCommands.prepareMainSection(section, MdClassFactory.eINSTANCE.createConfiguration(), ci);
         assertFalse(section.mainSectionPlacements.contains(item));
         assertFalse(section.render(null, false).contains("main-section placement")); //$NON-NLS-1$
         assertEquals(2, ci.getCommandsPlacement().getPlacementFragments().size());
@@ -161,7 +161,7 @@ public class CommandInterfaceFragmentsTest
         plan.order.clear();
         plan.visibility.put(item, new Visibility(false, Collections.emptyMap()));
 
-        CommandInterfaceSupport.applyCustomizations(transaction(), null,
+        CommandCustomization.applyCustomizations(transaction(), null,
             MdClassFactory.eINSTANCE.createConfiguration(), ci, plan);
 
         assertEquals(Arrays.asList(keep, last), ci.getCommandsVisibility().getVisibilityFragments());
@@ -181,7 +181,7 @@ public class CommandInterfaceFragmentsTest
     {
         IBmTransaction tx = mock(IBmTransaction.class);
         when(tx.getTopObjectByFqn("cmi")).thenReturn((com._1c.g5.v8.bm.core.IBmObject)ci); //$NON-NLS-1$
-        return CommandInterfaceSupport.storedState(tx, "cmi", plan()); //$NON-NLS-1$
+        return CommandReadBack.storedState(tx, "cmi", plan()); //$NON-NLS-1$
     }
 
     private IBmTransaction transaction()

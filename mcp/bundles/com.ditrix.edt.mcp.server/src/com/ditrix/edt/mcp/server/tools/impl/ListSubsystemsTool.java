@@ -13,13 +13,12 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.emf.common.util.EMap;
-import org.eclipse.swt.widgets.Display;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -119,7 +118,7 @@ public class ListSubsystemsTool implements IMcpTool
             }
             catch (Exception e)
             {
-                Activator.logError("Error listing subsystems", e); //$NON-NLS-1$
+                Log.error("Error listing subsystems", e); //$NON-NLS-1$
                 resultRef.set(ToolResult.error(e.getMessage()).toJson());
             }
         });

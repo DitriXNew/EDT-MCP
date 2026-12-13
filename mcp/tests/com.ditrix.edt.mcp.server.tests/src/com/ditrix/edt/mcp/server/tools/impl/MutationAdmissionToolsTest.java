@@ -5,6 +5,7 @@
  */
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.rename.RenameDeadline;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,8 +13,9 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.base.MetadataWriteTestAccess;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
@@ -34,7 +36,7 @@ public class MutationAdmissionToolsTest
         for (MutationAdmissionMatrix.Case c : MutationAdmissionMatrix.cases())
         {
             ConsentOperationBudget budget = c.budget();
-            String answer = RenameMetadataObjectTool.runRenameBounded("Catalog.A", "B", true, //$NON-NLS-1$ //$NON-NLS-2$
+            String answer = RenameDeadline.runRenameBounded("Catalog.A", "B", true, //$NON-NLS-1$ //$NON-NLS-2$
                 MutationAdmissionMatrix.OPERATION_MS, (progress, monitor) -> MutationAdmissionMatrix.body(c), null,
                 budget);
             c.answeredThenAwaitWork();
@@ -140,7 +142,7 @@ public class MutationAdmissionToolsTest
             String answer;
             if (bounded.getOutcome() != BoundedJob.Outcome.COMPLETED)
             {
-                answer = tool.operationOutcomeError(params, MutationAdmissionMatrix.OPERATION_MS, bounded.getOutcome(),
+                answer = MetadataWriteTestAccess.operationOutcomeError(tool, params, MutationAdmissionMatrix.OPERATION_MS, bounded.getOutcome(),
                     new WriteScope(), call, budget);
             }
             else

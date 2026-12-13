@@ -35,7 +35,7 @@ import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
 
 /**
- * Mock-driven tests for {@link LaunchLifecycleUtils#resolveDefaultApplicationId}.
+ * Mock-driven tests for {@link LaunchApplications#resolveDefaultApplicationId}.
  *
  * <p>This is the fix that keeps a runtime-client launch configuration WITHOUT an
  * explicit applicationId binding from triggering the EDT launch delegate's blocking
@@ -54,7 +54,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         IApplicationManager mgr = mock(IApplicationManager.class);
         IProject project = mock(IProject.class);
 
-        String result = LaunchLifecycleUtils.resolveDefaultApplicationId(project, GIVEN_ID, mgr);
+        String result = LaunchApplications.resolveDefaultApplicationId(project, GIVEN_ID, mgr);
 
         assertEquals("a set id must be returned unchanged", GIVEN_ID, result);
         // No default-application lookup when an explicit id is already present.
@@ -70,7 +70,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         IApplicationManager mgr = mock(IApplicationManager.class);
         when(mgr.getDefaultApplication(project)).thenReturn(Optional.of(app));
 
-        String result = LaunchLifecycleUtils.resolveDefaultApplicationId(project, "", mgr);
+        String result = LaunchApplications.resolveDefaultApplicationId(project, "", mgr);
 
         assertEquals("an empty id must fall back to the project default app", DEFAULT_ID, result);
     }
@@ -84,7 +84,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         IApplicationManager mgr = mock(IApplicationManager.class);
         when(mgr.getDefaultApplication(project)).thenReturn(Optional.of(app));
 
-        String result = LaunchLifecycleUtils.resolveDefaultApplicationId(project, null, mgr);
+        String result = LaunchApplications.resolveDefaultApplicationId(project, null, mgr);
 
         assertEquals("a null id must fall back to the project default app", DEFAULT_ID, result);
     }
@@ -96,7 +96,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         IApplicationManager mgr = mock(IApplicationManager.class);
         when(mgr.getDefaultApplication(project)).thenReturn(Optional.empty());
 
-        String result = LaunchLifecycleUtils.resolveDefaultApplicationId(project, "", mgr);
+        String result = LaunchApplications.resolveDefaultApplicationId(project, "", mgr);
 
         assertEquals("no default application -> the original empty id is preserved", "", result);
     }
@@ -105,15 +105,15 @@ public class LaunchLifecycleUtilsResolveAppTest
     public void testNullAppManagerReturnsOriginal()
     {
         IProject project = mock(IProject.class);
-        assertEquals("", LaunchLifecycleUtils.resolveDefaultApplicationId(project, "", null));
-        assertNull(LaunchLifecycleUtils.resolveDefaultApplicationId(project, null, null));
+        assertEquals("", LaunchApplications.resolveDefaultApplicationId(project, "", null));
+        assertNull(LaunchApplications.resolveDefaultApplicationId(project, null, null));
     }
 
     @Test
     public void testNullProjectReturnsOriginal()
     {
         IApplicationManager mgr = mock(IApplicationManager.class);
-        assertEquals("", LaunchLifecycleUtils.resolveDefaultApplicationId(null, "", mgr));
+        assertEquals("", LaunchApplications.resolveDefaultApplicationId(null, "", mgr));
         // No lookup possible without a project.
         verify(mgr, never()).getDefaultApplication(any(IProject.class));
     }
@@ -128,7 +128,7 @@ public class LaunchLifecycleUtilsResolveAppTest
 
         // A lookup failure must not propagate; the original id is preserved so the
         // caller behaves exactly as it did before the fallback existed.
-        String result = LaunchLifecycleUtils.resolveDefaultApplicationId(project, "", mgr);
+        String result = LaunchApplications.resolveDefaultApplicationId(project, "", mgr);
 
         assertEquals("a getDefaultApplication failure degrades to the original id", "", result);
     }
@@ -162,7 +162,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         try
         {
             LaunchLifecycleUtils.DefaultApplicationLookup lookup =
-                LaunchLifecycleUtils.resolveDefaultApplication(project, "", mgr, 250L);
+                LaunchApplications.resolveDefaultApplication(project, "", mgr, 250L);
 
             assertTrue("a wedged read must be reported as inconclusive", lookup.inconclusive());
             assertEquals("the degraded id stays what it was given", "", lookup.id());
@@ -187,7 +187,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         // The hole the deadline fix left open. getDefaultApplication RAISES (a registered default
         // pointing at a WST server entry that is gone is what the provision delegates actually
         // raise on), the catch handed back the empty id with failure == null, so inconclusive()
-        // was false - and RunYaxunitTestsTool.deriveLaunchContext, which refuses only on
+        // was false - and YaxunitLaunchContext.deriveLaunchContext, which refuses only on
         // inconclusive(), ran the whole suite under lockFor(project, ""), a DIFFERENT mutex from
         // the one a concurrent update_database holds.
         IProject project = mock(IProject.class);
@@ -197,7 +197,7 @@ public class LaunchLifecycleUtilsResolveAppTest
             .thenThrow(new ApplicationException("the registered default no longer resolves"));
 
         LaunchLifecycleUtils.DefaultApplicationLookup lookup =
-            LaunchLifecycleUtils.resolveDefaultApplication(project, "", mgr, 30_000L);
+            LaunchApplications.resolveDefaultApplication(project, "", mgr, 30_000L);
 
         assertTrue("a raised lookup established nothing either", lookup.inconclusive());
         assertNotNull("the raise must be carried, not swallowed", lookup.failure());
@@ -223,7 +223,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         when(mgr.getDefaultApplication(project)).thenReturn(Optional.empty());
 
         LaunchLifecycleUtils.DefaultApplicationLookup lookup =
-            LaunchLifecycleUtils.resolveDefaultApplication(project, "", mgr, 30_000L);
+            LaunchApplications.resolveDefaultApplication(project, "", mgr, 30_000L);
 
         assertFalse("a measured absence is a conclusion", lookup.inconclusive());
         assertNull(lookup.failure());
@@ -240,7 +240,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         when(mgr.getDefaultApplication(project)).thenReturn(Optional.of(app));
 
         LaunchLifecycleUtils.DefaultApplicationLookup lookup =
-            LaunchLifecycleUtils.resolveDefaultApplication(project, "", mgr, 30_000L);
+            LaunchApplications.resolveDefaultApplication(project, "", mgr, 30_000L);
 
         assertFalse(lookup.inconclusive());
         assertEquals(DEFAULT_ID, lookup.id());
@@ -260,7 +260,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         when(mgr.getApplication(project, "Infobase.Agent")).thenReturn(Optional.of(app));
 
         LaunchLifecycleUtils.AttributionNames names =
-            LaunchLifecycleUtils.attributionNames(mgr, project, "Infobase.Agent");
+            LaunchAttribution.attributionNames(mgr, project, "Infobase.Agent");
 
         assertEquals("Agent Base", names.infobaseName());
         assertFalse("a concluded read is not inconclusive", names.inconclusive());
@@ -292,7 +292,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         try
         {
             LaunchLifecycleUtils.AttributionNames names =
-                LaunchLifecycleUtils.attributionNames(mgr, project, "Infobase.Wedged", 250L);
+                LaunchAttribution.attributionNames(mgr, project, "Infobase.Wedged", 250L);
 
             assertNull(names.infobaseName());
             assertNull(names.serverName());
@@ -317,7 +317,7 @@ public class LaunchLifecycleUtilsResolveAppTest
             .thenThrow(new ApplicationException("the provision delegate is unavailable"));
 
         LaunchLifecycleUtils.AttributionNames names =
-            LaunchLifecycleUtils.attributionNames(mgr, project, "Infobase.Raising");
+            LaunchAttribution.attributionNames(mgr, project, "Infobase.Raising");
 
         assertNull(names.infobaseName());
         assertNull(names.serverName());
@@ -341,7 +341,7 @@ public class LaunchLifecycleUtilsResolveAppTest
             .thenThrow(new ApplicationException("the registered default no longer resolves"));
 
         LaunchLifecycleUtils.AttributionNames names =
-            LaunchLifecycleUtils.delegateAttributionNames(config, project, mgr);
+            LaunchAttribution.delegateAttributionNames(config, project, mgr);
 
         assertTrue("an unanswered default lookup leaves the names UNKNOWN", names.inconclusive());
         assertNull(names.infobaseName());
@@ -360,7 +360,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         when(mgr.getDefaultApplication(project)).thenReturn(Optional.empty());
 
         LaunchLifecycleUtils.AttributionNames names =
-            LaunchLifecycleUtils.delegateAttributionNames(config, project, mgr);
+            LaunchAttribution.delegateAttributionNames(config, project, mgr);
 
         assertTrue(names.inconclusive());
         verify(mgr, never()).getDefaultApplication(any());
@@ -376,7 +376,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         when(mgr.getDefaultApplication(project)).thenReturn(Optional.empty());
 
         LaunchLifecycleUtils.AttributionNames names =
-            LaunchLifecycleUtils.delegateAttributionNames(config, project, mgr);
+            LaunchAttribution.delegateAttributionNames(config, project, mgr);
 
         assertFalse("a measured absence is a conclusion", names.inconclusive());
         assertNull(names.infobaseName());
@@ -394,7 +394,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         when(mgr.getApplication(project, "Infobase.Agent")).thenReturn(Optional.of(app));
 
         LaunchLifecycleUtils.AttributionNames names =
-            LaunchLifecycleUtils.delegateAttributionNames(config, project, mgr);
+            LaunchAttribution.delegateAttributionNames(config, project, mgr);
 
         assertEquals("Agent Base", names.infobaseName());
         assertFalse(names.inconclusive());
@@ -404,7 +404,7 @@ public class LaunchLifecycleUtilsResolveAppTest
     @Test
     public void testAnUnansweredLookupFactoryIsInconclusive()
     {
-        LaunchLifecycleUtils.AttributionNames names = LaunchLifecycleUtils.attributionUnanswered();
+        LaunchLifecycleUtils.AttributionNames names = LaunchAttribution.attributionUnanswered();
         assertTrue(names.inconclusive());
         assertNull(names.infobaseName());
         assertNull(names.serverName());
@@ -420,7 +420,7 @@ public class LaunchLifecycleUtilsResolveAppTest
         when(mgr.getApplication(project, "Infobase.Nameless")).thenReturn(Optional.empty());
 
         LaunchLifecycleUtils.AttributionNames names =
-            LaunchLifecycleUtils.attributionNames(mgr, project, "Infobase.Nameless");
+            LaunchAttribution.attributionNames(mgr, project, "Infobase.Nameless");
 
         assertNull(names.infobaseName());
         assertFalse("a concluded empty lookup is an answer, not a deadline", names.inconclusive());

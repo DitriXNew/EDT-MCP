@@ -6,6 +6,10 @@
 
 package com.ditrix.edt.mcp.server.utils.eventlog;
 
+import static com.ditrix.edt.mcp.server.utils.eventlog.EventLogPartitions.listAllPartitions;
+import static com.ditrix.edt.mcp.server.utils.eventlog.EventLogPartitions.newestPartition;
+import static com.ditrix.edt.mcp.server.utils.eventlog.EventLogPartitions.selectPartitions;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,8 +18,6 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
@@ -153,44 +155,6 @@ public final class EventLogReader
         }
     }
 
-    /** The mutable scan accumulator: the window buffer plus the matched/scanned/truncated totals. */
-    private static final class ScanState
-    {
-        /** The window buffer (ascending: the page itself; descending: the newest window matches). */
-        final List<EventRecord> buffer = new ArrayList<>();
-
-        /** The number of records that matched the filter so far. */
-        long matched;
-
-        /** The number of records tokenised so far. */
-        long scanned;
-
-        /** Whether the scan cap stopped the walk early. */
-        boolean truncated;
-
-        /** Complete records dropped at decoding, across the partitions read. */
-        long skipped;
-
-        /** Newest decoded record date across the partitions read ({@code 0} = none). */
-        long newestDateRaw;
-
-        /** Whether the directory's newest partition was read through to its end. */
-        boolean newestPartitionRead;
-
-        /**
-         * Whether the newest partition's last record was not decoded (cut off at its end, or a
-         * complete record that failed to decode): the date of its last decoded event is then not
-         * proof of where the log ends. A skipped record in the middle does not set this.
-         */
-        boolean newestPartitionUndecoded;
-
-        /** Whether the newest partition's last complete record was skipped (not the torn tail). */
-        boolean newestTrailingSkipped;
-
-        /** The partitions that ended inside a record, in the order read. */
-        final List<Path> incompleteParts = new ArrayList<>();
-    }
-
     private final LgfParser lgfParser;
     private final int totalScanCap;
 
@@ -227,85 +191,13 @@ public final class EventLogReader
         Predicate<EventRecord> filter = q.asPredicate();
         Window window = new Window(q);
 
-        ScanState state = scanPartitions(partitions, newestPartition, lgp, filter, q.descending, window);
+        EventLogScan state = scanPartitions(partitions, newestPartition, lgp, filter, q.descending, window);
         List<EventRecord> pageRecords = slicePage(state.buffer, q.descending, window);
         String newestIso = state.newestDateRaw > 0 ? LgpParser.toIso(state.newestDateRaw) : null;
         String modifiedIso = newestPartition == null ? null : modifiedIso(newestPartition);
-        List<String> warnings = buildWarnings(q, state, newestIso, modifiedIso, newestPartition, !partitions.isEmpty());
+        List<String> warnings = state.buildWarnings(q, newestIso, modifiedIso, newestPartition, !partitions.isEmpty());
         return new Page(pageRecords, state.matched, state.scanned, state.truncated, newestIso, modifiedIso,
             state.skipped, !state.incompleteParts.isEmpty(), warnings);
-    }
-
-    /**
-     * Builds the warnings that keep a stale, cut-short or partly undecodable log from reading as
-     * "no events". Silent when the requested window lies inside the log.
-     *
-     * @param q the query
-     * @param state the scan accumulator
-     * @param newestIso the newest decoded record date, or {@code null}
-     * @param modifiedIso the last-modified time of the newest partition, or {@code null}
-     * @param newestPartition the newest partition of the directory, or {@code null}
-     * @param anyPartitionRead whether the window selected at least one partition
-     * @return the warnings (possibly empty)
-     */
-    private static List<String> buildWarnings(EventLogQuery q, ScanState state, String newestIso,
-        String modifiedIso, Path newestPartition, boolean anyPartitionRead)
-    {
-        List<String> warnings = new ArrayList<>();
-        if (newestIso == null)
-        {
-            // Nothing selected (e.g. the window precedes the first partition) is an ordinary empty result.
-            if (anyPartitionRead)
-            {
-                warnings.add("No decodable events were found in the log files read.");
-            }
-        }
-        else if (state.newestPartitionRead && !state.newestPartitionUndecoded && q.dateFromRaw > 0
-            && q.dateFromRaw > state.newestDateRaw)
-        {
-            // The log ends before the requested window: either nothing happened or the files
-            // lack the recent tail (not flushed by 1C yet, or an outdated copy). The log dates
-            // carry no time zone; the file time is in the host's zone, hence the note.
-            // Not said when the newest partition's last record is undecoded (skipped or cut off):
-            // the newest DECODED date is then not where the log ends, and the warnings below say so.
-            warnings.add("The log ends at " + newestIso
-                + (modifiedIso == null ? "" : " (file modified " + modifiedIso + ", host time zone)")
-                + "; there are no events after it in the files read. 1C may not have flushed"
-                + " newer events to disk yet, or logDir holds an outdated copy.");
-        }
-        for (Path part : state.incompleteParts)
-        {
-            String name = String.valueOf(part.getFileName());
-            warnings.add(part.equals(newestPartition)
-                ? "Log file " + name + " ends in the middle of a record (the file may still be written to);"
-                    + " the last event may be missing or incomplete, so where the log ends is not established."
-                : "Log file " + name + " ends in the middle of a record (a truncated copy);"
-                    + " events after that point are missing.");
-        }
-        if (state.skipped > 0)
-        {
-            warnings.add(state.skipped + " record(s) could not be decoded and were skipped"
-                + (state.newestTrailingSkipped ? "; where the log ends is not established." : "."));
-        }
-        return warnings;
-    }
-
-    /**
-     * Finds the newest partition (the file the log is appended to) among the listed ones.
-     *
-     * @param all every {@code *.lgp} path, sorted by file name
-     * @return the newest partition carrying a timestamped name, or {@code null} when there is none
-     */
-    private static Path newestPartition(List<Path> all)
-    {
-        for (int i = all.size() - 1; i >= 0; i--)
-        {
-            if (parsePartitionStart(all.get(i).getFileName().toString()) != null)
-            {
-                return all.get(i);
-            }
-        }
-        return null;
     }
 
     /**
@@ -388,7 +280,7 @@ public final class EventLogReader
      * @return the accumulated scan state
      * @throws EventLogException when a partition cannot be read
      */
-    private ScanState scanPartitions(List<Path> partitions, Path newestPartition, LgpParser lgp, Predicate<EventRecord> filter,
+    private EventLogScan scanPartitions(List<Path> partitions, Path newestPartition, LgpParser lgp, Predicate<EventRecord> filter,
         boolean descending, Window window) throws EventLogException
     {
         // Window buffering, both bounded to O(offset+limit) (never the whole log):
@@ -399,7 +291,7 @@ public final class EventLogReader
         //    each partition those are folded newest-first into the buffer until it holds
         //    the first (offset+limit) newest matches. A cap-stop after the newest
         //    partitions therefore still yields the true-newest page.
-        ScanState state = new ScanState();
+        EventLogScan state = new EventLogScan();
         for (Path part : partitions)
         {
             final Deque<EventRecord> partRing = descending ? new ArrayDeque<>() : null;
@@ -411,19 +303,7 @@ public final class EventLogReader
                     bufferMatch(ev, ord, descending, partRing, state.buffer, window);
                     return true;
                 });
-                state.scanned += here.tokenized;
-                state.skipped += here.skipped;
-                if (here.incompleteTail)
-                {
-                    state.incompleteParts.add(part);
-                }
-                state.newestPartitionRead |= part.equals(newestPartition);
-                if (part.equals(newestPartition) && (here.trailingUndecodable || here.incompleteTail))
-                {
-                    state.newestPartitionUndecoded = true;
-                    state.newestTrailingSkipped = here.trailingUndecodable;
-                }
-                state.newestDateRaw = Math.max(state.newestDateRaw, here.newestDateRaw);
+                state.collect(part, newestPartition, here);
             }
             catch (IOException e)
             {
@@ -543,120 +423,4 @@ public final class EventLogReader
         return selectPartitions(listAllPartitions(logDir), fromRaw, toRaw, descending);
     }
 
-    /**
-     * Lists every {@code *.lgp} of the directory, sorted by file name (oldest first).
-     *
-     * @param logDir the log directory
-     * @return the partition paths
-     * @throws EventLogException if the directory cannot be listed
-     */
-    private static List<Path> listAllPartitions(Path logDir) throws EventLogException
-    {
-        List<Path> all = new ArrayList<>();
-        try (Stream<Path> stream = Files.list(logDir))
-        {
-            stream.filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".lgp"))
-                .forEach(all::add);
-        }
-        catch (IOException e)
-        {
-            throw new EventLogException("Failed to list log directory " + logDir + ": " + e.getMessage(), e);
-        }
-        for (Path partition : all)
-        {
-            if (Files.isSymbolicLink(partition))
-            {
-                throw new EventLogException("Linked log partitions are not supported. Use a directory with regular files.");
-            }
-        }
-        all.sort(Comparator.comparing(p -> p.getFileName().toString()));
-        return all;
-    }
-
-    /**
-     * Picks the partitions overlapping the window out of the sorted listing; see
-     * {@link #listPartitionsInRange(Path, long, long, boolean)}.
-     *
-     * @param all every {@code *.lgp} path, sorted by file name
-     * @param fromRaw inclusive window start ({@code YYYYMMDDhhmmss})
-     * @param toRaw inclusive window end ({@code YYYYMMDDhhmmss})
-     * @param descending {@code true} to return the list newest-first
-     * @return the selected partition paths
-     */
-    private static List<Path> selectPartitions(List<Path> all, long fromRaw, long toRaw, boolean descending)
-    {
-        long fromDay = (fromRaw / 1000000L) * 1000000L;
-        long toDay = (toRaw / 1000000L + 1) * 1000000L;
-        List<Path> filtered = new ArrayList<>();
-        int carryIdx = selectWindow(all, fromDay, toDay, filtered);
-        if (carryIdx >= 0)
-        {
-            Path carry = all.get(carryIdx);
-            if (filtered.isEmpty() || !filtered.get(0).equals(carry))
-            {
-                filtered.add(0, carry);
-            }
-        }
-        if (descending)
-        {
-            Collections.reverse(filtered);
-        }
-        return filtered;
-    }
-
-    /**
-     * Walks the name-sorted partitions, adding to {@code filtered} those whose start day
-     * falls inside {@code [fromDay, toDay)} and tracking the last partition starting
-     * on/before the window's first day (the carry-over candidate). Stops at the first
-     * partition starting on/after {@code toDay}; a file without a leading 14-digit
-     * timestamp is ignored.
-     *
-     * @param all every {@code *.lgp} path, sorted by file name
-     * @param fromDay the window's first day, packed ({@code YYYYMMDD000000})
-     * @param toDay the first day after the window, packed
-     * @param filtered the output collector for the in-window partitions
-     * @return the carry-over candidate index into {@code all}, or {@code -1} when there is none
-     */
-    private static int selectWindow(List<Path> all, long fromDay, long toDay, List<Path> filtered)
-    {
-        int carryIdx = -1;
-        for (int i = 0; i < all.size(); i++)
-        {
-            Long startRaw = parsePartitionStart(all.get(i).getFileName().toString());
-            if (startRaw != null)
-            {
-                if (startRaw.longValue() <= fromDay)
-                {
-                    carryIdx = i;
-                }
-                if (startRaw.longValue() >= toDay)
-                {
-                    break;
-                }
-                if (startRaw.longValue() >= fromDay)
-                {
-                    filtered.add(all.get(i));
-                }
-            }
-        }
-        return carryIdx;
-    }
-
-    /**
-     * Parses the leading 14-digit {@code YYYYMMDDhhmmss} timestamp of a partition file name.
-     *
-     * @param name the {@code *.lgp} file name
-     * @return the packed start timestamp, or {@code null} when the name does not carry one
-     */
-    private static Long parsePartitionStart(String name)
-    {
-        try
-        {
-            return Long.valueOf(name.substring(0, 14));
-        }
-        catch (RuntimeException e)
-        {
-            return null;
-        }
-    }
 }

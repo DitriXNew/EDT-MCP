@@ -5,20 +5,24 @@
  */
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModificationTarget;
+import com.ditrix.edt.mcp.server.utils.*;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 import static com.ditrix.edt.mcp.server.utils.ExternalDataSourceFixtures.*;
+
 import java.lang.reflect.Method;
+
 import org.eclipse.emf.common.util.BasicEList;
 import org.eclipse.emf.ecore.InternalEObject;
 import org.junit.Test;
+
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ExternalDataSource;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Table;
-import com.ditrix.edt.mcp.server.utils.*;
 
 public class ModifyMetadataToolExternalDataSourceTest
 {
@@ -98,7 +102,7 @@ public class ModifyMetadataToolExternalDataSourceTest
 
     @Test public void notFoundHintNamesTheEdsShapes()
     {
-        String text = ModifyMetadataTool.nodeNotFoundMessage(new ExternalDataSourceFixtures().scope(), FIELD, FIELD);
+        String text = ModificationTarget.nodeNotFoundMessage(new ExternalDataSourceFixtures().scope(), FIELD, FIELD);
         assertTrue(text, text.contains("ExternalDataSource.<X>.Table.<T>"));
         assertTrue(text, text.contains("ExternalDataSource.<X>.Function.<F>"));
     }
@@ -107,7 +111,7 @@ public class ModifyMetadataToolExternalDataSourceTest
     {
         var node = MetadataNodeResolver.resolveExisting(scope, fqn);
         assertNotNull(node);
-        Method method = ModifyMetadataTool.class.getDeclaredMethod("resolveBmFetchPlan", MetadataScope.class,
+        Method method = ModificationTarget.class.getDeclaredMethod("resolveBmFetchPlan", MetadataScope.class,
             MetadataNodeResolver.MetadataNode.class, MdObject.class, String[].class);
         method.setAccessible(true);
         return method.invoke(null, scope, node, node.object, fqn.split("\\."));

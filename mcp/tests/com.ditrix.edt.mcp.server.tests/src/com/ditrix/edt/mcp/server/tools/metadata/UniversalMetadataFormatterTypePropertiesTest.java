@@ -224,8 +224,8 @@ public class UniversalMetadataFormatterTypePropertiesTest
         string.setLength(25);
         type.setStringQualifiers(string);
         constant.setType(type);
-        assertRowInBothViews(constant, "Type", f.formatType(type)); //$NON-NLS-1$
-        assertEquals("String(25, Variable)", f.formatType(type)); //$NON-NLS-1$
+        assertRowInBothViews(constant, "Type", MetadataScalarValues.formatType(type)); //$NON-NLS-1$
+        assertEquals("String(25, Variable)", MetadataScalarValues.formatType(type)); //$NON-NLS-1$
     }
 
     @Test

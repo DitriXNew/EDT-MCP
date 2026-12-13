@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.CreationLifecycle;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
@@ -97,13 +98,13 @@ public class ValidateQueryDeadlineTest
                 assertTrue(error.contains(id));
                 assertNull(ordinary.get(id));
                 assertNull(pending.getResult());
-                assertTrue(ValidateQueryTool.activeValidationHint(validations, "Demo").contains(id));
-                assertEquals("", ValidateQueryTool.activeValidationHint(validations, "Other"));
+                assertTrue(CreationLifecycle.activeValidationHint(validations, "Demo").contains(id));
+                assertEquals("", CreationLifecycle.activeValidationHint(validations, "Other"));
                 String lock = "failed to lock resource \"Configuration\" for writing";
-                assertTrue(CreateMetadataTool.describeCreateFailure(lock, "Demo", validations).contains(id));
-                assertEquals(lock, CreateMetadataTool.describeCreateFailure(lock, "Other", validations));
+                assertTrue(CreationLifecycle.describeCreateFailure(lock, "Demo", validations).contains(id));
+                assertEquals(lock, CreationLifecycle.describeCreateFailure(lock, "Other", validations));
                 String unrelated = "failed to lock resource \"Catalog\" for writing";
-                assertEquals(unrelated, CreateMetadataTool.describeCreateFailure(unrelated, "Demo", validations));
+                assertEquals(unrelated, CreationLifecycle.describeCreateFailure(unrelated, "Demo", validations));
                 var statusTool = new GetJobStatusTool(ordinary, validations);
                 var statusParams = Map.of("jobId", id, "waitSeconds", "0");
                 assertTrue(statusTool.execute(statusParams).contains("| status | running |"));
@@ -129,7 +130,7 @@ public class ValidateQueryDeadlineTest
                 assertFalse(polled.contains("before its owning tool handed the work over"));
                 assertFalse(polled.contains("\"validationState\""));
                 assertTrue(validations.running().isEmpty());
-                assertEquals("", ValidateQueryTool.activeValidationHint(validations, "Demo"));
+                assertEquals("", CreationLifecycle.activeValidationHint(validations, "Demo"));
             }
             finally
             {

@@ -20,8 +20,8 @@ import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -32,8 +32,7 @@ import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 
 /**
- * Tool to list workspace markers - bookmarks and/or task markers (TODO / FIXME /
- * XXX / HACK) - in a single report.
+ * Tool to list workspace markers - bookmarks and/or task markers - in a single report.
  *
  * <p>Consolidates the former {@code get_bookmarks} and {@code get_tasks} tools,
  * which were mirror scans of the same Eclipse workspace markers (identical
@@ -42,8 +41,6 @@ import com.ditrix.edt.mcp.server.utils.ProjectContext;
  * marker families to scan (bookmark, task, or both); {@code priority} sub-filters
  * the task family only (a bookmark has no priority).</p>
  */
-// Task-marker tool: its Javadoc legitimately names the TODO/FIXME/XXX/HACK tags it detects.
-@SuppressWarnings({"java:S1135", "java:S1134"})
 public class GetMarkersTool implements IMcpTool
 {
     public static final String NAME = "get_markers"; //$NON-NLS-1$
@@ -191,7 +188,7 @@ public class GetMarkersTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error getting markers", e); //$NON-NLS-1$
+            Log.error("Error getting markers", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
 
@@ -341,7 +338,7 @@ public class GetMarkersTool implements IMcpTool
         }
         catch (CoreException e)
         {
-            Activator.logError("Failed to get bookmarks for: " + project.getName(), e); //$NON-NLS-1$
+            Log.error("Failed to get bookmarks for: " + project.getName(), e); //$NON-NLS-1$
         }
     }
 
@@ -398,7 +395,7 @@ public class GetMarkersTool implements IMcpTool
         }
         catch (CoreException e)
         {
-            Activator.logError("Failed to get tasks for: " + project.getName(), e); //$NON-NLS-1$
+            Log.error("Failed to get tasks for: " + project.getName(), e); //$NON-NLS-1$
         }
     }
 

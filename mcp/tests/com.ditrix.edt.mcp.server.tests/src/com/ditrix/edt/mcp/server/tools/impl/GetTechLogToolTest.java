@@ -3,15 +3,17 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.*;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.TechLogTest;
-import com.ditrix.edt.mcp.server.utils.privacy.PiiRedactor;
+import com.ditrix.edt.mcp.server.dispatch.PiiRedactor;
 import com.ditrix.edt.mcp.server.utils.privacy.PiiRule;
 import com.ditrix.edt.mcp.server.utils.privacy.PiiRuleScope;
 import com.ditrix.edt.mcp.server.utils.privacy.PiiRuleSet;
@@ -28,7 +30,7 @@ public class GetTechLogToolTest
     {
         assertEquals("get_tech_log", tool.getName()); assertEquals(ResponseType.MARKDOWN, tool.getResponseType());
         assertTrue(tool.getDescription().contains("get_tool_guide('get_tech_log')"));
-        assertTrue(com.ditrix.edt.mcp.server.protocol.ToolAnnotationClassifier.classify(tool.getName()).getReadOnlyHint());
+        assertTrue(com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier.classify(tool.getName()).getReadOnlyHint());
         assertTrue(com.google.gson.JsonParser.parseString(tool.getInputSchema()).getAsJsonObject().getAsJsonObject("properties").has("occurrenceId"));
     }
     @Test public void referenceWithoutPathAndAllSelectors()

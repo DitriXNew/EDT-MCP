@@ -1,11 +1,11 @@
 ---
 name: edt-mcp-yaxunit
-description: How to write and run YAXUnit unit tests for a 1C configuration through 1C:EDT + the EDT-MCP run_yaxunit_tests / debug_yaxunit_tests tools. Covers the three-piece setup (EDT plugin = IDE runner, YAxUnit.cfe engine in the infobase, a test extension that holds the tests), the test-module structure (ИсполняемыеСценарии + ЮТест asserts), and the run gotchas for this repo. Use when writing/running YAXUnit tests or setting YAXUnit up.
+description: How to write and run YAXUnit unit tests for a 1C configuration through 1C:EDT + the EDT-MCP run_yaxunit_tests tool, including debug mode. Covers the three-piece setup (EDT plugin = IDE runner, YAxUnit.cfe engine in the infobase, a test extension that holds the tests), the test-module structure (ИсполняемыеСценарии + ЮТест asserts), and the run gotchas for this repo. Use when writing/running YAXUnit tests or setting YAXUnit up.
 ---
 
 # EDT-MCP — YAXUnit (1C unit tests)
 
-[YAXUnit](https://github.com/bia-technologies/yaxunit) is a unit-testing framework for 1C:Enterprise (Apache-2.0, bia-technologies). Tests are written in BSL, run by the platform via the `RunUnitTests` launch parameter, and produce a JUnit report. In this repo they run headless through the MCP tools `run_yaxunit_tests` / `debug_yaxunit_tests`.
+[YAXUnit](https://github.com/bia-technologies/yaxunit) is a unit-testing framework for 1C:Enterprise (Apache-2.0, bia-technologies). Tests are written in BSL, run by the platform via the `RunUnitTests` launch parameter, and produce a JUnit report. Use `run_yaxunit_tests` for both report and debug modes. Launch and update delegates may require a visible EDT workbench.
 
 ## Three pieces — without all three the tests do NOT run
 
@@ -99,8 +99,8 @@ Unconditional: `ЮТест.Упал("why")`, `ЮТест.Пропустить("r
 
 ## Running through MCP
 
-- **`run_yaxunit_tests`** — starts a run, polls up to `timeout` seconds, returns a JUnit-Markdown report (plus `report.md`/`junit.xml` on disk). Filters (arrays; families AND-combined, values within a family OR-ed): `extensions`, `modules`, `tests` (format `Module.Method`), `tags`. With no filter — default `filter.extensions=["tests"]`. `tags` selects by the YAXUnit tags declared with `ЮТТесты.Тег(...)` — module-, suite- or test-level, case-insensitive, no exclusion syntax.
-- **`debug_yaxunit_tests`** — deprecated alias for `run_yaxunit_tests(debug=true)`. It uses the same named-job path: a short start returns the launch handle; otherwise Pending returns `jobId` for `get_job_status`. When the handle arrives, call `wait_for_break` → `get_variables` / `evaluate_expression` / `step` / `resume`. Pin to one test (`tests=["Module.Method"]`) for predictability.
+- **`run_yaxunit_tests`** — starts a named job and waits up to `timeout` seconds (default and maximum 45). A short run returns a Markdown JUnit report (plus `report.md`/`junit.xml` on disk). Filters (arrays; families AND-combined, values within a family OR-ed): `extensions`, `modules`, `tests` (format `Module.Method`), `tags`. With no filter — default `filter.extensions=["tests"]`. `tags` selects by the YAXUnit tags declared with `ЮТТесты.Тег(...)` — module-, suite- or test-level, case-insensitive, no exclusion syntax.
+- **`run_yaxunit_tests(debug=true)`** — set a breakpoint first and select one test with `tests=["Module.Method"]`. Poll a Pending response via `get_job_status` until the launch handle arrives. Then call `wait_for_break`, inspect variables or step, and resume. The handle confirms a queued launch. Read `junitXml` after execution for the verdict. See the [debug procedure](../edt-mcp-testing/references/launch/run_yaxunit_tests.md#debug-a-single-test).
 
 ### Repo gotchas
 
@@ -110,7 +110,7 @@ Unconditional: `ЮТест.Упал("why")`, `ЮТест.Пропустить("r
 - **The EDT extension project is named `<base>.<extName>`** (e.g. `TestConfiguration.tests`) — use this name in `revalidate_objects`/`get_project_errors`/`get_module_structure`. But `filter.extensions` takes the *extension configuration* name (`tests`).
 - **Expected EDT warnings** (NOT errors, the run is unaffected): `Variable 'ЮТест'/'ЮТТесты' is not defined` — the engine isn't in the EDT workspace, it resolves at runtime from the loaded `.cfe`; `common-module-type` — a BSP-style opinion about a server module's context flags, inapplicable to test modules.
 - The MCP client call timeout may be shorter than the run — set a small `timeout` (≈30). On `Pending`, keep the returned `jobId` and poll `get_job_status`; do not reconstruct the start arguments to address a known run. A repeated start is only a live duplicate guard, not the polling interface.
-- To stop a live run, preview with `cancel_job(jobId=...)` first. Confirmed YAXUnit cancellation kills the client but does **not** roll back the infobase; the report is partial or absent. A committed non-YAXUnit job without an owner-declared cancellation capability remains `alreadyCommitted`.
+- To stop a live run, preview with `cancel_job(jobId=...)` first. Confirmed YAXUnit cancellation kills the client but does **not** roll back the infobase; the report is partial or absent. After the debug job returns a launch handle, use `terminate_launch` for the running session.
 
 ## Example in the repo
 

@@ -5,18 +5,19 @@
  */
 package com.ditrix.edt.mcp.server.transport;
 
-import com.ditrix.edt.mcp.server.utils.FileUrls;
-import com.ditrix.edt.mcp.server.utils.Log;
-
 import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.osgi.service.datalocation.Location;
-import com.ditrix.edt.mcp.server.Activator;
+
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.utils.FileUrls;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.ipc.EndpointRegistry;
 import com.ditrix.edt.mcp.server.ipc.PrivatePaths;
 
@@ -25,9 +26,6 @@ public final class StdioPluginSupport
 {
     /** The running listener; replaced only under the class lock, read lock-free by {@link #isIpcRunning}. */
     private static final AtomicReference<IpcListener> LISTENER = new AtomicReference<>();
-    // ABI 1 is the original current/previous/<sha256>.jar layout. Keep the entry unchanged
-    // until an incompatible runtime contract requires a new ABI namespace.
-    private static final String RUNTIME_NAME_PATTERN = "[a-f0-9]{64}\\.jar";
     private StdioPluginSupport() { }
 
     public static synchronized void start()
@@ -41,8 +39,8 @@ public final class StdioPluginSupport
             Path workspace = realLocation(Platform.getInstanceLocation(), "instance");
             LISTENER.set(new IpcListener(new EndpointRegistry(EndpointRegistry.privateDirectory(
                 EndpointRegistry.userDirectory().resolve("ipc")), workspace),
-                Activator.getDefault().getBundle().getVersion().toString(), bootstrap));
-            Activator.logInfo("EDT MCP IPC listener started for " + workspace);
+                PluginState.current().getBundle().getVersion().toString(), bootstrap));
+            Log.info("EDT MCP IPC listener started for " + workspace);
         }
         catch (Exception e) { Log.warning("Cannot start EDT MCP IPC listener (" + e.getClass().getSimpleName() + "); HTTP is unaffected.", e); }
     }
@@ -55,7 +53,7 @@ public final class StdioPluginSupport
         IpcListener current = LISTENER.getAndSet(null);
         if (current != null)
         {
-            try { current.close(); } catch (IOException e) { Activator.logError("Cannot close EDT MCP IPC listener", e); }
+            try { current.close(); } catch (IOException e) { Log.error("Cannot close EDT MCP IPC listener", e); }
         }
     }
 
@@ -89,52 +87,23 @@ public final class StdioPluginSupport
             String current = hash + ".jar";
             Path currentPointer = directory.resolve("current");
             Path previousPointer = directory.resolve("previous");
-            String previous = runtimePointer(currentPointer);
+            String previous = RuntimeFiles.runtimePointer(currentPointer);
             // Re-extracting the same build must not discard the preceding generation.
-            if (current.equals(previous)) { previous = runtimePointer(previousPointer); }
+            if (current.equals(previous)) { previous = RuntimeFiles.runtimePointer(previousPointer); }
             writeJar(directory.resolve(current), runtime);
             EndpointRegistry.atomicWrite(previousPointer, previous == null ? "" : previous + "\n");
             EndpointRegistry.atomicWrite(currentPointer, current + "\n");
             // Publish compatible runtime updates before touching the stable entry. A preloaded
             // or locked ABI 1 entry must continue to discover the new runtime through current.
             try { writeEntry.write(destination, entry); }
-            finally { cleanupRuntimes(directory, current, previous, delete); }
+            finally { RuntimeFiles.cleanupRuntimes(directory, current, previous, delete); }
             return destination;
         }
     }
 
-    private static String runtimePointer(Path pointer) throws IOException
-    {
-        if (!Files.exists(pointer, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return null; }
-        PrivatePaths.verifyFile(pointer);
-        String name = Files.readString(pointer).trim();
-        return name.matches(RUNTIME_NAME_PATTERN) ? name : null;
-    }
-
-    private static void cleanupRuntimes(Path directory, String current, String previous, RuntimeDelete delete)
-    {
-        try
-        {
-            PrivatePaths.verifyDirectory(directory);
-            try (var files = Files.newDirectoryStream(directory))
-            {
-                for (Path file : files)
-                {
-                    String name = file.getFileName().toString();
-                    if (!name.matches(RUNTIME_NAME_PATTERN) || name.equals(current) || name.equals(previous)) { continue; }
-                    try { PrivatePaths.verifyFile(file); delete.delete(file); }
-                    catch (IOException e)
-                    { Log.debug("Cannot remove obsolete stdio runtime " + name + " (" + e.getClass().getSimpleName() + ")"); }
-                }
-            }
-        }
-        catch (IOException | java.nio.file.DirectoryIteratorException e)
-        { Log.debug("Cannot enumerate obsolete stdio runtimes (" + e.getClass().getSimpleName() + ")"); }
-    }
-
     private static byte[] embedded(String name) throws IOException
     {
-        var entry = Activator.getDefault().getBundle().getEntry("bootstrap/" + name);
+        var entry = PluginState.current().getBundle().getEntry("bootstrap/" + name);
         if (entry == null) { throw new IOException("This plugin build has no embedded " + name); }
         try (var input = entry.openStream()) { return input.readAllBytes(); }
     }
@@ -178,5 +147,42 @@ public final class StdioPluginSupport
             "mcpServers", java.util.Map.of("edt", java.util.Map.of("type", "stdio",
                 "command", windows ? install.resolve("1cedtc.exe").toString()
                     : Path.of(System.getProperty("java.home"), "bin", "java").toString(), "args", arguments))));
+    }
+
+    /** Generation pointers and cleanup under the bootstrap extraction lock. */
+    private static final class RuntimeFiles
+    {
+        // ABI 1 is the original current/previous/<sha256>.jar layout. Keep the entry unchanged
+        // until an incompatible runtime contract requires a new ABI namespace.
+        private static final String RUNTIME_NAME_PATTERN = "[a-f0-9]{64}\\.jar";
+
+        private static String runtimePointer(Path pointer) throws IOException
+        {
+            if (!Files.exists(pointer, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return null; }
+            PrivatePaths.verifyFile(pointer);
+            String name = Files.readString(pointer).trim();
+            return name.matches(RUNTIME_NAME_PATTERN) ? name : null;
+        }
+
+        private static void cleanupRuntimes(Path directory, String current, String previous, RuntimeDelete delete)
+        {
+            try
+            {
+                PrivatePaths.verifyDirectory(directory);
+                try (var files = Files.newDirectoryStream(directory))
+                {
+                    for (Path file : files)
+                    {
+                        String name = file.getFileName().toString();
+                        if (!name.matches(RUNTIME_NAME_PATTERN) || name.equals(current) || name.equals(previous)) { continue; }
+                        try { PrivatePaths.verifyFile(file); delete.delete(file); }
+                        catch (IOException e)
+                        { Log.debug("Cannot remove obsolete stdio runtime " + name + " (" + e.getClass().getSimpleName() + ")"); }
+                    }
+                }
+            }
+            catch (IOException | java.nio.file.DirectoryIteratorException e)
+            { Log.debug("Cannot enumerate obsolete stdio runtimes (" + e.getClass().getSimpleName() + ")"); }
+        }
     }
 }

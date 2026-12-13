@@ -23,10 +23,11 @@ import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.dialogs.ElementListSelectionDialog;
 import org.eclipse.ui.handlers.HandlerUtil;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.groups.GroupServices;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.groups.IGroupService;
 import com.ditrix.edt.mcp.server.groups.model.Group;
-import com.ditrix.edt.mcp.server.tags.TagUtils;
+import com.ditrix.edt.mcp.server.navigator.NavigatorObjects;
 
 /**
  * Handler for the "Add to Group..." command.
@@ -50,7 +51,7 @@ public class AddToGroupHandler extends AbstractHandler {
         // Check if any selected object is a top-level object
         for (Object element : structuredSelection.toList()) {
             if (element instanceof EObject eObject) {
-                String fqn = TagUtils.extractFqn(eObject);
+                String fqn = NavigatorObjects.extractFqn(eObject);
                 if (fqn != null) {
                     String[] parts = fqn.split("\\.");
                     if (parts.length == 2) {
@@ -84,7 +85,7 @@ public class AddToGroupHandler extends AbstractHandler {
         }
 
         // Get groups filtered by object type
-        IGroupService service = Activator.getGroupServiceStatic();
+        IGroupService service = GroupServices.current();
         List<Group> matchingGroups = findMatchingGroups(service, selected.project, selected.objectType);
 
         if (matchingGroups.isEmpty()) {
@@ -104,7 +105,7 @@ public class AddToGroupHandler extends AbstractHandler {
         int failCount = 0;
 
         for (EObject eObject : selected.objects) {
-            String fqn = TagUtils.extractFqn(eObject);
+            String fqn = NavigatorObjects.extractFqn(eObject);
             if (fqn != null) {
                 try {
                     boolean added = service.addObjectToGroup(selected.project, fqn, targetGroup.getFullPath());
@@ -114,7 +115,7 @@ public class AddToGroupHandler extends AbstractHandler {
                         failCount++;
                     }
                 } catch (Exception e) {
-                    Activator.logError("Failed to add " + fqn + " to group", e);
+                    Log.error("Failed to add " + fqn + " to group", e);
                     failCount++;
                 }
             }
@@ -144,7 +145,7 @@ public class AddToGroupHandler extends AbstractHandler {
             EObject eObject = (EObject) element;
             selectedObjects.add(eObject);
             if (project == null) {
-                project = TagUtils.extractProject(eObject);
+                project = NavigatorObjects.extractProject(eObject);
             }
             if (objectType == null) {
                 objectType = type; // e.g., "Catalog"
@@ -164,7 +165,7 @@ public class AddToGroupHandler extends AbstractHandler {
         if (!(element instanceof EObject eObject)) {
             return null;
         }
-        String fqn = TagUtils.extractFqn(eObject);
+        String fqn = NavigatorObjects.extractFqn(eObject);
         if (fqn == null) {
             return null;
         }

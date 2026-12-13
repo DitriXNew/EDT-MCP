@@ -57,20 +57,20 @@ public class McpHistoryViewFilterTest
     public void testStatKeyUsesToolNameForToolsCall()
     {
         assertEquals("get_metadata", //$NON-NLS-1$
-            McpHistoryView.statKey(record(McpConstants.METHOD_TOOLS_CALL, "get_metadata", TS, 5))); //$NON-NLS-1$
+            HistoryFilters.statKey(record(McpConstants.METHOD_TOOLS_CALL, "get_metadata", TS, 5))); //$NON-NLS-1$
     }
 
     @Test
     public void testStatKeyFallsBackToMethodWhenToolBlank()
     {
         assertEquals(McpConstants.METHOD_TOOLS_CALL,
-            McpHistoryView.statKey(record(McpConstants.METHOD_TOOLS_CALL, "   ", TS, 5))); //$NON-NLS-1$
+            HistoryFilters.statKey(record(McpConstants.METHOD_TOOLS_CALL, "   ", TS, 5))); //$NON-NLS-1$
     }
 
     @Test
     public void testStatKeyUsesMethodForNonToolsCall()
     {
-        assertEquals("tools/list", McpHistoryView.statKey(record("tools/list", null, TS, 5))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("tools/list", HistoryFilters.statKey(record("tools/list", null, TS, 5))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -79,7 +79,7 @@ public class McpHistoryViewFilterTest
         // Mirror StatsAggregator.keyOf: a record with no method falls into the
         // "(unknown)" bucket so the substring filter lines up with the stats rows.
         assertEquals(StatsAggregator.NON_TOOL_METHODS_KEY,
-            McpHistoryView.statKey(record(null, null, TS, 5)));
+            HistoryFilters.statKey(record(null, null, TS, 5)));
     }
 
     // -------------------------------------------------------------------- isError
@@ -87,10 +87,10 @@ public class McpHistoryViewFilterTest
     @Test
     public void testIsErrorClassifiesResponse()
     {
-        assertFalse(McpHistoryView.isError(null));
-        assertFalse(McpHistoryView.isError(record("tools/list", null, TS, 0, OK))); //$NON-NLS-1$
-        assertTrue(McpHistoryView.isError(record("tools/list", null, TS, 0, RPC_ERROR))); //$NON-NLS-1$
-        assertTrue(McpHistoryView.isError(record(McpConstants.METHOD_TOOLS_CALL, "x", TS, 0, TOOL_ERROR))); //$NON-NLS-1$
+        assertFalse(HistoryFilters.isError(null));
+        assertFalse(HistoryFilters.isError(record("tools/list", null, TS, 0, OK))); //$NON-NLS-1$
+        assertTrue(HistoryFilters.isError(record("tools/list", null, TS, 0, RPC_ERROR))); //$NON-NLS-1$
+        assertTrue(HistoryFilters.isError(record(McpConstants.METHOD_TOOLS_CALL, "x", TS, 0, TOOL_ERROR))); //$NON-NLS-1$
     }
 
     // -------------------------------------------------------- renderEscapedNewlines
@@ -99,8 +99,8 @@ public class McpHistoryViewFilterTest
     public void testRenderEscapedNewlinesUnescapesGenuineBreaks()
     {
         // A JSON-encoded \n / \r\n newline becomes a real line break in the detail pane.
-        assertEquals("a\nb", McpHistoryView.renderEscapedNewlines("a\\nb")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("a\nb", McpHistoryView.renderEscapedNewlines("a\\r\\nb")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("a\nb", HistoryDetailPane.renderEscapedNewlines("a\\nb")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("a\nb", HistoryDetailPane.renderEscapedNewlines("a\\r\\nb")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -108,10 +108,10 @@ public class McpHistoryViewFilterTest
     {
         // A JSON-encoded escaped backslash followed by 'n' (a Windows path such as
         // "C:\\node") must NOT be turned into a spurious line break.
-        assertEquals("C:\\\\node", McpHistoryView.renderEscapedNewlines("C:\\\\node")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("C:\\\\node", HistoryDetailPane.renderEscapedNewlines("C:\\\\node")); //$NON-NLS-1$ //$NON-NLS-2$
         // An escaped backslash immediately followed by a genuine newline escape keeps
         // the backslash pair and still breaks the line at the newline.
-        assertEquals("x\\\\\ny", McpHistoryView.renderEscapedNewlines("x\\\\\\ny")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("x\\\\\ny", HistoryDetailPane.renderEscapedNewlines("x\\\\\\ny")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ------------------------------------------------------------ matchesFilters
@@ -119,7 +119,7 @@ public class McpHistoryViewFilterTest
     @Test
     public void testNullRecordNeverMatches()
     {
-        assertFalse(McpHistoryView.matchesFilters(null, false, null, false, 0, false,
+        assertFalse(HistoryFilters.matchesFilters(null, false, null, false, 0, false,
             Long.MIN_VALUE, Long.MAX_VALUE));
     }
 
@@ -127,7 +127,7 @@ public class McpHistoryViewFilterTest
     public void testNoFiltersMatchesEverything()
     {
         McpCallRecord r = record("initialize", null, TS, 0); //$NON-NLS-1$
-        assertTrue(McpHistoryView.matchesFilters(r, false, null, false, 0, false,
+        assertTrue(HistoryFilters.matchesFilters(r, false, null, false, 0, false,
             Long.MIN_VALUE, Long.MAX_VALUE));
     }
 
@@ -136,9 +136,9 @@ public class McpHistoryViewFilterTest
     {
         McpCallRecord other = record("tools/list", null, TS, 0); //$NON-NLS-1$
         McpCallRecord call = record(McpConstants.METHOD_TOOLS_CALL, "get_metadata", TS, 0); //$NON-NLS-1$
-        assertFalse(McpHistoryView.matchesFilters(other, true, null, false, 0, false,
+        assertFalse(HistoryFilters.matchesFilters(other, true, null, false, 0, false,
             Long.MIN_VALUE, Long.MAX_VALUE));
-        assertTrue(McpHistoryView.matchesFilters(call, true, null, false, 0, false,
+        assertTrue(HistoryFilters.matchesFilters(call, true, null, false, 0, false,
             Long.MIN_VALUE, Long.MAX_VALUE));
     }
 
@@ -148,21 +148,21 @@ public class McpHistoryViewFilterTest
         McpCallRecord meta = record(McpConstants.METHOD_TOOLS_CALL, "get_metadata", TS, 0); //$NON-NLS-1$
         McpCallRecord list = record("tools/list", null, TS, 0); //$NON-NLS-1$
         // A substring of the tool key matches (tools/call keys on the tool name).
-        assertTrue(McpHistoryView.matchesFilters(meta, false, "metadata", false, 0, false, //$NON-NLS-1$
+        assertTrue(HistoryFilters.matchesFilters(meta, false, "metadata", false, 0, false, //$NON-NLS-1$
             Long.MIN_VALUE, Long.MAX_VALUE));
         // Case-insensitive on both sides.
-        assertTrue(McpHistoryView.matchesFilters(meta, false, "META", false, 0, false, //$NON-NLS-1$
+        assertTrue(HistoryFilters.matchesFilters(meta, false, "META", false, 0, false, //$NON-NLS-1$
             Long.MIN_VALUE, Long.MAX_VALUE));
         // A non-matching substring excludes the row.
-        assertFalse(McpHistoryView.matchesFilters(list, false, "metadata", false, 0, false, //$NON-NLS-1$
+        assertFalse(HistoryFilters.matchesFilters(list, false, "metadata", false, 0, false, //$NON-NLS-1$
             Long.MIN_VALUE, Long.MAX_VALUE));
         // For a non-tools/call the key is the method, so the substring is matched there.
-        assertTrue(McpHistoryView.matchesFilters(list, false, "LIST", false, 0, false, //$NON-NLS-1$
+        assertTrue(HistoryFilters.matchesFilters(list, false, "LIST", false, 0, false, //$NON-NLS-1$
             Long.MIN_VALUE, Long.MAX_VALUE));
         // Null/blank means "no text filter" -> keep everything.
-        assertTrue(McpHistoryView.matchesFilters(list, false, null, false, 0, false,
+        assertTrue(HistoryFilters.matchesFilters(list, false, null, false, 0, false,
             Long.MIN_VALUE, Long.MAX_VALUE));
-        assertTrue(McpHistoryView.matchesFilters(list, false, "   ", false, 0, false, //$NON-NLS-1$
+        assertTrue(HistoryFilters.matchesFilters(list, false, "   ", false, 0, false, //$NON-NLS-1$
             Long.MIN_VALUE, Long.MAX_VALUE));
     }
 
@@ -173,14 +173,14 @@ public class McpHistoryViewFilterTest
         McpCallRecord rpcError = record("tools/list", null, TS, 0, RPC_ERROR); //$NON-NLS-1$
         McpCallRecord toolError = record(McpConstants.METHOD_TOOLS_CALL, "get_metadata", TS, 0, TOOL_ERROR); //$NON-NLS-1$
         // errorsOnly off -> outcome is ignored.
-        assertTrue(McpHistoryView.matchesFilters(ok, false, null, false, 0, false,
+        assertTrue(HistoryFilters.matchesFilters(ok, false, null, false, 0, false,
             Long.MIN_VALUE, Long.MAX_VALUE));
         // errorsOnly on -> OK excluded, errors kept.
-        assertFalse(McpHistoryView.matchesFilters(ok, false, null, true, 0, false,
+        assertFalse(HistoryFilters.matchesFilters(ok, false, null, true, 0, false,
             Long.MIN_VALUE, Long.MAX_VALUE));
-        assertTrue(McpHistoryView.matchesFilters(rpcError, false, null, true, 0, false,
+        assertTrue(HistoryFilters.matchesFilters(rpcError, false, null, true, 0, false,
             Long.MIN_VALUE, Long.MAX_VALUE));
-        assertTrue(McpHistoryView.matchesFilters(toolError, false, null, true, 0, false,
+        assertTrue(HistoryFilters.matchesFilters(toolError, false, null, true, 0, false,
             Long.MIN_VALUE, Long.MAX_VALUE));
     }
 
@@ -188,11 +188,11 @@ public class McpHistoryViewFilterTest
     public void testMinDurationIsInclusiveLowerBound()
     {
         McpCallRecord r = record("tools/list", null, TS, 100); //$NON-NLS-1$
-        assertTrue(McpHistoryView.matchesFilters(r, false, null, false, 100, false,
+        assertTrue(HistoryFilters.matchesFilters(r, false, null, false, 100, false,
             Long.MIN_VALUE, Long.MAX_VALUE));
-        assertTrue(McpHistoryView.matchesFilters(r, false, null, false, 99, false,
+        assertTrue(HistoryFilters.matchesFilters(r, false, null, false, 99, false,
             Long.MIN_VALUE, Long.MAX_VALUE));
-        assertFalse(McpHistoryView.matchesFilters(r, false, null, false, 101, false,
+        assertFalse(HistoryFilters.matchesFilters(r, false, null, false, 101, false,
             Long.MIN_VALUE, Long.MAX_VALUE));
     }
 
@@ -201,15 +201,15 @@ public class McpHistoryViewFilterTest
     {
         McpCallRecord r = record("tools/list", null, 5_000L, 0); //$NON-NLS-1$
         // Inside [4000, 6000].
-        assertTrue(McpHistoryView.matchesFilters(r, false, null, false, 0, true, 4_000L, 6_000L));
+        assertTrue(HistoryFilters.matchesFilters(r, false, null, false, 0, true, 4_000L, 6_000L));
         // On the inclusive bounds.
-        assertTrue(McpHistoryView.matchesFilters(r, false, null, false, 0, true, 5_000L, 5_000L));
+        assertTrue(HistoryFilters.matchesFilters(r, false, null, false, 0, true, 5_000L, 5_000L));
         // Below the lower bound.
-        assertFalse(McpHistoryView.matchesFilters(r, false, null, false, 0, true, 6_000L, 7_000L));
+        assertFalse(HistoryFilters.matchesFilters(r, false, null, false, 0, true, 6_000L, 7_000L));
         // Above the upper bound.
-        assertFalse(McpHistoryView.matchesFilters(r, false, null, false, 0, true, 1_000L, 4_000L));
+        assertFalse(HistoryFilters.matchesFilters(r, false, null, false, 0, true, 1_000L, 4_000L));
         // intervalOn == false -> the window is ignored even though it would exclude.
-        assertTrue(McpHistoryView.matchesFilters(r, false, null, false, 0, false, 6_000L, 7_000L));
+        assertTrue(HistoryFilters.matchesFilters(r, false, null, false, 0, false, 6_000L, 7_000L));
     }
 
     @Test
@@ -218,12 +218,12 @@ public class McpHistoryViewFilterTest
         McpCallRecord r =
             record(McpConstants.METHOD_TOOLS_CALL, "get_metadata", 5_000L, 120, TOOL_ERROR); //$NON-NLS-1$
         // All five filters satisfied.
-        assertTrue(McpHistoryView.matchesFilters(r, true, "meta", true, 100, true, 4_000L, 6_000L)); //$NON-NLS-1$
+        assertTrue(HistoryFilters.matchesFilters(r, true, "meta", true, 100, true, 4_000L, 6_000L)); //$NON-NLS-1$
         // One failing filter (duration) fails the whole predicate.
-        assertFalse(McpHistoryView.matchesFilters(r, true, "meta", true, 200, true, 4_000L, 6_000L)); //$NON-NLS-1$
+        assertFalse(HistoryFilters.matchesFilters(r, true, "meta", true, 200, true, 4_000L, 6_000L)); //$NON-NLS-1$
         // The errors-only filter fails the whole predicate on an OK record.
         McpCallRecord ok =
             record(McpConstants.METHOD_TOOLS_CALL, "get_metadata", 5_000L, 120, OK); //$NON-NLS-1$
-        assertFalse(McpHistoryView.matchesFilters(ok, true, "meta", true, 100, true, 4_000L, 6_000L)); //$NON-NLS-1$
+        assertFalse(HistoryFilters.matchesFilters(ok, true, "meta", true, 100, true, 4_000L, 6_000L)); //$NON-NLS-1$
     }
 }

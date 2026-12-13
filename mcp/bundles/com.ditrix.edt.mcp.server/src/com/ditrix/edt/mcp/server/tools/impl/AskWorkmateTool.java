@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 import org.eclipse.core.resources.IProject;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
@@ -583,7 +584,7 @@ public class AskWorkmateTool implements IMcpTool
         }
         try
         {
-            return JsonUtils.extractStrictInt(params, key, 1, 1, Integer.MAX_VALUE);
+            return JsonNumbers.extractStrictInt(params, key, 1, 1, Integer.MAX_VALUE);
         }
         catch (IllegalArgumentException e)
         {

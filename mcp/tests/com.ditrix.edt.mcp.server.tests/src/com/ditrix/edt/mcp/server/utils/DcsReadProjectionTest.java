@@ -16,6 +16,8 @@ import java.util.regex.Pattern;
 import org.eclipse.emf.ecore.EObject;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 import com._1c.g5.v8.dt.dcs.model.core.DataCompositionField;
 import com._1c.g5.v8.dt.dcs.model.core.DataCompositionParameter;
 import com._1c.g5.v8.dt.dcs.model.core.LocalString;
@@ -52,7 +54,6 @@ import com._1c.g5.v8.dt.dcs.model.settings.SettingsParameterValue;
 import com._1c.g5.v8.dt.dcs.model.settings.SettingsVariant;
 import com._1c.g5.v8.dt.form.model.DynamicListExtInfo;
 import com._1c.g5.v8.dt.form.model.FormFactory;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.utils.DcsTargetResolver.TargetKind;
 import com.google.gson.JsonParser;
 
@@ -435,7 +436,7 @@ public class DcsReadProjectionTest
         assertTrue(page.markdown(), page.markdown().contains(
             "**Stopped by:** serialized character budget")); //$NON-NLS-1$
         int finalClientCharacters = 34 + page.markdown().length()
-            + McpProtocolHandler.MAX_MARKDOWN_USER_SIGNAL_AUGMENTATION_CHARS;
+            + McpConstants.MAX_MARKDOWN_USER_SIGNAL_AUGMENTATION_CHARS;
         assertTrue(page.markdown(), finalClientCharacters <= OutputSizeGuard.MAX_CONTENT_CHARS);
     }
 

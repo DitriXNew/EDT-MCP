@@ -433,7 +433,7 @@ public class DcsStructureReaderTest
         DataCompositionSelectedFields selection = settingsFactory().createDataCompositionSelectedFields();
         selection.getItems().add(selectedField);
 
-        String rendered = DcsStructureReader.renderSelection(selection, "en"); //$NON-NLS-1$
+        String rendered = DcsDefaultOutline.renderSelection(selection, "en"); //$NON-NLS-1$
         assertTrue(rendered.contains("### Selection")); //$NON-NLS-1$
         assertTrue(rendered.contains("Description")); //$NON-NLS-1$
         assertTrue(rendered.contains("(title: Description)")); //$NON-NLS-1$
@@ -443,9 +443,9 @@ public class DcsStructureReaderTest
     @Test
     public void testRenderSelectionEmptyIsEmptyString()
     {
-        assertTrue(DcsStructureReader.renderSelection(null, "en").isEmpty()); //$NON-NLS-1$
+        assertTrue(DcsDefaultOutline.renderSelection(null, "en").isEmpty()); //$NON-NLS-1$
         DataCompositionSelectedFields emptySelection = settingsFactory().createDataCompositionSelectedFields();
-        assertTrue(DcsStructureReader.renderSelection(emptySelection, "en").isEmpty()); //$NON-NLS-1$
+        assertTrue(DcsDefaultOutline.renderSelection(emptySelection, "en").isEmpty()); //$NON-NLS-1$
     }
 
     @Test
@@ -458,7 +458,7 @@ public class DcsStructureReaderTest
         DataCompositionSelectedFields selection = settingsFactory().createDataCompositionSelectedFields();
         selection.getItems().add(selectedField);
 
-        String rendered = DcsStructureReader.renderSelection(selection, "en"); //$NON-NLS-1$
+        String rendered = DcsDefaultOutline.renderSelection(selection, "en"); //$NON-NLS-1$
         assertTrue("a disabled selected field must be flagged", rendered.contains("[not used]")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -477,7 +477,7 @@ public class DcsStructureReaderTest
         DataCompositionSelectedFields selection = settingsFactory().createDataCompositionSelectedFields();
         selection.getItems().add(group);
 
-        String rendered = DcsStructureReader.renderSelection(selection, "en"); //$NON-NLS-1$
+        String rendered = DcsDefaultOutline.renderSelection(selection, "en"); //$NON-NLS-1$
         assertTrue("the group's own field must be present", rendered.contains("GroupField")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("a group item must be marked as such", rendered.contains("(group)")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the nested child must be rendered too", rendered.contains("Description")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -490,7 +490,7 @@ public class DcsStructureReaderTest
         DataCompositionSelectedFields selection = settingsFactory().createDataCompositionSelectedFields();
         selection.getItems().add(auto);
 
-        String rendered = DcsStructureReader.renderSelection(selection, "en"); //$NON-NLS-1$
+        String rendered = DcsDefaultOutline.renderSelection(selection, "en"); //$NON-NLS-1$
         assertTrue("a DataCompositionAuto* item must render the auto-fields marker", //$NON-NLS-1$
             rendered.contains("_(auto fields)_")); //$NON-NLS-1$
     }
@@ -519,7 +519,7 @@ public class DcsStructureReaderTest
         filter.getItems().add(topCondition);
         filter.getItems().add(group);
 
-        String rendered = DcsStructureReader.renderFilter(filter);
+        String rendered = DcsDefaultOutline.renderFilter(filter);
         assertTrue(rendered.contains("### Filter")); //$NON-NLS-1$
         assertTrue("the left field of the top-level condition must be present", //$NON-NLS-1$
             rendered.contains("Quantity")); //$NON-NLS-1$
@@ -533,8 +533,8 @@ public class DcsStructureReaderTest
     @Test
     public void testRenderFilterEmptyIsEmptyString()
     {
-        assertTrue(DcsStructureReader.renderFilter(null).isEmpty());
-        assertTrue(DcsStructureReader.renderFilter(settingsFactory().createDataCompositionFilter()).isEmpty());
+        assertTrue(DcsDefaultOutline.renderFilter(null).isEmpty());
+        assertTrue(DcsDefaultOutline.renderFilter(settingsFactory().createDataCompositionFilter()).isEmpty());
     }
 
     @Test
@@ -549,7 +549,7 @@ public class DcsStructureReaderTest
         DataCompositionFilter filter = settingsFactory().createDataCompositionFilter();
         filter.getItems().add(condition);
 
-        String rendered = DcsStructureReader.renderFilter(filter);
+        String rendered = DcsDefaultOutline.renderFilter(filter);
         assertTrue("with no right-hand value the line must end right after the comparison literal", //$NON-NLS-1$
             rendered.contains("- Quantity GREATER\n")); //$NON-NLS-1$
     }
@@ -565,7 +565,7 @@ public class DcsStructureReaderTest
         DataCompositionOrder order = settingsFactory().createDataCompositionOrder();
         order.getItems().add(orderItem);
 
-        String rendered = DcsStructureReader.renderOrder(order);
+        String rendered = DcsDefaultOutline.renderOrder(order);
         assertTrue(rendered.contains("### Order")); //$NON-NLS-1$
         assertTrue(rendered.contains("Description")); //$NON-NLS-1$
         assertTrue(rendered.contains("ASC")); //$NON-NLS-1$
@@ -575,8 +575,8 @@ public class DcsStructureReaderTest
     @Test
     public void testRenderOrderEmptyIsEmptyString()
     {
-        assertTrue(DcsStructureReader.renderOrder(null).isEmpty());
-        assertTrue(DcsStructureReader.renderOrder(settingsFactory().createDataCompositionOrder()).isEmpty());
+        assertTrue(DcsDefaultOutline.renderOrder(null).isEmpty());
+        assertTrue(DcsDefaultOutline.renderOrder(settingsFactory().createDataCompositionOrder()).isEmpty());
     }
 
     @Test
@@ -590,7 +590,7 @@ public class DcsStructureReaderTest
         DataCompositionOrder order = settingsFactory().createDataCompositionOrder();
         order.getItems().add(orderItem);
 
-        String rendered = DcsStructureReader.renderOrder(order);
+        String rendered = DcsDefaultOutline.renderOrder(order);
         assertTrue(rendered.contains("DESC")); //$NON-NLS-1$
         assertTrue("a disabled order item must be flagged", rendered.contains("[not used]")); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -602,7 +602,7 @@ public class DcsStructureReaderTest
         DataCompositionOrder order = settingsFactory().createDataCompositionOrder();
         order.getItems().add(auto);
 
-        String rendered = DcsStructureReader.renderOrder(order);
+        String rendered = DcsDefaultOutline.renderOrder(order);
         assertTrue("a DataCompositionAuto* item must render the auto-order marker", //$NON-NLS-1$
             rendered.contains("_(auto order)_")); //$NON-NLS-1$
     }

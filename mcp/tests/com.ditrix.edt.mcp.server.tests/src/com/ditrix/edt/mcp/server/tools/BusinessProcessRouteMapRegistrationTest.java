@@ -4,9 +4,10 @@ package com.ditrix.edt.mcp.server.tools;
 import static org.junit.Assert.*;
 
 import org.junit.Test;
+
 import com.ditrix.edt.mcp.server.preferences.ToolGroup;
 import com.ditrix.edt.mcp.server.preferences.ToolPreset;
-import com.ditrix.edt.mcp.server.protocol.ToolAnnotationClassifier;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 
 public class BusinessProcessRouteMapRegistrationTest

@@ -14,7 +14,7 @@ import org.junit.Test;
 import com.ditrix.edt.mcp.server.ToolAnswers;
 import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.McpSessionRegistry;
 import com.ditrix.edt.mcp.server.transport.McpHttpHandler.Route;
 
@@ -36,7 +36,7 @@ public class McpHttpHandlerTest
     {
         var registry = com.ditrix.edt.mcp.server.tools.McpToolRegistry.getInstance();
         var preference = com.ditrix.edt.mcp.server.Activator.getDefault().getPreferenceStore();
-        String key = com.ditrix.edt.mcp.server.preferences.PreferenceConstants.PREF_PLAIN_TEXT_MODE;
+        String key = com.ditrix.edt.mcp.server.settings.PreferenceConstants.PREF_PLAIN_TEXT_MODE;
         boolean previous = preference.getBoolean(key);
         var bothExecuting = new java.util.concurrent.CountDownLatch(2);
         String payload = "{\"value\":\"" + "full result ".repeat(100) + "\"}";

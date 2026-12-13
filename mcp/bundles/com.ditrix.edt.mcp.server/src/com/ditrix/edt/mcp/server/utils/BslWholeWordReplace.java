@@ -18,7 +18,7 @@ import java.util.List;
  * module, the text {@code searchReplace} matches and {@code search_in_code} finds).</li>
  * <li>Whole word: a match counts only when the code point before it is not an identifier character - or
  * the fragment does not start with one - and the code point after it is not one - or the fragment does
- * not end with one. "Identifier character" is {@link BslModuleUtils#isIdentifierCharacter(int)}: letters
+ * not end with one. "Identifier character" is {@link BslDeclarationShape#isIdentifierCharacter(int)}: letters
  * of any script, digits and {@code _}, so a Cyrillic name has its boundary by construction. A fragment
  * with a punctuation edge ({@code Old.Run(}) is checked on its identifier edge only.</li>
  * <li>Left to right, non-overlapping; the replacement text is never scanned again.</li>
@@ -106,8 +106,8 @@ public final class BslWholeWordReplace
         BitSet supplied, Boolean normalize)
     {
         int width = oldText.length();
-        boolean checkLeft = BslModuleUtils.isIdentifierCharacter(oldText.codePointAt(0));
-        boolean checkRight = BslModuleUtils.isIdentifierCharacter(oldText.codePointBefore(width));
+        boolean checkLeft = BslDeclarationShape.isIdentifierCharacter(oldText.codePointAt(0));
+        boolean checkRight = BslDeclarationShape.isIdentifierCharacter(oldText.codePointBefore(width));
         char[] pattern = oldText.toCharArray();
         // One failure table for every scan of the fragment (local review of #999): a long fragment costs its table once.
         int[] failure = failureTable(pattern);
@@ -414,12 +414,12 @@ public final class BslWholeWordReplace
 
     private static boolean isWholeWord(String content, int start, int end, boolean checkLeft, boolean checkRight)
     {
-        if (checkLeft && start > 0 && BslModuleUtils.isIdentifierCharacter(content.codePointBefore(start)))
+        if (checkLeft && start > 0 && BslDeclarationShape.isIdentifierCharacter(content.codePointBefore(start)))
         {
             return false;
         }
         return !(checkRight && end < content.length()
-            && BslModuleUtils.isIdentifierCharacter(content.codePointAt(end)));
+            && BslDeclarationShape.isIdentifierCharacter(content.codePointAt(end)));
     }
 
     /**
@@ -479,11 +479,6 @@ public final class BslWholeWordReplace
             {
                 beyond++;
             }
-        }
-
-        int lines()
-        {
-            return lines;
         }
 
         String text()

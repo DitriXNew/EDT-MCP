@@ -13,12 +13,15 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.settings.ToolPolicy;
 
 /**
  * Tests for {@link McpToolRegistry}.
@@ -49,6 +52,36 @@ public class McpToolRegistryTest
         McpToolRegistry instance1 = McpToolRegistry.getInstance();
         McpToolRegistry instance2 = McpToolRegistry.getInstance();
         assertSame("Should return same instance", instance1, instance2);
+    }
+
+    @Test
+    public void changingPolicyAffectsListsAndCallsWithoutRegisteringAgain()
+    {
+        ToolPolicy previous = registry.policy();
+        AtomicBoolean disabled = new AtomicBoolean(true);
+        IMcpTool launch = new StubTool("launch"); //$NON-NLS-1$
+        try
+        {
+            registry.setPolicy(new ToolPolicy()
+            {
+                @Override public Set<String> getDisabledTools()
+                {
+                    return disabled.get() ? Set.of("launch") : Set.of(); //$NON-NLS-1$
+                }
+
+                @Override public boolean storedProgressiveDisclosure() { return false; }
+            });
+            registry.register(launch);
+            assertTrue(registry.getEnabledTools().isEmpty());
+            assertFalse(registry.isToolEnabled("launch")); //$NON-NLS-1$
+            disabled.set(false);
+            assertEquals(List.of(launch), registry.getEnabledTools());
+            assertTrue(registry.isToolEnabled("launch")); //$NON-NLS-1$
+        }
+        finally
+        {
+            registry.setPolicy(previous);
+        }
     }
 
     // === Register ===
@@ -118,13 +151,14 @@ public class McpToolRegistryTest
     }
 
     @Test
-    public void testLegacyDebugLaunchAliasIsCallableButNotVisible()
+    public void retiredDebugLaunchCannotStartAnEnabledLaunch()
     {
         IMcpTool launch = new StubTool("launch"); //$NON-NLS-1$
         registry.register(launch);
 
         assertSame(launch, registry.getTool("launch")); //$NON-NLS-1$
-        assertSame(launch, registry.getTool("debug_launch")); //$NON-NLS-1$
+        assertNull(registry.getTool("debug_launch")); //$NON-NLS-1$
+        assertFalse(registry.isToolEnabled("debug_launch")); //$NON-NLS-1$
         Collection<IMcpTool> visible = registry.getVisibleTools();
         assertEquals(1, visible.size());
         assertEquals("launch", visible.iterator().next().getName()); //$NON-NLS-1$

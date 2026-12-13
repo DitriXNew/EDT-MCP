@@ -6,8 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.base;
 
-import org.eclipse.emf.ecore.EObject;
-
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -18,19 +16,23 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
+import org.eclipse.emf.ecore.EObject;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
-import org.eclipse.swt.widgets.Display;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.utils.ServerTiming;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.WriteExportBarrier;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
-import com.ditrix.edt.mcp.server.McpServer;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -92,6 +94,12 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         Refusals.log(context, failure);
     }
 
+    /** Request policy shared by the direct and background execution paths. */
+    protected MetadataWritePolicy writePolicy()
+    {
+        return MetadataWritePolicy.DEFAULT;
+    }
+
     /**
      * Whether this tool's result depends on VALIDATION having finished, not just on the model.
      * <p>
@@ -103,7 +111,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      */
     protected boolean requiresFullDerivedData()
     {
-        return false;
+        return writePolicy().requiresFullDerivedData();
     }
 
     /**
@@ -126,13 +134,13 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      */
     protected long uiThreadBoundMs(Map<String, String> params)
     {
-        return 0L;
+        return writePolicy().uiThreadBoundMs(params);
     }
 
     /** Optional per-invocation phase budget, created before preflight starts. */
     protected ConsentOperationBudget consentOperationBudget(Map<String, String> params)
     {
-        return null;
+        return writePolicy().consentOperationBudget(params);
     }
 
     /**
@@ -211,7 +219,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      * Applies the structural mutation contract to an unfinished bounded hand-off.
      * <p>
      * Package-visible and independent of SWT so headless tests can drive the return-path decision.
-     * The scope stamp runs first: {@link ToolResult#markErrorWithUnknownMutationOutcome(String)}
+     * The scope stamp runs first: {@link MutationMarkers#markErrorWithUnknownMutationOutcome(String)}
      * preserves an existing {@code mutationCommitted:true}, so a recorded write outranks the
      * conservative uncertainty required for in-flight work. When the work provably never ran, the
      * original error is returned without either marker.
@@ -228,7 +236,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         {
             return error;
         }
-        return ToolResult.markErrorWithUnknownMutationOutcome(
+        return MutationMarkers.markErrorWithUnknownMutationOutcome(
             scope.markErrorAfterRecordedWrite(error));
     }
 
@@ -277,7 +285,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      */
     protected boolean mutatingCall(Map<String, String> params)
     {
-        return true;
+        return writePolicy().mutatingCall(params);
     }
 
     /**
@@ -286,7 +294,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      */
     protected String jobTarget(Map<String, String> params)
     {
-        return null;
+        return writePolicy().jobTarget(params);
     }
 
     /**
@@ -295,7 +303,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      */
     protected long jobBudgetMs(Map<String, String> params)
     {
-        return waitForReadyMs(params) + McpServer.DEFERRED_RESPONSE_DEADLINE_MS;
+        return waitForReadyMs(params) + ServerTiming.DEFERRED_RESPONSE_DEADLINE_MS;
     }
 
     /** Test seam: the registry background writes run in. */
@@ -474,7 +482,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      */
     protected long waitForReadyMs(Map<String, String> params)
     {
-        return 0L;
+        return writePolicy().waitForReadyMs(params);
     }
 
     /** Test seam: the quiet period a gate must stay open before the wait ends. */
@@ -783,27 +791,10 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             return scope.markErrorAfterRecordedWrite(
                 publish(verdict, refreshAfterExportAwait(params, result, true, scope)));
         }
-        WriteExportBarrier.Outcome export;
-        try
-        {
-            export = WriteExportBarrier.await(verdict, ToolWaitBudget.innerWaitMs(exportDeadlineMs()),
-                exportEnvironment()::waitForDiskExport);
-        }
-        catch (RuntimeException e)
-        {
-            if (!committedError) throw e;
-            Activator.logWarning("Could not observe disk export after a failed metadata write: " + e); //$NON-NLS-1$
-            export = new WriteExportBarrier.Outcome(false, null);
-        }
+        WriteExportBarrier.Outcome export = observeDiskExport(verdict, committedError);
         if (committedError)
         {
-            // Draining must preserve the original failure and never run success-only refresh work.
-            String marked = scope.markErrorAfterRecordedWrite(result);
-            if (export.drained()) return marked;
-            JsonObject error = JsonParser.parseString(marked).getAsJsonObject();
-            error.addProperty("exportState", (export.pendingProject() == null //$NON-NLS-1$
-                ? BuildUtils.DiskExportState.UNOBSERVABLE : BuildUtils.DiskExportState.PENDING).name());
-            return GsonProvider.toJson(error);
+            return committedFailureAfterExport(scope, result, export);
         }
         if (export.pendingProject() != null)
         {
@@ -812,6 +803,32 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         boolean drainEstablished = export.drained();
         return scope.markErrorAfterRecordedWrite(attachWrittenObjectMarkers(params, verdict, scope,
             publish(verdict, refreshAfterExportAwait(params, result, drainEstablished, scope))));
+    }
+
+    private WriteExportBarrier.Outcome observeDiskExport(WriteScope.Verdict verdict, boolean committedError)
+    {
+        try
+        {
+            return WriteExportBarrier.await(verdict, ToolWaitBudget.innerWaitMs(exportDeadlineMs()),
+                exportEnvironment()::waitForDiskExport);
+        }
+        catch (RuntimeException e)
+        {
+            if (!committedError) throw e;
+            Log.warning("Could not observe disk export after a failed metadata write: " + e); //$NON-NLS-1$
+            return new WriteExportBarrier.Outcome(false, null);
+        }
+    }
+
+    /** Draining must preserve the original failure and never run success-only refresh work. */
+    private static String committedFailureAfterExport(WriteScope scope, String result, WriteExportBarrier.Outcome export)
+    {
+        String marked = scope.markErrorAfterRecordedWrite(result);
+        if (export.drained()) return marked;
+        JsonObject error = JsonParser.parseString(marked).getAsJsonObject();
+        error.addProperty("exportState", (export.pendingProject() == null //$NON-NLS-1$
+            ? BuildUtils.DiskExportState.UNOBSERVABLE : BuildUtils.DiskExportState.PENDING).name());
+        return GsonProvider.toJson(error);
     }
 
     /** The FQN a metadata write addresses; decides whether {@code Configuration} is its target. */
@@ -898,7 +915,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Activator.logWarning("Could not collect the markers of the written objects: " + e); //$NON-NLS-1$
+            Log.warning("Could not collect the markers of the written objects: " + e); //$NON-NLS-1$
             List<String> objects = new ArrayList<>();
             slice.values().forEach(objects::addAll);
             report = WrittenObjectMarkers.readFailed(objects, budgetMs);
@@ -1040,7 +1057,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         {
             // A payload we cannot read is not evidence of a disk problem, and the work already
             // happened - degrade to "do not gate", never to a refusal built on a guess.
-            Activator.logError("Could not read a metadata write result while checking its export", e); //$NON-NLS-1$
+            Log.error("Could not read a metadata write result while checking its export", e); //$NON-NLS-1$
             return null;
         }
     }
@@ -1219,7 +1236,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     /** Returns a ready error JSON for input refused before project access, or null. */
     protected String validateRequest(Map<String, String> params)
     {
-        return null;
+        return writePolicy().validateRequest(params);
     }
 
     /**
@@ -1394,7 +1411,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             return ctx;
         }
 
-        IConfigurationProvider configProvider = Activator.getDefault().getConfigurationProvider();
+        IConfigurationProvider configProvider = EdtAccess.projects().getConfigurationProvider();
         if (configProvider == null)
         {
             ctx.error = ToolResult.error("Configuration provider not available").toJson(); //$NON-NLS-1$
@@ -1439,7 +1456,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      * @param e the caught exception
      * @return the resolved message
      */
-    protected static String unwrapCauseMessage(Exception e)
+    public static String unwrapCauseMessage(Exception e)
     {
         String msg = e.getMessage();
         if (e.getCause() != null && e.getCause().getMessage() != null)

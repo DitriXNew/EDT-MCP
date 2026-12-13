@@ -17,9 +17,9 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.protocol.ToolAnnotationClassifier;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
-import com.ditrix.edt.mcp.server.tools.BuiltInToolRegistrar;
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
@@ -142,7 +142,6 @@ public class ToolPresetReadOnlyPolicyTest
     }
 
     /** Reflection keeps every behavioral regression runnable on base, where this field is absent. */
-    @SuppressWarnings("unchecked")
     private static Set<String> keepList()
     {
         return ToolPreset.READ_ONLY_KEEPS_DESPITE_WRITE_HINT;

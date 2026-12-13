@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.McpServer;
 
 /** Virtual time exercises the actual phase clock and BoundedJob, without wall-clock sleeps. */

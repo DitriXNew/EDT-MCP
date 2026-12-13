@@ -166,7 +166,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         new Label(generalPage, SWT.WRAP).setText(text("restart"));
         status = new IndexingStatusPanel(root, IndexingStatusPanel.of(SemanticUi::service));
         status.group.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
-        if (PlatformUI.isWorkbenchRunning()) { new StatusWatcher(status.group, status::show); }
+        if (PlatformUI.isWorkbenchRunning()) { StatusWatcher.watchUntilDisposed(status.group, status::show); }
         warningLabel = new Label(root, SWT.WRAP);
         warningLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
         refreshWarnings(settings);

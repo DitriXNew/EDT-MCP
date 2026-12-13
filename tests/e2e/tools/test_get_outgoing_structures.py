@@ -334,7 +334,7 @@ def test_non_module_path_errors_and_names_value():
 @e2e_test(tool="get_outgoing_structures", kind="read")
 def test_nonexistent_method_returns_actionable_notfound():
     """Project + module resolve, but the requested `method` does not exist -> the frozen
-    skeleton returns BslModuleUtils.buildMethodNotFoundResponse ("Error: Method '<name>'
+    skeleton returns BslMethodDescription.buildMethodNotFoundResponse ("Error: Method '<name>'
     not found in <modulePath>" + an "**Available methods**" list).
 
     CHANNEL-TOLERANT contract. Whether that not-found body surfaces via r.text or via the

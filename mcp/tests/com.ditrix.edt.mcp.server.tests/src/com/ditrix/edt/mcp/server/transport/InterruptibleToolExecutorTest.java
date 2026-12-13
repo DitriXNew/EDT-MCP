@@ -17,14 +17,17 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.execution.CancellationSlots;
+import com.ditrix.edt.mcp.server.execution.ToolCallResponder;
+import com.ditrix.edt.mcp.server.execution.TrackedCalls;
 import com.ditrix.edt.mcp.server.GatedDispatcher;
-import com.ditrix.edt.mcp.server.HeadlessLifetime;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.Poller;
 import com.ditrix.edt.mcp.server.TestFrames;
-import com.ditrix.edt.mcp.server.UserSignal;
-import com.ditrix.edt.mcp.server.UserSignal.SignalType;
+import com.ditrix.edt.mcp.server.execution.UserSignal;
+import com.ditrix.edt.mcp.server.execution.UserSignal.SignalType;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.sun.net.httpserver.HttpExchange;
@@ -319,7 +322,7 @@ public class InterruptibleToolExecutorTest
         };
         // Another call of the session, still under way, holds the id.
         assertEquals(CancellationSlots.Registration.REGISTERED, server.registerToolCall("s",
-            new com.ditrix.edt.mcp.server.ActiveToolCall(response -> { }, "update_database", 7L, null)));
+            new com.ditrix.edt.mcp.server.execution.ActiveToolCall(response -> { }, "update_database", 7L, null)));
         com.ditrix.edt.mcp.server.RecordingResponder responder = new com.ditrix.edt.mcp.server.RecordingResponder();
         InterruptibleToolExecutor.Start start = new InterruptibleToolExecutor.Start(responder, BODY,
             JsonRpcRequest.fromJson(BODY), System.nanoTime(), null, "s", null, null, new TrackedCalls(call -> { }),

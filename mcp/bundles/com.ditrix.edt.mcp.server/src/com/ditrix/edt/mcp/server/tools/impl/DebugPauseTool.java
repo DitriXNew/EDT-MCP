@@ -11,7 +11,7 @@ import java.util.Map;
 import org.eclipse.debug.core.DebugException;
 import org.eclipse.debug.core.model.IDebugTarget;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -160,7 +160,7 @@ public class DebugPauseTool implements IMcpTool
         }
         catch (DebugException e)
         {
-            Activator.logError("Error in debug_pause", e); //$NON-NLS-1$
+            Log.error("Error in debug_pause", e); //$NON-NLS-1$
             return ToolResult.error("Could not pause " + appId + ": " + e.getMessage() //$NON-NLS-1$ //$NON-NLS-2$
                 + ". Check debug_status, or catch a pause with wait_for_break.").toJson(); //$NON-NLS-1$
         }
@@ -218,7 +218,7 @@ public class DebugPauseTool implements IMcpTool
         }
         catch (DebugException e)
         {
-            Activator.logError("Error reading the paused stack in debug_pause", e); //$NON-NLS-1$
+            Log.error("Error reading the paused stack in debug_pause", e); //$NON-NLS-1$
             return ToolResult.errorAfterMutation("The session " + appId //$NON-NLS-1$
                 + " is paused, but its stack could not be read: " + e.getMessage() //$NON-NLS-1$
                 + ". Call wait_for_break to fetch the snapshot.").toJson(); //$NON-NLS-1$

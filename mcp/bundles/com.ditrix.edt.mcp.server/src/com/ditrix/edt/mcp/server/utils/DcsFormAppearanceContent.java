@@ -13,7 +13,6 @@ import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionConditionalAppearance;
 import com._1c.g5.v8.dt.dcs.model.settings.DcsFactory;
 import com._1c.g5.v8.dt.form.model.Form;
 import com._1c.g5.v8.dt.form.model.FormPackage;
-import com.ditrix.edt.mcp.server.Activator;
 
 /** Resolves and materializes a form's BM external conditional-appearance property. */
 public final class DcsFormAppearanceContent
@@ -26,7 +25,7 @@ public final class DcsFormAppearanceContent
     /** Resolves the external property by its owner/feature FQN inside the active transaction. */
     public static Result resolve(IBmTransaction transaction, Form form)
     {
-        Activator activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         return resolve(transaction, form,
             activator == null ? null : activator.getTopObjectFqnGenerator());
     }
@@ -75,7 +74,7 @@ public final class DcsFormAppearanceContent
     public static Result commit(IBmTransaction transaction, Form form,
         DataCompositionConditionalAppearance planned)
     {
-        Activator activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         return commit(transaction, form, planned,
             activator == null ? null : activator.getTopObjectFqnGenerator());
     }
@@ -102,39 +101,51 @@ public final class DcsFormAppearanceContent
         }
         IBmObject registered = external == null
             ? null : transaction.getTopObjectByFqn(external.fqn);
-        IBmObject toAttach = null;
         if (registered == null)
         {
-            DataCompositionConditionalAppearance fresh =
-                DcsFactory.eINSTANCE.createDataCompositionConditionalAppearance();
-            // Match the dynamic-list external-property order: assign an EMPTY carrier, attach it,
-            // then re-fetch the registered object before copying any planned content.
-            form.setConditionalAppearance(fresh);
-            FqnResult assignedFqn = externalFqn(form, generator);
-            if (assignedFqn.error != null)
-            {
-                return Result.failure(assignedFqn.error);
-            }
-            // The owner/feature pair is stable, but generate only after assignment as the
-            // authoritative attach name. This is the ordering used by the dynamic-list path.
-            if (external == null || !assignedFqn.fqn.equals(external.fqn))
-            {
-                registered = transaction.getTopObjectByFqn(assignedFqn.fqn);
-            }
-            external = assignedFqn;
-            DataCompositionConditionalAppearance assigned = rawAppearance(form);
-            if (registered == null && (!(assigned instanceof IBmObject) || assigned.eIsProxy()))
-            {
-                return Result.failure("A fresh form conditional appearance is not an attachable BM " //$NON-NLS-1$
-                    + "object. The write was rolled back; re-open EDT and retry."); //$NON-NLS-1$
-            }
-            toAttach = registered == null ? (IBmObject)assigned : null;
+            return attachAppearance(transaction, form, planned, generator, external);
+        }
+        return commitAttached(registered, external, planned);
+    }
+
+    private static Result attachAppearance(IBmTransaction transaction, Form form,
+        DataCompositionConditionalAppearance planned, ITopObjectFqnGenerator generator, FqnResult external)
+    {
+        IBmObject registered = null;
+        DataCompositionConditionalAppearance fresh =
+            DcsFactory.eINSTANCE.createDataCompositionConditionalAppearance();
+        // Match the dynamic-list external-property order: assign an EMPTY carrier, attach it,
+        // then re-fetch the registered object before copying any planned content.
+        form.setConditionalAppearance(fresh);
+        FqnResult assignedFqn = externalFqn(form, generator);
+        if (assignedFqn.error != null)
+        {
+            return Result.failure(assignedFqn.error);
+        }
+        // The owner/feature pair is stable, but generate only after assignment as the
+        // authoritative attach name. This is the ordering used by the dynamic-list path.
+        if (external == null || !assignedFqn.fqn.equals(external.fqn))
+        {
+            registered = transaction.getTopObjectByFqn(assignedFqn.fqn);
+        }
+        external = assignedFqn;
+        DataCompositionConditionalAppearance assigned = rawAppearance(form);
+        if (registered == null && (!(assigned instanceof IBmObject) || assigned.eIsProxy()))
+        {
+            return Result.failure("A fresh form conditional appearance is not an attachable BM " //$NON-NLS-1$
+                + "object. The write was rolled back; re-open EDT and retry."); //$NON-NLS-1$
         }
         if (registered == null)
         {
-            transaction.attachTopObject(toAttach, external.fqn);
+            transaction.attachTopObject((IBmObject)assigned, external.fqn);
             registered = transaction.getTopObjectByFqn(external.fqn);
         }
+        return commitAttached(registered, external, planned);
+    }
+
+    private static Result commitAttached(IBmObject registered, FqnResult external,
+        DataCompositionConditionalAppearance planned)
+    {
         if (!(registered instanceof DataCompositionConditionalAppearance))
         {
             String actual = registered == null ? "none" : registered.eClass().getName(); //$NON-NLS-1$
@@ -145,7 +156,7 @@ public final class DcsFormAppearanceContent
 
         DataCompositionConditionalAppearance attached =
             (DataCompositionConditionalAppearance)registered;
-        DcsSettingsWriter.commitConditionalAppearance(attached, planned);
+        DcsSettingsCommit.commitConditionalAppearance(attached, planned);
         String difference = DcsModelComparison.firstDifference(planned, attached);
         if (difference != null)
         {

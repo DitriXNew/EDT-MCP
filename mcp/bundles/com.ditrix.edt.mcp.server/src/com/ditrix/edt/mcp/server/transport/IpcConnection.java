@@ -16,23 +16,28 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.ActiveToolCall;
-import com.ditrix.edt.mcp.server.HeadlessLifetime;
-import com.ditrix.edt.mcp.server.McpServer;
+
+import com.ditrix.edt.mcp.server.utils.ServerTiming;
+import com.ditrix.edt.mcp.server.execution.ServerRuntime;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.execution.ToolCallResponder;
+import com.ditrix.edt.mcp.server.execution.TrackedCalls;
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.ipc.Handshake;
 import com.ditrix.edt.mcp.server.ipc.StdioBootstrap;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.dispatch.McpRequestRouter;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
-import com.ditrix.edt.mcp.server.utils.DaemonThreads;
+import com.ditrix.edt.mcp.server.host.DaemonThreads;
 
 /** One authenticated UDS peer with private capabilities, response waiters and notification sink. */
 public final class IpcConnection implements AutoCloseable
 {
-    private final McpServer server;
+    private final ServerRuntime server;
     private final HeadlessLifetime lifetime;
     private final McpProtocolHandler dispatcher;
     private final Consumer<String> sink;
@@ -60,7 +65,7 @@ public final class IpcConnection implements AutoCloseable
      * {@link #deliverOutcome} and {@link #toolsChanged} hand tasks to it.
      */
     private final ExecutorService deliveries = DaemonThreads.pool(1, new LinkedBlockingQueue<>(),
-        McpServer.IDLE_DELIVERY_THREAD_S, DaemonThreads.numbered("MCP-IPC-Delivery")); //$NON-NLS-1$
+        ServerTiming.IDLE_DELIVERY_THREAD_S, DaemonThreads.numbered("MCP-IPC-Delivery")); //$NON-NLS-1$
     /**
      * How many outcomes of this connection may wait for {@link #deliveries} before its reader holds the next tool
      * call: the most requests the stdio bridge keeps outstanding. A client that reads its answers takes them as they
@@ -74,16 +79,8 @@ public final class IpcConnection implements AutoCloseable
     /** Outcomes handed to {@link #deliveries} whose delivery has not ended yet; guarded by {@link #deliveryRoom}. */
     private int undelivered;
     private final Boolean plainTextMode;
-    /** How long a client gets to take the shutdown receipt before its socket is closed. */
-    private static final long RECEIPT_TIMEOUT_MILLIS = 5000;
+    private final ShutdownReceipts shutdown = new ShutdownReceipts();
 
-    /** A shutdown notification frame; {@code params} is null for the plain accepted/refused ones. */
-    private static String receipt(String method, Boolean success)
-    {
-        com.google.gson.JsonObject params = null;
-        if (success != null) { params = new com.google.gson.JsonObject(); params.addProperty("success", success); }
-        return JsonRpcResponse.notification(method, params);
-    }
     /**
      * The tool calls of this connection still in flight; guarded by itself. A call this connection ends because it
      * went away is told nothing - nobody is left to tell - so it is delivered here, which writes nothing.
@@ -94,23 +91,23 @@ public final class IpcConnection implements AutoCloseable
     private ClientCapabilities capabilities = ClientCapabilities.ABSENT;
     private final Handshake handshake = new Handshake();
 
-    public IpcConnection(McpServer server, McpProtocolHandler dispatcher, Consumer<String> sink)
+    public IpcConnection(ServerRuntime server, McpProtocolHandler dispatcher, Consumer<String> sink)
     { this(server, dispatcher, sink, null); }
 
-    public IpcConnection(McpServer server, McpProtocolHandler dispatcher, Consumer<String> sink, Boolean plainTextMode)
+    public IpcConnection(ServerRuntime server, McpProtocolHandler dispatcher, Consumer<String> sink, Boolean plainTextMode)
     { this(server, dispatcher, sink, plainTextMode, () -> { }); }
 
     /**
      * @param detach closes the peer, so a send that cannot make room releases the socket instead
      *            of waiting for a client that stopped reading
      */
-    public IpcConnection(McpServer server, McpProtocolHandler dispatcher, Consumer<String> sink,
+    public IpcConnection(ServerRuntime server, McpProtocolHandler dispatcher, Consumer<String> sink,
         Boolean plainTextMode, Runnable detach)
     {
         this(server, dispatcher, sink, plainTextMode, detach, HeadlessLifetime.current());
     }
 
-    IpcConnection(McpServer server, McpProtocolHandler dispatcher, Consumer<String> sink,
+    IpcConnection(ServerRuntime server, McpProtocolHandler dispatcher, Consumer<String> sink,
         Boolean plainTextMode, Runnable detach, HeadlessLifetime lifetime)
     {
         this.server = server;
@@ -137,29 +134,18 @@ public final class IpcConnection implements AutoCloseable
             if (admission.answer() != null) { send(admission.answer()); }
             return;
         }
+        dispatch(frame, start, request);
+    }
+
+    private void dispatch(String frame, long start, JsonRpcRequest request) throws IOException
+    {
         if (McpConstants.METHOD_INITIALIZE.equals(request.getMethod()))
         {
-            capabilities = McpProtocolHandler.parseClientCapabilities(request).withPlainTextMode(plainTextMode);
+            capabilities = McpRequestRouter.parseClientCapabilities(request).withPlainTextMode(plainTextMode);
         }
         else if (McpConstants.METHOD_HOST_SHUTDOWN.equals(request.getMethod()))
         {
-            // The connection's handshake secret plus this gate are the whole authorization. The
-            // answer is immediate: "accepted" means this host is going down and the caller must
-            // wait for the exit, "refused" means it keeps running and must NOT be killed.
-            // Stricter than isNotification() on purpose: an explicit "id": null does not start a shutdown, and the
-            // receipt says so - the host keeps running.
-            if (request.hasIdMember())
-            {
-                sendBounded(receipt(McpConstants.METHOD_HOST_SHUTDOWN_REFUSED, null));
-                return;
-            }
-            // Answer before starting: the accepted receipt must reach the client before the
-            // host begins closing, and the refused one tells it the process keeps running.
-            boolean accepted = server.hostShutdownArmed();
-            sendBounded(receipt(accepted ? McpConstants.METHOD_HOST_SHUTDOWN_ACCEPTED
-                : McpConstants.METHOD_HOST_SHUTDOWN_REFUSED, null));
-            server.requestHostShutdown(success -> sendBounded(receipt(
-                McpConstants.METHOD_HOST_SHUTDOWN_COMPLETE, success)));
+            shutdown.request(request);
             return;
         }
         // Only a notification cancels: one with an id was answered above as the unknown method it is.
@@ -251,37 +237,71 @@ public final class IpcConnection implements AutoCloseable
         }
     }
 
-    /**
-     * Sends the shutdown receipt without letting a client that stopped reading hold the shutdown
-     * open. The receipt is written off the shutdown thread and the wait is bounded; when the
-     * socket cannot take it in time, the peer is closed so the write cannot block the close
-     * sequence that follows.
-     *
-     * @param response the receipt frame
-     */
-    private void sendBounded(String response)
+    private final class ShutdownReceipts
     {
-        var writer = Executors.newSingleThreadExecutor(DaemonThreads.named("edt-mcp-shutdown-receipt"));
-        try
+        /** How long a client gets to take the shutdown receipt before its socket is closed. */
+        private static final long RECEIPT_TIMEOUT_MILLIS = 5000;
+
+        /** A shutdown notification frame; {@code params} is null for the plain accepted/refused ones. */
+        private static String receipt(String method, Boolean success)
         {
-            writer.submit(() -> send(response)).get(RECEIPT_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+            com.google.gson.JsonObject params = null;
+            if (success != null) { params = new com.google.gson.JsonObject(); params.addProperty("success", success); }
+            return JsonRpcResponse.notification(method, params);
         }
-        catch (TimeoutException e)
+        void request(JsonRpcRequest request)
         {
-            // Nobody is reading: drop the peer so the socket write cannot pin the shutdown.
-            try { detach.run(); } catch (RuntimeException ignored) { /* the peer is going away anyway */ }
-            Activator.logInfo("The client did not take the shutdown receipt within "
-                + RECEIPT_TIMEOUT_MILLIS + " ms; its connection was closed and the shutdown continues.");
+            // The connection's handshake secret plus this gate are the whole authorization. The
+            // answer is immediate: "accepted" means this host is going down and the caller must
+            // wait for the exit, "refused" means it keeps running and must NOT be killed.
+            // Stricter than isNotification() on purpose: an explicit "id": null does not start a shutdown, and the
+            // receipt says so - the host keeps running.
+            if (request.hasIdMember())
+            {
+                sendBounded(receipt(McpConstants.METHOD_HOST_SHUTDOWN_REFUSED, null));
+                return;
+            }
+            // Answer before starting: the accepted receipt must reach the client before the
+            // host begins closing, and the refused one tells it the process keeps running.
+            boolean accepted = server.hostShutdownArmed();
+            sendBounded(receipt(accepted ? McpConstants.METHOD_HOST_SHUTDOWN_ACCEPTED
+                : McpConstants.METHOD_HOST_SHUTDOWN_REFUSED, null));
+            server.requestHostShutdown(success -> sendBounded(receipt(
+                McpConstants.METHOD_HOST_SHUTDOWN_COMPLETE, success)));
         }
-        catch (ExecutionException e)
+
+        /**
+         * Sends the shutdown receipt without letting a client that stopped reading hold the shutdown
+         * open. The receipt is written off the shutdown thread and the wait is bounded; when the
+         * socket cannot take it in time, the peer is closed so the write cannot block the close
+         * sequence that follows.
+         *
+         * @param response the receipt frame
+         */
+        private void sendBounded(String response)
         {
-            Activator.logError("Cannot deliver the shutdown receipt", e.getCause());
+            var writer = Executors.newSingleThreadExecutor(DaemonThreads.named("edt-mcp-shutdown-receipt"));
+            try
+            {
+                writer.submit(() -> send(response)).get(RECEIPT_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+            }
+            catch (TimeoutException e)
+            {
+                // Nobody is reading: drop the peer so the socket write cannot pin the shutdown.
+                try { detach.run(); } catch (RuntimeException ignored) { /* the peer is going away anyway */ }
+                Log.info("The client did not take the shutdown receipt within "
+                    + RECEIPT_TIMEOUT_MILLIS + " ms; its connection was closed and the shutdown continues.");
+            }
+            catch (ExecutionException e)
+            {
+                Log.error("Cannot deliver the shutdown receipt", e.getCause());
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            finally { writer.shutdownNow(); }
         }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-        }
-        finally { writer.shutdownNow(); }
     }
 
     /**

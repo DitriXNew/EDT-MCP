@@ -610,7 +610,7 @@ public class CommandInterfaceSectionTest
     @Test
     public void testFailedFactoryCarriesTheMessage()
     {
-        PlanResult result = CommandInterfaceSection.failed("boom"); //$NON-NLS-1$
+        PlanResult result = CommandInterfaceSection.PlanResult.failed("boom"); //$NON-NLS-1$
         assertNull(result.plan);
         assertEquals("boom", result.error); //$NON-NLS-1$
     }

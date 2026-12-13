@@ -63,16 +63,7 @@ public final class DcsPresentationParser
         }
         if (value.isJsonArray())
         {
-            for (int i = 0; i < value.getAsJsonArray().size(); i++)
-            {
-                String error = validateRecursively(value.getAsJsonArray().get(i), languages,
-                    path + "[" + i + "]"); //$NON-NLS-1$ //$NON-NLS-2$
-                if (error != null)
-                {
-                    return error;
-                }
-            }
-            return null;
+            return validateArray(value, languages, path);
         }
         if (!value.isJsonObject())
         {
@@ -98,6 +89,20 @@ public final class DcsPresentationParser
         return null;
     }
 
+    private static String validateArray(JsonElement value, LanguageContext languages, String path)
+    {
+        for (int i = 0; i < value.getAsJsonArray().size(); i++)
+        {
+            String error = validateRecursively(value.getAsJsonArray().get(i), languages,
+                path + "[" + i + "]"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (error != null)
+            {
+                return error;
+            }
+        }
+        return null;
+    }
+
     /** Parses one optional presentation without touching the model. */
     public static ParseResult parse(JsonElement element, LanguageContext languages, String path)
     {
@@ -107,46 +112,7 @@ public final class DcsPresentationParser
         }
         if (element.isJsonPrimitive())
         {
-            JsonPrimitive primitive = element.getAsJsonPrimitive();
-            if (!primitive.isString())
-            {
-                return ParseResult.failure("Presentation '" + path //$NON-NLS-1$
-                    + "' must be a string or a {languageCode:text} object."); //$NON-NLS-1$
-            }
-            String text = primitive.getAsString();
-            if (text.isEmpty())
-            {
-                return ParseResult.success(null);
-            }
-            // Only when NOTHING was selected. An empty declared list is ambiguous: it means "declares
-            // none", but it also means "the Language objects have not resolved yet". When the caller
-            // named a language, resolveLanguage passes it through unvalidated precisely because there
-            // is no list to validate against - so we have a code the caller asked for, and refusing
-            // it would turn a working write into a failure over a list we could not read.
-            if (languages != null && languages.declaredCodes().isEmpty()
-                && !languages.languageSelected())
-            {
-                return ParseResult.failure("No language code is available for the plain string in " //$NON-NLS-1$
-                    + "presentation '" + path + "', so it cannot be stored where anything would " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "display it. Pass 'language' explicitly, or wait for the project to finish " //$NON-NLS-1$
-                    + "loading if it is still opening. " + NO_LANGUAGE_FIX); //$NON-NLS-1$
-            }
-            // A plain string is stored under the language the call is working in: the language
-            // parameter when one is given, and the CONFIGURATION's default language when it is not.
-            // It is not stored as Presentation.value. EDT never writes the neutral form - 41940 of
-            // 41940 presentation and title elements in ERP 2.5.16 are LocalStrings - and shipped
-            // consumers rely on that: the platform's DataCompositionNameVariantDefaultCheck
-            // dereferences getLocalValue().getContent() with no guard, so a neutral value makes the
-            // whole check throw and stop validating the schema. Our own localized parameter value
-            // refused it outright for the same reason.
-            String code = languages == null ? "en" : languages.writeLanguageCode(); //$NON-NLS-1$
-            Map<String, String> single = new LinkedHashMap<>();
-            single.put(code, text);
-            if (languages != null)
-            {
-                languages.record(code);
-            }
-            return ParseResult.success(Plan.localized(single));
+            return plainText(element.getAsJsonPrimitive(), languages, path);
         }
         if (!element.isJsonObject())
         {
@@ -161,19 +127,7 @@ public final class DcsPresentationParser
         }
         if (languages == null)
         {
-            Map<String, String> localized = new LinkedHashMap<>();
-            for (Map.Entry<String, JsonElement> member : object.entrySet())
-            {
-                JsonElement text = member.getValue();
-                if (text == null || !text.isJsonPrimitive()
-                    || !text.getAsJsonPrimitive().isString())
-                {
-                    return ParseResult.failure("Localized presentation '" + path + "' value for '" //$NON-NLS-1$ //$NON-NLS-2$
-                        + member.getKey() + "' must be a string."); //$NON-NLS-1$
-                }
-                localized.put(member.getKey(), text.getAsString());
-            }
-            return ParseResult.success(Plan.localized(localized));
+            return unrestricted(object, path);
         }
         if (languages.declaredCodes().isEmpty())
         {
@@ -183,6 +137,71 @@ public final class DcsPresentationParser
                 + "would display it. " + NO_LANGUAGE_FIX); //$NON-NLS-1$
         }
 
+        return localized(object, languages, path);
+    }
+
+    private static ParseResult plainText(JsonPrimitive primitive, LanguageContext languages, String path)
+    {
+        if (!primitive.isString())
+        {
+            return ParseResult.failure("Presentation '" + path //$NON-NLS-1$
+                + "' must be a string or a {languageCode:text} object."); //$NON-NLS-1$
+        }
+        String text = primitive.getAsString();
+        if (text.isEmpty())
+        {
+            return ParseResult.success(null);
+        }
+        // Only when NOTHING was selected. An empty declared list is ambiguous: it means "declares
+        // none", but it also means "the Language objects have not resolved yet". When the caller
+        // named a language, resolveLanguage passes it through unvalidated precisely because there
+        // is no list to validate against - so we have a code the caller asked for, and refusing
+        // it would turn a working write into a failure over a list we could not read.
+        if (languages != null && languages.declaredCodes().isEmpty()
+            && !languages.languageSelected())
+        {
+            return ParseResult.failure("No language code is available for the plain string in " //$NON-NLS-1$
+                + "presentation '" + path + "', so it cannot be stored where anything would " //$NON-NLS-1$ //$NON-NLS-2$
+                + "display it. Pass 'language' explicitly, or wait for the project to finish " //$NON-NLS-1$
+                + "loading if it is still opening. " + NO_LANGUAGE_FIX); //$NON-NLS-1$
+        }
+        // A plain string is stored under the language the call is working in: the language
+        // parameter when one is given, and the CONFIGURATION's default language when it is not.
+        // It is not stored as Presentation.value. EDT never writes the neutral form - 41940 of
+        // 41940 presentation and title elements in ERP 2.5.16 are LocalStrings - and shipped
+        // consumers rely on that: the platform's DataCompositionNameVariantDefaultCheck
+        // dereferences getLocalValue().getContent() with no guard, so a neutral value makes the
+        // whole check throw and stop validating the schema. Our own localized parameter value
+        // refused it outright for the same reason.
+        String code = languages == null ? "en" : languages.writeLanguageCode(); //$NON-NLS-1$
+        Map<String, String> single = new LinkedHashMap<>();
+        single.put(code, text);
+        if (languages != null)
+        {
+            languages.record(code);
+        }
+        return ParseResult.success(Plan.localized(single));
+    }
+
+    private static ParseResult unrestricted(JsonObject object, String path)
+    {
+        Map<String, String> localized = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonElement> member : object.entrySet())
+        {
+            JsonElement text = member.getValue();
+            if (text == null || !text.isJsonPrimitive()
+                || !text.getAsJsonPrimitive().isString())
+            {
+                return ParseResult.failure("Localized presentation '" + path + "' value for '" //$NON-NLS-1$ //$NON-NLS-2$
+                    + member.getKey() + "' must be a string."); //$NON-NLS-1$
+            }
+            localized.put(member.getKey(), text.getAsString());
+        }
+        return ParseResult.success(Plan.localized(localized));
+    }
+
+    private static ParseResult localized(JsonObject object, LanguageContext languages, String path)
+    {
         Map<String, String> localized = new LinkedHashMap<>();
         Map<String, String> originalSpellings = new LinkedHashMap<>();
         for (Map.Entry<String, JsonElement> member : object.entrySet())
@@ -259,17 +278,7 @@ public final class DcsPresentationParser
         public LanguageContext(List<String> declaredCodes, String resolvedCode,
             String configurationCode, boolean languageSelected)
         {
-            List<String> copy = new ArrayList<>();
-            if (declaredCodes != null)
-            {
-                for (String code : declaredCodes)
-                {
-                    if (code != null && !code.isEmpty() && !copy.contains(code))
-                    {
-                        copy.add(code);
-                    }
-                }
-            }
+            List<String> copy = distinctCodes(declaredCodes);
             this.declaredCodes = Collections.unmodifiableList(copy);
             if (resolvedCode == null || resolvedCode.isEmpty())
             {
@@ -283,6 +292,22 @@ public final class DcsPresentationParser
                 ? this.resolvedCode : configurationCode;
             this.languageSelected = languageSelected
                 && resolvedCode != null && !resolvedCode.isEmpty();
+        }
+
+        private static List<String> distinctCodes(List<String> declaredCodes)
+        {
+            List<String> copy = new ArrayList<>();
+            if (declaredCodes != null)
+            {
+                for (String code : declaredCodes)
+                {
+                    if (code != null && !code.isEmpty() && !copy.contains(code))
+                    {
+                        copy.add(code);
+                    }
+                }
+            }
+            return copy;
         }
 
         public List<String> declaredCodes()

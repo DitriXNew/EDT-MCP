@@ -12,6 +12,8 @@ import java.util.function.Consumer;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 
+import com.ditrix.edt.mcp.server.host.Log;
+
 /**
  * REFUSALS: the exceptions our own validation raises to reject bad input, as opposed to the
  * failures the platform raises when something is actually broken. A refusal is the tool working

@@ -11,6 +11,8 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Function;
 
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
+
 /**
  * Renders a {@link ResourceTextSearch} result as Markdown in the four output modes the full-text
  * search tools share: {@code full} (matches with context, capped), {@code lines} (one
@@ -427,6 +429,11 @@ public final class SearchResultFormatter
         {
             reason.append("text templates were skipped by byte limits"); //$NON-NLS-1$
         }
+        return describeSkippedFiles(search, reason);
+    }
+
+    private String describeSkippedFiles(ResourceTextSearch search, StringBuilder reason)
+    {
         if (search.getSkippedFiles() > 0)
         {
             if (reason.length() > 0)

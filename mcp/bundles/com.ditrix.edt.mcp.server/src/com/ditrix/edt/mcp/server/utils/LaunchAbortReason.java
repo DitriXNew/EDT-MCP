@@ -18,7 +18,7 @@ import org.eclipse.core.runtime.ILogListener;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Platform;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.PluginContext;
 
 /**
  * Captures the last allowlisted EDT error logged during a launch window. With no other tracked
@@ -74,7 +74,7 @@ public final class LaunchAbortReason implements AutoCloseable
             return;
         }
         String pluginId = status.getPlugin();
-        if (Activator.PLUGIN_ID.equals(sourcePlugin) || Activator.PLUGIN_ID.equals(pluginId)
+        if (PluginContext.PLUGIN_ID.equals(sourcePlugin) || PluginContext.PLUGIN_ID.equals(pluginId)
             || !isAllowlisted(pluginId))
         {
             return;

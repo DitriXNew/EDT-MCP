@@ -81,6 +81,12 @@ public final class AdoptedTypeCell
             return compared.controlled() + " · Base: " + compared.base() + " [" + compared.status() + "]"
                 + (compared.refreshable() ? " · modify_metadata type value: fromBase" : "");
         }
+        return renderWithState(owner, feature, nativeText, block);
+    }
+
+    private static String renderWithState(EObject owner, EStructuralFeature feature,
+        String nativeText, ObjectExtension block)
+    {
         if (block == null)
         {
             return nativeText;
@@ -127,10 +133,10 @@ public final class AdoptedTypeCell
         AdoptedPropertyRouter.Qualifiers qualifiers = AdoptedPropertyRouter.Qualifiers.of(value);
         for (TypeExtension type : value.getTypes())
         {
-            String name = AdoptedPropertyRouter.typeName(type.getType());
+            String name = AdoptedTypes.typeName(type.getType());
             MdPropertyState state = type.getState() == null ? MdPropertyState.NONE : type.getState();
             items.add((name == null ? "[unreadable type]"
-                : MetadataPropertyIntrospector.formatQualifiedType(name, qualifiers)) + " (" + state.getLiteral() + ")");
+                : MetadataTypeLabels.formatQualifiedType(name, qualifiers)) + " (" + state.getLiteral() + ")");
         }
         return String.join(", ", items) + TYPE_EXTENSION_NOTE; //$NON-NLS-1$
     }

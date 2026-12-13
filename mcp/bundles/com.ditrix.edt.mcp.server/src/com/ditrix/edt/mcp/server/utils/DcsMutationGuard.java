@@ -41,12 +41,9 @@ public final class DcsMutationGuard
         DcsWriterCatalogues catalogues)
     {
         if (root == null || target == null) return null;
-        DcsReadProjection.ReplacementScope scope = DcsReadProjection.replacementScope(root, target);
+        DcsReadPointers.ReplacementScope scope = DcsReadPointers.replacementScope(root, target);
         String targetAddress = scope.address();
-        List<String> blocked = new ArrayList<>();
-        String deliberateRefusal = null;
-        boolean parameterRefusal = false;
-        boolean templateRefusal = false;
+        ReplacementBlockers blockers = new ReplacementBlockers();
         for (DcsReadProjection.Unmodellable node :
             DcsReadProjection.unmodellableNodes(root, target.rootFqn(), catalogues, scope.outsideScope()))
         {
@@ -54,26 +51,44 @@ public final class DcsMutationGuard
             if (!target.hasPointer() || address.equals(targetAddress)
                 || address.startsWith(targetAddress + "/")) //$NON-NLS-1$
             {
-                blocked.add(node + " (" + node.reason() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
-                parameterRefusal |= "SettingsParameterValue".equals(node.className()) //$NON-NLS-1$
-                    || "DataCompositionParameterValue".equals(node.className()); //$NON-NLS-1$
-                templateRefusal |= "DataCompositionSchemaTemplateDescription".equals(node.className()) //$NON-NLS-1$
-                    || "DataCompositionSchemaGroupTemplate".equals(node.className()); //$NON-NLS-1$
-                if (deliberateRefusal == null)
-                {
-                    deliberateRefusal = DcsUnsupportedAuthoring.refusal(node.className(), address);
-                }
+                blockers.add(node, address);
             }
         }
-        if (blocked.isEmpty()) return null;
-        if (deliberateRefusal != null) return deliberateRefusal;
-        return "action='replace' refuses target '" + target //$NON-NLS-1$
-            + "' because it contains content this writer cannot model: " //$NON-NLS-1$
-            + String.join(", ", blocked) //$NON-NLS-1$
-            + (parameterRefusal ? parameterWayOut(catalogues != null && catalogues.isSchemaRoot())
-                : templateRefusal ? TEMPLATE_WAY_OUT
-                : ". Remove or relocate those nodes in the DCS designer, or replace a narrower " //$NON-NLS-1$
-                    + "fully modelled node."); //$NON-NLS-1$
+        return blockers.error(target, catalogues);
+    }
+
+    private static final class ReplacementBlockers
+    {
+        private final List<String> blocked = new ArrayList<>();
+        private String deliberateRefusal = null;
+        private boolean parameterRefusal = false;
+        private boolean templateRefusal = false;
+
+        void add(DcsReadProjection.Unmodellable node, String address)
+        {
+            blocked.add(node + " (" + node.reason() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+            parameterRefusal |= "SettingsParameterValue".equals(node.className()) //$NON-NLS-1$
+                || "DataCompositionParameterValue".equals(node.className()); //$NON-NLS-1$
+            templateRefusal |= "DataCompositionSchemaTemplateDescription".equals(node.className()) //$NON-NLS-1$
+                || "DataCompositionSchemaGroupTemplate".equals(node.className()); //$NON-NLS-1$
+            if (deliberateRefusal == null)
+            {
+                deliberateRefusal = DcsUnsupportedAuthoring.refusal(node.className(), address);
+            }
+        }
+
+        String error(DcsAddress target, DcsWriterCatalogues catalogues)
+        {
+            if (blocked.isEmpty()) return null;
+            if (deliberateRefusal != null) return deliberateRefusal;
+            return "action='replace' refuses target '" + target //$NON-NLS-1$
+                + "' because it contains content this writer cannot model: " //$NON-NLS-1$
+                + String.join(", ", blocked) //$NON-NLS-1$
+                + (parameterRefusal ? parameterWayOut(catalogues != null && catalogues.isSchemaRoot())
+                    : templateRefusal ? TEMPLATE_WAY_OUT
+                    : ". Remove or relocate those nodes in the DCS designer, or replace a narrower " //$NON-NLS-1$
+                        + "fully modelled node."); //$NON-NLS-1$
+        }
     }
 
     /** The way out of a template refusal: a patch that keeps the stored value, or the XML channel. */

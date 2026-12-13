@@ -62,7 +62,7 @@ public class MetadataRenameTextOccurrencesTest
         List<IRefactoring> tree = refactorings(nativeItem(modelText));
         MetadataRenameService service = service(true);
         // Some supported EDT versions mark this model class too; it still stays a reference.
-        method("applyTextOccurrencePolicy", Collection.class).invoke(service, tree);
+        method(RenameTextOccurrences.class, "applyTextOccurrencePolicy", Collection.class).invoke(new RenameTextOccurrences(service), tree);
         assertEquals("Exclusion must preserve the model leaf's original state", enabledBefore, modelText.isEnabled());
         String preview = preview(service, tree, 0);
         assertTrue(row(preview, 0).endsWith("| reference |"));
@@ -86,8 +86,8 @@ public class MetadataRenameTextOccurrencesTest
         assertTrue(error, error.contains("preview is stale"));
         assertFalse(leaf(confirmTree, 0).isEnabled());
         assertTrue(leaf(confirmTree, 1).isEnabled());
-        assertEquals(frontmatter(preview, "contentHash"), confirmService.changePointContentHash(confirmTree));
-        assertNull(confirmService.expectedHashError(confirmTree, DisableRequest.parse("999"),
+        assertEquals(frontmatter(preview, "contentHash"), confirmService.signature.changePointContentHash(confirmTree));
+        assertNull(confirmService.signature.expectedHashError(confirmTree, DisableRequest.parse("999"),
             frontmatter(preview, "contentHash")));
     }
 
@@ -106,11 +106,11 @@ public class MetadataRenameTextOccurrencesTest
     {
         MetadataRenameService service = new MetadataRenameService();
         List<?> points = points(service, tree());
-        Method sign = method("changePointSignature", List.class);
-        String before = ContentHash.of((String)sign.invoke(service, points));
+        Method sign = method(RenameSignature.class, "changePointSignature", List.class);
+        String before = ContentHash.of((String)sign.invoke(service.signature, points));
         Field kind = field(points.get(1), "kind");
         kind.set(points.get(1), "reference");
-        String after = ContentHash.of((String)sign.invoke(service, points));
+        String after = ContentHash.of((String)sign.invoke(service.signature, points));
         assertNotEquals("A kind change alone must invalidate the plan", before, after);
     }
 
@@ -136,11 +136,11 @@ public class MetadataRenameTextOccurrencesTest
     {
         Object point = pointWithContext("text|marker");
         StringBuilder row = new StringBuilder();
-        method("appendChangePointRow", StringBuilder.class, point.getClass())
+        method(RenamePreviewMarkdown.class, "appendChangePointRow", StringBuilder.class, point.getClass())
             .invoke(new MetadataRenameService(), row, point);
         assertTrue(row.toString(), row.toString().endsWith("| text\\|marker |\n"));
         StringBuilder context = new StringBuilder();
-        method("appendCodeContext", StringBuilder.class, List.class, int.class)
+        method(RenamePreviewMarkdown.class, "appendCodeContext", StringBuilder.class, List.class, int.class)
             .invoke(new MetadataRenameService(), context, List.of(point), 1);
         assertTrue(context.toString(), context.toString().contains("Kind: text\\|marker\n\n```bsl"));
     }
@@ -162,16 +162,16 @@ public class MetadataRenameTextOccurrencesTest
     {
         MetadataRenameService service = service(true);
         List<IRefactoring> tree = tree();
-        int skipped = (Integer)method("applyTextOccurrencePolicy", Collection.class).invoke(service, tree);
+        int skipped = (Integer)method(RenameTextOccurrences.class, "applyTextOccurrencePolicy", Collection.class).invoke(new RenameTextOccurrences(service), tree);
         assertEquals(1, skipped);
         Class<?> outcomeType = nested("DisableOutcome");
         Constructor<?> ctor = outcomeType.getDeclaredConstructor(DisableRequest.class);
         ctor.setAccessible(true);
         Object outcome = ctor.newInstance(DisableRequest.parse("999"));
         field(outcome, "textOccurrencesSkipped").setInt(outcome, skipped);
-        method("applyDisableIndices", Collection.class, java.util.Set.class, outcomeType)
-            .invoke(service, tree, java.util.Set.of(999), outcome);
-        String report = (String)method("renderExecutedReport", String.class, String.class, outcomeType,
+        method(RenameSelection.class, "applyDisableIndices", Collection.class, java.util.Set.class, outcomeType)
+            .invoke(null, tree, java.util.Set.of(999), outcome);
+        String report = (String)method(RenameReport.class, "renderExecutedReport", String.class, String.class, outcomeType,
             List.class, List.class).invoke(null, "CommonModule.Old", "New", outcome, List.of("Rename"), List.of());
         assertTrue(report, report.contains("textOccurrencesSkipped: 1\n"));
         assertTrue(report.contains("disabledCount: 0\n"));
@@ -276,24 +276,24 @@ public class MetadataRenameTextOccurrencesTest
 
     private static String preview(MetadataRenameService service, List<IRefactoring> tree, int max) throws Exception
     {
-        return (String)method("renderPreview", String.class, String.class, String.class, Collection.class,
-            int.class, Map.class, List.class).invoke(service, "CommonModule.Old", "New", "Old", tree,
+        return (String)method(RenamePreview.class, "renderPreview", String.class, String.class, Collection.class,
+            int.class, Map.class, List.class).invoke(service.preview, "CommonModule.Old", "New", tree,
                 max, Map.of(), List.of());
     }
 
     private static String performUntilHashGuard(MetadataRenameService service, List<IRefactoring> tree,
         String expectedHash) throws Exception
     {
-        return (String)method("performRename", org.eclipse.core.resources.IProject.class,
+        return (String)method(RenameExecution.class, "performRename", org.eclipse.core.resources.IProject.class,
             String.class, String.class, Collection.class, DisableRequest.class,
             String.class, RenameProgress.class, String.class, Collection.class)
-            .invoke(service, null, "CommonModule.Old", "New", tree, DisableRequest.parse("999"),
+            .invoke(new RenameExecution(service), null, "CommonModule.Old", "New", tree, DisableRequest.parse("999"),
                 expectedHash, new RenameProgress(), "metadata object", List.of());
     }
 
     private static List<?> points(MetadataRenameService service, List<IRefactoring> tree) throws Exception
     {
-        return (List<?>)method("changePointsForSignature", Collection.class).invoke(service, tree);
+        return (List<?>)method(RenameSignature.class, "changePointsForSignature", Collection.class).invoke(service.signature, tree);
     }
 
     private static Object pointWithContext(String kind) throws Exception
@@ -332,9 +332,9 @@ public class MetadataRenameTextOccurrencesTest
         return field;
     }
 
-    private static Method method(String name, Class<?>... parameters) throws Exception
+    private static Method method(Class<?> owner, String name, Class<?>... parameters) throws Exception
     {
-        Method method = MetadataRenameService.class.getDeclaredMethod(name, parameters);
+        Method method = owner.getDeclaredMethod(name, parameters);
         method.setAccessible(true);
         return method;
     }

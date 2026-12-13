@@ -95,6 +95,8 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
     }
 
     static final class RateLimited extends IOException {
+        private static final long serialVersionUID = 1L;
+
         RateLimited() { super("Embedding endpoint rate limited; retry later"); }
     }
 

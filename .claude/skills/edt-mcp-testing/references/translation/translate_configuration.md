@@ -27,7 +27,7 @@ external translation provider). Source:
   `MCP server UP on 8765`, which is success).
 - **LanguageTool must be installed in EDT** (Help → Install New Software; it is
   *not* bundled with EDT base 2025.x / 2026.1). Without it
-  `Activator.getSynchronizeProjectApi()` returns `null` and the tool returns a
+  `EdtAccess.projects().getSynchronizeProjectApi()` returns `null` and the tool returns a
   clear "not available" error (see Gotchas).
 - The project must have **dictionary storages bound** to it (an external
   dictionary-storage project with the `dependentProjectNature`, or in-config

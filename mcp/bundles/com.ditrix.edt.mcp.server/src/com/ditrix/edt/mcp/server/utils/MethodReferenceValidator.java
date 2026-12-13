@@ -13,10 +13,10 @@ import java.util.regex.Pattern;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /**
@@ -387,7 +387,7 @@ public final class MethodReferenceValidator
      */
     private static List<String> readModuleLines(IProject project, String moduleName)
     {
-        IFile file = BslModuleUtils.resolveModuleFile(project,
+        IFile file = BslModuleFiles.resolveModuleFile(project,
             "CommonModules/" + moduleName + "/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
         if (file == null || !file.exists())
         {
@@ -395,11 +395,11 @@ public final class MethodReferenceValidator
         }
         try
         {
-            return BslModuleUtils.readFileLines(file);
+            return BslModuleText.readFileLines(file);
         }
         catch (Exception e)
         {
-            Activator.logError("MethodReferenceValidator: failed to read " + moduleName + "/Module.bsl", e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("MethodReferenceValidator: failed to read " + moduleName + "/Module.bsl", e); //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
     }

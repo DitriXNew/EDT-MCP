@@ -19,8 +19,9 @@ import org.eclipse.core.resources.IMarker;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.debug.core.model.IBreakpoint;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.platform.IWorkspaceOrchestrator;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -295,7 +296,7 @@ public class SetBreakpointTool implements IMcpTool
         }
         catch (BreakpointProjectNotReady e)
         {
-            return projectNotReadyResponse(e, Activator::logInfo);
+            return projectNotReadyResponse(e, Log::info);
         }
         catch (BreakpointRequestInterrupted e)
         {
@@ -303,7 +304,7 @@ public class SetBreakpointTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Failed to set breakpoint", e); //$NON-NLS-1$
+            Log.error("Failed to set breakpoint", e); //$NON-NLS-1$
             return ToolResult.error(failureMessage(e, alreadyChanged)).toJson();
         }
     }
@@ -520,6 +521,11 @@ public class SetBreakpointTool implements IMcpTool
                 "projectName is required when modulePath is given as an EDT module path").toJson()); //$NON-NLS-1$
         }
 
+        return resolveBreakpointFile(projectName, module, modulePathStyle);
+    }
+
+    private static ResolvedTarget resolveBreakpointFile(String projectName, String module, boolean modulePathStyle)
+    {
         IFile file;
         try
         {
@@ -547,7 +553,7 @@ public class SetBreakpointTool implements IMcpTool
         throws InterruptedException
     {
         awaitBreakpointProject(project, () -> {
-            IWorkspaceOrchestrator workspace = Activator.getDefault().getWorkspaceOrchestrator();
+            IWorkspaceOrchestrator workspace = EdtAccess.projects().getWorkspaceOrchestrator();
             return workspace != null && workspace.isStarted(project)
                 && BmModelResolver.resolve(project).isAvailable();
         }, responseDelivered, TimeUnit.SECONDS.toNanos(PROJECT_READY_TIMEOUT_SECONDS));
@@ -586,7 +592,7 @@ public class SetBreakpointTool implements IMcpTool
             }
             if (!waiting)
             {
-                Activator.logInfo("Waiting for EDT breakpoint project: " + project.getName()); //$NON-NLS-1$
+                Log.info("Waiting for EDT breakpoint project: " + project.getName()); //$NON-NLS-1$
                 waiting = true;
             }
             try
@@ -694,7 +700,7 @@ public class SetBreakpointTool implements IMcpTool
             markerOnly += each instanceof BreakpointUtils.MarkerOnlyBreakpoint ? 1 : 0;
         }
         boolean degraded = markerOnly > 0;
-        Activator.logInfo("Breakpoint set: " + file.getFullPath() + ":" + lineNumber //$NON-NLS-1$ //$NON-NLS-2$
+        Log.info("Breakpoint set: " + file.getFullPath() + ":" + lineNumber //$NON-NLS-1$ //$NON-NLS-2$
             + (degraded ? " (degraded — marker-only)" : "")); //$NON-NLS-1$ //$NON-NLS-2$
         ToolResult res = ToolResult.success()
             .put("breakpointId", markerId) //$NON-NLS-1$

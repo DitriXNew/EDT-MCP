@@ -8,16 +8,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-
-import com._1c.g5.v8.dt.core.platform.IV8Project;
-import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.platform.version.Version;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.FormEventCatalog;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.FormModelValidator;
 import com.ditrix.edt.mcp.server.utils.FormSourceCheck;
@@ -121,7 +119,7 @@ public class ValidateFormModelTool implements IMcpTool
         String normFqn = MetadataTypeUtils.normalizeFqn(formFqn);
         // The address a caller writes is Type.Object.Form.Name; the resolver wants the .forms. shape,
         // and this is the one place that knows the difference.
-        String formPath = FormElementWriter.parseFormPath(normFqn);
+        String formPath = FormMemberAddress.parseFormPath(normFqn);
         String notFound = "Form not found: '" + formFqn //$NON-NLS-1$
             + "'. Address a form as 'Type.Object.Form.FormName' or 'CommonForm.Name'; " //$NON-NLS-1$
             + "get_metadata_objects lists the forms an object owns."; //$NON-NLS-1$
@@ -137,7 +135,7 @@ public class ValidateFormModelTool implements IMcpTool
                 FormElementWriter.resolveForEdit(resolved.project(), resolved.scope(), formPath, notFound);
             ModelRead read = FormElementWriter.readEditableForm(context, "ValidateFormModel", //$NON-NLS-1$
                 (formModel, tx) -> new ModelRead(FormModelValidator.validate(formModel,
-                    container -> FormElementWriter.availableEventNames(container, version)),
+                    container -> FormEventCatalog.availableEventNames(container, version)),
                     FormSourceCheck.sourcePathOf(context.project, formModel)));
             List<FormModelValidator.Finding> findings = new ArrayList<>(read.findings());
             // The file is parsed after the model read, in a read of its own, as EDT's importer does.

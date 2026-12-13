@@ -10,6 +10,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.ditrix.edt.mcp.server.tools.metadata.details.AssignableProperties;
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataDetailsRead;
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataResolution;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -80,13 +83,13 @@ public class GetMetadataDetailsConfigurationRootTest
     /** Runs one FQN through the tool's per-object renderer; vendor support is not asked. */
     private static String render(MetadataScope scope, String fqn, boolean assignable, List<String[]> failures)
     {
-        GetMetadataDetailsTool.RenderContext ctx =
-            new GetMetadataDetailsTool.RenderContext(null, scope, null, "en", false, assignable, false, 0); //$NON-NLS-1$
+        MetadataDetailsRead.RenderContext ctx =
+            new MetadataDetailsRead.RenderContext(null, scope, null, "en", false, assignable, false, 0); //$NON-NLS-1$
         StringBuilder sb = new StringBuilder();
         VendorSupportGuard.setServiceForTests(() -> null);
         try
         {
-            new GetMetadataDetailsTool().processFqn(fqn, sb, failures, ctx);
+            MetadataDetailsRead.processFqn(fqn, sb, failures, ctx);
         }
         finally
         {
@@ -136,7 +139,7 @@ public class GetMetadataDetailsConfigurationRootTest
     @Test
     public void testTheAssignableRootListsTheDataLockModeWithItsAllowedValues()
     {
-        String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(configuration());
+        String md = AssignableProperties.formatConfigurationRootAssignable(configuration());
         String row = null;
         for (String line : md.split("\n")) //$NON-NLS-1$
         {
@@ -167,7 +170,7 @@ public class GetMetadataDetailsConfigurationRootTest
         config.getDefaultRoles().add(user);
         for (boolean extension : new boolean[] { false, true })
         {
-            String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(config, extension);
+            String md = AssignableProperties.formatConfigurationRootAssignable(config, extension);
             String row = null;
             for (String line : md.split("\n")) //$NON-NLS-1$
             {
@@ -192,10 +195,10 @@ public class GetMetadataDetailsConfigurationRootTest
             .createConfigurationExtension();
         config.setExtension(ext);
         ext.setDefaultRoles(com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState.NONE);
-        String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(config, true);
+        String md = AssignableProperties.formatConfigurationRootAssignable(config, true);
         assertTrue(md, md.contains("state must be Extended/Checked/Notify")); //$NON-NLS-1$
         ext.setDefaultRoles(com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState.EXTENDED);
-        md = GetMetadataDetailsTool.formatConfigurationRootAssignable(config, true);
+        md = AssignableProperties.formatConfigurationRootAssignable(config, true);
         assertFalse(md, md.contains("state must be Extended/Checked/Notify")); //$NON-NLS-1$
     }
 
@@ -205,7 +208,7 @@ public class GetMetadataDetailsConfigurationRootTest
     {
         Configuration config = configuration();
         config.getUsePurposes().add(ApplicationUsePurpose.MOBILE_DEVICE);
-        String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(config);
+        String md = AssignableProperties.formatConfigurationRootAssignable(config);
         assertFalse(md, md.contains("| dataLockControlMode |")); //$NON-NLS-1$
         assertTrue(md, md.contains("| compatibilityMode | ENUM | Version8_3_27 |"));
         assertTrue(md, md.contains("| version |")); //$NON-NLS-1$
@@ -215,7 +218,7 @@ public class GetMetadataDetailsConfigurationRootTest
     @Test
     public void testAnExtensionRootDoesNotListTheDataLockMode()
     {
-        String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(configuration(), true);
+        String md = AssignableProperties.formatConfigurationRootAssignable(configuration(), true);
         assertFalse(md, md.contains("| dataLockControlMode |")); //$NON-NLS-1$
         assertFalse(md, md.contains("| compatibilityMode |"));
         assertTrue(md, md.contains("| namePrefix |")); //$NON-NLS-1$
@@ -286,7 +289,7 @@ public class GetMetadataDetailsConfigurationRootTest
     @Test
     public void testAMalformedFqnStillSaysInvalidFqnAndNamesTheRoot()
     {
-        String reason = new GetMetadataDetailsTool().describeResolutionFailure("NotAnFqn"); //$NON-NLS-1$
+        String reason = MetadataResolution.describeResolutionFailure("NotAnFqn"); //$NON-NLS-1$
         assertTrue(reason, reason.contains("Invalid FQN")); //$NON-NLS-1$
         assertTrue(reason, reason.contains("Type.Name")); //$NON-NLS-1$
         assertTrue(reason, reason.contains("'Configuration'")); //$NON-NLS-1$
@@ -301,7 +304,7 @@ public class GetMetadataDetailsConfigurationRootTest
     @Test
     public void testTheRootFormatterIsTheSharedTableRestrictedToTheNine()
     {
-        String md = GetMetadataDetailsTool.formatConfigurationRootAssignable(configuration());
+        String md = AssignableProperties.formatConfigurationRootAssignable(configuration());
         assertTrue(md, md.startsWith(ROOT_HEADING));
         assertTrue(md, md.contains("Set these with `modify_metadata`")); //$NON-NLS-1$
         assertEquals(md, NATIVE, rowNames(md));

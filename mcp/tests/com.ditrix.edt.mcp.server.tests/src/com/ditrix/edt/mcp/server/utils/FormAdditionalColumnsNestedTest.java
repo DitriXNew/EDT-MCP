@@ -67,7 +67,7 @@ public class FormAdditionalColumnsNestedTest
         assertTrue(ref.isAttributeColumn());
         assertTrue(ref.isAdditionalColumn());
         assertFalse(ref.isItemLevel());
-        assertNull(FormElementWriter.columnAddressingError(ref));
+        assertNull(FormAttributeUsage.columnAddressingError(ref));
         assertEquals(7, AdditionalColumnFixture.ref(PREFIX + "Sub.Deep.More.Extra").tailSegments);
         assertEquals("CommonForm.F", AdditionalColumnFixture.ref(
             "CommonForm.F.Attribute.Object.Column.Sub.Deep.Extra").formPath);
@@ -98,15 +98,15 @@ public class FormAdditionalColumnsNestedTest
         FormAttributeColumn shallowColumn = AdditionalColumnFixture.column("Extra", 12);
         shallow.getColumns().add(shallowColumn);
 
-        assertSame(deepColumn, FormElementWriter.findColumn(f.form,
+        assertSame(deepColumn, FormColumnLookup.findColumn(f.form,
             AdditionalColumnFixture.ref(PREFIX + "Sub.Deep.Extra"), "Extra"));
-        assertSame("table segments match in any case", deepColumn, FormElementWriter.findColumn(f.form, //$NON-NLS-1$
+        assertSame("table segments match in any case", deepColumn, FormColumnLookup.findColumn(f.form, //$NON-NLS-1$
             AdditionalColumnFixture.ref(PREFIX + "sub.DEEP.Extra"), "Extra"));
         assertSame("the one-segment entry is a namespace of its own", shallowColumn, //$NON-NLS-1$
-            FormElementWriter.findColumn(f.form, AdditionalColumnFixture.ref(PREFIX + "Sub.Extra"), "Extra"));
-        assertNull("a deeper path names an entry that does not exist", FormElementWriter.findColumn(f.form, //$NON-NLS-1$
+            FormColumnLookup.findColumn(f.form, AdditionalColumnFixture.ref(PREFIX + "Sub.Extra"), "Extra"));
+        assertNull("a deeper path names an entry that does not exist", FormColumnLookup.findColumn(f.form, //$NON-NLS-1$
             AdditionalColumnFixture.ref(PREFIX + "Sub.Deep.More.Extra"), "Extra"));
-        assertEquals("Object.Sub.Deep", FormElementWriter.tablePathOfAdditionalColumn(deepColumn));
+        assertEquals("Object.Sub.Deep", FormColumnWriter.tablePathOfAdditionalColumn(deepColumn));
     }
 
     @Test
@@ -132,18 +132,18 @@ public class FormAdditionalColumnsNestedTest
             return path.equals(List.of("Object", "Sub", "Deep")) ? deep : null;
         }).when(f.sources).findPropertyInfo(any(Form.class), any(AbstractDataPath.class));
 
-        String clash = FormElementWriter.additionalColumnNameError(f.form,
+        String clash = FormColumnWriter.additionalColumnNameError(f.form,
             AdditionalColumnFixture.ref(PREFIX + "Sub.Deep.Extra"), "Qty");
         assertNotNull("a property of the NESTED table is a clash", clash); //$NON-NLS-1$
         assertTrue(clash, clash.contains("'Qty' under 'Object.Sub.Deep'")); //$NON-NLS-1$
-        assertNull(FormElementWriter.additionalColumnNameError(f.form,
+        assertNull(FormColumnWriter.additionalColumnNameError(f.form,
             AdditionalColumnFixture.ref(PREFIX + "Sub.Deep.Extra"), "Fresh"));
         // Every segment matches its table in any case, through the writer's fallback below each level.
-        String caseVariant = FormElementWriter.additionalColumnNameError(f.form,
+        String caseVariant = FormColumnWriter.additionalColumnNameError(f.form,
             AdditionalColumnFixture.ref(PREFIX + "SUB.deep.Extra"), "qty");
         assertNotNull(caseVariant);
         assertTrue(caseVariant, caseVariant.contains("under 'Object.Sub.Deep'")); //$NON-NLS-1$
-        String missing = FormElementWriter.additionalColumnNameError(f.form,
+        String missing = FormColumnWriter.additionalColumnNameError(f.form,
             AdditionalColumnFixture.ref(PREFIX + "Sub.Missing.Extra"), "Fresh");
         assertNotNull(missing);
         assertTrue(missing, missing.contains("No such table 'Missing' under 'Object.Sub'; available tables: Deep.")); //$NON-NLS-1$

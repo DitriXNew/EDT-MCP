@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
@@ -104,9 +103,9 @@ public class ProjectCheckSettingsSupportTest
     @Test
     public void testASymbolicIdResolvesThroughGetCheckUidForCheckIdAndAMissIsRefusedNamingList()
     {
-        assertEquals(uid, ProjectCheckSettingsSupport.resolveUid(repo, project, uid.getCheckId()));
+        assertEquals(uid, CheckIdentifiers.resolveUid(repo, project, uid.getCheckId()));
         verify(repo).getCheckUidForCheckId(uid.getCheckId(), project);
-        refuses(() -> ProjectCheckSettingsSupport.resolveUid(repo, project, "missing-check"),
+        refuses(() -> CheckIdentifiers.resolveUid(repo, project, "missing-check"),
             "missing-check", "project_checks list");
     }
 
@@ -115,7 +114,7 @@ public class ProjectCheckSettingsSupportTest
     {
         CheckUid duplicate = new CheckUid(uid.getCheckId(), "second.contributor");
         when(repo.getCheckUidForCheckId(uid.getCheckId(), project)).thenReturn(Set.of(uid, duplicate));
-        refuses(() -> ProjectCheckSettingsSupport.resolveUid(repo, project, uid.getCheckId()),
+        refuses(() -> CheckIdentifiers.resolveUid(repo, project, uid.getCheckId()),
             "Ambiguous", "begin-transaction|example.checks", "begin-transaction|second.contributor");
         verify(repo, never()).getUidForShortUid(anyString(), same(project));
     }
@@ -123,10 +122,10 @@ public class ProjectCheckSettingsSupportTest
     @Test
     public void testThePipeFormBuildsTheExactCheckUidAndMustBeRegistered()
     {
-        assertEquals(uid, ProjectCheckSettingsSupport.resolveUid(repo, project, "begin-transaction|example.checks"));
+        assertEquals(uid, CheckIdentifiers.resolveUid(repo, project, "begin-transaction|example.checks"));
         for (String bad : List.of("begin-transaction|absent", "|example.checks", "begin-transaction|", "a|b|c"))
         {
-            refuses(() -> ProjectCheckSettingsSupport.resolveUid(repo, project, bad), bad, "project_checks list");
+            refuses(() -> CheckIdentifiers.resolveUid(repo, project, bad), bad, "project_checks list");
         }
         verify(repo, never()).getCheckUidForCheckId(anyString(), same(project));
     }
@@ -135,7 +134,7 @@ public class ProjectCheckSettingsSupportTest
     public void testAShortUidResolvesThroughGetUidForShortUid()
     {
         when(repo.getUidForShortUid("SU23", project)).thenReturn(uid);
-        assertEquals(uid, ProjectCheckSettingsSupport.resolveUid(repo, project, "SU23"));
+        assertEquals(uid, CheckIdentifiers.resolveUid(repo, project, "SU23"));
         verify(repo).getUidForShortUid("SU23", project);
     }
 
@@ -146,18 +145,18 @@ public class ProjectCheckSettingsSupportTest
             "[{\"checkId\":\"begin-transaction\",\"enabled\":\"false\"}]",
             "[{\"checkId\":\"begin-transaction\",\"enabled\":null}]"))
         {
-            refuses(() -> ProjectCheckSettingsSupport.parseChanges(repo, project, json));
+            refuses(() -> CheckSettingChanges.parseChanges(repo, project, json));
         }
-        refuses(() -> ProjectCheckSettingsSupport.parseChanges(repo, project,
+        refuses(() -> CheckSettingChanges.parseChanges(repo, project,
             "[{\"checkId\":\"begin-transaction\",\"severity\":\"SEVERE\"}]"),
             "SEVERE", "BLOCKER", "CRITICAL", "MAJOR", "MINOR", "TRIVIAL");
         for (String badSeverity : List.of("null", "true", "7", "{}", "[]", "\"\""))
         {
-            refuses(() -> ProjectCheckSettingsSupport.parseChanges(repo, project,
+            refuses(() -> CheckSettingChanges.parseChanges(repo, project,
                 "[{\"checkId\":\"begin-transaction\",\"severity\":" + badSeverity + "}]"),
                 "BLOCKER", "CRITICAL", "MAJOR", "MINOR", "TRIVIAL");
         }
-        refuses(() -> ProjectCheckSettingsSupport.parseChanges(repo, project,
+        refuses(() -> CheckSettingChanges.parseChanges(repo, project,
             "[{\"checkId\":\"begin-transaction\",\"enabled\":false},"
                 + "{\"checkId\":\"begin-transaction|example.checks\",\"severity\":\"minor\"}]"), "Duplicate");
         verify(repo, never()).getSettings(any(CheckUid.class), same(project));
@@ -167,7 +166,7 @@ public class ProjectCheckSettingsSupportTest
     @Test
     public void testSeverityIsAcceptedCaseInsensitivelyAndEchoedUpperCase()
     {
-        Plan plan = ProjectCheckSettingsSupport.prepare(repo, project, "Default",
+        Plan plan = CheckSettingChanges.prepare(repo, project, "Default",
             "[{\"checkId\":\"begin-transaction\",\"severity\":\"mInOr\"}]");
         assertEquals("MINOR", plan.requested().get(0).row().get("severity"));
         assertEquals(1, plan.severityChanges());
@@ -177,7 +176,7 @@ public class ProjectCheckSettingsSupportTest
     @Test
     public void testBeforeSnapshotReadsTheRepositoryAndANoOpRequestReportsChangedZero()
     {
-        Plan plan = ProjectCheckSettingsSupport.prepare(repo, project, "Default",
+        Plan plan = CheckSettingChanges.prepare(repo, project, "Default",
             "[{\"checkId\":\"begin-transaction\",\"enabled\":true,\"severity\":\"MAJOR\"}]");
         assertEquals(0, plan.changed());
         assertEquals(plan.before(), plan.requested());
@@ -197,7 +196,7 @@ public class ProjectCheckSettingsSupportTest
         doReturn(old, copy, after).when(repo).getSettings(uid, project);
         doReturn(settings(other, true, IssueSeverity.MAJOR), settings(other, true, IssueSeverity.MAJOR),
             settings(other, false, IssueSeverity.MAJOR)).when(repo).getSettings(other, project);
-        Plan plan = ProjectCheckSettingsSupport.prepare(repo, project, "Default",
+        Plan plan = CheckSettingChanges.prepare(repo, project, "Default",
             "[{\"checkId\":\"begin-transaction\",\"enabled\":false,\"severity\":\"MINOR\"},"
                 + "{\"checkId\":\"z-check\",\"enabled\":false}]");
         ProjectCheckSettingsSupport.applyAll(repo, project, plan);
@@ -213,7 +212,6 @@ public class ProjectCheckSettingsSupportTest
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     public void testAfterIsReReadFromTheRepositoryNotFromTheMutatedObjects()
     {
         Plan plan = disablePlan();
@@ -247,7 +245,7 @@ public class ProjectCheckSettingsSupportTest
     public void testTheTreeWalkFlattensCategoriesIntoATitlePathAndSkipsNothing()
     {
         tree();
-        List<Map<String, Object>> rows = rows(ProjectCheckSettingsSupport.list(repo, project, "Default", null,
+        List<Map<String, Object>> rows = rows(CheckSettingsList.list(repo, project, "Default", null,
             false, 200, 0));
         assertEquals(2, rows.size());
         assertEquals("z-check", rows.get(0).get("checkId"));
@@ -263,7 +261,7 @@ public class ProjectCheckSettingsSupportTest
         ICheckSettings effective = settings(uid, false, IssueSeverity.MINOR);
         when(effective.isDefault()).thenReturn(false);
         doReturn(effective).when(repo).getSettings(uid, project);
-        List<Map<String, Object>> rows = rows(ProjectCheckSettingsSupport.list(repo, project, "Default", null,
+        List<Map<String, Object>> rows = rows(CheckSettingsList.list(repo, project, "Default", null,
             false, 200, 0));
         Map<String, Object> row = rows.get(1);
         assertEquals("SU23", row.get("shortUid"));
@@ -292,13 +290,13 @@ public class ProjectCheckSettingsSupportTest
         when(parameter.isDefault()).thenReturn(false);
         when(effective.getParameters()).thenReturn(Map.of("threshold", parameter));
         doReturn(effective).when(repo).getSettings(uid, project);
-        List<Map<String, Object>> rows = rows(ProjectCheckSettingsSupport.list(repo, project, "Review",
+        List<Map<String, Object>> rows = rows(CheckSettingsList.list(repo, project, "Review",
             List.of("begin-transaction", "z-check"), true, 200, 0));
         assertEquals(1, rows.size());
         assertEquals(List.of(Map.of("name", "threshold", "value", "10", "type", "java.lang.Integer",
             "isDefault", false)), rows.get(0).get("parameters"));
         verify(parameter, never()).setValue(anyString());
-        assertTrue(rows(ProjectCheckSettingsSupport.list(repo, project, "Review", List.of(), false, 200, 0))
+        assertTrue(rows(CheckSettingsList.list(repo, project, "Review", List.of(), false, 200, 0))
             .isEmpty());
     }
 
@@ -306,12 +304,12 @@ public class ProjectCheckSettingsSupportTest
     public void testPagingIsStableClampedAndCountsTheFilteredTotal()
     {
         tree();
-        Map<String, Object> page = ProjectCheckSettingsSupport.list(repo, project, "Default", null, false, 0, 1);
+        Map<String, Object> page = CheckSettingsList.list(repo, project, "Default", null, false, 0, 1);
         assertEquals(2, page.get("total"));
         assertEquals(1, page.get("returned"));
         assertEquals(1, page.get("offset"));
         assertEquals("begin-transaction", rows(page).get(0).get("checkId"));
-        assertTrue(rows(ProjectCheckSettingsSupport.list(repo, project, "Default", null, false,
+        assertTrue(rows(CheckSettingsList.list(repo, project, "Default", null, false,
             Integer.MAX_VALUE, Integer.MAX_VALUE)).isEmpty());
     }
 
@@ -330,11 +328,11 @@ public class ProjectCheckSettingsSupportTest
     @Test
     public void testSwitchRefusesAProfileNotInGetAvailableSettingsProfilesAndIsANoOpForTheActiveOne()
     {
-        refuses(() -> ProjectCheckSettingsSupport.switchProfile(repo, project, "Default", "Missing"),
+        refuses(() -> CheckProfileMutation.switchProfile(repo, project, "Default", "Missing"),
             "Missing", "project_checks profiles");
-        refuses(() -> ProjectCheckSettingsSupport.validateSwitch(repo, project, "Default", null), "profile");
+        refuses(() -> CheckProfileValidation.validateSwitch(repo, project, "Default", null), "profile");
         assertEquals(Map.of("changed", false),
-            ProjectCheckSettingsSupport.switchProfile(repo, project, "Default", "Default"));
+            CheckProfileMutation.switchProfile(repo, project, "Default", "Default"));
         verify(repo, never()).setActiveSettingsProfile(anyString(), anyCollection(), same(project));
     }
 
@@ -342,7 +340,7 @@ public class ProjectCheckSettingsSupportTest
     public void testSwitchUsesAnEmptyOverlayAndReadsBackTheActiveProfile()
     {
         when(repo.getActiveSettingsProfile(project)).thenReturn("Default", "Review");
-        Map<String, Object> result = ProjectCheckSettingsSupport.switchProfile(repo, project, "Default", "Review");
+        Map<String, Object> result = CheckProfileMutation.switchProfile(repo, project, "Default", "Review");
         verify(repo).setActiveSettingsProfile("Review", List.of(), project);
         verify(repo, times(2)).getActiveSettingsProfile(project);
         assertEquals(Map.of("activeProfile", "Default"), result.get("before"));
@@ -352,7 +350,7 @@ public class ProjectCheckSettingsSupportTest
 
     private Plan disablePlan()
     {
-        return ProjectCheckSettingsSupport.prepare(repo, project, "Default",
+        return CheckSettingChanges.prepare(repo, project, "Default",
             "[{\"checkId\":\"begin-transaction\",\"enabled\":false}]");
     }
 

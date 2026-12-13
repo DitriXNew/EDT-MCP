@@ -77,13 +77,8 @@ public final class LinuxWindowController implements WindowController
         {
             String state = commands.checked(List.of("xprop", "-id", id, "_NET_WM_STATE"));
             String geometry = commands.checked(List.of("xdotool", "getwindowgeometry", "--shell", id));
-            int width = coordinate(geometry, "WIDTH");
-            int height = coordinate(geometry, "HEIGHT");
-            long centerX = (long)coordinate(geometry, "X") + width / 2;
-            long centerY = (long)coordinate(geometry, "Y") + height / 2;
             if (state.contains("_NET_WM_STATE_MAXIMIZED_VERT") && state.contains("_NET_WM_STATE_MAXIMIZED_HORZ")
-                && width > 0 && height > 0 && centerX >= screen.x() && centerX < screen.x() + screen.width()
-                && centerY >= screen.y() && centerY < screen.y() + screen.height())
+                && centeredOn(geometry, screen))
             {
                 return true;
             }
@@ -91,6 +86,16 @@ public final class LinuxWindowController implements WindowController
         }
         while (System.nanoTime() < deadline);
         return false;
+    }
+
+    private static boolean centeredOn(String geometry, Screen screen)
+    {
+        int width = coordinate(geometry, "WIDTH");
+        int height = coordinate(geometry, "HEIGHT");
+        long centerX = (long)coordinate(geometry, "X") + width / 2;
+        long centerY = (long)coordinate(geometry, "Y") + height / 2;
+            return width > 0 && height > 0 && centerX >= screen.x() && centerX < screen.x() + screen.width()
+            && centerY >= screen.y() && centerY < screen.y() + screen.height();
     }
 
     private static int coordinate(String geometry, String name)

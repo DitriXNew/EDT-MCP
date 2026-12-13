@@ -13,6 +13,7 @@ import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
@@ -26,8 +27,6 @@ import com._1c.g5.v8.dt.moxel.sheet.UnitsConverter;
 import com._1c.g5.v8.dt.moxel.ui.editor.MoxelControl;
 import com._1c.g5.v8.dt.moxel.ui.editor.PositionHolder;
 import com._1c.g5.v8.dt.moxel.ui.editor.ViewPort;
-
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper.CaptureResult;
 
@@ -125,7 +124,7 @@ public final class TemplateScreenshotHelper
                 return CaptureResult.error(ToolResult.error(
                     "Could not resolve the BM model for project '" + projectName + "'.").toJson()); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            IPresentationService presentation = Activator.getDefault().getPresentationService();
+            IPresentationService presentation = EdtAccess.editors().getPresentationService();
             if (presentation == null)
             {
                 return CaptureResult.error(ToolResult.error(
@@ -161,7 +160,7 @@ public final class TemplateScreenshotHelper
         }
         catch (Exception e)
         {
-            Activator.logError("Failed to capture template screenshot", e); //$NON-NLS-1$
+            Log.error("Failed to capture template screenshot", e); //$NON-NLS-1$
             return CaptureResult.error(
                 ToolResult.error("Failed to capture template screenshot: " + e.getMessage()).toJson()); //$NON-NLS-1$
         }
@@ -216,7 +215,7 @@ public final class TemplateScreenshotHelper
             {
                 last = e;
                 failures++;
-                Activator.logWarning("Template not resolvable yet: " + e.getMessage()); //$NON-NLS-1$
+                Log.warning("Template not resolvable yet: " + e.getMessage()); //$NON-NLS-1$
             }
             pause.run();
         }
@@ -246,7 +245,7 @@ public final class TemplateScreenshotHelper
      */
     private static IBmModel resolveBmModel(String projectName)
     {
-        IBmModelManager manager = Activator.getDefault().getBmModelManager();
+        IBmModelManager manager = EdtAccess.projects().getBmModelManager();
         if (manager == null)
         {
             return null;

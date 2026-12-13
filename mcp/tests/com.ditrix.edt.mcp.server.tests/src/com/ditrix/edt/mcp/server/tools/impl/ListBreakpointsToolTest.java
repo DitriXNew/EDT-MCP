@@ -14,7 +14,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
-import java.util.HashMap;
 import java.util.Map;
 
 import org.eclipse.core.resources.IMarker;

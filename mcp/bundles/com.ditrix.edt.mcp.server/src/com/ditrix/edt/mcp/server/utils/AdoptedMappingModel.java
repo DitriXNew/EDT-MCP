@@ -18,7 +18,6 @@ import java.util.function.Supplier;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
-import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
@@ -32,7 +31,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
 import com._1c.g5.v8.dt.platform.version.Version;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan.Context;
 import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan.Ref;
 import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan.Row;
@@ -426,13 +425,13 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
                     + "in EDT."); //$NON-NLS-1$
             }
             EStructuralFeature feature = object.eClass().getEStructuralFeature(PROPERTY);
-            EStructuralFeature state = AdoptedPropertyStates.stateFeatures(object).get(PROPERTY);
+            EStructuralFeature state = AdoptedStateFeatures.stateFeatures(object).get(PROPERTY);
             Object value = state == null ? MdPropertyState.NONE : object.getExtension().eGet(state);
             MdPropertyState current = value instanceof MdPropertyState held ? held : MdPropertyState.NONE;
             Collection<com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyType> offered =
                 types.getPropertyTypes(object, feature, version);
             boolean checkedOffered = offered != null
-                && AdoptedPropertyStates.offered(offered).contains(MdPropertyState.CHECKED);
+                && AdoptedStateFeatures.offered(offered).contains(MdPropertyState.CHECKED);
             Ref previous = refs.putIfAbsent(fqn, new Ref(fqn, fileOwner.apply(object), current.getLiteral(),
                 object.getExtendedConfigurationObject(), state != null, checkedOffered));
             if (previous != null)

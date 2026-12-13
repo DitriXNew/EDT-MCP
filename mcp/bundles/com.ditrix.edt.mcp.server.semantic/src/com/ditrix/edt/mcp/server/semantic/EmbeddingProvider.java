@@ -34,17 +34,23 @@ interface EmbeddingProvider {
 
     // The failed bulk operation has armed a device-independent CPU retry.
     final class FallbackArmed extends IOException {
+        private static final long serialVersionUID = 1L;
+
         FallbackArmed(String message, IOException cause) { super(message, cause); }
     }
 
     // A cooperative stop of the run, never a failed embedding attempt.
     final class Stopped extends IOException {
+        private static final long serialVersionUID = 1L;
+
         Stopped(String message) { super(message); }
         Stopped(String message, Throwable cause) { super(message, cause); }
     }
     // A transient query deferral is not a failed embedding request. Only model startup
     // may be retried with a fresh inference budget, not a busy slot or expired query.
     final class QueryNotReady extends IOException {
+        private static final long serialVersionUID = 1L;
+
         private final boolean startup;
         QueryNotReady(String message) { this(message, false); }
         private QueryNotReady(String message, boolean startup) { super(message); this.startup = startup; }
@@ -72,6 +78,8 @@ interface EmbeddingProvider {
     }
 
     final class DimensionMismatch extends IOException {
+        private static final long serialVersionUID = 1L;
+
         DimensionMismatch() { super("Embedding dimension mismatch"); }
     }
 

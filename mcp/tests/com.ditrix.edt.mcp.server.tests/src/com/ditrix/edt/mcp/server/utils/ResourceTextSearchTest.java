@@ -170,7 +170,7 @@ public class ResourceTextSearchTest
     public void testTheMatchedLineTextIsTheSourceLineNotTheMatchingTransform() throws CoreException
     {
         ResourceTextSearch search = new ResourceTextSearch(literal("SELECT NEEDLE", false), ".dcs", "Stock", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            100, 0, true, BslModuleUtils::readFileLines, line -> line.replace("<query>", "")); //$NON-NLS-1$ //$NON-NLS-2$
+            100, 0, true, BslModuleText::readFileLines, line -> line.replace("<query>", "")); //$NON-NLS-1$ //$NON-NLS-2$
         fixture.project().findMember("src").accept(search); //$NON-NLS-1$
 
         ResourceTextSearch.Match match = search.getMatchesByFile().get("Reports/Stock/Templates/Main/Template.dcs").get(0); //$NON-NLS-1$
@@ -210,7 +210,7 @@ public class ResourceTextSearchTest
             {
                 throw new IllegalStateException("unreadable for the test"); //$NON-NLS-1$
             }
-            return BslModuleUtils.readFileLines(file);
+            return BslModuleText.readFileLines(file);
         };
         ResourceTextSearch search = scan(literal("needle", false), ".dcs", null, null, 100, 0, true, reader); //$NON-NLS-1$ //$NON-NLS-2$
 

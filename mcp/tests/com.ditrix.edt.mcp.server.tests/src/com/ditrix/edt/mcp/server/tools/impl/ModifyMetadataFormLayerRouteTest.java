@@ -20,6 +20,7 @@ import java.util.List;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormModificationRoute;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com.ditrix.edt.mcp.server.tools.impl.ModifyMetadataOwnedFormObjectTest.Fixture;
 import com.google.gson.JsonObject;
@@ -33,16 +34,16 @@ public class ModifyMetadataFormLayerRouteTest
 {
     private static final String FQN = "Catalog.Goods.Form.ItemForm"; //$NON-NLS-1$
 
-    private static ModifyMetadataTool.FormRoute route(Fixture f, List<JsonObject> properties, boolean payload)
+    private static FormModificationRoute.FormRoute route(Fixture f, List<JsonObject> properties, boolean payload)
     {
-        return ModifyMetadataTool.routeOwnedForm(f.scope, path(FQN), FQN, properties, payload);
+        return FormModificationRoute.routeOwnedForm(f.scope, path(FQN), FQN, properties, payload);
     }
 
     @Test
     public void testAMetadataPropertyRoutesToTheFormInTheOwnersForms()
     {
         Fixture f = new Fixture();
-        ModifyMetadataTool.FormRoute route = route(f, props("synonym", "comment"), false); //$NON-NLS-1$ //$NON-NLS-2$
+        FormModificationRoute.FormRoute route = route(f, props("synonym", "comment"), false); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(route.node);
         assertSame(f.itemForm, route.node.object);
         assertSame(f.catalog, route.node.owner);
@@ -54,7 +55,7 @@ public class ModifyMetadataFormLayerRouteTest
     @Test
     public void testAnAllContentBatchKeepsTheContentRoot()
     {
-        ModifyMetadataTool.FormRoute route = route(new Fixture(), props("title", "autoTitle"), false); //$NON-NLS-1$ //$NON-NLS-2$
+        FormModificationRoute.FormRoute route = route(new Fixture(), props("title", "autoTitle"), false); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(route.node);
         assertTrue(route.contentRoot);
         assertNull(route.refusal);
@@ -65,7 +66,7 @@ public class ModifyMetadataFormLayerRouteTest
     {
         // The form-root branch refuses a role / content / template payload; a metadata property beside
         // it must not move the call to a path with another text.
-        ModifyMetadataTool.FormRoute route = route(new Fixture(), props("synonym"), true); //$NON-NLS-1$
+        FormModificationRoute.FormRoute route = route(new Fixture(), props("synonym"), true); //$NON-NLS-1$
         assertTrue(route.contentRoot);
         assertNull(route.refusal);
     }
@@ -74,7 +75,7 @@ public class ModifyMetadataFormLayerRouteTest
     public void testAMissingFormHasNoNode()
     {
         Fixture f = new Fixture();
-        ModifyMetadataTool.FormRoute route = ModifyMetadataTool.routeOwnedForm(f.scope,
+        FormModificationRoute.FormRoute route = FormModificationRoute.routeOwnedForm(f.scope,
             path("Catalog.Goods.Form.Nope"), "Catalog.Goods.Form.Nope", props("synonym"), false); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNull(route.node);
     }
@@ -82,7 +83,7 @@ public class ModifyMetadataFormLayerRouteTest
     @Test
     public void testAMixedBatchIsRefusedNamingBothGroups()
     {
-        ModifyMetadataTool.FormRoute route = route(new Fixture(), props("synonym", "usePurposes", "title"), false); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        FormModificationRoute.FormRoute route = route(new Fixture(), props("synonym", "usePurposes", "title"), false); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNotNull("a mixed batch is refused, never half written", route.refusal); //$NON-NLS-1$
         String text = route.refusal;
         assertTrue(text, text.contains(FQN));
@@ -100,7 +101,7 @@ public class ModifyMetadataFormLayerRouteTest
         String fqn = com.ditrix.edt.mcp.server.utils.MetadataTypeUtils.normalizeFqn(
             ModifyMetadataOwnedFormObjectTest.RU_CATALOG + "." + ModifyMetadataOwnedFormObjectTest.RU_GOODS + "." //$NON-NLS-1$ //$NON-NLS-2$
                 + ModifyMetadataOwnedFormObjectTest.RU_FORM + "." + ModifyMetadataOwnedFormObjectTest.RU_ITEM_FORM); //$NON-NLS-1$
-        String text = ModifyMetadataTool.routeOwnedForm(f.scope, path(fqn), fqn, props("comment", "commment"), //$NON-NLS-1$ //$NON-NLS-2$
+        String text = FormModificationRoute.routeOwnedForm(f.scope, path(fqn), fqn, props("comment", "commment"), //$NON-NLS-1$ //$NON-NLS-2$
             false).refusal;
         assertNotNull(text);
         assertTrue(text, text.contains("'Catalog." + ModifyMetadataOwnedFormObjectTest.RU_GOODS + ".Form." //$NON-NLS-1$ //$NON-NLS-2$
@@ -111,19 +112,19 @@ public class ModifyMetadataFormLayerRouteTest
     @Test
     public void testAnOwnedFormsFormTypeIsRefusedBeforeAnyWrite()
     {
-        ModifyMetadataTool.FormRoute route = route(new Fixture(), props("synonym", "formType"), false); //$NON-NLS-1$ //$NON-NLS-2$
+        FormModificationRoute.FormRoute route = route(new Fixture(), props("synonym", "formType"), false); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(route.contentRoot);
         assertNotNull("formType alone would not convert Form.form", route.refusal); //$NON-NLS-1$
         assertTrue(route.refusal, route.refusal.contains("formType of an existing form is not changed")); //$NON-NLS-1$
         assertTrue(route.refusal, route.refusal.contains("Nothing was changed.")); //$NON-NLS-1$
-        assertNull(ModifyMetadataTool.formTypeRefusal(FQN, props("synonym", "usePurposes"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormModificationRoute.formTypeRefusal(FQN, props("synonym", "usePurposes"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testAMixedCommonFormBatchIsRefusedToo()
     {
         Fixture f = new Fixture();
-        String text = ModifyMetadataTool.mixedFormLayersRefusal("CommonForm.Shared", f.common, //$NON-NLS-1$
+        String text = FormModificationRoute.mixedFormLayersRefusal("CommonForm.Shared", f.common, //$NON-NLS-1$
             props("autoTitle", "comment")); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(text);
         assertTrue(text, text.contains("Properties of the metadata object: comment;")); //$NON-NLS-1$
@@ -134,14 +135,14 @@ public class ModifyMetadataFormLayerRouteTest
     public void testOnlyAFormBatchThatReallyMixesIsRefused()
     {
         Fixture f = new Fixture();
-        assertNull(ModifyMetadataTool.mixedFormLayersRefusal(FQN, f.itemForm, props("synonym", "comment"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(ModifyMetadataTool.mixedFormLayersRefusal(FQN, f.itemForm, props("title"))); //$NON-NLS-1$
+        assertNull(FormModificationRoute.mixedFormLayersRefusal(FQN, f.itemForm, props("synonym", "comment"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormModificationRoute.mixedFormLayersRefusal(FQN, f.itemForm, props("title"))); //$NON-NLS-1$
         assertNull("an object that is no form is never refused here", //$NON-NLS-1$
-            ModifyMetadataTool.mixedFormLayersRefusal("Catalog.Goods", f.catalog, props("comment", "title"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            FormModificationRoute.mixedFormLayersRefusal("Catalog.Goods", f.catalog, props("comment", "title"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         JsonObject unnamed = new JsonObject();
         unnamed.addProperty("value", "x"); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("an entry without a name is left to the ordinary validation", //$NON-NLS-1$
-            ModifyMetadataTool.mixedFormLayersRefusal(FQN, f.itemForm, Arrays.asList(prop("synonym", "x"), unnamed))); //$NON-NLS-1$ //$NON-NLS-2$
+            FormModificationRoute.mixedFormLayersRefusal(FQN, f.itemForm, Arrays.asList(prop("synonym", "x"), unnamed))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test

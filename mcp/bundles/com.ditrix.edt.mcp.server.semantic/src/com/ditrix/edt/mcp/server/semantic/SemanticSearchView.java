@@ -68,7 +68,7 @@ public final class SemanticSearchView extends ViewPart {
             }
         };
         page.addPartListener(activationListener);
-        new StatusWatcher(parent, this::projectsChanged);
+        StatusWatcher.watchUntilDisposed(parent, this::projectsChanged);
     }
     void projectsChanged(java.util.List<StatusWatcher.Row> rows) {
         status = rows;
@@ -235,7 +235,7 @@ public final class SemanticSearchView extends ViewPart {
         return images.computeIfAbsent(key, k -> {
             var url = SemanticUi.iconUrl(k);
             if (url == null) { return null; }
-            try { return resources.createImage(org.eclipse.jface.resource.ImageDescriptor.createFromURL(url)); }
+            try { return resources.create(org.eclipse.jface.resource.ImageDescriptor.createFromURL(url)); }
             catch (RuntimeException e) { return null; }
         });
     }
@@ -250,7 +250,7 @@ public final class SemanticSearchView extends ViewPart {
         if (base == null || overlay == null) { image = image(SemanticUi.iconPath(Source.methods)); }
         else {
             try {
-                image = resources.createImage(new org.eclipse.jface.viewers.DecorationOverlayIcon(
+                image = resources.create(new org.eclipse.jface.viewers.DecorationOverlayIcon(
                     org.eclipse.jface.resource.ImageDescriptor.createFromURL(base),
                     org.eclipse.jface.resource.ImageDescriptor.createFromURL(overlay), org.eclipse.jface.viewers.IDecoration.TOP_LEFT));
             } catch (RuntimeException e) { image = image(SemanticUi.iconPath(Source.methods)); }

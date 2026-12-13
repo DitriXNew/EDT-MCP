@@ -10,6 +10,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmCrossReference;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.refactoring.core.IDeleteRefactoringContributor;
@@ -18,9 +19,7 @@ import com._1c.g5.v8.dt.refactoring.core.IRefactoringPostProcessor;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringOperationDescriptor;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringSettings;
 import com._1c.g5.v8.dt.refactoring.core.RefactoringStatus;
-
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.tags.TagUtils;
+import com.ditrix.edt.mcp.server.navigator.NavigatorObjects;
 
 /**
  * Shared base for refactoring contributors that drop an FQN-keyed association
@@ -53,13 +52,13 @@ public abstract class AbstractObjectDeleteRefactoringContributor implements IDel
             return null;
         }
 
-        String fqn = TagUtils.extractFqn(bmObject);
+        String fqn = NavigatorObjects.extractFqn(bmObject);
         if (fqn == null || fqn.isEmpty()) {
             return null;
         }
 
         // Get the project for this object
-        IProject project = TagUtils.extractProject(object);
+        IProject project = NavigatorObjects.extractProject(object);
         if (project == null) {
             return null;
         }
@@ -158,7 +157,7 @@ public abstract class AbstractObjectDeleteRefactoringContributor implements IDel
             boolean success = performRemove(project, fqn);
 
             if (success) {
-                Activator.logInfo(logMessage);
+                Log.info(logMessage);
             }
         }
     }

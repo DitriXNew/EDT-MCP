@@ -17,6 +17,7 @@ import java.util.Set;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
 
 /**

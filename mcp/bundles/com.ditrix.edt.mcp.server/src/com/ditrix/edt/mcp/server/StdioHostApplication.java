@@ -6,8 +6,11 @@ import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+
 import org.eclipse.equinox.app.IApplication;
 import org.eclipse.equinox.app.IApplicationContext;
+
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 
 /** Shared workspace host with no workbench or client-facing standard streams. */
 public class StdioHostApplication implements IApplication

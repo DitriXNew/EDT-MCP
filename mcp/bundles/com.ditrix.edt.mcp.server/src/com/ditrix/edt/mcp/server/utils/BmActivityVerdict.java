@@ -228,6 +228,11 @@ public final class BmActivityVerdict
                 names.add(describe(waiter.thread()));
             }
         }
+        return describeBlockingThreads(snapshot, ids, names);
+    }
+
+    private static Verdict describeBlockingThreads(Snapshot snapshot, Set<Long> ids, List<String> names)
+    {
         for (ThreadFacts thread : snapshot.blockedOnGate())
         {
             if (ids.contains(Long.valueOf(thread.id())))

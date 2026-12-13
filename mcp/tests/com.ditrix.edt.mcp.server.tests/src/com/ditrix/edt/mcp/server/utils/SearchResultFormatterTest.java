@@ -18,6 +18,8 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
+
 /**
  * Tests for {@link SearchResultFormatter}: what a per-file address and the fail-closed empty result
  * add to the shared rendering, and that {@link SearchResultFormatter#forCode()} adds neither. The
@@ -59,7 +61,7 @@ public class SearchResultFormatterTest
 
     private ResourceTextSearch scan(String query, boolean details) throws CoreException
     {
-        return scan(query, details, BslModuleUtils::readFileLines);
+        return scan(query, details, BslModuleText::readFileLines);
     }
 
     /** Beta cannot be read. */
@@ -70,7 +72,7 @@ public class SearchResultFormatterTest
             {
                 throw new IllegalStateException("unreadable for the test"); //$NON-NLS-1$
             }
-            return BslModuleUtils.readFileLines(file);
+            return BslModuleText.readFileLines(file);
         });
     }
 

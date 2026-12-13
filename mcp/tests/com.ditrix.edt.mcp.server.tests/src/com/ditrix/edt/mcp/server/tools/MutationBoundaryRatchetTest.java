@@ -31,7 +31,7 @@ public class MutationBoundaryRatchetTest
 {
     private static final String ADMIT = "ToolWaitBudget.beginMutation();"; //$NON-NLS-1$
 
-    private static final String RENAME = "tools/rename/MetadataRenameService.java"; //$NON-NLS-1$
+    private static final String RENAME = "tools/rename/RenameExecution.java"; //$NON-NLS-1$
 
     private static final String APPLYING = "progress.enter(RenameProgress.Phase.APPLYING);"; //$NON-NLS-1$
 
@@ -43,7 +43,7 @@ public class MutationBoundaryRatchetTest
     private static final List<Boundary> BOUNDARIES = List.of(
         new Boundary(RENAME, APPLYING, ADMIT),
         new Boundary(RENAME, "refactoring.perform();", ADMIT), //$NON-NLS-1$
-        new Boundary("tools/impl/DeleteMetadataTool.java", "return write.perform();", ADMIT), //$NON-NLS-1$ //$NON-NLS-2$
+        new Boundary("tools/metadata/write/DeleteMetadataService.java", "return write.perform();", ADMIT), //$NON-NLS-1$ //$NON-NLS-2$
         new Boundary("tools/impl/StepTool.java", "registry.clearSnapshot(appId);", ADMIT), //$NON-NLS-1$ //$NON-NLS-2$
         new Boundary("tools/impl/StepTool.java", "stepper.stepOver();", ADMIT), //$NON-NLS-1$ //$NON-NLS-2$
         new Boundary("tools/impl/StepTool.java", "stepper.stepInto();", ADMIT), //$NON-NLS-1$ //$NON-NLS-2$
@@ -57,8 +57,8 @@ public class MutationBoundaryRatchetTest
 
     /** Every admission call site in production, per source: exactly the ones the registry's boundaries need. */
     private static final Map<String, Integer> ADMISSIONS = Map.of(
-        "tools/rename/MetadataRenameService.java", 1, //$NON-NLS-1$
-        "tools/impl/DeleteMetadataTool.java", 1, //$NON-NLS-1$
+        "tools/rename/RenameExecution.java", 1, //$NON-NLS-1$
+        "tools/metadata/write/DeleteMetadataService.java", 1, //$NON-NLS-1$
         "tools/impl/StepTool.java", 1, //$NON-NLS-1$
         "utils/DebugPause.java", 2); //$NON-NLS-1$
 
@@ -104,7 +104,7 @@ public class MutationBoundaryRatchetTest
     public void theRenameAndDeleteAdmissionIsTheStatementRightBeforeTheBoundary() throws IOException
     {
         assertImmediatelyBefore(RENAME, APPLYING);
-        assertImmediatelyBefore("tools/impl/DeleteMetadataTool.java", "return write.perform();"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertImmediatelyBefore("tools/metadata/write/DeleteMetadataService.java", "return write.perform();"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -142,25 +142,27 @@ public class MutationBoundaryRatchetTest
     }
 
     private static final Map<String, MarkerOwner> MARKER_OWNERS = Map.ofEntries(
-        Map.entry("protocol/ToolResult.java", new MarkerOwner(15, //$NON-NLS-1$
+        Map.entry("protocol/ToolResult.java", new MarkerOwner(4, //$NON-NLS-1$
+            "Tool failure constructors and the wire key for an unknown mutation outcome.")), //$NON-NLS-1$
+        Map.entry("protocol/MutationMarkers.java", new MarkerOwner(11, //$NON-NLS-1$
             "Generic serialization, idempotent canonical wording and strongest-state preservation.")), //$NON-NLS-1$
         Map.entry("tools/base/AbstractMetadataWriteTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Legacy unbudgeted writers; budgeted delete uses ToolWaitBudget first.")), //$NON-NLS-1$
-        Map.entry("tools/base/WriteScope.java", new MarkerOwner(2, //$NON-NLS-1$
+        Map.entry("utils/WriteScope.java", new MarkerOwner(2, //$NON-NLS-1$
             "Recorded export or opaque write evidence; recorded commit takes precedence.")), //$NON-NLS-1$
         Map.entry("tools/impl/BuildExternalObjectsTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Build/export evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/CleanProjectTool.java", new MarkerOwner(12, //$NON-NLS-1$
             "Clean/restart outcome evidence (MODEL I7/I9), independent of catch phase.")), //$NON-NLS-1$
-        Map.entry("tools/impl/CloneMetadataObjectTool.java", new MarkerOwner(2, //$NON-NLS-1$
+        Map.entry("tools/metadata/clone/CloneProblems.java", new MarkerOwner(2, //$NON-NLS-1$
             "Clone transaction and external-file evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/CreateProjectTool.java", new MarkerOwner(3, //$NON-NLS-1$
             "Import/restart evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/DeleteMetadataTool.java", new MarkerOwner(1, //$NON-NLS-1$
+        Map.entry("tools/metadata/write/FormBatchDelete.java", new MarkerOwner(1, //$NON-NLS-1$
             "Reads an existing marker in batch aggregation; no marker construction.")), //$NON-NLS-1$
         Map.entry("tools/impl/DeleteProjectTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Project deletion evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/ExportConfigurationToXmlTool.java", new MarkerOwner(1, //$NON-NLS-1$
+        Map.entry("tools/exportxml/ExportState.java", new MarkerOwner(1, //$NON-NLS-1$
             "Export owner: native entry without observed publication/root refusal; entered/settled model.")), //$NON-NLS-1$
         Map.entry("tools/impl/ImportExistingProjectTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Project import evidence; independent tool outside this cap model.")), //$NON-NLS-1$
@@ -168,13 +170,13 @@ public class MutationBoundaryRatchetTest
             "Output schema declaration only; no marker construction.")), //$NON-NLS-1$
         Map.entry("tools/impl/InfobaseSessionsTool.java", new MarkerOwner(4, //$NON-NLS-1$
             "Session termination evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/LaunchTool.java", new MarkerOwner(1, //$NON-NLS-1$
+        Map.entry("tools/launch/StandaloneStartResult.java", new MarkerOwner(1, //$NON-NLS-1$
             "Standalone port-reassignment evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/ResyncToDiskTool.java", new MarkerOwner(1, //$NON-NLS-1$
+        Map.entry("tools/resync/ResaveTargets.java", new MarkerOwner(1, //$NON-NLS-1$
             "Disk resave evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/RevalidateObjectsTool.java", new MarkerOwner(2, //$NON-NLS-1$
             "Revalidation owner: entered without build/validation settlement; deadline or observation failure.")), //$NON-NLS-1$
-        Map.entry("tools/impl/SetExtensionBaseProjectTool.java", new MarkerOwner(1, //$NON-NLS-1$
+        Map.entry("tools/extension/BaseProjectWrite.java", new MarkerOwner(1, //$NON-NLS-1$
             "Parent change/restart evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/SetExtensionObjectMappingTool.java", new MarkerOwner(2, //$NON-NLS-1$
             "Mapping transaction evidence; independent tool outside this cap model.")), //$NON-NLS-1$
@@ -182,7 +184,7 @@ public class MutationBoundaryRatchetTest
             "Credential binding evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/StandaloneServerTool.java", new MarkerOwner(6, //$NON-NLS-1$
             "Standalone lifecycle evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/UpdateDatabaseTool.java", new MarkerOwner(3, //$NON-NLS-1$
+        Map.entry("tools/launch/UpdateDatabaseTool.java", new MarkerOwner(3, //$NON-NLS-1$
             "Database API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/WriteModuleSourceTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Module write evidence; independent tool outside this cap model.")), //$NON-NLS-1$
@@ -203,10 +205,14 @@ public class MutationBoundaryRatchetTest
         Map.entry("tools/base/MetadataWriteJobs.java", new MarkerOwner(4, //$NON-NLS-1$
             "Metadata-write job (#582): a lost job record, a FAILED snapshot's marker, a job failure after tryCommit " //$NON-NLS-1$
             + "and its marked failure.")), //$NON-NLS-1$
-        Map.entry("tools/base/MetadataBatchRunner.java", new MarkerOwner(7, //$NON-NLS-1$
-            "Metadata batch (#582): a lost job record, a failure after the first write, a step that threw " //$NON-NLS-1$
-            + "(classified unknown), the FAILED snapshot's marker and its marked failure, a stopped batch whose " //$NON-NLS-1$
-            + "first step's outcome is unknown, and a job stopped by cancel_job that left no account.")), //$NON-NLS-1$
+        Map.entry("tools/base/MetadataBatchRunner.java", new MarkerOwner(2, //$NON-NLS-1$
+            "The FAILED snapshot and a cancellation that left no account.")), //$NON-NLS-1$
+        Map.entry("tools/base/MetadataBatchJob.java", new MarkerOwner(3, //$NON-NLS-1$
+            "A lost job record and the failure and marker after the first write.")), //$NON-NLS-1$
+        Map.entry("tools/base/MetadataBatchResult.java", new MarkerOwner(1, //$NON-NLS-1$
+            "A stopped batch whose first step has an unknown outcome.")), //$NON-NLS-1$
+        Map.entry("tools/base/MetadataBatchSteps.java", new MarkerOwner(1, //$NON-NLS-1$
+            "A step that threw before reporting its outcome.")), //$NON-NLS-1$
         Map.entry("utils/WriteOutcome.java", new MarkerOwner(1, //$NON-NLS-1$
             "Reads the unknown-outcome marker of a finished write answer; no marker construction.")), //$NON-NLS-1$
         Map.entry("utils/ToolWaitBudget.java", new MarkerOwner(3, //$NON-NLS-1$
@@ -253,6 +259,11 @@ public class MutationBoundaryRatchetTest
         {
             String code = withoutComments(Files.readString(sources().resolve("tools/impl/" + tool + "Tool.java"), //$NON-NLS-1$ //$NON-NLS-2$
                 StandardCharsets.UTF_8));
+            if ("DeleteMetadata".equals(tool)) //$NON-NLS-1$
+            {
+                code += withoutComments(Files.readString(sources().resolve(
+                    "tools/metadata/write/DeleteMetadataService.java"), StandardCharsets.UTF_8)); //$NON-NLS-1$
+            }
             assertTrue(tool + " must use the atomic admission classifier", //$NON-NLS-1$
                 !UNKNOWN_CONSTRUCTION.matcher(code).find());
         }

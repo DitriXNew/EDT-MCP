@@ -38,6 +38,8 @@ final class SidecarProtocol {
     }
 
     static final class RemoteError extends IOException {
+        private static final long serialVersionUID = 1L;
+
         private final String code;
         RemoteError(String code, String message) {
             super(error(code) + (message.isEmpty() ? "" : ": " + message));

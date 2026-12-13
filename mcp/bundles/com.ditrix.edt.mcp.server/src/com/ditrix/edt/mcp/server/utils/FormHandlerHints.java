@@ -14,7 +14,7 @@ import java.util.Locale;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /**
  * The "Handlers named after the old name" note of a form element rename (#1067 part C). EDT renames the element
@@ -92,13 +92,13 @@ public final class FormHandlerHints
         try
         {
             String normalized = MetadataTypeUtils.normalizeFqn(objectFqn);
-            FormElementWriter.FormMemberRef ref = FormElementWriter.parse(normalized);
+            FormElementWriter.FormMemberRef ref = FormMemberAddress.parse(normalized);
             if (ref == null || ref.name == null || newName == null || newName.isEmpty())
             {
                 return ""; //$NON-NLS-1$
             }
             int lastDot = normalized.lastIndexOf('.');
-            FormElementWriter.FormMemberRef renamed = FormElementWriter.parse(normalized.substring(0, lastDot + 1)
+            FormElementWriter.FormMemberRef renamed = FormMemberAddress.parse(normalized.substring(0, lastDot + 1)
                 + newName);
             if (renamed == null)
             {
@@ -118,14 +118,14 @@ public final class FormHandlerHints
             }
             List<String[]> bound = FormElementWriter.readEditableForm(context, "Read handlers after form rename", //$NON-NLS-1$
                 (formModel, tx) -> {
-                    EObject member = FormElementWriter.resolveFormMember(formModel, renamed);
-                    return member == null ? Collections.<String[]> emptyList() : FormElementWriter.boundHandlers(member);
+                    EObject member = FormMemberLookup.resolveFormMember(formModel, renamed);
+                    return member == null ? Collections.<String[]> emptyList() : FormHandlerSummary.boundHandlers(member);
                 });
             return section(namedAfter(bound, ref.name), ref.name, newName);
         }
         catch (RuntimeException e)
         {
-            Activator.logWarning("Could not read the handlers of the renamed form element: " + e); //$NON-NLS-1$
+            Log.warning("Could not read the handlers of the renamed form element: " + e); //$NON-NLS-1$
             return ""; //$NON-NLS-1$
         }
     }

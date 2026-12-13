@@ -881,7 +881,7 @@ public class FormModelValidatorTest
 
     /**
      * A dynamic-EMF form shaped like the platform's: the EClass NAMES are what
-     * {@code FormElementWriter.addressableKind} keys on, so they are the platform's own.
+     * {@code FormMemberKinds.addressableKind} keys on, so they are the platform's own.
      */
     private static final class Form
     {

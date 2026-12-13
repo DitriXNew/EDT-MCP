@@ -35,11 +35,11 @@ public class DcsReportAuthoringTest
             type.setName("StandardPeriod");
             doReturn(type).when(provider).createProxy(kind);
             var td = McoreFactory.eINSTANCE.createTypeDescription();
-            assertNull(MetadataTypeBuilder.addType(td, json("{\"kind\":\"" + kind + "\"}"), kind,
+            assertNull(MetadataTypeDispatch.addType(td, json("{\"kind\":\"" + kind + "\"}"), kind,
                 provider, null, false, MetadataTypeBuilder.TypeTarget.DCS_PARAMETER));
             assertSame(type, td.getTypes().get(0));
             assertNotNull("StandardPeriod must remain unavailable on ordinary metadata members",
-                MetadataTypeBuilder.addType(McoreFactory.eINSTANCE.createTypeDescription(), json("{\"kind\":\"" + kind + "\"}"),
+                MetadataTypeDispatch.addType(McoreFactory.eINSTANCE.createTypeDescription(), json("{\"kind\":\"" + kind + "\"}"),
                     kind, provider, null, false, MetadataTypeBuilder.TypeTarget.METADATA));
         }
     }
@@ -67,7 +67,7 @@ public class DcsReportAuthoringTest
             StandardPeriodValue stored = (StandardPeriodValue)schema.getParameters().get(0).getValues().get(0);
             assertEquals(StandardPeriodVariant.THIS_YEAR, stored.getValue().getVariant());
             assertNull(DcsWriter.declaredValueRefusal(schema.getParameters().get(0).getValueType(), stored, LANGUAGES));
-            var rebuilt = DcsSettingsWriter.buildValue(DcsSettingsWriter.valueSpec(stored), "value");
+            var rebuilt = DcsSettingsValues.buildValue(DcsSettingsValues.valueSpec(stored), "value");
             assertNull(rebuilt.error);
             assertTrue(EcoreUtil.equals(stored, rebuilt.value));
             String disk = DcsStoredXmlTestSupport.serialize(schema);
@@ -79,7 +79,7 @@ public class DcsReportAuthoringTest
             String outline = DcsReadProjection.renderSettingsOutline("Report.Sales#/defaultSettings", nativeRead.getDefaultSettings(), "en");
             var match = Pattern.compile("```json\\n(\\{[^\\n]+\\})\\n```").matcher(outline);
             assertTrue(outline, match.find());
-            var fromGet = DcsSettingsWriter.buildValue(json(match.group(1)), "value");
+            var fromGet = DcsSettingsValues.buildValue(json(match.group(1)), "value");
             assertNull(fromGet.error);
             assertTrue(EcoreUtil.equals(stored, fromGet.value));
         }
@@ -87,9 +87,9 @@ public class DcsReportAuthoringTest
 
     @Test public void customStandardPeriodDatesAreRestated()
     {
-        var built = DcsSettingsWriter.buildValue(json("{\"kind\":\"standardPeriod\",\"value\":{\"startDate\":\"2026-01-01T00:00:00\",\"endDate\":\"2026-12-31T23:59:59\"}}"), "value");
+        var built = DcsSettingsValues.buildValue(json("{\"kind\":\"standardPeriod\",\"value\":{\"startDate\":\"2026-01-01T00:00:00\",\"endDate\":\"2026-12-31T23:59:59\"}}"), "value");
         assertNull(built.error);
-        assertTrue(EcoreUtil.equals(built.value, DcsSettingsWriter.buildValue(DcsSettingsWriter.valueSpec(built.value), "value").value));
+        assertTrue(EcoreUtil.equals(built.value, DcsSettingsValues.buildValue(DcsSettingsValues.valueSpec(built.value), "value").value));
     }
 
     @Test public void bilingualBorderSidesUseNestedPlatformParametersAndGetBodyRoundTrips() throws Exception
@@ -97,7 +97,7 @@ public class DcsReportAuthoringTest
         var catalogue = DcsReplaceTestCatalogues.load(DcsSettingsWriter.AppearanceCatalogue.SCHEMA, Version.V8_3_27, "en");
         for (String key : List.of("BorderStyle.Left", "СтильГраницы.Слева", "BorderStyle.Right", "СтильГраницы.Справа"))
         {
-            var built = DcsSettingsWriter.buildAppearanceForTest(json("{\"" + key
+            var built = DcsParameterFixtures.buildAppearanceForTest(json("{\"" + key
                 + "\":{\"kind\":\"line\",\"value\":{\"width\":2,\"style\":\"Solid\"}}}"), null, LANGUAGES, catalogue);
             assertNull(built.error);
             var parent = built.value.getItems().get(0);
@@ -125,7 +125,7 @@ public class DcsReportAuthoringTest
                 if (candidate.has("items")) { body = candidate; break; }
             }
             assertNotNull(text, body);
-            var rewritten = DcsSettingsWriter.buildAppearanceForTest(body, null, LANGUAGES, catalogue);
+            var rewritten = DcsParameterFixtures.buildAppearanceForTest(body, null, LANGUAGES, catalogue);
             assertNull(rewritten.error);
             assertTrue(EcoreUtil.equals(stored, rewritten.value));
             assertNull(DcsStoredXmlTestSupport.guard(read));
@@ -135,14 +135,14 @@ public class DcsReportAuthoringTest
     @Test public void settingsParameterScaffoldingAndNestedValuesSurviveReadModifyWrite() throws Exception
     {
         var catalogue = DcsReplaceTestCatalogues.load(DcsSettingsWriter.AppearanceCatalogue.SCHEMA, Version.V8_3_27, "en");
-        var built = DcsSettingsWriter.buildAppearanceForTest(json("""
+        var built = DcsParameterFixtures.buildAppearanceForTest(json("""
             {"items":[{"parameter":{"kind":"parameter","value":"СтильГраницы"},"use":false,
             "viewMode":"Normal","userSettingID":"keep-parent","values":[{"kind":"line","value":{"width":2,"style":"Solid"}}],
             "nestedParameterValues":[{"parameter":{"kind":"parameter","value":"СтильГраницы.Слева"},"use":true,
             "viewMode":"Normal","userSettingID":"keep-child","values":[{"kind":"line","value":{"width":3,"style":"ThinDashed","gap":true}}]}]}]}
             """), null, LANGUAGES, catalogue);
         assertNull(built.error);
-        var rewritten = DcsSettingsWriter.buildAppearanceForTest(DcsSettingsWriter.appearanceBody(built.value), null, LANGUAGES, catalogue);
+        var rewritten = DcsParameterFixtures.buildAppearanceForTest(DcsAppearanceBody.appearanceBody(built.value), null, LANGUAGES, catalogue);
         assertNull(rewritten.error);
         assertTrue(EcoreUtil.equals(built.value, rewritten.value));
     }
@@ -152,7 +152,7 @@ public class DcsReportAuthoringTest
         var catalogue = DcsReplaceTestCatalogues.load(DcsSettingsWriter.AppearanceCatalogue.SCHEMA, Version.V8_3_27, "en");
         for (String key : List.of("BorderStyle.Left", "СтильГраницы.Слева"))
         {
-            var result = DcsSettingsWriter.buildAppearanceForTest(json("{\"items\":[{\"parameter\":{\"kind\":\"parameter\",\"value\":\""
+            var result = DcsParameterFixtures.buildAppearanceForTest(json("{\"items\":[{\"parameter\":{\"kind\":\"parameter\",\"value\":\""
                 + key + "\"},\"values\":[{\"kind\":\"line\",\"value\":{\"width\":2,\"style\":\"Solid\"}}]}]}"), null, LANGUAGES, catalogue);
             assertNotNull(key, result.error);
             assertTrue(result.error, result.error.contains(key) && result.error.contains("nestedParameterValues"));
@@ -162,15 +162,15 @@ public class DcsReportAuthoringTest
     @Test public void aFontNextToANestedBorderKeepsTheWritableGetBody() throws Exception
     {
         var catalogue = DcsReplaceTestCatalogues.load(DcsSettingsWriter.AppearanceCatalogue.SCHEMA, Version.V8_3_27, "en");
-        var built = DcsSettingsWriter.buildAppearanceForTest(json("""
+        var built = DcsParameterFixtures.buildAppearanceForTest(json("""
             {"Font":{"font":{"faceName":"Arial","height":10,"bold":true}},
              "BorderStyle.Left":{"kind":"line","value":{"width":2,"style":"Solid"}}}
             """), null, LANGUAGES, catalogue);
         assertNull(built.error);
-        JsonObject body = DcsSettingsWriter.appearanceBody(built.value);
+        JsonObject body = DcsAppearanceBody.appearanceBody(built.value);
         assertNotNull(body);
         assertTrue(body.toString(), body.toString().contains("\"faceName\":\"Arial\""));
-        var rewritten = DcsSettingsWriter.buildAppearanceForTest(body, null, LANGUAGES, catalogue);
+        var rewritten = DcsParameterFixtures.buildAppearanceForTest(body, null, LANGUAGES, catalogue);
         assertNull(rewritten.error);
         assertTrue(EcoreUtil.equals(built.value, rewritten.value));
     }
@@ -180,11 +180,11 @@ public class DcsReportAuthoringTest
         var catalogue = DcsReplaceTestCatalogues.load(DcsSettingsWriter.AppearanceCatalogue.SCHEMA, Version.V8_3_27, "en");
         for (String bad : List.of("{\"width\":2,\"style\":\"NotAStyle665\"}", "{\"width\":1.5,\"style\":\"Solid\"}"))
         {
-            var result = DcsSettingsWriter.buildValue(json("{\"kind\":\"line\",\"value\":" + bad + "}"), "value");
+            var result = DcsSettingsValues.buildValue(json("{\"kind\":\"line\",\"value\":" + bad + "}"), "value");
             assertNotNull(result.error);
             assertTrue(result.error, result.error.contains("Use") || result.error.contains("Pass"));
         }
-        var result = DcsSettingsWriter.buildAppearanceForTest(json("{\"СтильГраницы.NoSide665\":{\"kind\":\"line\",\"value\":{\"width\":2,\"style\":\"Solid\"}}}"), null, LANGUAGES, catalogue);
+        var result = DcsParameterFixtures.buildAppearanceForTest(json("{\"СтильГраницы.NoSide665\":{\"kind\":\"line\",\"value\":{\"width\":2,\"style\":\"Solid\"}}}"), null, LANGUAGES, catalogue);
         assertNotNull(result.error);
         assertTrue(result.error, result.error.contains("NoSide665") && result.error.contains("correct"));
     }

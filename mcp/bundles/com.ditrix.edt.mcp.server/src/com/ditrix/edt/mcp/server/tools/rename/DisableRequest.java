@@ -14,7 +14,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParseException;
@@ -93,26 +93,17 @@ public final class DisableRequest
         Set<Integer> indices = new LinkedHashSet<>();
         int unparsed = 0;
         String stripped = raw.strip();
-        boolean arrayLike = stripped.startsWith("[") || stripped.endsWith("]"); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean arrayLike = looksLikeArray(stripped);
         if (stripped.startsWith("[") && stripped.endsWith("]")) //$NON-NLS-1$ //$NON-NLS-2$
         {
             try (JsonReader reader = new JsonReader(new StringReader(stripped)))
             {
-                reader.setLenient(false);
                 JsonElement parsed = new Gson().getAdapter(JsonElement.class).read(reader);
                 if (parsed.isJsonArray() && reader.peek() == JsonToken.END_DOCUMENT)
                 {
                     for (JsonElement entry : parsed.getAsJsonArray())
                     {
-                        if (!entry.isJsonPrimitive())
-                        {
-                            unparsed++;
-                            continue;
-                        }
-                        JsonPrimitive primitive = entry.getAsJsonPrimitive();
-                        String token = primitive.getAsString();
-                        unparsed += primitive.isBoolean() || token.isBlank() ? 1
-                            : parseToken(token, indices, primitive.isNumber());
+                        unparsed += parseEntry(entry, indices);
                     }
                     return new DisableRequest(Collections.unmodifiableSet(indices), unparsed);
                 }
@@ -122,12 +113,35 @@ public final class DisableRequest
                 // Keep malformed array text on the original comma-separated path.
             }
         }
+        unparsed += parseParts(raw, indices, arrayLike);
+        return new DisableRequest(Collections.unmodifiableSet(indices), unparsed);
+    }
+
+    private static int parseParts(String raw, Set<Integer> indices, boolean arrayLike)
+    {
+        int unparsed = 0;
         for (String part : raw.split(",")) //$NON-NLS-1$
         {
             // Malformed array text retains the original strict comma-token grammar.
             unparsed += parseToken(part, indices, !arrayLike);
         }
-        return new DisableRequest(Collections.unmodifiableSet(indices), unparsed);
+        return unparsed;
+    }
+
+    private static int parseEntry(JsonElement entry, Set<Integer> indices)
+    {
+        if (!entry.isJsonPrimitive())
+        {
+            return 1;
+        }
+        JsonPrimitive primitive = entry.getAsJsonPrimitive();
+        String token = primitive.getAsString();
+        return primitive.isBoolean() || token.isBlank() ? 1 : parseToken(token, indices, primitive.isNumber());
+    }
+
+    private static boolean looksLikeArray(String stripped)
+    {
+        return stripped.startsWith("[") || stripped.endsWith("]"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** Adds a whole-number token, returning only the count of an unreadable entry. */
@@ -148,7 +162,7 @@ public final class DisableRequest
         Integer value;
         try
         {
-            value = allowIntegralRendering ? JsonUtils.parseIntegralInt(token) : Integer.valueOf(token);
+            value = allowIntegralRendering ? JsonNumbers.parseIntegralInt(token) : Integer.valueOf(token);
         }
         catch (NumberFormatException e)
         {
@@ -207,6 +221,19 @@ public final class DisableRequest
             problems.add(unparsedCount + (unparsedCount == 1 ? " entry" : " entries") //$NON-NLS-1$ //$NON-NLS-2$
                 + " could not be read as a change-point index"); //$NON-NLS-1$
         }
+        addNegativeIndices(problems);
+        if (problems.isEmpty())
+        {
+            return null;
+        }
+        return "disableIndices takes the '#' indices printed by the preview, as whole numbers, " //$NON-NLS-1$
+            + "e.g. '2,3,5', but got " + String.join("; ", problems) //$NON-NLS-1$ //$NON-NLS-2$
+            + ". Nothing was renamed. Call rename_metadata_object without confirm to get the " //$NON-NLS-1$
+            + "current indices, then retry with those."; //$NON-NLS-1$
+    }
+
+    private void addNegativeIndices(List<String> problems)
+    {
         List<Integer> negative = new ArrayList<>();
         for (Integer index : indices)
         {
@@ -226,13 +253,5 @@ public final class DisableRequest
             problems.add((negative.size() == 1 ? "index " : "indices ") + listed //$NON-NLS-1$ //$NON-NLS-2$
                 + " below the first preview index (" + FIRST_INDEX + ")"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        if (problems.isEmpty())
-        {
-            return null;
-        }
-        return "disableIndices takes the '#' indices printed by the preview, as whole numbers, " //$NON-NLS-1$
-            + "e.g. '2,3,5', but got " + String.join("; ", problems) //$NON-NLS-1$ //$NON-NLS-2$
-            + ". Nothing was renamed. Call rename_metadata_object without confirm to get the " //$NON-NLS-1$
-            + "current indices, then retry with those."; //$NON-NLS-1$
     }
 }

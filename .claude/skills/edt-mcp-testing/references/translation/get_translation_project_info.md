@@ -4,7 +4,7 @@
 
 **Preconditions.**
 - Live EDT (non-elevated copy), MCP on `:8765`, workspace `D:\WS\EDT`, project `TestConfiguration` open.
-- **LanguageTool must be installed in EDT.** The API is resolved via an OSGi `ServiceTracker` on `com.e1c.langtool.v8.dt.cli.api.IProjectInformationApi` (`Activator.getProjectInformationApi()` returns null when the service is absent). If LanguageTool is not installed, the tool returns a structured error (see Result / Gotchas) — this is the current state of the test harness.
+- **LanguageTool must be installed in EDT.** The API is resolved via an OSGi `ServiceTracker` on `com.e1c.langtool.v8.dt.cli.api.IProjectInformationApi` (`EdtAccess.projects().getProjectInformationApi()` returns null when the service is absent). If LanguageTool is not installed, the tool returns a structured error (see Result / Gotchas) — this is the current state of the test harness.
 - Read-only. Does **not** mutate the model or disk. No revert needed. The hint "Live-call is safe" holds.
 - The only parameter is `projectName` (required). There is no language argument; the result is provider/storage IDs, not translated text.
 
@@ -50,7 +50,7 @@ With no dictionary storage attached, LanguageTool still lists its built-in stora
   }
 }}
 ```
-This matches the source error literal at `GetTranslationProjectInfoTool.java:119-121`. To actually exercise the success path you must install LanguageTool in the EDT copy first; until then this tool legitimately reports the missing-API error.
+This matches the source error literal in `GetTranslationProjectInfoTool`. To actually exercise the success path you must install LanguageTool in the EDT copy first; until then this tool legitimately reports the missing-API error.
 
 **Gotchas.**
 - **Requires LanguageTool.** The single most common "failure" is `LanguageTool IProjectInformationApi is not available. Install LanguageTool in EDT.` — that is a missing-component condition, NOT a tool bug. Do not "fix" the code; install LanguageTool (this is the current harness state).

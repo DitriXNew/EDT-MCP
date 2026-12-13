@@ -17,6 +17,7 @@ import java.util.Map;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
@@ -48,11 +49,9 @@ import com._1c.g5.v8.dt.rights.tasks.DeleteRlsTemplateTask;
 import com._1c.g5.v8.dt.rights.tasks.EditRlsTask;
 import com._1c.g5.v8.dt.rights.tasks.EditRlsTemplateTask;
 import com._1c.g5.v8.dt.rights.tasks.SetIndependentRightsOfChildObjectsTask;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -113,7 +112,6 @@ public final class RoleRightsWriter
     private static final String KEY_RIGHT = "right"; //$NON-NLS-1$
     private static final String KEY_VALUE = "value"; //$NON-NLS-1$
     private static final String KEY_NAME = "name"; //$NON-NLS-1$
-    private static final String KEY_CONDITION = "condition"; //$NON-NLS-1$
 
     // ---- result -------------------------------------------------------------------------------
 
@@ -293,10 +291,10 @@ public final class RoleRightsWriter
         // BM transaction and never at a second resolution site. The FQN generator joined this block for
         // issue #452: the RoleDescription bootstrap must register the description as a BM top object,
         // and the canonical FQN for that registration comes from the generator alone.
-        IRightInfosService rightInfos = Activator.getDefault().getRightInfosService();
-        IEventBroker eventBroker = Activator.getDefault().getEventBroker();
-        IModelObjectCollectionRuntimeOrderSorter sorter = Activator.getDefault().getCollectionOrderSorter();
-        ITopObjectFqnGenerator fqnGenerator = Activator.getDefault().getTopObjectFqnGenerator();
+        IRightInfosService rightInfos = EdtAccess.editors().getRightInfosService();
+        IEventBroker eventBroker = EdtAccess.projects().getEventBroker();
+        IModelObjectCollectionRuntimeOrderSorter sorter = EdtAccess.projects().getCollectionOrderSorter();
+        ITopObjectFqnGenerator fqnGenerator = EdtAccess.projects().getTopObjectFqnGenerator();
         if (rightInfos == null || eventBroker == null || sorter == null || fqnGenerator == null)
         {
             return Result.failed(ToolResult.error("The role-rights services are not available " //$NON-NLS-1$
@@ -312,7 +310,7 @@ public final class RoleRightsWriter
     /**
      * The apply proper, with the payload already validated and every EDT service already resolved.
      *
-     * <p>Package-visible on purpose: {@link #apply} reaches into {@link Activator} for its services
+     * <p>Package-visible on purpose: {@link #apply} reaches into {@link PluginContext} for its services
      * and therefore cannot run headless, while THIS is where the two things a refusal has to report
      * are decided - the rights FQN and whether anything was written. Both were previously
      * unreachable by a unit test, so a test could only hand-build the outcome DTO and would stay
@@ -341,7 +339,7 @@ public final class RoleRightsWriter
         // AFTER the last BM task has finished, where role.getName() would be an EMF feature read on
         // the bare calling thread with no transaction open at all.
         String roleName = BmTransactions.read(ctx.model, "ReadRoleName", (tx, pm) -> //$NON-NLS-1$
-            (com.ditrix.edt.mcp.server.HostKind.current() == com.ditrix.edt.mcp.server.HostKind.HEADLESS
+            (com.ditrix.edt.mcp.server.host.HostKind.current() == com.ditrix.edt.mcp.server.host.HostKind.HEADLESS
                 ? (Role)tx.getObjectById(ctx.roleBmId) : ctx.role).getName());
         // Assigned by the bootstrap inside the try and read from BOTH catch blocks: when the
         // bootstrap could name the rights resource, every refusal raised after it still owes the
@@ -412,7 +410,7 @@ public final class RoleRightsWriter
             // message itself is built by applyFailure - a pure helper, because apply() resolves EDT
             // services and so cannot be reached headless, and the scrubbing it performs has to stay
             // pinnable by a unit test.
-            Activator.logError("Failed to apply role rights to " + roleName, e); //$NON-NLS-1$
+            Log.error("Failed to apply role rights to " + roleName, e); //$NON-NLS-1$
             String failure = applyFailure(roleName, e);
             String error = ctx.hasWritten() ? reportPartialApplication(failure, ctx.appliedRights,
                 ctx.appliedTemplates, ctx.appliedRoleProperties) : failure;
@@ -456,7 +454,7 @@ public final class RoleRightsWriter
     private static List<RightPlan> planRights(Context ctx, List<JsonObject> rights)
     {
         return BmTransactions.read(ctx.model, "Plan role rights", (tx, monitor) -> {
-        Configuration config = com.ditrix.edt.mcp.server.HostKind.current() == com.ditrix.edt.mcp.server.HostKind.HEADLESS
+        Configuration config = com.ditrix.edt.mcp.server.host.HostKind.current() == com.ditrix.edt.mcp.server.host.HostKind.HEADLESS
             ? (Configuration)tx.getTopObjectByFqn("Configuration") : ctx.config;
         List<RightPlan> plan = new ArrayList<>(rights.size());
         for (JsonObject entry : rights)
@@ -859,7 +857,7 @@ public final class RoleRightsWriter
      * ...RoleDescriptionImpl@<hash>}. Registering it with
      * {@link IBmTransaction#attachTopObject(IBmObject, String) attachTopObject} in the SAME transaction
      * that sets the reference is the cure - the same shape {@code XdtoWriter.resolvePackageContent} and
-     * {@code FormElementWriter.createCommonFormContent} already use for their content objects.</p>
+     * {@code FormObjectWriter.createCommonFormContent} already use for their content objects.</p>
      *
      * <p><b>The order is load-bearing, not cosmetic.</b> The reference is pointed at the description
      * FIRST, the FQN is generated SECOND, the attach happens THIRD. Generating the FQN before the
@@ -931,7 +929,7 @@ public final class RoleRightsWriter
             }
             catch (RuntimeException e)
             {
-                Activator.logError("Could not generate the rights model FQN of the already-registered " //$NON-NLS-1$
+                Log.error("Could not generate the rights model FQN of the already-registered " //$NON-NLS-1$
                     + "rights model of role " + inTx.getName() //$NON-NLS-1$
                     + "; the rights write stands, only its Rights.rights export is skipped", e); //$NON-NLS-1$
                 return null;
@@ -1440,6 +1438,11 @@ public final class RoleRightsWriter
         {
             return null;
         }
+        return validateRlsFields(rls, fields);
+    }
+
+    private static String validateRlsFields(JsonElement rls, JsonElement fields)
+    {
         if (!fields.isJsonArray())
         {
             return ToolResult.error("'rlsFields' must be an array of field-name strings, e.g. [\"Owner\"]; got " //$NON-NLS-1$
@@ -1740,7 +1743,7 @@ public final class RoleRightsWriter
         static IBmModelManagerHolder resolve(IProject project)
         {
             com._1c.g5.v8.dt.core.platform.IBmModelManager manager =
-                Activator.getDefault().getBmModelManager();
+                EdtAccess.projects().getBmModelManager();
             if (manager == null)
             {
                 return new IBmModelManagerHolder(null,

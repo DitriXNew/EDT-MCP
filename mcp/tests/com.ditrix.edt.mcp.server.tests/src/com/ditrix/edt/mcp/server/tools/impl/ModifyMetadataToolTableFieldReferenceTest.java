@@ -5,6 +5,8 @@
  */
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.MetadataReferenceCheckPreparation;
+import com.ditrix.edt.mcp.server.utils.MetadataReferencePreparation;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
 
 import static com.ditrix.edt.mcp.server.utils.ExternalDataSourceFixtures.*;
@@ -126,13 +128,13 @@ public class ModifyMetadataToolTableFieldReferenceTest
     public void aFieldWithoutAnOwnerOrForAnotherReferenceIsRefused()
     {
         EStructuralFeature presentation = MdClassPackage.Literals.TABLE__PRESENTATION_FIELD;
-        String noOwner = MetadataPropertyApplier.validateReferenceTarget("presentationField", presentation, //$NON-NLS-1$
+        String noOwner = MetadataReferenceCheckPreparation.validateReferenceTarget("presentationField", presentation, //$NON-NLS-1$
             f.field, FIELD);
         assertNotNull("without an owner a Field never passes", noOwner); //$NON-NLS-1$
         assertTrue(noOwner, noOwner.contains("must be a Field of the object being modified")); //$NON-NLS-1$
 
         EStructuralFeature defaultForm = MdClassPackage.Literals.TABLE__DEFAULT_LIST_FORM;
-        String other = MetadataPropertyApplier.validateReferenceTarget("defaultListForm", defaultForm, //$NON-NLS-1$
+        String other = MetadataReferenceCheckPreparation.validateReferenceTarget("defaultListForm", defaultForm, //$NON-NLS-1$
             f.field, FIELD, null, f.table);
         assertNotNull(other);
         assertTrue("a Field is still not a target of a non-Field reference: " + other, //$NON-NLS-1$
@@ -168,7 +170,7 @@ public class ModifyMetadataToolTableFieldReferenceTest
     {
         PropertyInfo info = MetadataPropertyIntrospector.find(owner, property);
         assertNotNull("precondition: '" + property + "' must be an addressable Table property", info); //$NON-NLS-1$ //$NON-NLS-2$
-        return MetadataPropertyApplier.prepareReferenceWith(null, f.scope(), owner, property, value, info, out);
+        return MetadataReferencePreparation.prepareReferenceWith(null, f.scope(), owner, property, value, info, out);
     }
 
     /** The reference type of a Table - a type item contained in its produced types, as in EDT. */

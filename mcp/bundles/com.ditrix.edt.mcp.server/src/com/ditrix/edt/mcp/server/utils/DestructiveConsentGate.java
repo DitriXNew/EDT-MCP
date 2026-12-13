@@ -20,11 +20,8 @@ import org.eclipse.swt.SWTException;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
-import com.ditrix.edt.mcp.server.preferences.ConsentSettingsService;
-import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.ui.DestructiveConsentDialog;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 /**
  * The single decision point that asks the human for consent before a destructive
@@ -45,8 +42,8 @@ import com.ditrix.edt.mcp.server.ui.DestructiveConsentDialog;
  *       windowed unattended bypass; each such allow
  *       logs an audit line naming the tool and its preview.</li>
  *   <li><b>Windowed unattended</b>: if there is no live workbench display or no active shell
- *       (via {@link LaunchLifecycleUtils#workbenchDisplayOrNull()} /
- *       {@link LaunchLifecycleUtils#grabActiveShell()}) →
+ *       (via {@link LaunchShells#workbenchDisplayOrNull()} /
+ *       {@link LaunchShells#grabActiveShell()}) →
  *       {@link ConsentDecision#UNATTENDED} plus a logged info line. NEVER
  *       {@code syncExec} against a null/disposed display; NEVER block. This step
  *       REFUSES: with no human to ask, consent for an unattended run is the operator's
@@ -58,7 +55,7 @@ import com.ditrix.edt.mcp.server.ui.DestructiveConsentDialog;
  *       {@code ALLOW_ALL} → allow; {@code PER_TOOL} + the tool is in the allow-set →
  *       allow; otherwise ({@code ASK_ALWAYS}, or {@code PER_TOOL} + not allowed) →
  *       prompt.</li>
- *   <li><b>Dialog</b>: open {@link DestructiveConsentDialog}, time-bounded to
+ *   <li><b>Dialog</b>: open {@link ConsentPrompt}, time-bounded to
  *       {@link #promptWaitSeconds()} on BOTH threading paths. Allow = OK,
  *       Reject = CANCEL, "Allow for session" adds the tool to the session set.
  *       Already on the UI thread ({@code Display.getCurrent() != null}) — the NORMAL
@@ -188,6 +185,14 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
 
     private static final DestructiveConsentGate INSTANCE = new DestructiveConsentGate();
 
+    private volatile ConsentPrompt.Factory promptFactory;
+
+    /** Called by the windowed plugin before accepting requests. No binding means no prompt may open. */
+    public void setPromptFactory(ConsentPrompt.Factory factory)
+    {
+        promptFactory = java.util.Objects.requireNonNull(factory);
+    }
+
     /**
      * The wait of a prompt that ended in {@link ConsentDecision#TIMEOUT}, handed from the gate to the
      * {@link #consentDeniedMessage} call that the same tool makes on the same thread right after, so
@@ -280,7 +285,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         BatchConsentGrant grant = BatchConsentGrant.coveringOrNull(toolName);
         if (grant != null)
         {
-            Activator.logInfo("Destructive-consent gate: covered by apply_metadata_changes consent " //$NON-NLS-1$
+            Log.info("Destructive-consent gate: covered by apply_metadata_changes consent " //$NON-NLS-1$
                 + grant.hash() + " (batch " + grant.batchId() + ") for '" + toolName + "' on " + grant.targets()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             return ConsentDecision.ALLOW;
         }
@@ -308,15 +313,15 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         }
 
         // A windowed host without a responsive shell still refuses, including during shutdown.
-        Display display = LaunchLifecycleUtils.workbenchDisplayOrNull();
+        Display display = LaunchShells.workbenchDisplayOrNull();
         LaunchLifecycleUtils.ShellProbe probe =
-            LaunchLifecycleUtils.grabActiveShellWithin(SHELL_PROBE_TIMEOUT_MS);
+            LaunchShells.grabActiveShellWithin(SHELL_PROBE_TIMEOUT_MS);
         if (probe.outcome() == LaunchLifecycleUtils.ShellProbeOutcome.TIMED_OUT)
         {
             // NOT reported as headless: this workbench exists and simply did not answer, so the
             // remedy is to free the UI thread. TIMEOUT already says that in words, and says it
             // without claiming the operator is running without a display.
-            Activator.logInfo("Destructive-consent gate: the UI thread did not answer within " //$NON-NLS-1$
+            Log.info("Destructive-consent gate: the UI thread did not answer within " //$NON-NLS-1$
                 + SHELL_PROBE_TIMEOUT_MS + "ms — refusing '" + toolName //$NON-NLS-1$
                 + "' rather than waiting on it."); //$NON-NLS-1$
             return ConsentDecision.UI_UNRESPONSIVE;
@@ -324,7 +329,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         Shell shell = probe.shell();
         if (display == null || display.isDisposed() || shell == null)
         {
-            Activator.logInfo("Destructive-consent gate: no active UI session — refusing '" //$NON-NLS-1$
+            Log.info("Destructive-consent gate: no active UI session — refusing '" //$NON-NLS-1$
                 + toolName + "' (headless/unattended; set " + ENV_DESTRUCTIVE_CONSENT //$NON-NLS-1$
                 + "=allow at launch to permit it)."); //$NON-NLS-1$
             return ConsentDecision.UNATTENDED;
@@ -351,7 +356,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
 
     private static void auditAllow(String toolName, ConsentPreview preview, String reason)
     {
-        Activator.logInfo("Destructive-consent gate: " + reason //$NON-NLS-1$
+        Log.info("Destructive-consent gate: " + reason //$NON-NLS-1$
             + " bypassed the prompt for '" + toolName + "' — " + describe(preview)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -504,7 +509,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
     }
 
     /**
-     * Opens {@link DestructiveConsentDialog} on the live UI session, time-bounded on
+     * Opens {@link ConsentPrompt} on the live UI session, time-bounded on
      * BOTH threading paths (issue #277):
      * <ul>
      *   <li><b>already on the UI thread</b> — the NORMAL path for
@@ -524,10 +529,16 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
     private ConsentDecision promptForConsent(String toolName, ConsentPreview preview, Display display,
         Shell shell)
     {
+        ConsentPrompt.Factory factory = promptFactory;
+        if (factory == null)
+        {
+            Log.info("Destructive-consent gate: no UI prompt available, refusing '" + toolName + "'.");
+            return ConsentDecision.UNATTENDED;
+        }
         int waitSeconds = ConsentOperationBudget.promptWaitSeconds(toolName, promptWaitSeconds());
         if (Display.getCurrent() != null)
         {
-            return finishPrompt(promptOnUiThread(toolName, preview, display, shell, waitSeconds), waitSeconds);
+            return finishPrompt(promptOnUiThread(factory, toolName, preview, display, shell, waitSeconds), waitSeconds);
         }
 
         // Windowed shutdown can dispose the display after admission; it still refuses.
@@ -536,7 +547,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         {
             return refuseOnDisposedDisplay(toolName);
         }
-        return finishPrompt(promptWithTimeout(toolName, preview, display, shell, waitSeconds), waitSeconds);
+        return finishPrompt(promptWithTimeout(factory, toolName, preview, display, shell, waitSeconds), waitSeconds);
     }
 
     /**
@@ -578,12 +589,12 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
      * no-op, and the arbiter guard makes a late closer harmless in every other
      * interleaving too — the cancel is an optimisation, not a correctness need.
      */
-    private ConsentDecision promptOnUiThread(String toolName, ConsentPreview preview, Display display,
-        Shell shell, int waitSeconds)
+    private ConsentDecision promptOnUiThread(ConsentPrompt.Factory factory, String toolName, ConsentPreview preview,
+        Display display, Shell shell, int waitSeconds)
     {
         long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(waitSeconds);
         ConsentArbiter arbiter = ConsentArbiter.until(deadlineNanos);
-        DestructiveConsentDialog dialog = new DestructiveConsentDialog(shell, toolName, preview,
+        ConsentPrompt dialog = factory.create(shell, toolName, preview,
             remainingSeconds(deadlineNanos, System.nanoTime()));
         // Past the cutoff the open-dialog list drops the dialog, even while a busy UI thread delays the closer.
         dialog.setCutoffNanos(deadlineNanos);
@@ -634,7 +645,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
     }
 
     /**
-     * The bounded-wait MCP-worker path (issue #277): opens {@link DestructiveConsentDialog}
+     * The bounded-wait MCP-worker path (issue #277): opens {@link ConsentPrompt}
      * via {@code display.asyncExec} (never {@code syncExec} — the UI thread must stay
      * free to keep pumping its event loop while this thread waits) and blocks the
      * CALLING (worker) thread on a {@link ConsentArbiter} for at most
@@ -655,14 +666,14 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
      * {@code dialogRef}: the worker publishes TIMEOUT before it reads {@code dialogRef}, so either
      * the worker sees the dialog and closes it, or the second check sees the verdict.</p>
      */
-    private ConsentDecision promptWithTimeout(String toolName, ConsentPreview preview, Display display,
-        Shell shell, int waitSeconds)
+    private ConsentDecision promptWithTimeout(ConsentPrompt.Factory factory, String toolName, ConsentPreview preview,
+        Display display, Shell shell, int waitSeconds)
     {
         // ONE cutoff for the prompt: the dialog's advertised expiry, this thread's wait and the verdict all
         // use it, so neither a late UI queue nor a descheduled worker can stretch it.
         long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(waitSeconds);
         ConsentArbiter arbiter = ConsentArbiter.until(deadlineNanos);
-        AtomicReference<DestructiveConsentDialog> dialogRef = new AtomicReference<>();
+        AtomicReference<ConsentPrompt> dialogRef = new AtomicReference<>();
         // A dialog that opens late (a busy UI queue) shows only what is left.
         Runnable openDialog = () -> {
             int secondsLeft = remainingSeconds(deadlineNanos, System.nanoTime());
@@ -670,7 +681,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
             {
                 return;
             }
-            DestructiveConsentDialog dialog = new DestructiveConsentDialog(shell, toolName, preview, secondsLeft);
+            ConsentPrompt dialog = factory.create(shell, toolName, preview, secondsLeft);
             // Past the cutoff the open-dialog list drops the dialog, before the queued close runs.
             dialog.setCutoffNanos(deadlineNanos);
             // create() BEFORE open() so dialogRef is populated before open()'s blocking nested event
@@ -770,7 +781,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         if (sessionButton)
         {
             sessionAllow.add(toolName);
-            Activator.logInfo("Destructive-consent gate: user allowed '" + toolName //$NON-NLS-1$
+            Log.info("Destructive-consent gate: user allowed '" + toolName //$NON-NLS-1$
                 + "' for the rest of this EDT session."); //$NON-NLS-1$
         }
         if (arbiter.isPast(answeredAtNanos))
@@ -778,34 +789,34 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
             // Answered after the cutoff: the timeout decides, and is logged like the other timeout wins.
             if (arbiter.tryDecide(ConsentDecision.TIMEOUT))
             {
-                Activator.logInfo("Destructive-consent gate: '" + toolName //$NON-NLS-1$
+                Log.info("Destructive-consent gate: '" + toolName //$NON-NLS-1$
                     + "' was answered after its confirmation wait ended; auto-rejecting."); //$NON-NLS-1$
             }
             return;
         }
         if (arbiter.tryDecide(candidate) && candidate == ConsentDecision.REJECT)
         {
-            Activator.logInfo("Destructive-consent gate: user declined '" + toolName + "'."); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.info("Destructive-consent gate: user declined '" + toolName + "'."); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
     /**
      * Best-effort close of a timed-out dialog from the WORKER thread: asks the UI
      * thread (via {@code asyncExec}, never blocking the caller) to run
-     * {@link #closeOnUiThread(DestructiveConsentDialog)}. Never throws — a workbench
+     * {@link #closeOnUiThread(ConsentPrompt)}. Never throws — a workbench
      * shutdown racing this close is not a reason to fail the timeout verdict that
      * already won.
      *
      * <p>The close only runs when the UI thread gets to it, while this call's TIMEOUT response - and
      * the response of any call made meanwhile - is assembled at once and carries the open-dialog
      * notice. The dialog is out of that notice already: its shell carries the prompt's cutoff
-     * ({@link DestructiveConsentDialog#setCutoffNanos}), past which {@link EdtDialogs} no longer lists it.</p>
+     * ({@link ConsentPrompt#setCutoffNanos}), past which {@link EdtDialogs} no longer lists it.</p>
      *
      * @param display the workbench display
      * @param dialog the dialog instance captured by {@link #promptWithTimeout}, or
      *            {@code null} if the async open never ran
      */
-    private static void closeDialogIfOpen(Display display, DestructiveConsentDialog dialog)
+    private static void closeDialogIfOpen(Display display, ConsentPrompt dialog)
     {
         if (dialog == null)
         {
@@ -830,7 +841,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
      *
      * @param dialog the dialog to close (never {@code null})
      */
-    private static void closeOnUiThread(DestructiveConsentDialog dialog)
+    private static void closeOnUiThread(ConsentPrompt dialog)
     {
         try
         {
@@ -842,7 +853,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         }
         catch (SWTException e) // NOSONAR best-effort close of an already-decided timeout; never fail
         {
-            Activator.logInfo(
+            Log.info(
                 "Destructive-consent gate: could not close the timed-out dialog shell (already closing)."); //$NON-NLS-1$
         }
     }
@@ -888,14 +899,14 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
      */
     private static void logTimeoutWin(String toolName, int waitSeconds)
     {
-        Activator.logInfo("Destructive-consent gate: '" + toolName + "' timed out after " //$NON-NLS-1$ //$NON-NLS-2$
+        Log.info("Destructive-consent gate: '" + toolName + "' timed out after " //$NON-NLS-1$ //$NON-NLS-2$
             + waitSeconds + " s waiting for a human to confirm; auto-rejecting."); //$NON-NLS-1$
     }
 
     /** Refuse windowed shutdown races; explicit headless admission happened before shell probing. */
     private static ConsentDecision refuseOnDisposedDisplay(String toolName)
     {
-        Activator.logInfo("Destructive-consent gate: display disposed before/while prompting for '" //$NON-NLS-1$
+        Log.info("Destructive-consent gate: display disposed before/while prompting for '" //$NON-NLS-1$
             + toolName + "'; refusing (nothing was confirmed)."); //$NON-NLS-1$
         return ConsentDecision.UNATTENDED;
     }
@@ -948,6 +959,11 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         }
         sb.append(sb.length() > 0 ? " " : "").append('(').append(preview.getTotalCount()) //$NON-NLS-1$ //$NON-NLS-2$
             .append(" item(s)"); //$NON-NLS-1$
+        return describeTopNames(preview, sb);
+    }
+
+    private static String describeTopNames(ConsentPreview preview, StringBuilder sb)
+    {
         List<String> names = preview.getTopNames();
         if (!names.isEmpty())
         {

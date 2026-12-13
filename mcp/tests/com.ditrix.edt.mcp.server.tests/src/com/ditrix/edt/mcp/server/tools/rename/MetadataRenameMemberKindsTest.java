@@ -44,7 +44,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com._1c.g5.v8.dt.metadata.mdclass.TabularSectionAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.Template;
-import com.ditrix.edt.mcp.server.utils.FormElementWriter;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
@@ -171,7 +171,7 @@ public class MetadataRenameMemberKindsTest
     /** What {@code MetadataRenameService.rename} hands the resolver: the normalized FQN. */
     private MdObject resolve(String fqn)
     {
-        return MetadataRenameService.resolveTarget(scope, MetadataTypeUtils.normalizeFqn(fqn));
+        return RenameTargets.resolveTarget(scope, MetadataTypeUtils.normalizeFqn(fqn));
     }
 
     // ==================== the kinds the old private resolver refused ====================
@@ -228,9 +228,9 @@ public class MetadataRenameMemberKindsTest
         when(service.createMdObjectRenameRefactoring(same(target), anyString()))
             .thenReturn(Collections.emptyList());
         MetadataRenameService rename = new MetadataRenameService(false, ignored -> null);
-        rename.useMonitor(new NullProgressMonitor());
+        rename.control.useMonitor(new NullProgressMonitor());
 
-        String result = rename.createMdClassRename(null, "DataProcessor.Proc.Command.Open", "OpenRenamed", //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new MdClassRename(rename).createMdClassRename(null, "DataProcessor.Proc.Command.Open", "OpenRenamed", //$NON-NLS-1$ //$NON-NLS-2$
             target, false, DisableRequest.parse(null), null, 20, new RenameProgress(), service);
 
         verify(service).createMdObjectRenameRefactoring(same(open), eq("OpenRenamed")); //$NON-NLS-1$
@@ -250,7 +250,7 @@ public class MetadataRenameMemberKindsTest
     @Test
     public void testTheOddArityRefusalSaysWhatIsMissing()
     {
-        String message = MetadataRenameService.notFoundMessage(scope, "Catalog.Cat.Attribute"); //$NON-NLS-1$
+        String message = RenameTargets.notFoundMessage(scope, "Catalog.Cat.Attribute"); //$NON-NLS-1$
 
         assertTrue(message, message.startsWith("Object not found: Catalog.Cat.Attribute. ")); //$NON-NLS-1$
         assertTrue(message, message.contains("odd number of segments: every kind token ('Attribute') " //$NON-NLS-1$
@@ -304,9 +304,9 @@ public class MetadataRenameMemberKindsTest
     @Test
     public void testAFormElementStillGoesToTheFormBranchAndAFormObjectDoesNot()
     {
-        assertNotNull(FormElementWriter.parse("Catalog.Cat.Form.ItemForm.Command.Open")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parse("Catalog.Cat.Form.ItemForm")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parse("DataProcessor.Proc.Command.Open")); //$NON-NLS-1$
+        assertNotNull(FormMemberAddress.parse("Catalog.Cat.Form.ItemForm.Command.Open")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse("Catalog.Cat.Form.ItemForm")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parse("DataProcessor.Proc.Command.Open")); //$NON-NLS-1$
         assertNull(PredefinedWriter.parseRef("DataProcessor.Proc.Command.Open")); //$NON-NLS-1$
         assertNull(PredefinedWriter.parseRef("Enum.Status.EnumValue.Active")); //$NON-NLS-1$
     }
@@ -325,7 +325,7 @@ public class MetadataRenameMemberKindsTest
     @Test
     public void testAMissingMemberOfAnExistingOwnerNamesTheOwnersKinds()
     {
-        String message = MetadataRenameService.notFoundMessage(scope, "DataProcessor.Proc.Comand.Open"); //$NON-NLS-1$
+        String message = RenameTargets.notFoundMessage(scope, "DataProcessor.Proc.Comand.Open"); //$NON-NLS-1$
 
         assertTrue(message, message.startsWith("Object not found: DataProcessor.Proc.Comand.Open. ")); //$NON-NLS-1$
         assertTrue(message, message.contains("'DataProcessor.Proc' exists; its member kinds: ")); //$NON-NLS-1$
@@ -341,7 +341,7 @@ public class MetadataRenameMemberKindsTest
     @Test
     public void testAMissingNestedMemberNamesItsDirectOwner()
     {
-        String message = MetadataRenameService.notFoundMessage(scope,
+        String message = RenameTargets.notFoundMessage(scope,
             "Catalog.Cat.TabularSection.Lines.Attribute.Missing"); //$NON-NLS-1$
 
         assertTrue(message, message.contains("'Catalog.Cat.TabularSection.Lines' exists; its member kinds: Attribute.")); //$NON-NLS-1$
@@ -350,7 +350,7 @@ public class MetadataRenameMemberKindsTest
     @Test
     public void testTheNotFoundTextNoLongerLimitsTheChildKindsToFour()
     {
-        String message = MetadataRenameService.notFoundMessage(scope, "Catalog.Missing"); //$NON-NLS-1$
+        String message = RenameTargets.notFoundMessage(scope, "Catalog.Missing"); //$NON-NLS-1$
 
         assertFalse(message, message.contains("Supported child types")); //$NON-NLS-1$
         assertFalse(message, message.contains("is not a rename target")); //$NON-NLS-1$
@@ -375,7 +375,7 @@ public class MetadataRenameMemberKindsTest
     @Test
     public void testTheEmptySegmentRefusalSaysSo()
     {
-        String message = MetadataRenameService.notFoundMessage(scope, "Catalog.Cat.Form.ItemForm."); //$NON-NLS-1$
+        String message = RenameTargets.notFoundMessage(scope, "Catalog.Cat.Form.ItemForm."); //$NON-NLS-1$
 
         assertTrue(message, message.startsWith("Object not found: Catalog.Cat.Form.ItemForm.. ")); //$NON-NLS-1$
         assertTrue(message, message.contains("empty segment")); //$NON-NLS-1$
@@ -400,7 +400,7 @@ public class MetadataRenameMemberKindsTest
     @Test
     public void testAPaddedSubsystemAddressGetsTheSharedSubsystemRefusal()
     {
-        String message = MetadataRenameService.notFoundMessage(scope, "Subsystem. Sales"); //$NON-NLS-1$
+        String message = RenameTargets.notFoundMessage(scope, "Subsystem. Sales"); //$NON-NLS-1$
 
         assertTrue(message, message.startsWith("Object not found: Subsystem. Sales. ")); //$NON-NLS-1$
         assertTrue(message, message.contains("padded segment ' Sales'")); //$NON-NLS-1$
@@ -412,7 +412,7 @@ public class MetadataRenameMemberKindsTest
     @Test
     public void testAPaddedMemberAddressSaysWhichSegmentIsPadded()
     {
-        String message = MetadataRenameService.notFoundMessage(scope, "Catalog.Cat.Attribute. Weight"); //$NON-NLS-1$
+        String message = RenameTargets.notFoundMessage(scope, "Catalog.Cat.Attribute. Weight"); //$NON-NLS-1$
 
         assertTrue(message, message.contains("padded segment ' Weight'")); //$NON-NLS-1$
         assertFalse(message, message.contains("member kinds")); //$NON-NLS-1$
@@ -443,7 +443,7 @@ public class MetadataRenameMemberKindsTest
         closed.setName("Closed"); //$NON-NLS-1$
         status.getEnumValues().add(closed);
 
-        String refusal = MetadataRenameService.nameClashRefusal(scope, "Enum.Status.EnumValue.Active", active, //$NON-NLS-1$
+        String refusal = RenameTargets.nameClashRefusal(scope, "Enum.Status.EnumValue.Active", active, //$NON-NLS-1$
             "closed"); //$NON-NLS-1$
 
         assertNotNull("two enum values of one name must not be produced", refusal); //$NON-NLS-1$
@@ -464,19 +464,19 @@ public class MetadataRenameMemberKindsTest
         other.setName("Other"); //$NON-NLS-1$
         config.getCatalogs().add(other);
 
-        assertNotNull(MetadataRenameService.nameClashRefusal(scope, "DataProcessor.Proc.Command.Open", open, "Close")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNotNull(MetadataRenameService.nameClashRefusal(scope, "Catalog.Cat.Form.ItemForm", itemForm, "LISTFORM")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNotNull(MetadataRenameService.nameClashRefusal(scope, "Catalog.Cat", cat, "Other")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull(RenameTargets.nameClashRefusal(scope, "DataProcessor.Proc.Command.Open", open, "Close")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull(RenameTargets.nameClashRefusal(scope, "Catalog.Cat.Form.ItemForm", itemForm, "LISTFORM")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull(RenameTargets.nameClashRefusal(scope, "Catalog.Cat", cat, "Other")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testAFreeNameOrACaseOnlyRenameIsNotAClash()
     {
-        assertNull(MetadataRenameService.nameClashRefusal(scope, "Enum.Status.EnumValue.Active", active, "Open")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(RenameTargets.nameClashRefusal(scope, "Enum.Status.EnumValue.Active", active, "Open")); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("a case-only rename of the target itself", //$NON-NLS-1$
-            MetadataRenameService.nameClashRefusal(scope, "Enum.Status.EnumValue.Active", active, "ACTIVE")); //$NON-NLS-1$ //$NON-NLS-2$
+            RenameTargets.nameClashRefusal(scope, "Enum.Status.EnumValue.Active", active, "ACTIVE")); //$NON-NLS-1$ //$NON-NLS-2$
         // A same-named member of ANOTHER kind is not at the same address: the grammar keeps the kinds apart.
-        assertNull(MetadataRenameService.nameClashRefusal(scope, "Catalog.Cat.Template.Label", label, "Weight")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(RenameTargets.nameClashRefusal(scope, "Catalog.Cat.Template.Label", label, "Weight")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ==================== the preview says what its rows do not list ====================
@@ -484,7 +484,7 @@ public class MetadataRenameMemberKindsTest
     @Test
     public void testThePreviewNoteNamesTheUnlistedCrossReferenceUpdates()
     {
-        String note = MetadataRenameService.crossReferenceNote();
+        String note = RenamePreview.crossReferenceNote();
 
         assertTrue(note, note.startsWith("> ")); //$NON-NLS-1$
         assertTrue(note, note.contains("command interface")); //$NON-NLS-1$
@@ -496,7 +496,7 @@ public class MetadataRenameMemberKindsTest
     @Test
     public void testAMissingNestedSubsystemGetsTheSubsystemAddressingHint()
     {
-        String message = MetadataRenameService.notFoundMessage(scope, "Subsystem.Sales.Subsystem.Missing"); //$NON-NLS-1$
+        String message = RenameTargets.notFoundMessage(scope, "Subsystem.Sales.Subsystem.Missing"); //$NON-NLS-1$
 
         assertTrue(message, message.startsWith("Object not found: Subsystem.Sales.Subsystem.Missing. ")); //$NON-NLS-1$
         assertFalse(message, message.contains("member kinds")); //$NON-NLS-1$

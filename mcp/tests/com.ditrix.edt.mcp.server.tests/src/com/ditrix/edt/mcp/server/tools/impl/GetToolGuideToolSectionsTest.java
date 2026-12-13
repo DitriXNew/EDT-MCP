@@ -20,10 +20,10 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
-import com.ditrix.edt.mcp.server.tools.BuiltInToolRegistrar;
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
-import com.ditrix.edt.mcp.server.utils.GuideRenderer;
+import com.ditrix.edt.mcp.server.tools.GuideRenderer;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 

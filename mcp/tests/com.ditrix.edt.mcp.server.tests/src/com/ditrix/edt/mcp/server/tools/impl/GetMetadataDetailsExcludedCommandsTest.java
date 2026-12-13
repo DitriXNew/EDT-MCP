@@ -11,6 +11,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.ditrix.edt.mcp.server.tools.metadata.details.AssignableProperties;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.FormExcludedCommandsFixture;
@@ -29,7 +30,7 @@ public class GetMetadataDetailsExcludedCommandsTest
         var property = MetadataPropertyIntrospector.find(fixture.target, "excludedCommands");
         assertNotNull(property);
         assertEquals(java.util.List.of("Add", "Copy", "Delete"), property.allowedValues);
-        String markdown = GetMetadataDetailsTool.formatAssignable("Catalog.Goods.Form.ItemForm.Table.Rows",
+        String markdown = AssignableProperties.formatAssignable("Catalog.Goods.Form.ItemForm.Table.Rows",
             fixture.target);
         assertTrue(markdown, markdown.contains("| excludedCommands |"));
         assertTrue(markdown, markdown.contains("[\"Copy\"]"));
@@ -56,7 +57,7 @@ public class GetMetadataDetailsExcludedCommandsTest
         {
             fixture.offer("Extra" + i, null);
         }
-        String markdown = GetMetadataDetailsTool.formatAssignable("Catalog.Goods.Form.ItemForm.Table.Rows",
+        String markdown = AssignableProperties.formatAssignable("Catalog.Goods.Form.ItemForm.Table.Rows",
             fixture.target);
         assertTrue(markdown, markdown.contains("| excludedCommands |"));
         assertTrue(markdown, markdown.contains("8 more"));
@@ -82,7 +83,7 @@ public class GetMetadataDetailsExcludedCommandsTest
         var property = MetadataPropertyIntrospector.find(fixture.target, "excludedCommands");
         assertNotNull(property);
         assertTrue(property.allowedValues.isEmpty());
-        String markdown = GetMetadataDetailsTool.formatAssignable("Catalog.Goods.Form.ItemForm.Table.Rows",
+        String markdown = AssignableProperties.formatAssignable("Catalog.Goods.Form.ItemForm.Table.Rows",
             fixture.target);
         assertTrue(markdown, markdown.contains("| excludedCommands |"));
     }

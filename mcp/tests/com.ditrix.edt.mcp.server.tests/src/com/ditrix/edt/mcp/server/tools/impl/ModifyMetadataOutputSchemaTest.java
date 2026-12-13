@@ -14,6 +14,7 @@ import java.util.Map;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.RoleModification;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -25,7 +26,7 @@ public class ModifyMetadataOutputSchemaTest
     public void roleRightsSuccessConformsToDeclaredOutputSchema()
     {
         JsonElement response = JsonParser.parseString(
-            ModifyMetadataTool.roleRightsSuccess("Role.SchemaProbe", 1, 2, 3, true));
+            RoleModification.roleRightsSuccess("Role.SchemaProbe", 1, 2, 3, true));
         JsonObject counts = response.getAsJsonObject().getAsJsonObject("applied");
         assertEquals(1, counts.get("rights").getAsInt());
         assertEquals(2, counts.get("templates").getAsInt());
@@ -39,7 +40,7 @@ public class ModifyMetadataOutputSchemaTest
     public void propertyNamesRemainValidAndMalformedCountsAreRejected()
     {
         JsonObject response = JsonParser.parseString(
-            ModifyMetadataTool.roleRightsSuccess("Role.SchemaProbe", 1, 0, 0, false)).getAsJsonObject();
+            RoleModification.roleRightsSuccess("Role.SchemaProbe", 1, 0, 0, false)).getAsJsonObject();
         response.add("applied", JsonParser.parseString("[\"comment\",\"synonym\"]"));
         validate(response, schema(), "$");
         for (String invalid : new String[] {"[1]", "{}", "{\"rights\":1,\"templates\":0}",

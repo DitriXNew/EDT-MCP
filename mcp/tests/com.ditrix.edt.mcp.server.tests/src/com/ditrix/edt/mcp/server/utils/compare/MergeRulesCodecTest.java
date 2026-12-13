@@ -165,17 +165,17 @@ public class MergeRulesCodecTest
     @Test
     public void testDecisionsSurviveARoundTrip() throws Exception
     {
-        List<String> before = describe(MergeRulesCodec.parse(FIXTURE).decisions());
+        List<String> before = describe(MergeRulesCodec.parse(FIXTURE).rules().decisions());
         String rewritten = MergeRulesCodec.serialize(MergeRulesCodec.parse(FIXTURE));
         assertEquals("the decision set must be identical after a rewrite", before, //$NON-NLS-1$
-            describe(MergeRulesCodec.parse(rewritten).decisions()));
+            describe(MergeRulesCodec.parse(rewritten).rules().decisions()));
     }
 
     @Test
     public void testUnknownPropertiesBlockSurvivesAnEditByteIdentically() throws Exception
     {
         MergeRulesDocument document = MergeRulesCodec.parse(FIXTURE);
-        document.setMergeRule(List.of("catalogs", "Products:Products:Products"), "GetFromOther"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        document.rules().setMergeRule(List.of("catalogs", "Products:Products:Products"), "GetFromOther"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String rewritten = MergeRulesCodec.serialize(document);
         assertTrue("the Properties block the reader does not understand must come back verbatim", //$NON-NLS-1$
             rewritten.contains(PROPERTIES_BLOCK));
@@ -200,11 +200,11 @@ public class MergeRulesCodecTest
         // rule for Cyrillic in sources.
         String name = "\u0422\u043E\u0432\u0430\u0440\u044B"; //$NON-NLS-1$
         MergeRulesDocument document = MergeRulesDocument.empty();
-        document.setMergeRule(List.of("catalogs", TopObjectKey.format(name, name, name)), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
+        document.rules().setMergeRule(List.of("catalogs", TopObjectKey.format(name, name, name)), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
         Path file = workDir.resolve("rules.xml"); //$NON-NLS-1$
-        MergeRulesCodec.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
+        MergeRulesWriter.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
 
-        List<Decision> decisions = MergeRulesCodec.read(file).decisions();
+        List<Decision> decisions = MergeRulesCodec.read(file).rules().decisions();
         assertEquals(1, decisions.size());
         assertEquals(name + ":" + name + ":" + name, decisions.get(0).key()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(name, decisions.get(0).topObjectKey().orElseThrow().main());
@@ -247,13 +247,13 @@ public class MergeRulesCodecTest
     @Test
     public void testKeyKinds()
     {
-        assertTrue(MergeRulesDocument.isTopObjectKey("A:B:C")); //$NON-NLS-1$
+        assertTrue(MergeRulesDocument.Keys.isTopObjectKey("A:B:C")); //$NON-NLS-1$
         assertFalse("a feature name is not a three-name key", //$NON-NLS-1$
-            MergeRulesDocument.isTopObjectKey("commonModules")); //$NON-NLS-1$
-        assertFalse("two names are not three", MergeRulesDocument.isTopObjectKey("A:B")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("a computed position is a bare integer", MergeRulesDocument.isPositionKey("7")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(MergeRulesDocument.isPositionKey("commonModules")); //$NON-NLS-1$
-        assertFalse(MergeRulesDocument.isPositionKey("A:B:C")); //$NON-NLS-1$
+            MergeRulesDocument.Keys.isTopObjectKey("commonModules")); //$NON-NLS-1$
+        assertFalse("two names are not three", MergeRulesDocument.Keys.isTopObjectKey("A:B")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("a computed position is a bare integer", MergeRulesDocument.Keys.isPositionKey("7")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(MergeRulesDocument.Keys.isPositionKey("commonModules")); //$NON-NLS-1$
+        assertFalse(MergeRulesDocument.Keys.isPositionKey("A:B:C")); //$NON-NLS-1$
     }
 
     // ==================== two separators are the SHAPE, not the proof ====================
@@ -267,26 +267,26 @@ public class MergeRulesCodecTest
         // 'A::A' has exactly two separators, and the middle part is not a name and not NONE - it
         // is nothing. EDT matches these keys by string equality, so it addresses no node in any
         // comparison.
-        assertFalse("an empty component names no side", MergeRulesDocument.isTopObjectKey("A::A")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("an empty component names no side", MergeRulesDocument.Keys.isTopObjectKey("A::A")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testAnEmptyFirstComponentIsNotATopObjectKey()
     {
-        assertFalse(MergeRulesDocument.isTopObjectKey(":B:C")); //$NON-NLS-1$
+        assertFalse(MergeRulesDocument.Keys.isTopObjectKey(":B:C")); //$NON-NLS-1$
     }
 
     @Test
     public void testAnEmptyLastComponentIsNotATopObjectKey()
     {
-        assertFalse(MergeRulesDocument.isTopObjectKey("A:B:")); //$NON-NLS-1$
+        assertFalse(MergeRulesDocument.Keys.isTopObjectKey("A:B:")); //$NON-NLS-1$
     }
 
     @Test
     public void testAWhitespaceOnlyComponentIsNotATopObjectKeyEither()
     {
         assertFalse("a space is not a name: EDT would look for a node called ' '", //$NON-NLS-1$
-            MergeRulesDocument.isTopObjectKey("A: :C")); //$NON-NLS-1$
+            MergeRulesDocument.Keys.isTopObjectKey("A: :C")); //$NON-NLS-1$
     }
 
     @Test
@@ -294,7 +294,7 @@ public class MergeRulesCodecTest
     {
         // The control that keeps the rule honest: NONE is the platform's own spelling for "the
         // object does not exist on this side", so it names something and must stay accepted.
-        assertTrue(MergeRulesDocument.isTopObjectKey("Added:NONE:NONE")); //$NON-NLS-1$
+        assertTrue(MergeRulesDocument.Keys.isTopObjectKey("Added:NONE:NONE")); //$NON-NLS-1$
     }
 
     @Test
@@ -302,21 +302,21 @@ public class MergeRulesCodecTest
     {
         // The two questions are different: a caller who wrote 'A::A' meant a top-object key and
         // has to be told so, rather than have it read as some other kind of key.
-        assertTrue(MergeRulesDocument.hasTopObjectKeyShape("A::A")); //$NON-NLS-1$
-        assertFalse(MergeRulesDocument.hasTopObjectKeyShape("commonModules")); //$NON-NLS-1$
+        assertTrue(MergeRulesDocument.Keys.hasTopObjectKeyShape("A::A")); //$NON-NLS-1$
+        assertFalse(MergeRulesDocument.Keys.hasTopObjectKeyShape("commonModules")); //$NON-NLS-1$
     }
 
     @Test
     public void testTheEmptySidesOfAMalformedKeyAreNamedInOrder()
     {
         assertEquals(List.of("other", "ancestor"), //$NON-NLS-1$ //$NON-NLS-2$
-            MergeRulesDocument.emptyTopObjectKeySides("A::")); //$NON-NLS-1$
+            MergeRulesDocument.Keys.emptyTopObjectKeySides("A::")); //$NON-NLS-1$
     }
 
     @Test
     public void testAWellFormedKeyHasNoEmptySides()
     {
-        assertTrue(MergeRulesDocument.emptyTopObjectKeySides("A:NONE:C").isEmpty()); //$NON-NLS-1$
+        assertTrue(MergeRulesDocument.Keys.emptyTopObjectKeySides("A:NONE:C").isEmpty()); //$NON-NLS-1$
     }
 
     @Test
@@ -324,7 +324,7 @@ public class MergeRulesCodecTest
     {
         // Not "all three are empty": a key with no separators has no sides to report on, and
         // answering otherwise would make every collection name look like a malformed object key.
-        assertTrue(MergeRulesDocument.emptyTopObjectKeySides("commonModules").isEmpty()); //$NON-NLS-1$
+        assertTrue(MergeRulesDocument.Keys.emptyTopObjectKeySides("commonModules").isEmpty()); //$NON-NLS-1$
     }
 
     // ============ A key has to name at least one side that HAS the object ============
@@ -334,16 +334,16 @@ public class MergeRulesCodecTest
     {
         // The predicate reports the SPELLING and nothing more - what that spelling means is a
         // question only a comparison can answer, see the ambiguity tests below.
-        assertTrue(MergeRulesDocument.spellsSideAbsentOnEveryTopObjectKeySide("NONE:NONE:NONE")); //$NON-NLS-1$
+        assertTrue(MergeRulesDocument.Keys.spellsSideAbsentOnEveryTopObjectKeySide("NONE:NONE:NONE")); //$NON-NLS-1$
     }
 
     @Test
     public void testOneNamedSideIsEnoughToNameSomething()
     {
         assertFalse("one named side is exactly how a deletion is addressed", //$NON-NLS-1$
-            MergeRulesDocument.spellsSideAbsentOnEveryTopObjectKeySide("Added:NONE:NONE")); //$NON-NLS-1$
-        assertFalse(MergeRulesDocument.spellsSideAbsentOnEveryTopObjectKeySide("NONE:Renamed:NONE")); //$NON-NLS-1$
-        assertFalse(MergeRulesDocument.spellsSideAbsentOnEveryTopObjectKeySide("NONE:NONE:Gone")); //$NON-NLS-1$
+            MergeRulesDocument.Keys.spellsSideAbsentOnEveryTopObjectKeySide("Added:NONE:NONE")); //$NON-NLS-1$
+        assertFalse(MergeRulesDocument.Keys.spellsSideAbsentOnEveryTopObjectKeySide("NONE:Renamed:NONE")); //$NON-NLS-1$
+        assertFalse(MergeRulesDocument.Keys.spellsSideAbsentOnEveryTopObjectKeySide("NONE:NONE:Gone")); //$NON-NLS-1$
     }
 
     @Test
@@ -351,8 +351,8 @@ public class MergeRulesCodecTest
     {
         // The literal is matched exactly, as TopObjectKey.parse matches it. A 1C object may be
         // called 'none', and any other spelling is a name like any other.
-        assertFalse(MergeRulesDocument.spellsSideAbsentOnEveryTopObjectKeySide("none:none:none")); //$NON-NLS-1$
-        assertFalse(MergeRulesDocument.spellsSideAbsentOnEveryTopObjectKeySide("None:NONE:NONE")); //$NON-NLS-1$
+        assertFalse(MergeRulesDocument.Keys.spellsSideAbsentOnEveryTopObjectKeySide("none:none:none")); //$NON-NLS-1$
+        assertFalse(MergeRulesDocument.Keys.spellsSideAbsentOnEveryTopObjectKeySide("None:NONE:NONE")); //$NON-NLS-1$
     }
 
     @Test
@@ -360,9 +360,9 @@ public class MergeRulesCodecTest
     {
         // Same rule as the empty-sides question: a key with no separators has no sides at all,
         // so it cannot spell anything on them.
-        assertFalse(MergeRulesDocument.spellsSideAbsentOnEveryTopObjectKeySide("commonModules")); //$NON-NLS-1$
-        assertFalse(MergeRulesDocument.spellsSideAbsentOnEveryTopObjectKeySide("NONE:NONE")); //$NON-NLS-1$
-        assertFalse(MergeRulesDocument.spellsSideAbsentOnEveryTopObjectKeySide(null));
+        assertFalse(MergeRulesDocument.Keys.spellsSideAbsentOnEveryTopObjectKeySide("commonModules")); //$NON-NLS-1$
+        assertFalse(MergeRulesDocument.Keys.spellsSideAbsentOnEveryTopObjectKeySide("NONE:NONE")); //$NON-NLS-1$
+        assertFalse(MergeRulesDocument.Keys.spellsSideAbsentOnEveryTopObjectKeySide(null));
     }
 
     @Test
@@ -376,9 +376,9 @@ public class MergeRulesCodecTest
             + "<Node Key=\"commonModules\"><Node Key=\"NONE:NONE:NONE\" MergeRule=\"DoNotMerge\"/>" //$NON-NLS-1$
             + "</Node></Node></MergeSettings></Settings>"); //$NON-NLS-1$
 
-        Decision decision = document.decisions().get(0);
+        Decision decision = document.rules().decisions().get(0);
 
-        assertTrue(MergeRulesDocument.isTopObjectKey("NONE:NONE:NONE")); //$NON-NLS-1$
+        assertTrue(MergeRulesDocument.Keys.isTopObjectKey("NONE:NONE:NONE")); //$NON-NLS-1$
         TopObjectKey key = decision.topObjectKey().orElseThrow();
         assertEquals(MergeRulesDocument.SIDE_ABSENT, key.main());
         assertEquals(MergeRulesDocument.SIDE_ABSENT, key.other());
@@ -398,7 +398,7 @@ public class MergeRulesCodecTest
             + "<Node Key=\"commonModules\"><Node Key=\"A::A\" MergeRule=\"DoNotMerge\"/>" //$NON-NLS-1$
             + "</Node></Node></MergeSettings></Settings>"); //$NON-NLS-1$
 
-        Decision decision = document.decisions().get(0);
+        Decision decision = document.rules().decisions().get(0);
 
         assertEquals("A::A", decision.key()); //$NON-NLS-1$
         assertTrue("a key that matches no node must not be presented as three names", //$NON-NLS-1$
@@ -429,20 +429,20 @@ public class MergeRulesCodecTest
     public void testSetMergeRuleReplacesInPlaceAndKeepsSiblings() throws Exception
     {
         MergeRulesDocument document = MergeRulesCodec.parse(FIXTURE);
-        document.setMergeRule(List.of("commonModules", "Alpha:Beta:Gamma"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        document.rules().setMergeRule(List.of("commonModules", "Alpha:Beta:Gamma"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("DoNotMerge", //$NON-NLS-1$
-            document.mergeRuleAt(List.of("commonModules", "Alpha:Beta:Gamma")).orElseThrow()); //$NON-NLS-1$ //$NON-NLS-2$
+            document.rules().mergeRuleAt(List.of("commonModules", "Alpha:Beta:Gamma")).orElseThrow()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("the sibling decision must be untouched", "DoNotMerge", //$NON-NLS-1$ //$NON-NLS-2$
-            document.mergeRuleAt(List.of("commonModules", "Added:NONE:Added")).orElseThrow()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("replacing a rule must not add a node", 4, document.decisions().size()); //$NON-NLS-1$
+            document.rules().mergeRuleAt(List.of("commonModules", "Added:NONE:Added")).orElseThrow()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("replacing a rule must not add a node", 4, document.rules().decisions().size()); //$NON-NLS-1$
     }
 
     @Test
     public void testSetMergeRuleOnTheRootAddressesTheRootNode()
     {
         MergeRulesDocument document = MergeRulesDocument.empty();
-        document.setMergeRule(List.of(), "GetFromOther"); //$NON-NLS-1$
-        Decision decision = document.decisions().get(0);
+        document.rules().setMergeRule(List.of(), "GetFromOther"); //$NON-NLS-1$
+        Decision decision = document.rules().decisions().get(0);
         assertEquals(List.of("$$Root$$"), decision.path()); //$NON-NLS-1$
         assertEquals(0, decision.depth());
         assertTrue(MergeRulesCodec.serialize(document)
@@ -454,7 +454,7 @@ public class MergeRulesCodecTest
     {
         assertEquals("both blocks a rewrite carries verbatim must be counted - the Correspondences " //$NON-NLS-1$
             + "section beside the node tree AND the Properties map inside it", 2, //$NON-NLS-1$
-            MergeRulesCodec.parse(FIXTURE).preservedSectionCount());
+            MergeRulesCodec.parse(FIXTURE).rules().preservedSectionCount());
     }
 
     @Test
@@ -465,7 +465,7 @@ public class MergeRulesCodecTest
         String withoutProperties = FIXTURE.replace(PROPERTIES_BLOCK, ""); //$NON-NLS-1$
         MergeRulesDocument document = MergeRulesCodec.parse(withoutProperties);
         assertEquals("a Correspondences section is payload too, and it hangs off Settings", 1, //$NON-NLS-1$
-            document.preservedSectionCount());
+            document.rules().preservedSectionCount());
         assertTrue("the section the count reports must be the one a rewrite keeps", //$NON-NLS-1$
             MergeRulesCodec.serialize(document)
                 .contains("<MainConfiguration>Catalog.Alpha</MainConfiguration>")); //$NON-NLS-1$
@@ -596,9 +596,9 @@ public class MergeRulesCodecTest
 
         assertEquals("the scan must list the root's children exactly once, whatever it finds " //$NON-NLS-1$
             + "there - re-resolving each key costs one more listing per key", //$NON-NLS-1$
-            1, document.root().nodeChildListings());
+            1, document.rules().root().nodeChildListings());
         assertEquals("and the document itself is unchanged by how it was walked", //$NON-NLS-1$
-            siblings, document.decisions().size());
+            siblings, document.rules().decisions().size());
     }
 
     /**
@@ -614,10 +614,10 @@ public class MergeRulesCodecTest
             MergeRulesCodec.parse("<Settings Format_version=\"2.0\"><MergeSettings>" //$NON-NLS-1$
                 + "<Node Key=\"$$Root$$\"><Node Key=\"a\" MergeRule=\"DoNotMerge\"/></Node>" //$NON-NLS-1$
                 + "</MergeSettings></Settings>"); //$NON-NLS-1$
-        MergeRulesDocument.Element root = document.root();
+        MergeRulesDocument.Element root = document.rules().root();
         int before = root.nodeChildListings();
 
-        document.decisions();
+        document.rules().decisions();
 
         assertTrue("reading the decisions lists the root's children again", //$NON-NLS-1$
             root.nodeChildListings() > before);
@@ -658,13 +658,13 @@ public class MergeRulesCodecTest
         }
         xml.append("</Node></MergeSettings></Settings>"); //$NON-NLS-1$
         MergeRulesDocument document = MergeRulesCodec.parse(xml.toString());
-        int before = document.root().nodeChildListings();
+        int before = document.rules().root().nodeChildListings();
 
-        List<Decision> decisions = document.decisions();
+        List<Decision> decisions = document.rules().decisions();
 
         assertEquals("the decision walk may list a level once - resolving each key through " //$NON-NLS-1$
             + "findNode costs one more listing per key", //$NON-NLS-1$
-            1, document.root().nodeChildListings() - before);
+            1, document.rules().root().nodeChildListings() - before);
         assertEquals("and the walk still reaches every decision below it", //$NON-NLS-1$
             siblings, decisions.size());
     }
@@ -684,7 +684,7 @@ public class MergeRulesCodecTest
                 + "</Node></MergeSettings></Settings>"); //$NON-NLS-1$
 
         assertEquals("GetFromOther", //$NON-NLS-1$
-            document.mergeRuleAt(List.of("same", "same")).orElse(null)); //$NON-NLS-1$ //$NON-NLS-2$
+            document.rules().mergeRuleAt(List.of("same", "same")).orElse(null)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -738,7 +738,7 @@ public class MergeRulesCodecTest
      * The THIRD instance of the same defect, and the reason the scan now takes its container, its
      * entry and its pick from {@link MergeRulesDocument} instead of restating them: a
      * {@code <Node>} sitting BESIDE the root, under a key of its own, was treated as an address.
-     * It is not one. {@code MergeRulesDocument.root()} enters the container at {@code $$Root$$}
+     * It is not one. {@code MergeRulesDocument.rules().root()} enters the container at {@code $$Root$$}
      * and nowhere else, so no request can reach such a node - and a whole file was refused over a
      * pair nothing can address, at "level 0", which the refusal describes as the root's own level.
      */
@@ -754,7 +754,7 @@ public class MergeRulesCodecTest
                 + "</MergeSettings></Settings>"); //$NON-NLS-1$
 
         assertEquals("the tree the document reads is unambiguous", "GetFromOther", //$NON-NLS-1$ //$NON-NLS-2$
-            document.mergeRuleAt(List.of("commonModules")).orElse(null)); //$NON-NLS-1$
+            document.rules().mergeRuleAt(List.of("commonModules")).orElse(null)); //$NON-NLS-1$
         assertTrue("and the shape it is not judged by must survive the round trip", //$NON-NLS-1$
             MergeRulesCodec.serialize(document).contains("Key=\"orphan\"")); //$NON-NLS-1$
     }
@@ -792,7 +792,7 @@ public class MergeRulesCodecTest
     @Test
     public void testARuleBesideTheRootIsNotADecisionAtAnAddress() throws Exception
     {
-        List<Decision> decisions = MergeRulesCodec.parse(RULE_BESIDE_THE_ROOT).decisions();
+        List<Decision> decisions = MergeRulesCodec.parse(RULE_BESIDE_THE_ROOT).rules().decisions();
 
         assertEquals("a rule nothing can address is not a decision at one: " //$NON-NLS-1$
             + describe(decisions), List.of(),
@@ -826,7 +826,7 @@ public class MergeRulesCodecTest
                 + "</Node></MergeSettings></Settings>"); //$NON-NLS-1$
 
         assertTrue("no path can rest on a keyless node, so nothing below it has an address: " //$NON-NLS-1$
-            + describe(document.decisions()), document.decisions().isEmpty());
+            + describe(document.rules().decisions()), document.rules().decisions().isEmpty());
     }
 
     /**
@@ -840,7 +840,7 @@ public class MergeRulesCodecTest
         MergeRulesDocument document = MergeRulesCodec.parse(RULE_BESIDE_THE_ROOT);
 
         assertEquals(List.of(List.of("$$Root$$", "commonModules")), //$NON-NLS-1$ //$NON-NLS-2$
-            document.decisions().stream().map(Decision::path).toList());
+            document.rules().decisions().stream().map(Decision::path).toList());
     }
 
     // ============ what decisions() cannot report, the document still COUNTS ============
@@ -858,7 +858,7 @@ public class MergeRulesCodecTest
     public void testARuleBesideTheRootIsCountedAsUnreachable() throws Exception
     {
         assertEquals("both rules beside the root are addressed by nothing", 2, //$NON-NLS-1$
-            MergeRulesCodec.parse(RULE_BESIDE_THE_ROOT).unreachableRuleCount());
+            MergeRulesCodec.parse(RULE_BESIDE_THE_ROOT).rules().unreachableRuleCount());
     }
 
     /**
@@ -875,7 +875,7 @@ public class MergeRulesCodecTest
                 + "</Node></MergeSettings></Settings>"); //$NON-NLS-1$
 
         assertEquals("a rule below a keyless node is addressed by nothing", 1, //$NON-NLS-1$
-            document.unreachableRuleCount());
+            document.rules().unreachableRuleCount());
     }
 
     /**
@@ -893,7 +893,7 @@ public class MergeRulesCodecTest
         MergeRulesDocument document = MergeRulesCodec.parse(RULE_IN_A_SECOND_CONTAINER);
 
         assertEquals("only the first container is read, so this rule is addressed by nothing", 1, //$NON-NLS-1$
-            document.unreachableRuleCount());
+            document.rules().unreachableRuleCount());
     }
 
     /** Its half of the same claim: the rule is not returned as a decision at a made-up address. */
@@ -903,7 +903,7 @@ public class MergeRulesCodecTest
         MergeRulesDocument document = MergeRulesCodec.parse(RULE_IN_A_SECOND_CONTAINER);
 
         assertTrue("a rule no lookup can reach has no address to be reported under: " //$NON-NLS-1$
-            + describe(document.decisions()), document.decisions().isEmpty());
+            + describe(document.rules().decisions()), document.rules().decisions().isEmpty());
     }
 
     /** And the literal that makes the count worth printing: the rewrite really does keep it. */
@@ -929,7 +929,7 @@ public class MergeRulesCodecTest
         MergeRulesDocument document = MergeRulesCodec.parse(RULE_IN_A_SECOND_CONTAINER);
 
         assertEquals("the element this document does not read is payload it carries through", 1, //$NON-NLS-1$
-            document.preservedSectionCount());
+            document.rules().preservedSectionCount());
     }
 
     /**
@@ -950,7 +950,7 @@ public class MergeRulesCodecTest
                 + "</Settings>"); //$NON-NLS-1$
 
         assertEquals("two payload sections inside the container that is read, plus the container " //$NON-NLS-1$
-            + "that is not", 3, document.preservedSectionCount()); //$NON-NLS-1$
+            + "that is not", 3, document.rules().preservedSectionCount()); //$NON-NLS-1$
     }
 
     /**
@@ -963,9 +963,9 @@ public class MergeRulesCodecTest
         MergeRulesDocument document = MergeRulesCodec.parse(FIXTURE);
 
         assertEquals("the fixture holds four rules, all of them addressable", 4, //$NON-NLS-1$
-            document.decisions().size());
+            document.rules().decisions().size());
         assertEquals("so the file carries no rule at an unreachable node", 0, //$NON-NLS-1$
-            document.unreachableRuleCount());
+            document.rules().unreachableRuleCount());
     }
 
     // ============ the identity: every MergeRule is reported exactly once ============
@@ -1019,10 +1019,10 @@ public class MergeRulesCodecTest
         MergeRulesDocument document = MergeRulesCodec.parse(xml);
         int spelled = rulesSpelledIn(xml);
         assertEquals(what + ": the document must count every merge rule the file spells\n" + xml, //$NON-NLS-1$
-            spelled, document.ruleCount());
+            spelled, document.rules().ruleCount());
         assertEquals(what + ": every rule must be reported exactly once - as a decision at an " //$NON-NLS-1$
             + "address, or as unreachable, never as neither\n" + xml, spelled, //$NON-NLS-1$
-            document.decisions().size() + document.unreachableRuleCount());
+            document.rules().decisions().size() + document.rules().unreachableRuleCount());
     }
 
     /**
@@ -1074,11 +1074,11 @@ public class MergeRulesCodecTest
     {
         MergeRulesDocument document = MergeRulesCodec.parse(A_RULE_IN_EVERY_HIDING_PLACE);
 
-        assertEquals("the file spells ten rules", 10, document.ruleCount()); //$NON-NLS-1$
+        assertEquals("the file spells ten rules", 10, document.rules().ruleCount()); //$NON-NLS-1$
         assertEquals("exactly one of them sits at an address", //$NON-NLS-1$
             List.of(List.of("$$Root$$", "commonModules")), //$NON-NLS-1$ //$NON-NLS-2$
-            document.decisions().stream().map(Decision::path).toList());
-        assertEquals("so nine are reachable by nothing", 9, document.unreachableRuleCount()); //$NON-NLS-1$
+            document.rules().decisions().stream().map(Decision::path).toList());
+        assertEquals("so nine are reachable by nothing", 9, document.rules().unreachableRuleCount()); //$NON-NLS-1$
     }
 
     /**
@@ -1104,10 +1104,10 @@ public class MergeRulesCodecTest
         MergeRulesDocument document = MergeRulesCodec.parse(xml);
 
         assertEquals("the codec accepts this document, so the counters have to describe it", 2, //$NON-NLS-1$
-            document.ruleCount());
-        assertEquals("neither rule sits at an address", 0, document.decisions().size()); //$NON-NLS-1$
+            document.rules().ruleCount());
+        assertEquals("neither rule sits at an address", 0, document.rules().decisions().size()); //$NON-NLS-1$
         assertEquals("so both are unreachable, and neither is left out", 2, //$NON-NLS-1$
-            document.unreachableRuleCount());
+            document.rules().unreachableRuleCount());
     }
 
     /**
@@ -1169,7 +1169,7 @@ public class MergeRulesCodecTest
 
         assertEveryRuleIsReportedOnce("a rule inside a Correspondences block", xml); //$NON-NLS-1$
         assertEquals("the block is still one preserved block", 1, //$NON-NLS-1$
-            MergeRulesCodec.parse(xml).preservedSectionCount());
+            MergeRulesCodec.parse(xml).rules().preservedSectionCount());
     }
 
     /**
@@ -1207,8 +1207,8 @@ public class MergeRulesCodecTest
         MergeRulesDocument document =
             MergeRulesDocument.of(settings, List.of(before), List.of(after));
 
-        assertEquals("the prolog and the epilog are part of the document", 2, document.ruleCount()); //$NON-NLS-1$
-        assertEquals("and neither is at an address", 2, document.unreachableRuleCount()); //$NON-NLS-1$
+        assertEquals("the prolog and the epilog are part of the document", 2, document.rules().ruleCount()); //$NON-NLS-1$
+        assertEquals("and neither is at an address", 2, document.rules().unreachableRuleCount()); //$NON-NLS-1$
     }
 
     /**
@@ -1223,9 +1223,9 @@ public class MergeRulesCodecTest
     {
         assertEveryRuleIsReportedOnce("the realistic fixture", FIXTURE); //$NON-NLS-1$
         assertEquals("all four of its rules are decisions", 4, //$NON-NLS-1$
-            MergeRulesCodec.parse(FIXTURE).decisions().size());
+            MergeRulesCodec.parse(FIXTURE).rules().decisions().size());
         assertEquals("and none of them is unreachable", 0, //$NON-NLS-1$
-            MergeRulesCodec.parse(FIXTURE).unreachableRuleCount());
+            MergeRulesCodec.parse(FIXTURE).rules().unreachableRuleCount());
     }
 
     /**
@@ -1274,7 +1274,7 @@ public class MergeRulesCodecTest
             rulesSpelledIn(A_RULE_IN_EVERY_HIDING_PLACE), rulesSpelledIn(rewritten));
         assertEveryRuleIsReportedOnce("the document read back out of the rewrite", rewritten); //$NON-NLS-1$
         assertEquals("and the split is the same on both sides of the round trip", 9, //$NON-NLS-1$
-            MergeRulesCodec.parse(rewritten).unreachableRuleCount());
+            MergeRulesCodec.parse(rewritten).rules().unreachableRuleCount());
     }
 
     /**
@@ -1329,7 +1329,7 @@ public class MergeRulesCodecTest
 
     /**
      * The second half of the same defect: the scan judged EVERY {@code MergeSettings} element,
-     * while {@link MergeRulesDocument#mergeSettings()} returns the FIRST one and never looks past
+     * while {@link MergeRulesDocument.Rules#mergeSettings()} returns the FIRST one and never looks past
      * it. A duplicate in a second container is addressed by nothing - it is carried through the
      * round trip untouched - so refusing the file over it judges a structure this codec only
      * preserves.
@@ -1347,7 +1347,7 @@ public class MergeRulesCodecTest
 
         assertEquals("the document reads the FIRST container, and that one is unambiguous", //$NON-NLS-1$
             "GetFromOther", //$NON-NLS-1$
-            document.mergeRuleAt(List.of("commonModules")).orElse(null)); //$NON-NLS-1$
+            document.rules().mergeRuleAt(List.of("commonModules")).orElse(null)); //$NON-NLS-1$
     }
 
     /**
@@ -1430,9 +1430,9 @@ public class MergeRulesCodecTest
         writeZip(zip, List.of("Main_Other_Ancestor.xml")); //$NON-NLS-1$
 
         MergeRulesDocument document = MergeRulesCodec.read(zip);
-        assertEquals(4, document.decisions().size());
+        assertEquals(4, document.rules().decisions().size());
         assertTrue("a report must say WHICH entry was read, not just 'the file': " //$NON-NLS-1$
-            + document.sourceLabel(), document.sourceLabel().endsWith("!Main_Other_Ancestor.xml")); //$NON-NLS-1$
+            + document.source().sourceLabel(), document.source().sourceLabel().endsWith("!Main_Other_Ancestor.xml")); //$NON-NLS-1$
     }
 
     @Test
@@ -1661,18 +1661,18 @@ public class MergeRulesCodecTest
     public void testWriteThenReadRoundTripsThroughTheFilesystem() throws Exception
     {
         Path file = workDir.resolve("out.xml"); //$NON-NLS-1$
-        MergeRulesCodec.write(file, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
+        MergeRulesWriter.write(file, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
         assertEquals(FIXTURE, new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
-        assertEquals(4, MergeRulesCodec.read(file).decisions().size());
-        assertEquals(file.toString(), MergeRulesCodec.read(file).sourceLabel());
+        assertEquals(4, MergeRulesCodec.read(file).rules().decisions().size());
+        assertEquals(file.toString(), MergeRulesCodec.read(file).source().sourceLabel());
     }
 
     @Test
     public void testWriteLeavesNoTemporaryFileBehind() throws Exception
     {
         Path file = workDir.resolve("out.xml"); //$NON-NLS-1$
-        MergeRulesCodec.write(file, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
-        MergeRulesCodec.write(file, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
+        MergeRulesWriter.write(file, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
+        MergeRulesWriter.write(file, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
         try (Stream<Path> list = Files.list(workDir))
         {
             assertEquals("the write goes through a temporary that must be moved, not left", //$NON-NLS-1$
@@ -1697,7 +1697,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.write(file, oversizedDocument(), MergeRulesCodec.Target.MAY_BE_REPLACED);
+            MergeRulesWriter.write(file, oversizedDocument(), MergeRulesCodec.Target.MAY_BE_REPLACED);
             fail("a document this codec could not read back must not be written"); //$NON-NLS-1$
         }
         catch (IOException expected)
@@ -1722,7 +1722,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.write(file, oversizedDocument(), MergeRulesCodec.Target.MAY_BE_REPLACED);
+            MergeRulesWriter.write(file, oversizedDocument(), MergeRulesCodec.Target.MAY_BE_REPLACED);
             fail("expected the write to be refused"); //$NON-NLS-1$
         }
         catch (IOException expected)
@@ -1754,7 +1754,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.writeZip(file, oversizedDocument(),
+            MergeRulesWriter.writeZip(file, oversizedDocument(),
                 MergeRulesCodec.Target.MUST_NOT_EXIST, "Main_Other_Ancestor"); //$NON-NLS-1$
             fail("the entry runs past the bound, so the archive must not be written"); //$NON-NLS-1$
         }
@@ -1786,12 +1786,12 @@ public class MergeRulesCodecTest
         Path file = workDir.resolve("at-the-bound.xml"); //$NON-NLS-1$
         MergeRulesDocument document = documentSerialisingTo(MergeRulesCodec.MAX_DOCUMENT_BYTES);
 
-        MergeRulesCodec.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
+        MergeRulesWriter.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         assertEquals("the file must be exactly the bound, not one byte over", //$NON-NLS-1$
             MergeRulesCodec.MAX_DOCUMENT_BYTES, Files.size(file));
         assertEquals("and this codec must read its own output back", 5, //$NON-NLS-1$
-            MergeRulesCodec.read(file).decisions().size());
+            MergeRulesCodec.read(file).rules().decisions().size());
     }
 
     /** @return a document whose serialisation runs one byte past {@link MergeRulesCodec#MAX_DOCUMENT_BYTES} */
@@ -1814,11 +1814,11 @@ public class MergeRulesCodecTest
     private static MergeRulesDocument documentSerialisingTo(int bytes) throws Exception
     {
         MergeRulesDocument probe = MergeRulesCodec.parse(FIXTURE);
-        probe.setMergeRule(List.of("a"), "GetFromOther"); //$NON-NLS-1$ //$NON-NLS-2$
+        probe.rules().setMergeRule(List.of("a"), "GetFromOther"); //$NON-NLS-1$ //$NON-NLS-2$
         int withoutTheKey = MergeRulesCodec.serialize(probe).getBytes(StandardCharsets.UTF_8).length - 1;
 
         MergeRulesDocument document = MergeRulesCodec.parse(FIXTURE);
-        document.setMergeRule(List.of("a".repeat(bytes - withoutTheKey)), "GetFromOther"); //$NON-NLS-1$ //$NON-NLS-2$
+        document.rules().setMergeRule(List.of("a".repeat(bytes - withoutTheKey)), "GetFromOther"); //$NON-NLS-1$ //$NON-NLS-2$
         return document;
     }
 
@@ -1831,7 +1831,7 @@ public class MergeRulesCodecTest
 
     private static Decision decision(MergeRulesDocument document, String key)
     {
-        for (Decision decision : document.decisions())
+        for (Decision decision : document.rules().decisions())
         {
             if (key.equals(decision.key()))
             {
@@ -1866,7 +1866,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
+            MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
             fail("writing over a non-empty directory must fail"); //$NON-NLS-1$
         }
         catch (IOException expected)
@@ -1917,7 +1917,7 @@ public class MergeRulesCodecTest
         Files.write(fixedName, "another writer's half-written bytes".getBytes( //$NON-NLS-1$
             StandardCharsets.UTF_8));
 
-        MergeRulesCodec.write(file, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
+        MergeRulesWriter.write(file, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         assertEquals("the write must still land its own document", FIXTURE, //$NON-NLS-1$
             new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
@@ -1975,7 +1975,7 @@ public class MergeRulesCodecTest
                     {
                         try
                         {
-                            MergeRulesCodec.write(file, MergeRulesCodec.parse(text), MergeRulesCodec.Target.MAY_BE_REPLACED);
+                            MergeRulesWriter.write(file, MergeRulesCodec.parse(text), MergeRulesCodec.Target.MAY_BE_REPLACED);
                             landed.incrementAndGet();
                             String onDisk = new String(Files.readAllBytes(file),
                                 StandardCharsets.UTF_8);
@@ -2083,7 +2083,7 @@ public class MergeRulesCodecTest
         // reader cannot find in the file - the count is what tells a caller their payload is still
         // there, so it may not be inflated by the payload's own words.
         assertEquals("only the Correspondences section is a block this tool does not interpret", 1, //$NON-NLS-1$
-            MergeRulesCodec.parse(MIXED_CONTENT_FIXTURE).preservedSectionCount());
+            MergeRulesCodec.parse(MIXED_CONTENT_FIXTURE).rules().preservedSectionCount());
     }
 
     // ============ A replacement must not narrow who can read the file ============
@@ -2109,8 +2109,8 @@ public class MergeRulesCodecTest
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-rw-r--")); //$NON-NLS-1$
 
         MergeRulesDocument document = MergeRulesCodec.parse(FIXTURE);
-        document.setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
-        MergeRulesCodec.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
+        document.rules().setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
+        MergeRulesWriter.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         assertEquals("a shared rules file must still be the team's after this tool rewrites it", //$NON-NLS-1$
             "rw-rw-r--", //$NON-NLS-1$
@@ -2132,8 +2132,8 @@ public class MergeRulesCodecTest
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-rw-r--")); //$NON-NLS-1$
 
         MergeRulesDocument document = MergeRulesCodec.parse(FIXTURE);
-        document.setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
-        MergeRulesCodec.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
+        document.rules().setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
+        MergeRulesWriter.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         assertTrue("the decision must be on disk, or the mode was kept by doing nothing", //$NON-NLS-1$
             new String(Files.readAllBytes(file), StandardCharsets.UTF_8)
@@ -2155,7 +2155,7 @@ public class MergeRulesCodecTest
         Files.write(file, FIXTURE.getBytes(StandardCharsets.UTF_8));
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwxr-x---")); //$NON-NLS-1$
 
-        MergeRulesCodec.write(file, MergeRulesCodec.parse(FIXTURE),
+        MergeRulesWriter.write(file, MergeRulesCodec.parse(FIXTURE),
             MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         assertEquals("rwxr-x---", //$NON-NLS-1$
@@ -2176,7 +2176,7 @@ public class MergeRulesCodecTest
         assumePosix();
         Path file = workDir.resolve("brand-new.xml"); //$NON-NLS-1$
 
-        MergeRulesCodec.write(file, MergeRulesCodec.parse(FIXTURE),
+        MergeRulesWriter.write(file, MergeRulesCodec.parse(FIXTURE),
             MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         Set<PosixFilePermission> actual = Files.getPosixFilePermissions(file);
@@ -2202,7 +2202,7 @@ public class MergeRulesCodecTest
         Set<PosixFilePermission> fromCreateFile = Files.getPosixFilePermissions(probe);
         Path file = workDir.resolve("reserved.xml"); //$NON-NLS-1$
 
-        MergeRulesCodec.write(file, MergeRulesCodec.parse(FIXTURE),
+        MergeRulesWriter.write(file, MergeRulesCodec.parse(FIXTURE),
             MergeRulesCodec.Target.MUST_NOT_EXIST);
 
         assertEquals("the reservation's own mode is what the finished file must wear", //$NON-NLS-1$
@@ -2224,8 +2224,8 @@ public class MergeRulesCodecTest
         Files.write(file, FIXTURE.getBytes(StandardCharsets.UTF_8));
 
         MergeRulesDocument document = MergeRulesCodec.parse(FIXTURE);
-        document.setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
-        MergeRulesCodec.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
+        document.rules().setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
+        MergeRulesWriter.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         assertTrue(new String(Files.readAllBytes(file), StandardCharsets.UTF_8)
             .contains("DoNotMerge")); //$NON-NLS-1$
@@ -2255,8 +2255,8 @@ public class MergeRulesCodecTest
             + "so a dropped group would be indistinguishable from a kept one here", shared != null); //$NON-NLS-1$
 
         MergeRulesDocument document = MergeRulesCodec.parse(FIXTURE);
-        document.setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
-        MergeRulesCodec.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
+        document.rules().setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
+        MergeRulesWriter.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         assertEquals("a rules file shared through a secondary group must still be the team's " //$NON-NLS-1$
             + "after this tool rewrites it", shared.getName(), //$NON-NLS-1$
@@ -2279,8 +2279,8 @@ public class MergeRulesCodecTest
         Assume.assumeTrue("this account belongs to no second group", shared != null); //$NON-NLS-1$
 
         MergeRulesDocument document = MergeRulesCodec.parse(FIXTURE);
-        document.setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
-        MergeRulesCodec.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
+        document.rules().setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
+        MergeRulesWriter.write(file, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         assertTrue("the decision must be on disk, or the group was kept by doing nothing", //$NON-NLS-1$
             new String(Files.readAllBytes(file), StandardCharsets.UTF_8)
@@ -2304,7 +2304,7 @@ public class MergeRulesCodecTest
         Assume.assumeTrue("this account belongs to no second group", shared != null); //$NON-NLS-1$
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-rw-r--")); //$NON-NLS-1$
 
-        MergeRulesCodec.write(file, MergeRulesCodec.parse(FIXTURE),
+        MergeRulesWriter.write(file, MergeRulesCodec.parse(FIXTURE),
             MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         assertEquals(shared.getName(),
@@ -2328,7 +2328,7 @@ public class MergeRulesCodecTest
         String fromCreateFile = Files.readAttributes(probe, PosixFileAttributes.class).group().getName();
         Path file = workDir.resolve("brand-new-group.xml"); //$NON-NLS-1$
 
-        MergeRulesCodec.write(file, MergeRulesCodec.parse(FIXTURE),
+        MergeRulesWriter.write(file, MergeRulesCodec.parse(FIXTURE),
             MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         assertEquals("a file created out of nothing keeps the group the filesystem gave it", //$NON-NLS-1$
@@ -2438,8 +2438,8 @@ public class MergeRulesCodecTest
         }
 
         MergeRulesDocument document = MergeRulesCodec.parse(FIXTURE);
-        document.setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
-        MergeRulesCodec.write(link, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
+        document.rules().setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
+        MergeRulesWriter.write(link, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         assertTrue("moving over a link replaces the ENTRY, deleting the link and leaving the file " //$NON-NLS-1$
             + "it named untouched - while the report says the rules were written", //$NON-NLS-1$
@@ -2469,7 +2469,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+            MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
                 MergeRulesCodec.Target.MUST_NOT_EXIST);
             fail("a write that must not replace anything must refuse an occupied path"); //$NON-NLS-1$
         }
@@ -2492,7 +2492,7 @@ public class MergeRulesCodecTest
     {
         Path target = workDir.resolve("rules.xml"); //$NON-NLS-1$
 
-        MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+        MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
             MergeRulesCodec.Target.MUST_NOT_EXIST);
 
         assertEquals(FIXTURE, new String(Files.readAllBytes(target), StandardCharsets.UTF_8));
@@ -2528,7 +2528,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+            MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
                 MergeRulesCodec.Target.MUST_NOT_EXIST);
             fail("a write whose scratch file cannot be created must fail"); //$NON-NLS-1$
         }
@@ -2601,7 +2601,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+            MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
                 MergeRulesCodec.Target.MUST_NOT_EXIST, null, replaceReservationThenFail(target));
             fail("the write must fail: the interference raised a failure inside it"); //$NON-NLS-1$
         }
@@ -2627,7 +2627,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+            MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
                 MergeRulesCodec.Target.MUST_NOT_EXIST, null, replaceReservationThenFail(target));
             fail("the write must fail: the interference raised a failure inside it"); //$NON-NLS-1$
         }
@@ -2656,7 +2656,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+            MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
                 MergeRulesCodec.Target.MUST_NOT_EXIST, null, failWithoutTouchingAnything());
             fail("the write must fail: the interference raised a failure inside it"); //$NON-NLS-1$
         }
@@ -2727,7 +2727,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+            MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
                 MergeRulesCodec.Target.MUST_NOT_EXIST, null, replaceReservationAndCarryOn(target));
             fail("a write whose reservation was replaced must refuse to install over the file " //$NON-NLS-1$
                 + "that replaced it"); //$NON-NLS-1$
@@ -2755,7 +2755,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+            MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
                 MergeRulesCodec.Target.MUST_NOT_EXIST, null, replaceReservationAndCarryOn(target));
             fail("the write must refuse rather than install"); //$NON-NLS-1$
         }
@@ -2783,7 +2783,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+            MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
                 MergeRulesCodec.Target.MUST_NOT_EXIST, null, replaceReservationAndCarryOn(target));
             fail("the write must refuse rather than install"); //$NON-NLS-1$
         }
@@ -2815,7 +2815,7 @@ public class MergeRulesCodecTest
     {
         Path target = workDir.resolve("rules.xml"); //$NON-NLS-1$
 
-        MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+        MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
             MergeRulesCodec.Target.MUST_NOT_EXIST, null, () -> {
                 // Nothing interferes: the reservation is exactly as the write left it.
             });
@@ -2834,7 +2834,7 @@ public class MergeRulesCodecTest
     {
         Path target = workDir.resolve("rules.xml"); //$NON-NLS-1$
 
-        MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+        MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
             MergeRulesCodec.Target.MUST_NOT_EXIST, null, removeReservationAndCarryOn(target));
 
         assertEquals(FIXTURE, new String(Files.readAllBytes(target), StandardCharsets.UTF_8));
@@ -2933,7 +2933,7 @@ public class MergeRulesCodecTest
             present.fileKey());
         assertFalse("a file carrying rules is not the empty reservation, whatever key the store " //$NON-NLS-1$
             + "answers for it - treating the key as the whole answer deletes somebody else's " //$NON-NLS-1$
-            + "decisions", MergeRulesCodec.isTheSameFile(taken, present)); //$NON-NLS-1$
+            + "decisions", MergeRulesFileIdentity.isTheSameFile(taken, present)); //$NON-NLS-1$
     }
 
     /**
@@ -2951,7 +2951,7 @@ public class MergeRulesCodecTest
         assertEquals("the keys have to MATCH for this to model inode reuse at all", //$NON-NLS-1$
             taken.fileKey(), present.fileKey());
         assertFalse("a directory is not the empty regular file this call claimed", //$NON-NLS-1$
-            MergeRulesCodec.isTheSameFile(taken, present));
+            MergeRulesFileIdentity.isTheSameFile(taken, present));
     }
 
     /**
@@ -2965,7 +2965,7 @@ public class MergeRulesCodecTest
         assertTrue("an empty regular file with the claimed key and the claimed timestamps IS " //$NON-NLS-1$
             + "the reservation, and leaving it behind would make the next write refuse a path " //$NON-NLS-1$
             + "that holds no rules", //$NON-NLS-1$
-            MergeRulesCodec.isTheSameFile(theReservationAsClaimed(aFileKey()),
+            MergeRulesFileIdentity.isTheSameFile(theReservationAsClaimed(aFileKey()),
                 theReservationAsClaimed(aFileKey())));
     }
 
@@ -2982,7 +2982,7 @@ public class MergeRulesCodecTest
 
         assertFalse("an empty file the store answers a DIFFERENT key for is a different file, " //$NON-NLS-1$
             + "even though it wears the reservation's shape and timestamps", //$NON-NLS-1$
-            MergeRulesCodec.isTheSameFile(theReservationAsClaimed(aFileKey()), present));
+            MergeRulesFileIdentity.isTheSameFile(theReservationAsClaimed(aFileKey()), present));
     }
 
     /**
@@ -2997,9 +2997,9 @@ public class MergeRulesCodecTest
             new DescribedFile(null, 0L, true, CLAIMED_AT, FileTime.fromMillis(1_500_000_001_000L));
 
         assertTrue("with no key on either side the unchanged reservation is still itself", //$NON-NLS-1$
-            MergeRulesCodec.isTheSameFile(taken, theReservationAsClaimed(null)));
+            MergeRulesFileIdentity.isTheSameFile(taken, theReservationAsClaimed(null)));
         assertFalse("and an empty file last modified at another instant is not", //$NON-NLS-1$
-            MergeRulesCodec.isTheSameFile(taken, touchedSince));
+            MergeRulesFileIdentity.isTheSameFile(taken, touchedSince));
     }
 
     // ==== The same identity, asked about a file of any size: "is this still the file I read?" ====
@@ -3013,7 +3013,7 @@ public class MergeRulesCodecTest
 
     /**
      * The size a read file carries here. Any non-zero value would do; what it must NOT be is zero,
-     * which is the constant {@link MergeRulesCodec#isTheSameFile} compares against - at zero the
+     * which is the constant {@link MergeRulesFileIdentity#isTheSameFile} compares against - at zero the
      * two predicates would agree by accident and a size clause that had gone missing would hide.
      */
     private static final long AS_READ_SIZE = 4096L;
@@ -3030,7 +3030,7 @@ public class MergeRulesCodecTest
         Path file = workDir.resolve("rules-digest.xml"); //$NON-NLS-1$
         Files.writeString(file, RULE_BESIDE_THE_ROOT, StandardCharsets.UTF_8);
         BasicFileAttributes asRead = Files.readAttributes(file, BasicFileAttributes.class);
-        String digestAsRead = MergeRulesCodec.documentDigest(file);
+        String digestAsRead = MergeRulesFileIdentity.documentDigest(file);
 
         // Same LENGTH, different content, and the timestamps put back - inode reuse, NTFS
         // tunnelling and any timestamp-copying sync tool all produce exactly this.
@@ -3041,9 +3041,9 @@ public class MergeRulesCodecTest
 
         assertTrue("the attribute check cannot tell this replacement apart - that is the residue " //$NON-NLS-1$
             + "the digest exists for; if this ever fails, the test has stopped modelling it", //$NON-NLS-1$
-            MergeRulesCodec.isTheFileRead(asRead, present));
+            MergeRulesFileIdentity.isTheFileRead(asRead, present));
         assertNotEquals("but the document digest must see it", //$NON-NLS-1$
-            digestAsRead, MergeRulesCodec.documentDigest(file));
+            digestAsRead, MergeRulesFileIdentity.documentDigest(file));
     }
 
     /**
@@ -3057,7 +3057,7 @@ public class MergeRulesCodecTest
         Files.writeString(file, RULE_BESIDE_THE_ROOT, StandardCharsets.UTF_8);
 
         assertEquals("re-reading the same bytes must give the same digest", //$NON-NLS-1$
-            MergeRulesCodec.documentDigest(file), MergeRulesCodec.documentDigest(file));
+            MergeRulesFileIdentity.documentDigest(file), MergeRulesFileIdentity.documentDigest(file));
     }
 
     /**
@@ -3071,7 +3071,7 @@ public class MergeRulesCodecTest
     {
         assertTrue("a file of the same size, key and both instants is the file that was read - " //$NON-NLS-1$
             + "refusing it would refuse every rewrite this tool performs", //$NON-NLS-1$
-            MergeRulesCodec.isTheFileRead(theFileAsRead(aFileKey()), theFileAsRead(aFileKey())));
+            MergeRulesFileIdentity.isTheFileRead(theFileAsRead(aFileKey()), theFileAsRead(aFileKey())));
     }
 
     /** A save that changed the length: the coarsest change, and the one a size clause is for. */
@@ -3084,7 +3084,7 @@ public class MergeRulesCodecTest
         assertEquals("the keys have to MATCH, or this would pass on a predicate that only looks " //$NON-NLS-1$
             + "at the key", theFileAsRead(aFileKey()).fileKey(), present.fileKey()); //$NON-NLS-1$
         assertFalse("a file of another size is not the file that was read", //$NON-NLS-1$
-            MergeRulesCodec.isTheFileRead(theFileAsRead(aFileKey()), present));
+            MergeRulesFileIdentity.isTheFileRead(theFileAsRead(aFileKey()), present));
     }
 
     /**
@@ -3100,7 +3100,7 @@ public class MergeRulesCodecTest
         assertEquals("the SIZE is held equal, so only the modification instant can decide this", //$NON-NLS-1$
             AS_READ_SIZE, present.size());
         assertFalse("a file last modified at another instant is not the file that was read", //$NON-NLS-1$
-            MergeRulesCodec.isTheFileRead(theFileAsRead(aFileKey()), present));
+            MergeRulesFileIdentity.isTheFileRead(theFileAsRead(aFileKey()), present));
     }
 
     /**
@@ -3120,7 +3120,7 @@ public class MergeRulesCodecTest
             + "decide this", theFileAsRead(aFileKey()).lastModifiedTime(), //$NON-NLS-1$
             present.lastModifiedTime());
         assertFalse("a file created at another instant is not the file that was read", //$NON-NLS-1$
-            MergeRulesCodec.isTheFileRead(theFileAsRead(aFileKey()), present));
+            MergeRulesFileIdentity.isTheFileRead(theFileAsRead(aFileKey()), present));
     }
 
     /**
@@ -3135,7 +3135,7 @@ public class MergeRulesCodecTest
 
         assertFalse("a file the store answers a DIFFERENT key for is a different file, even " //$NON-NLS-1$
             + "though it wears the read file's size, shape and both instants", //$NON-NLS-1$
-            MergeRulesCodec.isTheFileRead(theFileAsRead(aFileKey()), present));
+            MergeRulesFileIdentity.isTheFileRead(theFileAsRead(aFileKey()), present));
     }
 
     /**
@@ -3146,9 +3146,9 @@ public class MergeRulesCodecTest
     @Test
     public void testAKeyAnsweredOnOneSideOnlyIsNotTheFileThatWasRead()
     {
-        assertFalse("read with a key, present without one", MergeRulesCodec //$NON-NLS-1$
+        assertFalse("read with a key, present without one", MergeRulesFileIdentity //$NON-NLS-1$
             .isTheFileRead(theFileAsRead(aFileKey()), theFileAsRead(null)));
-        assertFalse("read without a key, present with one", MergeRulesCodec //$NON-NLS-1$
+        assertFalse("read without a key, present with one", MergeRulesFileIdentity //$NON-NLS-1$
             .isTheFileRead(theFileAsRead(null), theFileAsRead(aFileKey())));
     }
 
@@ -3165,7 +3165,7 @@ public class MergeRulesCodecTest
         assertEquals("the size, the key and both instants are held equal, so only the SHAPE can " //$NON-NLS-1$
             + "decide this", AS_READ_SIZE, present.size()); //$NON-NLS-1$
         assertFalse("a directory is not the file that was read", //$NON-NLS-1$
-            MergeRulesCodec.isTheFileRead(theFileAsRead(aFileKey()), present));
+            MergeRulesFileIdentity.isTheFileRead(theFileAsRead(aFileKey()), present));
     }
 
     /**
@@ -3380,7 +3380,7 @@ public class MergeRulesCodecTest
         // The control for the link handling above: an ordinary target must still be replaced.
         Path file = workDir.resolve("plain.xml"); //$NON-NLS-1$
         Files.write(file, "stale".getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$
-        MergeRulesCodec.write(file, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
+        MergeRulesWriter.write(file, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
         assertEquals(FIXTURE, new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
     }
 
@@ -3462,7 +3462,7 @@ public class MergeRulesCodecTest
         }
 
         assertEquals("every decision must come back - the bound guards the heap, it does not " //$NON-NLS-1$
-            + "truncate a real file", decisions, MergeRulesCodec.read(zip).decisions().size()); //$NON-NLS-1$
+            + "truncate a real file", decisions, MergeRulesCodec.read(zip).rules().decisions().size()); //$NON-NLS-1$
     }
 
     // ============ Nor may the WALK that chooses an entry run without a bound ============
@@ -3502,7 +3502,7 @@ public class MergeRulesCodecTest
         names.add("Main_Other_Ancestor.xml"); //$NON-NLS-1$
         writeZip(zip, names);
 
-        assertEquals(4, MergeRulesCodec.read(zip).decisions().size());
+        assertEquals(4, MergeRulesCodec.read(zip).rules().decisions().size());
     }
 
     @Test
@@ -3654,7 +3654,7 @@ public class MergeRulesCodecTest
     public void testCommentsDoNotBecomeDecisions() throws Exception
     {
         assertEquals("a comment sits among the Node children and is not one of them", 1, //$NON-NLS-1$
-            MergeRulesCodec.parse(ANNOTATED_FIXTURE).decisions().size());
+            MergeRulesCodec.parse(ANNOTATED_FIXTURE).rules().decisions().size());
     }
 
     @Test
@@ -3663,7 +3663,7 @@ public class MergeRulesCodecTest
         // Only the Properties block is a SECTION. Counting the annotations would report blocks a
         // reader opening the file cannot find as blocks - the same reason character data is not
         // counted either.
-        assertEquals(1, MergeRulesCodec.parse(ANNOTATED_FIXTURE).preservedSectionCount());
+        assertEquals(1, MergeRulesCodec.parse(ANNOTATED_FIXTURE).rules().preservedSectionCount());
     }
 
     /**
@@ -3714,7 +3714,7 @@ public class MergeRulesCodecTest
         Path file = workDir.resolve("annotated.xml"); //$NON-NLS-1$
         Files.write(file, ANNOTATED_FIXTURE.getBytes(StandardCharsets.UTF_8));
 
-        MergeRulesCodec.write(file, MergeRulesCodec.read(file), MergeRulesCodec.Target.MAY_BE_REPLACED);
+        MergeRulesWriter.write(file, MergeRulesCodec.read(file), MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         assertEquals(ANNOTATED_FIXTURE, new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
     }
@@ -3726,7 +3726,7 @@ public class MergeRulesCodecTest
     private static String rewriteAnnotatedWithAnExtraDecision() throws Exception
     {
         MergeRulesDocument document = MergeRulesCodec.parse(ANNOTATED_FIXTURE);
-        document.setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
+        document.rules().setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
         return MergeRulesCodec.serialize(document);
     }
 
@@ -3796,7 +3796,7 @@ public class MergeRulesCodecTest
         xml.append("    </Node>\n  </MergeSettings>\n</Settings>\n"); //$NON-NLS-1$
         Files.write(file, xml.toString().getBytes(StandardCharsets.UTF_8));
 
-        assertEquals(decisions, MergeRulesCodec.read(file).decisions().size());
+        assertEquals(decisions, MergeRulesCodec.read(file).rules().decisions().size());
     }
 
     /**
@@ -3823,8 +3823,8 @@ public class MergeRulesCodecTest
     @Test
     public void testTheReaderExtensionRuleAcceptsBothContainers()
     {
-        assertTrue(MergeRulesCodec.hasReadableExtension(Paths.get("C:", "rules.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(MergeRulesCodec.hasReadableExtension(Paths.get("C:", "rules.zip"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(MergeRulesPaths.hasReadableExtension(Paths.get("C:", "rules.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(MergeRulesPaths.hasReadableExtension(Paths.get("C:", "rules.zip"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -3836,11 +3836,11 @@ public class MergeRulesCodecTest
         // perfectly valid archive that the launch it was written for then refused - a file
         // reported as written and usable while being neither.
         assertFalse("no supported EDT reads 'RULES.XML'", //$NON-NLS-1$
-            MergeRulesCodec.hasReadableExtension(Paths.get("C:", "RULES.XML"))); //$NON-NLS-1$ //$NON-NLS-2$
+            MergeRulesPaths.hasReadableExtension(Paths.get("C:", "RULES.XML"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("nor 'rules.ZIP'", //$NON-NLS-1$
-            MergeRulesCodec.hasReadableExtension(Paths.get("C:", "rules.ZIP"))); //$NON-NLS-1$ //$NON-NLS-2$
+            MergeRulesPaths.hasReadableExtension(Paths.get("C:", "rules.ZIP"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("nor a mixed spelling", //$NON-NLS-1$
-            MergeRulesCodec.hasReadableExtension(Paths.get("C:", "rules.Zip"))); //$NON-NLS-1$ //$NON-NLS-2$
+            MergeRulesPaths.hasReadableExtension(Paths.get("C:", "rules.Zip"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -3850,17 +3850,17 @@ public class MergeRulesCodecTest
         // file somebody already has is not the same question as deciding what the platform will
         // accept. Reading a renamed archive costs nothing; writing one costs a launch.
         assertTrue("we open 'RULES.ZIP' as the zip it is", //$NON-NLS-1$
-            MergeRulesCodec.isZip(Paths.get("C:", "RULES.ZIP"))); //$NON-NLS-1$ //$NON-NLS-2$
+            MergeRulesPaths.isZip(Paths.get("C:", "RULES.ZIP"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("but the platform's reader will not take that name", //$NON-NLS-1$
-            MergeRulesCodec.hasReadableExtension(Paths.get("C:", "RULES.ZIP"))); //$NON-NLS-1$ //$NON-NLS-2$
+            MergeRulesPaths.hasReadableExtension(Paths.get("C:", "RULES.ZIP"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testTheReaderExtensionRuleRefusesAnythingElse()
     {
-        assertFalse(MergeRulesCodec.hasReadableExtension(Paths.get("C:", "rules.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(MergeRulesCodec.hasReadableExtension(Paths.get("C:", "rules"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(MergeRulesCodec.hasReadableExtension(null));
+        assertFalse(MergeRulesPaths.hasReadableExtension(Paths.get("C:", "rules.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(MergeRulesPaths.hasReadableExtension(Paths.get("C:", "rules"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(MergeRulesPaths.hasReadableExtension(null));
     }
 
     // ======== Mixed content: the whitespace beside a child element is part of the value ========
@@ -3988,7 +3988,7 @@ public class MergeRulesCodecTest
         // have. This also walks all three recursive walkers at a hundred levels.
         MergeRulesDocument document = MergeRulesCodec.parse(nested(100));
         assertEquals("a payload-free node tree holds no section to preserve", 0, //$NON-NLS-1$
-            document.preservedSectionCount());
+            document.rules().preservedSectionCount());
         String once = MergeRulesCodec.serialize(document);
         assertEquals("a deep document must round-trip like any other", once, //$NON-NLS-1$
             MergeRulesCodec.serialize(MergeRulesCodec.parse(once)));
@@ -4029,7 +4029,7 @@ public class MergeRulesCodecTest
         Path end = workDir.resolve("end.xml"); //$NON-NLS-1$
 
         assertEquals("the chain must be walked to the file at the end of it", end, //$NON-NLS-1$
-            MergeRulesCodec.walkLinkChain(first, links(Map.of(first, second, second, end))));
+            MergeRulesPaths.walkLinkChain(first, links(Map.of(first, second, second, end))));
     }
 
     @Test
@@ -4045,7 +4045,7 @@ public class MergeRulesCodecTest
 
         assertEquals("the last hop's own directory is where its destination lives", //$NON-NLS-1$
             workDir.resolve("there").resolve("end.xml"), //$NON-NLS-1$ //$NON-NLS-2$
-            MergeRulesCodec.walkLinkChain(first, links(chain)));
+            MergeRulesPaths.walkLinkChain(first, links(chain)));
     }
 
     @Test
@@ -4055,7 +4055,7 @@ public class MergeRulesCodecTest
         Path second = workDir.resolve("second.xml"); //$NON-NLS-1$
         try
         {
-            MergeRulesCodec.walkLinkChain(first, links(Map.of(first, second, second, first)));
+            MergeRulesPaths.walkLinkChain(first, links(Map.of(first, second, second, first)));
             fail("a ring has no file at the end of it, so it cannot be resolved into one"); //$NON-NLS-1$
         }
         catch (IOException e)
@@ -4073,7 +4073,7 @@ public class MergeRulesCodecTest
         Path self = workDir.resolve("self.xml"); //$NON-NLS-1$
         try
         {
-            MergeRulesCodec.walkLinkChain(self, links(Map.of(self, self)));
+            MergeRulesPaths.walkLinkChain(self, links(Map.of(self, self)));
             fail("a link to itself is the shortest ring there is"); //$NON-NLS-1$
         }
         catch (IOException e)
@@ -4095,7 +4095,7 @@ public class MergeRulesCodecTest
         }
         try
         {
-            MergeRulesCodec.walkLinkChain(workDir.resolve("hop0"), links(chain)); //$NON-NLS-1$
+            MergeRulesPaths.walkLinkChain(workDir.resolve("hop0"), links(chain)); //$NON-NLS-1$
             fail("the walk must stop somewhere even when no path ever repeats"); //$NON-NLS-1$
         }
         catch (IOException e)
@@ -4123,7 +4123,7 @@ public class MergeRulesCodecTest
             Assume.assumeNoException("this filesystem or account cannot create symbolic links", e); //$NON-NLS-1$
         }
 
-        MergeRulesCodec.write(first, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
+        MergeRulesWriter.write(first, MergeRulesCodec.parse(FIXTURE), MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         assertTrue("the file the chain names must be the one created", Files.isRegularFile(end)); //$NON-NLS-1$
         assertTrue("the intermediate link may not be replaced by the written file", //$NON-NLS-1$
@@ -4140,7 +4140,7 @@ public class MergeRulesCodecTest
      * @param chain link path to the destination recorded in it
      * @return the reader
      */
-    private static MergeRulesCodec.LinkReader links(Map<Path, Path> chain)
+    private static MergeRulesPaths.LinkReader links(Map<Path, Path> chain)
     {
         return chain::get;
     }
@@ -4333,7 +4333,7 @@ public class MergeRulesCodecTest
         // merely looks like one: the fixture is full of colons (every top-object key is
         // 'Main:Other:Ancestor'), and none of them is a namespace.
         MergeRulesDocument document = MergeRulesCodec.parse(FIXTURE);
-        assertEquals(4, document.decisions().size());
+        assertEquals(4, document.rules().decisions().size());
         assertEquals("a file the format allows must round-trip byte for byte as it always did", //$NON-NLS-1$
             FIXTURE, MergeRulesCodec.serialize(document));
     }
@@ -4353,7 +4353,7 @@ public class MergeRulesCodecTest
     {
         Path target = workDir.resolve("rules.zip"); //$NON-NLS-1$
 
-        MergeRulesCodec.writeZip(target, MergeRulesCodec.parse(FIXTURE),
+        MergeRulesWriter.writeZip(target, MergeRulesCodec.parse(FIXTURE),
             MergeRulesCodec.Target.MUST_NOT_EXIST, "MainCfg_VendorCfg_BaseCfg"); //$NON-NLS-1$
 
         assertEquals("one entry, named after the comparison, exactly as EDT's own serializer " //$NON-NLS-1$
@@ -4365,7 +4365,7 @@ public class MergeRulesCodecTest
     {
         Path target = workDir.resolve("rules.zip"); //$NON-NLS-1$
 
-        MergeRulesCodec.writeZip(target, MergeRulesCodec.parse(FIXTURE),
+        MergeRulesWriter.writeZip(target, MergeRulesCodec.parse(FIXTURE),
             MergeRulesCodec.Target.MUST_NOT_EXIST, "MainCfg_VendorCfg_BaseCfg"); //$NON-NLS-1$
 
         // The writer and the platform's own matching rule have to agree, or this codec writes
@@ -4381,7 +4381,7 @@ public class MergeRulesCodecTest
     {
         Path target = workDir.resolve("rules.zip"); //$NON-NLS-1$
 
-        MergeRulesCodec.writeZip(target, MergeRulesCodec.parse(FIXTURE),
+        MergeRulesWriter.writeZip(target, MergeRulesCodec.parse(FIXTURE),
             MergeRulesCodec.Target.MUST_NOT_EXIST, "A_B_C"); //$NON-NLS-1$
 
         assertEquals("the archive must carry the document, not a truncated or re-laid-out one", //$NON-NLS-1$
@@ -4394,7 +4394,7 @@ public class MergeRulesCodecTest
         Path target = workDir.resolve("rules.zip"); //$NON-NLS-1$
         try
         {
-            MergeRulesCodec.writeZip(target, MergeRulesCodec.parse(FIXTURE),
+            MergeRulesWriter.writeZip(target, MergeRulesCodec.parse(FIXTURE),
                 MergeRulesCodec.Target.MUST_NOT_EXIST, null);
             fail("a zip named after nothing is skipped by EDT and reported as written"); //$NON-NLS-1$
         }
@@ -4415,7 +4415,7 @@ public class MergeRulesCodecTest
         Path target = workDir.resolve("rules.zip"); //$NON-NLS-1$
         try
         {
-            MergeRulesCodec.writeZip(target, MergeRulesCodec.parse(FIXTURE),
+            MergeRulesWriter.writeZip(target, MergeRulesCodec.parse(FIXTURE),
                 MergeRulesCodec.Target.MUST_NOT_EXIST, "   "); //$NON-NLS-1$
             fail("a blank id names no comparison either"); //$NON-NLS-1$
         }
@@ -4434,7 +4434,7 @@ public class MergeRulesCodecTest
         // container to it would break every caller that has one.
         Path target = workDir.resolve("rules.xml"); //$NON-NLS-1$
 
-        MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+        MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
             MergeRulesCodec.Target.MUST_NOT_EXIST);
 
         assertEquals(FIXTURE, new String(Files.readAllBytes(target), StandardCharsets.UTF_8));
@@ -4450,7 +4450,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.writeZip(target, MergeRulesCodec.parse(FIXTURE),
+            MergeRulesWriter.writeZip(target, MergeRulesCodec.parse(FIXTURE),
                 MergeRulesCodec.Target.MUST_NOT_EXIST, "A_B_C"); //$NON-NLS-1$
             fail("an occupied path must be refused, not replaced"); //$NON-NLS-1$
         }
@@ -4605,7 +4605,7 @@ public class MergeRulesCodecTest
         node.attribute(MergeRulesDocument.ATTR_KEY, "commonModules"); //$NON-NLS-1$
         node.attribute(MergeRulesDocument.ATTR_MERGE_RULE, "GetFromOther"); //$NON-NLS-1$
         node.attribute("Note", "a" + RESTRICTED_CHARACTER + "b"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        document.root().children().add(node);
+        document.rules().root().children().add(node);
         return document;
     }
 
@@ -4797,9 +4797,9 @@ public class MergeRulesCodecTest
         Path target = workDir.resolve("owned.xml"); //$NON-NLS-1$
         Files.write(target, FIXTURE.getBytes(StandardCharsets.UTF_8));
         MergeRulesDocument document = MergeRulesCodec.parse(FIXTURE);
-        document.setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
+        document.rules().setMergeRule(List.of("catalogs"), "DoNotMerge"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        MergeRulesCodec.write(target, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
+        MergeRulesWriter.write(target, document, MergeRulesCodec.Target.MAY_BE_REPLACED);
 
         String written = new String(Files.readAllBytes(target), StandardCharsets.UTF_8);
         assertTrue("the replacement must really have landed:\n" + written, //$NON-NLS-1$
@@ -4827,13 +4827,13 @@ public class MergeRulesCodecTest
      * tokens the old list held. That one specific bypass IS closed below, because it was
      * demonstrated; a token computed at run time, reached by reflection, or simply written with a
      * space before its bracket still is not.</li>
-     * <li><b>Another file.</b> Only {@link #CODEC_SOURCE} is read, so the same logic moved into a
+     * <li><b>Another file.</b> Only the codec and its file-writing helpers are read, so the same logic moved into a
      * neutrally named helper elsewhere in the bundle is invisible here. Widening the scan to the
      * whole bundle would not fix that either - it would only move the boundary.</li>
      * <li><b>Anything about behaviour.</b> This reads characters. It cannot tell whether the write
      * still works, which is what the test above it is for.</li>
      * </ul>
-     * So what stands is: the owner APIs this scan KNOWS are not called in this one file. That is
+     * So what stands is: the owner APIs this scan KNOWS are not called in these files. That is
      * worth having and it is all that is claimed.
      *
      * <h2>Why a call is told from a mention</h2>
@@ -4849,9 +4849,14 @@ public class MergeRulesCodecTest
     {
         String source =
             new String(Files.readAllBytes(repoFile(CODEC_SOURCE)), StandardCharsets.UTF_8);
+        for (String name : List.of("MergeRulesWriter", "MergeRulesReservation", "MergeRulesReplacement", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "MergeRulesFileIdentity", "MergeRulesPaths")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            source += Files.readString(repoFile(CODEC_SOURCE).resolveSibling(name + ".java"), StandardCharsets.UTF_8); //$NON-NLS-1$
+        }
 
         assertTrue("the positive control: this scan must really have read the codec", //$NON-NLS-1$
-            source.contains("private static void inheritPermissions(Path target, Path replacement)")); //$NON-NLS-1$
+            source.contains("static void inheritPermissions(Path target, Path replacement)")); //$NON-NLS-1$
         for (String api : List.of("getOwner(", "setOwner(", "FileOwnerAttributeView", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "UserPrincipal", ".owner()", //$NON-NLS-1$ //$NON-NLS-2$
             // The bypass the review demonstrated: the generic attribute API names an owner in a
@@ -5060,7 +5065,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+            MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
                 MergeRulesCodec.Target.MAY_BE_REPLACED, null, replaceReservationAndCarryOn(target),
                 verified, null);
             fail("a replacement whose target changed since it was verified must refuse"); //$NON-NLS-1$
@@ -5090,7 +5095,7 @@ public class MergeRulesCodecTest
         Files.write(target, FOREIGN_DECISIONS.getBytes(StandardCharsets.UTF_8));
         BasicFileAttributes verified = Files.readAttributes(target, BasicFileAttributes.class);
 
-        MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+        MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
             MergeRulesCodec.Target.MAY_BE_REPLACED, null, () -> { /* nothing interferes */ },
             verified, null);
 
@@ -5115,7 +5120,7 @@ public class MergeRulesCodecTest
 
         try
         {
-            MergeRulesCodec.write(target, MergeRulesCodec.parse(FIXTURE),
+            MergeRulesWriter.write(target, MergeRulesCodec.parse(FIXTURE),
                 MergeRulesCodec.Target.MAY_BE_REPLACED, null, () -> { /* nothing interferes */ },
                 verified, () -> false);
             fail("the caller said the target is no longer the one it authorized"); //$NON-NLS-1$

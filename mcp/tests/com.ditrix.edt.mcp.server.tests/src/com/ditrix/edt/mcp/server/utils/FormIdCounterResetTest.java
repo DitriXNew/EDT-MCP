@@ -51,7 +51,7 @@ public class FormIdCounterResetTest
     /** A real (transient) content form whose three counters EDT has already cached at {@code 1}. */
     private static Form formWithStaleCounters()
     {
-        Form form = (Form)FormElementWriter.createContentForm(null, null, Version.V8_5_1, false);
+        Form form = (Form)FormContentWriter.createContentForm(null, null, Version.V8_5_1, false);
         for (String counter : COUNTERS)
         {
             ((IBmObject)form).bmSetProperty(counter, "1"); //$NON-NLS-1$
@@ -84,7 +84,7 @@ public class FormIdCounterResetTest
 
     private static void create(Form form, Kind kind, String name)
     {
-        assertNull(FormElementWriter.createMember(form, kind, name, null, null, null, null, false, null));
+        assertNull(FormMemberCreation.createMember(form, kind, name, null, null, null, null, false, null));
     }
 
     @Test
@@ -92,7 +92,7 @@ public class FormIdCounterResetTest
     {
         Form form = formWithStaleCounters();
         create(form, Kind.GROUP, "Main"); //$NON-NLS-1$
-        FormElementWriter.normalizeFormIds(form);
+        FormIdNormalizer.normalizeFormIds(form);
 
         assertCountersCleared(form);
         int taken = maxId(form, FormItem.class, FormItem::getId);
@@ -106,7 +106,7 @@ public class FormIdCounterResetTest
         Form form = formWithStaleCounters();
         create(form, Kind.ATTRIBUTE, "First"); //$NON-NLS-1$
         create(form, Kind.ATTRIBUTE, "Second"); //$NON-NLS-1$
-        FormElementWriter.normalizeFormIds(form);
+        FormIdNormalizer.normalizeFormIds(form);
 
         assertCountersCleared(form);
         int taken = maxId(form, AbstractFormAttribute.class, AbstractFormAttribute::getId);
@@ -120,7 +120,7 @@ public class FormIdCounterResetTest
         Form form = formWithStaleCounters();
         create(form, Kind.COMMAND, "Run"); //$NON-NLS-1$
         create(form, Kind.COMMAND, "Stop"); //$NON-NLS-1$
-        FormElementWriter.normalizeFormIds(form);
+        FormIdNormalizer.normalizeFormIds(form);
 
         assertCountersCleared(form);
         int taken = maxId(form, FormCommand.class, FormCommand::getId);
@@ -139,7 +139,7 @@ public class FormIdCounterResetTest
             group.setId(1);
             form.getItems().add(group);
         }
-        FormElementWriter.normalizeFormIds(form);
+        FormIdNormalizer.normalizeFormIds(form);
 
         assertCountersCleared(form);
         int taken = maxId(form, FormItem.class, FormItem::getId);
@@ -155,7 +155,7 @@ public class FormIdCounterResetTest
         base.setExtensionForm(extension);
         extension.setBaseForm(base);
 
-        FormElementWriter.normalizeFormIds(base);
+        FormIdNormalizer.normalizeFormIds(base);
         assertCountersCleared(base);
         assertCountersCleared(extension);
 
@@ -166,7 +166,7 @@ public class FormIdCounterResetTest
                 ((IBmObject)form).bmSetProperty(counter, "1"); //$NON-NLS-1$
             }
         }
-        FormElementWriter.normalizeFormIds(extension);
+        FormIdNormalizer.normalizeFormIds(extension);
         assertCountersCleared(extension);
         assertCountersCleared(base);
     }
@@ -196,7 +196,7 @@ public class FormIdCounterResetTest
             assertNotNull(expected.getMessage());
             assertTrue(expected.getMessage(), expected.getMessage().contains("attached BM objects only")); //$NON-NLS-1$
         }
-        assertNotNull(FormElementWriter.findFormAttribute(form, "Added")); //$NON-NLS-1$
+        assertNotNull(FormMemberLookup.findFormAttribute(form, "Added")); //$NON-NLS-1$
         assertCountersCleared(form);
     }
 }

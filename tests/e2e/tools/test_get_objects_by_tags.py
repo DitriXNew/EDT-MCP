@@ -26,7 +26,7 @@ fire (GetObjectsByTagsTool.execute):
   3. empty/missing tags (valid project) -> extractArrayArgument empty ->
      "Tags array is required. Example: [\"Important\", \"NeedsReview\"]"
 
-The tags filter is read via the shared JsonUtils.extractArrayArgument, so it accepts
+The tags filter is read via the shared JsonArrayArguments.extractArrayArgument, so it accepts
 BOTH a JSON array (["Important"]) and a comma-separated string ("a,b") — see the
 both-forms test below.
 

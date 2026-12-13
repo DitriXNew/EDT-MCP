@@ -20,7 +20,7 @@ The exact shape depends on how `GetEdtVersionTool.getEdtVersion()` resolves the 
 - **`eclipse.buildId` system property** (Method 1) — returned verbatim, e.g. `2026.1.1.1` or `2025.2.0.454`. This is what the live workbench returns; note it is the raw build id with **no** marketing parenthetical.
 - **Eclipse product / EDT RCP bundle** (Methods 2–4, fallbacks) — formatted as `<marketing> (<osgi-version>)`, e.g. `2025.2.0 (2.5.0.v202512221402)`. `convertToMarketingVersion` derives `YYYY.<1|2>.0` from the `.vYYYYMM…` qualifier (month ≤ 6 → release `1`, else `2`).
 - **`eclipse.product` system property** (Method 5) — a product id string, if nothing above matched.
-- **`Unknown`** — only if every method fails or an exception is caught (logged via `Activator.logError`).
+- **`Unknown`** — only if every method fails or an exception is caught (logged via `Log.error`).
 
 So a representative result is either a plain `2026.1.1.1`-style token (live case) or a `2025.2.0 (2.5.0.v…)` token; treat any non-empty version-looking string as a healthy probe.
 

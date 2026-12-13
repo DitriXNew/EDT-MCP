@@ -33,14 +33,13 @@ import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.part.FileEditorInput;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.form.model.Form;
 import com._1c.g5.v8.dt.form.model.FormGroup;
 import com._1c.g5.v8.dt.form.model.FormItem;
 import com._1c.g5.v8.dt.form.model.ManagedFormGroupType;
 import com._1c.g5.v8.dt.ui.util.ContentUtil;
-
 import com._1c.g5.v8.bm.core.IBmObject;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * Reusable helper for capturing screenshots from EDT visual editors (forms, print forms, etc.).
@@ -264,7 +263,7 @@ public final class EditorScreenshotHelper
         }
         catch (Exception e)
         {
-            Activator.logError("Failed to open form editor for: " + formPath, e); //$NON-NLS-1$
+            Log.error("Failed to open form editor for: " + formPath, e); //$NON-NLS-1$
             return OpenFormResult.error("Failed to open form editor: " + e.getMessage()); //$NON-NLS-1$
         }
     }
@@ -297,7 +296,7 @@ public final class EditorScreenshotHelper
             catch (Exception e)
             {
                 // Model resolution can fail transiently while the project loads; keep retrying.
-                Activator.logWarning("Form model not resolvable yet: " + e.getMessage()); //$NON-NLS-1$
+                Log.warning("Form model not resolvable yet: " + e.getMessage()); //$NON-NLS-1$
             }
 
             processEvents(display);
@@ -377,7 +376,7 @@ public final class EditorScreenshotHelper
         }
         catch (Exception e)
         {
-            Activator.logError("Failed to get form editor page for the opened editor", e); //$NON-NLS-1$
+            Log.error("Failed to get form editor page for the opened editor", e); //$NON-NLS-1$
             return null;
         }
     }
@@ -484,7 +483,7 @@ public final class EditorScreenshotHelper
         }
         catch (Exception e)
         {
-            Activator.logWarning("Could not resolve form editor FQN: " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("Could not resolve form editor FQN: " + e.getMessage()); //$NON-NLS-1$
             return null;
         }
     }
@@ -501,7 +500,7 @@ public final class EditorScreenshotHelper
         {
             if (BM_FQN_WARNED.add(model.getClass()))
             {
-                Activator.logWarning("Cannot read model member bmGetFqn; identity is unknown: " + e);
+                Log.warning("Cannot read model member bmGetFqn; identity is unknown: " + e);
             }
             return null;
         }
@@ -627,7 +626,7 @@ public final class EditorScreenshotHelper
     {
         // Shared form-token predicate: Form/Forms and their Russian equivalents,
         // case-insensitive.
-        return FormElementWriter.isFormToken(segment);
+        return FormMemberAddress.isFormToken(segment);
     }
 
     /** The Russian singular form token ("forma"), built from escapes — no raw Cyrillic in code. */
@@ -889,7 +888,7 @@ public final class EditorScreenshotHelper
 
     /**
      * Resolves the element to show by programmatic name in the representation's form model, with the
-     * same finder every form write uses ({@link FormElementWriter#findUniqueFormItem}). Needs no render,
+     * same finder every form write uses ({@link FormMemberLookup#findUniqueFormItem}). Needs no render,
      * so it runs before the render gate. Render-mode independent: an unknown name always gets the
      * not-found error, which names the form and lists its pages.
      *
@@ -907,7 +906,7 @@ public final class EditorScreenshotHelper
         try
         {
             // The editor's own form model, read on the UI thread the way the WYSIWYG itself reads it.
-            item = FormElementWriter.findUniqueFormItem(form, elementName);
+            item = FormMemberLookup.findUniqueFormItem(form, elementName);
         }
         catch (IllegalArgumentException e)
         {
@@ -1268,7 +1267,7 @@ public final class EditorScreenshotHelper
         }
         catch (Exception e)
         {
-            Activator.logWarning("Could not clear the previous form image before a forced re-render: " //$NON-NLS-1$
+            Log.warning("Could not clear the previous form image before a forced re-render: " //$NON-NLS-1$
                 + e.getMessage());
         }
         return false;
@@ -1392,7 +1391,7 @@ public final class EditorScreenshotHelper
         }
         catch (Exception e)
         {
-            Activator.logWarning("Synchronous form render failed: " //$NON-NLS-1$
+            Log.warning("Synchronous form render failed: " //$NON-NLS-1$
                 + e.getMessage());
             // A throw from inside rebuildInternal may have left a partial render behind.
             return SyncRender.of(invoked ? RenderOutcome.FAILED : RenderOutcome.UNREACHABLE);
@@ -1628,11 +1627,11 @@ public final class EditorScreenshotHelper
         }
         catch (NoSuchMethodException e)
         {
-            Activator.logWarning("Method " + FORM_IMAGE_METHOD + " not found"); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.warning("Method " + FORM_IMAGE_METHOD + " not found"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         catch (Exception e)
         {
-            Activator.logWarning("Could not read form image data: " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("Could not read form image data: " + e.getMessage()); //$NON-NLS-1$
         }
         return null;
     }
@@ -1734,7 +1733,7 @@ public final class EditorScreenshotHelper
         }
         catch (Exception e)
         {
-            Activator.logWarning("Failed to refresh WYSIWYG viewer: " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("Failed to refresh WYSIWYG viewer: " + e.getMessage()); //$NON-NLS-1$
         }
     }
 
@@ -1786,7 +1785,7 @@ public final class EditorScreenshotHelper
         }
         catch (Exception e)
         {
-            Activator.logWarning("Could not rebuild WYSIWYG representation: " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("Could not rebuild WYSIWYG representation: " + e.getMessage()); //$NON-NLS-1$
         }
     }
 
@@ -1911,7 +1910,7 @@ public final class EditorScreenshotHelper
         }
         catch (Exception e)
         {
-            Activator.logWarning("Could not activate form main page: " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("Could not activate form main page: " + e.getMessage()); //$NON-NLS-1$
         }
     }
 

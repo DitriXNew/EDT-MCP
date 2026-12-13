@@ -2,7 +2,6 @@
 // Copyright (C) 2025-2026 DitriX
 package com.ditrix.edt.mcp.server;
 
-import java.util.function.Consumer;
 
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.ResourcesPlugin;
@@ -10,6 +9,9 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.osgi.service.datalocation.Location;
+
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com._1c.g5.v8.dt.core.lifecycle.CoreServiceLifecycleUtils;
 import com._1c.g5.wiring.ServiceInitialization;
 import com.ditrix.edt.mcp.server.transport.StdioPluginSupport;

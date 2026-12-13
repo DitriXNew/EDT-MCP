@@ -95,7 +95,7 @@ public class AdoptedPropertyStatesTest
             Map<String, AdoptedPropertyStates.Snap> snaps = new LinkedHashMap<>();
             for (EStructuralFeature feature : features)
             {
-                snaps.put(feature.getName(), AdoptedPropertyStates.snapshot(base, feature));
+                snaps.put(feature.getName(), AdoptedStateSnapshots.snapshot(base, feature));
             }
             return new BaseValue<>(BaseRead.Status.FOUND, null, snaps);
         };
@@ -114,7 +114,7 @@ public class AdoptedPropertyStatesTest
         AdoptedPropertyStates.Parsed parsed = AdoptedPropertyStates.parse(props(
             "{name:'" + property + "', state:'" + state + "'}")); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull(parsed.error(), parsed.error());
-        return AdoptedPropertyStates.plan(null, root, "Configuration", Version.V8_3_24, parsed.requests(), //$NON-NLS-1$
+        return AdoptedStatePlanner.plan(null, root, "Configuration", Version.V8_3_24, parsed.requests(), //$NON-NLS-1$
             platform, reader);
     }
 
@@ -312,7 +312,7 @@ public class AdoptedPropertyStatesTest
         ConfigurationExtension extension = (ConfigurationExtension)root.getExtension();
         extension.setInterfaceCompatibilityMode(MdPropertyState.EXTENDED);
         extension.setDefaultRunMode(MdPropertyState.NONE);
-        List<Row> rows = AdoptedPropertyStates.stateRows(null, root, baseHolding(literal(COMPAT, 0)));
+        List<Row> rows = AdoptedStateRows.stateRows(null, root, baseHolding(literal(COMPAT, 0)));
         assertEquals(rows.toString(), 2, rows.size());
         Row compat = rows.stream().filter(r -> r.property().equals("compatibilityMode")).findFirst().orElseThrow(); //$NON-NLS-1$
         assertEquals(Status.MISMATCH, compat.status());
@@ -320,7 +320,7 @@ public class AdoptedPropertyStatesTest
         Row iface = rows.stream().filter(r -> r.property().equals("interfaceCompatibilityMode")).findFirst().orElseThrow(); //$NON-NLS-1$
         assertEquals(Status.UNCHECKED, iface.status());
         assertTrue(iface.controlled(), iface.controlled().startsWith("Extended: "));
-        List<Row> match = AdoptedPropertyStates.stateRows(null, root, baseHolding(literal(COMPAT, 1)));
+        List<Row> match = AdoptedStateRows.stateRows(null, root, baseHolding(literal(COMPAT, 1)));
         assertEquals(Status.MATCH, match.stream().filter(r -> r.property().equals("compatibilityMode")).findFirst() //$NON-NLS-1$
             .orElseThrow().status());
     }
@@ -328,7 +328,7 @@ public class AdoptedPropertyStatesTest
     @Test
     public void testStateRowsWithAnUnreadableBaseAreUnavailableNotDropped()
     {
-        List<Row> rows = AdoptedPropertyStates.stateRows(null, root(MdPropertyState.CHECKED),
+        List<Row> rows = AdoptedStateRows.stateRows(null, root(MdPropertyState.CHECKED),
             (p, a, f) -> new BaseValue<>(BaseRead.Status.BASE_NOT_READY, null, null));
         assertEquals(1, rows.size());
         assertEquals(Status.UNAVAILABLE, rows.get(0).status());
@@ -337,7 +337,7 @@ public class AdoptedPropertyStatesTest
     @Test
     public void testNoStatesNoRows()
     {
-        assertTrue(AdoptedPropertyStates.stateRows(null, root(MdPropertyState.NONE), baseHolding(null)).isEmpty());
+        assertTrue(AdoptedStateRows.stateRows(null, root(MdPropertyState.NONE), baseHolding(null)).isEmpty());
     }
 
     // ==================== #1063 review: UUID mapping, lists, None, concurrency ====================
@@ -353,7 +353,7 @@ public class AdoptedPropertyStatesTest
             Map<String, AdoptedPropertyStates.Snap> snaps = new LinkedHashMap<>();
             for (EStructuralFeature feature : features)
             {
-                snaps.put(feature.getName(), AdoptedPropertyStates.baseSnapshot(base, feature));
+                snaps.put(feature.getName(), AdoptedStateSnapshots.baseSnapshot(base, feature));
             }
             return new BaseValue<>(BaseRead.Status.FOUND, null, snaps);
         };
@@ -376,12 +376,12 @@ public class AdoptedPropertyStatesTest
         AdoptedPropertyStates.apply(null, root, plan, new FakeAccess(), readingFrom(base));
         assertEquals("the by-ID link is restored, not unset", baseId, root.getExtendedConfigurationObject()); //$NON-NLS-1$
 
-        List<Row> rows = AdoptedPropertyStates.stateRows(null, root, readingFrom(base)).stream()
+        List<Row> rows = AdoptedStateRows.stateRows(null, root, readingFrom(base)).stream()
             .filter(r -> r.property().equals("extendedConfigurationObject")).toList(); //$NON-NLS-1$
         assertEquals(Status.MATCH, rows.get(0).status());
         assertEquals(baseId.toString(), rows.get(0).base());
         root.setExtendedConfigurationObject(null);
-        assertEquals(Status.MISMATCH, AdoptedPropertyStates.stateRows(null, root, readingFrom(base)).stream()
+        assertEquals(Status.MISMATCH, AdoptedStateRows.stateRows(null, root, readingFrom(base)).stream()
             .filter(r -> r.property().equals("extendedConfigurationObject")).findFirst().orElseThrow().status()); //$NON-NLS-1$
     }
 
@@ -394,14 +394,14 @@ public class AdoptedPropertyStatesTest
         root.getUsePurposes().add(com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose.MOBILE_DEVICE);
         Configuration same = MdClassFactory.eINSTANCE.createConfiguration();
         same.getUsePurposes().addAll(root.getUsePurposes());
-        Row match = AdoptedPropertyStates.stateRows(null, root, readingFrom(same)).stream()
+        Row match = AdoptedStateRows.stateRows(null, root, readingFrom(same)).stream()
             .filter(r -> r.property().equals("usePurposes")).findFirst().orElseThrow(); //$NON-NLS-1$
         assertEquals(match.toString(), Status.MATCH, match.status());
         assertTrue(match.controlled(), match.controlled().contains(", ")); //$NON-NLS-1$
         assertEquals(match.controlled().substring("Checked: ".length()), match.base()); //$NON-NLS-1$
         Configuration other = MdClassFactory.eINSTANCE.createConfiguration();
         other.getUsePurposes().add(com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose.PERSONAL_COMPUTER);
-        Row mismatch = AdoptedPropertyStates.stateRows(null, root, readingFrom(other)).stream()
+        Row mismatch = AdoptedStateRows.stateRows(null, root, readingFrom(other)).stream()
             .filter(r -> r.property().equals("usePurposes")).findFirst().orElseThrow(); //$NON-NLS-1$
         assertEquals(Status.MISMATCH, mismatch.status());
         assertFalse(mismatch.controlled(), mismatch.controlled().endsWith(": -")); //$NON-NLS-1$
@@ -582,7 +582,7 @@ public class AdoptedPropertyStatesTest
             "{name:'compatibilityMode', state:'Checked'}", //$NON-NLS-1$
             "{name:'interfaceCompatibilityMode', state:'Notify'}")); //$NON-NLS-1$
         assertNull(parsed.error(), parsed.error());
-        AdoptedPropertyStates.Plan plan = AdoptedPropertyStates.plan(null, root, "Configuration", //$NON-NLS-1$
+        AdoptedPropertyStates.Plan plan = AdoptedStatePlanner.plan(null, root, "Configuration", //$NON-NLS-1$
             Version.V8_3_24, parsed.requests(), platform(), baseHolding(literal(COMPAT, 1)));
         assertNull(plan.error(), plan.error());
         assertFalse(plan.steps().get(0).changed());
@@ -609,7 +609,7 @@ public class AdoptedPropertyStatesTest
     {
         AdoptedPropertyStates.Parsed parsed = AdoptedPropertyStates.parse(props(entries));
         assertNull(parsed.error(), parsed.error());
-        AdoptedPropertyStates.Plan plan = AdoptedPropertyStates.plan(null, root, "Configuration", //$NON-NLS-1$
+        AdoptedPropertyStates.Plan plan = AdoptedStatePlanner.plan(null, root, "Configuration", //$NON-NLS-1$
             Version.V8_3_24, parsed.requests(), platform, reader);
         assertNull(plan.error(), plan.error());
         return plan;
@@ -768,8 +768,8 @@ public class AdoptedPropertyStatesTest
             Map.of("defaultLanguage", new AdoptedPropertyStates.Snap(null, "English", true))); //$NON-NLS-1$ //$NON-NLS-2$
         AdoptedPropertyStates.BaseReader otherName = (p, a, f) -> new BaseValue<>(BaseRead.Status.FOUND, null,
             Map.of("defaultLanguage", new AdoptedPropertyStates.Snap(null, "Russian", true))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(Status.MATCH, AdoptedPropertyStates.stateRows(null, root, sameName).get(0).status());
-        assertEquals(Status.MISMATCH, AdoptedPropertyStates.stateRows(null, root, otherName).get(0).status());
+        assertEquals(Status.MATCH, AdoptedStateRows.stateRows(null, root, sameName).get(0).status());
+        assertEquals(Status.MISMATCH, AdoptedStateRows.stateRows(null, root, otherName).get(0).status());
     }
 
     // ==================== states that are not the state of a value in the .mdo ====================
@@ -795,10 +795,10 @@ public class AdoptedPropertyStatesTest
             assertFalse(refusal, refusal.contains("drops")); //$NON-NLS-1$
         }
         assertEquals(MdPropertyState.CHECKED, block.getSynonym());
-        assertFalse(AdoptedPropertyStates.stateFeatures(root).containsKey("synonym")); //$NON-NLS-1$
+        assertFalse(AdoptedStateFeatures.stateFeatures(root).containsKey("synonym")); //$NON-NLS-1$
         String listed = plan(root, platform, NO_BASE, "version", "None").error(); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(listed, listed.contains("compatibilityMode") && !listed.contains("synonym")); //$NON-NLS-1$ //$NON-NLS-2$
-        List<Row> rows = AdoptedPropertyStates.stateRows(null, root, baseHolding(literal(COMPAT, 1)));
+        List<Row> rows = AdoptedStateRows.stateRows(null, root, baseHolding(literal(COMPAT, 1)));
         assertEquals(List.of("compatibilityMode"), rows.stream().map(Row::property).toList()); //$NON-NLS-1$
     }
 
@@ -819,7 +819,7 @@ public class AdoptedPropertyStatesTest
         assertTrue(AdoptedPropertyRouter.isStateDependent(root.getExtension(),
             root.getExtension().eClass().getEStructuralFeature("compatibilityMode"))); //$NON-NLS-1$
 
-        AdoptedPropertyStates.Plan plan = AdoptedPropertyStates.plan(null, catalog, "Catalog.Goods", //$NON-NLS-1$
+        AdoptedPropertyStates.Plan plan = AdoptedStatePlanner.plan(null, catalog, "Catalog.Goods", //$NON-NLS-1$
             Version.V8_3_24, AdoptedPropertyStates.parse(props("{name:'synonym', state:'None'}")).requests(), //$NON-NLS-1$
             new FakePlatform(), NO_BASE);
         assertNull(plan.error(), plan.error());
@@ -861,11 +861,11 @@ public class AdoptedPropertyStatesTest
     {
         Configuration root = root(MdPropertyState.NONE);
         ((ConfigurationExtension)root.getExtension()).setCommandInterface(MdPropertyState.EXTENDED);
-        List<Row> rows = AdoptedPropertyStates.stateRows(null, root, baseHolding(literal(COMPAT, 1)));
+        List<Row> rows = AdoptedStateRows.stateRows(null, root, baseHolding(literal(COMPAT, 1)));
         assertEquals(1, rows.size());
         assertEquals("commandInterface", rows.get(0).property()); //$NON-NLS-1$
-        assertEquals("Extended: " + AdoptedPropertyStates.CONTENT_TEXT, rows.get(0).controlled()); //$NON-NLS-1$
-        assertEquals(AdoptedPropertyStates.CONTENT_TEXT, rows.get(0).base());
+        assertEquals("Extended: " + AdoptedStateSnapshots.CONTENT_TEXT, rows.get(0).controlled()); //$NON-NLS-1$
+        assertEquals(AdoptedStateSnapshots.CONTENT_TEXT, rows.get(0).base());
         assertEquals(Status.UNCHECKED, rows.get(0).status());
         // reading the feature would load the form, the module, the rights it stands for
         EObject untouchable = (EObject)java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
@@ -873,9 +873,9 @@ public class AdoptedPropertyStatesTest
             {
                 throw new AssertionError("content is not read: " + method.getName()); //$NON-NLS-1$
             });
-        assertEquals(AdoptedPropertyStates.CONTENT_TEXT,
-            AdoptedPropertyStates.snapshot(untouchable, FORM_CONTENT).text());
-        assertFalse(AdoptedPropertyStates.snapshot(untouchable, SESSION_MODULE).comparable());
+        assertEquals(AdoptedStateSnapshots.CONTENT_TEXT,
+            AdoptedStateSnapshots.snapshot(untouchable, FORM_CONTENT).text());
+        assertFalse(AdoptedStateSnapshots.snapshot(untouchable, SESSION_MODULE).comparable());
     }
 
     @Test
@@ -891,7 +891,7 @@ public class AdoptedPropertyStatesTest
         String fqn = "Catalog.Goods.Form.ItemForm"; //$NON-NLS-1$
         FakePlatform platform = new FakePlatform().propertyTypes(FORM_CONTENT, MdPropertyType.EXTENSIBLE);
 
-        AdoptedPropertyStates.Plan mapping = AdoptedPropertyStates.plan(null, form, fqn, Version.V8_3_24,
+        AdoptedPropertyStates.Plan mapping = AdoptedStatePlanner.plan(null, form, fqn, Version.V8_3_24,
             AdoptedPropertyStates.parse(props("{name:'extendedConfigurationObject', state:'None'}")).requests(), //$NON-NLS-1$
             platform, NO_BASE);
         assertNull(mapping.error(), mapping.error());
@@ -901,7 +901,7 @@ public class AdoptedPropertyStatesTest
         assertEquals(List.of("setPropertyState extendedConfigurationObject NONE"), access.calls); //$NON-NLS-1$
         assertEquals(MdPropertyState.NONE, AdoptedPropertyRouter.stateOf(form, MAPPING));
 
-        String content = AdoptedPropertyStates.plan(null, form, fqn, Version.V8_3_24,
+        String content = AdoptedStatePlanner.plan(null, form, fqn, Version.V8_3_24,
             AdoptedPropertyStates.parse(props("{name:'form', state:'None'}")).requests(), platform, NO_BASE).error(); //$NON-NLS-1$
         assertNotNull(content);
         assertTrue(content, content.contains("'form' of " + fqn + " is content the extension keeps in a file of " //$NON-NLS-1$ //$NON-NLS-2$
@@ -930,7 +930,7 @@ public class AdoptedPropertyStatesTest
     private static AdoptedPropertyStates.Plan planType(CatalogAttribute attribute, Version version,
         AdoptedPropertyRouter.Environment env, String state)
     {
-        return AdoptedPropertyStates.plan(null, attribute, ATTRIBUTE_FQN, version,
+        return AdoptedStatePlanner.plan(null, attribute, ATTRIBUTE_FQN, version,
             AdoptedPropertyStates.parse(props("{name:'type', state:'" + state + "'}")).requests(), env, NO_BASE); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -1004,13 +1004,13 @@ public class AdoptedPropertyStatesTest
         assertEquals(MdPropertyState.CHECKED, AdoptedPropertyRouter.stateOf(attribute, ATTRIBUTE_TYPE));
         // a property that is no type has one state at every version, so its None needs no rules at all
         Configuration root = root(MdPropertyState.CHECKED);
-        AdoptedPropertyStates.Plan plan = AdoptedPropertyStates.plan(null, root, "Configuration", null, //$NON-NLS-1$
+        AdoptedPropertyStates.Plan plan = AdoptedStatePlanner.plan(null, root, "Configuration", null, //$NON-NLS-1$
             AdoptedPropertyStates.parse(props("{name:'compatibilityMode', state:'None'}")).requests(), unasked(), //$NON-NLS-1$
             NO_BASE);
         assertNull(plan.error(), plan.error());
         assertTrue(plan.changes());
         // and any other state of it is still refused without them, with nothing said about types
-        String checked = AdoptedPropertyStates.plan(null, root, "Configuration", null, //$NON-NLS-1$
+        String checked = AdoptedStatePlanner.plan(null, root, "Configuration", null, //$NON-NLS-1$
             AdoptedPropertyStates.parse(props("{name:'compatibilityMode', state:'Checked'}")).requests(), unasked(), //$NON-NLS-1$
             NO_BASE).error();
         assertNotNull(checked);
@@ -1042,7 +1042,7 @@ public class AdoptedPropertyStatesTest
             for (EStructuralFeature feature : eClass.getEAllStructuralFeatures())
             {
                 assertEquals(eClass.getName() + "." + feature.getName(), perType.contains(feature), //$NON-NLS-1$
-                    AdoptedPropertyStates.mayBePerType(object, feature));
+                    AdoptedStateFeatures.mayBePerType(object, feature));
                 if (perType.contains(feature))
                 {
                     seen.add(feature);
@@ -1070,12 +1070,12 @@ public class AdoptedPropertyStatesTest
         ConfigurationExtension block = (ConfigurationExtension)root.getExtension();
         block.setCommandInterface(MdPropertyState.EXTENDED);
         block.setSessionModule(MdPropertyState.EXTENDED);
-        List<Row> rows = AdoptedPropertyStates.stateRows(null, root, NO_BASE);
+        List<Row> rows = AdoptedStateRows.stateRows(null, root, NO_BASE);
         assertEquals(rows.toString(), 2, rows.size());
         for (Row row : rows)
         {
-            assertEquals("Extended: " + AdoptedPropertyStates.CONTENT_TEXT, row.controlled()); //$NON-NLS-1$
-            assertEquals(AdoptedPropertyStates.CONTENT_TEXT, row.base());
+            assertEquals("Extended: " + AdoptedStateSnapshots.CONTENT_TEXT, row.controlled()); //$NON-NLS-1$
+            assertEquals(AdoptedStateSnapshots.CONTENT_TEXT, row.base());
             assertEquals(Status.UNCHECKED, row.status());
         }
     }
@@ -1087,13 +1087,13 @@ public class AdoptedPropertyStatesTest
         ConfigurationExtension block = (ConfigurationExtension)root.getExtension();
         block.setInterfaceCompatibilityMode(MdPropertyState.EXTENDED);
         block.setCommandInterface(MdPropertyState.EXTENDED);
-        List<Row> readable = AdoptedPropertyStates.stateRows(null, root, baseHolding(literal(COMPAT, 1)));
+        List<Row> readable = AdoptedStateRows.stateRows(null, root, baseHolding(literal(COMPAT, 1)));
         for (BaseValue<Map<String, AdoptedPropertyStates.Snap>> failure : List.of(LOADING,
             new BaseValue<Map<String, AdoptedPropertyStates.Snap>>(BaseRead.Status.UNAVAILABLE,
                 "EDT's IModelObjectAdopter service is unavailable", null))) //$NON-NLS-1$
         {
             List<String> asked = new java.util.ArrayList<>();
-            List<Row> rows = AdoptedPropertyStates.stateRows(null, root, (p, a, features) ->
+            List<Row> rows = AdoptedStateRows.stateRows(null, root, (p, a, features) ->
             {
                 features.forEach(feature -> asked.add(feature.getName()));
                 return failure;
@@ -1106,7 +1106,7 @@ public class AdoptedPropertyStatesTest
             Row content = row(rows, "commandInterface"); //$NON-NLS-1$
             assertEquals(row(readable, "commandInterface"), content); //$NON-NLS-1$
             assertEquals(Status.UNCHECKED, content.status());
-            assertEquals(AdoptedPropertyStates.CONTENT_TEXT, content.base());
+            assertEquals(AdoptedStateSnapshots.CONTENT_TEXT, content.base());
             // a row of a value shows the base's value, Checked or not, so it says why it cannot
             for (String value : List.of("compatibilityMode", "interfaceCompatibilityMode")) //$NON-NLS-1$ //$NON-NLS-2$
             {
@@ -1117,7 +1117,7 @@ public class AdoptedPropertyStatesTest
         }
         // the order is the model's, whichever rows needed the base
         assertEquals(readable.stream().map(Row::property).toList(),
-            AdoptedPropertyStates.stateRows(null, root, (p, a, f) -> LOADING).stream().map(Row::property).toList());
+            AdoptedStateRows.stateRows(null, root, (p, a, f) -> LOADING).stream().map(Row::property).toList());
     }
 
     @Test
@@ -1140,7 +1140,7 @@ public class AdoptedPropertyStatesTest
         // and the refusal says which of them can be sent alone.
         Configuration root = root(MdPropertyState.NONE);
         ((ConfigurationExtension)root.getExtension()).setInterfaceCompatibilityMode(MdPropertyState.CHECKED);
-        AdoptedPropertyStates.Plan mixed = AdoptedPropertyStates.plan(null, root, "Configuration", //$NON-NLS-1$
+        AdoptedPropertyStates.Plan mixed = AdoptedStatePlanner.plan(null, root, "Configuration", //$NON-NLS-1$
             Version.V8_3_24, AdoptedPropertyStates.parse(props("{name:'compatibilityMode', state:'Checked'}", //$NON-NLS-1$
                 "{name:'interfaceCompatibilityMode', state:'None'}")).requests(), platform(), (p, a, f) -> LOADING); //$NON-NLS-1$
         assertNotNull(mixed.error());

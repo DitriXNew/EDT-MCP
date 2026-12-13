@@ -19,6 +19,8 @@ import java.util.Set;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
+
 /** Project resolution in tools, including nested classes, must use ProjectContext. */
 public class ProjectContextAdoptionRatchetTest
 {

@@ -8,10 +8,9 @@ import java.util.List;
 
 import org.eclipse.jface.viewers.IStructuredSelection;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.form.model.Form;
 import com._1c.g5.v8.dt.form.model.FormItem;
-
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper.RenderOutcome;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper.ShowElementTarget;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper.SyncRender;
@@ -94,7 +93,7 @@ public final class FormPageSwitch
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Could not show form element '" + target.getName() + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("Could not show form element '" + target.getName() + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
             return "Element '" + target.getName() + "' could not be shown: the form editor threw while it " //$NON-NLS-1$ //$NON-NLS-2$
                 + "was re-rendered; the EDT log has the cause."; //$NON-NLS-1$
         }
@@ -175,13 +174,13 @@ public final class FormPageSwitch
             {
                 return null;
             }
-            Activator.logWarning("Could not restore the form editor after a showElement capture: " //$NON-NLS-1$
+            Log.warning("Could not restore the form editor after a showElement capture: " //$NON-NLS-1$
                 + restore.outcome);
             cause = cause(restore.outcome);
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Could not restore the form editor after showing '" + target.getName() + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("Could not restore the form editor after showing '" + target.getName() + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
             cause = "the form editor threw while it was re-rendered; the EDT log has the cause"; //$NON-NLS-1$
         }
         return "The form editor could not be returned to the page it showed before the capture (" + cause //$NON-NLS-1$

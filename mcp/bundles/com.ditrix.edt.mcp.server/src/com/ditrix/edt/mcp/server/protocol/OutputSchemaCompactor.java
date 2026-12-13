@@ -113,6 +113,19 @@ public final class OutputSchemaCompactor
         JsonObject schema = element.getAsJsonObject();
         schema.remove(KEY_DESCRIPTION);
 
+        stripNamedSchemas(schema);
+        for (String keyword : SCHEMA_VALUE_KEYWORDS)
+        {
+            JsonElement value = schema.get(keyword);
+            if (value != null && (value.isJsonObject() || value.isJsonArray()))
+            {
+                stripSchema(value);
+            }
+        }
+    }
+
+    private static void stripNamedSchemas(JsonObject schema)
+    {
         for (String keyword : SCHEMA_MAP_KEYWORDS)
         {
             JsonElement map = schema.get(keyword);
@@ -125,15 +138,6 @@ public final class OutputSchemaCompactor
                 {
                     stripSchema(entries.get(name));
                 }
-            }
-        }
-
-        for (String keyword : SCHEMA_VALUE_KEYWORDS)
-        {
-            JsonElement value = schema.get(keyword);
-            if (value != null && (value.isJsonObject() || value.isJsonArray()))
-            {
-                stripSchema(value);
             }
         }
     }

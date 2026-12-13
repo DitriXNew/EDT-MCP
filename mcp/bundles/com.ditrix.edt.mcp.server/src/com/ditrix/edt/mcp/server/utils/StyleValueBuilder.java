@@ -24,9 +24,7 @@ import com._1c.g5.v8.dt.mcore.FontRef;
 import com._1c.g5.v8.dt.mcore.FontValue;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.mcore.MutableFont;
-import com._1c.g5.v8.dt.mcore.PaletteColor;
 import com._1c.g5.v8.dt.mcore.StyleAppearanceItem;
-import com._1c.g5.v8.dt.mcore.StyleColor;
 import com._1c.g5.v8.dt.mcore.Value;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
@@ -290,6 +288,11 @@ public final class StyleValueBuilder
             return fontRebuildRefusal("font height " + Float.toString(height) //$NON-NLS-1$
                 + " is not a whole number in the supported range; the font writer takes an integer height"); //$NON-NLS-1$
         }
+        return validateFontScale(font, definition);
+    }
+
+    private static String validateFontScale(Font font, FontDef definition)
+    {
         if (definition.getScale() != 100)
         {
             return fontRebuildRefusal("font scale " + definition.getScale() //$NON-NLS-1$

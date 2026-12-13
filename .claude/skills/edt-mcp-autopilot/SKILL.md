@@ -150,7 +150,7 @@ If the task is live-verifiable (a tool behaviour, a form/metadata effect, a runt
 - **Scan the workspace log after exercising the feature.** Grep `<workspace>/.metadata/.log`
   for stack traces / errors from our code (`com.ditrix.edt.mcp.server`) logged since the redeploy.
   Runtime failures often log there WITHOUT surfacing through the MCP wire — an exception in a UI
-  `Job`, a caught `Activator.logError`, or a per-item failure swallowed into a degraded result
+  `Job`, an exception reported via `host.Log.error`, or a per-item failure swallowed into a degraded result
   (a real case: a single-image `CommonPicture` whose decode threw but showed only as "No variants"
   in the gallery, found only in `.log`). A green tool response does NOT prove a clean run — treat
   any such stack as a real finding to diagnose BEFORE the operator gate, not after a user hits it.

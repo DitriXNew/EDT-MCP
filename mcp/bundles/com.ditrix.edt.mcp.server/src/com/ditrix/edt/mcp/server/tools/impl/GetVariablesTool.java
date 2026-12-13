@@ -13,9 +13,10 @@ import java.util.concurrent.TimeUnit;
 import org.eclipse.debug.core.model.IStackFrame;
 import org.eclipse.debug.core.model.IVariable;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.debug.core.model.IBslVariable;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -91,8 +92,8 @@ public class GetVariablesTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        long frameRef = JsonUtils.extractLongArgument(params, "frameRef", -1L); //$NON-NLS-1$
-        long threadId = JsonUtils.extractLongArgument(params, "threadId", -1L); //$NON-NLS-1$
+        long frameRef = JsonNumbers.extractLongArgument(params, "frameRef", -1L); //$NON-NLS-1$
+        long threadId = JsonNumbers.extractLongArgument(params, "threadId", -1L); //$NON-NLS-1$
         int frameIndex = JsonUtils.extractIntArgument(params, "frameIndex", 0); //$NON-NLS-1$
         String expandPath = JsonUtils.extractStringArgument(params, "expandPath"); //$NON-NLS-1$
 
@@ -109,7 +110,7 @@ public class GetVariablesTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error in get_variables", e); //$NON-NLS-1$
+            Log.error("Error in get_variables", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }

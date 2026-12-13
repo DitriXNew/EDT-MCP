@@ -102,15 +102,15 @@ public class LaunchLifecycleUtilsSessionTest
         when(running.getProcesses()).thenReturn(new org.eclipse.debug.core.model.IProcess[] { dead, alive });
         ILaunch noProcess = mock(ILaunch.class);
         when(noProcess.getProcesses()).thenReturn(new org.eclipse.debug.core.model.IProcess[0]);
-        assertTrue(LaunchLifecycleUtils.clientExited(exited));
-        assertFalse(LaunchLifecycleUtils.clientExited(running));
-        assertFalse("an attach/idle launch never started a process", LaunchLifecycleUtils.clientExited(noProcess));
-        assertFalse(LaunchLifecycleUtils.clientExited(null));
+        assertTrue(LaunchSessionLookup.clientExited(exited));
+        assertFalse(LaunchSessionLookup.clientExited(running));
+        assertFalse("an attach/idle launch never started a process", LaunchSessionLookup.clientExited(noProcess));
+        assertFalse(LaunchSessionLookup.clientExited(null));
         when(noProcess.getDebugTargets()).thenReturn(new IDebugTarget[0]);
-        assertTrue(LaunchLifecycleUtils.emptyLaunch(noProcess));
+        assertTrue(LaunchSessionLookup.emptyLaunch(noProcess));
         when(exited.getDebugTargets()).thenReturn(new IDebugTarget[0]);
-        assertFalse("a launch that started a process is not empty", LaunchLifecycleUtils.emptyLaunch(exited));
-        assertFalse(LaunchLifecycleUtils.emptyLaunch(null));
+        assertFalse("a launch that started a process is not empty", LaunchSessionLookup.emptyLaunch(exited));
+        assertFalse(LaunchSessionLookup.emptyLaunch(null));
     }
 
     // ==================== firstLiveClientThreadTarget ====================
@@ -118,7 +118,7 @@ public class LaunchLifecycleUtilsSessionTest
     @Test
     public void testFirstLiveClientThreadTargetNullLaunchReturnsNull()
     {
-        assertNull(LaunchLifecycleUtils.firstLiveClientThreadTarget(null));
+        assertNull(LaunchSessionLookup.firstLiveClientThreadTarget(null));
     }
 
     @Test
@@ -128,7 +128,7 @@ public class LaunchLifecycleUtilsSessionTest
         // no client DEBUG target (resolveExistingClientSession then treats it as the
         // genuine RUN-mode running client via its zero-targets branch).
         ILaunch launch = launchWithTargets();
-        assertNull(LaunchLifecycleUtils.firstLiveClientThreadTarget(launch));
+        assertNull(LaunchSessionLookup.firstLiveClientThreadTarget(launch));
     }
 
     @Test
@@ -138,7 +138,7 @@ public class LaunchLifecycleUtilsSessionTest
         // thread-less standalone-server / profiling target is NOT a client.
         IDebugTarget server = targetWithThreads(); // zero threads
         ILaunch launch = launchWithTargets(server);
-        assertNull(LaunchLifecycleUtils.firstLiveClientThreadTarget(launch));
+        assertNull(LaunchSessionLookup.firstLiveClientThreadTarget(launch));
     }
 
     @Test
@@ -149,7 +149,7 @@ public class LaunchLifecycleUtilsSessionTest
         // a client; the TYPE discriminator must not.
         IDebugTarget server = targetWithThreads(liveTypedThread(DebugTargetType.SERVER));
         ILaunch launch = launchWithTargets(server);
-        assertNull(LaunchLifecycleUtils.firstLiveClientThreadTarget(launch));
+        assertNull(LaunchSessionLookup.firstLiveClientThreadTarget(launch));
     }
 
     @Test
@@ -158,7 +158,7 @@ public class LaunchLifecycleUtilsSessionTest
         // A target whose every thread is terminated is equally not a live client.
         IDebugTarget target = targetWithThreads(deadThread());
         ILaunch launch = launchWithTargets(target);
-        assertNull(LaunchLifecycleUtils.firstLiveClientThreadTarget(launch));
+        assertNull(LaunchSessionLookup.firstLiveClientThreadTarget(launch));
     }
 
     @Test
@@ -168,7 +168,7 @@ public class LaunchLifecycleUtilsSessionTest
         // conservatively client) thread, so it IS the resolved client session target.
         IDebugTarget client = targetWithThreads(liveThread());
         ILaunch launch = launchWithTargets(client);
-        assertSame(client, LaunchLifecycleUtils.firstLiveClientThreadTarget(launch));
+        assertSame(client, LaunchSessionLookup.firstLiveClientThreadTarget(launch));
     }
 
     @Test
@@ -177,7 +177,7 @@ public class LaunchLifecycleUtilsSessionTest
         // Same with an explicitly CLIENT-typed (MANAGED_CLIENT = thin client) 1C thread.
         IDebugTarget client = targetWithThreads(liveTypedThread(DebugTargetType.MANAGED_CLIENT));
         ILaunch launch = launchWithTargets(client);
-        assertSame(client, LaunchLifecycleUtils.firstLiveClientThreadTarget(launch));
+        assertSame(client, LaunchSessionLookup.firstLiveClientThreadTarget(launch));
     }
 
     @Test
@@ -189,7 +189,7 @@ public class LaunchLifecycleUtilsSessionTest
         when(terminated.isTerminated()).thenReturn(true);
         IDebugTarget client = targetWithThreads(liveThread());
         ILaunch launch = launchWithTargets(terminated, client);
-        assertSame(client, LaunchLifecycleUtils.firstLiveClientThreadTarget(launch));
+        assertSame(client, LaunchSessionLookup.firstLiveClientThreadTarget(launch));
     }
 
     @Test
@@ -201,7 +201,7 @@ public class LaunchLifecycleUtilsSessionTest
         IDebugTarget server = targetWithThreads(liveTypedThread(DebugTargetType.SERVER));
         IDebugTarget client = targetWithThreads(liveTypedThread(DebugTargetType.CLIENT));
         ILaunch launch = launchWithTargets(server, client);
-        assertSame(client, LaunchLifecycleUtils.firstLiveClientThreadTarget(launch));
+        assertSame(client, LaunchSessionLookup.firstLiveClientThreadTarget(launch));
     }
 
     // ==================== decideExistingClientSession: the pure decision ====================
@@ -209,7 +209,7 @@ public class LaunchLifecycleUtilsSessionTest
     @Test
     public void testDecideNoSessionsReturnsNull()
     {
-        assertNull(LaunchLifecycleUtils.decideExistingClientSession(null, null));
+        assertNull(LaunchSessionLookup.decideExistingClientSession(null, null));
     }
 
     @Test
@@ -223,7 +223,7 @@ public class LaunchLifecycleUtilsSessionTest
         IDebugTarget client = targetWithThreads(liveThread());
         when(client.getLaunch()).thenReturn(launch);
         ExistingClientSession session =
-            LaunchLifecycleUtils.decideExistingClientSession(client, null);
+            LaunchSessionLookup.decideExistingClientSession(client, null);
         assertNotNull(session);
         assertSame(client, session.liveTarget);
         assertEquals("debug", session.mode); //$NON-NLS-1$
@@ -236,7 +236,7 @@ public class LaunchLifecycleUtilsSessionTest
         // target is NOT a client — the decision falls through to activeLaunch (here
         // null) → null, so the client proceeds instead of being short-circuited.
         IDebugTarget server = targetWithThreads(); // zero threads
-        assertNull(LaunchLifecycleUtils.decideExistingClientSession(server, null));
+        assertNull(LaunchSessionLookup.decideExistingClientSession(server, null));
     }
 
     @Test
@@ -247,7 +247,7 @@ public class LaunchLifecycleUtilsSessionTest
         // a client session — no short-circuit, and (critically) restartIfRunning /
         // the YAXUnit fresh-run sweep never terminate it.
         IDebugTarget server = targetWithThreads(liveTypedThread(DebugTargetType.SERVER));
-        assertNull(LaunchLifecycleUtils.decideExistingClientSession(server, null));
+        assertNull(LaunchSessionLookup.decideExistingClientSession(server, null));
     }
 
     @Test
@@ -261,7 +261,7 @@ public class LaunchLifecycleUtilsSessionTest
         when(launch.getLaunchMode()).thenReturn("debug"); //$NON-NLS-1$
         when(mixed.getLaunch()).thenReturn(launch);
         ExistingClientSession session =
-            LaunchLifecycleUtils.decideExistingClientSession(mixed, null);
+            LaunchSessionLookup.decideExistingClientSession(mixed, null);
         assertNotNull(session);
         assertSame(mixed, session.liveTarget);
     }
@@ -276,7 +276,7 @@ public class LaunchLifecycleUtilsSessionTest
         when(launch.getLaunchMode()).thenReturn("debug"); //$NON-NLS-1$
         when(target.getLaunch()).thenReturn(launch);
         ExistingClientSession session =
-            LaunchLifecycleUtils.decideExistingClientSession(target, null);
+            LaunchSessionLookup.decideExistingClientSession(target, null);
         assertNotNull(session);
         assertSame(target, session.liveTarget);
     }
@@ -291,7 +291,7 @@ public class LaunchLifecycleUtilsSessionTest
         when(runLaunch.getLaunchMode()).thenReturn("run"); //$NON-NLS-1$
         when(runLaunch.getDebugTargets()).thenReturn(new IDebugTarget[0]);
         ExistingClientSession session =
-            LaunchLifecycleUtils.decideExistingClientSession(null, runLaunch);
+            LaunchSessionLookup.decideExistingClientSession(null, runLaunch);
         assertNotNull(session);
         assertNull(session.liveTarget);
         assertSame(runLaunch, session.launch);
@@ -305,7 +305,7 @@ public class LaunchLifecycleUtilsSessionTest
         // is thread-less is a standalone-server / profiling session, NOT a client.
         IDebugTarget server = targetWithThreads(); // zero threads
         ILaunch debugLaunch = launchWithTargets(server);
-        assertNull(LaunchLifecycleUtils.decideExistingClientSession(null, debugLaunch));
+        assertNull(LaunchSessionLookup.decideExistingClientSession(null, debugLaunch));
     }
 
     @Test
@@ -316,7 +316,7 @@ public class LaunchLifecycleUtilsSessionTest
         // short-circuit the client at either restartIfRunning value.
         IDebugTarget server = targetWithThreads(liveTypedThread(DebugTargetType.SERVER));
         ILaunch debugLaunch = launchWithTargets(server);
-        assertNull(LaunchLifecycleUtils.decideExistingClientSession(null, debugLaunch));
+        assertNull(LaunchSessionLookup.decideExistingClientSession(null, debugLaunch));
     }
 
     @Test
@@ -328,7 +328,7 @@ public class LaunchLifecycleUtilsSessionTest
         ILaunch debugLaunch = launchWithTargets(client);
         when(debugLaunch.getLaunchMode()).thenReturn("debug"); //$NON-NLS-1$
         ExistingClientSession session =
-            LaunchLifecycleUtils.decideExistingClientSession(null, debugLaunch);
+            LaunchSessionLookup.decideExistingClientSession(null, debugLaunch);
         assertNotNull(session);
         assertSame(client, session.liveTarget);
     }
@@ -344,7 +344,7 @@ public class LaunchLifecycleUtilsSessionTest
         when(runLaunch.getLaunchMode()).thenReturn("run"); //$NON-NLS-1$
         when(runLaunch.getDebugTargets()).thenReturn(new IDebugTarget[0]);
         ExistingClientSession session =
-            LaunchLifecycleUtils.decideExistingClientSession(server, runLaunch);
+            LaunchSessionLookup.decideExistingClientSession(server, runLaunch);
         assertNotNull(session);
         assertSame(runLaunch, session.launch);
         assertNull(session.liveTarget);
@@ -356,8 +356,8 @@ public class LaunchLifecycleUtilsSessionTest
     public void testResolveExistingClientSessionNullEmptyAppIdReturnsNull()
     {
         // Null/empty app id can never identify a session — never matches, never throws.
-        assertNull(LaunchLifecycleUtils.resolveExistingClientSession(null));
-        assertNull(LaunchLifecycleUtils.resolveExistingClientSession("")); //$NON-NLS-1$
+        assertNull(LaunchSessionLookup.resolveExistingClientSession(null));
+        assertNull(LaunchSessionLookup.resolveExistingClientSession("")); //$NON-NLS-1$
     }
 
     @Test
@@ -365,7 +365,7 @@ public class LaunchLifecycleUtilsSessionTest
     {
         // Headless: the ILaunchManager carries no launch for this app id, so the unified
         // detector resolves to null (the live scan is covered E2E).
-        assertNull(LaunchLifecycleUtils.resolveExistingClientSession("no-such-app-zzz")); //$NON-NLS-1$
+        assertNull(LaunchSessionLookup.resolveExistingClientSession("no-such-app-zzz")); //$NON-NLS-1$
     }
 
     // ==================== terminate halves ====================
@@ -378,7 +378,7 @@ public class LaunchLifecycleUtilsSessionTest
         IDebugTarget client = targetWithThreads(liveThread());
         when(client.canTerminate()).thenReturn(true);
         when(client.isTerminated()).thenReturn(false, true); // dies right after terminate()
-        LaunchLifecycleUtils.terminateExistingSessionAndWait(client, "app-x"); //$NON-NLS-1$
+        LaunchTermination.terminateExistingSessionAndWait(client, "app-x"); //$NON-NLS-1$
         verify(client, times(1)).terminate();
     }
 
@@ -387,8 +387,8 @@ public class LaunchLifecycleUtilsSessionTest
     {
         // Null target: nothing to terminate; the registry forget is still performed
         // (and the call never throws).
-        LaunchLifecycleUtils.terminateExistingSessionAndWait(null, "app-x"); //$NON-NLS-1$
-        LaunchLifecycleUtils.terminateExistingSessionAndWait(null, null);
+        LaunchTermination.terminateExistingSessionAndWait(null, "app-x"); //$NON-NLS-1$
+        LaunchTermination.terminateExistingSessionAndWait(null, null);
     }
 
     @Test
@@ -402,7 +402,7 @@ public class LaunchLifecycleUtilsSessionTest
         org.mockito.Mockito.doThrow(new org.eclipse.debug.core.DebugException(
             new org.eclipse.core.runtime.Status(org.eclipse.core.runtime.IStatus.ERROR,
                 "test", "refuse"))).when(target).terminate(); //$NON-NLS-1$ //$NON-NLS-2$
-        LaunchLifecycleUtils.terminateExistingSessionAndWait(target, "app-x"); //$NON-NLS-1$
+        LaunchTermination.terminateExistingSessionAndWait(target, "app-x"); //$NON-NLS-1$
     }
 
     @Test
@@ -412,15 +412,15 @@ public class LaunchLifecycleUtilsSessionTest
         ILaunch runLaunch = mock(ILaunch.class);
         when(runLaunch.canTerminate()).thenReturn(true);
         when(runLaunch.isTerminated()).thenReturn(false, true);
-        LaunchLifecycleUtils.terminateExistingLaunchAndWait(runLaunch, "app-y"); //$NON-NLS-1$
+        LaunchTermination.terminateExistingLaunchAndWait(runLaunch, "app-y"); //$NON-NLS-1$
         verify(runLaunch, times(1)).terminate();
     }
 
     @Test
     public void testTerminateExistingLaunchAndWaitNullLaunchIsSafe()
     {
-        LaunchLifecycleUtils.terminateExistingLaunchAndWait(null, "app-y"); //$NON-NLS-1$
-        LaunchLifecycleUtils.terminateExistingLaunchAndWait(null, null);
+        LaunchTermination.terminateExistingLaunchAndWait(null, "app-y"); //$NON-NLS-1$
+        LaunchTermination.terminateExistingLaunchAndWait(null, null);
     }
 
     @Test
@@ -431,7 +431,7 @@ public class LaunchLifecycleUtilsSessionTest
         ILaunch launch = mock(ILaunch.class);
         when(launch.canTerminate()).thenReturn(false);
         when(launch.isTerminated()).thenReturn(true);
-        LaunchLifecycleUtils.terminateExistingLaunchAndWait(launch, "app-z"); //$NON-NLS-1$
+        LaunchTermination.terminateExistingLaunchAndWait(launch, "app-z"); //$NON-NLS-1$
         verify(launch, never()).terminate();
     }
 
@@ -443,8 +443,8 @@ public class LaunchLifecycleUtilsSessionTest
         // The YAXUnit fresh-run sweep must be a guarded no-op without a delegate app id
         // (no resolvable application): nothing to key the detect on, nothing terminated.
         IProject project = mock(IProject.class);
-        assertFalse(LaunchLifecycleUtils.ensureNoExistingClientSession(project, null));
-        assertFalse(LaunchLifecycleUtils.ensureNoExistingClientSession(project, "")); //$NON-NLS-1$
+        assertFalse(LaunchSessionLookup.ensureNoExistingClientSession(project, null));
+        assertFalse(LaunchSessionLookup.ensureNoExistingClientSession(project, "")); //$NON-NLS-1$
     }
 
     @Test
@@ -452,7 +452,7 @@ public class LaunchLifecycleUtilsSessionTest
     {
         // Null project: the target-manager source is skipped; headless the
         // ILaunchManager source finds nothing either → false, never throws.
-        assertFalse(LaunchLifecycleUtils.ensureNoExistingClientSession(null, "some-app")); //$NON-NLS-1$
+        assertFalse(LaunchSessionLookup.ensureNoExistingClientSession(null, "some-app")); //$NON-NLS-1$
     }
 
     @Test
@@ -462,7 +462,7 @@ public class LaunchLifecycleUtilsSessionTest
         // terminated, clean false.
         IProject project = mock(IProject.class);
         when(project.getName()).thenReturn("MyProject"); //$NON-NLS-1$
-        assertFalse(LaunchLifecycleUtils.ensureNoExistingClientSession(project, "some-app")); //$NON-NLS-1$
+        assertFalse(LaunchSessionLookup.ensureNoExistingClientSession(project, "some-app")); //$NON-NLS-1$
     }
 
     // ============ fresh-launch sweep vs MCP-owned launches ============
@@ -473,7 +473,7 @@ public class LaunchLifecycleUtilsSessionTest
     @Test
     public void testSweepNullSessionIsNoOp()
     {
-        assertFalse(LaunchLifecycleUtils.sweepLaunchManagerSession(null, "app-none")); //$NON-NLS-1$
+        assertFalse(LaunchSessionLookup.sweepLaunchManagerSession(null, "app-none")); //$NON-NLS-1$
     }
 
     @Test
@@ -486,16 +486,16 @@ public class LaunchLifecycleUtilsSessionTest
         ILaunch owned = mock(ILaunch.class);
         when(owned.getLaunchMode()).thenReturn("run"); //$NON-NLS-1$
         when(owned.getDebugTargets()).thenReturn(new IDebugTarget[0]);
-        LaunchLifecycleUtils.registerOwnedLaunch(owned);
+        OwnedLaunches.registerOwnedLaunch(owned);
         try
         {
             ExistingClientSession session = new ExistingClientSession(owned, null, "run"); //$NON-NLS-1$
-            assertFalse(LaunchLifecycleUtils.sweepLaunchManagerSession(session, "app-owned")); //$NON-NLS-1$
+            assertFalse(LaunchSessionLookup.sweepLaunchManagerSession(session, "app-owned")); //$NON-NLS-1$
             verify(owned, never()).terminate();
         }
         finally
         {
-            LaunchLifecycleUtils.unregisterOwnedLaunch(owned);
+            OwnedLaunches.unregisterOwnedLaunch(owned);
         }
     }
 
@@ -509,18 +509,18 @@ public class LaunchLifecycleUtilsSessionTest
         when(ownedLaunch.getLaunchMode()).thenReturn("debug"); //$NON-NLS-1$
         IDebugTarget client = targetWithThreads(liveThread());
         when(client.getLaunch()).thenReturn(ownedLaunch);
-        LaunchLifecycleUtils.registerOwnedLaunch(ownedLaunch);
+        OwnedLaunches.registerOwnedLaunch(ownedLaunch);
         try
         {
             ExistingClientSession session =
                 new ExistingClientSession(ownedLaunch, client, "debug"); //$NON-NLS-1$
-            assertFalse(LaunchLifecycleUtils.sweepLaunchManagerSession(session, "app-owned-dbg")); //$NON-NLS-1$
+            assertFalse(LaunchSessionLookup.sweepLaunchManagerSession(session, "app-owned-dbg")); //$NON-NLS-1$
             verify(client, never()).terminate();
             verify(ownedLaunch, never()).terminate();
         }
         finally
         {
-            LaunchLifecycleUtils.unregisterOwnedLaunch(ownedLaunch);
+            OwnedLaunches.unregisterOwnedLaunch(ownedLaunch);
         }
     }
 
@@ -534,7 +534,7 @@ public class LaunchLifecycleUtilsSessionTest
         when(foreign.canTerminate()).thenReturn(true);
         when(foreign.isTerminated()).thenReturn(false, true);
         ExistingClientSession session = new ExistingClientSession(foreign, null, "run"); //$NON-NLS-1$
-        assertTrue(LaunchLifecycleUtils.sweepLaunchManagerSession(session, "app-foreign")); //$NON-NLS-1$
+        assertTrue(LaunchSessionLookup.sweepLaunchManagerSession(session, "app-foreign")); //$NON-NLS-1$
         verify(foreign, times(1)).terminate();
     }
 
@@ -548,7 +548,7 @@ public class LaunchLifecycleUtilsSessionTest
         IDebugTarget client = targetWithThreads(liveThread());
         when(client.canTerminate()).thenReturn(true);
         when(client.isTerminated()).thenReturn(false, true);
-        assertTrue(LaunchLifecycleUtils.terminateExistingSessionAndWait(client, "app-x")); //$NON-NLS-1$
+        assertTrue(LaunchTermination.terminateExistingSessionAndWait(client, "app-x")); //$NON-NLS-1$
     }
 
     @Test
@@ -562,14 +562,14 @@ public class LaunchLifecycleUtilsSessionTest
         IDebugTarget client = targetWithThreads(liveThread());
         when(client.canTerminate()).thenReturn(true);
         when(client.isTerminated()).thenReturn(false);
-        assertFalse(LaunchLifecycleUtils.terminateExistingSessionAndWait(client, "app-stuck", 150L)); //$NON-NLS-1$
+        assertFalse(LaunchTermination.terminateExistingSessionAndWait(client, "app-stuck", 150L)); //$NON-NLS-1$
     }
 
     @Test
     public void testTerminateExistingSessionAndWaitNullReturnsFalse()
     {
         // Null target: nothing was terminated, so the confirmed-termination contract is false.
-        assertFalse(LaunchLifecycleUtils.terminateExistingSessionAndWait(null, "app-x")); //$NON-NLS-1$
+        assertFalse(LaunchTermination.terminateExistingSessionAndWait(null, "app-x")); //$NON-NLS-1$
     }
 
     // ============ target-manager sweep vs MCP-owned debug sessions (the 🔴 finding) ============
@@ -580,7 +580,7 @@ public class LaunchLifecycleUtilsSessionTest
     @Test
     public void testSweepTargetManagerNullTargetIsNoOp()
     {
-        assertFalse(LaunchLifecycleUtils.sweepTargetManagerSession(null, "app-none")); //$NON-NLS-1$
+        assertFalse(LaunchSessionLookup.sweepTargetManagerSession(null, "app-none")); //$NON-NLS-1$
     }
 
     private static IDebugTarget standaloneTargetWithLingeringClientThreads() throws Exception
@@ -602,7 +602,7 @@ public class LaunchLifecycleUtilsSessionTest
     public void testSweepNeverTerminatesStandaloneTargetWithLingeringClientThreads() throws Exception
     {
         IDebugTarget server = standaloneTargetWithLingeringClientThreads();
-        assertFalse(LaunchLifecycleUtils.sweepTargetManagerSession(server, "app-server")); //$NON-NLS-1$
+        assertFalse(LaunchSessionLookup.sweepTargetManagerSession(server, "app-server")); //$NON-NLS-1$
         verify(server, never()).terminate();
         verify(server.getLaunch(), never()).terminate();
     }
@@ -611,35 +611,35 @@ public class LaunchLifecycleUtilsSessionTest
     public void testDecideStandaloneTargetWithLingeringClientThreadsIsNotASession() throws Exception
     {
         IDebugTarget server = standaloneTargetWithLingeringClientThreads();
-        assertNull(LaunchLifecycleUtils.decideExistingClientSession(server, server.getLaunch()));
+        assertNull(LaunchSessionLookup.decideExistingClientSession(server, server.getLaunch()));
     }
 
     @Test
     public void testDecideStandaloneLaunchWithLingeringClientThreadsIsNotASession() throws Exception
     {
         IDebugTarget server = standaloneTargetWithLingeringClientThreads();
-        assertNull(LaunchLifecycleUtils.decideExistingClientSession(null, server.getLaunch()));
-        assertNull(LaunchLifecycleUtils.firstLiveClientThreadTarget(server.getLaunch()));
+        assertNull(LaunchSessionLookup.decideExistingClientSession(null, server.getLaunch()));
+        assertNull(LaunchSessionLookup.firstLiveClientThreadTarget(server.getLaunch()));
     }
 
     @Test
     public void testSweepTargetManagerSkipsOwnedDebugSession() throws Exception
     {
         // THE FINDING: the debug-target-manager source must NOT terminate a target whose owning
-        // launch is MCP-owned (e.g. a concurrent debug_yaxunit_tests session on the same infobase)
+        // launch is MCP-owned (e.g. a concurrent run_yaxunit_tests(debug=true) session on the same infobase)
         // — Source 2 previously killed it unconditionally, bypassing the owned-exemption.
         ILaunch ownedLaunch = mock(ILaunch.class);
         IDebugTarget owned = targetWithThreads(liveThread());
         when(owned.getLaunch()).thenReturn(ownedLaunch);
-        LaunchLifecycleUtils.registerOwnedLaunch(ownedLaunch);
+        OwnedLaunches.registerOwnedLaunch(ownedLaunch);
         try
         {
-            assertFalse(LaunchLifecycleUtils.sweepTargetManagerSession(owned, "app-owned-dbg")); //$NON-NLS-1$
+            assertFalse(LaunchSessionLookup.sweepTargetManagerSession(owned, "app-owned-dbg")); //$NON-NLS-1$
             verify(owned, never()).terminate();
         }
         finally
         {
-            LaunchLifecycleUtils.unregisterOwnedLaunch(ownedLaunch);
+            OwnedLaunches.unregisterOwnedLaunch(ownedLaunch);
         }
     }
 
@@ -653,7 +653,7 @@ public class LaunchLifecycleUtilsSessionTest
         when(foreign.getLaunch()).thenReturn(foreignLaunch);
         when(foreign.canTerminate()).thenReturn(true);
         when(foreign.isTerminated()).thenReturn(false, true);
-        assertTrue(LaunchLifecycleUtils.sweepTargetManagerSession(foreign, "app-foreign-dbg")); //$NON-NLS-1$
+        assertTrue(LaunchSessionLookup.sweepTargetManagerSession(foreign, "app-foreign-dbg")); //$NON-NLS-1$
         verify(foreign, times(1)).terminate();
     }
 }

@@ -13,6 +13,11 @@ import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import com.ditrix.edt.mcp.server.tools.rename.HeadlessRename;
+import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
+import com.ditrix.edt.mcp.server.tools.rename.RenameDeadline;
+import com.ditrix.edt.mcp.server.tools.rename.RenameOptions;
+import com.ditrix.edt.mcp.server.tools.rename.RenameReports;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -33,10 +38,10 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
-import com.ditrix.edt.mcp.server.HostKind;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings.ParameterDef;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings.ParameterDef;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService;
 import com.ditrix.edt.mcp.server.tools.rename.RenameProgress;
@@ -53,7 +58,7 @@ import com.ditrix.edt.mcp.server.tools.rename.RenameProgress;
  * configuration).
  * <p>
  * The cascade's DEADLINE is the exception: it is reachable through the
- * {@link RenameMetadataObjectTool.IRenameAction} seam, so the bound that keeps a wedged rename from
+ * {@link HostedRename.IRenameAction} seam, so the bound that keeps a wedged rename from
  * holding the MCP call open forever (issue #365) — and the phase-specific wording that tells the
  * caller whether the model may be half renamed — are tested here with a controllable action and no
  * live workbench.
@@ -64,10 +69,10 @@ public class RenameMetadataObjectToolTest
     public void consentAndCascadeHaveSeparateBudgetsOnConfirm()
     {
         assertEquals(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS * 1000L,
-            RenameMetadataObjectTool.resolveRenameTimeoutMs(Map.of()));
+            RenameOptions.resolveRenameTimeoutMs(Map.of()));
         java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
         var budget = new ConsentOperationBudget(330_000L, HostKind.WINDOWED, nanos::get);
-        var action = RenameMetadataObjectTool.hostedAction("Catalog.Products", "Goods", true, //$NON-NLS-1$ //$NON-NLS-2$
+        var action = HostedRename.hostedAction("Catalog.Products", "Goods", true, //$NON-NLS-1$ //$NON-NLS-2$
             body -> java.util.concurrent.CompletableFuture.runAsync(body).join(), (progress, monitor) -> {
                 nanos.addAndGet(TimeUnit.SECONDS.toNanos(75));
                 ConsentOperationBudget.consent(() -> {
@@ -78,14 +83,14 @@ public class RenameMetadataObjectToolTest
                 nanos.addAndGet(TimeUnit.SECONDS.toNanos(254));
                 return "done"; //$NON-NLS-1$
             });
-        assertEquals("done", RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("done", RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             true, 330_000L, action, null, budget));
     }
     @Test public void undrainedRenameReportsExportStateRatherThanStaleBytes()
     {
         for (String name : new String[] {"EnglishName", "Код"})
         {
-            String result = RenameMetadataObjectTool.finishHeadlessRename("TestConfiguration",
+            String result = HeadlessRename.finishHeadlessRename("TestConfiguration",
                 "Catalog." + name, "Renamed", "renamed", true, false);
             var response = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
             assertTrue(result, response.get("mutationCommitted").getAsBoolean());
@@ -103,7 +108,7 @@ public class RenameMetadataObjectToolTest
                 var file = files.file("src/Configuration/Configuration.mdo",
                     "<mdclass:Configuration xmlns:mdclass='http://g5.1c.ru/v8/dt/metadata/mdclass'>"
                         + "<catalogs>Catalog." + name + "</catalogs></mdclass:Configuration>");
-                String result = RenameMetadataObjectTool.finishHeadlessRename(files.name(), "Catalog." + name,
+                String result = HeadlessRename.finishHeadlessRename(files.name(), "Catalog." + name,
                     name + "New", "success", true, true);
                 assertTrue(result, com.ditrix.edt.mcp.server.protocol.ToolResult.isErrorPayload(result));
                 var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
@@ -112,7 +117,7 @@ public class RenameMetadataObjectToolTest
                 java.nio.file.Files.writeString(file.getLocation().toFile().toPath(),
                     "<mdclass:Configuration xmlns:mdclass='http://g5.1c.ru/v8/dt/metadata/mdclass'>"
                         + "<catalogs>Catalog." + name + "New</catalogs></mdclass:Configuration>");
-                assertEquals("success", RenameMetadataObjectTool.finishHeadlessRename(files.name(),
+                assertEquals("success", HeadlessRename.finishHeadlessRename(files.name(),
                     "Catalog." + name, name + "New", "success", true, true));
             }
         }
@@ -381,7 +386,7 @@ public class RenameMetadataObjectToolTest
         try
         {
             long startMs = System.currentTimeMillis();
-            String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+            String error = RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
                 true, SHORT_TIMEOUT_MS, (progress, monitor) -> {
                     progress.enter(RenameProgress.Phase.PREPARING);
                     started.countDown();
@@ -422,7 +427,7 @@ public class RenameMetadataObjectToolTest
         CountDownLatch release = new CountDownLatch(1);
         try
         {
-            String error = RenameMetadataObjectTool.runRenameBounded("DataProcessor.Old", "New",
+            String error = RenameDeadline.runRenameBounded("DataProcessor.Old", "New",
                 true, SHORT_TIMEOUT_MS, (progress, monitor) -> {
                     progress.enter(RenameProgress.Phase.CHECKING_SAFETY);
                     awaitQuietly(release);
@@ -452,7 +457,7 @@ public class RenameMetadataObjectToolTest
         CountDownLatch applying = new CountDownLatch(1);
         try
         {
-            String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+            String error = RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
                 true, SHORT_TIMEOUT_MS, (progress, monitor) -> {
                     progress.enter(RenameProgress.Phase.PREPARING);
                     ToolWaitBudget.beginMutation();
@@ -521,7 +526,7 @@ public class RenameMetadataObjectToolTest
         CountDownLatch started = new CountDownLatch(1);
         try
         {
-            String error = RenameMetadataObjectTool.runRenameBounded(objectFqn, "Goods", //$NON-NLS-1$
+            String error = RenameDeadline.runRenameBounded(objectFqn, "Goods", //$NON-NLS-1$
                 true, SHORT_TIMEOUT_MS, (progress, monitor) -> {
                     progress.enter(RenameProgress.Phase.PREPARING);
                     started.countDown();
@@ -551,7 +556,7 @@ public class RenameMetadataObjectToolTest
         CountDownLatch started = new CountDownLatch(1);
         try
         {
-            String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+            String error = RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
                 true, SHORT_TIMEOUT_MS, (progress, monitor) -> {
                     progress.enter(RenameProgress.Phase.PREPARING);
                     started.countDown();
@@ -580,7 +585,7 @@ public class RenameMetadataObjectToolTest
     public void testRenameThatFinishesReturnsItsOwnPayloadUnchanged()
     {
         String payload = "# Rename Completed"; //$NON-NLS-1$
-        String result = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        String result = RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
             true, WEDGE_CEILING_MS, (progress, monitor) -> {
                 progress.enter(RenameProgress.Phase.APPLIED);
                 return payload;
@@ -627,7 +632,7 @@ public class RenameMetadataObjectToolTest
         {
             com.ditrix.edt.mcp.server.utils.ToolWaitBudgetTest.expireWhenAsleep(probe, nanos, SHORT_TIMEOUT_MS,
                 () -> budget.deadline().remainingMs());
-            error = RenameMetadataObjectTool.runRenameBounded(objectFqn, "Goods", true, SHORT_TIMEOUT_MS, //$NON-NLS-1$
+            error = RenameDeadline.runRenameBounded(objectFqn, "Goods", true, SHORT_TIMEOUT_MS, //$NON-NLS-1$
                 (progress, monitor) -> {
                     ran.set(true);
                     return WEDGED_PAYLOAD;
@@ -650,13 +655,13 @@ public class RenameMetadataObjectToolTest
     public void aFinishedOrFailedRenameIsReleasedByTheCallerBeforeItReturns()
     {
         Hold finished = new Hold();
-        assertEquals("done", RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("done", RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             true, WEDGE_CEILING_MS, (progress, monitor) -> "done", finished)); //$NON-NLS-1$
         assertEquals(1, finished.runs.get());
         assertSame(Thread.currentThread(), finished.on);
 
         Hold failed = new Hold();
-        String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        String error = RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
             true, WEDGE_CEILING_MS, (progress, monitor) -> {
                 throw new IllegalStateException("rename failed"); //$NON-NLS-1$
             }, failed);
@@ -679,7 +684,7 @@ public class RenameMetadataObjectToolTest
         {
             var answer = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
                 caller.set(Thread.currentThread());
-                return RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+                return RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
                     true, SHORT_TIMEOUT_MS, (progress, monitor) -> {
                         progress.enter(RenameProgress.Phase.PREPARING);
                         started.countDown();
@@ -708,7 +713,7 @@ public class RenameMetadataObjectToolTest
     @Test
     public void testFailureAfterAppliedPhaseCarriesTheStructuralCommitMarker()
     {
-        String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        String error = RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
             true, WEDGE_CEILING_MS, (progress, monitor) -> {
                 progress.enter(RenameProgress.Phase.APPLIED);
                 throw new IllegalStateException("report rendering failed"); //$NON-NLS-1$
@@ -723,7 +728,7 @@ public class RenameMetadataObjectToolTest
     @Test
     public void testApplyingPhaseWithoutAdmissionDoesNotInventUnknownMutation()
     {
-        String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        String error = RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
             true, WEDGE_CEILING_MS, (progress, monitor) -> {
                 progress.enter(RenameProgress.Phase.APPLYING);
                 return com.ditrix.edt.mcp.server.protocol.ToolResult.error("before admission").toJson(); //$NON-NLS-1$
@@ -735,7 +740,7 @@ public class RenameMetadataObjectToolTest
     @Test
     public void testAdmissionWithoutPhaseUpdateStillMarksErrorsUnknown()
     {
-        String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        String error = RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
             true, WEDGE_CEILING_MS, (progress, monitor) -> {
                 ToolWaitBudget.beginMutation();
                 return com.ditrix.edt.mcp.server.protocol.ToolResult.error("after admission").toJson(); //$NON-NLS-1$
@@ -747,7 +752,7 @@ public class RenameMetadataObjectToolTest
     @Test
     public void testHandOffFailureIsReportedWithItsOwnMessage()
     {
-        String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        String error = RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
             true, WEDGE_CEILING_MS, (progress, monitor) -> {
                 throw new IllegalStateException("workbench has not been created"); //$NON-NLS-1$
             });
@@ -771,18 +776,18 @@ public class RenameMetadataObjectToolTest
         assertEquals("rename_metadata_object publishes exactly one configurable parameter", //$NON-NLS-1$
             1, params.size());
         ParameterDef timeout = params.get(0);
-        assertEquals(RenameMetadataObjectTool.KEY_TIMEOUT, timeout.getName());
+        assertEquals(RenameOptions.KEY_TIMEOUT, timeout.getName());
         assertEquals("the configured default must be the tool's own default", //$NON-NLS-1$
-            RenameMetadataObjectTool.DEFAULT_RENAME_TIMEOUT_SECONDS, timeout.getDefaultValue());
+            RenameOptions.DEFAULT_RENAME_TIMEOUT_SECONDS, timeout.getDefaultValue());
 
         assertEquals("the settings minimum must be the smallest value the tool accepts", //$NON-NLS-1$
-            timeout.getMinValue(), RenameMetadataObjectTool.clampTimeoutSeconds(timeout.getMinValue()));
+            timeout.getMinValue(), RenameOptions.clampTimeoutSeconds(timeout.getMinValue()));
         assertEquals("anything below it is raised to the minimum", //$NON-NLS-1$
-            timeout.getMinValue(), RenameMetadataObjectTool.clampTimeoutSeconds(timeout.getMinValue() - 1));
+            timeout.getMinValue(), RenameOptions.clampTimeoutSeconds(timeout.getMinValue() - 1));
         assertEquals("the settings maximum must be the largest value the tool accepts", //$NON-NLS-1$
-            timeout.getMaxValue(), RenameMetadataObjectTool.clampTimeoutSeconds(timeout.getMaxValue()));
+            timeout.getMaxValue(), RenameOptions.clampTimeoutSeconds(timeout.getMaxValue()));
         assertEquals("anything above it is lowered to the maximum", //$NON-NLS-1$
-            timeout.getMaxValue(), RenameMetadataObjectTool.clampTimeoutSeconds(timeout.getMaxValue() + 1));
+            timeout.getMaxValue(), RenameOptions.clampTimeoutSeconds(timeout.getMaxValue() + 1));
     }
 
     /**
@@ -794,8 +799,8 @@ public class RenameMetadataObjectToolTest
     public void testDefaultTimeoutClearsTheWorstMeasuredLegitimateWait()
     {
         assertTrue("the default bound must exceed the measured 301s rename (was " //$NON-NLS-1$
-            + RenameMetadataObjectTool.DEFAULT_RENAME_TIMEOUT_SECONDS + "s)", //$NON-NLS-1$
-            RenameMetadataObjectTool.DEFAULT_RENAME_TIMEOUT_SECONDS > 301);
+            + RenameOptions.DEFAULT_RENAME_TIMEOUT_SECONDS + "s)", //$NON-NLS-1$
+            RenameOptions.DEFAULT_RENAME_TIMEOUT_SECONDS > 301);
     }
 
     /**
@@ -811,13 +816,13 @@ public class RenameMetadataObjectToolTest
     public void testWireTimeoutIsTheOneThatBoundsTheRename()
     {
         Map<String, String> params = new HashMap<>();
-        params.put(RenameMetadataObjectTool.KEY_TIMEOUT, String.valueOf(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS)); //$NON-NLS-1$
+        params.put(RenameOptions.KEY_TIMEOUT, String.valueOf(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS)); //$NON-NLS-1$
         assertEquals("an explicit timeout must be the bound that is used", //$NON-NLS-1$
-            MetadataCascadeBudget.MAX_TIMEOUT_SECONDS * 1000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
+            MetadataCascadeBudget.MAX_TIMEOUT_SECONDS * 1000L, RenameOptions.resolveRenameTimeoutMs(params));
 
         assertEquals("no argument falls back to the configured default", //$NON-NLS-1$
-            RenameMetadataObjectTool.DEFAULT_RENAME_TIMEOUT_SECONDS * 1000L,
-            RenameMetadataObjectTool.resolveRenameTimeoutMs(new HashMap<>()));
+            RenameOptions.DEFAULT_RENAME_TIMEOUT_SECONDS * 1000L,
+            RenameOptions.resolveRenameTimeoutMs(new HashMap<>()));
     }
 
     /**
@@ -827,11 +832,11 @@ public class RenameMetadataObjectToolTest
     @Test
     public void testLegacyHourTimeoutIsClampedToTransportSafeBudget()
     {
-        assertEquals(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS, RenameMetadataObjectTool.clampTimeoutSeconds(3600));
+        assertEquals(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS, RenameOptions.clampTimeoutSeconds(3600));
         Map<String, String> params = new HashMap<>();
         params.put("timeout", "3600"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(MetadataCascadeBudget.MAX_TIMEOUT_SECONDS * 1000L,
-            RenameMetadataObjectTool.resolveRenameTimeoutMs(params));
+            RenameOptions.resolveRenameTimeoutMs(params));
     }
 
     @Test
@@ -842,14 +847,14 @@ public class RenameMetadataObjectToolTest
         ParameterDef def = params.get(0);
 
         Map<String, String> tooSmall = new HashMap<>();
-        tooSmall.put(RenameMetadataObjectTool.KEY_TIMEOUT, String.valueOf(def.getMinValue() - 1));
+        tooSmall.put(RenameOptions.KEY_TIMEOUT, String.valueOf(def.getMinValue() - 1));
         assertEquals("a value below the range is raised to the minimum, not rejected", //$NON-NLS-1$
-            def.getMinValue() * 1000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(tooSmall));
+            def.getMinValue() * 1000L, RenameOptions.resolveRenameTimeoutMs(tooSmall));
 
         Map<String, String> tooLarge = new HashMap<>();
-        tooLarge.put(RenameMetadataObjectTool.KEY_TIMEOUT, String.valueOf(def.getMaxValue() + 1));
+        tooLarge.put(RenameOptions.KEY_TIMEOUT, String.valueOf(def.getMaxValue() + 1));
         assertEquals("a value above the range is lowered to the maximum, not rejected", //$NON-NLS-1$
-            def.getMaxValue() * 1000L, RenameMetadataObjectTool.resolveRenameTimeoutMs(tooLarge));
+            def.getMaxValue() * 1000L, RenameOptions.resolveRenameTimeoutMs(tooLarge));
 
         assertTrue("the schema must not promise rejection when the tool clamps", //$NON-NLS-1$
             new RenameMetadataObjectTool().getInputSchema().contains("clamped")); //$NON-NLS-1$
@@ -878,7 +883,7 @@ public class RenameMetadataObjectToolTest
         CountDownLatch started = new CountDownLatch(1);
         try
         {
-            String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+            String error = RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
                 false, SHORT_TIMEOUT_MS, (progress, monitor) -> {
                     progress.enter(RenameProgress.Phase.PREPARING);
                     started.countDown();
@@ -937,7 +942,7 @@ public class RenameMetadataObjectToolTest
     private static long elapsedForWedgedRename(long timeoutMs, CountDownLatch release)
     {
         long startMs = System.currentTimeMillis();
-        String error = RenameMetadataObjectTool.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
+        String error = RenameDeadline.runRenameBounded("Catalog.Products", "Goods", //$NON-NLS-1$ //$NON-NLS-2$
             true, timeoutMs, (progress, monitor) -> {
                 progress.enter(RenameProgress.Phase.PREPARING);
                 awaitQuietly(release);
@@ -985,7 +990,7 @@ public class RenameMetadataObjectToolTest
         String error;
         try
         {
-            error = RenameMetadataObjectTool.runRenameBounded(objectFqn, "Goods", //$NON-NLS-1$
+            error = RenameDeadline.runRenameBounded(objectFqn, "Goods", //$NON-NLS-1$
                 true, SHORT_TIMEOUT_MS, (progress, monitor) -> {
                     ran.set(true);
                     ToolWaitBudget.beginMutation();
@@ -1097,7 +1102,7 @@ public class RenameMetadataObjectToolTest
         + "performedCount: 1\nerrors: 0\n---\n\n# Rename Completed\n\n## Performed\n\n- one\n"; //$NON-NLS-1$
 
     private static RenameMetadataObjectTool toolWith(MarkerPlatform platform,
-        RenameMetadataObjectTool.HandlerNote note)
+        RenameReports.HandlerNote note)
     {
         return new RenameMetadataObjectTool((projectName, timeoutMs) -> null,
             com.ditrix.edt.mcp.server.utils.BackgroundJobs.shared(), platform, note);
@@ -1131,7 +1136,7 @@ public class RenameMetadataObjectToolTest
     @Test
     public void testWithMarkerReportInsertsFrontMatterAndBody()
     {
-        String answer = RenameMetadataObjectTool.withMarkerReport(EXECUTED,
+        String answer = RenameReports.withMarkerReport(EXECUTED,
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Report.skipped("Demo")); //$NON-NLS-1$
         assertTrue(answer, answer.contains("errors: 0\nmarkersSkipped: true\n---\n\n# Rename Completed")); //$NON-NLS-1$
         assertTrue(answer, answer.contains("\n\n## Validation\n\n")); //$NON-NLS-1$
@@ -1144,17 +1149,17 @@ public class RenameMetadataObjectToolTest
         com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Report report =
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Report.skipped("Demo"); //$NON-NLS-1$
         String error = "{\"success\":false,\"error\":\"x\"}"; //$NON-NLS-1$
-        assertEquals(error, RenameMetadataObjectTool.withMarkerReport(error, report));
-        assertEquals(null, RenameMetadataObjectTool.withMarkerReport(null, report));
+        assertEquals(error, RenameReports.withMarkerReport(error, report));
+        assertEquals(null, RenameReports.withMarkerReport(null, report));
         String preview = "---\naction: preview\n---\n\n# Preview\n"; //$NON-NLS-1$
-        assertEquals(preview, RenameMetadataObjectTool.withMarkerReport(preview, report));
+        assertEquals(preview, RenameReports.withMarkerReport(preview, report));
     }
 
     @Test
     public void testWithMarkerReportWithoutClosingFenceOnlyAppendsBody()
     {
         String broken = "---\naction: executed\nno closing fence"; //$NON-NLS-1$
-        String answer = RenameMetadataObjectTool.withMarkerReport(broken,
+        String answer = RenameReports.withMarkerReport(broken,
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Report.skipped("Demo")); //$NON-NLS-1$
         assertTrue(answer.startsWith(broken));
         assertTrue(answer.contains("## Validation")); //$NON-NLS-1$
@@ -1172,7 +1177,7 @@ public class RenameMetadataObjectToolTest
         com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation observation =
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.of(platform);
         observation.takeBaseline("Demo", p -> p); //$NON-NLS-1$
-        String answer = tool.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, observation); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String answer = tool.reports.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, observation); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(answer, answer.contains("markersIncomplete: false\nnewMarkerCount: 1\n---")); //$NON-NLS-1$
         assertTrue(answer, answer.indexOf("## Handlers named") < answer.indexOf("## Validation")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(answer, answer.contains("| ")); //$NON-NLS-1$
@@ -1184,7 +1189,7 @@ public class RenameMetadataObjectToolTest
     {
         MarkerPlatform platform = new MarkerPlatform();
         RenameMetadataObjectTool tool = toolWith(platform, (p, f, n) -> ""); //$NON-NLS-1$
-        String answer = tool.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", false, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String answer = tool.reports.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", false, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.unobserved());
         assertTrue(answer, answer.contains("markersSkipped: true")); //$NON-NLS-1$
         assertFalse(answer, answer.contains("newMarkerCount")); //$NON-NLS-1$
@@ -1196,7 +1201,7 @@ public class RenameMetadataObjectToolTest
     {
         MarkerPlatform platform = new MarkerPlatform();
         RenameMetadataObjectTool tool = toolWith(platform, (p, f, n) -> ""); //$NON-NLS-1$
-        String answer = tool.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, true, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String answer = tool.reports.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, true, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.unobserved());
         assertTrue(answer, answer.contains("markersIncomplete: true\nmarkersIncompleteReason: uiThread")); //$NON-NLS-1$
         assertTrue(platform.calls.toString(), platform.calls.isEmpty());
@@ -1213,7 +1218,7 @@ public class RenameMetadataObjectToolTest
         com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation observation =
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.of(platform);
         observation.takeBaseline("Demo", p -> p); //$NON-NLS-1$
-        String answer = tool.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, observation); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String answer = tool.reports.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, observation); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(answer, answer.contains("newMarkerCount: 0")); //$NON-NLS-1$
         assertFalse(answer, answer.contains("Handlers named"));  //$NON-NLS-1$
     }
@@ -1227,19 +1232,19 @@ public class RenameMetadataObjectToolTest
             calls.incrementAndGet();
             return "Handlers named after the old name: x"; //$NON-NLS-1$
         });
-        String answer = tool.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", false, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String answer = tool.reports.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", false, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.unobserved());
         assertEquals(0, calls.get());
         assertFalse(answer, answer.contains("Handlers named")); //$NON-NLS-1$
         assertTrue(answer, answer.contains("markersSkipped: true")); //$NON-NLS-1$
         // The control: with awaitMarkers=true the same note is looked up.
-        tool.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, true, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        tool.reports.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, true, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.unobserved());
         RenameMetadataObjectTool worker = toolWith(platform, (p, f, n) -> {
             calls.incrementAndGet();
             return "note"; //$NON-NLS-1$
         });
-        worker.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        worker.reports.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.unobserved());
         assertEquals(1, calls.get());
     }
@@ -1252,7 +1257,7 @@ public class RenameMetadataObjectToolTest
             calls.incrementAndGet();
             return "note"; //$NON-NLS-1$
         });
-        assertEquals(null, tool.boundedHandlerNote("Demo", "CommonModule.A", "B", true, 5_000L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(null, tool.reports.boundedHandlerNote("Demo", "CommonModule.A", "B", true, 5_000L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals(0, calls.get());
     }
 
@@ -1260,7 +1265,7 @@ public class RenameMetadataObjectToolTest
     public void testHandlerNoteIsReturnedFromAWorker()
     {
         RenameMetadataObjectTool tool = toolWith(new MarkerPlatform(), (p, f, n) -> "note"); //$NON-NLS-1$
-        assertEquals("note", tool.boundedHandlerNote("Demo", "CommonModule.A", "B", false, 5_000L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals("note", tool.reports.boundedHandlerNote("Demo", "CommonModule.A", "B", false, 5_000L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     @Test
@@ -1283,7 +1288,7 @@ public class RenameMetadataObjectToolTest
         try
         {
             long start = System.nanoTime();
-            assertEquals(null, tool.boundedHandlerNote("Demo", "CommonModule.A", "B", false, 1_200L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertEquals(null, tool.reports.boundedHandlerNote("Demo", "CommonModule.A", "B", false, 1_200L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             assertTrue("bounded", (System.nanoTime() - start) / 1_000_000L < 10_000L); //$NON-NLS-1$
         }
         finally
@@ -1311,7 +1316,7 @@ public class RenameMetadataObjectToolTest
         com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation observation =
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.of(platform);
         observation.takeBaseline("Demo", p -> p); //$NON-NLS-1$
-        String answer = tool.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String answer = tool.reports.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             observation, 5_000L);
         assertTrue(answer, answer.contains("## Handlers named")); //$NON-NLS-1$
         assertTrue(answer, answer.contains("markersIncomplete: false")); //$NON-NLS-1$
@@ -1344,7 +1349,7 @@ public class RenameMetadataObjectToolTest
         try
         {
             long start = System.nanoTime();
-            String answer = tool.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String answer = tool.reports.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 observation, 1_500L);
             long tookMs = (System.nanoTime() - start) / 1_000_000L;
             // The blocked lookup took the whole deadline: no wait and no read is started after it.
@@ -1372,10 +1377,10 @@ public class RenameMetadataObjectToolTest
         // Under a second cannot finish a bounded model read: the lookup would only outlive the answer.
         for (long left : new long[] { 0L, 1L, 999L })
         {
-            assertEquals(null, tool.boundedHandlerNote("Demo", "CommonModule.A", "B", false, left)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertEquals(null, tool.reports.boundedHandlerNote("Demo", "CommonModule.A", "B", false, left)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         assertEquals(0, lookups[0]);
-        assertEquals("note", tool.boundedHandlerNote("Demo", "CommonModule.A", "B", false, 1_000L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals("note", tool.reports.boundedHandlerNote("Demo", "CommonModule.A", "B", false, 1_000L)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertEquals(1, lookups[0]);
     }
 
@@ -1385,7 +1390,7 @@ public class RenameMetadataObjectToolTest
         MarkerPlatform platform = new MarkerPlatform();
         RenameMetadataObjectTool tool = toolWith(platform, (p, f, n) -> "never"); //$NON-NLS-1$
         String error = "{\"success\":false,\"error\":\"timeout\"}"; //$NON-NLS-1$
-        assertEquals(error, tool.appendConfirmReports(error, "Demo", "CommonModule.A", "B", true, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(error, tool.reports.appendConfirmReports(error, "Demo", "CommonModule.A", "B", true, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.unobserved()));
         assertTrue(platform.calls.isEmpty());
     }

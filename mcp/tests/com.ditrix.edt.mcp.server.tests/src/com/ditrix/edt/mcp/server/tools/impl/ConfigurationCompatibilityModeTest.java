@@ -14,6 +14,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.platform.version.Version;
+import com.ditrix.edt.mcp.server.tools.metadata.details.AssignableProperties;
 import com.ditrix.edt.mcp.server.utils.ConfigurationRoot;
 import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
@@ -38,7 +39,7 @@ public class ConfigurationCompatibilityModeTest
     {
         config.setCompatibilityMode(CompatibilityMode.VERSION8_39);
         String expected = "8.3.10, 8.3.9, 8.3.8, 8.3.7, 8.3.6";
-        String table = GetMetadataDetailsTool.formatConfigurationRootAssignable(config, false, Version.V8_3_10);
+        String table = AssignableProperties.formatConfigurationRootAssignable(config, false, Version.V8_3_10);
         assertTrue(table, table.contains("| compatibilityMode | ENUM | Version8_3_9 | " + expected + " |"));
         for (String invalid : List.of("8.3.11", "Version8_3_11", "8.3.5", "invalid"))
         {

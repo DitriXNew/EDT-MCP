@@ -44,7 +44,7 @@ public class DcsEmptyOperandXmlTest
             for (boolean filter : new boolean[] {false, true})
             {
                 String payload = kind.equals("date") ? "\"0001-01-01T00:00:00\"" : "0";
-                var built = DcsSettingsWriter.buildValue(JsonParser.parseString(
+                var built = DcsSettingsValues.buildValue(JsonParser.parseString(
                     "{\"kind\":\"" + kind + "\",\"value\":" + payload + "}"), "value");
                 assertNull(built.error);
                 String original = DcsStoredXmlTestSupport.serialize(DcsStoredXmlTestSupport.operand(filter, built.value));
@@ -87,7 +87,7 @@ public class DcsEmptyOperandXmlTest
     {
         for (boolean filter : new boolean[] {false, true})
         {
-            var built = DcsSettingsWriter.buildValue(JsonParser.parseString(
+            var built = DcsSettingsValues.buildValue(JsonParser.parseString(
                 "{\"kind\":\"" + kind + "\",\"value\":" + payload + "}"), "value");
             assertNull(built.error);
             String original = DcsStoredXmlTestSupport.serialize(DcsStoredXmlTestSupport.operand(filter, built.value));
@@ -103,7 +103,7 @@ public class DcsEmptyOperandXmlTest
                 : ((DateValue)stored).getValue();
             System.out.println("EMPTY_OPERAND " + (filter ? "filter" : "data") + " " + kind + " " + actual);
             assertNull(kind + ": " + actual, DcsStoredXmlTestSupport.guard(read));
-            var rebuilt = DcsSettingsWriter.buildValue(JsonParser.parseString(restatement), "value");
+            var rebuilt = DcsSettingsValues.buildValue(JsonParser.parseString(restatement), "value");
             assertNull(restatement, rebuilt.error);
             assertTrue("the body rebuilds exactly " + kind, EcoreUtil.equals(stored, rebuilt.value));
             var reloaded = DcsStoredXmlTestSupport.deserialize(DcsStoredXmlTestSupport.serialize(read));

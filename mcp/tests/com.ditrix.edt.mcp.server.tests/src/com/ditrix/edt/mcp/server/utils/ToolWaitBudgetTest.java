@@ -22,6 +22,7 @@ import org.eclipse.core.runtime.OperationCanceledException;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -77,7 +78,7 @@ public class ToolWaitBudgetTest
                 assertEquals(!committed, json.has(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN));
                 assertEquals(committed, json.has(ToolResult.KEY_MUTATION_COMMITTED));
                 assertEquals(!committed, answer.contains(McpConstants.OUTCOME_UNKNOWN));
-                assertEquals(answer, ToolResult.markErrorAfterAdmittedMutation(answer, admitted));
+                assertEquals(answer, MutationMarkers.markErrorAfterAdmittedMutation(answer, admitted));
             }
     }
 

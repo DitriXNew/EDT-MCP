@@ -9,11 +9,11 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.ToolPreferences;
 import com.ditrix.edt.mcp.server.ipc.StdioBootstrap;
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.WireIds;
-import com.ditrix.edt.mcp.server.transport.CancellationSlots;
+import com.ditrix.edt.mcp.server.execution.CancellationSlots;
 import com.ditrix.edt.mcp.server.transport.HttpTransport;
 import com.ditrix.edt.mcp.server.transport.IpcConnection;
 
@@ -40,7 +40,7 @@ public class DocumentedNumbersTest
         long drainMillis = (Long)DocumentedNumbers.constant(HttpTransport.class.getName(), "DRAIN_MAX_MILLIS"); //$NON-NLS-1$
         long clientStallMs = (Long)DocumentedNumbers.constant(StdioBootstrap.class.getName(), "CLIENT_STALL_MS"); //$NON-NLS-1$
         return new Object[][] {
-            { CLIENTS, "Confirmation wait** — %s s by default", PreferenceConstants.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS }, //$NON-NLS-1$
+            { CLIENTS, "Confirmation wait** — %s s by default", ToolPreferences.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS }, //$NON-NLS-1$
             { CLIENTS, "one of more than %s characters", longestNumber }, //$NON-NLS-1$
             { CLIENTS, "is refused as an invalid request too (`%s`, `%s`)", McpConstants.ERROR_INVALID_REQUEST, //$NON-NLS-1$
                 McpConstants.REFUSAL_DUPLICATE_ID },
@@ -72,8 +72,8 @@ public class DocumentedNumbersTest
             { STDIO, "does not fit the %s frame limit", McpConstants.FRAME_LIMIT }, //$NON-NLS-1$
             { SECURITY, "A `/mcp` request body larger than %s MiB is refused with `413`", HttpTransport.MAX_BODY_BYTES / MIB }, //$NON-NLS-1$
             { SECURITY, "(up to %s MiB or %s s)", drainBytes / MIB, TimeUnit.MILLISECONDS.toSeconds(drainMillis) }, //$NON-NLS-1$
-            { SECURITY, "**%s seconds** by default, %s–%s s", PreferenceConstants.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS, //$NON-NLS-1$
-                PreferenceConstants.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS, PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS },
+            { SECURITY, "**%s seconds** by default, %s–%s s", ToolPreferences.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS, //$NON-NLS-1$
+                ToolPreferences.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS, ToolPreferences.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS },
         };
     }
 

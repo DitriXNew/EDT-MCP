@@ -1,11 +1,11 @@
 ---
 name: edt-mcp-testing
-description: How to manually e2e-test each EDT-MCP server tool against a live EDT workbench + TestConfiguration. One reference per tool under references/<family>/, each with the exact MCP call, the real expected result, and gotchas. Use when validating an MCP tool end-to-end by actually calling it (for build/unit tests see edt-mcp-build-test).
+description: How to manually e2e-test EDT-MCP tools against a live EDT workbench + TestConfiguration. One reference per tool under references/<family>/, each with the exact MCP call, the real expected result, and gotchas. Use when validating an MCP tool end-to-end by actually calling it (for build/unit tests see edt-mcp-build-test).
 ---
 
 # EDT-MCP — manual e2e testing of tools
 
-How to **run each MCP tool live against a working EDT** and confirm it actually works (not just compiles / passes a unit test). Build and unit tests are in `edt-mcp-build-test`; this is live e2e through real MCP calls. (The automated black-box suite is `edt-mcp-e2e-testing`.)
+How to **run MCP tools live against a working EDT** and confirm it actually works (not just compiles / passes a unit test). Build and unit tests are in `edt-mcp-build-test`; this is live e2e through real MCP calls. (The automated black-box suite is `edt-mcp-e2e-testing`.)
 
 ## Structure
 - `references/<family>/<tool>.md` — **one reference per tool**: purpose, exact call, expected result, gotchas.
@@ -61,7 +61,7 @@ Families with write/destructive/special setup. For mutating/destructive tools th
 - **forms** (`references/forms/`): [get_form_screenshot](references/forms/get_form_screenshot.md), [get_form_layout_snapshot](references/forms/get_form_layout_snapshot.md) — need the JVM flag `-DnativeFormBufferedLayoutRender=true`; blank ≠ a bug; native vs buffered render.
 - **xml** (`references/xml/`): [export_configuration_to_xml](references/xml/export_configuration_to_xml.md), [import_configuration_from_xml](references/xml/import_configuration_from_xml.md) (MUTATES → revert).
 - **translation** (`references/translation/`): [get_translation_project_info](references/translation/get_translation_project_info.md) (read-only), [generate_translation_strings](references/translation/generate_translation_strings.md), [translate_configuration](references/translation/translate_configuration.md) (MUTATES + external providers).
-- **launch** (`references/launch/`): [update_database](references/launch/update_database.md) (DESTRUCTIVE, exclusive infobase access), [run_yaxunit_tests](references/launch/run_yaxunit_tests.md), [debug_yaxunit_tests](references/launch/debug_yaxunit_tests.md).
+- **launch** (`references/launch/`): [update_database](references/launch/update_database.md) (DESTRUCTIVE, exclusive infobase access), [run_yaxunit_tests](references/launch/run_yaxunit_tests.md) (report mode and [breakpoint debugging](references/launch/run_yaxunit_tests.md#debug-a-single-test) with `debug=true`).
 - **DCS**: [dcs](references/metadata-write/dcs.md) — empty templates, synchronous auto-fill, value forms, dictionaries and immediate on-disk export checks.
 - **infobases** (`references/infobases/`): [SETUP](references/infobases/SETUP.md) (explicit defaults and RuntimeClient read-back), [create_infobase](references/infobases/create_infobase.md), [set_infobase_credentials](references/infobases/set_infobase_credentials.md), [delete_infobase](references/infobases/delete_infobase.md). Use disposable targets; global deregistration affects all projects sharing its UUID.
 - **metadata-write** (`references/metadata-write/`): [create_metadata](references/metadata-write/create_metadata.md) (FQN-addressed, optional insertPosition), [sort_metadata](references/metadata-write/sort_metadata.md) (observed order, autosort policy, manual moves), [modify_metadata](references/metadata-write/modify_metadata.md) (set properties=[{name,value,language?}] by FQN), [write_module_source](references/metadata-write/write_module_source.md) (mutate→verify→revert), [rename_metadata_object](references/metadata-write/rename_metadata_object.md), [delete_metadata](references/metadata-write/delete_metadata.md) (FQN-addressed; CASCADE; preview→confirm→revert; explicit-request-only), [adopt_metadata_object](references/metadata-write/adopt_metadata_object.md) (adopt a base object/member into an extension; MUTATES→revert).

@@ -17,6 +17,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataDetailsRead;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -34,7 +35,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.XDTOPackage;
 import com._1c.g5.v8.dt.xdto.model.Package;
 import com._1c.g5.v8.dt.xdto.model.XdtoFactory;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
-import com.ditrix.edt.mcp.server.utils.OutputSizeGuard;
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 
 /** Production FQN dispatch and rollback rendering with real XDTO content, no SWT or OSGi mocks. */
@@ -258,7 +259,7 @@ public class GetMetadataDetailsXdtoTest
     {
         Rendered summary = render("XDTOPackage.P", false, false, 1, 1); //$NON-NLS-1$
         String large = summary.body + "x".repeat(OutputSizeGuard.MAX_CONTENT_CHARS); //$NON-NLS-1$
-        String capped = GetMetadataDetailsTool.capDetailsResult(large, summary.readAddress);
+        String capped = MetadataDetailsRead.capDetailsResult(large, summary.readAddress);
         assertEquals(OutputSizeGuard.MAX_CONTENT_CHARS, capped.length());
         assertTrue(capped, capped.contains("[OUTPUT TRUNCATED]")); //$NON-NLS-1$
         assertTrue(capped, capped.contains("{\"objectFqns\":[\"XDTOPackage.P.ObjectType.\\\"" //$NON-NLS-1$
@@ -266,7 +267,7 @@ public class GetMetadataDetailsXdtoTest
         assertFalse(capped, capped.contains("'fqn'")); //$NON-NLS-1$
         assertFalse(capped, capped.contains("modulePath")); //$NON-NLS-1$
         assertSame(capped, OutputSizeGuard.cap(capped));
-        assertSame(summary.body, GetMetadataDetailsTool.capDetailsResult(summary.body, summary.readAddress));
+        assertSame(summary.body, MetadataDetailsRead.capDetailsResult(summary.body, summary.readAddress));
     }
 
     @Test
@@ -277,7 +278,7 @@ public class GetMetadataDetailsXdtoTest
         assertEquals(address, direct.readAddress);
         for (String hint : new String[] {direct.readAddress, null})
         {
-            String capped = GetMetadataDetailsTool.capDetailsResult("x".repeat(100001), hint); //$NON-NLS-1$
+            String capped = MetadataDetailsRead.capDetailsResult("x".repeat(100001), hint); //$NON-NLS-1$
             assertTrue(capped, capped.contains("'objectFqns'")); //$NON-NLS-1$
             assertFalse(capped, capped.contains("'fqn'")); //$NON-NLS-1$
             if (hint != null) { assertTrue(capped, capped.contains(address)); }
@@ -286,7 +287,7 @@ public class GetMetadataDetailsXdtoTest
 
     private Rendered render(String fqn, boolean full, boolean assignable, int limit, int offset)
     {
-        var context = new GetMetadataDetailsTool.RenderContext(null, scope, model, "en", //$NON-NLS-1$
+        var context = new MetadataDetailsRead.RenderContext(null, scope, model, "en", //$NON-NLS-1$
             full, assignable, false, 0, limit, offset);
         StringBuilder body = new StringBuilder();
         List<String[]> failures = new ArrayList<>();
@@ -294,7 +295,7 @@ public class GetMetadataDetailsXdtoTest
         String readAddress;
         try
         {
-            readAddress = new GetMetadataDetailsTool().processFqnWithReadAddress(fqn, body, failures, context);
+            readAddress = MetadataDetailsRead.processFqnWithReadAddress(fqn, body, failures, context);
         }
         finally
         {

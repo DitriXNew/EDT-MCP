@@ -19,6 +19,8 @@ import java.util.List;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormBindingRules;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberPreparation;
 import com._1c.g5.v8.dt.form.model.Form;
 import com._1c.g5.v8.dt.form.model.FormFactory;
 import com._1c.g5.v8.dt.form.model.FormField;
@@ -45,7 +47,7 @@ public class ModifyMetadataToolDataPathTest
         tree.path("K.Settings.Filter.RightValue", false).install();
         Form form = form();
         FormField field = field(form, "Value", "K.Settings.Filter.LeftValue");
-        List<ModifyMetadataTool.HolderChange> changes = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> changes = new ArrayList<>();
         assertNull(verdict(field, List.of(path("K.Settings.Filter.RightValue")), changes));
         assertEquals("preparation must not change the model", "K.Settings.Filter.LeftValue", stored(field));
         assertEquals(1, changes.size());
@@ -62,7 +64,7 @@ public class ModifyMetadataToolDataPathTest
         String canonical = "K.Settings.Filter.RightValue";
         tree.alias(canonical, value, false).install();
         FormField field = field(form(), "Value", "K");
-        List<ModifyMetadataTool.HolderChange> changes = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> changes = new ArrayList<>();
         assertNull(verdict(field, List.of(path(value)), changes));
         changes.get(0).change().applyTo(field, null);
         assertEquals(canonical, stored(field));
@@ -74,7 +76,7 @@ public class ModifyMetadataToolDataPathTest
         tree.path("K", false).path("K.Settings", false).install();
         FormField field = field(form(), "Value", "K");
         JsonObject visible = JsonParser.parseString("{\"name\":\"visible\",\"value\":false}").getAsJsonObject();
-        List<ModifyMetadataTool.HolderChange> changes = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> changes = new ArrayList<>();
         String error = verdict(field, List.of(visible, path("K.Settings.Ghost.Use")), changes);
         assertNotNull(error);
         assertTrue(error, error.contains("K.Settings.Ghost.Use"));
@@ -107,7 +109,7 @@ public class ModifyMetadataToolDataPathTest
         tree.path("K.Settings.Order", true).install();
         Form form = form();
         Table table = table(form, "Filter", "K.Settings.Filter");
-        List<ModifyMetadataTool.HolderChange> changes = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> changes = new ArrayList<>();
         assertNull(verdict(table, List.of(path("K.Settings.Order")), changes));
         changes.get(0).change().applyTo(table, null);
         assertEquals("K.Settings.Order", String.join(".", table.getDataPath().getSegments()));
@@ -144,7 +146,7 @@ public class ModifyMetadataToolDataPathTest
         Table table = table(form, "Filter", "K.Settings.Filter");
         JsonObject last = path("K.Settings.Order");
         last.addProperty("name", "DATAPATH");
-        List<ModifyMetadataTool.HolderChange> changes = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> changes = new ArrayList<>();
         String error = verdict(table, List.of(path("List"), last), changes);
         assertNotNull("the intermediate dynamic-list binding would otherwise leave stale extInfo", error);
         assertTrue(error, error.contains("dataPath"));
@@ -177,7 +179,7 @@ public class ModifyMetadataToolDataPathTest
         tree.path("K.Settings.Filter", true).install();
         Table table = table(form(), "Filter", "K.Settings.Filter");
         table.getItems().add(FormFactory.eINSTANCE.createFormField());
-        List<ModifyMetadataTool.HolderChange> changes = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> changes = new ArrayList<>();
         assertNull(verdict(table, List.of(path("K.Settings.Filter")), changes));
         changes.get(0).change().applyTo(table, null);
         assertEquals(1, table.getItems().size());
@@ -190,7 +192,7 @@ public class ModifyMetadataToolDataPathTest
         var list = ComposerDataTreeFake.attribute(form, "List", "DynamicList");
         list.setExtInfo(FormFactory.eINSTANCE.createDynamicListExtInfo());
         FormField field = field(form, "Value", "K");
-        List<ModifyMetadataTool.HolderChange> changes = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> changes = new ArrayList<>();
         assertNull(verdict(field, List.of(path("List.Ref")), changes));
         changes.get(0).change().applyTo(field, null);
         assertEquals("List.Ref", stored(field));
@@ -206,7 +208,7 @@ public class ModifyMetadataToolDataPathTest
         list.setExtInfo(FormFactory.eINSTANCE.createDynamicListExtInfo());
         FormField field = field(form, "Value", "K");
         FormField other = field(form, "Other", "K");
-        List<ModifyMetadataTool.HolderChange> changes = new ArrayList<>();
+        List<FormMemberPreparation.HolderChange> changes = new ArrayList<>();
         assertNull(verdict(field, List.of(path("List.Ref")), changes));
         changes.get(0).change().applyTo(field, null);
         changes.clear();
@@ -277,7 +279,7 @@ public class ModifyMetadataToolDataPathTest
     private static void assertAdvice(String methodName, org.eclipse.emf.ecore.EObject attribute, String kind)
         throws Exception
     {
-        Method method = ModifyMetadataTool.class.getDeclaredMethod(methodName,
+        Method method = FormBindingRules.class.getDeclaredMethod(methodName,
             org.eclipse.emf.ecore.EObject.class, JsonObject.class);
         method.setAccessible(true);
         JsonObject prop = JsonParser.parseString("{\"name\":\"valueType\",\"value\":{\"types\":[{\"kind\":\""
@@ -291,7 +293,7 @@ public class ModifyMetadataToolDataPathTest
     }
 
     private static String verdict(org.eclipse.emf.ecore.EObject item, List<JsonObject> props,
-        List<ModifyMetadataTool.HolderChange> changes)
+        List<FormMemberPreparation.HolderChange> changes)
     {
         return new ModifyMetadataTool().formRetypeVerdict(null, null, item, props,
             new MdNameNormalizer.Report(true), changes);

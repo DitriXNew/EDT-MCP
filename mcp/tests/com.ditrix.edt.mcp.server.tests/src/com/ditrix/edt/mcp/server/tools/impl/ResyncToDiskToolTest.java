@@ -6,19 +6,18 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.resync.ResyncGuards;
+import com.ditrix.edt.mcp.server.tools.resync.ResyncRevalidation;
+import com.ditrix.edt.mcp.server.tools.resync.ResyncSweep;
+import com.ditrix.edt.mcp.server.tools.resync.ResyncDisk;
+import com.ditrix.edt.mcp.server.tools.resync.ResyncReport;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyZeroInteractions;
-import static org.mockito.Mockito.when;
 
 import java.io.File;
 import java.io.IOException;
@@ -31,29 +30,16 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
 
-import org.eclipse.emf.common.util.URI;
-import org.eclipse.emf.ecore.InternalEObject;
 import org.junit.Test;
 
-import com._1c.g5.v8.bm.core.IBmObject;
-import com._1c.g5.v8.bm.core.IBmTransaction;
-import com._1c.g5.v8.bm.integration.IBmModel;
-import com._1c.g5.v8.bm.integration.IBmTask;
-import com._1c.g5.v8.dt.core.model.EditingMode;
-import com._1c.g5.v8.dt.core.model.IModelEditingSupport;
-import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
-import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
-import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
-import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 
 /**
  * Lightweight contract tests for {@link ResyncToDiskTool}: tool metadata, the bundled
  * {@code get_tool_guide} body, JSON input/output schema (incl. input/output field separation),
  * the documented response-format policy, plus the headless-testable decision cores - which FQNs
- * the export takes ({@code selectExportFqns}), the {@code DanglingResult} report/commit-count
- * semantics, the commit-honest dangling-removal reporting ({@code runRemovalWriteTask}) and the
+     * the export takes ({@code selectExportFqns}) and the
  * missing-{@code .mdo} filesystem checks ({@code findMissingMdoFiles} /
  * {@code findMissingMdoFilesWithWait}) - without needing the Eclipse/EDT runtime.
  * <p>
@@ -66,8 +52,7 @@ import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
  * force-exports {@code .mdo} files and (only with {@code cleanDanglingReferences=true}) mutates the
  * {@code Configuration}, so the real repair behaviour (delete a {@code .mdo} and restore it) is
  * covered by the E2E suite. Fabricating a genuinely dangling Configuration reference through public
- * tools is not possible headless, so the REMOVAL outcome reporting is pinned here at the unit level
- * instead (see the {@code runRemovalWriteTask} tests).
+     * tools is not possible headless, so the removal outcome is covered by DanglingReferencesTest.
  */
 import com.google.gson.JsonObject;
 
@@ -291,7 +276,7 @@ public class ResyncToDiskToolTest
         List<String> all = Arrays.asList("Catalog.A", "Catalog.B", "Document.C"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         List<String> missing = Arrays.asList("Catalog.B"); //$NON-NLS-1$
         assertEquals("default export must take ONLY the missing subset, not the full walk", //$NON-NLS-1$
-            missing, ResyncToDiskTool.selectExportFqns(false, all, missing));
+            missing, ResyncSweep.selectExportFqns(false, all, missing));
     }
 
     @Test
@@ -299,7 +284,7 @@ public class ResyncToDiskToolTest
     {
         List<String> all = Arrays.asList("Catalog.A", "Catalog.B"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("an in-sync project (nothing missing) must export NOTHING by default", //$NON-NLS-1$
-            ResyncToDiskTool.selectExportFqns(false, all, Collections.emptyList()).isEmpty());
+            ResyncSweep.selectExportFqns(false, all, Collections.emptyList()).isEmpty());
     }
 
     @Test
@@ -308,7 +293,7 @@ public class ResyncToDiskToolTest
         List<String> all = Arrays.asList("Catalog.A", "Catalog.B", "Document.C"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         List<String> missing = Arrays.asList("Catalog.B"); //$NON-NLS-1$
         assertEquals("fullExport=true must opt back in to the export-everything refresh", //$NON-NLS-1$
-            all, ResyncToDiskTool.selectExportFqns(true, all, missing));
+            all, ResyncSweep.selectExportFqns(true, all, missing));
     }
 
     @Test
@@ -319,7 +304,7 @@ public class ResyncToDiskToolTest
         List<String> all = Arrays.asList("Catalog.A", "Catalog.B"); //$NON-NLS-1$ //$NON-NLS-2$
         List<String> missing = Arrays.asList("Catalog.B"); //$NON-NLS-1$
         assertSame("default must reuse the missing list, not derive a new one", //$NON-NLS-1$
-            missing, ResyncToDiskTool.selectExportFqns(false, all, missing));
+            missing, ResyncSweep.selectExportFqns(false, all, missing));
     }
 
     @Test
@@ -329,7 +314,7 @@ public class ResyncToDiskToolTest
         // in-sync project (empty missing set), unlike the default no-op.
         List<String> all = Arrays.asList("Catalog.A", "Document.C"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("fullExport=true must export all even with an empty missing set", //$NON-NLS-1$
-            all, ResyncToDiskTool.selectExportFqns(true, all, Collections.emptyList()));
+            all, ResyncSweep.selectExportFqns(true, all, Collections.emptyList()));
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -344,7 +329,7 @@ public class ResyncToDiskToolTest
     public void testFullExportGuardRejectsUnconfirmedFullExport()
     {
         // fullExport=true without overwriteDiskEdits=true must be rejected before any BM read.
-        String guardError = ResyncToDiskTool.fullExportGuardError(true, false);
+        String guardError = ResyncGuards.fullExportGuardError(true, false);
         assertNotNull("an unconfirmed fullExport must be rejected", guardError); //$NON-NLS-1$
         assertTrue("the rejection must be a JSON error envelope", //$NON-NLS-1$
             guardError.contains("\"error\"")); //$NON-NLS-1$
@@ -357,7 +342,7 @@ public class ResyncToDiskToolTest
     {
         // fullExport=true WITH overwriteDiskEdits=true is the confirmed full refresh: no error.
         assertNull("a confirmed fullExport must pass the guard", //$NON-NLS-1$
-            ResyncToDiskTool.fullExportGuardError(true, true));
+            ResyncGuards.fullExportGuardError(true, true));
     }
 
     @Test
@@ -366,217 +351,9 @@ public class ResyncToDiskToolTest
         // The default missing-only resync (fullExport=false) is never gated, regardless of the
         // overwriteDiskEdits value - the guard only concerns the full export.
         assertNull("the default missing-only resync must never be gated", //$NON-NLS-1$
-            ResyncToDiskTool.fullExportGuardError(false, false));
+            ResyncGuards.fullExportGuardError(false, false));
         assertNull("overwriteDiskEdits is ignored when fullExport=false", //$NON-NLS-1$
-            ResyncToDiskTool.fullExportGuardError(false, true));
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // runRemovalWriteTask: commit-honest dangling-removal reporting. The removedFromModel claim
-    // ("Removed N") may only be made AFTER BmTransactions.write returned, i.e. after the
-    // transaction committed; a throwing write task must surface as a warning with NO removal
-    // claim. A genuinely dangling Configuration reference cannot be fabricated headless via
-    // public tools, so this outcome contract is pinned here instead of in the E2E suite.
-    // ---------------------------------------------------------------------------------------------
-
-    @Test
-    public void testThrowingRemovalTaskReportsNoRemovals()
-    {
-        ResyncToDiskTool.DanglingResult result = new ResyncToDiskTool.DanglingResult();
-        result.found = 3; // the scan had observed entries before the commit failed
-        boolean committed = ResyncToDiskTool.runRemovalWriteTask(result, () -> {
-            throw new IllegalStateException("commit failed"); //$NON-NLS-1$
-        });
-        assertFalse("a throwing write task must not count as committed", committed); //$NON-NLS-1$
-        assertFalse("a failed commit must NOT claim the removal happened", //$NON-NLS-1$
-            result.removedFromModel);
-        assertEquals("removedCount must stay 0 when the write task threw", //$NON-NLS-1$
-            0, result.removedCount());
-        assertNotNull("the failure must surface through the warning plumbing", result.warning); //$NON-NLS-1$
-        assertTrue("the warning must carry the failure message", //$NON-NLS-1$
-            result.warning.contains("commit failed")); //$NON-NLS-1$
-    }
-
-    @Test
-    public void testSuccessfulRemovalTaskClaimsRemovalOnlyAfterReturn()
-    {
-        ResyncToDiskTool.DanglingResult result = new ResyncToDiskTool.DanglingResult();
-        result.found = 2;
-        boolean committed = ResyncToDiskTool.runRemovalWriteTask(result, () -> Boolean.TRUE);
-        assertTrue("a returning write task means the transaction committed", committed); //$NON-NLS-1$
-        assertTrue("a committed removal must be claimed", result.removedFromModel); //$NON-NLS-1$
-        assertEquals("removedCount reports the committed removals", 2, result.removedCount()); //$NON-NLS-1$
-        assertNull("a clean run must not set a warning", result.warning); //$NON-NLS-1$
-    }
-
-    @Test
-    public void testReportOnlyTaskClaimsNoRemoval()
-    {
-        // The task committed but removed nothing (report-only scan): found entries are
-        // reported, the removal claim stays off and removedCount stays 0.
-        ResyncToDiskTool.DanglingResult result = new ResyncToDiskTool.DanglingResult();
-        result.found = 2;
-        boolean committed = ResyncToDiskTool.runRemovalWriteTask(result, () -> Boolean.FALSE);
-        assertTrue(committed);
-        assertFalse("a report-only scan must not claim a removal", result.removedFromModel); //$NON-NLS-1$
-        assertEquals(0, result.removedCount());
-        assertNull(result.warning);
-    }
-
-    @Test
-    public void testFreshDanglingResultIsAnEmptyCleanReport()
-    {
-        // A just-constructed result (the clean-project / scan-skipped baseline) must report
-        // nothing found, nothing removed, no warning - so an in-sync run shows danglingFound 0.
-        ResyncToDiskTool.DanglingResult result = new ResyncToDiskTool.DanglingResult();
-        assertEquals("a fresh result must have found nothing", 0, result.found); //$NON-NLS-1$
-        assertFalse("a fresh result must claim no removal", result.removedFromModel); //$NON-NLS-1$
-        assertEquals("a fresh result must report 0 removed", 0, result.removedCount()); //$NON-NLS-1$
-        assertNotNull("details must be a live (empty) list, never null", result.details); //$NON-NLS-1$
-        assertTrue(result.details.isEmpty());
-        assertNull("a fresh result must carry no warning", result.warning); //$NON-NLS-1$
-    }
-
-    @Test
-    public void testRemovedCountIsZeroWhenFoundButNotCommitted()
-    {
-        // removedCount() gates on the COMMIT flag, not on `found`: entries were observed
-        // (found > 0) but the removal was not committed, so the reported count stays 0 -
-        // a report-only scan never over-claims a removal.
-        ResyncToDiskTool.DanglingResult result = new ResyncToDiskTool.DanglingResult();
-        result.found = 5;
-        // removedFromModel left at its default false (no committed write).
-        assertEquals("found entries that were not committed must report 0 removed", //$NON-NLS-1$
-            0, result.removedCount());
-    }
-
-    @Test
-    public void testRemovedCountEqualsFoundOnlyWhenCommitted()
-    {
-        ResyncToDiskTool.DanglingResult result = new ResyncToDiskTool.DanglingResult();
-        result.found = 4;
-        result.removedFromModel = true;
-        assertEquals("a committed removal reports exactly the found count", //$NON-NLS-1$
-            4, result.removedCount());
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // cleanDanglingReferences and vendor support: a locked configuration keeps its dangling entries.
-    // They are scanned in a read and reported with a warning; the write transaction is never entered.
-    // ---------------------------------------------------------------------------------------------
-
-    /** A configuration holding one dangling (unresolvable proxy) catalog entry. */
-    private static Configuration configurationWithADanglingCatalog()
-    {
-        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
-        config.setName("Vendor"); //$NON-NLS-1$
-        Catalog lost = MdClassFactory.eINSTANCE.createCatalog();
-        ((InternalEObject)lost).eSetProxyURI(URI.createURI("platform:/resource/Vendor/src/Catalogs/Lost/Lost.mdo#/")); //$NON-NLS-1$
-        config.getCatalogs().add(lost);
-        return config;
-    }
-
-    /** A model whose read and write tasks run against a transaction that answers {@code config}. */
-    private static IBmModel modelOver(Configuration config)
-    {
-        IBmTransaction tx = mock(IBmTransaction.class);
-        when(tx.getObjectById(anyLong())).thenReturn((IBmObject)config);
-        IBmModel model = mock(IBmModel.class);
-        when(model.executeReadonlyTask(any())).thenAnswer(inv -> ((IBmTask<?>)inv.getArgument(0)).execute(tx, null));
-        // The write path is only observed: removing and re-exporting needs a live BM.
-        when(model.execute(any())).thenAnswer(inv -> Boolean.FALSE);
-        return model;
-    }
-
-    @Test
-    public void testALockedConfigurationKeepsItsDanglingEntriesAndSaysWhy()
-    {
-        Configuration config = configurationWithADanglingCatalog();
-        IModelEditingSupport support = mock(IModelEditingSupport.class);
-        when(support.canEdit(any(), any())).thenReturn(true);
-        when(support.canEdit(config, EditingMode.DIRECT)).thenReturn(false);
-        VendorSupportGuard.setServiceForTests(() -> support);
-        try
-        {
-            IBmModel model = modelOver(config);
-
-            ResyncToDiskTool.DanglingResult result = ResyncToDiskTool.cleanDanglingReferences(config, model, null, true);
-
-            verify(model, never()).execute(any());
-            assertEquals("the dangling entry is still reported", 1, result.found); //$NON-NLS-1$
-            assertEquals("Catalog.Lost is still registered", 1, config.getCatalogs().size()); //$NON-NLS-1$
-            assertFalse(result.removedFromModel);
-            assertEquals(0, result.removedCount());
-            assertEquals(ResyncToDiskTool.LOCKED_DANGLING_WARNING, result.warning);
-            assertTrue(result.warning, result.warning.startsWith("The dangling references were not removed: the " //$NON-NLS-1$
-                + "configuration is under vendor support")); //$NON-NLS-1$
-            assertTrue(result.warning, result.warning.contains("Support settings")); //$NON-NLS-1$
-        }
-        finally
-        {
-            VendorSupportGuard.setServiceForTests(null);
-        }
-    }
-
-    @Test
-    public void testAnUnanswerableSupportCheckAlsoKeepsTheEntries()
-    {
-        Configuration config = configurationWithADanglingCatalog();
-        VendorSupportGuard.setServiceForTests(() -> null);
-        try
-        {
-            IBmModel model = modelOver(config);
-
-            ResyncToDiskTool.DanglingResult result = ResyncToDiskTool.cleanDanglingReferences(config, model, null, true);
-
-            verify(model, never()).execute(any());
-            assertEquals(1, result.found);
-            assertEquals("fail closed", ResyncToDiskTool.LOCKED_DANGLING_WARNING, result.warning); //$NON-NLS-1$
-        }
-        finally
-        {
-            VendorSupportGuard.setServiceForTests(null);
-        }
-    }
-
-    @Test
-    public void testAnEditableConfigurationEntersTheRemovalWrite()
-    {
-        Configuration config = configurationWithADanglingCatalog();
-        IModelEditingSupport support = mock(IModelEditingSupport.class);
-        when(support.canEdit(any(), any())).thenReturn(true);
-        VendorSupportGuard.setServiceForTests(() -> support);
-        try
-        {
-            IBmModel model = modelOver(config);
-
-            ResyncToDiskTool.DanglingResult result = ResyncToDiskTool.cleanDanglingReferences(config, model, null, true);
-
-            verify(model).execute(any());
-            assertNull(result.warning);
-        }
-        finally
-        {
-            VendorSupportGuard.setServiceForTests(null);
-        }
-    }
-
-    @Test
-    public void testAReportOnlyRunNeverAsksVendorSupport()
-    {
-        Configuration config = configurationWithADanglingCatalog();
-        IModelEditingSupport support = mock(IModelEditingSupport.class);
-        VendorSupportGuard.setServiceForTests(() -> support);
-        try
-        {
-            ResyncToDiskTool.cleanDanglingReferences(config, modelOver(config), null, false);
-
-            verifyZeroInteractions(support);
-        }
-        finally
-        {
-            VendorSupportGuard.setServiceForTests(null);
-        }
+            ResyncGuards.fullExportGuardError(false, true));
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -607,7 +384,7 @@ public class ResyncToDiskToolTest
         {
             // Catalog.Foo maps to src/Catalogs/Foo/Foo.mdo, which does not exist here.
             List<String> missing =
-                ResyncToDiskTool.findMissingMdoFiles(projectRoot, Arrays.asList("Catalog.Foo")); //$NON-NLS-1$
+                ResyncDisk.findMissingMdoFiles(projectRoot, Arrays.asList("Catalog.Foo")); //$NON-NLS-1$
             assertEquals(1, missing.size());
             assertEquals("Catalog.Foo", missing.get(0)); //$NON-NLS-1$
         }
@@ -625,7 +402,7 @@ public class ResyncToDiskToolTest
         {
             touch(new File(projectRoot, "src/Catalogs/Foo/Foo.mdo")); //$NON-NLS-1$
             List<String> missing =
-                ResyncToDiskTool.findMissingMdoFiles(projectRoot, Arrays.asList("Catalog.Foo")); //$NON-NLS-1$
+                ResyncDisk.findMissingMdoFiles(projectRoot, Arrays.asList("Catalog.Foo")); //$NON-NLS-1$
             assertTrue("a present .mdo must not be reported as missing", missing.isEmpty()); //$NON-NLS-1$
         }
         finally
@@ -641,7 +418,7 @@ public class ResyncToDiskToolTest
         try
         {
             assertTrue("no FQNs in means no missing FQNs out", //$NON-NLS-1$
-                ResyncToDiskTool.findMissingMdoFiles(projectRoot, Collections.emptyList()).isEmpty());
+                ResyncDisk.findMissingMdoFiles(projectRoot, Collections.emptyList()).isEmpty());
         }
         finally
         {
@@ -657,7 +434,7 @@ public class ResyncToDiskToolTest
         {
             // Foo exists on disk; Bar does not - only Bar must be reported, in input order.
             touch(new File(projectRoot, "src/Catalogs/Foo/Foo.mdo")); //$NON-NLS-1$
-            List<String> missing = ResyncToDiskTool.findMissingMdoFiles(projectRoot,
+            List<String> missing = ResyncDisk.findMissingMdoFiles(projectRoot,
                 Arrays.asList("Catalog.Foo", "Document.Bar")); //$NON-NLS-1$ //$NON-NLS-2$
             assertEquals(1, missing.size());
             assertEquals("only the absent .mdo is reported missing", //$NON-NLS-1$
@@ -678,7 +455,7 @@ public class ResyncToDiskToolTest
             // "Configuration" is dotless -> MetadataPathResolver.resolveTopObjectMdoPath returns
             // null (no src/<TypeDir>/<Name>/<Name>.mdo layout), so it must be SKIPPED, never
             // reported as a missing desync even though no such file exists on disk.
-            List<String> missing = ResyncToDiskTool.findMissingMdoFiles(projectRoot,
+            List<String> missing = ResyncDisk.findMissingMdoFiles(projectRoot,
                 Arrays.asList("Configuration", "Catalog.Foo")); //$NON-NLS-1$ //$NON-NLS-2$
             assertEquals("the dotless/no-layout FQN must be skipped, only the real desync reported", //$NON-NLS-1$
                 Arrays.asList("Catalog.Foo"), missing); //$NON-NLS-1$
@@ -697,7 +474,7 @@ public class ResyncToDiskToolTest
         {
             // Nothing to wait for: an empty FQN set must return at once without paying the budget.
             long start = System.currentTimeMillis();
-            List<String> missing = ResyncToDiskTool.findMissingMdoFilesWithWait(projectRoot,
+            List<String> missing = ResyncDisk.findMissingMdoFilesWithWait(projectRoot,
                 Collections.emptyList(), 5000L, 100L);
             long elapsed = System.currentTimeMillis() - start;
             assertTrue("an empty input must yield an empty still-missing set", missing.isEmpty()); //$NON-NLS-1$
@@ -718,7 +495,7 @@ public class ResyncToDiskToolTest
         {
             touch(new File(projectRoot, "src/Catalogs/Foo/Foo.mdo")); //$NON-NLS-1$
             long start = System.currentTimeMillis();
-            List<String> missing = ResyncToDiskTool.findMissingMdoFilesWithWait(projectRoot,
+            List<String> missing = ResyncDisk.findMissingMdoFilesWithWait(projectRoot,
                 Arrays.asList("Catalog.Foo"), 2500L, 100L); //$NON-NLS-1$
             long elapsed = System.currentTimeMillis() - start;
             assertTrue("an already-present .mdo must not be reported missing", missing.isEmpty()); //$NON-NLS-1$
@@ -740,7 +517,7 @@ public class ResyncToDiskToolTest
         {
             // The file never appears: after the (short) budget it must still be reported missing.
             long start = System.currentTimeMillis();
-            List<String> missing = ResyncToDiskTool.findMissingMdoFilesWithWait(projectRoot,
+            List<String> missing = ResyncDisk.findMissingMdoFilesWithWait(projectRoot,
                 Arrays.asList("Catalog.Foo"), 300L, 50L); //$NON-NLS-1$
             long elapsed = System.currentTimeMillis() - start;
             assertEquals(1, missing.size());
@@ -779,7 +556,7 @@ public class ResyncToDiskToolTest
             }, "resync-test-flusher"); //$NON-NLS-1$
             flusher.start();
 
-            List<String> missing = ResyncToDiskTool.findMissingMdoFilesWithWait(projectRoot,
+            List<String> missing = ResyncDisk.findMissingMdoFilesWithWait(projectRoot,
                 Arrays.asList("Catalog.Foo"), 2500L, 50L); //$NON-NLS-1$
             flusher.join();
 
@@ -802,7 +579,7 @@ public class ResyncToDiskToolTest
     @Test
     public void testReportedRevalidationFailureBecomesAWarningInsteadOfBeingDiscarded()
     {
-        String timeout = ResyncToDiskTool.revalidateWarningFrom(
+        String timeout = ResyncRevalidation.revalidateWarningFrom(
             "{\"success\":false,\"error\":\"Clean build did not finish within 120 seconds\"}"); //$NON-NLS-1$
         assertNotNull("a reported clean failure must not be swallowed", timeout); //$NON-NLS-1$
         assertTrue("the warning must carry the reason: " + timeout, //$NON-NLS-1$
@@ -817,7 +594,7 @@ public class ResyncToDiskToolTest
     @Test
     public void testRevalidationStepReportsWhatTheDelegateReturned()
     {
-        String warning = ResyncToDiskTool.runOptionalRevalidation("Demo", true, true, //$NON-NLS-1$
+        String warning = ResyncRevalidation.runOptionalRevalidation("Demo", true, true, //$NON-NLS-1$
             project -> "{\"success\":false,\"error\":\"Clean build did not finish within 120 seconds\"}"); //$NON-NLS-1$
 
         assertNotNull("a reported clean failure must reach the caller", warning); //$NON-NLS-1$
@@ -834,8 +611,8 @@ public class ResyncToDiskToolTest
             return "{\"success\":false,\"error\":\"must not run\"}"; //$NON-NLS-1$
         };
 
-        assertNull(ResyncToDiskTool.runOptionalRevalidation("Demo", false, true, spy)); //$NON-NLS-1$
-        assertNull(ResyncToDiskTool.runOptionalRevalidation("Demo", true, false, spy)); //$NON-NLS-1$
+        assertNull(ResyncRevalidation.runOptionalRevalidation("Demo", false, true, spy)); //$NON-NLS-1$
+        assertNull(ResyncRevalidation.runOptionalRevalidation("Demo", true, false, spy)); //$NON-NLS-1$
         assertFalse("a failed or unrequested export must not trigger a clean build", called.get()); //$NON-NLS-1$
     }
 
@@ -843,7 +620,7 @@ public class ResyncToDiskToolTest
     public void testSuccessfulRevalidationProducesNoWarning()
     {
         assertNull("a successful clean must not raise a warning", //$NON-NLS-1$
-            ResyncToDiskTool.revalidateWarningFrom(
+            ResyncRevalidation.revalidateWarningFrom(
                 "{\"success\":true,\"projectsCleaned\":1,\"projects\":[\"Demo\"]}")); //$NON-NLS-1$
     }
 
@@ -856,16 +633,16 @@ public class ResyncToDiskToolTest
     public void testSuccessCarryingAnErrorFieldIsNotTreatedAsFailure()
     {
         assertNull("only success==false marks an error envelope", //$NON-NLS-1$
-            ResyncToDiskTool.revalidateWarningFrom(
+            ResyncRevalidation.revalidateWarningFrom(
                 "{\"success\":true,\"error\":\"a diagnostics field, not a failure\"}")); //$NON-NLS-1$
     }
 
     @Test
     public void testUnreadableRevalidationEnvelopeDoesNotInventAWarning()
     {
-        assertNull(ResyncToDiskTool.revalidateWarningFrom(null));
-        assertNull(ResyncToDiskTool.revalidateWarningFrom("")); //$NON-NLS-1$
-        assertNull(ResyncToDiskTool.revalidateWarningFrom("not json at all")); //$NON-NLS-1$
+        assertNull(ResyncRevalidation.revalidateWarningFrom(null));
+        assertNull(ResyncRevalidation.revalidateWarningFrom("")); //$NON-NLS-1$
+        assertNull(ResyncRevalidation.revalidateWarningFrom("not json at all")); //$NON-NLS-1$
     }
 
     /** Recursively deletes a temp directory tree (best-effort test cleanup). */
@@ -1106,14 +883,14 @@ public class ResyncToDiskToolTest
     @Test
     public void testOrphanSummarySaysNothingForACleanProject()
     {
-        assertEquals("", ResyncToDiskTool.orphanSummary(0, 0, 0, 0, false)); //$NON-NLS-1$
-        assertEquals("", ResyncToDiskTool.orphanSummary(0, 0, 0, 0, true)); //$NON-NLS-1$
+        assertEquals("", ResyncReport.orphanSummary(0, 0, 0, 0, false)); //$NON-NLS-1$
+        assertEquals("", ResyncReport.orphanSummary(0, 0, 0, 0, true)); //$NON-NLS-1$
     }
 
     @Test
     public void testOrphanSummaryReportOnlyPointsAtTheOptIn()
     {
-        String summary = ResyncToDiskTool.orphanSummary(2, 1, 0, 1, false);
+        String summary = ResyncReport.orphanSummary(2, 1, 0, 1, false);
         assertTrue(summary, summary.contains("2 entry(ies) on deleted objects")); //$NON-NLS-1$
         assertTrue(summary, summary.contains("pass cleanOrphanRoleRights=true")); //$NON-NLS-1$
         assertTrue(summary, summary.contains("1 unresolved entry(ies) kept")); //$NON-NLS-1$
@@ -1123,8 +900,8 @@ public class ResyncToDiskToolTest
     @Test
     public void testOrphanSummaryClaimsARemovalOnlyWhenOneHappened()
     {
-        assertTrue(ResyncToDiskTool.orphanSummary(2, 0, 2, 0, true).contains("removed 2 entry(ies)")); //$NON-NLS-1$
-        String failed = ResyncToDiskTool.orphanSummary(2, 0, 0, 0, true);
+        assertTrue(ResyncReport.orphanSummary(2, 0, 2, 0, true).contains("removed 2 entry(ies)")); //$NON-NLS-1$
+        String failed = ResyncReport.orphanSummary(2, 0, 0, 0, true);
         assertFalse(failed, failed.contains("removed 2")); //$NON-NLS-1$
         assertTrue(failed, failed.contains("see orphanRoleRightsWarning")); //$NON-NLS-1$
     }
@@ -1133,13 +910,13 @@ public class ResyncToDiskToolTest
     public void testOrphanSummaryFromAResultWithoutTheFieldsIsEmpty()
     {
         JsonObject json = new JsonObject();
-        assertEquals("", ResyncToDiskTool.orphanSummaryFrom(json)); //$NON-NLS-1$
+        assertEquals("", ResyncReport.orphanSummaryFrom(json)); //$NON-NLS-1$
         json.addProperty("orphanRoleRightsFound", 1); //$NON-NLS-1$
         json.addProperty("orphanRoleRightsUndetermined", 0); //$NON-NLS-1$
         json.addProperty("orphanRoleRightsRemovedCount", 0); //$NON-NLS-1$
         json.addProperty("orphanRlsFieldsFound", 0); //$NON-NLS-1$
         json.addProperty("cleanOrphanRoleRights", false); //$NON-NLS-1$
-        assertEquals(ResyncToDiskTool.orphanSummary(1, 0, 0, 0, false), ResyncToDiskTool.orphanSummaryFrom(json));
+        assertEquals(ResyncReport.orphanSummary(1, 0, 0, 0, false), ResyncReport.orphanSummaryFrom(json));
     }
 
     @Test
@@ -1155,7 +932,7 @@ public class ResyncToDiskToolTest
         capped.add(new JsonObject());
         json.add("orphanRlsFields", capped); //$NON-NLS-1$
         json.addProperty("cleanOrphanRoleRights", false); //$NON-NLS-1$
-        String summary = ResyncToDiskTool.orphanSummaryFrom(json);
+        String summary = ResyncReport.orphanSummaryFrom(json);
         assertTrue(summary, summary.contains("750 RLS field reference(s)")); //$NON-NLS-1$
     }
     @Test
@@ -1168,15 +945,15 @@ public class ResyncToDiskToolTest
             {
                 String fqn = type + ".Проба";
                 assertEquals(Arrays.asList(fqn),
-                    ResyncToDiskTool.findMissingMdoFiles(projectRoot, Arrays.asList(fqn)));
+                    ResyncDisk.findMissingMdoFiles(projectRoot, Arrays.asList(fqn)));
                 touch(new File(projectRoot, "src/" + type + "s/Проба/Проба.mdo"));
-                assertTrue(ResyncToDiskTool.findMissingMdoFiles(projectRoot, Arrays.asList(fqn)).isEmpty());
+                assertTrue(ResyncDisk.findMissingMdoFiles(projectRoot, Arrays.asList(fqn)).isEmpty());
             }
             String nested = "Subsystem.Parent.Subsystem.Child";
             assertEquals(Arrays.asList(nested),
-                ResyncToDiskTool.findMissingMdoFiles(projectRoot, Arrays.asList(nested)));
+                ResyncDisk.findMissingMdoFiles(projectRoot, Arrays.asList(nested)));
             touch(new File(projectRoot, "src/Subsystems/Parent/Subsystems/Child/Child.mdo"));
-            assertTrue(ResyncToDiskTool.findMissingMdoFiles(projectRoot, Arrays.asList(nested)).isEmpty());
+            assertTrue(ResyncDisk.findMissingMdoFiles(projectRoot, Arrays.asList(nested)).isEmpty());
         }
         finally
         {

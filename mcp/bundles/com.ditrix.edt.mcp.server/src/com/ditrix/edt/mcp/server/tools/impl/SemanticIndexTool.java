@@ -11,7 +11,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
-import com.ditrix.edt.mcp.server.utils.SemanticToolSupport;
+import com.ditrix.edt.mcp.server.tools.semantic.SemanticToolSupport;
 
 public class SemanticIndexTool implements IMcpTool
 {

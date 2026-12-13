@@ -21,8 +21,9 @@ import org.eclipse.debug.core.model.IWatchExpressionDelegate;
 import org.eclipse.debug.core.model.IWatchExpressionListener;
 import org.eclipse.debug.core.model.IWatchExpressionResult;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -102,7 +103,7 @@ public class EvaluateExpressionTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        long frameRef = JsonUtils.extractLongArgument(params, "frameRef", -1L); //$NON-NLS-1$
+        long frameRef = JsonNumbers.extractLongArgument(params, "frameRef", -1L); //$NON-NLS-1$
         String expression = JsonUtils.extractStringArgument(params, KEY_EXPRESSION);
 
         if (frameRef <= 0)
@@ -193,7 +194,7 @@ public class EvaluateExpressionTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error in evaluate_expression", e); //$NON-NLS-1$
+            Log.error("Error in evaluate_expression", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }

@@ -351,10 +351,12 @@ public class RestartJobFailureSignalTest
         {
             elsewhere.restart("Elsewhere");
             assertFalse(elsewhere.signal.hasPendingRestartJobs());
-            RestartJobFailureSignal unreadableScope = new RestartJobFailureSignal(elsewhere.manager,
+            try (RestartJobFailureSignal unreadableScope = new RestartJobFailureSignal(elsewhere.manager,
                 elsewhere.reach::containsKey, (job, excluded) -> elsewhere.reach.get(job),
-                () -> { throw new IllegalStateException("scope unavailable"); });
-            assertTrue(unreadableScope.hasPendingRestartJobs());
+                () -> { throw new IllegalStateException("scope unavailable"); }))
+            {
+                assertTrue(unreadableScope.hasPendingRestartJobs());
+            }
         }
     }
 

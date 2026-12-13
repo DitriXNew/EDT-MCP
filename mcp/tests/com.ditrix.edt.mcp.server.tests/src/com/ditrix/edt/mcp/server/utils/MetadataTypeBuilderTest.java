@@ -270,19 +270,19 @@ public class MetadataTypeBuilderTest
     @Test
     public void testNormalizePrimitive()
     {
-        assertEquals("String", MetadataTypeBuilder.normalizePrimitive("string")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("String", MetadataTypeBuilder.normalizePrimitive("String")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Number", MetadataTypeBuilder.normalizePrimitive("NUMBER")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Boolean", MetadataTypeBuilder.normalizePrimitive("bool")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Boolean", MetadataTypeBuilder.normalizePrimitive("boolean")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Date", MetadataTypeBuilder.normalizePrimitive("date")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(MetadataTypeBuilder.normalizePrimitive("CatalogRef")); //$NON-NLS-1$
-        assertNull(MetadataTypeBuilder.normalizePrimitive("nonsense")); //$NON-NLS-1$
-        assertNull(MetadataTypeBuilder.normalizePrimitive(null));
+        assertEquals("String", MetadataTypeAliases.normalizePrimitive("string")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("String", MetadataTypeAliases.normalizePrimitive("String")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Number", MetadataTypeAliases.normalizePrimitive("NUMBER")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Boolean", MetadataTypeAliases.normalizePrimitive("bool")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Boolean", MetadataTypeAliases.normalizePrimitive("boolean")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Date", MetadataTypeAliases.normalizePrimitive("date")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(MetadataTypeAliases.normalizePrimitive("CatalogRef")); //$NON-NLS-1$
+        assertNull(MetadataTypeAliases.normalizePrimitive("nonsense")); //$NON-NLS-1$
+        assertNull(MetadataTypeAliases.normalizePrimitive(null));
         // ValueStorage/UUID are NOT legacy primitives - they go through platformSimpleTypeCandidates,
         // never normalizePrimitive (issue #279); the two mechanisms must not overlap.
-        assertNull(MetadataTypeBuilder.normalizePrimitive("ValueStorage")); //$NON-NLS-1$
-        assertNull(MetadataTypeBuilder.normalizePrimitive("UUID")); //$NON-NLS-1$
+        assertNull(MetadataTypeAliases.normalizePrimitive("ValueStorage")); //$NON-NLS-1$
+        assertNull(MetadataTypeAliases.normalizePrimitive("UUID")); //$NON-NLS-1$
     }
 
     // ---- ValueStorage / UUID platform simple types (issue #279) -----------------------------------
@@ -291,22 +291,22 @@ public class MetadataTypeBuilderTest
     public void testPlatformSimpleTypeCandidates()
     {
         assertArrayEquals(new String[] { "ValueStorage" }, //$NON-NLS-1$
-            MetadataTypeBuilder.platformSimpleTypeCandidates("ValueStorage")); //$NON-NLS-1$
+            MetadataTypeAliases.platformSimpleTypeCandidates("ValueStorage")); //$NON-NLS-1$
         assertArrayEquals(new String[] { "ValueStorage" }, //$NON-NLS-1$
-            MetadataTypeBuilder.platformSimpleTypeCandidates("valuestorage")); //$NON-NLS-1$
+            MetadataTypeAliases.platformSimpleTypeCandidates("valuestorage")); //$NON-NLS-1$
         assertArrayEquals(new String[] { "ValueStorage" }, //$NON-NLS-1$
-            MetadataTypeBuilder.platformSimpleTypeCandidates("ХранилищеЗначения")); //$NON-NLS-1$
+            MetadataTypeAliases.platformSimpleTypeCandidates("ХранилищеЗначения")); //$NON-NLS-1$
 
         assertArrayEquals(new String[] { "UUID", "UniqueIdentifier" }, //$NON-NLS-1$ //$NON-NLS-2$
-            MetadataTypeBuilder.platformSimpleTypeCandidates("uuid")); //$NON-NLS-1$
+            MetadataTypeAliases.platformSimpleTypeCandidates("uuid")); //$NON-NLS-1$
         assertArrayEquals(new String[] { "UUID", "UniqueIdentifier" }, //$NON-NLS-1$ //$NON-NLS-2$
-            MetadataTypeBuilder.platformSimpleTypeCandidates("UNIQUEIDENTIFIER")); //$NON-NLS-1$
+            MetadataTypeAliases.platformSimpleTypeCandidates("UNIQUEIDENTIFIER")); //$NON-NLS-1$
         assertArrayEquals(new String[] { "UUID", "UniqueIdentifier" }, //$NON-NLS-1$ //$NON-NLS-2$
-            MetadataTypeBuilder.platformSimpleTypeCandidates("уникальныйидентификатор")); //$NON-NLS-1$
+            MetadataTypeAliases.platformSimpleTypeCandidates("уникальныйидентификатор")); //$NON-NLS-1$
 
-        assertEquals(0, MetadataTypeBuilder.platformSimpleTypeCandidates("String").length); //$NON-NLS-1$
-        assertEquals(0, MetadataTypeBuilder.platformSimpleTypeCandidates("nonsense").length); //$NON-NLS-1$
-        assertEquals(0, MetadataTypeBuilder.platformSimpleTypeCandidates(null).length);
+        assertEquals(0, MetadataTypeAliases.platformSimpleTypeCandidates("String").length); //$NON-NLS-1$
+        assertEquals(0, MetadataTypeAliases.platformSimpleTypeCandidates("nonsense").length); //$NON-NLS-1$
+        assertEquals(0, MetadataTypeAliases.platformSimpleTypeCandidates(null).length);
     }
 
     @Test
@@ -318,7 +318,7 @@ public class MetadataTypeBuilderTest
 
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
         JsonObject item = json("{\"kind\":\"valuestorage\"}").getAsJsonObject(); //$NON-NLS-1$
-        String err = MetadataTypeBuilder.addType(td, item, "valuestorage", provider, //$NON-NLS-1$
+        String err = MetadataTypeDispatch.addType(td, item, "valuestorage", provider, //$NON-NLS-1$
             MdClassFactory.eINSTANCE.createConfiguration(), false,
             MetadataTypeBuilder.TypeTarget.METADATA);
 
@@ -336,7 +336,7 @@ public class MetadataTypeBuilderTest
 
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
         JsonObject item = json("{\"kind\":\"UUID\"}").getAsJsonObject(); //$NON-NLS-1$
-        String err = MetadataTypeBuilder.addType(td, item, "UUID", provider, //$NON-NLS-1$
+        String err = MetadataTypeDispatch.addType(td, item, "UUID", provider, //$NON-NLS-1$
             MdClassFactory.eINSTANCE.createConfiguration(), false,
             MetadataTypeBuilder.TypeTarget.METADATA);
 
@@ -360,7 +360,7 @@ public class MetadataTypeBuilderTest
 
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
         JsonObject item = json("{\"kind\":\"uuid\"}").getAsJsonObject(); //$NON-NLS-1$
-        String err = MetadataTypeBuilder.addType(td, item, "uuid", provider, //$NON-NLS-1$
+        String err = MetadataTypeDispatch.addType(td, item, "uuid", provider, //$NON-NLS-1$
             MdClassFactory.eINSTANCE.createConfiguration(), false,
             MetadataTypeBuilder.TypeTarget.METADATA);
 
@@ -380,7 +380,7 @@ public class MetadataTypeBuilderTest
 
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
         JsonObject item = json("{\"kind\":\"uuid\"}").getAsJsonObject(); //$NON-NLS-1$
-        String err = MetadataTypeBuilder.addType(td, item, "uuid", provider, //$NON-NLS-1$
+        String err = MetadataTypeDispatch.addType(td, item, "uuid", provider, //$NON-NLS-1$
             MdClassFactory.eINSTANCE.createConfiguration(), false,
             MetadataTypeBuilder.TypeTarget.METADATA);
 
@@ -389,7 +389,7 @@ public class MetadataTypeBuilderTest
             err.contains("UUID") && err.contains("UniqueIdentifier")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(td.getTypes().isEmpty());
         // A KNOWN kind the present provider could not build is the platform's failure, not the spec's.
-        assertTrue(MetadataTypeBuilder.appendType(td, item, "uuid", provider, //$NON-NLS-1$
+        assertTrue(MetadataTypeDispatch.appendType(td, item, "uuid", provider, //$NON-NLS-1$
             MdClassFactory.eINSTANCE.createConfiguration(), null, false,
             MetadataTypeBuilder.TypeTarget.METADATA).platformFailure);
     }
@@ -448,7 +448,7 @@ public class MetadataTypeBuilderTest
         // A null provider is safe here: the unknown-kind branch is reached only after the platform
         // probe (issue #369) has answered "no such type", and that probe treats a missing provider as
         // "resolves nothing" rather than failing.
-        String err = MetadataTypeBuilder.addType(td, item, "nonsense", null, //$NON-NLS-1$
+        String err = MetadataTypeDispatch.addType(td, item, "nonsense", null, //$NON-NLS-1$
             MdClassFactory.eINSTANCE.createConfiguration(), false,
             MetadataTypeBuilder.TypeTarget.METADATA);
 
@@ -499,7 +499,7 @@ public class MetadataTypeBuilderTest
     {
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
         MetadataTypeBuilder.Result failure =
-            MetadataTypeBuilder.appendType(td, item, kind, provider, config, null, false, target);
+            MetadataTypeDispatch.appendType(td, item, kind, provider, config, null, false, target);
         assertNotNull(kind + " must fail", failure); //$NON-NLS-1$
         assertTrue(kind + " must add nothing", td.getTypes().isEmpty()); //$NON-NLS-1$
         return failure;
@@ -544,7 +544,7 @@ public class MetadataTypeBuilderTest
         seedProducedType(config, "Catalog", "Goods", "refType", refType); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
 
-        assertNull(MetadataTypeBuilder.appendType(td,
+        assertNull(MetadataTypeDispatch.appendType(td,
             json("{\"kind\":\"Ref\",\"ref\":\"Catalog.Goods\"}").getAsJsonObject(), "Ref", null, config, //$NON-NLS-1$ //$NON-NLS-2$
             null, false, MetadataTypeBuilder.TypeTarget.METADATA));
         assertSame(refType, td.getTypes().get(0));
@@ -638,20 +638,20 @@ public class MetadataTypeBuilderTest
     {
         // Same no-qualifier mechanism as ValueStorage/UUID, so the same bilingual/case tolerance.
         assertArrayEquals(new String[] { "ValueTable" }, //$NON-NLS-1$
-            MetadataTypeBuilder.platformSimpleTypeCandidates("ValueTable")); //$NON-NLS-1$
+            MetadataTypeAliases.platformSimpleTypeCandidates("ValueTable")); //$NON-NLS-1$
         assertArrayEquals(new String[] { "ValueTable" }, //$NON-NLS-1$
-            MetadataTypeBuilder.platformSimpleTypeCandidates("VALUETABLE")); //$NON-NLS-1$
+            MetadataTypeAliases.platformSimpleTypeCandidates("VALUETABLE")); //$NON-NLS-1$
         assertArrayEquals(new String[] { "ValueTable" }, //$NON-NLS-1$
-            MetadataTypeBuilder.platformSimpleTypeCandidates("ТаблицаЗначений")); //$NON-NLS-1$
+            MetadataTypeAliases.platformSimpleTypeCandidates("ТаблицаЗначений")); //$NON-NLS-1$
 
         assertArrayEquals(new String[] { "ValueTree" }, //$NON-NLS-1$
-            MetadataTypeBuilder.platformSimpleTypeCandidates("valuetree")); //$NON-NLS-1$
+            MetadataTypeAliases.platformSimpleTypeCandidates("valuetree")); //$NON-NLS-1$
         assertArrayEquals(new String[] { "ValueTree" }, //$NON-NLS-1$
-            MetadataTypeBuilder.platformSimpleTypeCandidates("ДеревоЗначений")); //$NON-NLS-1$
+            MetadataTypeAliases.platformSimpleTypeCandidates("ДеревоЗначений")); //$NON-NLS-1$
 
         // A collection kind is not a legacy primitive - the two mechanisms must not overlap.
-        assertNull(MetadataTypeBuilder.normalizePrimitive("ValueTable")); //$NON-NLS-1$
-        assertNull(MetadataTypeBuilder.normalizePrimitive("ValueTree")); //$NON-NLS-1$
+        assertNull(MetadataTypeAliases.normalizePrimitive("ValueTable")); //$NON-NLS-1$
+        assertNull(MetadataTypeAliases.normalizePrimitive("ValueTree")); //$NON-NLS-1$
     }
 
     @Test
@@ -663,7 +663,7 @@ public class MetadataTypeBuilderTest
 
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
         JsonObject item = json("{\"kind\":\"ТаблицаЗначений\"}").getAsJsonObject(); //$NON-NLS-1$
-        String err = MetadataTypeBuilder.addType(td, item, "ТаблицаЗначений", provider, //$NON-NLS-1$
+        String err = MetadataTypeDispatch.addType(td, item, "ТаблицаЗначений", provider, //$NON-NLS-1$
             MdClassFactory.eINSTANCE.createConfiguration(), false,
             MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
 
@@ -681,7 +681,7 @@ public class MetadataTypeBuilderTest
 
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
         JsonObject item = json("{\"kind\":\"ValueTree\"}").getAsJsonObject(); //$NON-NLS-1$
-        String err = MetadataTypeBuilder.addType(td, item, "ValueTree", provider, //$NON-NLS-1$
+        String err = MetadataTypeDispatch.addType(td, item, "ValueTree", provider, //$NON-NLS-1$
             MdClassFactory.eINSTANCE.createConfiguration(), false,
             MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
 
@@ -693,15 +693,15 @@ public class MetadataTypeBuilderTest
     @Test
     public void testIsCollectionKind()
     {
-        assertTrue(MetadataTypeBuilder.isCollectionKind("ValueTable")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isCollectionKind("ТаблицаЗначений")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isCollectionKind("valuetree")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isCollectionKind("ДеревоЗначений")); //$NON-NLS-1$
+        assertTrue(MetadataTypeAliases.isCollectionKind("ValueTable")); //$NON-NLS-1$
+        assertTrue(MetadataTypeAliases.isCollectionKind("ТаблицаЗначений")); //$NON-NLS-1$
+        assertTrue(MetadataTypeAliases.isCollectionKind("valuetree")); //$NON-NLS-1$
+        assertTrue(MetadataTypeAliases.isCollectionKind("ДеревоЗначений")); //$NON-NLS-1$
         // the OTHER no-qualifier kinds are persistable, so they are not collections
-        assertFalse(MetadataTypeBuilder.isCollectionKind("ValueStorage")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.isCollectionKind("UUID")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.isCollectionKind("String")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.isCollectionKind(null));
+        assertFalse(MetadataTypeAliases.isCollectionKind("ValueStorage")); //$NON-NLS-1$
+        assertFalse(MetadataTypeAliases.isCollectionKind("UUID")); //$NON-NLS-1$
+        assertFalse(MetadataTypeAliases.isCollectionKind("String")); //$NON-NLS-1$
+        assertFalse(MetadataTypeAliases.isCollectionKind(null));
     }
 
     @Test
@@ -714,7 +714,7 @@ public class MetadataTypeBuilderTest
 
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
         JsonObject item = json("{\"kind\":\"ValueTable\"}").getAsJsonObject(); //$NON-NLS-1$
-        String err = MetadataTypeBuilder.addType(td, item, "ValueTable", provider, //$NON-NLS-1$
+        String err = MetadataTypeDispatch.addType(td, item, "ValueTable", provider, //$NON-NLS-1$
             MdClassFactory.eINSTANCE.createConfiguration(), false,
             MetadataTypeBuilder.TypeTarget.METADATA);
 
@@ -740,7 +740,7 @@ public class MetadataTypeBuilderTest
             Mockito.doReturn(fixedType).when(provider).createProxy(kind);
 
             TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
-            String err = MetadataTypeBuilder.addType(td, json("{\"kind\":\"" + kind + "\"}").getAsJsonObject(), //$NON-NLS-1$ //$NON-NLS-2$
+            String err = MetadataTypeDispatch.addType(td, json("{\"kind\":\"" + kind + "\"}").getAsJsonObject(), //$NON-NLS-1$ //$NON-NLS-2$
                 kind, provider, MdClassFactory.eINSTANCE.createConfiguration(), false,
                 MetadataTypeBuilder.TypeTarget.SESSION_PARAMETER);
 
@@ -757,7 +757,7 @@ public class MetadataTypeBuilderTest
         Mockito.doReturn(McoreFactory.eINSTANCE.createType()).when(provider).createProxy("FixedArray"); //$NON-NLS-1$
 
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
-        String err = MetadataTypeBuilder.addType(td, json("{\"kind\":\"FixedArray\"}").getAsJsonObject(), //$NON-NLS-1$
+        String err = MetadataTypeDispatch.addType(td, json("{\"kind\":\"FixedArray\"}").getAsJsonObject(), //$NON-NLS-1$
             "FixedArray", provider, MdClassFactory.eINSTANCE.createConfiguration(), false, //$NON-NLS-1$
             MetadataTypeBuilder.TypeTarget.METADATA);
 
@@ -773,7 +773,7 @@ public class MetadataTypeBuilderTest
         Mockito.doReturn(McoreFactory.eINSTANCE.createType()).when(provider).createProxy("Array"); //$NON-NLS-1$
 
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
-        String err = MetadataTypeBuilder.addType(td, json("{\"kind\":\"Array\"}").getAsJsonObject(), //$NON-NLS-1$
+        String err = MetadataTypeDispatch.addType(td, json("{\"kind\":\"Array\"}").getAsJsonObject(), //$NON-NLS-1$
             "Array", provider, MdClassFactory.eINSTANCE.createConfiguration(), false, //$NON-NLS-1$
             MetadataTypeBuilder.TypeTarget.SESSION_PARAMETER);
 
@@ -789,7 +789,7 @@ public class MetadataTypeBuilderTest
     public void testSessionParameterRefusesValueTableInItsOwnWords()
     {
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
-        String err = MetadataTypeBuilder.addType(td, json("{\"kind\":\"ValueTable\"}").getAsJsonObject(), //$NON-NLS-1$
+        String err = MetadataTypeDispatch.addType(td, json("{\"kind\":\"ValueTable\"}").getAsJsonObject(), //$NON-NLS-1$
             "ValueTable", Mockito.mock(IEObjectProvider.class), //$NON-NLS-1$
             MdClassFactory.eINSTANCE.createConfiguration(), false,
             MetadataTypeBuilder.TypeTarget.SESSION_PARAMETER);
@@ -802,12 +802,12 @@ public class MetadataTypeBuilderTest
     @Test
     public void testIsFixedCollectionKind()
     {
-        assertTrue(MetadataTypeBuilder.isFixedCollectionKind("fixedarray")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isFixedCollectionKind(" FixedMap ")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isFixedCollectionKind("ФиксированнаяСтруктура")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.isFixedCollectionKind("Array")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.isFixedCollectionKind("ValueTable")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.isFixedCollectionKind(null));
+        assertTrue(MetadataTypeNames.isFixedCollectionKind("fixedarray")); //$NON-NLS-1$
+        assertTrue(MetadataTypeNames.isFixedCollectionKind(" FixedMap ")); //$NON-NLS-1$
+        assertTrue(MetadataTypeNames.isFixedCollectionKind("ФиксированнаяСтруктура")); //$NON-NLS-1$
+        assertFalse(MetadataTypeNames.isFixedCollectionKind("Array")); //$NON-NLS-1$
+        assertFalse(MetadataTypeNames.isFixedCollectionKind("ValueTable")); //$NON-NLS-1$
+        assertFalse(MetadataTypeNames.isFixedCollectionKind(null));
     }
 
     @Test
@@ -817,7 +817,7 @@ public class MetadataTypeBuilderTest
         // collection kinds too, or ValueTable stays undiscoverable (the very complaint in #295).
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
         JsonObject item = json("{\"kind\":\"nonsense\"}").getAsJsonObject(); //$NON-NLS-1$
-        String err = MetadataTypeBuilder.addType(td, item, "nonsense", null, //$NON-NLS-1$
+        String err = MetadataTypeDispatch.addType(td, item, "nonsense", null, //$NON-NLS-1$
             MdClassFactory.eINSTANCE.createConfiguration(), false,
             MetadataTypeBuilder.TypeTarget.METADATA);
 
@@ -830,26 +830,26 @@ public class MetadataTypeBuilderTest
     @Test
     public void testParseFractions()
     {
-        assertEquals(DateFractions.DATE, MetadataTypeBuilder.parseFractions("Date")); //$NON-NLS-1$
-        assertEquals(DateFractions.TIME, MetadataTypeBuilder.parseFractions("time")); //$NON-NLS-1$
-        assertEquals(DateFractions.DATE_TIME, MetadataTypeBuilder.parseFractions("DateTime")); //$NON-NLS-1$
-        assertEquals(DateFractions.DATE_TIME, MetadataTypeBuilder.parseFractions(null));
-        assertEquals(DateFractions.DATE_TIME, MetadataTypeBuilder.parseFractions("weird")); //$NON-NLS-1$
+        assertEquals(DateFractions.DATE, MetadataTypeQualifiers.parseFractions("Date")); //$NON-NLS-1$
+        assertEquals(DateFractions.TIME, MetadataTypeQualifiers.parseFractions("time")); //$NON-NLS-1$
+        assertEquals(DateFractions.DATE_TIME, MetadataTypeQualifiers.parseFractions("DateTime")); //$NON-NLS-1$
+        assertEquals(DateFractions.DATE_TIME, MetadataTypeQualifiers.parseFractions(null));
+        assertEquals(DateFractions.DATE_TIME, MetadataTypeQualifiers.parseFractions("weird")); //$NON-NLS-1$
     }
 
     @Test
     public void testIsRefKind()
     {
-        assertTrue(MetadataTypeBuilder.isRefKind("Ref")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isRefKind("ref")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isRefKind("CatalogRef")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isRefKind("documentref")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isRefKind("DefinedType")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isRefKind(russianDefinedTypeToken()));
-        assertFalse(MetadataTypeBuilder.isRefKind("DefinedType.MoneyAmount")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.isRefKind("String")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.isRefKind("Reference")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.isRefKind(null));
+        assertTrue(MetadataTypeNames.isRefKind("Ref")); //$NON-NLS-1$
+        assertTrue(MetadataTypeNames.isRefKind("ref")); //$NON-NLS-1$
+        assertTrue(MetadataTypeNames.isRefKind("CatalogRef")); //$NON-NLS-1$
+        assertTrue(MetadataTypeNames.isRefKind("documentref")); //$NON-NLS-1$
+        assertTrue(MetadataTypeNames.isRefKind("DefinedType")); //$NON-NLS-1$
+        assertTrue(MetadataTypeNames.isRefKind(russianDefinedTypeToken()));
+        assertFalse(MetadataTypeNames.isRefKind("DefinedType.MoneyAmount")); //$NON-NLS-1$
+        assertFalse(MetadataTypeNames.isRefKind("String")); //$NON-NLS-1$
+        assertFalse(MetadataTypeNames.isRefKind("Reference")); //$NON-NLS-1$
+        assertFalse(MetadataTypeNames.isRefKind(null));
     }
 
     @Test
@@ -857,37 +857,37 @@ public class MetadataTypeBuilderTest
     {
         String russianKind = russianDefinedTypeToken();
 
-        assertFalse(MetadataTypeBuilder.isInlineDefinedTypeKind("DefinedType")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.isInlineDefinedTypeKind(russianKind));
-        assertTrue(MetadataTypeBuilder.isInlineDefinedTypeKind("DefinedType.ContractorRef")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isInlineDefinedTypeKind(russianKind + ".ContractorRef")); //$NON-NLS-1$
+        assertFalse(MetadataTypeNames.isInlineDefinedTypeKind("DefinedType")); //$NON-NLS-1$
+        assertFalse(MetadataTypeNames.isInlineDefinedTypeKind(russianKind));
+        assertTrue(MetadataTypeNames.isInlineDefinedTypeKind("DefinedType.ContractorRef")); //$NON-NLS-1$
+        assertTrue(MetadataTypeNames.isInlineDefinedTypeKind(russianKind + ".ContractorRef")); //$NON-NLS-1$
     }
 
     @Test
     public void testHasObjectFormMainAttribute()
     {
         // Object-form types (a <Type>Object main attribute on their object form) - issue #208 gate.
-        assertTrue(MetadataTypeBuilder.hasObjectFormMainAttribute("Catalog")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.hasObjectFormMainAttribute("Document")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.hasObjectFormMainAttribute("ChartOfCharacteristicTypes")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.hasObjectFormMainAttribute("ChartOfAccounts")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.hasObjectFormMainAttribute("ChartOfCalculationTypes")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.hasObjectFormMainAttribute("ExchangePlan")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.hasObjectFormMainAttribute("BusinessProcess")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.hasObjectFormMainAttribute("Task")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.hasObjectFormMainAttribute("Report")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.hasObjectFormMainAttribute("DataProcessor")); //$NON-NLS-1$
+        assertTrue(MetadataTypeObjects.hasObjectFormMainAttribute("Catalog")); //$NON-NLS-1$
+        assertTrue(MetadataTypeObjects.hasObjectFormMainAttribute("Document")); //$NON-NLS-1$
+        assertTrue(MetadataTypeObjects.hasObjectFormMainAttribute("ChartOfCharacteristicTypes")); //$NON-NLS-1$
+        assertTrue(MetadataTypeObjects.hasObjectFormMainAttribute("ChartOfAccounts")); //$NON-NLS-1$
+        assertTrue(MetadataTypeObjects.hasObjectFormMainAttribute("ChartOfCalculationTypes")); //$NON-NLS-1$
+        assertTrue(MetadataTypeObjects.hasObjectFormMainAttribute("ExchangePlan")); //$NON-NLS-1$
+        assertTrue(MetadataTypeObjects.hasObjectFormMainAttribute("BusinessProcess")); //$NON-NLS-1$
+        assertTrue(MetadataTypeObjects.hasObjectFormMainAttribute("Task")); //$NON-NLS-1$
+        assertTrue(MetadataTypeObjects.hasObjectFormMainAttribute("Report")); //$NON-NLS-1$
+        assertTrue(MetadataTypeObjects.hasObjectFormMainAttribute("DataProcessor")); //$NON-NLS-1$
         // Record-based owners (registers) and other non-object types carry NO <Type>Object attribute.
-        assertFalse(MetadataTypeBuilder.hasObjectFormMainAttribute("InformationRegister")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.hasObjectFormMainAttribute("AccumulationRegister")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.hasObjectFormMainAttribute("AccountingRegister")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.hasObjectFormMainAttribute("CalculationRegister")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.hasObjectFormMainAttribute("Constant")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.hasObjectFormMainAttribute("Enum")); //$NON-NLS-1$
+        assertFalse(MetadataTypeObjects.hasObjectFormMainAttribute("InformationRegister")); //$NON-NLS-1$
+        assertFalse(MetadataTypeObjects.hasObjectFormMainAttribute("AccumulationRegister")); //$NON-NLS-1$
+        assertFalse(MetadataTypeObjects.hasObjectFormMainAttribute("AccountingRegister")); //$NON-NLS-1$
+        assertFalse(MetadataTypeObjects.hasObjectFormMainAttribute("CalculationRegister")); //$NON-NLS-1$
+        assertFalse(MetadataTypeObjects.hasObjectFormMainAttribute("Constant")); //$NON-NLS-1$
+        assertFalse(MetadataTypeObjects.hasObjectFormMainAttribute("Enum")); //$NON-NLS-1$
         // The gate expects the canonical English-singular token (the caller resolves it first), so a
         // Russian / plural spelling is NOT recognized here, and null is safe.
-        assertFalse(MetadataTypeBuilder.hasObjectFormMainAttribute("Catalogs")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.hasObjectFormMainAttribute(null));
+        assertFalse(MetadataTypeObjects.hasObjectFormMainAttribute("Catalogs")); //$NON-NLS-1$
+        assertFalse(MetadataTypeObjects.hasObjectFormMainAttribute(null));
     }
 
     @Test
@@ -899,9 +899,9 @@ public class MetadataTypeBuilderTest
         // EObject. The REAL value-type build needs a model-resolved owner with computed produced-types
         // derived data, so the byte-exact value type (<Type>Object.<Name>) is proven by the e2e/live
         // byte-diff, not headless here (issue #208).
-        assertNull(MetadataTypeBuilder.objectType(null));
+        assertNull(MetadataTypeObjects.objectType(null));
         EObject notAnMdObject = EcoreFactory.eINSTANCE.createEObject();
-        assertNull(MetadataTypeBuilder.objectType(notAnMdObject));
+        assertNull(MetadataTypeObjects.objectType(notAnMdObject));
     }
 
     // ---- model-owned produced types (issue #543) ------------------------------------------------
@@ -925,9 +925,9 @@ public class MetadataTypeBuilderTest
         // spelling ENDS in a shorter entry are checked, because that is where a shortest-suffix match
         // would silently invent a prefix ("Value", "Record") the caller never typed.
         assertNull("a bare suffix carries no metadata prefix", //$NON-NLS-1$
-            MetadataTypeBuilder.splitProducedTypeKind("ValueManager")); //$NON-NLS-1$
+            MetadataTypeSplit.splitProducedTypeKind("ValueManager")); //$NON-NLS-1$
         assertNull("a bare suffix carries no metadata prefix", //$NON-NLS-1$
-            MetadataTypeBuilder.splitProducedTypeKind("RecordManager")); //$NON-NLS-1$
+            MetadataTypeSplit.splitProducedTypeKind("RecordManager")); //$NON-NLS-1$
 
         String russianDocument = "\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442"; //$NON-NLS-1$
         String russianObject = "\u041E\u0431\u044A\u0435\u043A\u0442"; //$NON-NLS-1$
@@ -1022,8 +1022,8 @@ public class MetadataTypeBuilderTest
             + ".ContractorRef\",\"ref\":\"Anything\"}]}", "ref", 0, "kind"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertNull(MetadataTypeBuilder.validateShape(json(
             "{\"types\":[{\"kind\":\"DefinedType.ContractorRef\"}]}"))); //$NON-NLS-1$
-        assertNull(MetadataTypeBuilder.splitProducedTypeKind("DefinedType.PriceList")); //$NON-NLS-1$
-        assertNull(MetadataTypeBuilder.splitProducedTypeKind(
+        assertNull(MetadataTypeSplit.splitProducedTypeKind("DefinedType.PriceList")); //$NON-NLS-1$
+        assertNull(MetadataTypeSplit.splitProducedTypeKind(
             russianDefinedTypeToken() + ".PriceList")); //$NON-NLS-1$
         assertProducedTypeSplit("CatalogList", "Catalog", "Catalog", "List", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "listType"); //$NON-NLS-1$
@@ -1034,7 +1034,7 @@ public class MetadataTypeBuilderTest
     {
         assertProducedTypeSplit("RecalculationRecordSet", "Recalculation", "Recalculation", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "RecordSet", "recordSetType"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(MetadataTypeBuilder.splitProducedTypeKind(
+        assertTrue(MetadataTypeSplit.splitProducedTypeKind(
             "RecalculationRecordSet").isNested()); //$NON-NLS-1$
 
         String russianRecalculation =
@@ -1044,7 +1044,7 @@ public class MetadataTypeBuilderTest
         String russianKind = russianRecalculation + russianRecordSet;
         assertProducedTypeSplit(russianKind, russianRecalculation, "Recalculation", //$NON-NLS-1$
             "RecordSet", "recordSetType"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(MetadataTypeBuilder.splitProducedTypeKind(russianKind).isNested());
+        assertTrue(MetadataTypeSplit.splitProducedTypeKind(russianKind).isNested());
     }
 
     @Test
@@ -1074,11 +1074,11 @@ public class MetadataTypeBuilderTest
     public void testNestedProducedTypeFeaturesExistInSuffixCatalogue()
     {
         Set<String> features =
-            MetadataTypeBuilder.nestedProducedTypeFeatures("Recalculation"); //$NON-NLS-1$
+            MetadataTypeCatalogue.nestedProducedTypeFeatures("Recalculation"); //$NON-NLS-1$
         assertFalse(features.isEmpty());
         for (String featureName : features)
         {
-            assertTrue(featureName, MetadataTypeBuilder.hasProducedTypeSuffixFeature(featureName));
+            assertTrue(featureName, MetadataTypeCatalogue.hasProducedTypeSuffixFeature(featureName));
         }
     }
 
@@ -1093,7 +1093,7 @@ public class MetadataTypeBuilderTest
             MetadataTypeBuilder.TypeTarget.EVENT_SOURCE})
         {
             TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
-            String error = MetadataTypeBuilder.addType(td, item, "RecalculationRecordSet", null, //$NON-NLS-1$
+            String error = MetadataTypeDispatch.addType(td, item, "RecalculationRecordSet", null, //$NON-NLS-1$
                 MdClassFactory.eINSTANCE.createConfiguration(), false, target);
 
             assertEquals(target.name(), "Type kind 'RecalculationRecordSet' is a produced type of a " //$NON-NLS-1$
@@ -1115,7 +1115,7 @@ public class MetadataTypeBuilderTest
     public void testNestedProducedTypeRefusalAdvisesASpellingThePlatformPublishes()
     {
         String pluralKind = "RecalculationsRecordSet"; //$NON-NLS-1$
-        assertTrue(pluralKind, MetadataTypeBuilder.splitProducedTypeKind(pluralKind).isNested());
+        assertTrue(pluralKind, MetadataTypeSplit.splitProducedTypeKind(pluralKind).isNested());
 
         JsonObject item = json("{\"kind\":\"" + pluralKind //$NON-NLS-1$
             + "\",\"ref\":\"CalculationRegister.R.Recalculation.Rc\"}").getAsJsonObject(); //$NON-NLS-1$
@@ -1125,7 +1125,7 @@ public class MetadataTypeBuilderTest
             MetadataTypeBuilder.TypeTarget.EVENT_SOURCE})
         {
             TypeDescription refused = McoreFactory.eINSTANCE.createTypeDescription();
-            String error = MetadataTypeBuilder.addType(refused, item, pluralKind, null,
+            String error = MetadataTypeDispatch.addType(refused, item, pluralKind, null,
                 MdClassFactory.eINSTANCE.createConfiguration(), false, target);
 
             assertEquals(target.name(), "Type kind 'RecalculationsRecordSet' is a produced type of " //$NON-NLS-1$
@@ -1186,7 +1186,7 @@ public class MetadataTypeBuilderTest
             "PackageManager"}) //$NON-NLS-1$
         {
             MetadataTypeBuilder.ProducedTypeKind split =
-                MetadataTypeBuilder.splitProducedTypeKind(kind);
+                MetadataTypeSplit.splitProducedTypeKind(kind);
 
             assertNotNull(kind, split);
             assertFalse(kind, split.hasKnownMetadataType());
@@ -1206,7 +1206,7 @@ public class MetadataTypeBuilderTest
             {
                 TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
                 JsonObject item = json(itemJson).getAsJsonObject();
-                String error = MetadataTypeBuilder.addType(td, item, "ColumnList", //$NON-NLS-1$
+                String error = MetadataTypeDispatch.addType(td, item, "ColumnList", //$NON-NLS-1$
                     providerKnowing("NothingElse", McoreFactory.eINSTANCE.createType()), //$NON-NLS-1$
                     MdClassFactory.eINSTANCE.createConfiguration(), false, target);
 
@@ -1224,7 +1224,7 @@ public class MetadataTypeBuilderTest
     public void testUnpublishedRecalculationProducedTypeUsesGenericUnknownKindMessage()
     {
         MetadataTypeBuilder.ProducedTypeKind split =
-            MetadataTypeBuilder.splitProducedTypeKind("RecalculationObject"); //$NON-NLS-1$
+            MetadataTypeSplit.splitProducedTypeKind("RecalculationObject"); //$NON-NLS-1$
         assertNotNull(split);
         assertFalse(split.hasKnownMetadataType());
         assertFalse(split.isNested());
@@ -1260,7 +1260,7 @@ public class MetadataTypeBuilderTest
             MetadataTypeBuilder.TypeTarget.EVENT_SOURCE})
         {
             TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
-            String error = MetadataTypeBuilder.addType(td, item, "RecalculationObject", //$NON-NLS-1$
+            String error = MetadataTypeDispatch.addType(td, item, "RecalculationObject", //$NON-NLS-1$
                 providerKnowing("NothingElse", McoreFactory.eINSTANCE.createType()), //$NON-NLS-1$
                 MdClassFactory.eINSTANCE.createConfiguration(), false, target);
 
@@ -1313,7 +1313,7 @@ public class MetadataTypeBuilderTest
             JsonObject item = json("{\"kind\":\"" + one[0] //$NON-NLS-1$
                 + "\",\"ref\":\"Products\"}").getAsJsonObject(); //$NON-NLS-1$
 
-            String concreteError = MetadataTypeBuilder.addType(concreteTd, item, one[0], null,
+            String concreteError = MetadataTypeDispatch.addType(concreteTd, item, one[0], null,
                 config, false, MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
 
             assertNull(one[0], concreteError);
@@ -1351,7 +1351,7 @@ public class MetadataTypeBuilderTest
             JsonObject item = json("{\"kind\":\"ExternalDataProcessorObject\",\"ref\":\"" //$NON-NLS-1$
                 + ref + "\"}").getAsJsonObject(); //$NON-NLS-1$
 
-            String error = MetadataTypeBuilder.addType(td, item,
+            String error = MetadataTypeDispatch.addType(td, item,
                 "ExternalDataProcessorObject", null, linkedParent, scope, false, //$NON-NLS-1$
                 MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
 
@@ -1369,7 +1369,7 @@ public class MetadataTypeBuilderTest
             "{\"kind\":\"DocumentObject\",\"ref\":\"Document.Invoice\"}").getAsJsonObject(); //$NON-NLS-1$
 
         TypeDescription scoped = McoreFactory.eINSTANCE.createTypeDescription();
-        String scopedError = MetadataTypeBuilder.addType(scoped, item, "DocumentObject", null, //$NON-NLS-1$
+        String scopedError = MetadataTypeDispatch.addType(scoped, item, "DocumentObject", null, //$NON-NLS-1$
             config, MetadataScope.ofConfiguration(config), false,
             MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
         assertNull(scopedError);
@@ -1377,7 +1377,7 @@ public class MetadataTypeBuilderTest
 
         // This old signature is the path DcsWriter / PredefinedWriter keep using.
         TypeDescription scopeLess = McoreFactory.eINSTANCE.createTypeDescription();
-        String scopeLessError = MetadataTypeBuilder.addType(scopeLess, item, "DocumentObject", null, //$NON-NLS-1$
+        String scopeLessError = MetadataTypeDispatch.addType(scopeLess, item, "DocumentObject", null, //$NON-NLS-1$
             config, false, MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
         assertNull(scopeLessError);
         assertSame(configurationExpected, scopeLess.getTypes().get(0));
@@ -1389,11 +1389,11 @@ public class MetadataTypeBuilderTest
             JsonObject missing = json("{\"kind\":\"DocumentObject\",\"ref\":\"" //$NON-NLS-1$
                 + missingRef + "\"}").getAsJsonObject(); //$NON-NLS-1$
             TypeDescription scopedMissing = McoreFactory.eINSTANCE.createTypeDescription();
-            String scopedMissingError = MetadataTypeBuilder.addType(scopedMissing, missing,
+            String scopedMissingError = MetadataTypeDispatch.addType(scopedMissing, missing,
                 "DocumentObject", null, config, MetadataScope.ofConfiguration(config), false, //$NON-NLS-1$
                 MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
             TypeDescription scopeLessMissing = McoreFactory.eINSTANCE.createTypeDescription();
-            String scopeLessMissingError = MetadataTypeBuilder.addType(scopeLessMissing, missing,
+            String scopeLessMissingError = MetadataTypeDispatch.addType(scopeLessMissing, missing,
                 "DocumentObject", null, config, false, //$NON-NLS-1$
                 MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
 
@@ -1433,7 +1433,7 @@ public class MetadataTypeBuilderTest
         JsonObject item = json("{\"kind\":\"CatalogObject\",\"ref\":\"" + ref + "\"}") //$NON-NLS-1$ //$NON-NLS-2$
             .getAsJsonObject();
 
-        String error = MetadataTypeBuilder.addType(td, item, "CatalogObject", null, //$NON-NLS-1$
+        String error = MetadataTypeDispatch.addType(td, item, "CatalogObject", null, //$NON-NLS-1$
             linkedConfiguration, scope, false, MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
 
         assertNull(ref, error);
@@ -1462,7 +1462,7 @@ public class MetadataTypeBuilderTest
             item.addProperty("kind", one[0]); //$NON-NLS-1$
             item.addProperty("ref", one[1]); //$NON-NLS-1$
 
-            String error = MetadataTypeBuilder.addType(td, item, one[0], null, config, false,
+            String error = MetadataTypeDispatch.addType(td, item, one[0], null, config, false,
                 typeTarget);
 
             assertNull(one[0] + " / " + one[1], error); //$NON-NLS-1$
@@ -1483,7 +1483,7 @@ public class MetadataTypeBuilderTest
             "{\"kind\":\"InformationRegisterRecordManager\",\"ref\":\"Stock\"}") //$NON-NLS-1$
                 .getAsJsonObject();
 
-        String error = MetadataTypeBuilder.addType(td, item, "InformationRegisterRecordManager", //$NON-NLS-1$
+        String error = MetadataTypeDispatch.addType(td, item, "InformationRegisterRecordManager", //$NON-NLS-1$
             null, config, false, MetadataTypeBuilder.TypeTarget.EVENT_SOURCE);
 
         assertNull(error);
@@ -1509,7 +1509,7 @@ public class MetadataTypeBuilderTest
             shapeResult.error != null && shapeResult.error.contains("Unknown member 'ref'")); //$NON-NLS-1$
 
         TypeDescription formTd = McoreFactory.eINSTANCE.createTypeDescription();
-        String formError = MetadataTypeBuilder.addType(formTd, item,
+        String formError = MetadataTypeDispatch.addType(formTd, item,
             "InformationRegisterRecord", null, config, false, //$NON-NLS-1$
             MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
 
@@ -1518,7 +1518,7 @@ public class MetadataTypeBuilderTest
         assertSame(expected, formTd.getTypes().get(0));
 
         TypeDescription eventTd = McoreFactory.eINSTANCE.createTypeDescription();
-        String eventError = MetadataTypeBuilder.addType(eventTd, item,
+        String eventError = MetadataTypeDispatch.addType(eventTd, item,
             "InformationRegisterRecord", null, config, false, //$NON-NLS-1$
             MetadataTypeBuilder.TypeTarget.EVENT_SOURCE);
 
@@ -1555,7 +1555,7 @@ public class MetadataTypeBuilderTest
             "{\"kind\":\"AccountingRegisterRecordManager\",\"ref\":\"Ledger\"}") //$NON-NLS-1$
                 .getAsJsonObject();
 
-        String error = MetadataTypeBuilder.addType(td, item, "AccountingRegisterRecordManager", //$NON-NLS-1$
+        String error = MetadataTypeDispatch.addType(td, item, "AccountingRegisterRecordManager", //$NON-NLS-1$
             null, config, false, MetadataTypeBuilder.TypeTarget.EVENT_SOURCE);
 
         assertNotNull(error);
@@ -1573,7 +1573,7 @@ public class MetadataTypeBuilderTest
         JsonObject item = json(
             "{\"kind\":\"CatalogObject\",\"ref\":\"Document.Invoice\"}").getAsJsonObject(); //$NON-NLS-1$
 
-        String error = MetadataTypeBuilder.addType(td, item, "CatalogObject", null, config, false, //$NON-NLS-1$
+        String error = MetadataTypeDispatch.addType(td, item, "CatalogObject", null, config, false, //$NON-NLS-1$
             MetadataTypeBuilder.TypeTarget.EVENT_SOURCE);
 
         assertNotNull(error);
@@ -1592,7 +1592,7 @@ public class MetadataTypeBuilderTest
         JsonObject item = json(
             "{\"kind\":\"DocumentBogusObject\",\"ref\":\"Invoice\"}").getAsJsonObject(); //$NON-NLS-1$
 
-        String error = MetadataTypeBuilder.addType(td, item, "DocumentBogusObject", null, //$NON-NLS-1$
+        String error = MetadataTypeDispatch.addType(td, item, "DocumentBogusObject", null, //$NON-NLS-1$
             MdClassFactory.eINSTANCE.createConfiguration(), false,
             MetadataTypeBuilder.TypeTarget.EVENT_SOURCE);
 
@@ -1614,7 +1614,7 @@ public class MetadataTypeBuilderTest
         JsonObject item = json(
             "{\"kind\":\"CatalogRecordSet\",\"ref\":\"Products\"}").getAsJsonObject(); //$NON-NLS-1$
 
-        String error = MetadataTypeBuilder.addType(td, item, "CatalogRecordSet", null, config, //$NON-NLS-1$
+        String error = MetadataTypeDispatch.addType(td, item, "CatalogRecordSet", null, config, //$NON-NLS-1$
             false, MetadataTypeBuilder.TypeTarget.EVENT_SOURCE);
 
         assertNotNull(error);
@@ -1678,7 +1678,7 @@ public class MetadataTypeBuilderTest
             JsonObject item = json("{\"kind\":\"" + one[2] + "\",\"ref\":\"" //$NON-NLS-1$ //$NON-NLS-2$
                 + one[1] + "\"}").getAsJsonObject(); //$NON-NLS-1$
 
-            String error = MetadataTypeBuilder.addType(td, item, one[2], null, config, false,
+            String error = MetadataTypeDispatch.addType(td, item, one[2], null, config, false,
                 MetadataTypeBuilder.TypeTarget.EVENT_SOURCE);
 
             assertNull(one[2], error);
@@ -1718,7 +1718,7 @@ public class MetadataTypeBuilderTest
             JsonObject item = json("{\"kind\":\"" + one[0] //$NON-NLS-1$
                 + "\",\"ref\":\"Products\"}").getAsJsonObject(); //$NON-NLS-1$
 
-            String error = MetadataTypeBuilder.addType(td, item, one[0], null, config, false,
+            String error = MetadataTypeDispatch.addType(td, item, one[0], null, config, false,
                 MetadataTypeBuilder.TypeTarget.EVENT_SOURCE);
 
             String expected = "Type kind '" + one[0] + "' cannot be used as an event " //$NON-NLS-1$ //$NON-NLS-2$
@@ -1743,7 +1743,7 @@ public class MetadataTypeBuilderTest
         JsonObject item = json(
             "{\"kind\":\"DocumentObject\",\"ref\":\"Invoice\"}").getAsJsonObject(); //$NON-NLS-1$
 
-        String error = MetadataTypeBuilder.addType(td, item, "DocumentObject", null, //$NON-NLS-1$
+        String error = MetadataTypeDispatch.addType(td, item, "DocumentObject", null, //$NON-NLS-1$
             MdClassFactory.eINSTANCE.createConfiguration(), false,
             MetadataTypeBuilder.TypeTarget.METADATA);
 
@@ -1773,7 +1773,7 @@ public class MetadataTypeBuilderTest
         JsonObject concreteItem = json(
             "{\"kind\":\"ExchangePlanObject\",\"ref\":\"MainExchange\"}") //$NON-NLS-1$
                 .getAsJsonObject();
-        String concreteError = MetadataTypeBuilder.addType(concreteTd, concreteItem,
+        String concreteError = MetadataTypeDispatch.addType(concreteTd, concreteItem,
             "ExchangePlanObject", providerKnowing("ExchangePlanObject", abstractObject), //$NON-NLS-1$ //$NON-NLS-2$
             MdClassFactory.eINSTANCE.createConfiguration(), false,
             MetadataTypeBuilder.TypeTarget.DCS_PARAMETER);
@@ -1798,7 +1798,7 @@ public class MetadataTypeBuilderTest
         for (MetadataTypeBuilder.TypeTarget target : MetadataTypeBuilder.TypeTarget.values())
         {
             TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
-            String error = MetadataTypeBuilder.addType(td, item, "DefinedType", null, config, false, //$NON-NLS-1$
+            String error = MetadataTypeDispatch.addType(td, item, "DefinedType", null, config, false, //$NON-NLS-1$
                 target);
 
             assertNull("the item level must build the DefinedType's TypeSet for " + target, error); //$NON-NLS-1$
@@ -1820,7 +1820,7 @@ public class MetadataTypeBuilderTest
             JsonObject item = new JsonObject();
             item.addProperty("kind", "Ref"); //$NON-NLS-1$ //$NON-NLS-2$
             item.addProperty("ref", ref); //$NON-NLS-1$
-            String error = MetadataTypeBuilder.addType(td, item, "Ref", null, config, false, //$NON-NLS-1$
+            String error = MetadataTypeDispatch.addType(td, item, "Ref", null, config, false, //$NON-NLS-1$
                 MetadataTypeBuilder.TypeTarget.METADATA);
 
             assertNull(ref, error);
@@ -1839,7 +1839,7 @@ public class MetadataTypeBuilderTest
         item.addProperty("ref", "MoneyAmount"); //$NON-NLS-1$ //$NON-NLS-2$
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
 
-        String error = MetadataTypeBuilder.addType(td, item, ruKind, null, config, false,
+        String error = MetadataTypeDispatch.addType(td, item, ruKind, null, config, false,
             MetadataTypeBuilder.TypeTarget.METADATA);
 
         assertNull(error);
@@ -1859,7 +1859,7 @@ public class MetadataTypeBuilderTest
             TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
             JsonObject item = new JsonObject();
             item.addProperty("kind", kind); //$NON-NLS-1$
-            String error = MetadataTypeBuilder.addType(td, item, kind, null, config, false,
+            String error = MetadataTypeDispatch.addType(td, item, kind, null, config, false,
                 MetadataTypeBuilder.TypeTarget.METADATA);
 
             assertNull(kind, error);
@@ -1882,7 +1882,7 @@ public class MetadataTypeBuilderTest
         JsonObject item = json(
             "{\"kind\":\"DefinedType\",\"ref\":\"NoSuchDefinedType\"}").getAsJsonObject(); //$NON-NLS-1$
 
-        String error = MetadataTypeBuilder.addType(td, item, "DefinedType", null, config, false, //$NON-NLS-1$
+        String error = MetadataTypeDispatch.addType(td, item, "DefinedType", null, config, false, //$NON-NLS-1$
             MetadataTypeBuilder.TypeTarget.METADATA);
 
         assertNotNull(error);
@@ -1901,7 +1901,7 @@ public class MetadataTypeBuilderTest
         JsonObject item = json(
             "{\"kind\":\"DefinedType\",\"ref\":\"NotReady\"}").getAsJsonObject(); //$NON-NLS-1$
 
-        String error = MetadataTypeBuilder.addType(td, item, "DefinedType", null, config, false, //$NON-NLS-1$
+        String error = MetadataTypeDispatch.addType(td, item, "DefinedType", null, config, false, //$NON-NLS-1$
             MetadataTypeBuilder.TypeTarget.METADATA);
 
         assertNotNull(error);
@@ -1916,8 +1916,8 @@ public class MetadataTypeBuilderTest
     @Test
     public void testExtensionAdoptHintOnlyForExtensionProject()
     {
-        assertEquals("", MetadataTypeBuilder.extensionAdoptHint(false)); //$NON-NLS-1$
-        String hint = MetadataTypeBuilder.extensionAdoptHint(true);
+        assertEquals("", MetadataTypeRules.extensionAdoptHint(false)); //$NON-NLS-1$
+        String hint = MetadataTypeRules.extensionAdoptHint(true);
         assertTrue("the hint must point at adopt_metadata_object", //$NON-NLS-1$
             hint.contains("adopt_metadata_object")); //$NON-NLS-1$
         assertTrue("the hint must mention the base configuration", hint.contains("base")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1934,7 +1934,7 @@ public class MetadataTypeBuilderTest
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
         JsonObject item = json("{\"kind\":\"Ref\",\"ref\":\"Catalog.NoSuchThing\"}").getAsJsonObject(); //$NON-NLS-1$
 
-        String baseErr = MetadataTypeBuilder.addType(td, item, "Ref", null, config, false, //$NON-NLS-1$
+        String baseErr = MetadataTypeDispatch.addType(td, item, "Ref", null, config, false, //$NON-NLS-1$
             MetadataTypeBuilder.TypeTarget.METADATA);
         assertNotNull(baseErr);
         assertTrue("the sentinel must be present", //$NON-NLS-1$
@@ -1942,7 +1942,7 @@ public class MetadataTypeBuilderTest
         assertFalse("a base-configuration project must get no adopt hint", //$NON-NLS-1$
             baseErr.contains("adopt_metadata_object")); //$NON-NLS-1$
 
-        String extErr = MetadataTypeBuilder.addType(td, item, "Ref", null, config, true, //$NON-NLS-1$
+        String extErr = MetadataTypeDispatch.addType(td, item, "Ref", null, config, true, //$NON-NLS-1$
             MetadataTypeBuilder.TypeTarget.METADATA);
         assertNotNull(extErr);
         assertTrue("the sentinel must stay a continuous substring when the hint is appended", //$NON-NLS-1$
@@ -1974,7 +1974,7 @@ public class MetadataTypeBuilderTest
         MetadataTypeBuilder.TypeTarget target)
     {
         JsonObject item = json("{\"kind\":\"" + kind + "\"}").getAsJsonObject(); //$NON-NLS-1$ //$NON-NLS-2$
-        return MetadataTypeBuilder.addType(td, item, kind, provider,
+        return MetadataTypeDispatch.addType(td, item, kind, provider,
             MdClassFactory.eINSTANCE.createConfiguration(), false, target);
     }
 
@@ -2068,14 +2068,14 @@ public class MetadataTypeBuilderTest
     @Test
     public void testIsDynamicListKind()
     {
-        assertTrue(MetadataTypeBuilder.isDynamicListKind("DynamicList")); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.isDynamicListKind("dynamiclist")); //$NON-NLS-1$
+        assertTrue(MetadataTypeNames.isDynamicListKind("DynamicList")); //$NON-NLS-1$
+        assertTrue(MetadataTypeNames.isDynamicListKind("dynamiclist")); //$NON-NLS-1$
         // DinamicheskijSpisok = DynamicList
-        assertTrue(MetadataTypeBuilder.isDynamicListKind(new String(new int[] {0x0414, 0x0438, 0x043d,
+        assertTrue(MetadataTypeNames.isDynamicListKind(new String(new int[] {0x0414, 0x0438, 0x043d,
             0x0430, 0x043c, 0x0438, 0x0447, 0x0435, 0x0441, 0x043a, 0x0438, 0x0439, 0x0421, 0x043f,
             0x0438, 0x0441, 0x043e, 0x043a}, 0, 18)));
-        assertFalse(MetadataTypeBuilder.isDynamicListKind("ValueList")); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.isDynamicListKind(null));
+        assertFalse(MetadataTypeNames.isDynamicListKind("ValueList")); //$NON-NLS-1$
+        assertFalse(MetadataTypeNames.isDynamicListKind(null));
     }
 
     @Test
@@ -2117,7 +2117,7 @@ public class MetadataTypeBuilderTest
         String producedSuffix, String featureName)
     {
         MetadataTypeBuilder.ProducedTypeKind split =
-            MetadataTypeBuilder.splitProducedTypeKind(kind);
+            MetadataTypeSplit.splitProducedTypeKind(kind);
         assertNotNull(kind, split);
         assertEquals(kind, prefix, split.prefix);
         assertEquals(kind, englishMetadataType, split.englishMetadataType);
@@ -2129,7 +2129,7 @@ public class MetadataTypeBuilderTest
         String producedSuffix, String featureName)
     {
         MetadataTypeBuilder.ProducedTypeKind split =
-            MetadataTypeBuilder.splitProducedTypeKind(kind);
+            MetadataTypeSplit.splitProducedTypeKind(kind);
         assertNotNull(kind, split);
         assertEquals(kind, prefix, split.prefix);
         assertFalse(kind, split.hasKnownMetadataType());
@@ -2223,17 +2223,17 @@ public class MetadataTypeBuilderTest
     public void testTheSameSingleTypeComparesEqual()
     {
         assertTrue("a valueType write that lands the very same type is not a retype", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(describing("CatalogObject.Goods"), //$NON-NLS-1$
+            MetadataTypeComparison.describesSameType(describing("CatalogObject.Goods"), //$NON-NLS-1$
                 describing("CatalogObject.Goods"))); //$NON-NLS-1$
     }
 
     @Test
     public void testADifferentTypeNameComparesDifferent()
     {
-        assertFalse(MetadataTypeBuilder.describesSameType(describing("CatalogObject.Goods"), //$NON-NLS-1$
+        assertFalse(MetadataTypeComparison.describesSameType(describing("CatalogObject.Goods"), //$NON-NLS-1$
             describing("String"))); //$NON-NLS-1$
         assertFalse("the head matching is not enough - the object is part of the name", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(describing("CatalogRef.Goods"), //$NON-NLS-1$
+            MetadataTypeComparison.describesSameType(describing("CatalogRef.Goods"), //$NON-NLS-1$
                 describing("CatalogRef.Partners"))); //$NON-NLS-1$
     }
 
@@ -2242,35 +2242,35 @@ public class MetadataTypeBuilderTest
     public void testStringQualifiersAreCompared()
     {
         assertFalse("a shorter string truncates stored values", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(string(10, false), string(9, false)));
+            MetadataTypeComparison.describesSameType(string(10, false), string(9, false)));
         assertFalse("variable vs fixed length is a different type", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(string(10, false), string(10, true)));
+            MetadataTypeComparison.describesSameType(string(10, false), string(10, true)));
         assertFalse("a String written with NO length is not a stored String(10)", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(string(10, false), describing("String"))); //$NON-NLS-1$
-        assertTrue(MetadataTypeBuilder.describesSameType(string(10, true), string(10, true)));
+            MetadataTypeComparison.describesSameType(string(10, false), describing("String"))); //$NON-NLS-1$
+        assertTrue(MetadataTypeComparison.describesSameType(string(10, true), string(10, true)));
     }
 
     @Test
     public void testNumberQualifiersAreCompared()
     {
         assertFalse("precision decides how much fits", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(number(10, 2, false), number(8, 2, false)));
+            MetadataTypeComparison.describesSameType(number(10, 2, false), number(8, 2, false)));
         assertFalse("scale decides the fractional digits", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(number(10, 2, false), number(10, 0, false)));
+            MetadataTypeComparison.describesSameType(number(10, 2, false), number(10, 0, false)));
         assertFalse("non-negative refuses half the range", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(number(10, 2, false), number(10, 2, true)));
-        assertTrue(MetadataTypeBuilder.describesSameType(number(10, 2, true), number(10, 2, true)));
+            MetadataTypeComparison.describesSameType(number(10, 2, false), number(10, 2, true)));
+        assertTrue(MetadataTypeComparison.describesSameType(number(10, 2, true), number(10, 2, true)));
     }
 
     @Test
     public void testDateCompositionIsCompared()
     {
         assertFalse("a Date drops the time part of a DateTime", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(date(DateFractions.DATE_TIME),
+            MetadataTypeComparison.describesSameType(date(DateFractions.DATE_TIME),
                 date(DateFractions.DATE)));
-        assertFalse(MetadataTypeBuilder.describesSameType(date(DateFractions.DATE),
+        assertFalse(MetadataTypeComparison.describesSameType(date(DateFractions.DATE),
             date(DateFractions.TIME)));
-        assertTrue(MetadataTypeBuilder.describesSameType(date(DateFractions.DATE_TIME),
+        assertTrue(MetadataTypeComparison.describesSameType(date(DateFractions.DATE_TIME),
             date(DateFractions.DATE_TIME)));
     }
 
@@ -2285,22 +2285,22 @@ public class MetadataTypeBuilderTest
         BinaryQualifiers binary = McoreFactory.eINSTANCE.createBinaryQualifiers();
         binary.setLength(1024);
         stored.setBinaryQualifiers(binary);
-        assertFalse(MetadataTypeBuilder.describesSameType(stored, describing("ValueStorage"))); //$NON-NLS-1$
+        assertFalse(MetadataTypeComparison.describesSameType(stored, describing("ValueStorage"))); //$NON-NLS-1$
     }
 
     @Test
     public void testACompositeTypeIsComparedMemberByMemberAndInORDER()
     {
-        assertTrue(MetadataTypeBuilder.describesSameType(describing("String", "Number"), //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(MetadataTypeComparison.describesSameType(describing("String", "Number"), //$NON-NLS-1$ //$NON-NLS-2$
             describing("String", "Number"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("the ORDER of the types is part of the description", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(describing("String", "Number"), //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataTypeComparison.describesSameType(describing("String", "Number"), //$NON-NLS-1$ //$NON-NLS-2$
                 describing("Number", "String"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("dropping one member of a composite drops its values", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(describing("String", "Number"), //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataTypeComparison.describesSameType(describing("String", "Number"), //$NON-NLS-1$ //$NON-NLS-2$
                 describing("String"))); //$NON-NLS-1$
         assertFalse("and adding one is a retype too", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(describing("String"), //$NON-NLS-1$
+            MetadataTypeComparison.describesSameType(describing("String"), //$NON-NLS-1$
                 describing("String", "Number"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -2308,9 +2308,9 @@ public class MetadataTypeBuilderTest
     @Test
     public void testDefinedTypesAreComparedByName()
     {
-        assertTrue(MetadataTypeBuilder.describesSameType(definedType("MoneyAmount"), //$NON-NLS-1$
+        assertTrue(MetadataTypeComparison.describesSameType(definedType("MoneyAmount"), //$NON-NLS-1$
             definedType("MoneyAmount"))); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.describesSameType(definedType("MoneyAmount"), //$NON-NLS-1$
+        assertFalse(MetadataTypeComparison.describesSameType(definedType("MoneyAmount"), //$NON-NLS-1$
             definedType("Quantity"))); //$NON-NLS-1$
     }
 
@@ -2323,10 +2323,10 @@ public class MetadataTypeBuilderTest
     public void testAnUnresolvedProxyNeverComparesEqual()
     {
         assertFalse("two unreadable proxies are not evidence of an unchanged type", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(unresolvedProxy(), unresolvedProxy()));
-        assertFalse(MetadataTypeBuilder.describesSameType(unresolvedProxy(),
+            MetadataTypeComparison.describesSameType(unresolvedProxy(), unresolvedProxy()));
+        assertFalse(MetadataTypeComparison.describesSameType(unresolvedProxy(),
             describing("CatalogRef.Goods"))); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.describesSameType(describing("CatalogRef.Goods"), //$NON-NLS-1$
+        assertFalse(MetadataTypeComparison.describesSameType(describing("CatalogRef.Goods"), //$NON-NLS-1$
             unresolvedProxy()));
     }
 
@@ -2338,7 +2338,7 @@ public class MetadataTypeBuilderTest
         nameless.getTypes().add(McoreFactory.eINSTANCE.createType());
         TypeDescription other = McoreFactory.eINSTANCE.createTypeDescription();
         other.getTypes().add(McoreFactory.eINSTANCE.createType());
-        assertFalse(MetadataTypeBuilder.describesSameType(nameless, other));
+        assertFalse(MetadataTypeComparison.describesSameType(nameless, other));
     }
 
     /**
@@ -2350,13 +2350,13 @@ public class MetadataTypeBuilderTest
     public void testNothingIsEqualByDefault()
     {
         assertFalse("two empty descriptions say nothing about each other", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(McoreFactory.eINSTANCE.createTypeDescription(),
+            MetadataTypeComparison.describesSameType(McoreFactory.eINSTANCE.createTypeDescription(),
                 McoreFactory.eINSTANCE.createTypeDescription()));
         assertFalse("an attribute with no stored type is not the type about to be written", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType(null, describing("String"))); //$NON-NLS-1$
-        assertFalse(MetadataTypeBuilder.describesSameType(describing("String"), null)); //$NON-NLS-1$
+            MetadataTypeComparison.describesSameType(null, describing("String"))); //$NON-NLS-1$
+        assertFalse(MetadataTypeComparison.describesSameType(describing("String"), null)); //$NON-NLS-1$
         assertFalse("and neither is something that is not a TypeDescription at all", //$NON-NLS-1$
-            MetadataTypeBuilder.describesSameType("String", describing("String"))); //$NON-NLS-1$ //$NON-NLS-2$
+            MetadataTypeComparison.describesSameType("String", describing("String"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** A {@code TypeDescription} naming each of {@code typeNames}, in order. */

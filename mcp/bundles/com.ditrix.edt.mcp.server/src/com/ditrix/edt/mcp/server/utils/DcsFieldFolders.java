@@ -44,6 +44,12 @@ final class DcsFieldFolders
         if (dataSet == null || field == null) return null;
         String path = key(field);
         if (path == null || path.isEmpty()) return null;
+        return bestParent(dataSet, field, path);
+    }
+
+    private static DataCompositionSchemaDataSetFieldFolder bestParent(DataSet dataSet,
+        DataSetField field, String path)
+    {
         DataCompositionSchemaDataSetFieldFolder best = null;
         int bestLength = -1;
         for (DataSetField candidate : dataSet.getFields())

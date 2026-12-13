@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.MetadataPropertyTypePreparation;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
 
 import static org.junit.Assert.assertEquals;
@@ -66,10 +67,10 @@ public class ModifyMetadataToolDefinedTypeTest
         assertSame(McorePackage.Literals.TYPE_DESCRIPTION, type.getEType());
 
         assertSame(MetadataTypeBuilder.TypeTarget.DEFINED_TYPE,
-            MetadataPropertyApplier.typeTargetForFeature(MetadataTypeBuilder.TypeTarget.METADATA, type));
+            MetadataPropertyTypePreparation.typeTargetForFeature(MetadataTypeBuilder.TypeTarget.METADATA, type));
         assertSame("a form member's context keeps its own target", //$NON-NLS-1$
             MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE,
-            MetadataPropertyApplier.typeTargetForFeature(MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE, type));
+            MetadataPropertyTypePreparation.typeTargetForFeature(MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE, type));
     }
 
     @Test
@@ -92,7 +93,7 @@ public class ModifyMetadataToolDefinedTypeTest
                     continue;
                 }
                 assertSame(classifier.getName() + "." + feature.getName(), expectedRoute(feature), //$NON-NLS-1$
-                    MetadataPropertyApplier.typeTargetForFeature(MetadataTypeBuilder.TypeTarget.METADATA, feature));
+                    MetadataPropertyTypePreparation.typeTargetForFeature(MetadataTypeBuilder.TypeTarget.METADATA, feature));
                 checked++;
             }
         }

@@ -206,6 +206,11 @@ public enum ComparisonNodeState
         {
             return decodeOneSided(node.getNodeSide(), node.isAncestorObjectExists());
         }
+        return decodeMatched(flags);
+    }
+
+    private static ComparisonNodeState decodeMatched(ComparisonFlags flags)
+    {
         boolean changedOnMain = flags.hasChanged(ComparisonSide.COMMON_ANCESTOR, ComparisonSide.MAIN);
         boolean changedOnOther =
             flags.hasChanged(ComparisonSide.COMMON_ANCESTOR, ComparisonSide.OTHER);

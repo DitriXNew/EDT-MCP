@@ -15,7 +15,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.utils.WorkmateGateway.GatewayException;
 
 /**
  * The publisher runs next to an OPTIONAL plugin, so its contract is that a missing or

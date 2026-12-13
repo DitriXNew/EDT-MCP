@@ -12,6 +12,7 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -71,17 +72,17 @@ public class MutationAdmissionToolWaitBudgetTest
     @Test
     public void anErrorAfterAdmissionSaysTheOutcomeIsUnknownAndACommitOutranksIt()
     {
-        String plain = ToolResult.markErrorAfterAdmittedMutation(ToolResult.error("interrupted").toJson()); //$NON-NLS-1$
+        String plain = MutationMarkers.markErrorAfterAdmittedMutation(ToolResult.error("interrupted").toJson()); //$NON-NLS-1$
         JsonObject json = JsonParser.parseString(plain).getAsJsonObject();
         assertTrue(json.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
         assertTrue(json.get("error").getAsString().endsWith(McpConstants.OUTCOME_UNKNOWN)); //$NON-NLS-1$
-        String committed = ToolResult.markErrorAfterAdmittedMutation(
+        String committed = MutationMarkers.markErrorAfterAdmittedMutation(
             ToolResult.errorAfterMutation("exported late").toJson()); //$NON-NLS-1$
         JsonObject kept = JsonParser.parseString(committed).getAsJsonObject();
         assertFalse(kept.has("mutationOutcomeUnknown")); //$NON-NLS-1$
         assertFalse(kept.get("error").getAsString().contains(McpConstants.OUTCOME_UNKNOWN)); //$NON-NLS-1$
         String success = ToolResult.success().toJson();
-        assertEquals(success, ToolResult.markErrorAfterAdmittedMutation(success));
+        assertEquals(success, MutationMarkers.markErrorAfterAdmittedMutation(success));
     }
 
     @Test

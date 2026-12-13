@@ -16,7 +16,6 @@ import java.util.function.Supplier;
 import com._1c.g5.v8.dt.core.lifecycle.ProjectContext;
 import com._1c.g5.v8.dt.lifecycle.ILifecycleContext;
 import com._1c.g5.v8.dt.lifecycle.ServiceState;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * One plugin-owned lifecycle journal, independent of orchestrator service replacements. It is plain
@@ -85,7 +84,7 @@ public final class ProjectRestartEvidence implements AutoCloseable
      */
     public static String forProject(String scopeProject)
     {
-        Activator activator = Activator.getDefault();
+        EdtAccess.Projects activator = EdtAccess.projects();
         ProjectRestartEvidence journal = activator == null ? null : activator.getProjectRestartEvidence();
         if (journal == null || scopeProject == null || scopeProject.isEmpty())
         {

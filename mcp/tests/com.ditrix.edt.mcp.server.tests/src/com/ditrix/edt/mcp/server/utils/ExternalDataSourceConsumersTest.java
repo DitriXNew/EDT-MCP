@@ -108,7 +108,7 @@ public class ExternalDataSourceConsumersTest
             var item = new JsonObject();
             item.addProperty("kind", "Ref");
             item.addProperty("ref", address);
-            String refusal = MetadataTypeBuilder.addType(McoreFactory.eINSTANCE.createTypeDescription(), item,
+            String refusal = MetadataTypeDispatch.addType(McoreFactory.eINSTANCE.createTypeDescription(), item,
                 "Ref", null, f.config, false, MetadataTypeBuilder.TypeTarget.METADATA);
             assertNotNull(refusal);
             assertTrue(refusal, refusal.contains("Metadata type assignment does not support ExternalDataSource members"));
@@ -135,7 +135,7 @@ public class ExternalDataSourceConsumersTest
             TABLE + ".Template.Print"));
     }
 
-    @Test public void formMainTableResolutionCanReadTheTablesOwnDerivedView() throws Exception
+    @Test public void formMainTableResolutionCanReadTheTablesOwnDerivedView()
     {
         var feature = MdClassPackage.Literals.TABLE__DB_VIEW_DEFS;
         EClass type = feature.getEReferenceType();
@@ -147,8 +147,7 @@ public class ExternalDataSourceConsumersTest
         EObject view = mock(EObject.class);
         when(defs.eGet(mainFeature)).thenReturn(view);
         f.table.eSet(feature, defs);
-        assertSame(view, invoke(FormElementWriter.class, "resolveMainTableDbView",
-            new Class<?>[] { Configuration.class, String.class }, f.config, TABLE));
+        assertSame(view, FormDynamicListWriter.resolveMainTableDbView(f.config, TABLE));
     }
 
     @Test public void configurationAndSubsystemGrammarsKeepTheirOwnBoundaries()

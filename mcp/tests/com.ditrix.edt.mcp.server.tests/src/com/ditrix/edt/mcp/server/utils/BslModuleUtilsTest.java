@@ -48,7 +48,7 @@ public class BslModuleUtilsTest
             "// Doc line",                  // 1 //$NON-NLS-1$
             "Procedure A() EndProcedure");  // 2 //$NON-NLS-1$
         // declaration on line 2 → comment block starts at line 1
-        assertEquals(1, BslModuleUtils.findDocCommentStartLine(lines, 2));
+        assertEquals(1, BslPreamble.findDocCommentStartLine(lines, 2));
     }
 
     @Test
@@ -59,7 +59,7 @@ public class BslModuleUtilsTest
             "",                             // 2 (blank) //$NON-NLS-1$
             "Procedure A() EndProcedure");  // 3 //$NON-NLS-1$
         // blank line ends the block → no adjacent comment → returns declaration line
-        assertEquals(3, BslModuleUtils.findDocCommentStartLine(lines, 3));
+        assertEquals(3, BslPreamble.findDocCommentStartLine(lines, 3));
     }
 
     @Test
@@ -70,7 +70,7 @@ public class BslModuleUtilsTest
             "// Line two",                  // 2 //$NON-NLS-1$
             "// Line three",                // 3 //$NON-NLS-1$
             "Procedure A() EndProcedure");  // 4 //$NON-NLS-1$
-        assertEquals(1, BslModuleUtils.findDocCommentStartLine(lines, 4));
+        assertEquals(1, BslPreamble.findDocCommentStartLine(lines, 4));
     }
 
     @Test
@@ -83,7 +83,7 @@ public class BslModuleUtilsTest
             "// Near two",                  // 4 //$NON-NLS-1$
             "Procedure A() EndProcedure");  // 5 //$NON-NLS-1$
         // only the part contiguous to the declaration (lines 3-4) counts
-        assertEquals(3, BslModuleUtils.findDocCommentStartLine(lines, 5));
+        assertEquals(3, BslPreamble.findDocCommentStartLine(lines, 5));
     }
 
     @Test
@@ -92,7 +92,7 @@ public class BslModuleUtilsTest
         List<String> lines = List.of(
             "Procedure Before() EndProcedure", // 1 //$NON-NLS-1$
             "Procedure A() EndProcedure");      // 2 //$NON-NLS-1$
-        assertEquals(2, BslModuleUtils.findDocCommentStartLine(lines, 2));
+        assertEquals(2, BslPreamble.findDocCommentStartLine(lines, 2));
     }
 
     @Test
@@ -100,13 +100,13 @@ public class BslModuleUtilsTest
     {
         List<String> lines = List.of(
             "Procedure A() EndProcedure");  // 1 //$NON-NLS-1$
-        assertEquals(1, BslModuleUtils.findDocCommentStartLine(lines, 1));
+        assertEquals(1, BslPreamble.findDocCommentStartLine(lines, 1));
     }
 
     @Test
     public void testStartLineNullSourceReturnsDeclarationLine()
     {
-        assertEquals(5, BslModuleUtils.findDocCommentStartLine(null, 5));
+        assertEquals(5, BslPreamble.findDocCommentStartLine(null, 5));
     }
 
     @Test
@@ -115,7 +115,7 @@ public class BslModuleUtilsTest
         List<String> lines = List.of(
             "    // Indented doc",          // 1 (leading whitespace) //$NON-NLS-1$
             "Procedure A() EndProcedure");  // 2 //$NON-NLS-1$
-        assertEquals(1, BslModuleUtils.findDocCommentStartLine(lines, 2));
+        assertEquals(1, BslPreamble.findDocCommentStartLine(lines, 2));
     }
 
     // ========== extractDocCommentText ==========
@@ -126,7 +126,7 @@ public class BslModuleUtilsTest
         List<String> lines = List.of(
             "// Hello world",               // 1 //$NON-NLS-1$
             "Procedure A() EndProcedure");  // 2 //$NON-NLS-1$
-        assertEquals("Hello world", BslModuleUtils.extractDocCommentText(lines, 2));
+        assertEquals("Hello world", BslPreamble.extractDocCommentText(lines, 2));
     }
 
     @Test
@@ -136,7 +136,7 @@ public class BslModuleUtilsTest
             "// Line one",                  // 1 //$NON-NLS-1$
             "// Line two",                  // 2 //$NON-NLS-1$
             "Procedure A() EndProcedure");  // 3 //$NON-NLS-1$
-        assertEquals("Line one Line two", BslModuleUtils.extractDocCommentText(lines, 3));
+        assertEquals("Line one Line two", BslPreamble.extractDocCommentText(lines, 3));
     }
 
     @Test
@@ -146,7 +146,7 @@ public class BslModuleUtilsTest
             "// Doc line",                  // 1 //$NON-NLS-1$
             "",                             // 2 (blank) //$NON-NLS-1$
             "Procedure A() EndProcedure");  // 3 //$NON-NLS-1$
-        assertNull(BslModuleUtils.extractDocCommentText(lines, 3));
+        assertNull(BslPreamble.extractDocCommentText(lines, 3));
     }
 
     @Test
@@ -158,7 +158,7 @@ public class BslModuleUtilsTest
             "// Near one",                  // 3 //$NON-NLS-1$
             "// Near two",                  // 4 //$NON-NLS-1$
             "Procedure A() EndProcedure");  // 5 //$NON-NLS-1$
-        assertEquals("Near one Near two", BslModuleUtils.extractDocCommentText(lines, 5));
+        assertEquals("Near one Near two", BslPreamble.extractDocCommentText(lines, 5));
     }
 
     @Test
@@ -166,7 +166,7 @@ public class BslModuleUtilsTest
     {
         List<String> lines = List.of(
             "Procedure A() EndProcedure");  // 1 //$NON-NLS-1$
-        assertNull(BslModuleUtils.extractDocCommentText(lines, 1));
+        assertNull(BslPreamble.extractDocCommentText(lines, 1));
     }
 
     @Test
@@ -176,13 +176,13 @@ public class BslModuleUtilsTest
             "//NoSpace",                    // 1 //$NON-NLS-1$
             "Procedure A() EndProcedure");  // 2 //$NON-NLS-1$
         // only the "//" is stripped; no optional space to drop
-        assertEquals("NoSpace", BslModuleUtils.extractDocCommentText(lines, 2));
+        assertEquals("NoSpace", BslPreamble.extractDocCommentText(lines, 2));
     }
 
     @Test
     public void testExtractTextNullSourceIsNull()
     {
-        assertNull(BslModuleUtils.extractDocCommentText(null, 5));
+        assertNull(BslPreamble.extractDocCommentText(null, 5));
     }
 
     @Test
@@ -193,7 +193,7 @@ public class BslModuleUtilsTest
         List<String> lines = List.of(
             "// Doc above nothing",          // 1 //$NON-NLS-1$
             "Procedure A() EndProcedure");   // 2 //$NON-NLS-1$
-        assertNull(BslModuleUtils.extractDocCommentText(lines, 1));
+        assertNull(BslPreamble.extractDocCommentText(lines, 1));
     }
 
     @Test
@@ -203,7 +203,7 @@ public class BslModuleUtilsTest
         List<String> lines = List.of(
             "// see http://example",         // 1 //$NON-NLS-1$
             "Procedure A() EndProcedure");   // 2 //$NON-NLS-1$
-        assertEquals("see http://example", BslModuleUtils.extractDocCommentText(lines, 2)); //$NON-NLS-1$
+        assertEquals("see http://example", BslPreamble.extractDocCommentText(lines, 2)); //$NON-NLS-1$
     }
 
     @Test
@@ -215,7 +215,7 @@ public class BslModuleUtilsTest
             "//",                            // 2 (empty comment body) //$NON-NLS-1$
             "// Third",                      // 3 //$NON-NLS-1$
             "Procedure A() EndProcedure");   // 4 //$NON-NLS-1$
-        assertEquals("First  Third", BslModuleUtils.extractDocCommentText(lines, 4)); //$NON-NLS-1$
+        assertEquals("First  Third", BslPreamble.extractDocCommentText(lines, 4)); //$NON-NLS-1$
     }
 
     // ========== findDocCommentStartLine — boundary branches ==========
@@ -227,13 +227,13 @@ public class BslModuleUtilsTest
         List<String> lines = List.of(
             "// Doc line",                  // 1 //$NON-NLS-1$
             "Procedure A() EndProcedure");  // 2 //$NON-NLS-1$
-        assertEquals(0, BslModuleUtils.findDocCommentStartLine(lines, 0));
+        assertEquals(0, BslPreamble.findDocCommentStartLine(lines, 0));
     }
 
     @Test
     public void testStartLineNegativeDeclarationLineReturnedAsIs()
     {
-        assertEquals(-3, BslModuleUtils.findDocCommentStartLine(null, -3));
+        assertEquals(-3, BslPreamble.findDocCommentStartLine(null, -3));
     }
 
     @Test
@@ -244,7 +244,7 @@ public class BslModuleUtilsTest
             "// distant doc",               // 1 //$NON-NLS-1$
             "Var Counter;",                 // 2 (code, breaks adjacency) //$NON-NLS-1$
             "Procedure A() EndProcedure");  // 3 //$NON-NLS-1$
-        assertEquals(3, BslModuleUtils.findDocCommentStartLine(lines, 3));
+        assertEquals(3, BslPreamble.findDocCommentStartLine(lines, 3));
     }
 
     // ========== findMethodViaText / buildTextMethodNotFoundResponse ==========
@@ -841,7 +841,7 @@ public class BslModuleUtilsTest
     @Test
     public void testBuildTextMethodNotFoundResponse()
     {
-        String r = BslModuleUtils.buildTextMethodNotFoundResponse(
+        String r = BslMethodDescription.buildTextMethodNotFoundResponse(
             "Foo", "CommonModules/X/Module.bsl", List.of("Alpha", "Beta")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertTrue(r.contains("Method 'Foo' not found in CommonModules/X/Module.bsl")); //$NON-NLS-1$
         assertTrue(r.contains("**Available methods** (2)")); //$NON-NLS-1$
@@ -852,7 +852,7 @@ public class BslModuleUtilsTest
     @Test
     public void testBuildTextMethodNotFoundResponseEmptyListReportsZero()
     {
-        String r = BslModuleUtils.buildTextMethodNotFoundResponse(
+        String r = BslMethodDescription.buildTextMethodNotFoundResponse(
             "Foo", "CommonModules/X/Module.bsl", List.of()); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(r.contains("Method 'Foo' not found in CommonModules/X/Module.bsl")); //$NON-NLS-1$
         assertTrue(r.contains("**Available methods** (0)")); //$NON-NLS-1$
@@ -866,7 +866,7 @@ public class BslModuleUtilsTest
         // read_method_source / go_to_definition clients match this text: pin it whole.
         assertEquals("Error: Method 'Foo' not found in CommonModules/X/Module.bsl\n\n" //$NON-NLS-1$
             + "**Available methods** (2):\n\n- Alpha\n- Beta\n", //$NON-NLS-1$
-            BslModuleUtils.buildTextMethodNotFoundResponse(
+            BslMethodDescription.buildTextMethodNotFoundResponse(
                 "Foo", "CommonModules/X/Module.bsl", List.of("Alpha", "Beta"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
@@ -875,7 +875,7 @@ public class BslModuleUtilsTest
     {
         assertEquals("Error: Methods 'Zed', 'Foo' not found in CommonModules/X/Module.bsl\n\n" //$NON-NLS-1$
             + "**Available methods** (1):\n\n- Alpha\n", //$NON-NLS-1$
-            BslModuleUtils.buildMethodsNotFoundResponse(List.of("Zed", "Foo"), //$NON-NLS-1$ //$NON-NLS-2$
+            BslMethodDescription.buildMethodsNotFoundResponse(List.of("Zed", "Foo"), //$NON-NLS-1$ //$NON-NLS-2$
                 "CommonModules/X/Module.bsl", List.of("Alpha"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -893,7 +893,7 @@ public class BslModuleUtilsTest
         when(project.getFile(any(IPath.class))).thenReturn(srcFile);
         when(srcFile.exists()).thenReturn(true);
 
-        IFile result = BslModuleUtils.resolveModuleFile(project, "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$
+        IFile result = BslModuleFiles.resolveModuleFile(project, "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$
 
         assertSame("must resolve under src/ when the file exists there", srcFile, result); //$NON-NLS-1$
     }
@@ -914,7 +914,7 @@ public class BslModuleUtilsTest
         when(candidate.exists()).thenReturn(true);
         when(project.members()).thenReturn(new IResource[] {otherFolder});
 
-        IFile result = BslModuleUtils.resolveModuleFile(project, "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$
+        IFile result = BslModuleFiles.resolveModuleFile(project, "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$
 
         assertSame("must fall back to the non-src folder holding the module", candidate, result); //$NON-NLS-1$
     }
@@ -928,7 +928,7 @@ public class BslModuleUtilsTest
         when(srcFile.exists()).thenReturn(false);
         when(project.members()).thenReturn(new IResource[0]);
 
-        IFile result = BslModuleUtils.resolveModuleFile(project, "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$
+        IFile result = BslModuleFiles.resolveModuleFile(project, "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$
 
         assertSame("must return the conventional src/ handle when nothing matches", srcFile, result); //$NON-NLS-1$
     }
@@ -937,13 +937,13 @@ public class BslModuleUtilsTest
     public void testResolveModuleFileNullModulePathIsNull()
     {
         // the empty/null modulePath guard returns before the project is dereferenced
-        assertNull(BslModuleUtils.resolveModuleFile(null, null));
+        assertNull(BslModuleFiles.resolveModuleFile(null, null));
     }
 
     @Test
     public void testResolveModuleFileEmptyModulePathIsNull()
     {
-        assertNull(BslModuleUtils.resolveModuleFile(null, "")); //$NON-NLS-1$
+        assertNull(BslModuleFiles.resolveModuleFile(null, "")); //$NON-NLS-1$
     }
 
     @Test
@@ -951,7 +951,7 @@ public class BslModuleUtilsTest
     {
         // an absolute path takes the workspace-lookup branch; a path that maps to no
         // workspace file yields an empty result array → null (no project access needed)
-        IFile result = BslModuleUtils.resolveModuleFile(
+        IFile result = BslModuleFiles.resolveModuleFile(
             null, "C:\\nonexistent\\path\\does\\not\\exist\\Module.bsl"); //$NON-NLS-1$
         assertNull(result);
     }
@@ -961,7 +961,7 @@ public class BslModuleUtilsTest
     {
         // the absolute-path branch is taken BEFORE the project null-check, so a null
         // project is tolerated when the path is absolute
-        IFile result = BslModuleUtils.resolveModuleFile(
+        IFile result = BslModuleFiles.resolveModuleFile(
             null, "/var/tmp/missing/Module.bsl"); //$NON-NLS-1$
         assertNull(result);
     }
@@ -971,7 +971,7 @@ public class BslModuleUtilsTest
     {
         // a relative path with a null project: the absolute heuristic fails, then the
         // project null-guard returns null
-        assertNull(BslModuleUtils.resolveModuleFile(null, "CommonModules/Foo/Module.bsl")); //$NON-NLS-1$
+        assertNull(BslModuleFiles.resolveModuleFile(null, "CommonModules/Foo/Module.bsl")); //$NON-NLS-1$
     }
 
     // ========== looksLikeAbsolutePath ==========
@@ -979,65 +979,65 @@ public class BslModuleUtilsTest
     @Test
     public void testLooksLikeAbsolutePathNullIsFalse()
     {
-        assertFalse(BslModuleUtils.looksLikeAbsolutePath(null));
+        assertFalse(BslModuleFiles.looksLikeAbsolutePath(null));
     }
 
     @Test
     public void testLooksLikeAbsolutePathEmptyIsFalse()
     {
-        assertFalse(BslModuleUtils.looksLikeAbsolutePath("")); //$NON-NLS-1$
+        assertFalse(BslModuleFiles.looksLikeAbsolutePath("")); //$NON-NLS-1$
     }
 
     @Test
     public void testLooksLikeAbsolutePathForwardSlashIsTrue()
     {
-        assertTrue(BslModuleUtils.looksLikeAbsolutePath("/home/user/Module.bsl")); //$NON-NLS-1$
+        assertTrue(BslModuleFiles.looksLikeAbsolutePath("/home/user/Module.bsl")); //$NON-NLS-1$
     }
 
     @Test
     public void testLooksLikeAbsolutePathBackslashIsTrue()
     {
-        assertTrue(BslModuleUtils.looksLikeAbsolutePath("\\\\server\\share\\Module.bsl")); //$NON-NLS-1$
+        assertTrue(BslModuleFiles.looksLikeAbsolutePath("\\\\server\\share\\Module.bsl")); //$NON-NLS-1$
     }
 
     @Test
     public void testLooksLikeAbsolutePathWindowsDriveIsTrue()
     {
-        assertTrue(BslModuleUtils.looksLikeAbsolutePath("C:\\projects\\Module.bsl")); //$NON-NLS-1$
+        assertTrue(BslModuleFiles.looksLikeAbsolutePath("C:\\projects\\Module.bsl")); //$NON-NLS-1$
     }
 
     @Test
     public void testLooksLikeAbsolutePathRelativeIsFalse()
     {
-        assertFalse(BslModuleUtils.looksLikeAbsolutePath("CommonModules/Foo/Module.bsl")); //$NON-NLS-1$
+        assertFalse(BslModuleFiles.looksLikeAbsolutePath("CommonModules/Foo/Module.bsl")); //$NON-NLS-1$
     }
 
     @Test
     public void testLooksLikeAbsolutePathSingleCharIsFalse()
     {
         // length < 2 and not starting with a slash → cannot be a drive prefix
-        assertFalse(BslModuleUtils.looksLikeAbsolutePath("C")); //$NON-NLS-1$
+        assertFalse(BslModuleFiles.looksLikeAbsolutePath("C")); //$NON-NLS-1$
     }
 
     @Test
     public void testLooksLikeAbsolutePathColonAsSecondCharIsTrue()
     {
         // the heuristic only inspects the second char for a colon (drive-like)
-        assertTrue(BslModuleUtils.looksLikeAbsolutePath("z:")); //$NON-NLS-1$
+        assertTrue(BslModuleFiles.looksLikeAbsolutePath("z:")); //$NON-NLS-1$
     }
 
     @Test
     public void testLooksLikeAbsolutePathLeadingBackslashIsTrue()
     {
         // a single leading backslash is enough (not only the UNC double form)
-        assertTrue(BslModuleUtils.looksLikeAbsolutePath("\\relative\\Module.bsl")); //$NON-NLS-1$
+        assertTrue(BslModuleFiles.looksLikeAbsolutePath("\\relative\\Module.bsl")); //$NON-NLS-1$
     }
 
     @Test
     public void testLooksLikeAbsolutePathTwoCharNonColonIsFalse()
     {
         // length >= 2 but the second char is not a colon → not drive-like
-        assertFalse(BslModuleUtils.looksLikeAbsolutePath("ab")); //$NON-NLS-1$
+        assertFalse(BslModuleFiles.looksLikeAbsolutePath("ab")); //$NON-NLS-1$
     }
 
     // ========== extractModulePath ==========
@@ -1045,14 +1045,14 @@ public class BslModuleUtilsTest
     @Test
     public void testExtractModulePathNullReturnsUnknown()
     {
-        assertEquals("Unknown module", BslModuleUtils.extractModulePath(null)); //$NON-NLS-1$
+        assertEquals("Unknown module", BslModuleFiles.extractModulePath(null)); //$NON-NLS-1$
     }
 
     @Test
     public void testExtractModulePathStripsSrcPrefix()
     {
         assertEquals("CommonModules/Foo/Module.bsl", //$NON-NLS-1$
-            BslModuleUtils.extractModulePath("MyProject/src/CommonModules/Foo/Module.bsl")); //$NON-NLS-1$
+            BslModuleFiles.extractModulePath("MyProject/src/CommonModules/Foo/Module.bsl")); //$NON-NLS-1$
     }
 
     @Test
@@ -1060,7 +1060,7 @@ public class BslModuleUtilsTest
     {
         // no "/src/" segment → the path is returned unchanged
         assertEquals("CommonModules/Foo/Module.bsl", //$NON-NLS-1$
-            BslModuleUtils.extractModulePath("CommonModules/Foo/Module.bsl")); //$NON-NLS-1$
+            BslModuleFiles.extractModulePath("CommonModules/Foo/Module.bsl")); //$NON-NLS-1$
     }
 
     @Test
@@ -1068,7 +1068,7 @@ public class BslModuleUtilsTest
     {
         // indexOf finds the first "/src/"; the remainder (including a later src/) is kept
         assertEquals("a/src/b/Module.bsl", //$NON-NLS-1$
-            BslModuleUtils.extractModulePath("Proj/src/a/src/b/Module.bsl")); //$NON-NLS-1$
+            BslModuleFiles.extractModulePath("Proj/src/a/src/b/Module.bsl")); //$NON-NLS-1$
     }
 
     // ========== findRegionForLine ==========
@@ -1076,7 +1076,7 @@ public class BslModuleUtilsTest
     @Test
     public void testFindRegionNullLinesIsNull()
     {
-        assertNull(BslModuleUtils.findRegionForLine(null, 1));
+        assertNull(BslRegions.findRegionForLine(null, 1));
     }
 
     @Test
@@ -1085,7 +1085,7 @@ public class BslModuleUtilsTest
         List<String> lines = List.of(
             "#Region Public",               // 1 //$NON-NLS-1$
             "#EndRegion");                  // 2 //$NON-NLS-1$
-        assertNull(BslModuleUtils.findRegionForLine(lines, 0));
+        assertNull(BslRegions.findRegionForLine(lines, 0));
     }
 
     @Test
@@ -1095,7 +1095,7 @@ public class BslModuleUtilsTest
             "#Region Public",               // 1 //$NON-NLS-1$
             "Procedure A() EndProcedure",   // 2 //$NON-NLS-1$
             "#EndRegion");                  // 3 //$NON-NLS-1$
-        assertEquals("Public", BslModuleUtils.findRegionForLine(lines, 2)); //$NON-NLS-1$
+        assertEquals("Public", BslRegions.findRegionForLine(lines, 2)); //$NON-NLS-1$
     }
 
     @Test
@@ -1107,7 +1107,7 @@ public class BslModuleUtilsTest
             "SomeCode();",                  // 3 //$NON-NLS-1$
             "#EndRegion",                   // 4 //$NON-NLS-1$
             "#EndRegion");                  // 5 //$NON-NLS-1$
-        assertEquals("Inner", BslModuleUtils.findRegionForLine(lines, 3)); //$NON-NLS-1$
+        assertEquals("Inner", BslRegions.findRegionForLine(lines, 3)); //$NON-NLS-1$
     }
 
     @Test
@@ -1119,7 +1119,7 @@ public class BslModuleUtilsTest
             "#EndRegion",                   // 3 (closes Inner) //$NON-NLS-1$
             "Code();",                      // 4 //$NON-NLS-1$
             "#EndRegion");                  // 5 //$NON-NLS-1$
-        assertEquals("Outer", BslModuleUtils.findRegionForLine(lines, 4)); //$NON-NLS-1$
+        assertEquals("Outer", BslRegions.findRegionForLine(lines, 4)); //$NON-NLS-1$
     }
 
     @Test
@@ -1129,7 +1129,7 @@ public class BslModuleUtilsTest
             "Procedure A() EndProcedure",   // 1 (before any region) //$NON-NLS-1$
             "#Region Public",               // 2 //$NON-NLS-1$
             "#EndRegion");                  // 3 //$NON-NLS-1$
-        assertNull(BslModuleUtils.findRegionForLine(lines, 1));
+        assertNull(BslRegions.findRegionForLine(lines, 1));
     }
 
     @Test
@@ -1140,7 +1140,7 @@ public class BslModuleUtilsTest
             "#Region Inner",                // 2 (the region-start line itself) //$NON-NLS-1$
             "#EndRegion",                   // 3 //$NON-NLS-1$
             "#EndRegion");                  // 4 //$NON-NLS-1$
-        assertEquals("Inner", BslModuleUtils.findRegionForLine(lines, 2)); //$NON-NLS-1$
+        assertEquals("Inner", BslRegions.findRegionForLine(lines, 2)); //$NON-NLS-1$
     }
 
     @Test
@@ -1151,7 +1151,7 @@ public class BslModuleUtilsTest
             "Code();",                      // 2 //$NON-NLS-1$
             "  #\u041a\u043e\u043d\u0435\u0446\u041e\u0431\u043b\u0430\u0441\u0442\u0438"); // 3 #\u041a\u043e\u043d\u0435\u0446\u041e\u0431\u043b\u0430\u0441\u0442\u0438 //$NON-NLS-1$
         assertEquals("\u041f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u043d\u044b\u0439\u0418\u043d\u0442\u0435\u0440\u0444\u0435\u0439\u0441", //$NON-NLS-1$
-            BslModuleUtils.findRegionForLine(lines, 2));
+            BslRegions.findRegionForLine(lines, 2));
     }
 
     @Test
@@ -1161,7 +1161,7 @@ public class BslModuleUtilsTest
         List<String> lines = List.of(
             "#Region Public",               // 1 //$NON-NLS-1$
             "#EndRegion");                  // 2 //$NON-NLS-1$
-        assertNull(BslModuleUtils.findRegionForLine(lines, 99));
+        assertNull(BslRegions.findRegionForLine(lines, 99));
     }
 
     @Test
@@ -1172,7 +1172,7 @@ public class BslModuleUtilsTest
             "#Region Public",               // 1 //$NON-NLS-1$
             "Code();",                      // 2 //$NON-NLS-1$
             "#EndRegion");                  // 3 (target) //$NON-NLS-1$
-        assertEquals("Public", BslModuleUtils.findRegionForLine(lines, 3)); //$NON-NLS-1$
+        assertEquals("Public", BslRegions.findRegionForLine(lines, 3)); //$NON-NLS-1$
     }
 
     @Test
@@ -1185,14 +1185,14 @@ public class BslModuleUtilsTest
             "#Region Public",               // 2 //$NON-NLS-1$
             "Code();",                      // 3 (target) //$NON-NLS-1$
             "#EndRegion");                  // 4 //$NON-NLS-1$
-        assertEquals("Public", BslModuleUtils.findRegionForLine(lines, 3)); //$NON-NLS-1$
+        assertEquals("Public", BslRegions.findRegionForLine(lines, 3)); //$NON-NLS-1$
     }
 
     @Test
     public void testFindRegionEmptyLinesIsNull()
     {
         // empty source: the loop never runs and the method returns null
-        assertNull(BslModuleUtils.findRegionForLine(List.of(), 1));
+        assertNull(BslRegions.findRegionForLine(List.of(), 1));
     }
 
     // ---- async declarations (Async/\u0410\u0441\u0438\u043D\u0445 prefix) --------------------------------
@@ -1242,7 +1242,7 @@ public class BslModuleUtilsTest
     {
         // A module that simply is not there is the caller asking for something that does not
         // exist - a refusal, not a defect. loadModule answers null either way.
-        IStatus status = BslModuleUtils.moduleLoadStatus(false, MODULE_URI,
+        IStatus status = BslLoadDiagnostics.moduleLoadStatus(false, MODULE_URI,
             new IllegalStateException("does not exist")); //$NON-NLS-1$
 
         assertEquals("an absent module must not be logged at ERROR", //$NON-NLS-1$
@@ -1258,7 +1258,7 @@ public class BslModuleUtilsTest
         // changed platform API). This is the entry the log triage must not lose.
         IllegalStateException failure = new IllegalStateException("parser blew up"); //$NON-NLS-1$
 
-        IStatus status = BslModuleUtils.moduleLoadStatus(true, MODULE_URI, failure);
+        IStatus status = BslLoadDiagnostics.moduleLoadStatus(true, MODULE_URI, failure);
 
         assertEquals(IStatus.ERROR, status.getSeverity());
         assertSame("the stack must still reach the log", failure, status.getException()); //$NON-NLS-1$
@@ -1272,7 +1272,7 @@ public class BslModuleUtilsTest
         // That is a lifecycle state the caller retries, not a defect.
         IllegalStateException inactive = new IllegalStateException(
             "External property manager associated with model 'P.tests' is not active"); //$NON-NLS-1$
-        IStatus status = BslModuleUtils.moduleLoadStatus(true, MODULE_URI, new RuntimeException("wrapped", inactive)); //$NON-NLS-1$
+        IStatus status = BslLoadDiagnostics.moduleLoadStatus(true, MODULE_URI, new RuntimeException("wrapped", inactive)); //$NON-NLS-1$
 
         assertEquals(IStatus.WARNING, status.getSeverity());
         assertNull(status.getException());
@@ -1280,7 +1280,7 @@ public class BslModuleUtilsTest
         assertTrue(status.getMessage(), status.getMessage().contains("not active")); //$NON-NLS-1$
 
         // Any other IllegalStateException keeps its ERROR.
-        IStatus other = BslModuleUtils.moduleLoadStatus(true, MODULE_URI,
+        IStatus other = BslLoadDiagnostics.moduleLoadStatus(true, MODULE_URI,
             new IllegalStateException("Model 'P' is active but broken")); //$NON-NLS-1$
         assertEquals(IStatus.ERROR, other.getSeverity());
     }
@@ -1294,7 +1294,7 @@ public class BslModuleUtilsTest
         when(converter.exists(any(), any())).thenReturn(false);
 
         assertFalse("the probe must report what the converter answered", //$NON-NLS-1$
-            BslModuleUtils.uriExists(resourceSet, MODULE_URI));
+            BslLoadDiagnostics.uriExists(resourceSet, MODULE_URI));
     }
 
     @Test
@@ -1306,7 +1306,7 @@ public class BslModuleUtilsTest
         when(resourceSet.getURIConverter()).thenThrow(new IllegalStateException("no converter")); //$NON-NLS-1$
 
         assertTrue("a probe that cannot answer must report 'present' so the ERROR survives", //$NON-NLS-1$
-            BslModuleUtils.uriExists(resourceSet, MODULE_URI));
+            BslLoadDiagnostics.uriExists(resourceSet, MODULE_URI));
     }
 
     @Test
@@ -1319,7 +1319,7 @@ public class BslModuleUtilsTest
 
         try
         {
-            BslModuleUtils.readModule(resourceSet, MODULE_URI, true);
+            BslModuleModels.readModule(resourceSet, MODULE_URI, true);
             org.junit.Assert.fail("the restart artifact must escape so dispatchReadTool can retry"); //$NON-NLS-1$
         }
         catch (NullPointerException thrown)
@@ -1336,7 +1336,7 @@ public class BslModuleUtilsTest
         when(resourceSet.getResource(any(URI.class), org.mockito.ArgumentMatchers.anyBoolean()))
             .thenThrow(HeadlessReadFixture.restartNpe());
 
-        assertNull(BslModuleUtils.readModule(resourceSet, MODULE_URI, false));
+        assertNull(BslModuleModels.readModule(resourceSet, MODULE_URI, false));
     }
 
     @Test
@@ -1346,12 +1346,12 @@ public class BslModuleUtilsTest
         when(resourceSet.getResource(any(URI.class), org.mockito.ArgumentMatchers.anyBoolean()))
             .thenThrow(new IllegalStateException("parser blew up")); //$NON-NLS-1$
 
-        assertNull(BslModuleUtils.readModule(resourceSet, MODULE_URI, true));
+        assertNull(BslModuleModels.readModule(resourceSet, MODULE_URI, true));
         // An ordinary NPE is not the restart artifact either.
         ResourceSet plain = mock(ResourceSet.class);
         when(plain.getResource(any(URI.class), org.mockito.ArgumentMatchers.anyBoolean()))
             .thenThrow(new NullPointerException("ours")); //$NON-NLS-1$
-        assertNull(BslModuleUtils.readModule(plain, MODULE_URI, true));
+        assertNull(BslModuleModels.readModule(plain, MODULE_URI, true));
     }
 
     @Test
@@ -1363,7 +1363,7 @@ public class BslModuleUtilsTest
         when(elsewhere.getFullPath()).thenReturn(new Path("/P/source/CommonModules/M/Module.bsl")); //$NON-NLS-1$
 
         assertEquals("platform:/resource/P/source/CommonModules/M/Module.bsl", //$NON-NLS-1$
-            BslModuleUtils.moduleUri(elsewhere).toString());
+            BslModuleModels.moduleUri(elsewhere).toString());
     }
 
     @Test
@@ -1373,7 +1373,7 @@ public class BslModuleUtilsTest
         when(inSrc.getFullPath()).thenReturn(new Path("/P/src/CommonModules/M/Module.bsl")); //$NON-NLS-1$
 
         assertEquals("an ordinary src/ module keeps the address it always had", //$NON-NLS-1$
-            MODULE_URI, BslModuleUtils.moduleUri(inSrc));
+            MODULE_URI, BslModuleModels.moduleUri(inSrc));
     }
 
     @Test
@@ -1384,7 +1384,7 @@ public class BslModuleUtilsTest
         IFile file = mock(IFile.class);
         when(file.getFullPath()).thenReturn(new Path("/" + path)); //$NON-NLS-1$
 
-        URI uri = BslModuleUtils.moduleUri(file);
+        URI uri = BslModuleModels.moduleUri(file);
 
         assertEquals(URI.createPlatformResourceURI(path, true), uri);
         assertTrue("the space must be escaped: " + uri, uri.toString().contains("My%20Project")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1395,7 +1395,7 @@ public class BslModuleUtilsTest
     {
         // The resolver finds nothing for this absolute path, so there is no file to load - the
         // load answers null instead of fabricating <project>/src/<absolute path>.
-        assertNull(BslModuleUtils.loadModule((IProject) null, "C:\\nonexistent\\path\\Module.bsl")); //$NON-NLS-1$
+        assertNull(BslModuleModels.loadModule((IProject) null, "C:\\nonexistent\\path\\Module.bsl")); //$NON-NLS-1$
     }
 
     // ========== isExportDeclaration ==========
@@ -1403,7 +1403,7 @@ public class BslModuleUtilsTest
     /** Whether line 0 of {@code lines} declares an exported method, reading up to {@code last}. */
     private static boolean exported(int last, String... lines)
     {
-        return BslModuleUtils.isExportDeclaration(BslSyntaxChecker.maskLiteralsAndComments(List.of(lines)), 0,
+        return BslExports.isExportDeclaration(BslSyntaxChecker.maskLiteralsAndComments(List.of(lines)), 0,
             last);
     }
 
@@ -1451,8 +1451,8 @@ public class BslModuleUtilsTest
     public void testANonDeclarationLineOrAnOutOfRangeIndexIsNotExport()
     {
         assertFalse(exported(1, "Result = Export;", "x")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(BslModuleUtils.isExportDeclaration(List.of("Procedure P() Export"), 5, 5)); //$NON-NLS-1$
-        assertFalse(BslModuleUtils.isExportDeclaration(null, 0, 0));
+        assertFalse(BslExports.isExportDeclaration(List.of("Procedure P() Export"), 5, 5)); //$NON-NLS-1$
+        assertFalse(BslExports.isExportDeclaration(null, 0, 0));
     }
 
     @Test
@@ -1488,7 +1488,7 @@ public class BslModuleUtilsTest
                             if (++attempts[0] == 1)
                             {
                                 // Production supplies the file owner, even when only the BASE has an event.
-                                BslModuleUtils.readModule(resourceSet, MODULE_URI, true,
+                                BslModuleModels.readModule(resourceSet, MODULE_URI, true,
                                     "Ext", name -> null); //$NON-NLS-1$
                                 org.junit.Assert.fail("inner catch swallowed the restart"); //$NON-NLS-1$
                             }
@@ -1526,7 +1526,7 @@ public class BslModuleUtilsTest
             .thenAnswer(invocation -> { throw failure; });
         try
         {
-            BslModuleUtils.readModule(resourceSet, MODULE_URI, true, "Base", name -> { //$NON-NLS-1$
+            BslModuleModels.readModule(resourceSet, MODULE_URI, true, "Base", name -> { //$NON-NLS-1$
                 assertEquals("Base", name); //$NON-NLS-1$
                 return "STARTED 7 ms ago"; //$NON-NLS-1$
             });
@@ -1536,8 +1536,8 @@ public class BslModuleUtilsTest
         {
             assertSame(failure, thrown);
         }
-        assertNull(BslModuleUtils.readModule(resourceSet, MODULE_URI, true, "Base", name -> null)); //$NON-NLS-1$
-        assertNull(BslModuleUtils.readModule(resourceSet, MODULE_URI, false, "Base", //$NON-NLS-1$
+        assertNull(BslModuleModels.readModule(resourceSet, MODULE_URI, true, "Base", name -> null)); //$NON-NLS-1$
+        assertNull(BslModuleModels.readModule(resourceSet, MODULE_URI, false, "Base", //$NON-NLS-1$
             name -> { throw new AssertionError("default loader must keep its null contract"); })); //$NON-NLS-1$
     }
 
@@ -1551,7 +1551,7 @@ public class BslModuleUtilsTest
         {
             try
             {
-                BslModuleUtils.resolveModuleFile(project, path);
+                BslModuleFiles.resolveModuleFile(project, path);
                 org.junit.Assert.fail(path);
             }
             catch (IllegalArgumentException ex)
@@ -1570,8 +1570,8 @@ public class BslModuleUtilsTest
         when(foreign.getProject()).thenReturn(mock(IProject.class));
         IFile own = mock(IFile.class);
         when(own.getProject()).thenReturn(project);
-        assertNull(BslModuleUtils.moduleInProject(project, new IFile[] {foreign}));
-        assertSame(own, BslModuleUtils.moduleInProject(project, new IFile[] {foreign, own}));
-        assertSame(foreign, BslModuleUtils.moduleInProject(null, new IFile[] {foreign}));
+        assertNull(BslModuleFiles.moduleInProject(project, new IFile[] {foreign}));
+        assertSame(own, BslModuleFiles.moduleInProject(project, new IFile[] {foreign, own}));
+        assertSame(foreign, BslModuleFiles.moduleInProject(null, new IFile[] {foreign}));
     }
 }

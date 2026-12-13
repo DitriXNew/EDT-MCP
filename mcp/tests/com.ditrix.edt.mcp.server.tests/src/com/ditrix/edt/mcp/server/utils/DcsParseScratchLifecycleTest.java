@@ -20,13 +20,13 @@ public class DcsParseScratchLifecycleTest
     {
         var settings = DcsSettingsWriter.planSettings(null, List.of(), "upsert", "userSettings", new JsonObject(), LANGUAGES);
         assertTrue(settings.error(), settings.isSuccess());
-        assertReleased(DcsSettingsWriter.class);
+        assertReleased(DcsSettingsScope.class);
         var address = DcsAddress.parse("Catalog.Items.Form.Main.Attribute.List");
         var dynamicList = DcsDynamicListWriter.plan(null, "upsert", "dynamicList", address.address(), new JsonObject(),
             null, LANGUAGES, Version.LATEST);
         assertTrue(dynamicList.error(), dynamicList.isSuccess());
         assertReleased(DcsDynamicListWriter.class);
-        assertReleased(DcsSettingsWriter.class);
+        assertReleased(DcsSettingsScope.class);
     }
 
     @Test public void settingsFailureReleasesScratch() throws Exception
@@ -35,21 +35,21 @@ public class DcsParseScratchLifecycleTest
         body.addProperty("use", "invalid");
         var result = DcsSettingsWriter.planSettings(null, List.of("selection"), "upsert", "selection", body, LANGUAGES);
         assertFalse(result.isSuccess());
-        assertReleased(DcsSettingsWriter.class);
+        assertReleased(DcsSettingsScope.class);
     }
 
     @Test public void settingsValueEntryReleasesScratch() throws Exception
     {
-        var result = DcsSettingsWriter.buildValue(new JsonPrimitive(false), "value");
+        var result = DcsSettingsValues.buildValue(new JsonPrimitive(false), "value");
         assertNotNull(result.error);
-        assertReleased(DcsSettingsWriter.class);
+        assertReleased(DcsSettingsScope.class);
     }
 
     @Test public void settingsExceptionReleasesScratch() throws Exception
     {
         assertThrows(NullPointerException.class, () -> DcsSettingsWriter.planSettings(null,
             List.of(), "upsert", "userSettings", null, LANGUAGES));
-        assertReleased(DcsSettingsWriter.class);
+        assertReleased(DcsSettingsScope.class);
     }
 
     @Test public void dynamicListFailureReleasesScratch() throws Exception

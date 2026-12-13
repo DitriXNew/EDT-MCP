@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -102,7 +103,7 @@ public class CloneCallEvidenceTest
                 try
                 {
                     if (interrupted) Thread.currentThread().interrupt();
-                    response.set(evidence.result(ToolResult.markErrorWithUnknownMutationOutcome(
+                    response.set(evidence.result(MutationMarkers.markErrorWithUnknownMutationOutcome(
                         ToolResult.error(interrupted ? "interrupted" : "timeout").toJson())));
                     interruptPreserved.set(Thread.currentThread().isInterrupted());
                 }

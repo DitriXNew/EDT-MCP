@@ -56,7 +56,7 @@ public class AbstractMetadataFormatterTest
             characteristic.setNameRu("Характеристика." + name);
             TypeDescription type = McoreFactory.eINSTANCE.createTypeDescription();
             type.getTypes().add(characteristic);
-            assertEquals("Characteristic." + name, f.formatType(type));
+            assertEquals("Characteristic." + name, MetadataScalarValues.formatType(type));
         }
     }
 
@@ -68,8 +68,8 @@ public class AbstractMetadataFormatterTest
         BasicEMap<String, String> syn = new BasicEMap<>();
         syn.put("en", "Catalog_EN"); //$NON-NLS-1$ //$NON-NLS-2$
         syn.put("ru", "Catalog_RU"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Catalog_EN", f.getSynonym(syn, "en")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Catalog_RU", f.getSynonym(syn, "ru")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Catalog_EN", MetadataScalarValues.getSynonym(syn, "en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Catalog_RU", MetadataScalarValues.getSynonym(syn, "ru")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -80,7 +80,7 @@ public class AbstractMetadataFormatterTest
         BasicEMap<String, String> syn = new BasicEMap<>();
         syn.put("Russian", "WRONG_name_keyed"); //$NON-NLS-1$ //$NON-NLS-2$
         syn.put("ru", "RIGHT_code_keyed"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("RIGHT_code_keyed", f.getSynonym(syn, "ru")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("RIGHT_code_keyed", MetadataScalarValues.getSynonym(syn, "ru")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -89,13 +89,13 @@ public class AbstractMetadataFormatterTest
         BasicEMap<String, String> syn = new BasicEMap<>();
         syn.put("ru", "OnlyRu"); //$NON-NLS-1$ //$NON-NLS-2$
         // Code "de" is absent -> fall back to the first non-empty value, not an error.
-        assertEquals("OnlyRu", f.getSynonym(syn, "de")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("OnlyRu", MetadataScalarValues.getSynonym(syn, "de")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testGetSynonymNullMapReturnsEmptyNotNull()
     {
-        assertEquals("", f.getSynonym((EMap<String, String>) null, "ru")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("", MetadataScalarValues.getSynonym((EMap<String, String>) null, "ru")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ==================== formatBasicProperties — synonym row by code ====================
@@ -201,7 +201,7 @@ public class AbstractMetadataFormatterTest
     public void testFormatTypeNullDescriptionReturnsDash()
     {
         // A null TypeDescription (an unset attribute type) must render as a dash, never NPE.
-        assertEquals("-", f.formatType(null)); //$NON-NLS-1$
+        assertEquals("-", MetadataScalarValues.formatType(null)); //$NON-NLS-1$
     }
 
     @Test
@@ -211,7 +211,7 @@ public class AbstractMetadataFormatterTest
         // has nothing to name, so it renders as a dash rather than an empty string.
         com._1c.g5.v8.dt.mcore.TypeDescription td =
             com._1c.g5.v8.dt.mcore.McoreFactory.eINSTANCE.createTypeDescription();
-        assertEquals("-", f.formatType(td)); //$NON-NLS-1$
+        assertEquals("-", MetadataScalarValues.formatType(td)); //$NON-NLS-1$
     }
 
     @Test
@@ -221,7 +221,7 @@ public class AbstractMetadataFormatterTest
         com._1c.g5.v8.dt.mcore.TypeDescription td =
             com._1c.g5.v8.dt.mcore.McoreFactory.eINSTANCE.createTypeDescription();
         td.getTypes().add(newType("String")); //$NON-NLS-1$
-        assertEquals("String(unlimited)", f.formatType(td)); //$NON-NLS-1$
+        assertEquals("String(unlimited)", MetadataScalarValues.formatType(td)); //$NON-NLS-1$
     }
 
     @Test
@@ -233,7 +233,7 @@ public class AbstractMetadataFormatterTest
             com._1c.g5.v8.dt.mcore.McoreFactory.eINSTANCE.createTypeDescription();
         td.getTypes().add(newType("String")); //$NON-NLS-1$
         td.getTypes().add(newType("Number")); //$NON-NLS-1$
-        assertEquals("String(unlimited), Number", f.formatType(td)); //$NON-NLS-1$
+        assertEquals("String(unlimited), Number", MetadataScalarValues.formatType(td)); //$NON-NLS-1$
     }
 
     /** Creates an in-memory, non-proxy {@link com._1c.g5.v8.dt.mcore.Type} with the given name. */
@@ -249,19 +249,19 @@ public class AbstractMetadataFormatterTest
     @Test
     public void testEscapeTableCellEscapesPipe()
     {
-        assertEquals("a\\|b", f.escapeTableCell("a|b")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("a\\|b", MetadataTable.escapeTableCell("a|b")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testEscapeTableCellReplacesNewlineWithSpace()
     {
-        assertEquals("a b", f.escapeTableCell("a\nb")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("a b", MetadataTable.escapeTableCell("a\nb")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testEscapeTableCellNullReturnsDash()
     {
-        assertEquals("-", f.escapeTableCell(null)); //$NON-NLS-1$
+        assertEquals("-", MetadataTable.escapeTableCell(null)); //$NON-NLS-1$
     }
 
     @Test
@@ -269,7 +269,7 @@ public class AbstractMetadataFormatterTest
     {
         // A CRLF value must not leave a stray '\r' (which would break the table row);
         // the '\n' becomes a space and the '\r' is removed entirely.
-        String out = f.escapeTableCell("a\r\nb"); //$NON-NLS-1$
+        String out = MetadataTable.escapeTableCell("a\r\nb"); //$NON-NLS-1$
         assertEquals("a b", out); //$NON-NLS-1$
         assertFalse(out.contains("\r")); //$NON-NLS-1$
     }
@@ -278,7 +278,7 @@ public class AbstractMetadataFormatterTest
     public void testAddTableRowEscapesEachCell()
     {
         StringBuilder sb = new StringBuilder();
-        f.addTableRow(sb, "x|y", "z"); //$NON-NLS-1$ //$NON-NLS-2$
+        MetadataTable.addTableRow(sb, "x|y", "z"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("| x\\|y | z |\n", sb.toString()); //$NON-NLS-1$
     }
 
@@ -286,27 +286,27 @@ public class AbstractMetadataFormatterTest
     public void testStartTableEmitsHeaderAndSeparator()
     {
         StringBuilder sb = new StringBuilder();
-        f.startTable(sb, "Property", "Value"); //$NON-NLS-1$ //$NON-NLS-2$
+        MetadataTable.startTable(sb, "Property", "Value"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("| Property | Value |\n|---|---|\n", sb.toString()); //$NON-NLS-1$
     }
 
     @Test
     public void testFormatBoolean()
     {
-        assertEquals("Yes", f.formatBoolean(true)); //$NON-NLS-1$
-        assertEquals("No", f.formatBoolean(false)); //$NON-NLS-1$
+        assertEquals("Yes", MetadataScalarValues.formatBoolean(true)); //$NON-NLS-1$
+        assertEquals("No", MetadataScalarValues.formatBoolean(false)); //$NON-NLS-1$
     }
 
     @Test
     public void testFormatEnumNullReturnsDash()
     {
-        assertEquals("-", f.formatEnum(null)); //$NON-NLS-1$
+        assertEquals("-", MetadataScalarValues.formatEnum(null)); //$NON-NLS-1$
     }
 
     @Test
     public void testFormatEnumReturnsToString()
     {
-        assertEquals("MONDAY", f.formatEnum(java.time.DayOfWeek.MONDAY)); //$NON-NLS-1$
+        assertEquals("MONDAY", MetadataScalarValues.formatEnum(java.time.DayOfWeek.MONDAY)); //$NON-NLS-1$
     }
 
     // ==================== section/depth cap on the reflection dump ====================
@@ -328,7 +328,7 @@ public class AbstractMetadataFormatterTest
         // The section-truncation notice row must be a single, table-safe row that
         // tells the agent how many rows were omitted, the cap, and how to see more.
         StringBuilder sb = new StringBuilder();
-        f.appendTruncatedRow(sb, 37, "references"); //$NON-NLS-1$
+        MetadataTable.appendTruncatedRow(sb, 37, "references"); //$NON-NLS-1$
         String row = sb.toString();
 
         assertTrue("must be a single markdown table row",
@@ -350,7 +350,7 @@ public class AbstractMetadataFormatterTest
     {
         // The String overload prints the value as-is in the second cell.
         StringBuilder sb = new StringBuilder();
-        f.addPropertyRow(sb, "Name", "Products"); //$NON-NLS-1$ //$NON-NLS-2$
+        MetadataTable.addPropertyRow(sb, "Name", "Products"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("| Name | Products |\n", sb.toString()); //$NON-NLS-1$
     }
 
@@ -359,7 +359,7 @@ public class AbstractMetadataFormatterTest
     {
         // A null String value falls back to the DASH placeholder, never a literal "null".
         StringBuilder sb = new StringBuilder();
-        f.addPropertyRow(sb, "Comment", (String) null); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "Comment", (String) null); //$NON-NLS-1$
         assertEquals("| Comment | - |\n", sb.toString()); //$NON-NLS-1$
     }
 
@@ -368,8 +368,8 @@ public class AbstractMetadataFormatterTest
     {
         // The boolean overload renders Yes / No via formatBoolean.
         StringBuilder sb = new StringBuilder();
-        f.addPropertyRow(sb, "Indexed", true); //$NON-NLS-1$
-        f.addPropertyRow(sb, "Indexed", false); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "Indexed", true); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "Indexed", false); //$NON-NLS-1$
         assertEquals("| Indexed | Yes |\n| Indexed | No |\n", sb.toString()); //$NON-NLS-1$
     }
 
@@ -378,7 +378,7 @@ public class AbstractMetadataFormatterTest
     {
         // The int overload renders the decimal string of the value.
         StringBuilder sb = new StringBuilder();
-        f.addPropertyRow(sb, "Code Length", 9); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "Code Length", 9); //$NON-NLS-1$
         assertEquals("| Code Length | 9 |\n", sb.toString()); //$NON-NLS-1$
     }
 
@@ -388,7 +388,7 @@ public class AbstractMetadataFormatterTest
     public void testAddSectionHeaderFormatsLevel3()
     {
         StringBuilder sb = new StringBuilder();
-        f.addSectionHeader(sb, "Basic Properties"); //$NON-NLS-1$
+        MetadataTable.addSectionHeader(sb, "Basic Properties"); //$NON-NLS-1$
         assertEquals("\n### Basic Properties\n\n", sb.toString()); //$NON-NLS-1$
     }
 
@@ -396,7 +396,7 @@ public class AbstractMetadataFormatterTest
     public void testAddMainHeaderFormatsTypeAndName()
     {
         StringBuilder sb = new StringBuilder();
-        f.addMainHeader(sb, "Catalog", "Products"); //$NON-NLS-1$ //$NON-NLS-2$
+        MetadataTable.addMainHeader(sb, "Catalog", "Products"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("## Catalog: Products\n\n", sb.toString()); //$NON-NLS-1$
     }
 
@@ -407,20 +407,20 @@ public class AbstractMetadataFormatterTest
     {
         // "codeLength" -> "Code Length": the leading char is upper-cased and a space is
         // inserted before every interior upper-case char.
-        assertEquals("Code Length", f.formatFeatureName("codeLength")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Code Length", MetadataScalarValues.formatFeatureName("codeLength")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testFormatFeatureNameSingleWordJustCapitalizes()
     {
-        assertEquals("Name", f.formatFeatureName("name")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Name", MetadataScalarValues.formatFeatureName("name")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testFormatFeatureNameNullAndEmptyArePassedThrough()
     {
-        assertEquals("", f.formatFeatureName("")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(null, f.formatFeatureName(null));
+        assertEquals("", MetadataScalarValues.formatFeatureName("")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(null, MetadataScalarValues.formatFeatureName(null));
     }
 
     // ==================== formatEObjectReference ====================
@@ -428,7 +428,7 @@ public class AbstractMetadataFormatterTest
     @Test
     public void testFormatEObjectReferenceNullReturnsDash()
     {
-        assertEquals("-", f.formatEObjectReference(null)); //$NON-NLS-1$
+        assertEquals("-", MetadataScalarValues.formatEObjectReference(null)); //$NON-NLS-1$
     }
 
     @Test
@@ -437,7 +437,7 @@ public class AbstractMetadataFormatterTest
         // An MdObject reference renders as EClass.Name (e.g. "Catalog.Products").
         Catalog cat = MdClassFactory.eINSTANCE.createCatalog();
         cat.setName("Products"); //$NON-NLS-1$
-        assertEquals("Catalog.Products", f.formatEObjectReference(cat)); //$NON-NLS-1$
+        assertEquals("Catalog.Products", MetadataScalarValues.formatEObjectReference(cat)); //$NON-NLS-1$
     }
 
     // ==================== formatDynamicValue — type dispatch ====================
@@ -445,21 +445,21 @@ public class AbstractMetadataFormatterTest
     @Test
     public void testFormatDynamicValueNullReturnsDash()
     {
-        assertEquals("-", f.formatDynamicValue(null, "en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("-", MetadataDynamicValues.formatDynamicValue(null, "en")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testFormatDynamicValueBoolean()
     {
-        assertEquals("Yes", f.formatDynamicValue(Boolean.TRUE, "en")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("No", f.formatDynamicValue(Boolean.FALSE, "en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Yes", MetadataDynamicValues.formatDynamicValue(Boolean.TRUE, "en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("No", MetadataDynamicValues.formatDynamicValue(Boolean.FALSE, "en")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testFormatDynamicValueEnum()
     {
         // A raw Java enum is rendered via formatEnum (toString of the literal).
-        assertEquals("MONDAY", f.formatDynamicValue(java.time.DayOfWeek.MONDAY, "en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("MONDAY", MetadataDynamicValues.formatDynamicValue(java.time.DayOfWeek.MONDAY, "en")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -468,7 +468,7 @@ public class AbstractMetadataFormatterTest
         // Dynamic values use the same qualified type renderer as owner tables.
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
         td.getTypes().add(newType("String")); //$NON-NLS-1$
-        assertEquals("String(unlimited)", f.formatDynamicValue(td, "en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("String(unlimited)", MetadataDynamicValues.formatDynamicValue(td, "en")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -478,8 +478,8 @@ public class AbstractMetadataFormatterTest
         BasicEMap<String, String> syn = new BasicEMap<>();
         syn.put("en", "Goods"); //$NON-NLS-1$ //$NON-NLS-2$
         syn.put("ru", "Tovary"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Goods", f.formatDynamicValue(syn, "en")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Tovary", f.formatDynamicValue(syn, "ru")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Goods", MetadataDynamicValues.formatDynamicValue(syn, "en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Tovary", MetadataDynamicValues.formatDynamicValue(syn, "ru")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -488,16 +488,16 @@ public class AbstractMetadataFormatterTest
         // An MdObject value renders as a Type.Name reference.
         Catalog cat = MdClassFactory.eINSTANCE.createCatalog();
         cat.setName("Partners"); //$NON-NLS-1$
-        assertEquals("Catalog.Partners", f.formatDynamicValue(cat, "en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Catalog.Partners", MetadataDynamicValues.formatDynamicValue(cat, "en")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testFormatDynamicValueEmptyCollectionReturnsDash()
     {
         List<MdObject> empty = new ArrayList<>();
-        assertEquals("-", f.formatDynamicValue(empty, "en")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("-", f.formatDynamicValue(empty, "en", false)); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("-", f.formatDynamicValue(empty, "en", true)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("-", MetadataDynamicValues.formatDynamicValue(empty, "en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("-", MetadataDynamicValues.formatDynamicValue(empty, "en", false)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("-", MetadataDynamicValues.formatDynamicValue(empty, "en", true)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -511,9 +511,9 @@ public class AbstractMetadataFormatterTest
             list.add(catalog);
         }
         String expected = "Catalog.C0, Catalog.C1, Catalog.C2, Catalog.C3, Catalog.C4"; //$NON-NLS-1$
-        assertEquals(expected, f.formatDynamicValue(list, "en")); //$NON-NLS-1$
-        assertEquals(expected, f.formatDynamicValue(list, "en", false)); //$NON-NLS-1$
-        assertEquals(expected, f.formatDynamicValue(list, "en", true)); //$NON-NLS-1$
+        assertEquals(expected, MetadataDynamicValues.formatDynamicValue(list, "en")); //$NON-NLS-1$
+        assertEquals(expected, MetadataDynamicValues.formatDynamicValue(list, "en", false)); //$NON-NLS-1$
+        assertEquals(expected, MetadataDynamicValues.formatDynamicValue(list, "en", true)); //$NON-NLS-1$
     }
 
     @Test
@@ -527,8 +527,8 @@ public class AbstractMetadataFormatterTest
             c.setName("C" + i); //$NON-NLS-1$
             list.add(c);
         }
-        assertEquals("[6 items]", f.formatDynamicValue(list, "en")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("[6 items]", f.formatDynamicValue(list, "en", false)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("[6 items]", MetadataDynamicValues.formatDynamicValue(list, "en")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("[6 items]", MetadataDynamicValues.formatDynamicValue(list, "en", false)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -542,7 +542,7 @@ public class AbstractMetadataFormatterTest
             list.add(catalog);
         }
 
-        String result = f.formatDynamicValue(list, "en", true); //$NON-NLS-1$
+        String result = MetadataDynamicValues.formatDynamicValue(list, "en", true); //$NON-NLS-1$
         assertEquals("Catalog.C0, Catalog.C1, Catalog.C2, Catalog.C3, Catalog.C4, Catalog.C5", result); //$NON-NLS-1$
         assertFalse(result.contains("items]")); //$NON-NLS-1$
     }
@@ -551,7 +551,7 @@ public class AbstractMetadataFormatterTest
     public void testFormatDynamicValueStringFallsBackToToString()
     {
         // A plain non-EMF value falls through to toString().
-        assertEquals("plain", f.formatDynamicValue("plain", "en")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("plain", MetadataDynamicValues.formatDynamicValue("plain", "en")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     // ==================== formatReferenceCollection ====================
@@ -570,7 +570,7 @@ public class AbstractMetadataFormatterTest
         list.add(b);
 
         StringBuilder sb = new StringBuilder();
-        f.formatReferenceCollection(sb, "content", list, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        MetadataReferenceRows.formatReferenceCollection(sb, "content", list, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         String out = sb.toString();
 
         assertTrue("header must carry the camelCased name and count, got:\n" + out, //$NON-NLS-1$
@@ -591,7 +591,7 @@ public class AbstractMetadataFormatterTest
         cat.getSynonym().put("ru", "Tovary"); //$NON-NLS-1$ //$NON-NLS-2$
 
         StringBuilder sb = new StringBuilder();
-        f.formatReferenceCollection(sb, "synonym", cat.getSynonym(), "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        MetadataReferenceRows.formatReferenceCollection(sb, "synonym", cat.getSynonym(), "en"); //$NON-NLS-1$ //$NON-NLS-2$
         String out = sb.toString();
 
         assertTrue("header must show the EMap entry count, got:\n" + out, //$NON-NLS-1$
@@ -660,7 +660,7 @@ public class AbstractMetadataFormatterTest
         content.add(top);
 
         StringBuilder sb = new StringBuilder();
-        f.formatReferenceCollection(sb, "content", content, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        MetadataReferenceRows.formatReferenceCollection(sb, "content", content, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         String out = sb.toString();
         assertTrue("a nested subsystem must show its whole chain, got:\n" + out, //$NON-NLS-1$
             out.contains("| Subsystem.Sales.Subsystem.Orders |")); //$NON-NLS-1$
@@ -680,7 +680,7 @@ public class AbstractMetadataFormatterTest
         cat.setComment("A catalog"); //$NON-NLS-1$
 
         StringBuilder sb = new StringBuilder();
-        f.formatDynamicPropertiesSeparated(sb, cat, "en"); //$NON-NLS-1$
+        MetadataFeatureGroups.formatDynamicPropertiesSeparated(sb, cat, "en"); //$NON-NLS-1$
         String out = sb.toString();
 
         assertTrue("a Properties section must be present, got:\n" + out, out.contains("### Properties")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -745,8 +745,8 @@ public class AbstractMetadataFormatterTest
 
     @Test public void tableEscapingKeepsPipesAndNewlinesInsideOneCell()
     {
-        assertEquals("left\\|right next", f.escapeTableCell("left|right\r\nnext"));
-        assertEquals("-", f.escapeTableCell(null));
+        assertEquals("left\\|right next", MetadataTable.escapeTableCell("left|right\r\nnext"));
+        assertEquals("-", MetadataTable.escapeTableCell(null));
     }
 
     @Test
@@ -772,7 +772,7 @@ public class AbstractMetadataFormatterTest
         type.setBinaryQualifiers(binary);
         String expected = "String(400, Variable), Number(15, 2, Nonnegative), Date(DateTime), "
             + "BinaryData(64, Variable), Boolean";
-        assertEquals(expected, f.formatType(type));
+        assertEquals(expected, MetadataScalarValues.formatType(type));
         var owner = MdClassFactory.eINSTANCE.createInformationRegister();
         owner.setName("Регистр");
         var dimension = MdClassFactory.eINSTANCE.createInformationRegisterDimension();
@@ -784,13 +784,13 @@ public class AbstractMetadataFormatterTest
             .find(dimension, "type").currentValue);
         string.setFixed(true);
         date.setDateFractions(com._1c.g5.v8.dt.mcore.DateFractions.TIME);
-        assertTrue(f.formatType(type).contains("String(400, Fixed)"));
-        assertTrue(f.formatType(type).contains("Date(Time)"));
+        assertTrue(MetadataScalarValues.formatType(type).contains("String(400, Fixed)"));
+        assertTrue(MetadataScalarValues.formatType(type).contains("Date(Time)"));
         date.setDateFractions(com._1c.g5.v8.dt.mcore.DateFractions.DATE);
-        assertTrue(f.formatType(type).contains("Date(Date)"));
+        assertTrue(MetadataScalarValues.formatType(type).contains("Date(Date)"));
         string.setFixed(false);
         string.setLength(0);
-        assertTrue(f.formatType(type).startsWith("String(unlimited), "));
+        assertTrue(MetadataScalarValues.formatType(type).startsWith("String(unlimited), "));
     }
 
 }

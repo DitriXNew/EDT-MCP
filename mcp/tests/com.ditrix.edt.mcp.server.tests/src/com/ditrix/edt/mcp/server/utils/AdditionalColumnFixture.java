@@ -43,9 +43,9 @@ public final class AdditionalColumnFixture implements AutoCloseable
     public final PropertyInfo table = property("Goods", true);
     public final PropertyInfo product = property("Product", false);
     public final List<PropertyInfo> children = new ArrayList<>();
-    private final Supplier<IDataSourceInfoAssociationService> originalSources = FormElementWriter.dataSourcesSource;
+    private final Supplier<IDataSourceInfoAssociationService> originalSources = FormDataServices.dataSourcesSource;
     private final Supplier<FormAttributeManagementService> originalManagement =
-        FormElementWriter.attributeManagementSource;
+        FormDataServices.attributeManagementSource;
 
     public AdditionalColumnFixture() throws Exception
     {
@@ -69,8 +69,8 @@ public final class AdditionalColumnFixture implements AutoCloseable
             return path.equals(List.of("Object", "Goods")) ? table : null;
         });
         // Compile-time bound: a renamed seam fails the build instead of silently not being injected.
-        FormElementWriter.dataSourcesSource = () -> sources;
-        FormElementWriter.attributeManagementSource = () -> management;
+        FormDataServices.dataSourcesSource = () -> sources;
+        FormDataServices.attributeManagementSource = () -> management;
     }
 
     public void unavailable(boolean missingTree) throws Exception
@@ -113,7 +113,7 @@ public final class AdditionalColumnFixture implements AutoCloseable
 
     public static FormMemberRef ref(String address)
     {
-        FormMemberRef ref = FormElementWriter.parse(address);
+        FormMemberRef ref = FormMemberAddress.parse(address);
         assertNotNull("additional-column address must parse: " + address, ref);
         return ref;
     }
@@ -125,14 +125,14 @@ public final class AdditionalColumnFixture implements AutoCloseable
 
     public String create(String name, String tableToken, String[] kind, String[] tablePath)
     {
-        return FormElementWriter.createMember(form, Kind.COLUMN, name, "Object", null, "en", "Extra title",
+        return FormMemberCreation.createMember(form, Kind.COLUMN, name, "Object", null, "en", "Extra title",
             false, kind, tableToken, tablePath);
     }
 
     @Override
     public void close()
     {
-        FormElementWriter.dataSourcesSource = originalSources;
-        FormElementWriter.attributeManagementSource = originalManagement;
+        FormDataServices.dataSourcesSource = originalSources;
+        FormDataServices.attributeManagementSource = originalManagement;
     }
 }

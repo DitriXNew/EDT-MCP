@@ -47,7 +47,6 @@ import com._1c.g5.v8.dt.ql.model.QuerySchemaNestedQuery;
 import com._1c.g5.v8.dt.ql.model.QuerySchemaTempTableDescription;
 import com._1c.g5.v8.dt.ql.model.UnresolvedDbView;
 import com._1c.g5.v8.dt.ql.typesystem.IDynamicDbViewFieldComputer;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /** Native QL validation shared by the read tool and query-bearing writers. */
@@ -77,7 +76,7 @@ public class QueryValidationService
         {
             try
             {
-                var manager = Activator.getDefault().getBmModelManager();
+                var manager = EdtAccess.projects().getBmModelManager();
                 IV8Project v8Project = ExtensionOriginUtils.resolveV8Project(project);
                 IBmModel model = BmModelResolver.resolveDtProject(
                     v8Project == null ? null : v8Project.getDtProject(), manager).getModel();

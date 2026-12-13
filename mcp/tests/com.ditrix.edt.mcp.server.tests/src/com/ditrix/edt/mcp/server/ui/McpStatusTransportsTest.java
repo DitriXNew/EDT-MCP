@@ -10,7 +10,6 @@ import static org.junit.Assert.*;
 import static org.junit.Assume.assumeTrue;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.concurrent.atomic.AtomicReference;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.widgets.Canvas;
 import org.eclipse.swt.widgets.Composite;
@@ -21,8 +20,7 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import com.ditrix.edt.mcp.server.ipc.EndpointRegistry;
 import com.ditrix.edt.mcp.server.ipc.PrivatePaths;
-import com.ditrix.edt.mcp.server.transport.IpcListener;
-import com.ditrix.edt.mcp.server.transport.StdioPluginSupport;
+import com.ditrix.edt.mcp.server.transport.TestIpcListeners;
 
 public class McpStatusTransportsTest
 {
@@ -43,36 +41,33 @@ public class McpStatusTransportsTest
         PrivatePaths.directory(temporary.getRoot().toPath());
         EndpointRegistry registry = new EndpointRegistry(PrivatePaths.directory(temporary.newFolder().toPath()),
             temporary.newFolder().toPath());
-        Field listenerField = StdioPluginSupport.class.getDeclaredField("LISTENER");
-        listenerField.setAccessible(true);
-        AtomicReference<IpcListener> slot = (AtomicReference<IpcListener>) listenerField.get(null);
-        IpcListener previous = slot.get();
-        try (IpcListener listener = new IpcListener(registry, "test"))
+        try
         {
-            slot.set(listener);
-            contribution.createControl(new Composite(shell, SWT.NONE));
-            Field current = McpStatusContribution.class.getDeclaredField("currentImage");
-            Field green = McpStatusContribution.class.getDeclaredField("greenImage");
-            current.setAccessible(true);
-            green.setAccessible(true);
-            assertSame(green.get(contribution), current.get(contribution));
-            Field canvasField = McpStatusContribution.class.getDeclaredField("statusCanvas");
-            canvasField.setAccessible(true);
-            Canvas canvas = (Canvas)canvasField.get(contribution);
-            String text = canvas.getToolTipText();
-            assertTrue(text.contains(Messages.McpStatus_StdioReady));
-            assertTrue(text.contains(Messages.McpStatus_HttpStopped));
-            assertFalse(text.contains("MCP Server: Stopped"));
-            assertFalse(text.contains("8765"));
-            listener.close();
-            Method update = McpStatusContribution.class.getDeclaredMethod("updateStatus");
-            update.setAccessible(true);
-            update.invoke(contribution);
-            assertTrue(canvas.getToolTipText().contains(Messages.McpStatus_StdioUnavailable));
+            TestIpcListeners.withListener(registry, listener ->
+            {
+                contribution.createControl(new Composite(shell, SWT.NONE));
+                Field current = McpStatusContribution.class.getDeclaredField("currentImage");
+                Field green = McpStatusContribution.class.getDeclaredField("greenImage");
+                current.setAccessible(true);
+                green.setAccessible(true);
+                assertSame(green.get(contribution), current.get(contribution));
+                Field canvasField = McpStatusContribution.class.getDeclaredField("statusCanvas");
+                canvasField.setAccessible(true);
+                Canvas canvas = (Canvas)canvasField.get(contribution);
+                String text = canvas.getToolTipText();
+                assertTrue(text.contains(Messages.McpStatus_StdioReady));
+                assertTrue(text.contains(Messages.McpStatus_HttpStopped));
+                assertFalse(text.contains("MCP Server: Stopped"));
+                assertFalse(text.contains("8765"));
+                listener.close();
+                Method update = McpStatusContribution.class.getDeclaredMethod("updateStatus");
+                update.setAccessible(true);
+                update.invoke(contribution);
+                assertTrue(canvas.getToolTipText().contains(Messages.McpStatus_StdioUnavailable));
+            });
         }
         finally
         {
-            slot.set(previous);
             contribution.dispose();
             shell.dispose();
             if (ownsDisplay) { display.dispose(); }

@@ -150,7 +150,14 @@ final class JsonRpcRequestAdapter extends TypeAdapter<JsonRpcRequest>
 
     private static final String[] HEADER = { McpKeys.JSONRPC, McpKeys.ID, McpKeys.METHOD };
 
-    /** See {@link JsonRpcRequest#headerOf}. */
+    /**
+     * Reads what decides how a message is treated - its version, its method, its id - from a message that is
+     * already parsed, by the same rules as {@link JsonRpcRequest#fromJson}; the parameters are left out, so a message whose
+     * parameters cannot be read still yields the id its {@link JsonRpcRequest#refusal} is answered under.
+     *
+     * @param message the parsed message
+     * @return its header
+     */
     static JsonRpcRequest header(JsonObject message)
     {
         JsonObject head = new JsonObject();

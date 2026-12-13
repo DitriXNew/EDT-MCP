@@ -26,8 +26,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.HostKind;
-import com.ditrix.edt.mcp.server.preferences.PreferenceConstants;
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.preferences.PreferenceInitializer;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentArbiter;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
@@ -194,19 +193,19 @@ public class DestructiveConsentDeadlineTest
     public void theRefusalNamesTheWaitItsPromptUsedNotTheChangedPreference()
     {
         DestructiveConsentGate.finishPrompt(ConsentDecision.TIMEOUT, 15);
-        store.setValue(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 600);
+        store.setValue(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 600);
         String message = DestructiveConsentGate.consentDeniedMessage(ConsentDecision.TIMEOUT, TOOL);
         assertTrue(message, message.contains("within 15 s")); //$NON-NLS-1$
         // Consumed once: a later refusal on this thread without a prompt reads the setting.
         String later = DestructiveConsentGate.consentDeniedMessage(ConsentDecision.TIMEOUT, TOOL);
-        String wait = "within " + PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS + " s"; //$NON-NLS-1$ //$NON-NLS-2$
+        String wait = "within " + ToolPreferences.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS + " s"; //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(later, later.contains(wait));
     }
 
     @Test
     public void thePromptsWaitStaysWithTheThreadThatAsked() throws Exception
     {
-        store.setValue(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 90);
+        store.setValue(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 90);
         DestructiveConsentGate.finishPrompt(ConsentDecision.TIMEOUT, 15);
         AtomicReference<String> other = new AtomicReference<>();
         Thread thread = new Thread(() -> other.set(
@@ -220,7 +219,7 @@ public class DestructiveConsentDeadlineTest
     @Test
     public void aNewConsentRequestForgetsAnUnreportedTimeout()
     {
-        store.setValue(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 90);
+        store.setValue(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 90);
         DestructiveConsentGate.finishPrompt(ConsentDecision.TIMEOUT, 15);
         assertEquals(ConsentDecision.ALLOW,
             DestructiveConsentGate.getInstance().requireConsent(TOOL, null, HostKind.HEADLESS, false));
@@ -244,7 +243,7 @@ public class DestructiveConsentDeadlineTest
     @Test
     public void onlyATimeoutLeavesItsWaitBehind()
     {
-        store.setValue(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 90);
+        store.setValue(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, 90);
         assertEquals(ConsentDecision.REJECT, DestructiveConsentGate.finishPrompt(ConsentDecision.REJECT, 15));
         String message = DestructiveConsentGate.consentDeniedMessage(ConsentDecision.TIMEOUT, TOOL);
         assertTrue(message, message.contains("within 90 s")); //$NON-NLS-1$

@@ -20,15 +20,17 @@ import org.eclipse.core.resources.IncrementalProjectBuilder;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -146,7 +148,7 @@ public class RevalidateObjectsTool implements IMcpTool
         {
             return ToolResult.error("projectName is required. Use list_projects to select a project.").toJson(); //$NON-NLS-1$
         }
-        List<String> objects = JsonUtils.extractArrayArgument(params, KEY_OBJECTS);
+        List<String> objects = JsonArrayArguments.extractArrayArgument(params, KEY_OBJECTS);
         List<String> requested = objects == null ? List.of() : List.copyOf(objects);
         ProjectRevalidationJobs owner = submissions == null ? ProjectRevalidationJobs.shared() : submissions;
         try
@@ -722,9 +724,9 @@ public class RevalidateObjectsTool implements IMcpTool
     {
         RevalidateServices services = new RevalidateServices();
 
-        // Get services from Activator
-        IBmModelManager bmModelManager = Activator.getDefault().getBmModelManager();
-        ICheckScheduler checkScheduler = Activator.getDefault().getCheckScheduler();
+        // Get services from PluginContext
+        IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
+        ICheckScheduler checkScheduler = EdtAccess.validation().getCheckScheduler();
 
         if (bmModelManager == null)
         {
@@ -739,7 +741,7 @@ public class RevalidateObjectsTool implements IMcpTool
         }
 
         // Get DtProject
-        IDtProjectManager dtProjectManager = Activator.getDefault().getDtProjectManager();
+        IDtProjectManager dtProjectManager = EdtAccess.projects().getDtProjectManager();
         IDtProject dtProject = dtProjectManager != null ? dtProjectManager.getDtProject(project) : null;
 
         if (dtProject == null)
@@ -802,20 +804,20 @@ public class RevalidateObjectsTool implements IMcpTool
                     long bmId = obj.bmGetId();
                     if (bmId > 0)
                     {
-                        Activator.logInfo("Found object: " + originalFqn + " -> bmId: " + bmId); //$NON-NLS-1$ //$NON-NLS-2$
+                        Log.info("Found object: " + originalFqn + " -> bmId: " + bmId); //$NON-NLS-1$ //$NON-NLS-2$
                         result.objectsToValidate.add(Long.valueOf(bmId));
                         result.found.add(originalFqn);
                     }
                     else
                     {
                         // Object found but has invalid ID (transient object)
-                        Activator.logInfo("Object has invalid bmId: " + originalFqn + " -> " + bmId); //$NON-NLS-1$ //$NON-NLS-2$
+                        Log.info("Object has invalid bmId: " + originalFqn + " -> " + bmId); //$NON-NLS-1$ //$NON-NLS-2$
                         result.skippedNullUri.add(originalFqn);
                     }
                 }
                 else
                 {
-                    Activator.logInfo("Object not found: " + originalFqn + " (normalized: " + normalizedFqn + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    Log.info("Object not found: " + originalFqn + " (normalized: " + normalizedFqn + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     result.notFound.add(originalFqn);
                 }
             }

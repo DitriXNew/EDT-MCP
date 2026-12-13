@@ -57,7 +57,7 @@ package com.ditrix.edt.mcp.server.utils.compare;
  *       cancellation or an EDT session restart can end the comparison; the hand-back then reports
  *       what it observed, which is one reading old.</li>
  *   <li><b>A lease keeps the SWEEP off a session, not a caller.</b>
- *       {@link ComparisonSessionRegistry#lease(String)} exists so a long tree read is not
+ *       {@link ComparisonSessionRegistry.Lookup#lease(String)} exists so a long tree read is not
  *       reclaimed under itself. It deliberately does not block {@code releaseComparisonId} or
  *       {@code cancel_job}: those are somebody ASKING, and a read that dies because the caller
  *       ended the comparison fails with the platform's own message, which is the truth.</li>

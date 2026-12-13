@@ -11,7 +11,7 @@ import org.eclipse.core.commands.ExecutionException;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.jface.window.Window;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.groups.model.Group;
 import com.ditrix.edt.mcp.server.groups.ui.EditGroupDialog;
 
@@ -45,11 +45,11 @@ public class RenameGroupHandler extends AbstractGroupHandler {
                     description.isEmpty() ? null : description);
                 
                 if (!updated) {
-                    Activator.logInfo("Failed to update group: " + oldFullPath);
+                    Log.info("Failed to update group: " + oldFullPath);
                 }
                 
             } catch (Exception e) {
-                Activator.logError("Error updating group", e);
+                Log.error("Error updating group", e);
                 throw new ExecutionException("Failed to update group", e);
             }
         }

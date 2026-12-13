@@ -12,8 +12,8 @@ import java.util.function.Supplier;
 
 import org.eclipse.core.runtime.OperationCanceledException;
 
-import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -41,7 +41,7 @@ public final class ToolWaitBudget
 
     /** Shared allowance around the explicit debug wait: target/request/settle and snapshot/JSON. */
     public static final long DEBUG_AUXILIARY_MS = 10_000L;
-    public static final int MAX_DEBUG_WAIT_SECONDS = McpServer.MAX_TOOL_WAIT_SECONDS
+    public static final int MAX_DEBUG_WAIT_SECONDS = ServerTiming.MAX_TOOL_WAIT_SECONDS
         - (int)(DEBUG_AUXILIARY_MS / 1000L);
 
     private static final ThreadLocal<Phase> CURRENT = new ThreadLocal<>();
@@ -146,7 +146,7 @@ public final class ToolWaitBudget
     /** The single classifier for errors of a consent operation, using its atomic admission record (I3/I6). */
     public static String markAfterAdmission(ConsentOperationBudget budget, String answer)
     {
-        return ToolResult.markErrorAfterAdmittedMutation(answer, ConsentOperationBudget.mutationAdmitted(budget));
+        return MutationMarkers.markErrorAfterAdmittedMutation(answer, ConsentOperationBudget.mutationAdmitted(budget));
     }
 
     /**
@@ -195,7 +195,7 @@ public final class ToolWaitBudget
             answer = (errorPayload ? ToolResult.parse(answer) : ToolResult.error(head))
                 .put(ToolResult.KEY_ERROR, head).toJson();
         }
-        return ToolResult.markErrorAfterAdmittedMutation(answer, mutating || priorMutation);
+        return MutationMarkers.markErrorAfterAdmittedMutation(answer, mutating || priorMutation);
     }
 
     /**

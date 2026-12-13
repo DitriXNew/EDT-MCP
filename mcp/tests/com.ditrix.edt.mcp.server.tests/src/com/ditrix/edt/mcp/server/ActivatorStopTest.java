@@ -18,6 +18,8 @@ import java.util.function.Supplier;
 
 import org.junit.Test;
 import org.osgi.framework.BundleContext;
+
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.utils.RestartEvidenceSource;
 
 /** Exercises the production shutdown plan through public stop(), without mocking OSGi or starting SWT. */

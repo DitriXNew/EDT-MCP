@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,14 +15,16 @@ import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.Language;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -108,7 +109,7 @@ public class TranslateConfigurationTool implements IMcpTool
     String execute(Map<String, String> params, Function<String, ProjectContext> projectResolver)
     {
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
-        List<String> targetLanguages = JsonUtils.extractArrayArgument(params, TARGET_LANGUAGES);
+        List<String> targetLanguages = JsonArrayArguments.extractArrayArgument(params, TARGET_LANGUAGES);
 
         String err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
         if (err != null)
@@ -147,7 +148,7 @@ public class TranslateConfigurationTool implements IMcpTool
                 return ToolResult.error(building).toJson();
             }
 
-            IDtProjectManager dtProjectManager = Activator.getDefault().getDtProjectManager();
+            IDtProjectManager dtProjectManager = EdtAccess.projects().getDtProjectManager();
             IDtProject dtProject = dtProjectManager != null ? dtProjectManager.getDtProject(project) : null;
             if (dtProject == null)
             {
@@ -169,7 +170,7 @@ public class TranslateConfigurationTool implements IMcpTool
                 return ToolResult.error(locked).toJson();
             }
 
-            Object api = Activator.getDefault().getSynchronizeProjectApi();
+            Object api = EdtAccess.projects().getSynchronizeProjectApi();
             if (api == null)
             {
                 return ToolResult.error(
@@ -219,7 +220,7 @@ public class TranslateConfigurationTool implements IMcpTool
         {
             return new ArrayList<>();
         }
-        Activator activator = project == null ? null : Activator.getDefault();
+        EdtAccess.Projects activator = project == null ? null : EdtAccess.projects();
         IBmModelManager manager = activator == null ? null : activator.getBmModelManager();
         IBmModel model = BmModelResolver.resolve(project, manager).getModel();
         if (model == null)

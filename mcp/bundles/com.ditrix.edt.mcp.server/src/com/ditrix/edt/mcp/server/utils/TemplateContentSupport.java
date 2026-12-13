@@ -40,6 +40,7 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.common.FileUtil;
@@ -59,7 +60,6 @@ import com._1c.g5.v8.dt.moxel.SpreadsheetDocument;
 import com._1c.g5.v8.dt.moxel.sheet.SheetFactory;
 import com._1c.g5.v8.dt.textdocument.model.FileAwareTextDocument;
 import com._1c.g5.v8.dt.textdocument.model.TextDocumentFactory;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -132,7 +132,7 @@ public final class TemplateContentSupport
     /** Resolve enum names/literals first, then EDT's own Russian labels (spaces optional). */
     public static TemplateType resolveType(String value)
     {
-        EEnumLiteral literal = MetadataPropertyIntrospector.resolveEnumLiteral(
+        EEnumLiteral literal = MetadataPropertyChoices.resolveEnumLiteral(
             MdClassPackage.Literals.BASIC_TEMPLATE__TEMPLATE_TYPE, value);
         if (literal != null)
         {
@@ -158,6 +158,11 @@ public final class TemplateContentSupport
             throw new IllegalStateException("Cannot read EDT template type labels; retry after EDT initializes.", //$NON-NLS-1$
                 error);
         }
+        return findTemplateType(value, labels);
+    }
+
+    private static TemplateType findTemplateType(String value, Properties labels)
+    {
         for (TemplateType type : TemplateType.VALUES)
         {
             String label = labels.getProperty("TemplateType|" + type.getLiteral()); //$NON-NLS-1$
@@ -220,23 +225,7 @@ public final class TemplateContentSupport
         }
         if (type == TemplateType.TEXT_DOCUMENT)
         {
-            if (file == null)
-            {
-                throw new IllegalStateException("Cannot resolve Template.txt; retry after EDT initializes."); //$NON-NLS-1$
-            }
-            try
-            {
-                FileUtil.createEmptyFileIfNotExist(file);
-            }
-            catch (CoreException error)
-            {
-                throw new IllegalStateException("Cannot create Template.txt: " + error.getMessage(), error); //$NON-NLS-1$
-            }
-            EObject proxy = TextDocumentFactory.eINSTANCE.createFileAwareTextDocument();
-            ((InternalEObject)proxy).eSetProxyURI(URI.createPlatformResourceURI(
-                file.getFullPath().toString(), true).appendFragment("/")); //$NON-NLS-1$
-            template.setTemplate(proxy);
-            return null;
+            return initializeFromFile(template, file);
         }
         SpreadsheetDocument document = project == null ? SheetFactory.createSpreadsheetDocument()
             : SheetFactory.createInteractiveSpreadsheetDocument(project);
@@ -250,6 +239,27 @@ public final class TemplateContentSupport
         tx.attachTopObject((IBmObject)document, fqn);
         template.setTemplate(document);
         return fqn;
+    }
+
+    private static String initializeFromFile(BasicTemplate template, IFile file)
+    {
+        if (file == null)
+        {
+            throw new IllegalStateException("Cannot resolve Template.txt; retry after EDT initializes."); //$NON-NLS-1$
+        }
+        try
+        {
+            FileUtil.createEmptyFileIfNotExist(file);
+        }
+        catch (CoreException error)
+        {
+            throw new IllegalStateException("Cannot create Template.txt: " + error.getMessage(), error); //$NON-NLS-1$
+        }
+        EObject proxy = TextDocumentFactory.eINSTANCE.createFileAwareTextDocument();
+        ((InternalEObject)proxy).eSetProxyURI(URI.createPlatformResourceURI(
+            file.getFullPath().toString(), true).appendFragment("/")); //$NON-NLS-1$
+        template.setTemplate(proxy);
+        return null;
     }
 
     /** No-op for the same type; replacing content is permitted only when it is empty. */
@@ -322,6 +332,11 @@ public final class TemplateContentSupport
             // A mislabeled file-backed reference cannot be proven empty from another type's path.
             return template.getTemplateType() != TemplateType.TEXT_DOCUMENT || !readText(textFile).isEmpty();
         }
+        return hasSpreadsheetContent(project, content);
+    }
+
+    private static boolean hasSpreadsheetContent(IDtProject project, EObject content)
+    {
         if (content instanceof SpreadsheetDocument)
         {
             // Compare the whole model, including print/view settings and format tables. Without a
@@ -620,7 +635,7 @@ public final class TemplateContentSupport
         }
         try
         {
-            return BslModuleUtils.readFileText(file, true);
+            return BslModuleText.readFileText(file, true);
         }
         catch (Exception error)
         {
@@ -758,7 +773,7 @@ public final class TemplateContentSupport
             {
                 beforeWrite(file);
             }
-            var activator = Activator.getDefault();
+            EdtAccess.Projects activator = EdtAccess.projects();
             var manager = activator.getDtProjectManager();
             IDtProject dtProject = manager == null ? null : manager.getDtProject(project);
             return TemplateContentSupport.initialize(template, type, tx, dtProject,
@@ -790,7 +805,7 @@ public final class TemplateContentSupport
             {
                 template.setTemplateType(oldType);
             }
-            var activator = Activator.getDefault();
+            EdtAccess.Projects activator = EdtAccess.projects();
             var manager = activator.getDtProjectManager();
             IDtProject dtProject = manager == null ? null : manager.getDtProject(project);
             // The shared retype guard runs before any file change is enlisted.

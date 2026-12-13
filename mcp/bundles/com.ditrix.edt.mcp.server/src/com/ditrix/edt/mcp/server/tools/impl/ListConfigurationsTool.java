@@ -18,7 +18,7 @@ import org.eclipse.debug.core.ILaunchManager;
 import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IThread;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -30,7 +30,7 @@ import com.ditrix.edt.mcp.server.utils.StartingLaunches;
  * Lists EDT launch configurations — runtime-client, Attach (RemoteRuntime /
  * LocalRuntime), and any other config in the 1C/EDT namespace — together with
  * their current running state. This is the discovery step that precedes
- * {@code launch}, {@code run_yaxunit_tests}, {@code debug_yaxunit_tests}
+ * {@code launch}, {@code run_yaxunit_tests}
  * and {@code update_database}: once the MCP client knows the exact
  * {@code name}, it can target that configuration by name without having to
  * juggle applicationId/project pairs.
@@ -149,7 +149,7 @@ public class ListConfigurationsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error in list_configurations", e); //$NON-NLS-1$
+            Log.error("Error in list_configurations", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }

@@ -38,9 +38,9 @@ public final class SpreadsheetContentTarget
     {
         if (FormAddress.isNestedForm(MetadataTypeUtils.normalizeFqn(fqn)))
             throw Refusals.argument(FormAddress.notSupportedYet("template_content"));
-        var member = FormElementWriter.parse(fqn);
+        var member = FormMemberAddress.parse(fqn);
         if (member == null || member.isAttributeColumn() || member.isItemLevel()
-            || FormElementWriter.kindForToken(member.kindToken) != FormElementWriter.Kind.ATTRIBUTE)
+            || FormKindTokens.kindForToken(member.kindToken) != FormElementWriter.Kind.ATTRIBUTE)
             throw Refusals.argument("'" + fqn + "' must address a top-level form Attribute: " //$NON-NLS-1$ //$NON-NLS-2$
                 + "CommonForm.Name.Attribute.Name or Type.Owner.Form.Name.Attribute.Name."); //$NON-NLS-1$
         String hint = scope.addressingHint(fqn);
@@ -73,7 +73,7 @@ public final class SpreadsheetContentTarget
 
     public static SpreadsheetDocumentExtInfo attribute(EObject contentForm, Identity target, boolean write)
     {
-        EObject found = FormElementWriter.findFormAttribute(contentForm, target.member.name);
+        EObject found = FormMemberLookup.findFormAttribute(contentForm, target.member.name);
         if (!(found instanceof FormAttribute attribute) || found.eIsProxy())
             throw Refusals.argument("Attribute '" + target.fqn //$NON-NLS-1$
                 + "' was not found; use get_metadata_details to find its programmatic Name."); //$NON-NLS-1$

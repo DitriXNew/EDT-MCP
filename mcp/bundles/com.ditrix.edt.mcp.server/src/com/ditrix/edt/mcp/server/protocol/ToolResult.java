@@ -7,7 +7,6 @@
 package com.ditrix.edt.mcp.server.protocol;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 import com.google.gson.JsonElement;
@@ -103,104 +102,11 @@ public class ToolResult
     /** True only for an explicit boolean success:false; Markdown and malformed JSON are not errors. */
     public static boolean isErrorPayload(String result)
     {
-        if (result == null)
-        {
-            return false;
-        }
-        try
-        {
-            JsonElement parsed = JsonParser.parseString(result);
-            if (!parsed.isJsonObject())
-            {
-                return false;
-            }
-            JsonElement success = parsed.getAsJsonObject().get(KEY_SUCCESS);
-            return success != null && success.isJsonPrimitive()
-                && success.getAsJsonPrimitive().isBoolean() && !success.getAsBoolean();
-        }
-        catch (RuntimeException e)
-        {
-            return false;
-        }
+        return explicitError(result) != null;
     }
 
-    /**
-     * Adds the post-mutation marker to an already-built error result.
-     *
-     * <p>This is the return-path counterpart of {@link #errorAfterMutation(String)}. A writer may
-     * build or catch an ordinary error deep below the line that knows whether its transaction has
-     * committed. Rebuilding the message there is both lossy and easy to forget; the request's write
-     * scope instead calls this once, at the result choke point. Only an explicit
-     * {@code success:false} JSON object is changed. Successes, Markdown payloads and malformed
-     * strings pass through byte-for-byte.</p>
-     *
-     * @param result the tool result about to be returned
-     * @return {@code result}, or the same error object carrying {@code mutationCommitted:true}
-     */
-    public static String markErrorAfterMutation(String result)
-    {
-        return markError(result, KEY_MUTATION_COMMITTED);
-    }
-
-    /** Adds {@code mutationOutcomeUnknown:true} to an already-built explicit error result. */
-    public static String markErrorWithUnknownMutationOutcome(String result)
-    {
-        return markError(result, KEY_MUTATION_OUTCOME_UNKNOWN);
-    }
-
-    /**
-     * An error answered after the operation was admitted to change something: marked
-     * {@code mutationOutcomeUnknown:true} and told so in its text ({@link McpConstants#OUTCOME_UNKNOWN}), unless it
-     * carries a recorded commit, which outranks uncertainty. Existing unknown markers receive the canonical text
-     * too, without duplicating it. Success and non-JSON pass unchanged.
-     */
-    public static String markErrorAfterAdmittedMutation(String result)
-    {
-        return markErrorAfterAdmittedMutation(result, true);
-    }
-
-    /**
-     * Normalizes existing mutation evidence, adding unknown only when {@code admitted} is true. A previously
-     * recorded unknown is evidence in its own right, even if this phase admitted no mutation.
-     */
-    public static String markErrorAfterAdmittedMutation(String result, boolean admitted)
-    {
-        if (!isErrorPayload(result))
-        {
-            return result;
-        }
-        try
-        {
-            JsonObject object = JsonParser.parseString(result).getAsJsonObject();
-            if (isTrue(object.get(KEY_MUTATION_COMMITTED)))
-            {
-                object.remove(KEY_MUTATION_OUTCOME_UNKNOWN);
-                return GsonProvider.toJson(object);
-            }
-            if (!admitted && !isTrue(object.get(KEY_MUTATION_OUTCOME_UNKNOWN))) return result;
-            JsonElement error = object.get(KEY_ERROR);
-            String message = error != null && error.isJsonPrimitive() ? error.getAsString()
-                : McpConstants.UNKNOWN_ERROR;
-            if (!message.contains(McpConstants.OUTCOME_UNKNOWN))
-            {
-                object.addProperty(KEY_ERROR, message + " " + McpConstants.OUTCOME_UNKNOWN); //$NON-NLS-1$
-            }
-            object.addProperty(KEY_MUTATION_OUTCOME_UNKNOWN, true);
-            return GsonProvider.toJson(object);
-        }
-        catch (RuntimeException e)
-        {
-            return result;
-        }
-    }
-
-    private static boolean isTrue(JsonElement element)
-    {
-        return element != null && element.isJsonPrimitive() && element.getAsJsonPrimitive().isBoolean()
-            && element.getAsBoolean();
-    }
-
-    private static String markError(String result, String marker)
+    /** Shares one parse between the success check and any mutation marker updates. */
+    static JsonObject explicitError(String result)
     {
         if (result == null)
         {
@@ -211,40 +117,19 @@ public class ToolResult
             JsonElement parsed = JsonParser.parseString(result);
             if (!parsed.isJsonObject())
             {
-                return result;
+                return null;
             }
             JsonObject object = parsed.getAsJsonObject();
             JsonElement success = object.get(KEY_SUCCESS);
-            if (success == null || !success.isJsonPrimitive()
-                || !success.getAsJsonPrimitive().isBoolean() || success.getAsBoolean())
-            {
-                return result;
-            }
-            // The markers are a strongest-known-state classification, not independent flags.
-            // A known commit outranks uncertainty (for example: project 1 cleaned, project 2 then
-            // failed opaquely), and a later uncertainty stamp must never weaken an existing fact.
-            if (KEY_MUTATION_COMMITTED.equals(marker))
-            {
-                object.remove(KEY_MUTATION_OUTCOME_UNKNOWN);
-            }
-            else
-            {
-                JsonElement committed = object.get(KEY_MUTATION_COMMITTED);
-                if (committed != null && committed.isJsonPrimitive()
-                    && committed.getAsJsonPrimitive().isBoolean() && committed.getAsBoolean())
-                {
-                    return GsonProvider.toJson(object);
-                }
-            }
-            object.addProperty(marker, true);
-            return GsonProvider.toJson(object);
+            return success != null && success.isJsonPrimitive()
+                && success.getAsJsonPrimitive().isBoolean() && !success.getAsBoolean() ? object : null;
         }
         catch (RuntimeException e)
         {
-            return result;
+            return null;
         }
     }
-    
+
     /** Appends a diagnostic to an error while retaining its other fields. */
     public ToolResult withNote(String note)
     {
@@ -288,51 +173,6 @@ public class ToolResult
     }
 
     /**
-     * Adds a string field.
-     */
-    public ToolResult put(String key, String value)
-    {
-        data.put(key, value);
-        return this;
-    }
-    
-    /**
-     * Adds an integer field.
-     */
-    public ToolResult put(String key, int value)
-    {
-        data.put(key, value);
-        return this;
-    }
-    
-    /**
-     * Adds a long field.
-     */
-    public ToolResult put(String key, long value)
-    {
-        data.put(key, value);
-        return this;
-    }
-    
-    /**
-     * Adds a boolean field.
-     */
-    public ToolResult put(String key, boolean value)
-    {
-        data.put(key, value);
-        return this;
-    }
-    
-    /**
-     * Adds a list field.
-     */
-    public ToolResult put(String key, List<?> value)
-    {
-        data.put(key, value);
-        return this;
-    }
-    
-    /**
      * Adds any object field (will be serialized by Gson).
      */
     public ToolResult put(String key, Object value)
@@ -347,13 +187,5 @@ public class ToolResult
     public String toJson()
     {
         return preserveNulls ? GsonProvider.toJsonSerializeNulls(data) : GsonProvider.toJson(data);
-    }
-    
-    /**
-     * Static helper to serialize any object to JSON.
-     */
-    public static String toJsonStatic(Object obj)
-    {
-        return GsonProvider.toJson(obj);
     }
 }

@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.LaunchSessionLookup;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -15,7 +16,7 @@ import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.resources.IProject;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -242,7 +243,7 @@ public class StandaloneServerTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("standalone_server failed for project " + projectName, e); //$NON-NLS-1$
+            Log.error("standalone_server failed for project " + projectName, e); //$NON-NLS-1$
             return ToolResult.error("standalone_server failed: " + PlatformFailures.describe(e) //$NON-NLS-1$
                 + ". Check the server with standalone_server(action='status') before retrying.") //$NON-NLS-1$
                 .toJson();
@@ -272,6 +273,11 @@ public class StandaloneServerTool implements IMcpTool
         {
             return "confirm applies only to action='stop' and action='restart'."; //$NON-NLS-1$
         }
+        return validatePortPolicy(action, rawPortPolicy);
+    }
+
+    private static String validatePortPolicy(String action, String rawPortPolicy)
+    {
         boolean portPolicyGiven = rawPortPolicy != null && !rawPortPolicy.isBlank();
         if (portPolicyGiven && (ACTION_STATUS.equals(action) || ACTION_STOP.equals(action)))
         {
@@ -964,7 +970,7 @@ public class StandaloneServerTool implements IMcpTool
             @Override
             public int clientLaunches(String applicationId)
             {
-                return LaunchLifecycleUtils.resolveExistingClientSession(applicationId) == null ? 0 : 1;
+                return LaunchSessionLookup.resolveExistingClientSession(applicationId) == null ? 0 : 1;
             }
 
             @Override

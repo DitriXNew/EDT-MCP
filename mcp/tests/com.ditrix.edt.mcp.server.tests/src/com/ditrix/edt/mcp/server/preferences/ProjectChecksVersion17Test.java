@@ -14,6 +14,8 @@ import java.util.Set;
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+
 /** Master owns v15, #449 owns v16, and project_checks owns only v17. */
 public class ProjectChecksVersion17Test
 {

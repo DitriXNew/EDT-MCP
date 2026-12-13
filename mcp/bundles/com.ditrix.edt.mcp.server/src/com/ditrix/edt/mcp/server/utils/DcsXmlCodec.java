@@ -6,18 +6,18 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
 
 import org.eclipse.core.resources.IProject;
-import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.core.platform.IResourceLookup;
@@ -26,10 +26,6 @@ import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchema;
 import com._1c.g5.v8.dt.dcs.util.DcsV8Serializer;
 import com._1c.g5.wiring.ServiceAccess;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.protocol.GsonProvider;
-import com.ditrix.edt.mcp.server.protocol.McpProtocolHandler;
-import com.google.gson.JsonObject;
 
 /** Lossless XML serialization and detached-schema import through EDT's native DCS serializer. */
 public final class DcsXmlCodec
@@ -44,7 +40,7 @@ public final class DcsXmlCodec
      * fallback remains within {@link OutputSizeGuard#MAX_CONTENT_CHARS}.
      */
     private static final int MAX_XML_PAGE_ENVELOPE_CHARS = OutputSizeGuard.MAX_CONTENT_CHARS
-        - McpProtocolHandler.MAX_USER_SIGNAL_JSON_AUGMENTATION_CHARS;
+        - McpConstants.MAX_USER_SIGNAL_JSON_AUGMENTATION_CHARS;
 
     private static final String LINE_SEPARATOR = "\n"; //$NON-NLS-1$
 
@@ -65,8 +61,8 @@ public final class DcsXmlCodec
             return ResolveResult.failure("The EDT project is unavailable for DCS XML processing. " //$NON-NLS-1$
                 + "Re-open the project and retry."); //$NON-NLS-1$
         }
-        IDtProjectManager dtProjectManager = Activator.getDefault().getDtProjectManager();
-        IV8ProjectManager v8ProjectManager = Activator.getDefault().getV8ProjectManager();
+        IDtProjectManager dtProjectManager = EdtAccess.projects().getDtProjectManager();
+        IV8ProjectManager v8ProjectManager = EdtAccess.projects().getV8ProjectManager();
         IDtProject dtProject = dtProjectManager == null ? null : dtProjectManager.getDtProject(project);
         IV8Project v8Project = v8ProjectManager == null ? null : v8ProjectManager.getProject(project);
         IResourceLookup resourceLookup;
@@ -124,109 +120,7 @@ public final class DcsXmlCodec
      */
     public static String serializePageEnvelope(String xml, String hash, int offset, int limit)
     {
-        return serializePageEnvelope(xml, hash, offset, limit, MAX_XML_PAGE_ENVELOPE_CHARS);
-    }
-
-    static String serializePageEnvelope(String xml, String hash, int offset, int limit, int maxSerializedChars)
-    {
-        if (xml == null)
-        {
-            throw new IllegalArgumentException("Complete DCS XML is required"); //$NON-NLS-1$
-        }
-        if (hash == null || !hash.matches("[0-9a-f]{20}")) //$NON-NLS-1$
-        {
-            throw new IllegalArgumentException("A 20-character lowercase DCS hash is required"); //$NON-NLS-1$
-        }
-        if (maxSerializedChars < 1)
-        {
-            throw new IllegalArgumentException("The serialized-envelope budget must be positive"); //$NON-NLS-1$
-        }
-
-        int total = xml.length();
-        int start = Math.min(Math.max(0, offset), total);
-        start = safeStart(xml, start);
-        long requestedEnd = (long)start + Math.max(1, limit);
-        int end = safeEndAtOrBefore(xml, start, (int)Math.min(total, requestedEnd));
-        if (end == start && start < total)
-        {
-            end = nextBoundary(xml, start);
-        }
-
-        String envelope = buildEnvelope(xml, hash, total, start, end);
-        if (envelope.length() <= maxSerializedChars)
-        {
-            return envelope;
-        }
-
-        int minimumEnd = start < total ? nextBoundary(xml, start) : start;
-        String minimum = buildEnvelope(xml, hash, total, start, minimumEnd);
-        if (minimum.length() > maxSerializedChars)
-        {
-            throw new IllegalArgumentException("The XML page envelope cannot fit the configured output budget"); //$NON-NLS-1$
-        }
-
-        int bestEnd = minimumEnd;
-        String best = minimum;
-        int low = minimumEnd + 1;
-        int high = end - 1;
-        while (low <= high)
-        {
-            int midpoint = low + (high - low) / 2;
-            int candidateEnd = safeEndAtOrBefore(xml, start, midpoint);
-            if (candidateEnd < minimumEnd)
-            {
-                low = midpoint + 1;
-                continue;
-            }
-            String candidate = buildEnvelope(xml, hash, total, start, candidateEnd);
-            if (candidate.length() <= maxSerializedChars)
-            {
-                bestEnd = candidateEnd;
-                best = candidate;
-                low = midpoint + 1;
-            }
-            else
-            {
-                high = midpoint - 1;
-            }
-        }
-
-        // Rebuild from the selected boundary so the returned nextOffset and XML slice are visibly
-        // coupled even if the search visited the same surrogate-safe boundary more than once.
-        String fitted = buildEnvelope(xml, hash, total, start, bestEnd);
-        if (fitted.length() > maxSerializedChars)
-        {
-            throw new IllegalStateException("Measured XML page envelope exceeds the output budget"); //$NON-NLS-1$
-        }
-        return fitted.equals(best) ? best : fitted;
-    }
-
-    private static String buildEnvelope(String xml, String hash, int total, int start, int end)
-    {
-        JsonObject result = new JsonObject();
-        result.addProperty("success", true); //$NON-NLS-1$
-        result.addProperty("totalChars", total); //$NON-NLS-1$
-        result.addProperty("offset", start); //$NON-NLS-1$
-        boolean hasMore = end < total;
-        result.addProperty("hasMore", hasMore); //$NON-NLS-1$
-        if (hasMore)
-        {
-            result.addProperty("nextOffset", end); //$NON-NLS-1$
-        }
-        result.addProperty("hash", hash); //$NON-NLS-1$
-        result.addProperty("xml", xml.substring(start, end)); //$NON-NLS-1$
-        return GsonProvider.toJson(result);
-    }
-
-    static int safeStart(String value, int offset)
-    {
-        if (offset > 0 && offset < value.length()
-            && Character.isHighSurrogate(value.charAt(offset - 1))
-            && Character.isLowSurrogate(value.charAt(offset)))
-        {
-            return offset - 1;
-        }
-        return offset;
+        return DcsXmlPages.serializePageEnvelope(xml, hash, offset, limit, MAX_XML_PAGE_ENVELOPE_CHARS);
     }
 
     /** Returns an end boundary at or before {@code end} without splitting a surrogate pair. */
@@ -240,16 +134,6 @@ public final class DcsXmlCodec
             return bounded - 1;
         }
         return bounded;
-    }
-
-    static int nextBoundary(String value, int start)
-    {
-        if (start < value.length() - 1 && Character.isHighSurrogate(value.charAt(start))
-            && Character.isLowSurrogate(value.charAt(start + 1)))
-        {
-            return start + 2;
-        }
-        return Math.min(value.length(), start + 1);
     }
 
     /** Deserializes XML to the detached schema returned by EDT's native serializer. */
@@ -307,31 +191,8 @@ public final class DcsXmlCodec
             {
                 continue;
             }
-            if (feature.isMany())
-            {
-                replaceMany(target, copied, feature);
-            }
-            else if (copied.eIsSet(feature))
-            {
-                Object replacement = copied.eGet(feature);
-                copied.eSet(feature, null);
-                target.eSet(feature, replacement);
-            }
-            else
-            {
-                target.eUnset(feature);
-            }
+            DcsXmlReplacement.replaceFeature(target, copied, feature);
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static void replaceMany(EObject target, EObject copied, EStructuralFeature feature)
-    {
-        EList<Object> targetValues = (EList<Object>)target.eGet(feature);
-        List<Object> replacements = new ArrayList<>((List<Object>)copied.eGet(feature));
-        ((List<?>)copied.eGet(feature)).clear();
-        targetValues.clear();
-        targetValues.addAll(replacements);
     }
 
     private static String exceptionMessage(Throwable error)

@@ -10,12 +10,12 @@ import java.util.Collection;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IDependentProject;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
-import com.ditrix.edt.mcp.server.Activator;
 
 /**
  * Resolves a project's BM model and reports the state where EDT has a project but has not registered its
@@ -40,7 +40,7 @@ public final class BmModelResolver
      */
     public static Resolution resolve(IProject project)
     {
-        IBmModelManager modelManager = Activator.getDefault().getBmModelManager();
+        IBmModelManager modelManager = EdtAccess.projects().getBmModelManager();
         return resolve(project, modelManager);
     }
 
@@ -86,14 +86,14 @@ public final class BmModelResolver
      */
     public static Resolution resolveForRefactoring(IProject project)
     {
-        IBmModelManager modelManager = Activator.getDefault().getBmModelManager();
+        IBmModelManager modelManager = EdtAccess.projects().getBmModelManager();
         Resolution target = resolve(project, modelManager);
         if (!target.isAvailable())
         {
             return target;
         }
 
-        IV8ProjectManager projectManager = Activator.getDefault().getV8ProjectManager();
+        IV8ProjectManager projectManager = EdtAccess.projects().getV8ProjectManager();
         if (projectManager == null)
         {
             return Resolution.unavailable(projectName(project), true);
@@ -107,7 +107,7 @@ public final class BmModelResolver
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Could not verify BM models required by a refactoring for project '" //$NON-NLS-1$
+            Log.error("Could not verify BM models required by a refactoring for project '" //$NON-NLS-1$
                 + projectName(project) + "'", e); //$NON-NLS-1$
             return Resolution.unavailable(projectName(project), true);
         }

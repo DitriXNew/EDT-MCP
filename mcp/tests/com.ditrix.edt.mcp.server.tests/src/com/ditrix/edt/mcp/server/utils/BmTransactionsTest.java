@@ -29,7 +29,6 @@ import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.bm.integration.event.IBmSyncEventListener;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
 
 /**
  * Tests for {@link BmTransactions}.
@@ -213,9 +212,9 @@ public class BmTransactionsTest
             mock(org.eclipse.core.resources.IProject.class);
         when(project.getName()).thenReturn("TestConfiguration"); //$NON-NLS-1$
 
-        com.ditrix.edt.mcp.server.tools.base.WriteScope scope =
-            new com.ditrix.edt.mcp.server.tools.base.WriteScope();
-        com.ditrix.edt.mcp.server.tools.base.WriteScope.runWithScope(scope,
+        com.ditrix.edt.mcp.server.utils.WriteScope scope =
+            new com.ditrix.edt.mcp.server.utils.WriteScope();
+        com.ditrix.edt.mcp.server.utils.WriteScope.runWithScope(scope,
             () -> BmTransactions.forceExportToDisk(project, "Catalog.Products")); //$NON-NLS-1$
 
         // Headless there are no EDT services, so the submission itself cannot succeed - and that is

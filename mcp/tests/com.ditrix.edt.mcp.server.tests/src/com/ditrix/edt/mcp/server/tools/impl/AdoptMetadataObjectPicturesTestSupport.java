@@ -80,7 +80,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.wiring.ServiceAccess;
 import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.google.gson.JsonArray;
@@ -160,7 +160,10 @@ public abstract class AdoptMetadataObjectPicturesTestSupport
         when(activator.getBmModelManager()).thenReturn(models);
         var derived = mock(com._1c.g5.v8.dt.core.platform.IDerivedDataManagerProvider.class);
         when(activator.getDerivedDataManagerProvider()).thenReturn(derived);
-        when(derived.get(extensionModel)).thenReturn(mock(com._1c.g5.v8.derived.IDerivedDataManager.class));
+        when(models.getDtProject(extensionModel)).thenReturn(dtExtension);
+        when(models.getModel(dtExtension)).thenReturn(extensionModel);
+        var manager = mock(com._1c.g5.v8.derived.IDerivedDataManager.class);
+        when(derived.get(dtExtension)).thenReturn(manager);
         ITopObjectFqnGenerator generator = mock(ITopObjectFqnGenerator.class);
         when(activator.getTopObjectFqnGenerator()).thenReturn(generator);
         when(generator.generateExternalPropertyFqn(any(), eq(MdClassPackage.Literals.BASIC_FORM__FORM)))

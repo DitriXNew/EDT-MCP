@@ -21,7 +21,7 @@ import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 
 /**
  * Runs a unit of platform work in a background {@link Job} and waits for it with a hard
@@ -353,7 +353,7 @@ public final class BoundedJob
             }
             catch (Throwable t) // NOSONAR lifecycle notification must not damage the Job manager
             {
-                Activator.logError("Bounded job completion callback failed: " + jobName, t); //$NON-NLS-1$
+                Log.error("Bounded job completion callback failed: " + jobName, t); //$NON-NLS-1$
             }
         }
     }

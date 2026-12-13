@@ -5,8 +5,8 @@
 **Preconditions.**
 - Live EDT workbench, workspace `D:\WS\EDT`, MCP on `:8765`. After a plugin change redeploy with `pwsh D:\Soft\edt-redeploy.ps1` (it may exit 1 yet print `MCP server UP on 8765` — that is success; confirm with `get_edt_version`, not the exit code).
 - Project open in the workspace (e.g. `TestConfiguration`). `ProjectContext.of(projectName).exists()` must be true, else `"Project not found: <name>"`.
-- The target `.bsl` must already exist for `searchReplace`/`append` (only `replace` may create a new file — see error `"File not found: src/<path>. Only 'replace' mode can create new files."`). The file is resolved by `BslModuleUtils.resolveModuleFile(project, modulePath)`.
-- No infobase / no DB / no AST-BM model needed — the tool reads and writes the file directly (`BslModuleUtils.readFileLines`/`readFileText`, UTF-8 BOM aware) and the syntax check is a pure line scan (`BslSyntaxChecker.check`). There is **no infobase-exclusivity lock** (unlike `update_database`) and **no form-render JVM flag** dependency.
+- The target `.bsl` must already exist for `searchReplace`/`append` (only `replace` may create a new file — see error `"File not found: src/<path>. Only 'replace' mode can create new files."`). The file is resolved by `BslModuleFiles.resolveModuleFile(project, modulePath)`.
+- No infobase / no DB / no AST-BM model needed — the tool reads and writes the file directly (`BslModuleText.readFileLines`/`readFileText`, UTF-8 BOM aware) and the syntax check is a pure line scan (`BslSyntaxChecker.check`). There is **no infobase-exclusivity lock** (unlike `update_database`) and **no form-render JVM flag** dependency.
 - For `searchReplace` you must first know the exact current content — read it with `read_module_source`; the `oldSource` you pass proves you read it and must match **exactly one** location.
 
 **Call (real or documented).** This MUTATES a tracked file, so the safe test is **mutate-then-revert on `TestConfiguration` only**. `CommonModules/Error/Module.bsl` is a one-line module (`Error`) — ideal for a deterministic round trip.

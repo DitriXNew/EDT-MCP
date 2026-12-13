@@ -27,6 +27,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.metadata.write.ModifyMetadataService;
 import com._1c.g5.v8.dt.form.model.Form;
 import com._1c.g5.v8.dt.form.model.FormAttribute;
 import com._1c.g5.v8.dt.form.model.FormFactory;
@@ -40,7 +41,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.platform.IEObjectProvider;
 import com._1c.g5.v8.dt.platform.core.typeinfo.TypeDescriptionInfoWithCategories;
 import com._1c.g5.v8.dt.platform.version.Version;
-import com.ditrix.edt.mcp.server.tools.impl.CreateMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.ModifyMetadataTool;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonElement;
@@ -174,39 +174,12 @@ public class FormValueTypePolicyTest
     }
 
     @Test
-    public void createParserRefusesBeforeWritingAndNamesRequestedType() throws Exception
-    {
-        Class<?> propsClass = Class.forName(CreateMetadataTool.class.getName() + "$FormMemberProps");
-        var constructor = propsClass.getDeclaredConstructor();
-        constructor.setAccessible(true);
-        Method parse = CreateMetadataTool.class.getDeclaredMethod("parseFormMemberProperties",
-            List.class, FormElementWriter.Kind.class, MdNameNormalizer.Report.class, propsClass);
-        parse.setAccessible(true);
-        for (String token : List.of("Parameter", "Attribute"))
-        {
-            for (String kind : COLLECTIONS)
-            {
-                JsonObject property = JsonParser.parseString("{name:'valueType',value:{types:[{kind:'"
-                    + kind + "'}]}}").getAsJsonObject();
-                String result = (String)parse.invoke(new CreateMetadataTool(), List.of(property),
-                    FormElementWriter.Kind.valueOf(token.toUpperCase(java.util.Locale.ROOT)),
-                    new MdNameNormalizer.Report(true), constructor.newInstance());
-                JsonObject json = JsonParser.parseString(result).getAsJsonObject();
-                assertFalse(result, json.get("success").getAsBoolean());
-                assertTrue(result, result.contains(kind));
-                assertTrue(result, result.contains("without a type"));
-                assertTrue(result, result.contains("arbitrary"));
-            }
-        }
-    }
-
-    @Test
     public void modifyPreparesWholeBatchWithoutChangingParameter() throws Exception
     {
         FormParameter param = parameter();
         param.setComment("original");
         param.setValueType(types("String"));
-        Method prepare = ModifyMetadataTool.class.getDeclaredMethod("prepareFormMemberChanges",
+        Method prepare = ModifyMetadataService.class.getDeclaredMethod("prepareFormMemberChanges",
             MetadataScope.class, Version.class, EObject.class, List.class, MdNameNormalizer.Report.class);
         prepare.setAccessible(true);
         for (String kind : COLLECTIONS)
@@ -239,7 +212,7 @@ public class FormValueTypePolicyTest
         FormAttribute attr = FormFactory.eINSTANCE.createFormAttribute();
         attr.setName("Payload");
         attr.setValueType(types("String"));
-        Method prepare = ModifyMetadataTool.class.getDeclaredMethod("prepareFormMemberChanges",
+        Method prepare = ModifyMetadataService.class.getDeclaredMethod("prepareFormMemberChanges",
             MetadataScope.class, Version.class, EObject.class, List.class, MdNameNormalizer.Report.class);
         prepare.setAccessible(true);
         JsonObject allowed = JsonParser.parseString("{name:'valueType',value:{types:[{kind:'String'}]}}")

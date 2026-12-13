@@ -20,6 +20,8 @@ import org.eclipse.emf.common.notify.impl.AdapterImpl;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.base.MetadataWriteTestAccess;
+import com.ditrix.edt.mcp.server.tools.metadata.write.FormBatchDelete;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
@@ -32,7 +34,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.CatalogForm;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.FormEditContextTestAccess;
 import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
@@ -126,7 +128,7 @@ public class DeleteMetadataBatchTest
     {
         Form form = form();
         MetadataDeleteBatch batch = MetadataDeleteBatch.parse(params("Command.TypoOne", "Command.TypoTwo"));
-        DeleteMetadataTool.formBatchPreflight(form, batch, null);
+        FormBatchDelete.formBatchPreflight(form, batch, null);
         assertEquals(2, batch.errors.size());
         assertTrue(batch.errors.get(0).get("error").toString().contains("TypoOne"));
         assertTrue(batch.errors.get(1).get("error").toString().contains("TypoTwo"));
@@ -143,7 +145,7 @@ public class DeleteMetadataBatchTest
             Map.of("action", "delete", "fqn", "Справочник.Catalog.Форма.ItemForm.Команда.Команда"))));
         MetadataDeleteBatch batch = MetadataDeleteBatch.parse(args);
         assertTrue(batch.errors.toString(), batch.errors.isEmpty());
-        List<Map<String, Object>> preview = DeleteMetadataTool.formBatchPreflight(form, batch, null);
+        List<Map<String, Object>> preview = FormBatchDelete.formBatchPreflight(form, batch, null);
         assertEquals(2, preview.size());
         assertEquals("dependsOnPriorOperation", batch.errors.get(0).get("reason"));
         assertEquals(3, form.getFormCommands().size());
@@ -160,7 +162,7 @@ public class DeleteMetadataBatchTest
         outer.getItems().add(inner);
         form.getItems().add(outer);
         MetadataDeleteBatch batch = MetadataDeleteBatch.parse(params("Group.Outer", "Group.Inner"));
-        DeleteMetadataTool.formBatchPreflight(form, batch, null);
+        FormBatchDelete.formBatchPreflight(form, batch, null);
         assertEquals("dependsOnPriorOperation", batch.errors.get(0).get("reason"));
         assertSame(outer, inner.eContainer());
     }
@@ -203,7 +205,7 @@ public class DeleteMetadataBatchTest
     {
         Form form = form();
         MetadataDeleteBatch batch = MetadataDeleteBatch.parse(params("Command.A", "Command.B", "Command.Typo"));
-        DeleteMetadataTool.formBatchPreflight(form, batch, null);
+        FormBatchDelete.formBatchPreflight(form, batch, null);
         JsonObject result = finished(batch.refusal());
         assertFalse(result.get("success").getAsBoolean());
         assertEquals("invalidBatch", result.get("reason").getAsString());
@@ -226,14 +228,14 @@ public class DeleteMetadataBatchTest
     @Test
     public void everyUnchangedBatchRefusalCarriesFailedOperationAndRetry()
     {
-        JsonObject result = finished(DeleteMetadataTool.unchangedBatchError(ToolResult.error("Form changed since consent.")
+        JsonObject result = finished(FormBatchDelete.unchangedBatchError(ToolResult.error("Form changed since consent.")
             .put("reason", "batchScopeChanged").toJson()));
         assertFailureFacts(result, -1, null, "batchScopeChanged", true);
         assertEquals("unchanged", result.get("persistenceState").getAsString());
-        JsonObject plain = finished(DeleteMetadataTool.unchangedBatchError(ToolResult.error("No such project.").toJson()));
+        JsonObject plain = finished(FormBatchDelete.unchangedBatchError(ToolResult.error("No such project.").toJson()));
         assertFailureFacts(plain, -1, null, "batchRefused", true);
         // An already-attributed failure keeps its failedOperation, and still gains retry (guarded separately).
-        JsonObject kept = finished(DeleteMetadataTool.unchangedBatchError(ToolResult.error("x").put("failedOperation",
+        JsonObject kept = finished(FormBatchDelete.unchangedBatchError(ToolResult.error("x").put("failedOperation",
             MetadataDeleteBatch.failedOperation(1, "F", "batchOperationFailed", "m")).toJson()));
         assertFailureFacts(kept, 1, "F", "batchOperationFailed", true);
     }
@@ -243,10 +245,10 @@ public class DeleteMetadataBatchTest
     {
         Boundary boundary = new Boundary(false);
         MetadataDeleteBatch batch = MetadataDeleteBatch.parse(params("Command.A", "Command.B"));
-        List<Map<String, Object>> authorized = DeleteMetadataTool.formBatchPreflight(boundary.committed.get(), batch, null);
+        List<Map<String, Object>> authorized = FormBatchDelete.formBatchPreflight(boundary.committed.get(), batch, null);
         IBmModel broken = mock(IBmModel.class);
         doThrow(new IllegalStateException("commit exploded")).when(broken).execute(any());
-        JsonObject result = finished(new DeleteMetadataTool().performFormBatch(
+        JsonObject result = finished(new FormBatchDelete(new DeleteMetadataTool()).performFormBatch(
             FormEditContextTestAccess.of(boundary.project, broken, MdClassFactory.eINSTANCE.createCatalogForm(), 7L),
             batch, null, authorized));
         assertFalse(result.get("success").getAsBoolean());
@@ -302,9 +304,9 @@ public class DeleteMetadataBatchTest
 
         String run(MetadataDeleteBatch batch, WriteScope scope)
         {
-            List<Map<String, Object>> preview = DeleteMetadataTool.formBatchPreflight(committed.get(), batch, null);
+            List<Map<String, Object>> preview = FormBatchDelete.formBatchPreflight(committed.get(), batch, null);
             String[] result = new String[1];
-            WriteScope.runWithScope(scope, () -> result[0] = new DeleteMetadataTool().performFormBatch(
+            WriteScope.runWithScope(scope, () -> result[0] = new FormBatchDelete(new DeleteMetadataTool()).performFormBatch(
                 FormEditContextTestAccess.of(project, model, MdClassFactory.eINSTANCE.createCatalogForm(), 7L),
                 batch, null, preview));
             return result[0];
@@ -368,12 +370,12 @@ public class DeleteMetadataBatchTest
     {
         Boundary boundary = new Boundary(false);
         MetadataDeleteBatch batch = MetadataDeleteBatch.parse(params("Command.A", "Command.B"));
-        List<Map<String, Object>> authorized = DeleteMetadataTool.formBatchPreflight(boundary.committed.get(), batch, null);
+        List<Map<String, Object>> authorized = FormBatchDelete.formBatchPreflight(boundary.committed.get(), batch, null);
         boundary.committed.get().getFormCommands().get(1).setName("Renamed");
         Form before = boundary.committed.get();
         WriteScope scope = new WriteScope();
         String[] result = new String[1];
-        WriteScope.runWithScope(scope, () -> result[0] = new DeleteMetadataTool().performFormBatch(
+        WriteScope.runWithScope(scope, () -> result[0] = new FormBatchDelete(new DeleteMetadataTool()).performFormBatch(
             FormEditContextTestAccess.of(boundary.project, boundary.model, MdClassFactory.eINSTANCE.createCatalogForm(), 7L),
             batch, null, authorized));
         assertFalse(json(result[0]).get("success").getAsBoolean());
@@ -437,7 +439,7 @@ public class DeleteMetadataBatchTest
         outer.getItems().add(inner);
         form.getItems().add(outer);
         MetadataDeleteBatch batch = MetadataDeleteBatch.parse(params("Group.Outer", "Group.Inner", "Command.Typo"));
-        DeleteMetadataTool.formBatchPreflight(form, batch, null);
+        FormBatchDelete.formBatchPreflight(form, batch, null);
         // The missing third target is listed first; the overlap of operation 1 is found after the loop.
         assertEquals(2, batch.errors.get(0).get("operationIndex"));
         JsonObject result = finished(batch.refusal());
@@ -457,7 +459,7 @@ public class DeleteMetadataBatchTest
     {
         Boundary boundary = new Boundary(false);
         MetadataDeleteBatch batch = MetadataDeleteBatch.parse(params("Command.A", "Command.B"));
-        List<Map<String, Object>> authorized = DeleteMetadataTool.formBatchPreflight(boundary.committed.get(), batch, null);
+        List<Map<String, Object>> authorized = FormBatchDelete.formBatchPreflight(boundary.committed.get(), batch, null);
         IBmModel committedThenBroken = mock(IBmModel.class);
         when(committedThenBroken.execute(any())).thenAnswer(inv -> {
             WriteScope.recordMutationCommitted();
@@ -465,7 +467,7 @@ public class DeleteMetadataBatchTest
         });
         WriteScope scope = new WriteScope();
         String[] raw = new String[1];
-        WriteScope.runWithScope(scope, () -> raw[0] = new DeleteMetadataTool().performFormBatch(
+        WriteScope.runWithScope(scope, () -> raw[0] = new FormBatchDelete(new DeleteMetadataTool()).performFormBatch(
             FormEditContextTestAccess.of(boundary.project, committedThenBroken,
                 MdClassFactory.eINSTANCE.createCatalogForm(), 7L), batch, null, authorized));
         JsonObject result = finished(raw[0]);
@@ -486,7 +488,7 @@ public class DeleteMetadataBatchTest
         String previous = System.getProperty("eclipse.application");
         try
         {
-            System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID);
+            System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.host.HostKind.APPLICATION_ID);
             return tool.execute(args);
         }
         finally
@@ -503,7 +505,7 @@ public class DeleteMetadataBatchTest
         Map<String, String> args = new java.util.LinkedHashMap<>(params("Command.A", "Command.B", "Command.C"));
         args.put("confirm", "true");
         MetadataDeleteBatch batch = MetadataDeleteBatch.parse(args);
-        List<Map<String, Object>> authorized = DeleteMetadataTool.formBatchPreflight(boundary.committed.get(), batch, null);
+        List<Map<String, Object>> authorized = FormBatchDelete.formBatchPreflight(boundary.committed.get(), batch, null);
         DeleteMetadataTool tool = new DeleteMetadataTool((name, preview) -> DestructiveConsentGate.ConsentDecision.ALLOW)
         {
             @Override
@@ -512,7 +514,7 @@ public class DeleteMetadataBatchTest
                 // The real consent point admits the mutation against the call's budget; the batch then fails and
                 // rolls back, but the write base marks every error after admission as of unknown outcome.
                 return deleteWithConsent(new com.ditrix.edt.mcp.server.utils.ConsentPreview("Delete form members",
-                    "batch", 3, List.of(PREFIX + "Command.A")), () -> performFormBatch(FormEditContextTestAccess.of(boundary.project,
+                    "batch", 3, List.of(PREFIX + "Command.A")), () -> new FormBatchDelete(this).performFormBatch(FormEditContextTestAccess.of(boundary.project,
                         boundary.model, MdClassFactory.eINSTANCE.createCatalogForm(), 7L), batch, null, authorized));
             }
         };
@@ -564,7 +566,7 @@ public class DeleteMetadataBatchTest
         DeleteMetadataTool tool = new DeleteMetadataTool();
         java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
         var budget = new com.ditrix.edt.mcp.server.utils.ConsentOperationBudget(60_000L,
-            com.ditrix.edt.mcp.server.HostKind.WINDOWED, nanos::get);
+            com.ditrix.edt.mcp.server.host.HostKind.WINDOWED, nanos::get);
         com.ditrix.edt.mcp.server.utils.ConsentOperationBudget.call(budget, () -> {
             com.ditrix.edt.mcp.server.utils.ToolWaitBudget.beginMutation();
             return null;
@@ -572,7 +574,7 @@ public class DeleteMetadataBatchTest
         assertTrue(budget.mutationAdmitted());
         com.ditrix.edt.mcp.server.utils.BoundedJob.CallEvidence call = new com.ditrix.edt.mcp.server.utils.BoundedJob.CallEvidence();
         assertTrue(call.enter());
-        String answer = tool.finishAnswer(args, tool.operationOutcomeError(args, 60_000L,
+        String answer = tool.finishAnswer(args, MetadataWriteTestAccess.operationOutcomeError(tool, args, 60_000L,
             com.ditrix.edt.mcp.server.utils.BoundedJob.Outcome.TIMED_OUT, new WriteScope(), call, budget));
         JsonObject result = json(answer);
         assertFalse(result.get("success").getAsBoolean());

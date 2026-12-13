@@ -32,7 +32,8 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.protocol.ToolAnnotationClassifier;
+import com.ditrix.edt.mcp.server.tools.launch.RunYaxunitTestsTool;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -375,7 +376,7 @@ public class CancelJobToolTest
             });
         CountDownLatch committed = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        JobSnapshot started = jobs.start(DebugYaxunitTestsTool.NAME, 5_000L, "phase: run", //$NON-NLS-1$
+        JobSnapshot started = jobs.start(RunYaxunitTestsTool.NAME, 5_000L, "phase: run", //$NON-NLS-1$
             capability, progress -> {
                 assertTrue(progress.tryCommit());
                 committed.countDown();
@@ -387,7 +388,7 @@ public class CancelJobToolTest
         {
             String preview = tool.execute(Map.of("jobId", started.getId())); //$NON-NLS-1$
             assertContains(preview, "cancellation: preview", "No change was made", //$NON-NLS-1$ //$NON-NLS-2$
-                "owned by `debug_yaxunit_tests`", "client process", "infobase keeps", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "owned by `run_yaxunit_tests`", "client process", "infobase keeps", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 "not rolled back", "partial or absent", "phase: run"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             assertFalse("preview must not invoke the destructive cancellation handler", //$NON-NLS-1$
                 handlerInvoked.get());
@@ -474,7 +475,7 @@ public class CancelJobToolTest
             var adapter = new CancelJobTool(pool);
             for (String confirm : java.util.List.of("true", "false")) {
                 String result = adapter.execute(Map.of("jobId", "semantic-error", "confirm", confirm));
-                assertTrue(com.ditrix.edt.mcp.server.protocol.JsonUtils.isErrorResponse(result));
+                assertTrue(com.ditrix.edt.mcp.server.protocol.ServerResponses.isErrorResponse(result));
                 assertContains(result, "IllegalStateException");
             }
         }

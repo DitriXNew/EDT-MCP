@@ -594,7 +594,7 @@ public final class MetadataNodeResolver
                 // Forms are addressable but deliberately excluded from the creation grammar.
                 String feature = current instanceof Subsystem
                     && SubsystemUtils.parseSubsystemPath(fqn) != null ? "subsystems" //$NON-NLS-1$
-                    : i == parts.length - 2 && FormElementWriter.parseFormPath(fqn) != null
+                    : i == parts.length - 2 && FormMemberAddress.parseFormPath(fqn) != null
                         ? "forms" : null; //$NON-NLS-1$
                 if (feature != null && current.eClass().getEStructuralFeature(feature) instanceof EReference member)
                 {
@@ -631,7 +631,7 @@ public final class MetadataNodeResolver
      * {@link #resolveForCreate}, and a form created there would have no content.</p>
      *
      * @param scope the resolution root (may be {@code null})
-     * @param formPath a form path as {@code FormElementWriter.parseFormPath} returns it
+     * @param formPath a form path as {@code FormMemberAddress.parseFormPath} returns it
      * @return the form's node, or {@code null} when the path names no existing form
      */
     public static MetadataNode formNode(MetadataScope scope, String formPath)
@@ -833,7 +833,7 @@ public final class MetadataNodeResolver
      * grammar of this class has no step to it - and must not get one: it would make a top object look
      * like a member to every tool at once (see {@code CreateMetadataTool}, issue #351). The answer is
      * the subsystem at the chain's LAST level or {@code null}, never one of its parents.</li>
-     * <li>A FORM ({@link FormElementWriter#parseFormPath}, whose kind token is bilingual) resolves
+     * <li>A FORM ({@link FormMemberAddress#parseFormPath}, whose kind token is bilingual) resolves
      * through {@link FormStructureReader#resolveMdForm(MetadataScope, String)}; a form path that
      * names no form falls through to the node grammar below.</li>
      * <li>Any other address must have a valid arity ({@link #isValidArity}) and resolves through
@@ -867,6 +867,11 @@ public final class MetadataNodeResolver
         // tables / cubes, so those stay unresolved here; the in-scope tools use resolveUniqueAddress.
         FormAddress formAddress = FormAddress.ofFqn(fqn);
         String formPath = formAddress != null && !formAddress.isNested() ? formAddress.formPath() : null;
+        return resolveFormAddress(scope, fqn, yoFallback, formPath);
+    }
+
+    private static MdObject resolveFormAddress(MetadataScope scope, String fqn, boolean yoFallback, String formPath)
+    {
         if (formPath != null)
         {
             MdObject form = FormStructureReader.resolveMdForm(scope, formPath);

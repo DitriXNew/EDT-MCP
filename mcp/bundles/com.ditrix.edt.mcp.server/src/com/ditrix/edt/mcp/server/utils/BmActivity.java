@@ -21,7 +21,7 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 
 /**
@@ -519,6 +519,11 @@ public final class BmActivity
         {
             return null;
         }
+        return describeGate(gate, waiting, running);
+    }
+
+    private static String describeGate(GateCounters gate, int waiting, boolean running)
+    {
         List<String> parts = new ArrayList<>();
         Integer active = gate.activeTransactions();
         if (active != null)
@@ -549,7 +554,7 @@ public final class BmActivity
     {
         if (LOGGED.compareAndSet(false, true))
         {
-            Activator.logInfo("BM activity diagnostics degrade to 'unknown': " + message); //$NON-NLS-1$
+            Log.info("BM activity diagnostics degrade to 'unknown': " + message); //$NON-NLS-1$
         }
     }
 }

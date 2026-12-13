@@ -177,7 +177,7 @@ public class BoundedUiCallTest
     @Test
     public void headlessRefusesWithoutCreatingDisplay() throws Exception
     {
-        assertNull(LaunchLifecycleUtils.workbenchDisplayOrNull());
+        assertNull(LaunchShells.workbenchDisplayOrNull());
         IllegalStateException failure = assertThrows(IllegalStateException.class,
             () -> BoundedUiCall.call(active -> failOperation(), 1000));
         assertTrue(failure.getMessage().contains("headless"));

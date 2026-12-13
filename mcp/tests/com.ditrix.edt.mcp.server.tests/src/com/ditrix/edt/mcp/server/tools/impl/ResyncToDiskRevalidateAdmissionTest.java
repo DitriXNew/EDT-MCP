@@ -5,6 +5,8 @@
  */
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.resync.ResyncRevalidation;
+
 import static org.junit.Assert.*;
 
 import java.util.concurrent.CountDownLatch;
@@ -31,7 +33,7 @@ public class ResyncToDiskRevalidateAdmissionTest
             }).job().getId();
         try
         {
-            String warning = ResyncToDiskTool.revalidateWarningFrom(CleanProjectTool.cleanProject(project));
+            String warning = ResyncRevalidation.revalidateWarningFrom(CleanProjectTool.cleanProject(project));
             assertNotNull("a refused revalidation is surfaced, not silently skipped", warning);
             assertTrue(warning, warning.startsWith("Revalidation after resync did not complete: "));
             assertTrue(warning, warning.contains(id));
@@ -47,10 +49,10 @@ public class ResyncToDiskRevalidateAdmissionTest
     public void aPendingCleanAnswerIsAWarningNotASuccess()
     {
         String pending = "{\"success\":true,\"status\":\"running\",\"jobId\":\"job-7\"}"; //$NON-NLS-1$
-        String warning = ResyncToDiskTool.revalidateWarningFrom(pending);
+        String warning = ResyncRevalidation.revalidateWarningFrom(pending);
         assertNotNull("a still-running revalidation must not read as finished", warning);
         assertTrue(warning, warning.contains("job-7"));
-        assertNull(ResyncToDiskTool.revalidateWarningFrom("{\"success\":true,\"projectsCleaned\":1}")); //$NON-NLS-1$
+        assertNull(ResyncRevalidation.revalidateWarningFrom("{\"success\":true,\"projectsCleaned\":1}")); //$NON-NLS-1$
     }
 
     /**

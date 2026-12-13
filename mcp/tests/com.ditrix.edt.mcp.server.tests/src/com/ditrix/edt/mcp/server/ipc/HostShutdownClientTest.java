@@ -3,6 +3,7 @@
 package com.ditrix.edt.mcp.server.ipc;
 
 import static org.junit.Assert.*;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -18,11 +19,13 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+
 import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+
 import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.google.gson.JsonParser;
@@ -687,8 +690,8 @@ public class HostShutdownClientTest
     @org.junit.Test public void semanticStopBudgetFitsHostExitBudget()
     {
         var teardownMargin = java.time.Duration.ofSeconds(5);
-        assertTrue(com.ditrix.edt.mcp.server.HeadlessLifetime.CALLBACK_BUDGET
-            .plus(com.ditrix.edt.mcp.server.HeadlessLifetime.STOP_GRACE).plus(teardownMargin)
+        assertTrue(com.ditrix.edt.mcp.server.host.HeadlessLifetime.CALLBACK_BUDGET
+            .plus(com.ditrix.edt.mcp.server.host.HeadlessLifetime.STOP_GRACE).plus(teardownMargin)
             .compareTo(java.time.Duration.ofSeconds(HostShutdownClient.DEFAULT_TIMEOUT_SECONDS)) <= 0);
     }
 }

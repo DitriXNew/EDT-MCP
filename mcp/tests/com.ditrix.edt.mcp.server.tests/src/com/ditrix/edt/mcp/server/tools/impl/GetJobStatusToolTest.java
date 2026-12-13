@@ -150,7 +150,7 @@ public class GetJobStatusToolTest
         org.mockito.Mockito.when(source.await("semantic-error", 0)).thenThrow(new IllegalStateException());
         try (var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source)) {
             String result = tool.execute(Map.of("jobId", "semantic-error", "waitSeconds", "0"));
-            assertTrue(com.ditrix.edt.mcp.server.protocol.JsonUtils.isErrorResponse(result));
+            assertTrue(com.ditrix.edt.mcp.server.protocol.ServerResponses.isErrorResponse(result));
             assertContains(result, "IllegalStateException");
         }
     }

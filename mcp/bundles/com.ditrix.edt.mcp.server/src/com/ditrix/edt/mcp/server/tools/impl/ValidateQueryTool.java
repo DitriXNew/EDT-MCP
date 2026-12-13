@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,14 +19,15 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.xtext.util.CancelIndicator;
 
+import com.ditrix.edt.mcp.server.execution.ServerAccess;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.ActiveToolCall;
-import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.ModuleQueryExtractor;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.QueryValidationService;
@@ -164,8 +164,7 @@ public class ValidateQueryTool implements IMcpTool
             return ToolResult.error("Project is closed: " + projectName).toJson(); //$NON-NLS-1$
         }
 
-        var activator = Activator.getDefault();
-        var server = activator == null ? null : activator.getMcpServer();
+        var server = ServerAccess.current();
         ActiveToolCall call = server == null ? null : server.getExecutingToolCall();
         var progress = hasModule ? new ModuleProgress(modulePath, dcsMode) : null;
         return validateWithDeadline(QueryValidationJobs.shared(), TIMEOUT_MS, ctx.project().getName(),
@@ -220,15 +219,6 @@ public class ValidateQueryTool implements IMcpTool
         return (progress == null ? result : progress.populate(result).put("validationComplete", false)).toJson();
     }
 
-    /** This is a same-project candidate, not verified ownership of the Configuration lock. */
-    static String activeValidationHint(QueryValidationJobs jobs, String projectName)
-    {
-        var job = jobs.runningForProject(projectName);
-        return job == null ? "" : "\nA validate_query job for this project is still active (started " //$NON-NLS-1$ //$NON-NLS-2$
-            + Instant.ofEpochMilli(job.getStartedAtMs()) + "). It may be holding a read lock. " //$NON-NLS-1$
-            + "Check get_job_status for jobId '" + job.getId() + "' before retrying."; //$NON-NLS-1$
-    }
-
     String doValidateQuery(IProject project, String queryText, boolean dcsMode, CancelIndicator cancel)
     {
         return doValidateQuery(project, queryText, dcsMode, cancel, null);
@@ -257,11 +247,11 @@ public class ValidateQueryTool implements IMcpTool
     {
         try
         {
-            IFile file = BslModuleUtils.resolveModuleFile(project, modulePath);
+            IFile file = BslModuleFiles.resolveModuleFile(project, modulePath);
             if (file == null || !file.exists())
                 return ToolResult.error("Module '" + modulePath
                     + "' not found. Use list_modules to choose a stored BSL modulePath.").toJson();
-            return validateModuleText(project, BslModuleUtils.readFileText(file), method, dcsMode, cancel, progress,
+            return validateModuleText(project, BslModuleText.readFileText(file), method, dcsMode, cancel, progress,
                 includeFields);
         }
         catch (Exception e)

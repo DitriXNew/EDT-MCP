@@ -28,21 +28,21 @@ final class CommandInterfaceFragments
     {
         return ci == null || ci.getCommandsPlacement() == null ? Collections.emptyList()
             : last(ci.getCommandsPlacement().getPlacementFragments(),
-                (a, b) -> CommandInterfaceSupport.sameGroup(a.getGroup(), b.getGroup()));
+                (a, b) -> CommandIdentity.sameGroup(a.getGroup(), b.getGroup()));
     }
 
     static List<CommandsOrderFragment> orders(CommandInterface ci)
     {
         return ci == null || ci.getCommandsOrder() == null ? Collections.emptyList()
             : last(ci.getCommandsOrder().getOrderFragments(),
-                (a, b) -> CommandInterfaceSupport.sameGroup(a.getGroup(), b.getGroup()));
+                (a, b) -> CommandIdentity.sameGroup(a.getGroup(), b.getGroup()));
     }
 
     static List<CommandsVisibilityFragment> visibility(CommandInterface ci)
     {
         return ci == null || ci.getCommandsVisibility() == null ? Collections.emptyList()
             : last(ci.getCommandsVisibility().getVisibilityFragments(),
-                (a, b) -> CommandInterfaceSupport.sameObject(a.getCommand(), b.getCommand()));
+                (a, b) -> CommandIdentity.sameObject(a.getCommand(), b.getCommand()));
     }
 
     /** Keep surviving objects in place, including empty fragments that override an earlier nonempty one. */

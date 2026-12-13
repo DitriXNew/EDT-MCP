@@ -530,7 +530,7 @@ def test_bad_forms_keyword_four_part_fqn_errors_actionably():
 
     NOTE: the original probe value 'Catalog.Catalog.Form.ItemForm' is no longer a
     bad keyword — the resolver now shares ONE form-token predicate with the
-    create/modify FQN parsers (FormElementWriter.isFormToken: Form / Forms +
+    create/modify FQN parsers (FormMemberAddress.isFormToken: Form / Forms +
     Russian equivalents, case-insensitive), so 'Form' (singular) legitimately
     resolves to the real fixture ItemForm. Probe with a token NO parser accepts."""
     bad_fqn = "Catalog.Catalog.Pages.ItemForm"  # 'Pages' is not a forms keyword

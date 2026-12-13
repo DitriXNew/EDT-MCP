@@ -22,13 +22,13 @@ Turns on 1C line-level performance measurement for a running debug session: once
 5. `get_profiling_results` for the hot lines and methods.
 
 ## Parameter details
-- `applicationId` (required) - the running debug session to profile. Get it from `get_applications` or `debug_status`; a `debug_yaxunit_tests` / `launch` run provides one.
+- `applicationId` (required) - the running debug session to profile. Get it from `get_applications` or `debug_status`; use `launch(mode="debug")` or `run_yaxunit_tests(debug=true)` to start a session.
 
 ## What you get
 JSON: `active`, `started` (true if this call switched it on, false if it was already on), `applicationId`, and a `message` with the next step.
 
 ## Notes & gotchas
-- **Requires an active DEBUG session** - start one with `launch` or `debug_yaxunit_tests` first. A plain run is not enough.
+- **Requires an active DEBUG session** - start one with `launch(mode="debug")` or `run_yaxunit_tests(debug=true)` first. A plain run is not enough.
 - Start-only and idempotent: calling it again while already profiling does NOT toggle it off - it reports "already active". (The on/off state is shared with `stop_profiling`.)
 - The data is collected on the debug server while the session runs; you only see it after `stop_profiling` + `get_profiling_results`.
 

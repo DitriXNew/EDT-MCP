@@ -34,14 +34,18 @@ import org.eclipse.swt.widgets.Spinner;
 import org.eclipse.swt.widgets.Text;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.execution.ServerRuntime;
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
-
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.McpServer;
-import com.ditrix.edt.mcp.server.UpdateChecker;
+import com.ditrix.edt.mcp.server.utils.ConsentSettingsService;
+import com.ditrix.edt.mcp.server.utils.ToolPreferences;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
-import com.ditrix.edt.mcp.server.transport.HttpTransport;
+import com.ditrix.edt.mcp.server.transport.HttpAuthorization;
 import com.ditrix.edt.mcp.server.transport.StdioPluginSupport;
 import com.ditrix.edt.mcp.server.transport.TransportStatus;
 
@@ -92,9 +96,9 @@ public class GeneralTab
     };
 
     private static final String[][] CONSENT_LEVELS = {
-        {Messages.GeneralTab_ConsentLevel_AskAlways, PreferenceConstants.CONSENT_LEVEL_ASK_ALWAYS},
-        {Messages.GeneralTab_ConsentLevel_AllowAll, PreferenceConstants.CONSENT_LEVEL_ALLOW_ALL},
-        {Messages.GeneralTab_ConsentLevel_PerTool, PreferenceConstants.CONSENT_LEVEL_PER_TOOL}
+        {Messages.GeneralTab_ConsentLevel_AskAlways, ToolPreferences.CONSENT_LEVEL_ASK_ALWAYS},
+        {Messages.GeneralTab_ConsentLevel_AllowAll, ToolPreferences.CONSENT_LEVEL_ALLOW_ALL},
+        {Messages.GeneralTab_ConsentLevel_PerTool, ToolPreferences.CONSENT_LEVEL_PER_TOOL}
     };
 
     private static final String[][] UPDATE_INTERVALS = {
@@ -106,7 +110,7 @@ public class GeneralTab
 
     public GeneralTab(Composite parent)
     {
-        this.store = Activator.getDefault().getPreferenceStore();
+        this.store = PluginState.current().getPreferenceStore();
 
         composite = new Composite(parent, SWT.NONE);
         GridLayout layout = new GridLayout(3, false);
@@ -250,14 +254,14 @@ public class GeneralTab
         allowUiNavigationCheck = new Button(composite, SWT.CHECK);
         allowUiNavigationCheck.setText(Messages.GeneralTab_AllowUiNavigation);
         allowUiNavigationCheck.setToolTipText(Messages.GeneralTab_AllowUiNavigation_Tooltip);
-        allowUiNavigationCheck.setSelection(store.getBoolean(PreferenceConstants.PREF_ALLOW_UI_NAVIGATION));
+        allowUiNavigationCheck.setSelection(store.getBoolean(ToolPreferences.PREF_ALLOW_UI_NAVIGATION));
         GridData navigationGd = new GridData(SWT.LEFT, SWT.CENTER, false, false);
         navigationGd.horizontalSpan = 3;
         allowUiNavigationCheck.setLayoutData(navigationGd);
 
         createLabel(Messages.GeneralTab_AllowedRoots);
         allowedRootsText = new Text(composite, SWT.BORDER);
-        allowedRootsText.setText(store.getString(PreferenceConstants.PREF_ALLOWED_ROOTS));
+        allowedRootsText.setText(store.getString(ToolPreferences.PREF_ALLOWED_ROOTS));
         allowedRootsText.setMessage(Messages.GeneralTab_AllowedRoots_Hint);
         allowedRootsText.setToolTipText(Messages.GeneralTab_AllowedRoots_Hint);
         allowedRootsText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
@@ -265,7 +269,7 @@ public class GeneralTab
         // Checks folder
         createLabel(Messages.GeneralTab_ChecksFolder);
         checksFolderText = new Text(composite, SWT.BORDER);
-        checksFolderText.setText(store.getString(PreferenceConstants.PREF_CHECKS_FOLDER));
+        checksFolderText.setText(store.getString(ToolPreferences.PREF_CHECKS_FOLDER));
         checksFolderText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         Button browseButton = new Button(composite, SWT.PUSH);
         browseButton.setText(Messages.GeneralTab_Browse);
@@ -355,7 +359,7 @@ public class GeneralTab
         createLabel(Messages.GeneralTab_DestructiveOperations);
         consentLevelCombo = new Combo(composite, SWT.DROP_DOWN | SWT.READ_ONLY);
         consentLevelCombo.setToolTipText(Messages.GeneralTab_DestructiveOperations_Tooltip);
-        String currentLevel = store.getString(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_LEVEL);
+        String currentLevel = store.getString(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_LEVEL);
         int levelIndex = 0;
         for (int i = 0; i < CONSENT_LEVELS.length; i++)
         {
@@ -372,13 +376,13 @@ public class GeneralTab
         // How long a confirmation dialog waits before the call is refused
         createLabel(Messages.GeneralTab_ConsentWait);
         consentWaitSpinner = new Spinner(composite, SWT.BORDER);
-        consentWaitSpinner.setMinimum(PreferenceConstants.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
-        consentWaitSpinner.setMaximum(PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
+        consentWaitSpinner.setMinimum(ToolPreferences.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
+        consentWaitSpinner.setMaximum(ToolPreferences.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
         consentWaitSpinner.setSelection(ConsentSettingsService.clampPromptWaitSeconds(
-            store.getString(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS)));
+            store.getString(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS)));
         consentWaitSpinner.setToolTipText(NLS.bind(Messages.GeneralTab_ConsentWait_Tooltip,
-            PreferenceConstants.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS,
-            PreferenceConstants.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS));
+            ToolPreferences.MIN_DESTRUCTIVE_CONSENT_WAIT_SECONDS,
+            ToolPreferences.MAX_DESTRUCTIVE_CONSENT_WAIT_SECONDS));
         consentWaitSpinner.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, false, false));
         createLabel(""); //$NON-NLS-1$
 
@@ -425,7 +429,7 @@ public class GeneralTab
             public void widgetSelected(SelectionEvent e)
             {
                 UpdateChecker checker = UpdateChecker.getInstance();
-                new com.ditrix.edt.mcp.server.ui.ReleaseNotesDialog(
+                new com.ditrix.edt.mcp.server.preferences.ReleaseNotesDialog(
                     composite.getShell(),
                     checker.getLatestVersion(),
                     checker.getReleaseNotes(),
@@ -522,11 +526,11 @@ public class GeneralTab
 
         // Control buttons
         ImageDescriptor startIcon = AbstractUIPlugin.imageDescriptorFromPlugin(
-            Activator.PLUGIN_ID, "icons/start.png"); //$NON-NLS-1$
+            PluginContext.PLUGIN_ID, "icons/start.png"); //$NON-NLS-1$
         ImageDescriptor stopIcon = AbstractUIPlugin.imageDescriptorFromPlugin(
-            Activator.PLUGIN_ID, "icons/stop.png"); //$NON-NLS-1$
+            PluginContext.PLUGIN_ID, "icons/stop.png"); //$NON-NLS-1$
         ImageDescriptor restartIcon = AbstractUIPlugin.imageDescriptorFromPlugin(
-            Activator.PLUGIN_ID, "icons/restart.png"); //$NON-NLS-1$
+            PluginContext.PLUGIN_ID, "icons/restart.png"); //$NON-NLS-1$
 
         startButton = new Button(buttonBar, SWT.PUSH);
         startButton.setText(Messages.GeneralTab_Start);
@@ -617,7 +621,7 @@ public class GeneralTab
     /**
      * The auth token the copy buttons speak for: the SAVED one, not what is currently typed.
      * <p>
-     * Same rule as the port, for the same reason. {@code HttpTransport} reads this preference on
+     * Same rule as the port, for the same reason. {@code HttpAuthorization} reads this preference on
      * every request, so a token becomes real the moment it is saved and not a keystroke earlier -
      * copying an unsaved one would produce an entry the server rejects, which is the exact defect
      * the header was added to fix. An unsaved edit is not hidden either: the endpoint line says
@@ -628,7 +632,7 @@ public class GeneralTab
      */
     private String effectiveAuthToken()
     {
-        return store == null ? "" : HttpTransport.normalizeToken( //$NON-NLS-1$
+        return store == null ? "" : HttpAuthorization.normalizeToken( //$NON-NLS-1$
             store.getString(PreferenceConstants.PREF_AUTH_TOKEN));
     }
 
@@ -646,9 +650,9 @@ public class GeneralTab
      */
     private boolean endpointRefusesItsOwnConfiguration()
     {
-        McpServer server = Activator.getDefault() != null ? Activator.getDefault().getMcpServer() : null;
+        ServerRuntime server = ServerAccess.current();
         return server != null && server.isRunning()
-            && HttpTransport.refusesItsOwnConfiguration(effectiveAuthToken(), server.isBoundRemotely());
+            && HttpAuthorization.refusesItsOwnConfiguration(effectiveAuthToken(), server.isBoundRemotely());
     }
 
     /**
@@ -659,7 +663,7 @@ public class GeneralTab
      */
     private int effectivePort()
     {
-        McpServer server = Activator.getDefault() != null ? Activator.getDefault().getMcpServer() : null;
+        ServerRuntime server = ServerAccess.current();
         if (server != null && server.isRunning())
         {
             return server.getPort();
@@ -727,11 +731,11 @@ public class GeneralTab
             text = text + " " + NLS.bind(Messages.GeneralTab_EndpointPending, //$NON-NLS-1$
                 Integer.valueOf(portSpinner.getSelection()));
         }
-        if (!effectiveAuthToken().equals(HttpTransport.normalizeToken(authTokenText.getText())))
+        if (!effectiveAuthToken().equals(HttpAuthorization.normalizeToken(authTokenText.getText())))
         {
             text = text + " " + Messages.GeneralTab_TokenPending; //$NON-NLS-1$
         }
-        if (!HttpTransport.isTransportSafeToken(effectiveAuthToken()))
+        if (!HttpAuthorization.isTransportSafeToken(effectiveAuthToken()))
         {
             // Said separately from the lockout below because the remedy is different: this one
             // is cured by changing the token, not by restarting or setting one.
@@ -781,7 +785,7 @@ public class GeneralTab
             httpEnablePending = true;
         }
         savePreferences();
-        McpServer server = Activator.getDefault().getMcpServer();
+        ServerRuntime server = ServerAccess.current();
         if (!httpEnabledCheck.getSelection())
         {
             httpEnablePending = false;
@@ -802,16 +806,16 @@ public class GeneralTab
         store.setValue(PreferenceConstants.PREF_HTTP_ENABLED, httpEnabledCheck.getSelection());
         store.setValue(PreferenceConstants.PREF_PORT, portSpinner.getSelection());
         store.setValue(PreferenceConstants.PREF_AUTO_START, autoStartCheck.getSelection());
-        store.setValue(PreferenceConstants.PREF_ALLOWED_ROOTS, allowedRootsText.getText());
-        store.setValue(PreferenceConstants.PREF_CHECKS_FOLDER, checksFolderText.getText());
+        store.setValue(ToolPreferences.PREF_ALLOWED_ROOTS, allowedRootsText.getText());
+        store.setValue(ToolPreferences.PREF_CHECKS_FOLDER, checksFolderText.getText());
         store.setValue(PreferenceConstants.PREF_PLAIN_TEXT_MODE, plainTextCheck.getSelection());
-        store.setValue(PreferenceConstants.PREF_ALLOW_UI_NAVIGATION, allowUiNavigationCheck.getSelection());
+        store.setValue(ToolPreferences.PREF_ALLOW_UI_NAVIGATION, allowUiNavigationCheck.getSelection());
         store.setValue(PreferenceConstants.PREF_ALLOW_REMOTE_ACCESS, allowRemoteCheck.getSelection());
         // Stored the way it is compared. Surrounding whitespace cannot travel in an HTTP header
         // - the authorizer only ever sees the trimmed credential - so keeping it here would save
         // a secret no client could present, and normalising it silently on every request would
         // leave the field showing something other than the token in force.
-        String enteredToken = HttpTransport.normalizeToken(authTokenText.getText());
+        String enteredToken = HttpAuthorization.normalizeToken(authTokenText.getText());
         authTokenText.setText(enteredToken);
         store.setValue(PreferenceConstants.PREF_AUTH_TOKEN, enteredToken);
         // The token is now saved, so the "not saved yet" note must go.
@@ -835,9 +839,9 @@ public class GeneralTab
         int consentIdx = consentLevelCombo.getSelectionIndex();
         if (consentIdx >= 0 && consentIdx < CONSENT_LEVELS.length)
         {
-            store.setValue(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_LEVEL, CONSENT_LEVELS[consentIdx][1]);
+            store.setValue(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_LEVEL, CONSENT_LEVELS[consentIdx][1]);
         }
-        store.setValue(PreferenceConstants.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, consentWaitSpinner.getSelection());
+        store.setValue(ToolPreferences.PREF_DESTRUCTIVE_CONSENT_WAIT_SECONDS, consentWaitSpinner.getSelection());
     }
 
     /**
@@ -849,10 +853,10 @@ public class GeneralTab
         updateHttpVisibility();
         portSpinner.setSelection(PreferenceConstants.DEFAULT_PORT);
         autoStartCheck.setSelection(PreferenceConstants.DEFAULT_AUTO_START);
-        allowedRootsText.setText(PreferenceConstants.DEFAULT_ALLOWED_ROOTS);
-        checksFolderText.setText(PreferenceConstants.DEFAULT_CHECKS_FOLDER);
+        allowedRootsText.setText(ToolPreferences.DEFAULT_ALLOWED_ROOTS);
+        checksFolderText.setText(ToolPreferences.DEFAULT_CHECKS_FOLDER);
         plainTextCheck.setSelection(PreferenceConstants.DEFAULT_PLAIN_TEXT_MODE);
-        allowUiNavigationCheck.setSelection(PreferenceConstants.DEFAULT_ALLOW_UI_NAVIGATION);
+        allowUiNavigationCheck.setSelection(ToolPreferences.DEFAULT_ALLOW_UI_NAVIGATION);
         allowRemoteCheck.setSelection(PreferenceConstants.DEFAULT_ALLOW_REMOTE_ACCESS);
         authTokenText.setText(PreferenceConstants.DEFAULT_AUTH_TOKEN);
         enhanceNavigatorCheck.setSelection(PreferenceConstants.DEFAULT_ENHANCE_NAVIGATOR);
@@ -881,13 +885,13 @@ public class GeneralTab
         // Find index for default consent level
         for (int i = 0; i < CONSENT_LEVELS.length; i++)
         {
-            if (CONSENT_LEVELS[i][1].equals(PreferenceConstants.DEFAULT_DESTRUCTIVE_CONSENT_LEVEL))
+            if (CONSENT_LEVELS[i][1].equals(ToolPreferences.DEFAULT_DESTRUCTIVE_CONSENT_LEVEL))
             {
                 consentLevelCombo.select(i);
                 break;
             }
         }
-        consentWaitSpinner.setSelection(PreferenceConstants.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
+        consentWaitSpinner.setSelection(ToolPreferences.DEFAULT_DESTRUCTIVE_CONSENT_WAIT_SECONDS);
     }
 
     /**
@@ -936,7 +940,7 @@ public class GeneralTab
 
     private void updateStatusLabel()
     {
-        McpServer server = Activator.getDefault().getMcpServer();
+        ServerRuntime server = ServerAccess.current();
         Shell shell = composite.getShell();
         if (server != null && server.isRunning())
         {
@@ -953,7 +957,7 @@ public class GeneralTab
 
     private void updateButtons()
     {
-        McpServer server = Activator.getDefault().getMcpServer();
+        ServerRuntime server = ServerAccess.current();
         boolean running = server != null && server.isRunning();
         startButton.setEnabled(!running);
         stopButton.setEnabled(running);
@@ -966,7 +970,7 @@ public class GeneralTab
 
     private void startServer()
     {
-        McpServer server = Activator.getDefault().getMcpServer();
+        ServerRuntime server = ServerAccess.current();
         if (server == null)
         {
             return;
@@ -980,7 +984,7 @@ public class GeneralTab
         }
         catch (IOException e)
         {
-            Activator.logError("Failed to start MCP Server", e); //$NON-NLS-1$
+            Log.error("Failed to start MCP Server", e); //$NON-NLS-1$
             MessageDialog.openError(composite.getShell(),
                 Messages.GeneralTab_StartFailedTitle,
                 NLS.bind(Messages.GeneralTab_StartFailedMessage, e.getMessage()));
@@ -989,7 +993,7 @@ public class GeneralTab
 
     private void stopServer()
     {
-        McpServer server = Activator.getDefault().getMcpServer();
+        ServerRuntime server = ServerAccess.current();
         if (server == null)
         {
             return;
@@ -1006,7 +1010,7 @@ public class GeneralTab
 
     private void restartServer()
     {
-        McpServer server = Activator.getDefault().getMcpServer();
+        ServerRuntime server = ServerAccess.current();
         if (server == null)
         {
             return;
@@ -1020,7 +1024,7 @@ public class GeneralTab
         }
         catch (IOException e)
         {
-            Activator.logError("Failed to restart MCP Server", e); //$NON-NLS-1$
+            Log.error("Failed to restart MCP Server", e); //$NON-NLS-1$
             MessageDialog.openError(composite.getShell(),
                 Messages.GeneralTab_RestartFailedTitle,
                 NLS.bind(Messages.GeneralTab_RestartFailedMessage, e.getMessage()));

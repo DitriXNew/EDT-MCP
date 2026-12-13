@@ -52,9 +52,9 @@ public class PlatformDocumentationServiceTest
         when(type.getCtors()).thenReturn(ctors);
         when(context.allMethods()).thenReturn(methods);
         when(context.allProperties()).thenReturn(list(property));
-        return new PlatformDocumentationService().buildTypeDocumentation(
-            new PlatformDocumentationService.DocumentedType(type, null, null), Version.LATEST,
-            new PlatformDocumentationService.MemberFilter("ValueTable", query), kind, 1, russian, false);
+        return PlatformTypeMarkdown.buildTypeDocumentation(
+            new PlatformTypeLookup.DocumentedType(type, null, null), Version.LATEST,
+            new PlatformMemberFilter("ValueTable", query), kind, 1, russian, false);
     }
 
     @Test
@@ -122,9 +122,7 @@ public class PlatformDocumentationServiceTest
         Method method = method();
         EList<ParamSet> overloads = list(paramSet(false), paramSet(true));
         when(method.getParamSet()).thenReturn(overloads);
-        String result = (String) invoke("buildBuiltinMethodDocumentation", //$NON-NLS-1$
-            new Class<?>[] {Method.class, boolean.class, PlatformHelpService.class},
-            method, false, PlatformHelpService.disabled());
+        String result = PlatformBuiltinMarkdown.buildBuiltinMethodDocumentation(method, false, PlatformHelpService.disabled());
         assertTrue(result.contains("# Find / Найти")); //$NON-NLS-1$
         assertTrue(result.contains("### Overload 1")); //$NON-NLS-1$
         assertTrue(result.contains("### Overload 2")); //$NON-NLS-1$
@@ -138,9 +136,7 @@ public class PlatformDocumentationServiceTest
     public void methodKeepsParametersAndReturnsWithoutDirectionClaims() throws Exception
     {
         StringBuilder result = new StringBuilder();
-        invoke("appendMethodDocumentation", //$NON-NLS-1$
-            new Class<?>[] {StringBuilder.class, Method.class, boolean.class, PlatformHelpService.class,
-                String.class}, result, method(), true, PlatformHelpService.disabled(), "ValueTable"); //$NON-NLS-1$
+        PlatformMemberMarkdown.appendMethodDocumentation(result, method(), true, PlatformHelpService.disabled(), "ValueTable"); //$NON-NLS-1$
         assertTrue(result.toString().contains("### Найти / Find")); //$NON-NLS-1$
         assertTrue(result.toString().contains("- `Значение` (Строка)\n")); //$NON-NLS-1$
         assertTrue(result.toString().contains("**Returns:** Строка")); //$NON-NLS-1$
@@ -154,8 +150,7 @@ public class PlatformDocumentationServiceTest
         EList<Parameter> params = list(parameter(true, true));
         when(ctor.getParams()).thenReturn(params);
         StringBuilder result = new StringBuilder();
-        invoke("appendCtorDocumentation", //$NON-NLS-1$
-            new Class<?>[] {StringBuilder.class, Ctor.class, int.class, boolean.class}, result, ctor, 1, false);
+        PlatformMemberMarkdown.appendCtorDocumentation(result, ctor, 1, false);
         assertTrue(result.toString().contains("### Constructor 1")); //$NON-NLS-1$
         assertTrue(result.toString().contains("- `Value` (String) - *optional*\n")); //$NON-NLS-1$
         assertFalse(result.toString().contains("*out")); //$NON-NLS-1$
@@ -169,8 +164,7 @@ public class PlatformDocumentationServiceTest
         when(event.getName()).thenReturn("OnChange"); //$NON-NLS-1$
         when(event.getParamSet()).thenReturn(params);
         StringBuilder result = new StringBuilder();
-        invoke("appendEventDocumentation", //$NON-NLS-1$
-            new Class<?>[] {StringBuilder.class, Event.class, boolean.class}, result, event, false);
+        PlatformMemberMarkdown.appendEventDocumentation(result, event, false);
         assertTrue(result.toString().contains("### OnChange")); //$NON-NLS-1$
         assertTrue(result.toString().contains("- `Value` (String)\n")); //$NON-NLS-1$
         assertFalse(result.toString().contains("*out")); //$NON-NLS-1$
@@ -196,9 +190,7 @@ public class PlatformDocumentationServiceTest
                 EList<ParamSet> overloads = list(params);
                 when(params.getParams()).thenReturn(parameters);
                 when(method.getParamSet()).thenReturn(overloads);
-                String result = (String)invoke("buildBuiltinMethodDocumentation", //$NON-NLS-1$
-                    new Class<?>[] {Method.class, boolean.class, PlatformHelpService.class},
-                    method, russian, PlatformHelpService.disabled());
+                String result = PlatformBuiltinMarkdown.buildBuiltinMethodDocumentation(method, russian, PlatformHelpService.disabled());
                 String name = russian ? param.getNameRu() : param.getName();
                 String type = russian ? "Строка" : "String"; //$NON-NLS-1$ //$NON-NLS-2$
                 assertTrue(result.contains("- `" + name + "` (" + type + ")\n")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -353,8 +345,7 @@ public class PlatformDocumentationServiceTest
 
     private static String renderBuiltin(Method method, boolean russian, PlatformHelpService help) throws Exception
     {
-        return (String)invoke("buildBuiltinMethodDocumentation", //$NON-NLS-1$
-            new Class<?>[] {Method.class, boolean.class, PlatformHelpService.class}, method, russian, help);
+        return PlatformBuiltinMarkdown.buildBuiltinMethodDocumentation(method, russian, help);
     }
 
     /** Supplies an isolated syntax-helper tree/page; always restores the process-wide provider. */
@@ -465,15 +456,7 @@ public class PlatformDocumentationServiceTest
     private static String renderParameter(Parameter param, boolean useRussian) throws Exception
     {
         StringBuilder result = new StringBuilder();
-        invoke("appendParameterDocumentation", //$NON-NLS-1$
-            new Class<?>[] {StringBuilder.class, Parameter.class, boolean.class}, result, param, useRussian);
+        PlatformParameters.appendParameterDocumentation(result, param, useRussian);
         return result.toString();
-    }
-
-    private static Object invoke(String name, Class<?>[] signature, Object... args) throws Exception
-    {
-        java.lang.reflect.Method method = PlatformDocumentationService.class.getDeclaredMethod(name, signature);
-        method.setAccessible(true);
-        return method.invoke(new PlatformDocumentationService(), args);
     }
 }

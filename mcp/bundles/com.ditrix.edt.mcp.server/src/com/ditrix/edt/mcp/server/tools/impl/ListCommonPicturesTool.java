@@ -14,13 +14,14 @@ import java.util.Map;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.common.util.EMap;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonPicture;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.preferences.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -136,7 +137,7 @@ public class ListCommonPicturesTool implements IMcpTool
         }
         catch (Exception e) // NOSONAR any reader/model failure must surface as an actionable tool error
         {
-            Activator.logError("Error listing common pictures", e); //$NON-NLS-1$
+            Log.error("Error listing common pictures", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
     }
@@ -167,7 +168,7 @@ public class ListCommonPicturesTool implements IMcpTool
         // object's name; resolve the effective code once (may be null on a language-less config).
         String effectiveLanguage = MetadataLanguageUtils.resolveLanguageCode(config, language);
 
-        IBmModelManager bmModelManager = Activator.getDefault().getBmModelManager();
+        IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
         if (bmModelManager == null)
         {
             return ToolResult.error("IBmModelManager not available. The EDT platform may not be ready.").toJson(); //$NON-NLS-1$
@@ -223,7 +224,7 @@ public class ListCommonPicturesTool implements IMcpTool
         }
         catch (Exception e) // NOSONAR a missing injector/plugin degrades every picture to "no variants", never aborts
         {
-            Activator.logError("Could not create the common-picture content reader", e); //$NON-NLS-1$
+            Log.error("Could not create the common-picture content reader", e); //$NON-NLS-1$
             reader = null;
         }
 
@@ -244,7 +245,7 @@ public class ListCommonPicturesTool implements IMcpTool
                 }
                 catch (Exception e) // NOSONAR one unreadable Picture.zip is surfaced per-picture, never aborts the listing
                 {
-                    Activator.logError("Could not read variants of common picture " + info.name, e); //$NON-NLS-1$
+                    Log.error("Could not read variants of common picture " + info.name, e); //$NON-NLS-1$
                     info.variants = null;
                     // Surface the failure in the report (this tool is meant to FIND picture problems) —
                     // do not mask a corrupt/unreadable Picture.zip as an ordinary single-image picture.

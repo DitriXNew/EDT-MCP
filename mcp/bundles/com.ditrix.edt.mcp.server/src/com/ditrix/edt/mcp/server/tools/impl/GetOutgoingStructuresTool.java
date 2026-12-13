@@ -20,7 +20,6 @@ import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
-import org.eclipse.swt.widgets.Display;
 
 import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.Expression;
@@ -36,13 +35,14 @@ import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.StringLiteral;
 import com._1c.g5.v8.dt.bsl.model.util.BslUtil;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
+import com.ditrix.edt.mcp.server.utils.BslModuleModels;
+import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
@@ -215,7 +215,7 @@ public class GetOutgoingStructuresTool implements IMcpTool
         }
         IProject project = ctx.project();
 
-        Module module = BslModuleUtils.loadModuleOrThrowOnRestart(project, modulePath);
+        Module module = BslModuleModels.loadModuleOrThrowOnRestart(project, modulePath);
         if (module == null)
         {
             return ToolResult.error("Could not load EMF model for " + modulePath + //$NON-NLS-1$
@@ -225,7 +225,7 @@ public class GetOutgoingStructuresTool implements IMcpTool
         List<Method> methods = new ArrayList<>();
         if (methodFilter != null)
         {
-            Method one = BslModuleUtils.findMethod(module, methodFilter);
+            Method one = BslMethodDescription.findMethod(module, methodFilter);
             if (one == null)
             {
                 // This tool is ResponseType.JSON, so the raw (non-JSON) not-found body must ride
@@ -393,7 +393,7 @@ public class GetOutgoingStructuresTool implements IMcpTool
             rec.addProperty(KEY_REC_QUALIFIER, qualifier);
         }
         rec.addProperty(KEY_REC_METHOD, methodName);
-        rec.addProperty(KEY_REC_LINE, BslModuleUtils.getStartLine(inv));
+        rec.addProperty(KEY_REC_LINE, BslSourceLocations.getStartLine(inv));
         rec.addProperty(KEY_REC_ARG, argVar.getName());
 
         KeyCollector collector = new KeyCollector();
@@ -553,7 +553,7 @@ public class GetOutgoingStructuresTool implements IMcpTool
         }
         String helperName = ((StaticFeatureAccess)access).getName();
         Module module = moduleOf(outerMethod);
-        Method helper = module != null ? BslModuleUtils.findMethod(module, helperName) : null;
+        Method helper = module != null ? BslMethodDescription.findMethod(module, helperName) : null;
         if (helper == null)
         {
             // Unknown/external helper: the returned keys are not visible here.

@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.tools.reference.ReferenceSearchBound;
+import com.ditrix.edt.mcp.server.utils.ReferenceSearchBound;
 
 /**
  * Issue #931: the tool hands the reference search a REAL bound - the clamped {@code limit} and a time

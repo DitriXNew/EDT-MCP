@@ -106,7 +106,7 @@ public class DcsOptionsTest
         try (DcsCatalogueTestRuntime.Scope ignored =
             DcsCatalogueTestRuntime.prepareCatalogues(Version.V8_3_27))
         {
-            catalogue = DcsSettingsWriter.appearanceParameters(
+            catalogue = DcsPlatformParameters.appearanceParameters(
                 DcsSettingsWriter.AppearanceCatalogue.SCHEMA, Version.V8_3_27, "en"); //$NON-NLS-1$
             options = DcsOptions.render("Report.Options", TargetKind.REPORT_MAIN_DCS, null, //$NON-NLS-1$
                 address("Report.Options"), "conditionalAppearance", "en", Version.V8_3_27, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -315,7 +315,7 @@ public class DcsOptionsTest
         JsonObject body = JsonParser.parseString(source).getAsJsonObject();
         DcsPresentationParser.LanguageContext english =
             new DcsPresentationParser.LanguageContext(Arrays.asList("en", "ru"), "en"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        DcsSettingsWriter.AppearanceResult result = DcsSettingsWriter.buildAppearanceForTest(
+        DcsSettingsWriter.AppearanceResult result = DcsParameterFixtures.buildAppearanceForTest(
             body, null, english, catalogue);
         assertNull(result.error, result.error);
         assertNotNull(result.value);

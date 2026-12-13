@@ -25,7 +25,7 @@ import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.navigator.CommonNavigator;
 
-import com.ditrix.edt.mcp.server.tags.TagConstants;
+import com.ditrix.edt.mcp.server.navigator.NavigatorConstants;
 
 /**
  * Manager that hides the standard Collapse All button from EDT Navigator.
@@ -63,7 +63,7 @@ public class NavigatorToolbarCustomizer {
         partListener = new IPartListener2() {
             @Override
             public void partOpened(IWorkbenchPartReference partRef) {
-                if (TagConstants.NAVIGATOR_VIEW_ID.equals(partRef.getId())) {
+                if (NavigatorConstants.NAVIGATOR_VIEW_ID.equals(partRef.getId())) {
                     hideCollapseAllButton(partRef);
                 }
             }
@@ -71,7 +71,7 @@ public class NavigatorToolbarCustomizer {
             @Override
             public void partActivated(IWorkbenchPartReference partRef) {
                 // Also check on activation in case we missed the open
-                if (TagConstants.NAVIGATOR_VIEW_ID.equals(partRef.getId())) {
+                if (NavigatorConstants.NAVIGATOR_VIEW_ID.equals(partRef.getId())) {
                     hideCollapseAllButton(partRef);
                 }
             }
@@ -141,7 +141,7 @@ public class NavigatorToolbarCustomizer {
         for (IWorkbenchWindow window : windows) {
             IWorkbenchPage page = window.getActivePage();
             if (page != null) {
-                IViewPart view = page.findView(TagConstants.NAVIGATOR_VIEW_ID);
+                IViewPart view = page.findView(NavigatorConstants.NAVIGATOR_VIEW_ID);
                 if (view != null) {
                     hideCollapseAllButtonFromView(view);
                 }
@@ -267,6 +267,6 @@ public class NavigatorToolbarCustomizer {
 
         partListener = null;
         initialized = false;
-        instance = null; // NOSONAR Eclipse singleton/Activator init pattern; method cannot be static
+        instance = null; // NOSONAR Eclipse singleton/PluginContext init pattern; method cannot be static
     }
 }

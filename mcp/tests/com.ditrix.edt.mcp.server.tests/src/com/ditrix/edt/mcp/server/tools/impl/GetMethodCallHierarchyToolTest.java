@@ -12,6 +12,12 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion;
+import com.ditrix.edt.mcp.server.tools.hierarchy.CallerReport;
+import com.ditrix.edt.mcp.server.tools.hierarchy.CandidateModules;
+import com.ditrix.edt.mcp.server.tools.hierarchy.HierarchyRequest;
+import com.ditrix.edt.mcp.server.tools.hierarchy.InvocationText;
+import com.ditrix.edt.mcp.server.tools.hierarchy.OutgoingCalls;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -35,8 +41,8 @@ import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
  * <p>
  * The {@code outgoing} direction adds an aggregated outgoing-calls mode: methodName
  * is optional there, and the pure qualifier-classification / ext-API helpers
- * ({@link GetMethodCallHierarchyTool#qualifierKey} /
- * {@link GetMethodCallHierarchyTool#isExtApi}) are exercised here with in-memory
+ * ({@link OutgoingCalls#qualifierKey} /
+ * {@link OutgoingCalls#isExtApi}) are exercised here with in-memory
  * {@code BslFactory}-built model objects (no live workbench, editor or injector) —
  * matching the seam convention used by {@code SymbolInfoServiceTest}.
  */
@@ -95,13 +101,13 @@ public class GetMethodCallHierarchyToolTest
     public void testAggregationKeyIsCaseInsensitive()
     {
         // BSL identifiers are case-insensitive: Module.Method and module.method aggregate as one target.
-        assertEquals(GetMethodCallHierarchyTool.aggregationKey("MyModule", "DoWork"), //$NON-NLS-1$ //$NON-NLS-2$
-            GetMethodCallHierarchyTool.aggregationKey("mymodule", "dowork")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(OutgoingCalls.aggregationKey("MyModule", "DoWork"), //$NON-NLS-1$ //$NON-NLS-2$
+            OutgoingCalls.aggregationKey("mymodule", "dowork")); //$NON-NLS-1$ //$NON-NLS-2$
         // Distinct qualifiers or methods still map to distinct keys.
-        assertFalse(GetMethodCallHierarchyTool.aggregationKey("A", "X") //$NON-NLS-1$ //$NON-NLS-2$
-            .equals(GetMethodCallHierarchyTool.aggregationKey("B", "X"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(GetMethodCallHierarchyTool.aggregationKey("A", "X") //$NON-NLS-1$ //$NON-NLS-2$
-            .equals(GetMethodCallHierarchyTool.aggregationKey("A", "Y"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(OutgoingCalls.aggregationKey("A", "X") //$NON-NLS-1$ //$NON-NLS-2$
+            .equals(OutgoingCalls.aggregationKey("B", "X"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(OutgoingCalls.aggregationKey("A", "X") //$NON-NLS-1$ //$NON-NLS-2$
+            .equals(OutgoingCalls.aggregationKey("A", "Y"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -256,21 +262,21 @@ public class GetMethodCallHierarchyToolTest
         // The qualifier used in "Module.Method(...)" calls is the metadata object name,
         // i.e. the folder above the .bsl file.
         assertEquals("AccountingClientServer", //$NON-NLS-1$
-            GetMethodCallHierarchyTool.extractModuleName("CommonModules/AccountingClientServer/Module.bsl")); //$NON-NLS-1$
+            InvocationText.extractModuleName("CommonModules/AccountingClientServer/Module.bsl")); //$NON-NLS-1$
     }
 
     @Test
     public void testExtractModuleNameManagerModule()
     {
         assertEquals("SalesOrder", //$NON-NLS-1$
-            GetMethodCallHierarchyTool.extractModuleName("Documents/SalesOrder/ManagerModule.bsl")); //$NON-NLS-1$
+            InvocationText.extractModuleName("Documents/SalesOrder/ManagerModule.bsl")); //$NON-NLS-1$
     }
 
     @Test
     public void testExtractModuleNameDegenerate()
     {
-        assertNull(GetMethodCallHierarchyTool.extractModuleName(null));
-        assertNull(GetMethodCallHierarchyTool.extractModuleName("Module.bsl")); //$NON-NLS-1$
+        assertNull(InvocationText.extractModuleName(null));
+        assertNull(InvocationText.extractModuleName("Module.bsl")); //$NON-NLS-1$
     }
 
     // ==================== isExtApi — the bilingual ext-API prefix guard (pure) ====================
@@ -279,18 +285,18 @@ public class GetMethodCallHierarchyToolTest
     public void testIsExtApiDefaultPrefixMatchesCyrillicMember()
     {
         // A qualifier that starts with the default Cyrillic service-API prefix is ext-API.
-        assertTrue(GetMethodCallHierarchyTool.isExtApi(
+        assertTrue(OutgoingCalls.isExtApi(
             "ПрограммныйИнтерфейсСервисаТовары", //$NON-NLS-1$ ПрограммныйИнтерфейсСервисаТовары
-            GetMethodCallHierarchyTool.DEFAULT_EXT_API_PREFIX));
+            HierarchyRequest.DEFAULT_EXT_API_PREFIX));
     }
 
     @Test
     public void testIsExtApiOrdinaryModuleIsNotExtApi()
     {
         // An ordinary common-module qualifier does not start with the prefix.
-        assertFalse(GetMethodCallHierarchyTool.isExtApi(
+        assertFalse(OutgoingCalls.isExtApi(
             "AccountingClientServer", //$NON-NLS-1$
-            GetMethodCallHierarchyTool.DEFAULT_EXT_API_PREFIX));
+            HierarchyRequest.DEFAULT_EXT_API_PREFIX));
     }
 
     @Test
@@ -298,17 +304,17 @@ public class GetMethodCallHierarchyToolTest
     {
         // The startsWith comparison is case-insensitive: a lower-cased spelling of the
         // default prefix is still recognized as ext-API.
-        assertTrue(GetMethodCallHierarchyTool.isExtApi(
+        assertTrue(OutgoingCalls.isExtApi(
             "программныйинтерфейссервиса", //$NON-NLS-1$ программныйинтерфейссервиса (lower)
-            GetMethodCallHierarchyTool.DEFAULT_EXT_API_PREFIX));
+            HierarchyRequest.DEFAULT_EXT_API_PREFIX));
     }
 
     @Test
     public void testIsExtApiWithCustomPrefix()
     {
         // A caller-supplied prefix wins over the default (still literal + case-insensitive).
-        assertTrue(GetMethodCallHierarchyTool.isExtApi("PublicApiOrders", "publicapi")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(GetMethodCallHierarchyTool.isExtApi("AccountingClientServer", "publicapi")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(OutgoingCalls.isExtApi("PublicApiOrders", "publicapi")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(OutgoingCalls.isExtApi("AccountingClientServer", "publicapi")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -316,10 +322,10 @@ public class GetMethodCallHierarchyToolTest
     {
         // The synthetic '(local)' / '(expr)' qualifier tokens are always non-ext-API,
         // regardless of prefix (they cannot literally start with a real prefix word).
-        assertFalse(GetMethodCallHierarchyTool.isExtApi("(local)", //$NON-NLS-1$
-            GetMethodCallHierarchyTool.DEFAULT_EXT_API_PREFIX));
-        assertFalse(GetMethodCallHierarchyTool.isExtApi("(expr)", //$NON-NLS-1$
-            GetMethodCallHierarchyTool.DEFAULT_EXT_API_PREFIX));
+        assertFalse(OutgoingCalls.isExtApi("(local)", //$NON-NLS-1$
+            HierarchyRequest.DEFAULT_EXT_API_PREFIX));
+        assertFalse(OutgoingCalls.isExtApi("(expr)", //$NON-NLS-1$
+            HierarchyRequest.DEFAULT_EXT_API_PREFIX));
     }
 
     // ==================== qualifierKey — call-shape classification (pure, in-memory model) ====================
@@ -330,7 +336,7 @@ public class GetMethodCallHierarchyToolTest
         // An unqualified local call: the method access is a StaticFeatureAccess -> '(local)'.
         StaticFeatureAccess sfa = BslFactory.eINSTANCE.createStaticFeatureAccess();
         sfa.setName("DoWork"); //$NON-NLS-1$
-        assertEquals("(local)", GetMethodCallHierarchyTool.qualifierKey(sfa)); //$NON-NLS-1$
+        assertEquals("(local)", OutgoingCalls.qualifierKey(sfa)); //$NON-NLS-1$
     }
 
     @Test
@@ -345,7 +351,7 @@ public class GetMethodCallHierarchyToolTest
         dfa.setName("DoWork"); //$NON-NLS-1$
         dfa.setSource(moduleRef);
 
-        assertEquals("MyModule", GetMethodCallHierarchyTool.qualifierKey(dfa)); //$NON-NLS-1$
+        assertEquals("MyModule", OutgoingCalls.qualifierKey(dfa)); //$NON-NLS-1$
     }
 
     @Test
@@ -360,7 +366,7 @@ public class GetMethodCallHierarchyToolTest
         dfa.setName("Method"); //$NON-NLS-1$
         dfa.setSource(chainedSource);
 
-        assertEquals("(expr)", GetMethodCallHierarchyTool.qualifierKey(dfa)); //$NON-NLS-1$
+        assertEquals("(expr)", OutgoingCalls.qualifierKey(dfa)); //$NON-NLS-1$
     }
 
     @Test
@@ -370,7 +376,7 @@ public class GetMethodCallHierarchyToolTest
         // through to the '(expr)' token like any non-StaticFeatureAccess source.
         DynamicFeatureAccess dfa = BslFactory.eINSTANCE.createDynamicFeatureAccess();
         dfa.setName("Method"); //$NON-NLS-1$
-        assertEquals("(expr)", GetMethodCallHierarchyTool.qualifierKey(dfa)); //$NON-NLS-1$
+        assertEquals("(expr)", OutgoingCalls.qualifierKey(dfa)); //$NON-NLS-1$
     }
 
     // ==================== getResultFileName (pure, no live workbench) ====================
@@ -491,7 +497,7 @@ public class GetMethodCallHierarchyToolTest
         assertTrue("the description must advertise transitive walking", //$NON-NLS-1$
             desc.contains("transitively")); //$NON-NLS-1$
         assertTrue("the ceiling is silent (a larger value is clamped), so it must be stated", //$NON-NLS-1$
-            desc.contains("max " + GetMethodCallHierarchyTool.MAX_DEPTH)); //$NON-NLS-1$
+            desc.contains("max " + HierarchyRequest.MAX_DEPTH)); //$NON-NLS-1$
         // depth>1 on 'callees'/'outgoing' is REJECTED outright by validate(), before any lookup -
         // the same "schema-valid call the tool refuses" shape that put `methodName` on this tool's
         // InputSchemaCompactor.KEEP list. Since `depth` itself is NOT on that list, the wire shows
@@ -588,8 +594,8 @@ public class GetMethodCallHierarchyToolTest
     @Test
     public void testDepthCeilingIsFive()
     {
-        assertEquals(5, GetMethodCallHierarchyTool.MAX_DEPTH);
-        assertEquals(1, GetMethodCallHierarchyTool.DEFAULT_DEPTH);
+        assertEquals(5, HierarchyRequest.MAX_DEPTH);
+        assertEquals(1, HierarchyRequest.DEFAULT_DEPTH);
     }
 
     // ==================== the whole-identifier prefilter (pure) ====================
@@ -597,7 +603,7 @@ public class GetMethodCallHierarchyToolTest
     @Test
     public void testPrefilterMatchesAWholeIdentifier()
     {
-        assertTrue(GetMethodCallHierarchyTool.mentionsAnyIdentifier(
+        assertTrue(CandidateModules.mentionsAnyIdentifier(
             "Результат = Add(1, 2);", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$ Результат
     }
 
@@ -605,8 +611,8 @@ public class GetMethodCallHierarchyToolTest
     public void testPrefilterIsCaseInsensitive()
     {
         // BSL identifiers are case-insensitive, so the prefilter must not care how the call is spelled.
-        assertTrue(GetMethodCallHierarchyTool.mentionsAnyIdentifier("X = ADD(1);", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(GetMethodCallHierarchyTool.mentionsAnyIdentifier("X = aDd(1);", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(CandidateModules.mentionsAnyIdentifier("X = ADD(1);", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(CandidateModules.mentionsAnyIdentifier("X = aDd(1);", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -615,12 +621,12 @@ public class GetMethodCallHierarchyToolTest
         // The token is the identifier, not the call shape: whitespace, newlines and a gap before the
         // parenthesis must not hide it. This is the "obviously true" claim that has to be pinned,
         // because the whole level-batched prefilter rests on it.
-        assertTrue(GetMethodCallHierarchyTool.mentionsAnyIdentifier(
+        assertTrue(CandidateModules.mentionsAnyIdentifier(
             "Результат =\r\n\t Add \t (1,\n 2);", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$ Результат
         assertTrue("a call at the very end of the text still ends an identifier", //$NON-NLS-1$
-            GetMethodCallHierarchyTool.mentionsAnyIdentifier("Add", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
+            CandidateModules.mentionsAnyIdentifier("Add", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("a call at the very start is found too", //$NON-NLS-1$
-            GetMethodCallHierarchyTool.mentionsAnyIdentifier("Add(1);", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
+            CandidateModules.mentionsAnyIdentifier("Add(1);", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -628,10 +634,10 @@ public class GetMethodCallHierarchyToolTest
     {
         // This is what makes ONE pass per level enough instead of one per name: a substring test
         // would parse this module for nothing. A real call to Add always writes Add as a whole token.
-        assertFalse(GetMethodCallHierarchyTool.mentionsAnyIdentifier(
+        assertFalse(CandidateModules.mentionsAnyIdentifier(
             "AddItem(1); ПодготовитьAddressКлиента();", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$ ПодготовитьAddressКлиента
-        assertFalse(GetMethodCallHierarchyTool.mentionsAnyIdentifier("Add_2();", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(GetMethodCallHierarchyTool.mentionsAnyIdentifier("PreAdd();", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(CandidateModules.mentionsAnyIdentifier("Add_2();", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(CandidateModules.mentionsAnyIdentifier("PreAdd();", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -639,9 +645,9 @@ public class GetMethodCallHierarchyToolTest
     {
         // 1C code is routinely written in Russian; the identifier class must include Cyrillic
         // letters, or a whole dialect would silently stop being prefiltered.
-        assertTrue(GetMethodCallHierarchyTool.mentionsAnyIdentifier(
+        assertTrue(CandidateModules.mentionsAnyIdentifier(
             "Х = Вычисление.Маркер();", names("маркер"))); //$NON-NLS-1$ //$NON-NLS-2$ Х = Вычисление.Маркер(); маркер
-        assertFalse(GetMethodCallHierarchyTool.mentionsAnyIdentifier(
+        assertFalse(CandidateModules.mentionsAnyIdentifier(
             "МаркерОтгрузки();", names("маркер"))); //$NON-NLS-1$ //$NON-NLS-2$ МаркерОтгрузки маркер
     }
 
@@ -649,22 +655,22 @@ public class GetMethodCallHierarchyToolTest
     public void testPrefilterMatchesAnyOfSeveralNamesInOnePass()
     {
         // The level-batched search tests the WHOLE frontier against each file in one scan.
-        assertTrue(GetMethodCallHierarchyTool.mentionsAnyIdentifier(
+        assertTrue(CandidateModules.mentionsAnyIdentifier(
             "Z = Third();", names("first", "second", "third"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertFalse(GetMethodCallHierarchyTool.mentionsAnyIdentifier(
+        assertFalse(CandidateModules.mentionsAnyIdentifier(
             "Z = Fourth();", names("first", "second", "third"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     @Test
     public void testPrefilterHandlesDegenerateInput()
     {
-        assertFalse(GetMethodCallHierarchyTool.mentionsAnyIdentifier(null, names("add"))); //$NON-NLS-1$
-        assertFalse(GetMethodCallHierarchyTool.mentionsAnyIdentifier("Add(1);", null)); //$NON-NLS-1$
-        assertFalse(GetMethodCallHierarchyTool.mentionsAnyIdentifier("Add(1);", //$NON-NLS-1$
+        assertFalse(CandidateModules.mentionsAnyIdentifier(null, names("add"))); //$NON-NLS-1$
+        assertFalse(CandidateModules.mentionsAnyIdentifier("Add(1);", null)); //$NON-NLS-1$
+        assertFalse(CandidateModules.mentionsAnyIdentifier("Add(1);", //$NON-NLS-1$
             new java.util.HashSet<>()));
-        assertFalse(GetMethodCallHierarchyTool.mentionsAnyIdentifier("", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(CandidateModules.mentionsAnyIdentifier("", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("punctuation only must terminate cleanly", //$NON-NLS-1$
-            GetMethodCallHierarchyTool.mentionsAnyIdentifier("=== ;;; ///", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
+            CandidateModules.mentionsAnyIdentifier("=== ;;; ///", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -680,10 +686,10 @@ public class GetMethodCallHierarchyToolTest
         // report. This test pins the safe direction.
         String outsideBmp = new String(Character.toChars(0x10400));
         assertTrue("the call to Add next to an invalid character must still be found", //$NON-NLS-1$
-            GetMethodCallHierarchyTool.mentionsAnyIdentifier(
+            CandidateModules.mentionsAnyIdentifier(
                 "X = " + outsideBmp + "Add(1);", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // Ordinary whole-identifier behaviour is unaffected on either side of the split.
-        assertFalse(GetMethodCallHierarchyTool.mentionsAnyIdentifier(
+        assertFalse(CandidateModules.mentionsAnyIdentifier(
             "X = " + outsideBmp + "AddItem(1);", names("add"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
@@ -714,23 +720,23 @@ public class GetMethodCallHierarchyToolTest
                 + pair[0] + " / " + pair[1], pair[0].equalsIgnoreCase(pair[1])); //$NON-NLS-1$
             assertEquals("so foldCase must map them to the same key: " //$NON-NLS-1$
                 + pair[0] + " / " + pair[1], //$NON-NLS-1$
-                GetMethodCallHierarchyTool.foldCase(pair[0]),
-                GetMethodCallHierarchyTool.foldCase(pair[1]));
+                CandidateModules.foldCase(pair[0]),
+                CandidateModules.foldCase(pair[1]));
         }
 
         // And the converse: genuinely different identifiers must NOT collide.
-        assertFalse(GetMethodCallHierarchyTool.foldCase("Add") //$NON-NLS-1$
-            .equals(GetMethodCallHierarchyTool.foldCase("AddItem"))); //$NON-NLS-1$
-        assertFalse(GetMethodCallHierarchyTool.foldCase("Маркер") //$NON-NLS-1$ Маркер
-            .equals(GetMethodCallHierarchyTool.foldCase("Marker"))); //$NON-NLS-1$
+        assertFalse(CandidateModules.foldCase("Add") //$NON-NLS-1$
+            .equals(CandidateModules.foldCase("AddItem"))); //$NON-NLS-1$
+        assertFalse(CandidateModules.foldCase("Маркер") //$NON-NLS-1$ Маркер
+            .equals(CandidateModules.foldCase("Marker"))); //$NON-NLS-1$
     }
 
     @Test
     public void testFoldCaseHandlesDegenerateInput()
     {
-        assertEquals("", GetMethodCallHierarchyTool.foldCase("")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("_", GetMethodCallHierarchyTool.foldCase("_")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("123", GetMethodCallHierarchyTool.foldCase("123")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("", CandidateModules.foldCase("")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("_", CandidateModules.foldCase("_")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("123", CandidateModules.foldCase("123")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ==================== helpers ====================
@@ -747,7 +753,7 @@ public class GetMethodCallHierarchyToolTest
         java.util.Set<String> out = new java.util.HashSet<>();
         for (String v : values)
         {
-            out.add(GetMethodCallHierarchyTool.foldCase(v));
+            out.add(CandidateModules.foldCase(v));
         }
         return out;
     }
@@ -885,25 +891,25 @@ public class GetMethodCallHierarchyToolTest
     public void testTransitiveDeadlineIsCountedFromTheCallStart()
     {
         long started = 1_000L;
-        long deadline = GetMethodCallHierarchyTool.transitiveDeadlineNanos(started);
+        long deadline = CallerExpansion.transitiveDeadlineNanos(started);
 
-        assertEquals(started + GetMethodCallHierarchyTool.TRANSITIVE_TIME_BUDGET_MS * 1_000_000L, deadline);
+        assertEquals(started + CallerExpansion.TRANSITIVE_TIME_BUDGET_MS * 1_000_000L, deadline);
         // 12 s spent on a root retry are gone from the walk's share of the budget.
         long afterRetry = started + 12_000L * 1_000_000L;
-        assertEquals(GetMethodCallHierarchyTool.TRANSITIVE_TIME_BUDGET_MS - 12_000L,
+        assertEquals(CallerExpansion.TRANSITIVE_TIME_BUDGET_MS - 12_000L,
             (deadline - afterRetry) / 1_000_000L);
     }
 
     @Test
     public void testEmptyIncompleteWalkIsNotReportedAsNoCallers()
     {
-        String incomplete = GetMethodCallHierarchyTool.emptyTransitiveCallersLine(false);
+        String incomplete = CallerReport.emptyTransitiveCallersLine(false);
         assertFalse(incomplete, incomplete.startsWith("No callers found.")); //$NON-NLS-1$
         assertTrue(incomplete, incomplete.contains("did not complete")); //$NON-NLS-1$
         assertTrue(incomplete, incomplete.contains("NOT evidence")); //$NON-NLS-1$
         assertFalse(incomplete, incomplete.contains("time limit")); //$NON-NLS-1$
 
-        assertEquals("No callers found.", GetMethodCallHierarchyTool.emptyTransitiveCallersLine(true)); //$NON-NLS-1$
+        assertEquals("No callers found.", CallerReport.emptyTransitiveCallersLine(true)); //$NON-NLS-1$
     }
     @Test
     public void testPartialResultCatchPropagatesStacklessFailureOnlyWithProjectEvidence() throws Exception
@@ -922,15 +928,15 @@ public class GetMethodCallHierarchyToolTest
             failure.setStackTrace(new StackTraceElement[0]);
             try
             {
-                GetMethodCallHierarchyTool.rethrowIfContextRestart(failure, "Base"); //$NON-NLS-1$
+                CandidateModules.rethrowIfContextRestart(failure, "Base"); //$NON-NLS-1$
                 org.junit.Assert.fail("must reach the dispatcher instead of a partial result"); //$NON-NLS-1$
             }
             catch (NullPointerException thrown)
             {
                 org.junit.Assert.assertSame(failure, thrown);
             }
-            GetMethodCallHierarchyTool.rethrowIfContextRestart(failure, "Other"); //$NON-NLS-1$
-            GetMethodCallHierarchyTool.rethrowIfContextRestart(new NullPointerException(), "Base"); //$NON-NLS-1$
+            CandidateModules.rethrowIfContextRestart(failure, "Other"); //$NON-NLS-1$
+            CandidateModules.rethrowIfContextRestart(new NullPointerException(), "Base"); //$NON-NLS-1$
         }
         finally
         {

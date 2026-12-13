@@ -129,51 +129,51 @@ public class FormAddressTest
         {
             for (String[] t : tails)
             {
-                FormMemberRef ref = FormElementWriter.parse(owner + ".Form.F." + t[0]); //$NON-NLS-1$
+                FormMemberRef ref = FormMemberAddress.parse(owner + ".Form.F." + t[0]); //$NON-NLS-1$
                 assertNotNull(owner + t[0], ref);
                 assertEquals(owner + ".forms.F", ref.formPath); //$NON-NLS-1$
                 assertEquals(t[1], ref.kindToken);
                 assertEquals(t[2], ref.name);
                 assertEquals(2, ref.tailSegments);
             }
-            FormMemberRef item = FormElementWriter.parse(owner + ".Form.F.Button.B.Handler.Click"); //$NON-NLS-1$
+            FormMemberRef item = FormMemberAddress.parse(owner + ".Form.F.Button.B.Handler.Click"); //$NON-NLS-1$
             assertNotNull(item);
             assertEquals(owner + ".forms.F", item.formPath); //$NON-NLS-1$
             assertEquals("Handler", item.kindToken); //$NON-NLS-1$
             assertEquals("Click", item.name); //$NON-NLS-1$
             assertEquals("B", item.itemName); //$NON-NLS-1$
             assertEquals(4, item.tailSegments);
-            FormMemberRef column = FormElementWriter.parse(owner + ".Form.F.Attribute.A.Column.C"); //$NON-NLS-1$
+            FormMemberRef column = FormMemberAddress.parse(owner + ".Form.F.Attribute.A.Column.C"); //$NON-NLS-1$
             assertNotNull(column);
             assertEquals("A", column.ownerAttributeName); //$NON-NLS-1$
             assertEquals("C", column.name); //$NON-NLS-1$
-            FormMemberRef extra = FormElementWriter.parse(owner + ".Form.F.Attribute.A.Column.T.C"); //$NON-NLS-1$
+            FormMemberRef extra = FormMemberAddress.parse(owner + ".Form.F.Attribute.A.Column.T.C"); //$NON-NLS-1$
             assertNotNull(extra);
             assertEquals("C", extra.name); //$NON-NLS-1$
             assertEquals(5, extra.tailSegments);
             // The form itself, a field of the table and an unknown tail are not members.
-            assertNull(FormElementWriter.parse(owner + ".Form.F")); //$NON-NLS-1$
-            assertNull(FormElementWriter.parse(owner + ".Field.X.Y")); //$NON-NLS-1$
+            assertNull(FormMemberAddress.parse(owner + ".Form.F")); //$NON-NLS-1$
+            assertNull(FormMemberAddress.parse(owner + ".Field.X.Y")); //$NON-NLS-1$
         }
     }
 
     @Test
     public void formApisAgreeOnNestedAddresses()
     {
-        assertEquals(TABLE + ".forms.F", FormElementWriter.parseFormPath(TABLE + ".Form.F")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(DIMENSION_TABLE + ".forms.F", FormElementWriter.parseFormPath(DIMENSION_TABLE + ".Forms.F")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(FormElementWriter.parseFormObjectCreate(TABLE + ".Form.F")); //$NON-NLS-1$
-        FormObjectRef owned = FormElementWriter.parseOwnedFormObject(CUBE + ".Form.F"); //$NON-NLS-1$
+        assertEquals(TABLE + ".forms.F", FormMemberAddress.parseFormPath(TABLE + ".Form.F")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(DIMENSION_TABLE + ".forms.F", FormMemberAddress.parseFormPath(DIMENSION_TABLE + ".Forms.F")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(FormMemberAddress.parseFormObjectCreate(TABLE + ".Form.F")); //$NON-NLS-1$
+        FormObjectRef owned = FormMemberAddress.parseOwnedFormObject(CUBE + ".Form.F"); //$NON-NLS-1$
         assertNotNull(owned);
         assertTrue(owned.isNested());
         assertEquals(CUBE, owned.ownerFqn());
         assertEquals(CUBE + ".forms.F", owned.formPath()); //$NON-NLS-1$
-        FormObjectRef top = FormElementWriter.parseOwnedFormObject("Catalog.X.Form.F"); //$NON-NLS-1$
+        FormObjectRef top = FormMemberAddress.parseOwnedFormObject("Catalog.X.Form.F"); //$NON-NLS-1$
         assertFalse(top.isNested());
         assertEquals("Catalog.X.forms.F", top.formPath()); //$NON-NLS-1$
-        assertNull(FormElementWriter.parseOwnedFormObject("CommonForm.F")); //$NON-NLS-1$
-        assertNull(FormElementWriter.parseOwnedFormObject(TABLE + ".Form.F.Attribute.A")); //$NON-NLS-1$
-        assertNotNull(FormElementWriter.parseNestedFormObjectCreate(TABLE + ".Form.F")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseOwnedFormObject("CommonForm.F")); //$NON-NLS-1$
+        assertNull(FormMemberAddress.parseOwnedFormObject(TABLE + ".Form.F.Attribute.A")); //$NON-NLS-1$
+        assertNotNull(FormMemberAddress.parseNestedFormObjectCreate(TABLE + ".Form.F")); //$NON-NLS-1$
     }
 
     // ---- regression: the top-level shapes parse exactly as before #1149 ----
@@ -186,9 +186,9 @@ public class FormAddressTest
             return null;
         }
         String[] p = normFqn.split("\\."); //$NON-NLS-1$
-        if (p.length == 4 && FormElementWriter.isFormToken(p[2]))
+        if (p.length == 4 && FormMemberAddress.isFormToken(p[2]))
         {
-            return FormElementWriter.formPathOf(p[0], p[1], p[3]);
+            return FormMemberAddress.formPathOf(p[0], p[1], p[3]);
         }
         if (p.length == 2 && "CommonForm".equalsIgnoreCase(MetadataTypeUtils.toEnglishSingular(p[0]))) //$NON-NLS-1$
         {
@@ -201,9 +201,9 @@ public class FormAddressTest
     private static Object[] oldPrefix(String normFqn)
     {
         String[] p = normFqn.split("\\."); //$NON-NLS-1$
-        if (p.length >= 6 && FormElementWriter.isFormToken(p[2]))
+        if (p.length >= 6 && FormMemberAddress.isFormToken(p[2]))
         {
-            return new Object[] {FormElementWriter.formPathOf(p[0], p[1], p[3]), 4};
+            return new Object[] {FormMemberAddress.formPathOf(p[0], p[1], p[3]), 4};
         }
         if (p.length >= 4 && "CommonForm".equalsIgnoreCase(MetadataTypeUtils.toEnglishSingular(p[0]))) //$NON-NLS-1$
         {
@@ -284,7 +284,7 @@ public class FormAddressTest
         {
             return;
         }
-        assertEquals(fqn, oldParseFormPath(fqn), FormElementWriter.parseFormPath(fqn));
+        assertEquals(fqn, oldParseFormPath(fqn), FormMemberAddress.parseFormPath(fqn));
         Object[] old = oldPrefix(fqn);
         FormAddress address = FormAddress.ofPrefix(fqn, 2);
         if (old == null)
@@ -298,7 +298,7 @@ public class FormAddressTest
             assertEquals(fqn, old[1], address.partCount);
         }
         // The exact 4-part create API is untouched.
-        FormObjectRef create = FormElementWriter.parseFormObjectCreate(fqn);
-        assertEquals(fqn, p.length == 4 && FormElementWriter.isFormToken(p[2]), create != null);
+        FormObjectRef create = FormMemberAddress.parseFormObjectCreate(fqn);
+        assertEquals(fqn, p.length == 4 && FormMemberAddress.isFormToken(p[2]), create != null);
     }
 }

@@ -19,7 +19,6 @@ import org.eclipse.debug.core.DebugPlugin;
 import org.eclipse.debug.core.ILaunch;
 import org.eclipse.debug.core.ILaunchConfiguration;
 
-import com.ditrix.edt.mcp.server.Activator;
 import com.e1c.g5.dt.applications.ApplicationUpdateState;
 import com.e1c.g5.dt.applications.IApplicationManager;
 
@@ -111,7 +110,7 @@ public final class StartingLaunches
      */
     public static Phase phase(ILaunch launch, Predicate<ILaunch> beingUpdated)
     {
-        if (!LaunchLifecycleUtils.emptyLaunch(launch))
+        if (!LaunchSessionLookup.emptyLaunch(launch))
         {
             return Phase.RUNNING;
         }
@@ -194,12 +193,17 @@ public final class StartingLaunches
                 }
             }
         }
+        return removeCompletedLaunch(launch, applicationId);
+    }
+
+    private static CancelOutcome removeCompletedLaunch(ILaunch launch, String applicationId)
+    {
         if (!delegateReturned(launch))
         {
             return CancelOutcome.FOREIGN;
         }
-        if (!LaunchLifecycleUtils.emptyLaunch(launch)
-            && !LaunchLifecycleUtils.terminateExistingLaunchAndWait(launch, applicationId))
+        if (!LaunchSessionLookup.emptyLaunch(launch)
+            && !LaunchTermination.terminateExistingLaunchAndWait(launch, applicationId))
         {
             return CancelOutcome.CLIENT_NOT_STOPPED;
         }
@@ -223,7 +227,7 @@ public final class StartingLaunches
     static boolean applicationBeingUpdated(ILaunch launch)
     {
         ILaunchConfiguration config = launch == null ? null : launch.getLaunchConfiguration();
-        Activator activator = Activator.getDefault();
+        EdtAccess.Applications activator = EdtAccess.applications();
         IApplicationManager manager = activator == null ? null : activator.getApplicationManager();
         if (config == null || manager == null)
         {

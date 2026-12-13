@@ -89,8 +89,8 @@ public class MetadataRenameContainedTargetTest
         Change b = change(contained("bm://TestConfiguration/" + OWNER + "#/attributes:Other/extInfo")); //$NON-NLS-1$ //$NON-NLS-2$
         List<IRefactoring> distinct = refactorings(a, b);
 
-        assertNotEquals(service.changePointContentHash(refactorings(
-            change(contained(LIST_URI)), change(contained(LIST_URI)))), service.changePointContentHash(distinct));
+        assertNotEquals(service.signature.changePointContentHash(refactorings(
+            change(contained(LIST_URI)), change(contained(LIST_URI)))), service.signature.changePointContentHash(distinct));
         String preview = preview(distinct, Map.of());
         assertEquals("yes", row(preview, 0)[6]); //$NON-NLS-1$
         assertEquals("yes", row(preview, 1)[6]); //$NON-NLS-1$
@@ -109,10 +109,10 @@ public class MetadataRenameContainedTargetTest
         assertEquals("1", row(preview, 0)[3]); //$NON-NLS-1$
         assertEquals("no", row(preview, 0)[6]); //$NON-NLS-1$
         assertTrue(preview, preview.contains("cannot be proven")); //$NON-NLS-1$
-        String hash = service.changePointContentHash(tree);
+        String hash = service.signature.changePointContentHash(tree);
         assertNotNull(hash);
         assertTrue(preview, preview.contains("contentHash: " + hash)); //$NON-NLS-1$
-        String refusal = service.expectedHashError(tree, DisableRequest.parse("0"), hash); //$NON-NLS-1$
+        String refusal = service.signature.expectedHashError(tree, DisableRequest.parse("0"), hash); //$NON-NLS-1$
         assertNotNull(refusal);
         assertTrue(refusal, refusal.contains("indices [0]")); //$NON-NLS-1$
     }
@@ -130,13 +130,13 @@ public class MetadataRenameContainedTargetTest
     public void testTheConfirmSideSignatureSurvivesAContainedTarget() throws Exception
     {
         MetadataRenameService service = new MetadataRenameService();
-        String hash = service.changePointContentHash(refactorings(change(contained(LIST_URI))));
+        String hash = service.signature.changePointContentHash(refactorings(change(contained(LIST_URI))));
         // Confirm rebuilds fresh BM wrappers and a fresh change tree for the same attached child.
         List<IRefactoring> rebuilt = refactorings(change(contained(LIST_URI)));
         assertNotNull(hash);
-        assertEquals(hash, service.changePointContentHash(rebuilt));
-        assertNull(service.expectedHashError(rebuilt, DisableRequest.parse("0"), hash)); //$NON-NLS-1$
-        String stale = service.expectedHashError(rebuilt, DisableRequest.parse("0"), "stale-" + hash); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(hash, service.signature.changePointContentHash(rebuilt));
+        assertNull(service.signature.expectedHashError(rebuilt, DisableRequest.parse("0"), hash)); //$NON-NLS-1$
+        String stale = service.signature.expectedHashError(rebuilt, DisableRequest.parse("0"), "stale-" + hash); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(stale);
         assertTrue(stale, stale.contains("preview is stale")); //$NON-NLS-1$
     }
@@ -146,9 +146,9 @@ public class MetadataRenameContainedTargetTest
     {
         IBmObject top = top(OWNER);
         assertEquals("8:bmEngine17:TestConfiguration5:bmFqn32:Catalog.Goods.Form.ListForm.Form", //$NON-NLS-1$
-            method("stableTargetIdentity", Object.class).invoke(null, top)); //$NON-NLS-1$
+            RenameChangeIdentity.stableTargetIdentity(top));
         assertEquals("8:bmEngine17:TestConfiguration5:bmFqn27:Catalog.Goods.Form.ListForm", //$NON-NLS-1$
-            method("stableTargetIdentity", Object.class).invoke(null, top(ADDRESS))); //$NON-NLS-1$
+            RenameChangeIdentity.stableTargetIdentity(top(ADDRESS)));
         verify(top, never()).bmGetUri();
         verify(top, never()).bmGetTopObject();
     }
@@ -162,8 +162,8 @@ public class MetadataRenameContainedTargetTest
 
         assertEquals(ADDRESS, row(preview, 0)[8]);
         // Same rendered row, different BM FQN: only a signature that keeps the BM FQN tells them apart.
-        assertNotEquals(service.changePointContentHash(refactorings(change(top(OWNER)))),
-            service.changePointContentHash(refactorings(change(top(ADDRESS)))));
+        assertNotEquals(service.signature.changePointContentHash(refactorings(change(top(OWNER)))),
+            service.signature.changePointContentHash(refactorings(change(top(ADDRESS)))));
         verify(target, never()).bmGetTopObject();
     }
 
@@ -200,13 +200,28 @@ public class MetadataRenameContainedTargetTest
         when(top.bmGetTopObject()).thenThrow(new RuntimeException("no owner lookup on a top")); //$NON-NLS-1$
         EAttribute feature = queryFeature();
         when(top.eGet(feature)).thenReturn(CONTENT);
-        Object exact = method("createModelExactMatchInfo", Object.class).invoke(new MetadataRenameService(), //$NON-NLS-1$
+        Object exact = method(RenameMatchReader.class, "createModelExactMatchInfo", Object.class).invoke(new MetadataRenameService().matches, //$NON-NLS-1$
             new ModelMatch(top, feature));
         assertNotNull(exact);
         // The match keeps the BM FQN; only the rendered row shows the metadata address.
         assertEquals(OWNER, field(exact, "fqn")); //$NON-NLS-1$
         assertEquals(Integer.valueOf(1), field(exact, "lineNumber")); //$NON-NLS-1$
         verify(top, never()).bmGetTopObject();
+    }
+
+    @Test
+    public void testContainedMatchCoordinatesUseTheQueryTextRatherThanTheOwnerFile() throws Exception
+    {
+        ModelMatch match = new ModelMatch(contained(LIST_URI), queryFeature());
+        String query = "SELECT Ref\nFROM Catalog.Goods"; //$NON-NLS-1$
+        when(match.resolveMatchObject().orElseThrow().eGet(match.getFeature())).thenReturn(query);
+
+        Object exact = method(RenameMatchReader.class, "createModelExactMatchInfo", Object.class).invoke(new MetadataRenameService().matches, match); //$NON-NLS-1$
+        assertNotNull(exact);
+        assertEquals(OWNER, field(exact, "fqn")); //$NON-NLS-1$
+        assertEquals(Integer.valueOf(match.getTextOffset()), field(exact, "matchOffset")); //$NON-NLS-1$
+        assertEquals(Integer.valueOf(2), field(exact, "lineNumber")); //$NON-NLS-1$
+        assertEquals(Integer.valueOf(6), field(exact, "columnNumber")); //$NON-NLS-1$
     }
 
     @Test
@@ -248,7 +263,7 @@ public class MetadataRenameContainedTargetTest
     @Test
     public void testLockedContainedObjectUsesTheSharedLocalLabel() throws Exception
     {
-        String label = (String)method("lockedObjectLabel", IRefactoringProblem.class).invoke(null, //$NON-NLS-1$
+        String label = (String)method(RenameTargets.class, "lockedObjectLabel", IRefactoringProblem.class).invoke(null, //$NON-NLS-1$
             new EditingForbiddenProblem(namedChild()));
         assertEquals("Catalog.Goods (Weight)", label); //$NON-NLS-1$
     }
@@ -327,7 +342,7 @@ public class MetadataRenameContainedTargetTest
         when(target.bmGetTopObject()).thenReturn(top);
         EAttribute feature = queryFeature();
         when(target.eGet(feature)).thenReturn(CONTENT);
-        Object exact = method("createModelExactMatchInfo", Object.class).invoke(new MetadataRenameService(), //$NON-NLS-1$
+        Object exact = method(RenameMatchReader.class, "createModelExactMatchInfo", Object.class).invoke(new MetadataRenameService().matches, //$NON-NLS-1$
             new ModelMatch(target, feature));
         assertNotNull(exact);
         // The match keeps the owning top's BM FQN (as before #790); the row renders its address.
@@ -355,7 +370,7 @@ public class MetadataRenameContainedTargetTest
 
     private static String lockedLabel(IRefactoringProblem problem) throws Exception
     {
-        return (String)method("lockedObjectLabel", IRefactoringProblem.class).invoke(null, problem); //$NON-NLS-1$
+        return (String)method(RenameTargets.class, "lockedObjectLabel", IRefactoringProblem.class).invoke(null, problem); //$NON-NLS-1$
     }
 
     private static IBmObject top(String fqn)
@@ -440,9 +455,9 @@ public class MetadataRenameContainedTargetTest
 
     private static String preview(List<IRefactoring> refactorings, Map<String, ?> exactMatches) throws Exception
     {
-        return (String)method("renderPreview", String.class, String.class, String.class, //$NON-NLS-1$
-            java.util.Collection.class, int.class, Map.class, List.class).invoke(new MetadataRenameService(),
-                "Catalog.Goods", "Items", "Goods", refactorings, 0, exactMatches, List.of()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return (String)method(RenamePreview.class, "renderPreview", String.class, String.class, //$NON-NLS-1$
+            java.util.Collection.class, int.class, Map.class, List.class).invoke(new MetadataRenameService().preview,
+                "Catalog.Goods", "Items", refactorings, 0, exactMatches, List.of()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static String[] row(String preview, int index)
@@ -454,9 +469,9 @@ public class MetadataRenameContainedTargetTest
             .toArray(String[]::new);
     }
 
-    private static Method method(String name, Class<?>... parameters) throws Exception
+    private static Method method(Class<?> owner, String name, Class<?>... parameters) throws Exception
     {
-        Method method = MetadataRenameService.class.getDeclaredMethod(name, parameters);
+        Method method = owner.getDeclaredMethod(name, parameters);
         method.setAccessible(true);
         return method;
     }

@@ -12,7 +12,7 @@ Reports a BSL method's call hierarchy in ONE direction:
     under the '(local)' qualifier (always ExtAPI '-').
 It addresses the *containing* method by (projectName, modulePath, methodName) —
 there is NO line/column parameter; resolution is by method NAME (case-insensitive,
-BslModuleUtils.findMethod). ResponseType is MARKDOWN, so the payload is in r.text
+BslMethodDescription.findMethod). ResponseType is MARKDOWN, so the payload is in r.text
 and r.structured is None. Callers are found EDT-style: text-prefilter every .bsl
 that mentions the name, parse only those, then match each Invocation to THIS method
 by its resolved AST feature entry (URI match), with a call-qualifier fallback.

@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.problems.ProblemFields;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -21,6 +23,8 @@ import java.util.stream.Stream;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
@@ -28,10 +32,9 @@ import com._1c.g5.v8.dt.validation.marker.Marker;
 import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
 import com.e1c.g5.v8.dt.check.qfix.IFixRepository;
 import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
-
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -141,7 +144,7 @@ public class GetProblemSummaryTool implements IMcpTool
             .integerProperty(PARAM_TOP, "Groups shown with groupBy; default 25, max 1000 (optional)") //$NON-NLS-1$
             .enumProperty(PARAM_SEVERITY, "Count only this exact severity (optional); NONE is the level of a marker " //$NON-NLS-1$
                 + "EDT stores without a severity, not 'all levels'", //$NON-NLS-1$
-                GetProjectErrorsTool.SEVERITY_VALUES.toArray(new String[0]))
+                ProblemFields.SEVERITY_VALUES.toArray(new String[0]))
             .stringProperty(PARAM_CHECK_ID, "Count only checks whose symbolic id or short UID contains this (optional)") //$NON-NLS-1$
             .stringArrayProperty(PARAM_MODULE_PATHS, "Count only these module paths (optional)") //$NON-NLS-1$
             .build();
@@ -158,14 +161,14 @@ public class GetProblemSummaryTool implements IMcpTool
         List<String> modulePaths = modulePathsOf(params);
 
         // Reject an out-of-set severity instead of silently widening the filter to "all".
-        if (severity != null && !GetProjectErrorsTool.SEVERITY_VALUES.contains(severity.toUpperCase(Locale.ROOT)))
+        if (severity != null && !ProblemFields.SEVERITY_VALUES.contains(severity.toUpperCase(Locale.ROOT)))
         {
             return ToolResult.error("Invalid severity: '" + severity + "'. Must be one of: " //$NON-NLS-1$ //$NON-NLS-2$
-                + String.join(", ", GetProjectErrorsTool.SEVERITY_VALUES)).toJson(); //$NON-NLS-1$
+                + String.join(", ", ProblemFields.SEVERITY_VALUES)).toJson(); //$NON-NLS-1$
         }
         // A non-blank entry that normalises to nothing would silently widen the scope to every module.
         String unusablePaths = MarkerRows.unusableModulePathsError(
-            JsonUtils.extractArrayArgument(params, PARAM_MODULE_PATHS));
+            JsonArrayArguments.extractArrayArgument(params, PARAM_MODULE_PATHS));
         if (unusablePaths != null)
         {
             return ToolResult.error(unusablePaths).toJson();
@@ -207,7 +210,7 @@ public class GetProblemSummaryTool implements IMcpTool
     private static List<String> modulePathsOf(Map<String, String> params)
     {
         List<String> paths = new ArrayList<>();
-        List<String> raw = JsonUtils.extractArrayArgument(params, PARAM_MODULE_PATHS);
+        List<String> raw = JsonArrayArguments.extractArrayArgument(params, PARAM_MODULE_PATHS);
         if (raw != null)
         {
             for (String entry : raw)
@@ -236,7 +239,7 @@ public class GetProblemSummaryTool implements IMcpTool
     {
         try
         {
-            IMarkerManager markerManager = Activator.getDefault().getMarkerManager();
+            IMarkerManager markerManager = EdtAccess.validation().getMarkerManager();
             if (markerManager == null)
             {
                 return ToolResult.error("IMarkerManager service is not available").toJson(); //$NON-NLS-1$
@@ -261,9 +264,9 @@ public class GetProblemSummaryTool implements IMcpTool
                 ? MarkerSeverity.valueOf(severity.toUpperCase(Locale.ROOT)) : null;
             Map<IProject, List<Marker>> markersByProject = MarkerRows.groupMarkersByProject(markerManager, projectName);
             List<SummaryRow> rows = collectRows(markersByProject,
-                Activator.getDefault().getBmModelManager(), severityFilter, checkId,
-                MarkerRows.modulePathKeys(modulePaths), Activator.getDefault().getCheckRepository(),
-                Activator.getDefault().getFixRepository(), groupBy == GroupBy.OBJECT);
+                EdtAccess.projects().getBmModelManager(), severityFilter, checkId,
+                MarkerRows.modulePathKeys(modulePaths), EdtAccess.validation().getCheckRepository(),
+                EdtAccess.validation().getFixRepository(), groupBy == GroupBy.OBJECT);
 
             String filters = filterLine(projectName, severity, checkId, modulePaths);
             StringBuilder md = new StringBuilder(groupBy == null ? renderTotals(rows, filters)
@@ -272,8 +275,8 @@ public class GetProblemSummaryTool implements IMcpTool
             {
                 // A severity that leaves nothing must not read like a clean scope (#918): count what the
                 // other filters keep at the other levels. Run only on an empty answer, without the model read.
-                List<SummaryRow> unfiltered = collectRows(markersByProject, Activator.getDefault().getBmModelManager(),
-                    null, checkId, MarkerRows.modulePathKeys(modulePaths), Activator.getDefault().getCheckRepository(),
+                List<SummaryRow> unfiltered = collectRows(markersByProject, EdtAccess.projects().getBmModelManager(),
+                    null, checkId, MarkerRows.modulePathKeys(modulePaths), EdtAccess.validation().getCheckRepository(),
                     null, false);
                 MarkerRows.appendOtherSeveritiesNote(md, severityFilter, severityCounts(unfiltered, severityFilter));
             }
@@ -286,7 +289,7 @@ public class GetProblemSummaryTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error getting problem summary", e); //$NON-NLS-1$
+            Log.error("Error getting problem summary", e); //$NON-NLS-1$
             return ToolResult.error("Failed to get problem summary: " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
     }
@@ -613,7 +616,7 @@ public class GetProblemSummaryTool implements IMcpTool
         
         try
         {
-            IMarkerManager markerManager = Activator.getDefault().getMarkerManager();
+            IMarkerManager markerManager = EdtAccess.validation().getMarkerManager();
             
             if (markerManager == null)
             {
@@ -660,7 +663,7 @@ public class GetProblemSummaryTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error getting problem summary", e); //$NON-NLS-1$
+            Log.error("Error getting problem summary", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson(); //$NON-NLS-1$
         }
         

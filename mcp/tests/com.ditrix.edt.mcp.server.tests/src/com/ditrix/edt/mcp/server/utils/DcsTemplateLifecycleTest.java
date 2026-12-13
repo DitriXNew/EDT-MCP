@@ -96,7 +96,7 @@ public class DcsTemplateLifecycleTest
                 java.nio.charset.StandardCharsets.UTF_8));
             return null;
         }).when(serializer).serializeXML(any(), any(java.io.OutputStream.class), anyString(),
-            isNull(com._1c.g5.v8.dt.core.platform.IDtProject.class));
+            (com._1c.g5.v8.dt.core.platform.IDtProject)isNull());
         var result = new DcsXmlCodec(serializer, null).serialize(null);
         assertTrue(result.error(), result.isSuccess());
         assertEquals("DataCompositionSchema", javax.xml.parsers.DocumentBuilderFactory.newInstance()
@@ -118,7 +118,7 @@ public class DcsTemplateLifecycleTest
             field.availableAsGroup = true;
             field.availableAsOrder = true;
             when(info.getAvailableUserFields(any())).thenReturn(List.of(field));
-            DcsQueryAutoFill.fillFields(dataSet, info, alias == 0 ? "en" : "ru", alias,
+            DcsQueryDefaults.fillFields(dataSet, info, alias == 0 ? "en" : "ru", alias,
                 new V8Commands.NoTransactionEditingContext());
             assertEquals(1, dataSet.getFields().size());
             var stored = (com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaDataSetField)
@@ -136,12 +136,12 @@ public class DcsTemplateLifecycleTest
         source.name[1] = new DcsPath("Минимум");
         source.defaultValue = McoreFactory.eINSTANCE.createStringValue();
         ((com._1c.g5.v8.dt.mcore.StringValue)source.defaultValue).setValue("Original");
-        DcsQueryAutoFill.addParameters(schema, List.of(source), "en", 0);
+        DcsQueryDefaults.addParameters(schema, List.of(source), "en", 0);
         assertEquals(1, schema.getParameters().size());
         assertEquals("Minimum", schema.getParameters().get(0).getName());
         assertNotSame(source.defaultValue, schema.getParameters().get(0).getValues().get(0));
         schema.getParameters().get(0).setExpression("KeepMe");
-        DcsQueryAutoFill.addParameters(schema, List.of(source), "en", 0);
+        DcsQueryDefaults.addParameters(schema, List.of(source), "en", 0);
         assertEquals(1, schema.getParameters().size());
         assertEquals("KeepMe", schema.getParameters().get(0).getExpression());
         assertTrue(DcsStoredXmlTestSupport.serialize(schema).contains("Minimum"));
@@ -177,7 +177,7 @@ public class DcsTemplateLifecycleTest
             "{\"en\":\"Text\",\"ru\":\"Текст\"}", "{}"))
         {
             var item = com._1c.g5.v8.dt.dcs.model.settings.DcsFactory.eINSTANCE.createSettingsParameterValue();
-            String error = DcsSettingsWriter.applyOutputParameterItemForTest(item,
+            String error = DcsParameterFixtures.applyOutputParameterItemForTest(item,
                 json("{\"parameter\":{\"kind\":\"parameter\",\"value\":\"Title\"},\"value\":"
                     + value + "}"), LANGUAGES, available);
             assertNull(error, error);
@@ -193,7 +193,7 @@ public class DcsTemplateLifecycleTest
         {
             var available = catalogue("MarkNegatives", McoreFactory.eINSTANCE.createBooleanValue());
             String value = typed ? "{\"kind\":\"boolean\",\"value\":true}" : "true";
-            var result = DcsSettingsWriter.buildAppearanceForTest(
+            var result = DcsParameterFixtures.buildAppearanceForTest(
                 json("{\"MarkNegatives\":" + value + "}"), null, LANGUAGES, available);
             assertNull(result.error, result.error);
             assertTrue(((com._1c.g5.v8.dt.mcore.BooleanValue)result.value.getItems().get(0)

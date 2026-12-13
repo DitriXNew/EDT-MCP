@@ -48,7 +48,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
-import com.ditrix.edt.mcp.server.utils.LaunchUpdateDialogAutoConfirmer;
+import com.ditrix.edt.mcp.server.utils.LaunchDialogDefaults;
 
 /**
  * Ratchet tests for {@link BuildExternalObjectsTool} that exercise tool metadata, the
@@ -1258,7 +1258,7 @@ public class BuildExternalObjectsToolTest
         {
             // Give back only what the simulated launch still holds.
             int[] after = AutoConfirmerArmCounts.counts();
-            LaunchUpdateDialogAutoConfirmer.disarm(after[0] > before[0], after[1] > before[1],
+            LaunchDialogDefaults.disarm(after[0] > before[0], after[1] > before[1],
                 after[2] > before[2]);
         }
     }
@@ -1284,7 +1284,7 @@ public class BuildExternalObjectsToolTest
         finally
         {
             int[] after = AutoConfirmerArmCounts.counts();
-            LaunchUpdateDialogAutoConfirmer.disarm(after[0] > before[0], after[1] > before[1],
+            LaunchDialogDefaults.disarm(after[0] > before[0], after[1] > before[1],
                 after[2] > before[2]);
         }
     }

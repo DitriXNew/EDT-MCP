@@ -15,8 +15,9 @@ import java.util.function.BiFunction;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.Path;
-import org.eclipse.swt.widgets.Display;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.bsl.model.Function;
 import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
@@ -25,7 +26,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -36,7 +36,14 @@ import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
+import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.utils.BslModuleModels;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslPreamble;
+import com.ditrix.edt.mcp.server.utils.BslRegions;
+import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.Refusals;
@@ -79,7 +86,7 @@ public class GoToDefinitionTool implements IMcpTool
 
     public GoToDefinitionTool()
     {
-        this(BslModuleUtils::loadModuleOrThrowOnRestart,
+        this(BslModuleModels::loadModuleOrThrowOnRestart,
             (project, module, lookup) -> InterceptionUtils.readSourceModule(project, module, NAME, lookup));
     }
 
@@ -270,7 +277,7 @@ public class GoToDefinitionTool implements IMcpTool
                                          String secondPart, boolean includeSource)
     {
         // Get configuration
-        IConfigurationProvider configProvider = Activator.getDefault().getConfigurationProvider();
+        IConfigurationProvider configProvider = EdtAccess.projects().getConfigurationProvider();
         if (configProvider == null)
         {
             return ToolResult.error("Configuration provider not available").toJson(); //$NON-NLS-1$
@@ -369,7 +376,7 @@ public class GoToDefinitionTool implements IMcpTool
             }
             String relative = path.substring(baseProject.getName().length() + 2);
             String baseModulePath = relative.startsWith(BslModuleUtils.SOURCE_FOLDER + "/") //$NON-NLS-1$
-                ? BslModuleUtils.extractModulePath(path) : relative;
+                ? BslModuleFiles.extractModulePath(path) : relative;
             // EDT's source module can lag behind a base edit; the base project's own load is current.
             Module current = moduleLoader.apply(baseProject, baseModulePath);
             if (current == null)
@@ -384,11 +391,11 @@ public class GoToDefinitionTool implements IMcpTool
             return base.definition();
         }
         StringBuilder error = new StringBuilder(
-            BslModuleUtils.buildTextMethodNotFoundResponse(methodName, modulePath, local.names()));
+            BslMethodDescription.buildTextMethodNotFoundResponse(methodName, modulePath, local.names()));
         if (base != null)
         {
             error.append("\nBase configuration\n\n"); //$NON-NLS-1$
-            BslModuleUtils.appendAvailableMethods(error, base.names());
+            BslMethodDescription.appendAvailableMethods(error, base.names());
         }
         return ToolResult.error(error.toString()).toJson();
     }
@@ -411,7 +418,7 @@ public class GoToDefinitionTool implements IMcpTool
     private MethodLookup lookupInModule(IProject project, String projectName, String modulePath, Module module,
         String methodName, boolean includeSource, String qualifiedPrefix, boolean base)
     {
-        Method method = BslModuleUtils.findMethod(module, methodName);
+        Method method = BslMethodDescription.findMethod(module, methodName);
         if (method != null)
         {
             return new MethodLookup(formatMethodDefinition(project, projectName, modulePath, method,
@@ -419,7 +426,7 @@ public class GoToDefinitionTool implements IMcpTool
         }
 
         BslMethodRecovery.TextScan text = BslMethodRecovery.scanSavedModule(project, modulePath);
-        List<String> modelNames = BslModuleUtils.methodNames(module);
+        List<String> modelNames = BslMethodDescription.methodNames(module);
         var span = text == null ? null : text.find(methodName);
         if (span != null)
         {
@@ -435,20 +442,20 @@ public class GoToDefinitionTool implements IMcpTool
     private String formatMethodDefinition(IProject project, String projectName, String modulePath,
         Method method, boolean includeSource, String qualifiedPrefix, boolean base)
     {
-        int startLine = BslModuleUtils.getStartLine(method);
-        int endLine = BslModuleUtils.getEndLine(method);
+        int startLine = BslSourceLocations.getStartLine(method);
+        int endLine = BslSourceLocations.getEndLine(method);
         String typeStr = method instanceof Function ? "Function" : "Procedure"; //$NON-NLS-1$ //$NON-NLS-2$
 
         // Read source from file
-        IFile file = BslModuleUtils.resolveModuleFile(project, modulePath);
+        IFile file = BslModuleFiles.resolveModuleFile(project, modulePath);
         List<String> allLines = null;
         try
         {
-            allLines = BslModuleUtils.readFileLines(file);
+            allLines = BslModuleText.readFileLines(file);
         }
         catch (Exception e)
         {
-            Activator.logWarning("Failed to read file for source: " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("Failed to read file for source: " + e.getMessage()); //$NON-NLS-1$
         }
 
         // Include doc-comment block above the method
@@ -462,7 +469,7 @@ public class GoToDefinitionTool implements IMcpTool
         }
 
         // Find containing region
-        String region = allLines != null ? BslModuleUtils.findRegionForLine(allLines, startLine) : null;
+        String region = allLines != null ? BslRegions.findRegionForLine(allLines, startLine) : null;
 
         // Build frontmatter
         FrontMatter fm = FrontMatter.create()
@@ -517,7 +524,7 @@ public class GoToDefinitionTool implements IMcpTool
             else
             {
                 // Fallback: use EMF getText()
-                String sourceText = BslModuleUtils.getSourceText(method);
+                String sourceText = BslSourceLocations.getSourceText(method);
                 if (sourceText != null)
                 {
                     sb.append(BSL_CODE_FENCE_OPEN);
@@ -540,7 +547,7 @@ public class GoToDefinitionTool implements IMcpTool
     private String resolveMethodViaText(IProject project, String projectName, String modulePath,
                                          String methodName, boolean includeSource, String qualifiedPrefix)
     {
-        IFile file = BslModuleUtils.resolveModuleFile(project, modulePath);
+        IFile file = BslModuleFiles.resolveModuleFile(project, modulePath);
         if (file == null)
         {
             return ToolResult.error("Module not found: " + modulePath
@@ -553,11 +560,11 @@ public class GoToDefinitionTool implements IMcpTool
 
         try
         {
-            var text = BslMethodRecovery.scan(BslModuleUtils.readFileLines(file));
+            var text = BslMethodRecovery.scan(BslModuleText.readFileLines(file));
             var span = text.find(methodName);
             if (span == null)
             {
-                return ToolResult.error(BslModuleUtils.buildTextMethodNotFoundResponse(
+                return ToolResult.error(BslMethodDescription.buildTextMethodNotFoundResponse(
                     methodName, modulePath, text.names())).toJson();
             }
             return formatTextDefinition(projectName, modulePath, includeSource, qualifiedPrefix,
@@ -576,7 +583,7 @@ public class GoToDefinitionTool implements IMcpTool
         boolean recovered = notice != null;
         int from = span.startLine + 1;
         int to = span.endLine + 1;
-        String region = recovered ? text.region(span) : BslModuleUtils.findRegionForLine(text.lines(), from);
+        String region = recovered ? text.region(span) : BslRegions.findRegionForLine(text.lines(), from);
         String type = span.isFunction ? "Function" : "Procedure"; //$NON-NLS-1$ //$NON-NLS-2$
         FrontMatter fm = FrontMatter.create()
             .put(McpKeys.PROJECT_NAME, projectName)
@@ -686,7 +693,7 @@ public class GoToDefinitionTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Activator.logError("Error collecting BSL modules: " + basePath, e); //$NON-NLS-1$
+            Log.error("Error collecting BSL modules: " + basePath, e); //$NON-NLS-1$
         }
         return modules;
     }
@@ -846,6 +853,6 @@ public class GoToDefinitionTool implements IMcpTool
     {
         // Delegate to the shared ADJACENCY-policy helper (stop at first blank or
         // non-comment line) so all read-tools share one boundary rule.
-        return BslModuleUtils.findDocCommentStartLine(allLines, methodKeywordLine);
+        return BslPreamble.findDocCommentStartLine(allLines, methodKeywordLine);
     }
 }

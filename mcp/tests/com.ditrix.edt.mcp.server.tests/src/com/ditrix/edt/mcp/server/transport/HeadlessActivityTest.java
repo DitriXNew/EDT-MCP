@@ -2,18 +2,23 @@
 // Copyright (C) 2025-2026 DitriX
 package com.ditrix.edt.mcp.server.transport;
 
+import com.ditrix.edt.mcp.server.tools.*;
+import com.ditrix.edt.mcp.server.ipc.*;
+import com.ditrix.edt.mcp.server.*;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
+
 import java.io.ByteArrayOutputStream;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+
 import org.junit.Test;
-import com.ditrix.edt.mcp.server.*;
-import com.ditrix.edt.mcp.server.ipc.*;
-import com.ditrix.edt.mcp.server.tools.*;
+
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
+import com.ditrix.edt.mcp.server.host.HostKind;
 
 public class HeadlessActivityTest extends StdioTestSupport
 {
@@ -42,7 +47,7 @@ public class HeadlessActivityTest extends StdioTestSupport
             }));
             var registry = registry(); var catalog = catalog();
             catalog.getAsJsonObject("tools").getAsJsonArray("tools").get(0).getAsJsonObject().addProperty("name", "list_projects");
-            try (var listener = new IpcListener(registry, "test");
+            try (var listener = TestIpcListeners.open(registry);
                  var bootstrap = new StdioBootstrap(registry, () -> { fail("Existing host must be reused"); return null; }, new ByteArrayOutputStream(), catalog)) {
                 bootstrap.accept(TestFrames.initialize("1")); bootstrap.accept(TestFrames.initialized()); bootstrap.accept(TestFrames.call("2", "list_projects"));
                 assertTrue(entered.await(3, TimeUnit.SECONDS));
@@ -72,7 +77,7 @@ public class HeadlessActivityTest extends StdioTestSupport
              })) {
             Runnable original = timers.take();
             var registry = registry();
-            try (var listener = new IpcListener(registry, "test")) {
+            try (var listener = TestIpcListeners.open(registry)) {
                 var endpoint = registry.read();
                 try (var socket = new JsonFrames.Socket(java.nio.channels.SocketChannel.open(java.net.StandardProtocolFamily.UNIX))) {
                     socket.connect(java.net.UnixDomainSocketAddress.of(endpoint.socket())); IpcHandshake.client(socket, endpoint);

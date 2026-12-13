@@ -17,10 +17,11 @@ import java.util.regex.Pattern;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportLifecycle;
@@ -150,7 +151,7 @@ public class ImportExistingProjectTool implements IMcpTool
         boolean outsideWorkspace = WorkspacePaths.isOutsideWorkspace(folder);
         if (outsideWorkspace)
         {
-            Activator.logWarning(NAME + ": path is OUTSIDE the EDT workspace: " + folder //$NON-NLS-1$
+            Log.warning(NAME + ": path is OUTSIDE the EDT workspace: " + folder //$NON-NLS-1$
                 + " (trusted-caller-only - see docs/security.md)."); //$NON-NLS-1$
         }
 
@@ -234,7 +235,7 @@ public class ImportExistingProjectTool implements IMcpTool
         }
         catch (CoreException | RuntimeException e)
         {
-            Activator.logError(NAME + ": importing " + folder.path() + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error(NAME + ": importing " + folder.path() + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
             String error = ToolResult.error("EDT could not import the project '" + folder.name() + "' from " //$NON-NLS-1$ //$NON-NLS-2$
                 + folder.path() + ": " + PlatformFailures.describe(e) //$NON-NLS-1$
                 + ". Check list_projects for a half-created project of that name before retrying.").toJson(); //$NON-NLS-1$
@@ -246,8 +247,8 @@ public class ImportExistingProjectTool implements IMcpTool
                     + "' from " + folder.path() + ": " + PlatformFailures.describe(e) //$NON-NLS-1$ //$NON-NLS-2$
                     + ". The project is still closed; retry after fixing the cause.").toJson(); //$NON-NLS-1$
             }
-            return created != null && created.exists() ? ToolResult.markErrorAfterMutation(error)
-                : ToolResult.markErrorWithUnknownMutationOutcome(error);
+            return created != null && created.exists() ? MutationMarkers.markErrorAfterMutation(error)
+                : MutationMarkers.markErrorWithUnknownMutationOutcome(error);
         }
 
         boolean ready;
@@ -269,8 +270,8 @@ public class ImportExistingProjectTool implements IMcpTool
         catch (RuntimeException e)
         {
             // The project is already created and open: the caller must not retry the import.
-            Activator.logError(NAME + ": readiness check of " + folder.name() + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
-            return ToolResult.markErrorAfterMutation(ToolResult.error("The project '" + folder.name() //$NON-NLS-1$
+            Log.error(NAME + ": readiness check of " + folder.name() + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
+            return MutationMarkers.markErrorAfterMutation(ToolResult.error("The project '" + folder.name() //$NON-NLS-1$
                 + "' is registered, but EDT failed while checking whether it has started: " //$NON-NLS-1$
                 + PlatformFailures.describe(e) + ". The project is registered; check list_projects " //$NON-NLS-1$
                 + "and do not repeat the import.").toJson()); //$NON-NLS-1$
@@ -419,6 +420,12 @@ public class ImportExistingProjectTool implements IMcpTool
             fm.put(KEY_OUTSIDE_WORKSPACE, true);
         }
 
+        return formatSearchResults(folder, ready, startBudgetMs, outsideWorkspace, reopened, fm);
+    }
+
+    private static String formatSearchResults(ExistingProjectFolder folder, boolean ready, long startBudgetMs,
+        boolean outsideWorkspace, boolean reopened, FrontMatter fm)
+    {
         StringBuilder body = new StringBuilder();
         body.append(reopened ? "# Existing project opened\n\n" : "# Existing project imported\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         body.append("- Project: ").append(folder.name()).append(" (").append(folder.kind().label()).append(")\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

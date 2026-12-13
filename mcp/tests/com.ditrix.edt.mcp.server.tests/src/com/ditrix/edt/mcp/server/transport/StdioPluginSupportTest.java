@@ -1,6 +1,7 @@
 package com.ditrix.edt.mcp.server.transport;
 
 import static org.junit.Assert.*;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -8,14 +9,16 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+
 import org.eclipse.core.runtime.ILogListener;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Platform;
 import org.junit.*;
 import org.osgi.framework.FrameworkUtil;
+
 import com.ditrix.edt.mcp.server.ipc.EndpointRegistry;
 import com.ditrix.edt.mcp.server.ipc.PrivatePaths;
-import com.ditrix.edt.mcp.server.utils.Log;
+import com.ditrix.edt.mcp.server.host.Log;
 
 public class StdioPluginSupportTest extends StdioTestSupport
 {

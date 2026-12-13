@@ -21,13 +21,12 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociation;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationManager;
 import com._1c.g5.v8.dt.platform.services.model.FileConnectionString;
 import com._1c.g5.v8.dt.platform.services.model.IConnectionString;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
-import com.ditrix.edt.mcp.server.Activator;
-import com.ditrix.edt.mcp.server.utils.git.BranchBindingLock;
 import com.e1c.g5.dt.applications.IApplication;
 
 /**
@@ -65,7 +64,7 @@ public final class BranchInfobaseBinding
      */
     public static String refusalOrNull(IProject project, IApplication application, String applicationId)
     {
-        return refusalOrNull(Activator.getDefault().getInfobaseAssociationManager(), project, application,
+        return refusalOrNull(EdtAccess.applications().getInfobaseAssociationManager(), project, application,
             applicationId);
     }
 
@@ -84,7 +83,7 @@ public final class BranchInfobaseBinding
     /** Checks the same branch binding for Attach and reports recovery supported by Attach. */
     public static String attachRefusalOrNull(IProject project, IApplication application, String applicationId)
     {
-        return refusalOrNull(Activator.getDefault().getInfobaseAssociationManager(), project, application,
+        return refusalOrNull(EdtAccess.applications().getInfobaseAssociationManager(), project, application,
             applicationId, true);
     }
 
@@ -122,7 +121,7 @@ public final class BranchInfobaseBinding
         }
         catch (RuntimeException e)
         {
-            Activator.logError("Reading the branch binding of project '" //$NON-NLS-1$
+            Log.error("Reading the branch binding of project '" //$NON-NLS-1$
                 + project.getName() + "' failed", e); //$NON-NLS-1$
             return unreadable(project.getName(), String.valueOf(e.getMessage()), attach);
         }

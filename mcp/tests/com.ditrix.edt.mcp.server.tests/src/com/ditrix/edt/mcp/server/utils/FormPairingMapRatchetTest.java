@@ -29,9 +29,9 @@ import org.junit.Test;
 /** Pins every event-publishing ext-info pairing to the platform's exact EClass map. */
 public class FormPairingMapRatchetTest
 {
-    private static final String WRITER_SOURCE =
+    private static final String WRITER_DIRECTORY =
         "mcp/bundles/com.ditrix.edt.mcp.server/src/" //$NON-NLS-1$
-            + "com/ditrix/edt/mcp/server/utils/FormElementWriter.java"; //$NON-NLS-1$
+            + "com/ditrix/edt/mcp/server/utils/"; //$NON-NLS-1$
 
     private static final Pattern STRING_CONSTANT = Pattern.compile(
         "(?m)^\\s*(?:public|protected|private)?\\s*static\\s+final\\s+String\\s+" //$NON-NLS-1$
@@ -68,6 +68,9 @@ public class FormPairingMapRatchetTest
             pairedClassifiers);
         collectDirectRequirements(methodBody(source, "extInfoRequirement", 2), constants, //$NON-NLS-1$
             pairedClassifiers);
+
+        collectDirectRequirements(methodBody(source, "tableRequirement"), constants, pairedClassifiers); //$NON-NLS-1$
+        collectDirectRequirements(methodBody(source, "rootRequirement"), constants, pairedClassifiers); //$NON-NLS-1$
 
         assertTrue("the source scan did not find the platform map", platformTypes.size() >= 50); //$NON-NLS-1$
         assertTrue("the source scan did not find the item and form-root pairings", //$NON-NLS-1$
@@ -154,7 +157,7 @@ public class FormPairingMapRatchetTest
     private static String methodBody(String source, String methodName, int parameterCount)
     {
         Pattern declaration = Pattern.compile(
-            "(?m)^\\s*(?:public|protected|private)\\s+static\\s+[^;{]+\\b" //$NON-NLS-1$
+            "(?m)^\\s*(?:(?:public|protected|private)\\s+)?static\\s+[^;{]+\\b" //$NON-NLS-1$
                 + Pattern.quote(methodName) + "\\s*\\(([^)]*)\\)\\s*\\{"); //$NON-NLS-1$
         Matcher method = declaration.matcher(source);
         while (method.find())
@@ -188,12 +191,19 @@ public class FormPairingMapRatchetTest
 
     private static String writerSource()
     {
-        File source = locate(WRITER_SOURCE);
-        assertNotNull("could not locate " + WRITER_SOURCE + " from user.dir=" //$NON-NLS-1$ //$NON-NLS-2$
-            + System.getProperty("user.dir"), source); //$NON-NLS-1$
+        File directory = locate(WRITER_DIRECTORY);
+        assertNotNull("could not locate " + WRITER_DIRECTORY + " from user.dir=" //$NON-NLS-1$ //$NON-NLS-2$
+            + System.getProperty("user.dir"), directory); //$NON-NLS-1$
         try
         {
-            return new String(Files.readAllBytes(source.toPath()), StandardCharsets.UTF_8);
+            StringBuilder source = new StringBuilder();
+            for (String name : List.of("FormModelNames", "FormPlatformTypes", "FormItemExtInfo", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "FormGroupWriter", "FormRootExtInfo", "FormPairingRules")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            {
+                source.append(Files.readString(directory.toPath().resolve(name + ".java"), //$NON-NLS-1$
+                    StandardCharsets.UTF_8)).append('\n');
+            }
+            return source.toString();
         }
         catch (IOException e)
         {

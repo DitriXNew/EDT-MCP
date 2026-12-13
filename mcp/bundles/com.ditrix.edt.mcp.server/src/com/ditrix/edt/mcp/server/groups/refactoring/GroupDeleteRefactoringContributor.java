@@ -8,7 +8,7 @@ package com.ditrix.edt.mcp.server.groups.refactoring;
 
 import org.eclipse.core.resources.IProject;
 
-import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.groups.GroupServices;
 import com.ditrix.edt.mcp.server.groups.IGroupService;
 import com.ditrix.edt.mcp.server.groups.model.Group;
 import com.ditrix.edt.mcp.server.refactoring.AbstractObjectDeleteRefactoringContributor;
@@ -29,7 +29,7 @@ public class GroupDeleteRefactoringContributor extends AbstractObjectDeleteRefac
 
     @Override
     protected boolean hasAssociation(IProject project, String fqn) {
-        IGroupService groupService = Activator.getGroupServiceStatic();
+        IGroupService groupService = GroupServices.current();
 
         // The optional group service is absent in headless mode and during shutdown.
         if (groupService == null) {
@@ -43,7 +43,7 @@ public class GroupDeleteRefactoringContributor extends AbstractObjectDeleteRefac
 
     @Override
     protected boolean performRemove(IProject project, String fqn) {
-        IGroupService groupService = Activator.getGroupServiceStatic();
+        IGroupService groupService = GroupServices.current();
         return groupService != null && groupService.removeObjectFromGroup(project, fqn);
     }
 
@@ -51,7 +51,7 @@ public class GroupDeleteRefactoringContributor extends AbstractObjectDeleteRefac
     protected String removeLogMessage(IProject project, String fqn) {
         // Resolve the group path while the membership still exists (this runs at
         // descriptor-creation time, before the removal in postProcess()).
-        IGroupService groupService = Activator.getGroupServiceStatic();
+        IGroupService groupService = GroupServices.current();
         Group group = groupService != null ? groupService.findGroupForObject(project, fqn) : null;
         String groupPath = group != null ? group.getFullPath() : null;
         return "Removed deleted object from group " + groupPath + ": " + fqn;

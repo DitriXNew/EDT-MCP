@@ -69,7 +69,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.symbol.SymbolInfoService;
-import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MethodReferenceValidator;
 import com.ditrix.edt.mcp.server.utils.Refusals;
@@ -343,14 +343,14 @@ public class ModulePathCaseRoundTwoTest
     {
         tree.folder("src/CommonModules/Calculation");
         IFile existing = tree.module("source/CommonModules/Calculation/Module.bsl", "// existing\n");
-        assertSame(existing, BslModuleUtils.resolveModuleFile(tree.project, REQUEST));
+        assertSame(existing, BslModuleFiles.resolveModuleFile(tree.project, REQUEST));
     }
 
     @Test
     public void missingLeafInNonstandardSourceRootKeepsCanonicalParent() throws Exception
     {
         IFolder parent = tree.folder("source/CommonModules/Calculation");
-        IFile target = BslModuleUtils.resolveModuleFile(tree.project, REQUEST);
+        IFile target = BslModuleFiles.resolveModuleFile(tree.project, REQUEST);
         assertSame(parent, target.getParent());
         assertEquals("source/" + CANONICAL, target.getProjectRelativePath().toString());
     }
@@ -361,7 +361,7 @@ public class ModulePathCaseRoundTwoTest
         tree.folder("source/CommonModules/Calculation");
         tree.folder("other/CommonModules/Calculation");
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-            () -> BslModuleUtils.resolveModuleFile(tree.project, REQUEST));
+            () -> BslModuleFiles.resolveModuleFile(tree.project, REQUEST));
         assertTrue(error.getMessage(), error.getMessage().contains("multiple creation targets"));
         assertTrue(error.getMessage(), error.getMessage().contains("Create the intended module in EDT"));
         assertTrue(error instanceof Refusals.Marker);
@@ -373,7 +373,7 @@ public class ModulePathCaseRoundTwoTest
         tree.folder("source/CommonModules/Calculation");
         tree.folder("other/CommonModules/Calculation");
         IFile existing = tree.module("third/CommonModules/Calculation/Module.bsl", "// existing\n");
-        assertSame(existing, BslModuleUtils.resolveModuleFile(tree.project, REQUEST));
+        assertSame(existing, BslModuleFiles.resolveModuleFile(tree.project, REQUEST));
     }
 
     @Test
@@ -537,7 +537,7 @@ public class ModulePathCaseRoundTwoTest
     private void assertMissingLeaf(String actual, String requested) throws Exception
     {
         IFolder parent = tree.folder("src/Documents/" + actual);
-        IFile target = BslModuleUtils.resolveModuleFile(tree.project, "Documents/" + requested + "/ObjectModule.bsl");
+        IFile target = BslModuleFiles.resolveModuleFile(tree.project, "Documents/" + requested + "/ObjectModule.bsl");
         assertSame("a first module belongs to the real object folder", parent, target.getParent());
         assertEquals("src/Documents/" + actual + "/ObjectModule.bsl", target.getProjectRelativePath().toString());
         assertFalse(target.exists());

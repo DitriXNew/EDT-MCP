@@ -832,7 +832,7 @@ public class MetadataPropertyIntrospectorTest
         }
         assertNotNull(anyEnum);
         org.eclipse.emf.ecore.EEnumLiteral lit =
-            MetadataPropertyIntrospector.resolveEnumLiteral(anyEnum.feature, anyEnum.allowedValues.get(0));
+            MetadataPropertyChoices.resolveEnumLiteral(anyEnum.feature, anyEnum.allowedValues.get(0));
         assertNotNull(lit);
         attr.eSet(anyEnum.feature, lit.getInstance());
         PropertyInfo reread = MetadataPropertyIntrospector.find(attr, anyEnum.name);
@@ -925,11 +925,11 @@ public class MetadataPropertyIntrospectorTest
         assertNotNull("precondition: an enum property exists", anyEnum); //$NON-NLS-1$
         String literal = anyEnum.allowedValues.get(0);
         // exact + lower-case both resolve
-        assertNotNull(MetadataPropertyIntrospector.resolveEnumLiteral(anyEnum.feature, literal));
-        assertNotNull(MetadataPropertyIntrospector.resolveEnumLiteral(anyEnum.feature,
+        assertNotNull(MetadataPropertyChoices.resolveEnumLiteral(anyEnum.feature, literal));
+        assertNotNull(MetadataPropertyChoices.resolveEnumLiteral(anyEnum.feature,
             literal.toLowerCase()));
         // a bogus value does not resolve
-        assertNull(MetadataPropertyIntrospector.resolveEnumLiteral(anyEnum.feature, "NotARealLiteral_zzz")); //$NON-NLS-1$
+        assertNull(MetadataPropertyChoices.resolveEnumLiteral(anyEnum.feature, "NotARealLiteral_zzz")); //$NON-NLS-1$
     }
 
     @Test
@@ -1094,7 +1094,7 @@ public class MetadataPropertyIntrospectorTest
     {
         CommandGroup sales = MdClassFactory.eINSTANCE.createCommandGroup();
         sales.setName("Sales"); //$NON-NLS-1$
-        assertEquals("CommandGroup.Sales", MetadataPropertyIntrospector.commandGroupLabel(sales)); //$NON-NLS-1$
+        assertEquals("CommandGroup.Sales", MetadataReferenceLabels.commandGroupLabel(sales)); //$NON-NLS-1$
     }
 
     @Test
@@ -1103,7 +1103,7 @@ public class MetadataPropertyIntrospectorTest
         StandardCommandGroup group = McoreFactory.eINSTANCE.createStandardCommandGroup();
         group.setName("ActionsPanelTools"); //$NON-NLS-1$
         group.setCategory(CommandGroupCategory.ACTIONS_PANEL);
-        assertEquals("ActionsPanelTools", MetadataPropertyIntrospector.commandGroupLabel(group)); //$NON-NLS-1$
+        assertEquals("ActionsPanelTools", MetadataReferenceLabels.commandGroupLabel(group)); //$NON-NLS-1$
     }
 
     @Test
@@ -1112,7 +1112,7 @@ public class MetadataPropertyIntrospectorTest
         StandardCommandGroup group = McoreFactory.eINSTANCE.createStandardCommandGroup();
         group.setCategory(CommandGroupCategory.NAVIGATION_PANEL);
         assertEquals(CommandGroupCategory.NAVIGATION_PANEL.getName(),
-            MetadataPropertyIntrospector.commandGroupLabel(group));
+            MetadataReferenceLabels.commandGroupLabel(group));
     }
 
     /**
@@ -1133,7 +1133,7 @@ public class MetadataPropertyIntrospectorTest
             URI.createURI("v8:/CommandGroup/Std/v8.3.15").appendFragment("/ActionsPanelTools")); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("precondition: a proxy carries no loaded name", proxy.getName()); //$NON-NLS-1$
 
-        assertEquals("ActionsPanelTools", MetadataPropertyIntrospector.commandGroupLabel(proxy)); //$NON-NLS-1$
+        assertEquals("ActionsPanelTools", MetadataReferenceLabels.commandGroupLabel(proxy)); //$NON-NLS-1$
     }
 
     @Test
@@ -1151,7 +1151,7 @@ public class MetadataPropertyIntrospectorTest
     public void testAnUnresolvedStandardGroupWithoutANameIsItsUriNotACategory()
     {
         URI uri = URI.createURI("v8:/CommandGroup/Std/v8.3.15"); //$NON-NLS-1$
-        String label = MetadataPropertyIntrospector.commandGroupLabel(standardGroupProxy(uri));
+        String label = MetadataReferenceLabels.commandGroupLabel(standardGroupProxy(uri));
 
         assertEquals("a proxy that names no group says what it points at", uri.toString(), label); //$NON-NLS-1$
     }
@@ -1168,7 +1168,7 @@ public class MetadataPropertyIntrospectorTest
         };
         for (URI uri : foreign)
         {
-            String label = MetadataPropertyIntrospector.commandGroupLabel(standardGroupProxy(uri));
+            String label = MetadataReferenceLabels.commandGroupLabel(standardGroupProxy(uri));
             assertEquals("not a standard group name: " + uri, uri.toString(), label); //$NON-NLS-1$
         }
     }
@@ -1176,9 +1176,9 @@ public class MetadataPropertyIntrospectorTest
     @Test
     public void testCommandGroupLabelOfNothingIsNull()
     {
-        assertNull(MetadataPropertyIntrospector.commandGroupLabel(null));
+        assertNull(MetadataReferenceLabels.commandGroupLabel(null));
         assertNull("an object the platform names nothing has no label", //$NON-NLS-1$
-            MetadataPropertyIntrospector.commandGroupLabel(McoreFactory.eINSTANCE.createStringValue()));
+            MetadataReferenceLabels.commandGroupLabel(McoreFactory.eINSTANCE.createStringValue()));
     }
 
     @Test
@@ -1786,10 +1786,10 @@ public class MetadataPropertyIntrospectorTest
         // The shared resolveEnumLiteral works for an extInfo feature exactly as for a direct one.
         GroupFixture fx = newGroupFixture();
         EStructuralFeature groupFeature = fx.extInfoEClass.getEStructuralFeature("group"); //$NON-NLS-1$
-        EEnumLiteral lit = MetadataPropertyIntrospector.resolveEnumLiteral(groupFeature, "horizontal"); //$NON-NLS-1$
+        EEnumLiteral lit = MetadataPropertyChoices.resolveEnumLiteral(groupFeature, "horizontal"); //$NON-NLS-1$
         assertNotNull("an extInfo enum must resolve case-insensitively", lit); //$NON-NLS-1$
         assertEquals("Horizontal", lit.getName()); //$NON-NLS-1$
-        assertNull(MetadataPropertyIntrospector.resolveEnumLiteral(groupFeature, "NotAGrouping_zzz")); //$NON-NLS-1$
+        assertNull(MetadataPropertyChoices.resolveEnumLiteral(groupFeature, "NotAGrouping_zzz")); //$NON-NLS-1$
     }
 
     @Test

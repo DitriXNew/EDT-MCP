@@ -17,6 +17,12 @@ final class StatusWatcher implements AutoCloseable {
     private volatile boolean closed;
     private boolean running, pending;
     private final Runnable timer = this::refresh;
+    // The control disposal listener owns the watcher.
+    @SuppressWarnings("resource")
+    static void watchUntilDisposed(Control control, Consumer<List<Row>> receiver) {
+        new StatusWatcher(control, receiver);
+    }
+
     StatusWatcher(Control control, Consumer<List<Row>> receiver) {
         this.control = control; this.receiver = receiver;
         display = control.getDisplay();

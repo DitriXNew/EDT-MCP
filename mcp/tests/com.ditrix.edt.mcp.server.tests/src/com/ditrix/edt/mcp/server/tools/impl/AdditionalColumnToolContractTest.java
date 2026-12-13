@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.tools.problems.ProblemFormScope;
+
 import static org.junit.Assert.*;
 
 import java.lang.reflect.Method;
@@ -37,9 +39,9 @@ public class AdditionalColumnToolContractTest
     {
         String fqn = AdditionalColumnFixture.PREFIX + "Goods.Extra";
         var ref = AdditionalColumnFixture.ref(fqn);
-        var deferred = new GetProjectErrorsTool.DeferredMember(fqn, fqn, ref);
-        Method method = GetProjectErrorsTool.class.getDeclaredMethod("scopedByOwningForm",
-            GetProjectErrorsTool.DeferredMember.class, List.class);
+        var deferred = new ProblemFormScope.DeferredMember(fqn, fqn, ref);
+        Method method = ProblemFormScope.class.getDeclaredMethod("scopedByOwningForm",
+            ProblemFormScope.DeferredMember.class, List.class);
         method.setAccessible(true);
         List<String> result = (List<String>)method.invoke(null, deferred, List.of(fqn));
         assertEquals(List.of(fqn, "Catalog.Catalog.Form.ItemForm"), result);

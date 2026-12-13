@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -23,21 +22,23 @@ import org.eclipse.emf.ecore.EObject;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com._1c.g5.v8.dt.validation.marker.Marker;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
-import com.ditrix.edt.mcp.server.tools.base.WriteScope;
-import com.ditrix.edt.mcp.server.tools.impl.GetProjectErrorsTool.ErrorInfo;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
+import com.ditrix.edt.mcp.server.utils.MarkerRows;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
-import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.MarkerCheckIds;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
@@ -48,7 +49,6 @@ import com.e1c.g5.v8.dt.check.qfix.FixVariantDescriptor;
 import com.e1c.g5.v8.dt.check.qfix.IFixManager;
 import com.e1c.g5.v8.dt.check.qfix.IFixVariant;
 import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
-import com.google.gson.JsonObject;
 
 /**
  * Applies EDT's official quick-fix (auto-fix) to one validation marker — the MCP
@@ -213,10 +213,10 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         }
         IProject project = ctx.project;
 
-        IMarkerManager markerManager = Activator.getDefault().getMarkerManager();
-        IFixManager fixManager = Activator.getDefault().getFixManager();
-        IDtProjectManager dtProjectManager = Activator.getDefault().getDtProjectManager();
-        ICheckRepository checkRepository = Activator.getDefault().getCheckRepository();
+        IMarkerManager markerManager = EdtAccess.validation().getMarkerManager();
+        IFixManager fixManager = EdtAccess.validation().getFixManager();
+        IDtProjectManager dtProjectManager = EdtAccess.projects().getDtProjectManager();
+        ICheckRepository checkRepository = EdtAccess.validation().getCheckRepository();
         if (markerManager == null || fixManager == null || dtProjectManager == null || checkRepository == null)
         {
             return ToolResult.error("Quick-fix services are not available " //$NON-NLS-1$
@@ -301,7 +301,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
             IFile file;
             try
             {
-                file = BslModuleUtils.resolveModuleFile(project, chosen.modulePath);
+                file = BslModuleFiles.resolveModuleFile(project, chosen.modulePath);
             }
             catch (RuntimeException e)
             {
@@ -342,7 +342,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         }
         catch (RuntimeException e)
         {
-            Activator.logWarning("Vendor-support check of a quick-fix target failed: " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("Vendor-support check of a quick-fix target failed: " + e.getMessage()); //$NON-NLS-1$
             return VendorSupportGuard.uncheckedRefusal(address, FIXED, "the marker's object could not be read"); //$NON-NLS-1$
         }
         if (verdict == null)
@@ -382,8 +382,8 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
             {
                 return;
             }
-            ErrorInfo loc = new ErrorInfo();
-            GetProjectErrorsTool.populateModuleLocation(marker, loc);
+            MarkerRows.Row loc = new MarkerRows.Row();
+            MarkerRows.populateModuleLocation(marker, loc);
             // Case-insensitive, like the checkId half of the same locator (checkIdMatchesExact) -
             // a caller reconstructing the locator rather than copying it verbatim should not be
             // rejected by a module-path case mismatch the checkId half would have tolerated.
@@ -410,7 +410,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
      * <p>
      * Kept SEPARATE from {@link #findMatches} because it is the one part that needs a BM read
      * boundary: {@link Marker#getObjectPresentation()} resolves the target lazily out of the model
-     * (CLAUDE.md don't #1 - the same reason {@code GetProjectErrorsTool.collectErrors} wraps its own
+     * (CLAUDE.md don't #1 - the same reason {@code ProblemMarkers.collectErrors} wraps its own
      * marker walk). The presentation is what makes an OBJECT-level candidate identifiable: such a
      * marker has no {@code modulePath}/{@code line}, so without it {@link #multipleMarkersError}
      * would list several candidates as an identical "{@code <checkId> - <message>}" and an
@@ -434,7 +434,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         {
             return;
         }
-        IBmModelManager bmModelManager = Activator.getDefault().getBmModelManager();
+        IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
         IBmModel bmModel = BmModelResolver.resolve(project, bmModelManager).getModel();
         if (bmModel == null)
         {
@@ -461,7 +461,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
                     catch (Exception e)
                     {
                         // Unresolvable target: keep the match, just without a presentation.
-                        Activator.logWarning("Could not resolve the target of a quick-fix candidate for check '" //$NON-NLS-1$
+                        Log.warning("Could not resolve the target of a quick-fix candidate for check '" //$NON-NLS-1$
                             + match.checkId + "': " + e.getMessage()); //$NON-NLS-1$
                     }
                 }
@@ -470,7 +470,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         }
         catch (Exception e)
         {
-            Activator.logWarning("Could not open a read transaction to resolve quick-fix candidate " //$NON-NLS-1$
+            Log.warning("Could not open a read transaction to resolve quick-fix candidate " //$NON-NLS-1$
                 + "targets: " + e.getMessage()); //$NON-NLS-1$
         }
         // Re-sort now that the presentations are known: it is a tiebreaker in
@@ -643,7 +643,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
                 // failure - risking a caller double-applying it - or a more diagnostic exception
                 // replaced by this cleanup-time one). Swallow it instead; a session-cleanup
                 // hiccup is not worth masking the actual result.
-                Activator.logWarning("finishFix failed for check '" + chosen.checkId + "': " //$NON-NLS-1$ //$NON-NLS-2$
+                Log.warning("finishFix failed for check '" + chosen.checkId + "': " //$NON-NLS-1$ //$NON-NLS-2$
                     + e.getMessage());
             }
         }

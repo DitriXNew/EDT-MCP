@@ -10,7 +10,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertNotEquals;
-
 import static org.junit.Assert.assertNull;
 
 import java.util.Arrays;
@@ -23,8 +22,7 @@ import org.eclipse.swt.widgets.Shell;
 import org.junit.After;
 import org.junit.Test;
 
-import com.ditrix.edt.mcp.server.preferences.ConsentSettingsService;
-import com.ditrix.edt.mcp.server.protocol.ToolAnnotationClassifier;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentArbiter;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.Outcome;
@@ -56,7 +54,7 @@ public class DestructiveConsentGateTest
                 var preview = ConsentPreview.withUnloggableNames("Run Workmate", "Direct invocation", 1,
                     java.util.List.of("private-token"));
                 assertEquals(ConsentDecision.ALLOW, DestructiveConsentGate.getInstance().requireConsent(
-                    "ask_workmate", preview, com.ditrix.edt.mcp.server.HostKind.HEADLESS, env));
+                    "ask_workmate", preview, com.ditrix.edt.mcp.server.host.HostKind.HEADLESS, env));
                 assertEquals("Every headless allow must be audited", 1, records.size());
                 assertEquals(org.eclipse.core.runtime.IStatus.INFO, records.get(0).getSeverity());
                 String line = records.get(0).getMessage();
@@ -83,13 +81,13 @@ public class DestructiveConsentGateTest
                 java.util.List.of("private-token"));
             var gate = DestructiveConsentGate.getInstance();
             assertEquals(ConsentDecision.ALLOW, gate.requireConsent("ask_workmate", preview,
-                com.ditrix.edt.mcp.server.HostKind.WINDOWED, true));
+                com.ditrix.edt.mcp.server.host.HostKind.WINDOWED, true));
             String expected = "Destructive-consent gate: EDT_MCP_DESTRUCTIVE_CONSENT=allow bypassed the prompt for 'ask_workmate' — Run Workmate: Direct invocation (1 item(s): content not logged, 13 chars)";
             assertEquals(1, records.size());
             assertEquals(expected, records.get(0).getMessage());
             assertEquals(org.eclipse.core.runtime.IStatus.INFO, records.get(0).getSeverity());
             assertEquals(ConsentDecision.ALLOW, gate.requireConsent("ask_workmate", preview,
-                com.ditrix.edt.mcp.server.HostKind.HEADLESS, false));
+                com.ditrix.edt.mcp.server.host.HostKind.HEADLESS, false));
             assertEquals("Both hosts must use the audit writer", 2, records.size());
             assertTrue(records.get(1).getMessage().endsWith(expected.substring(expected.indexOf(" bypassed"))));
             assertEquals(records.get(0).getSeverity(), records.get(1).getSeverity());
@@ -104,7 +102,7 @@ public class DestructiveConsentGateTest
         String previous = System.getProperty("eclipse.application");
         try
         {
-            System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.HostKind.APPLICATION_ID);
+            System.setProperty("eclipse.application", com.ditrix.edt.mcp.server.host.HostKind.APPLICATION_ID);
             for (String name : DestructiveConsentGate.GATED_TOOLS)
             {
                 assertEquals(name, ConsentDecision.ALLOW,
@@ -528,7 +526,7 @@ public class DestructiveConsentGateTest
 
         long startedAt = System.nanoTime();
         LaunchLifecycleUtils.ShellProbe probe =
-            LaunchLifecycleUtils.awaitShellAnswer(neverAnswered, new Shell[1], 150L);
+            LaunchShells.awaitShellAnswer(neverAnswered, new Shell[1], 150L);
         long tookMs = (System.nanoTime() - startedAt) / 1_000_000L;
 
         assertEquals("a silent UI thread must end as TIMED_OUT", //$NON-NLS-1$
@@ -551,7 +549,7 @@ public class DestructiveConsentGateTest
         answered.countDown();
 
         LaunchLifecycleUtils.ShellProbe probe =
-            LaunchLifecycleUtils.awaitShellAnswer(answered, new Shell[1], 150L);
+            LaunchShells.awaitShellAnswer(answered, new Shell[1], 150L);
 
         assertEquals("an answered probe with no shell is NO_SHELL, not TIMED_OUT", //$NON-NLS-1$
             LaunchLifecycleUtils.ShellProbeOutcome.NO_SHELL, probe.outcome());
@@ -566,7 +564,7 @@ public class DestructiveConsentGateTest
     {
         long startedAt = System.nanoTime();
         LaunchLifecycleUtils.ShellProbe probe =
-            LaunchLifecycleUtils.grabActiveShellWithin(30_000L);
+            LaunchShells.grabActiveShellWithin(30_000L);
         long tookMs = (System.nanoTime() - startedAt) / 1_000_000L;
 
         assertEquals("no workbench means NO_SHELL", //$NON-NLS-1$
@@ -586,7 +584,7 @@ public class DestructiveConsentGateTest
     @Test
     public void anInlineAnswerIsNeverATimeout()
     {
-        LaunchLifecycleUtils.ShellProbe probe = LaunchLifecycleUtils.inlineShellAnswer(null);
+        LaunchLifecycleUtils.ShellProbe probe = LaunchShells.inlineShellAnswer(null);
 
         assertEquals("an inline read with no shell means NO_SHELL, not TIMED_OUT", //$NON-NLS-1$
             LaunchLifecycleUtils.ShellProbeOutcome.NO_SHELL, probe.outcome());

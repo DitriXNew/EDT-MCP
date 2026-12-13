@@ -166,7 +166,15 @@ public class FormFindingCodeContractRatchetTest
                 + System.getProperty("user.dir")); //$NON-NLS-1$
         }
         Map<String, String> emitted = new LinkedHashMap<>();
-        Matcher sites = EMISSION.matcher(read(source.toPath()));
+        File[] checks = source.getParentFile().listFiles((dir, name) ->
+            name.startsWith("FormModel") && name.endsWith("Checks.java")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull(checks);
+        StringBuilder sources = new StringBuilder(read(source.toPath()));
+        for (File check : checks)
+        {
+            sources.append('\n').append(read(check.toPath()));
+        }
+        Matcher sites = EMISSION.matcher(sources);
         while (sites.find())
         {
             String severity = constantValue(sites.group(1));

@@ -9,34 +9,22 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.emf.ecore.util.EcoreUtil;
 
-import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmEditingContext;
 import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.bm.index.emf.IBmEmfIndexManager;
-import com._1c.g5.v8.dt.common.StringUtils;
-import com._1c.g5.v8.dt.core.V8Commands;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
-import com._1c.g5.v8.dt.dcs.DcsDataSetInfoAvailableParameterInfo;
 import com._1c.g5.v8.dt.dcs.DcsDataSetInfoException;
 import com._1c.g5.v8.dt.dcs.DcsDataSetInfoV8LocalQuery;
-import com._1c.g5.v8.dt.dcs.dataset.fields.EmptyQueryDataSetWrapperBase;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchema;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaDataSetQuery;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaDataSetUnion;
 import com._1c.g5.v8.dt.dcs.model.schema.DataSet;
-import com._1c.g5.v8.dt.dcs.model.schema.DcsFactory;
-import com._1c.g5.v8.dt.dcs.model.schema.DcsPackage;
-import com._1c.g5.v8.dt.dcs.path.DcsPath;
 import com._1c.g5.v8.dt.dcs.settings.SettingsContext;
-import com._1c.g5.v8.dt.dcs.typedvalue.TypedValueFactory;
 import com._1c.g5.v8.dt.md.MdPlugin;
 import com._1c.g5.v8.dt.md.typeinfo.IMdTypeIndex;
-import com._1c.g5.v8.dt.mcore.UndefinedValue;
-import com._1c.g5.v8.dt.platform.core.typeinfo.TypeProviderService;
-import com.ditrix.edt.mcp.server.Activator;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
@@ -51,7 +39,7 @@ public final class DcsQueryAutoFill
     {
         List<DataCompositionSchemaDataSetQuery> targets = targets(schema, address, type, body);
         if (targets.isEmpty()) return 0;
-        IV8Project project = Activator.getDefault().getV8ProjectManager().getProject(context.project());
+        IV8Project project = EdtAccess.projects().getV8ProjectManager().getProject(context.project());
         var injector = MdPlugin.getDefault().getInjector();
         SettingsContext settings = new SettingsContext(project.getDtProject(), model,
             injector.getInstance(IMdTypeIndex.class), injector.getInstance(IBmEmfIndexManager.class));
@@ -67,8 +55,8 @@ public final class DcsQueryAutoFill
             {
                 var info = new DcsDataSetInfoV8LocalQuery(settings);
                 info.init(project, dataSet, language, alias, true);
-                fillFields(dataSet, info, language, alias, editing);
-                addParameters(schema, info.getAvailableParameters(), language, alias);
+                DcsQueryDefaults.fillFields(dataSet, info, language, alias, editing);
+                DcsQueryDefaults.addParameters(schema, info.getAvailableParameters(), language, alias);
             }
             catch (DcsDataSetInfoException | RuntimeException e)
             {
@@ -81,54 +69,6 @@ public final class DcsQueryAutoFill
         return targets.size();
     }
 
-    static void fillFields(DataCompositionSchemaDataSetQuery dataSet, DcsDataSetInfoV8LocalQuery info,
-        String language, int alias, IBmEditingContext editing)
-    {
-        var wrapper = new EmptyQueryDataSetWrapperBase(dataSet, false, language, alias);
-        V8Commands.CompoundV8Command command = wrapper.fillDataSetFields(
-            info.getAvailableUserFields(new DcsPath()));
-        command.execute(editing);
-    }
-
-    /** The designer's Parameters.fillDSParameters creation rules; existing authored parameters survive. */
-    static void addParameters(DataCompositionSchema schema,
-        List<DcsDataSetInfoAvailableParameterInfo> available, String language, int alias)
-    {
-        for (var source : available)
-        {
-            DcsPath path = source.name[alias];
-            if (path == null || path.isEmpty()) path = source.name[0];
-            String name = path.toString();
-            if (schema.getParameters().stream().anyMatch(p -> name.equalsIgnoreCase(p.getName()))) continue;
-            var parameter = DcsFactory.eINSTANCE.createDataCompositionSchemaParameter();
-            parameter.setName(name);
-            var core = com._1c.g5.v8.dt.dcs.model.core.DcsFactory.eINSTANCE;
-            var title = core.createPresentation();
-            var text = core.createLocalString();
-            text.getContent().put(language, StringUtils.nameToText(name));
-            title.setLocalValue(text);
-            parameter.setTitle(title);
-            if (source.valueType != null)
-            {
-                var types = source.valueType.cloneSource().toTypeDescription();
-                var allowed = TypeProviderService.INSTANCE.getTypeDescriptionInfo(parameter,
-                    DcsPackage.Literals.DATA_COMPOSITION_SCHEMA_PARAMETER__VALUE_TYPE);
-                types.getTypes().removeIf(type -> !allowed.contains(type));
-                parameter.setValueType(types);
-            }
-            parameter.setValueListAllowed(source.valueListAllowed);
-            parameter.setUseRestriction(source.mandatory);
-            if (source.defaultValue instanceof UndefinedValue)
-            {
-                if (source.valueType != null) parameter.getValues().add(
-                    TypedValueFactory.INSTANCE.createValue(source.valueType.toTypeDescription()));
-            }
-            else if (source.defaultValue != null)
-                parameter.getValues().add(EcoreUtil.copy(source.defaultValue));
-            schema.getParameters().add(parameter);
-        }
-    }
-
     static List<DataCompositionSchemaDataSetQuery> targets(DataCompositionSchema schema,
         DcsAddress address, String type, JsonObject body)
     {
@@ -138,14 +78,14 @@ public final class DcsQueryAutoFill
         else if ("dataSet".equals(type))
         {
             DcsAddress selected = address;
-            String renamed = DcsWriter.stringMember(body, "name");
+            String renamed = DcsSchemaJson.stringMember(body, "name");
             var segments = new ArrayList<>(address.segments());
             if (renamed != null && !segments.isEmpty() && segments.size() % 2 == 0)
             {
                 segments.set(segments.size() - 1, renamed);
                 selected = DcsAddress.parse(DcsAddress.render(address.rootFqn(), segments)).address();
             }
-            var node = DcsReadProjection.resolveOptionsNode(address.rootFqn(), schema, selected);
+            var node = DcsReadPointers.resolveOptionsNode(address.rootFqn(), schema, selected);
             if (node.value instanceof DataSet) collect((DataSet)node.value, body, result);
             else if (node.value instanceof List<?>)
                 collectNamed((List<?>)node.value, body, result);
@@ -165,7 +105,7 @@ public final class DcsQueryAutoFill
     private static void collectNamed(List<?> dataSets, JsonObject body,
         List<DataCompositionSchemaDataSetQuery> result)
     {
-        String name = DcsWriter.stringMember(body, "name");
+        String name = DcsSchemaJson.stringMember(body, "name");
         for (var item : dataSets)
             if (item instanceof DataSet && ((DataSet)item).getName().equals(name))
                 collect((DataSet)item, body, result);

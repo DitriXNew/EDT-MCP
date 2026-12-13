@@ -41,7 +41,7 @@ import com._1c.g5.v8.dt.compare.model.IComparedObjects;
 import com._1c.g5.v8.dt.compare.model.TopComparisonNode;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonEngine;
-import com.ditrix.edt.mcp.server.utils.compare.ComparisonFailures;
+import com.ditrix.edt.mcp.server.utils.compare.ComparisonReadFailures;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonNodeRenderer;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonScopeBuilder;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonSessionRegistry;
@@ -767,7 +767,7 @@ public class GetComparisonNodeToolTest
     {
         StubSource source = knownSource();
         source.readFailure = new GetComparisonNodeTool.ComparisonUnreadableException(
-            ComparisonFailures.readUnavailable("cmp-1")); //$NON-NLS-1$
+            ComparisonReadFailures.readUnavailable("cmp-1")); //$NON-NLS-1$
 
         String result = call(source, args("comparisonId", "cmp-1", "nodeId", "42")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
@@ -785,7 +785,7 @@ public class GetComparisonNodeToolTest
     {
         StubSource source = knownSource();
         source.readFailure = new GetComparisonNodeTool.ComparisonUnreadableException(
-            ComparisonFailures.sessionGone("cmp-1")); //$NON-NLS-1$
+            ComparisonReadFailures.sessionGone("cmp-1")); //$NON-NLS-1$
 
         String result = call(source, args("comparisonId", "cmp-1", "nodeId", "42")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
@@ -805,7 +805,7 @@ public class GetComparisonNodeToolTest
     {
         StubSource source = knownSource();
         source.readFailure = new GetComparisonNodeTool.ComparisonUnreadableException(
-            ComparisonFailures.readUnavailable("cmp-1")); //$NON-NLS-1$
+            ComparisonReadFailures.readUnavailable("cmp-1")); //$NON-NLS-1$
 
         String result = call(source, args("comparisonId", "cmp-1", "nodeId", "42")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
@@ -822,12 +822,12 @@ public class GetComparisonNodeToolTest
     public void testTheUnreadableTreeDecisionKeepsTheThreeAnswersApart()
     {
         assertNull("an answered, non-null view is a readable tree", //$NON-NLS-1$
-            ComparisonFailures.unreadableTree(PlatformAnswer.of("a tree"), "cmp-1")); //$NON-NLS-1$ //$NON-NLS-2$
+            ComparisonReadFailures.unreadableTree(PlatformAnswer.of("a tree"), "cmp-1")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("an unavailable answer is the retryable refusal", //$NON-NLS-1$
-            ComparisonFailures.unreadableTree(PlatformAnswer.unavailable(), "cmp-1") //$NON-NLS-1$
+            ComparisonReadFailures.unreadableTree(PlatformAnswer.unavailable(), "cmp-1") //$NON-NLS-1$
                 .toJson().contains("still registered")); //$NON-NLS-1$
         assertTrue("an answered null is EDT saying it no longer holds it", //$NON-NLS-1$
-            ComparisonFailures.unreadableTree(PlatformAnswer.of(null), "cmp-1") //$NON-NLS-1$
+            ComparisonReadFailures.unreadableTree(PlatformAnswer.of(null), "cmp-1") //$NON-NLS-1$
                 .toJson().contains("ended outside this server")); //$NON-NLS-1$
     }
 
@@ -1029,7 +1029,7 @@ public class GetComparisonNodeToolTest
         ComparisonEngine.install(() -> null);
         try
         {
-            String comparisonId = ComparisonSessionRegistry.shared().register(
+            String comparisonId = ComparisonSessionRegistry.shared().registration().register(
                 new ComparisonProcessHandle(new NamedDataSource("Demo"), //$NON-NLS-1$
                     new NamedDataSource("Other"), ComparisonScope.EMPTY_SCOPE), //$NON-NLS-1$
                 new CompareMergeProcessBatch(List.of()));
@@ -1055,7 +1055,7 @@ public class GetComparisonNodeToolTest
         ComparisonEngine.install(() -> null);
         try
         {
-            String comparisonId = ComparisonSessionRegistry.shared().register(
+            String comparisonId = ComparisonSessionRegistry.shared().registration().register(
                 new ComparisonProcessHandle(new NamedDataSource("Demo"), //$NON-NLS-1$
                     new NamedDataSource("Other"), ComparisonScope.EMPTY_SCOPE), //$NON-NLS-1$
                 new CompareMergeProcessBatch(List.of()));

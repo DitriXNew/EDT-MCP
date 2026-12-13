@@ -21,19 +21,19 @@ import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.Repository;
 
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociation;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationManager;
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationContext;
-import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationException;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
-import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
-import com.ditrix.edt.mcp.server.utils.git.BranchContexts;
+import com.ditrix.edt.mcp.server.utils.BranchContexts;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
 
 /**
@@ -121,7 +121,7 @@ public class ListGitBranchesTool implements IMcpTool
         }
         catch (IOException | GitAPIException e)
         {
-            Activator.logError("list_git_branches: failed for project '" + projectName + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.error("list_git_branches: failed for project '" + projectName + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
             return ToolResult.error("Failed to read git branches for '" + projectName //$NON-NLS-1$
                 + "': " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
@@ -206,7 +206,7 @@ public class ListGitBranchesTool implements IMcpTool
      */
     private String renderBindings(IProject project)
     {
-        return renderBindings(Activator.getDefault().getInfobaseAssociationManager(), project);
+        return renderBindings(EdtAccess.applications().getInfobaseAssociationManager(), project);
     }
 
     static String renderBindings(IInfobaseAssociationManager assocManager, IProject project)
