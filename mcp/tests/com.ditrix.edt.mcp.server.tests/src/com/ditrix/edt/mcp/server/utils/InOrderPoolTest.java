@@ -47,6 +47,7 @@ public class InOrderPoolTest
     @After
     public void clearInterrupt()
     {
+        InOrderPool.afterInterruptCheck = null;
         Thread.interrupted();
     }
 
@@ -231,6 +232,47 @@ public class InOrderPoolTest
         }));
         assertTrue(Thread.currentThread().isInterrupted());
         assertEquals(List.of(0), delivered);
+    }
+
+    @Test
+    public void anItemThatEndsAfterTheCallersInterruptCheckButInterruptsTheCallerIsNotDelivered()
+    {
+        // Slot read at once: the caller has passed its interrupt check when item 0 interrupts it and ends.
+        assertAnItemEndingAfterTheInterruptCheckIsNotDelivered(1);
+    }
+
+    @Test
+    public void anItemWhoseBatchEndsAfterTheCallerFoundItsSlotEmptyIsNotDeliveredAfterAnInterrupt()
+    {
+        // Slot read again: item 0 interrupts the caller and ends after the caller found its slot empty.
+        assertAnItemEndingAfterTheInterruptCheckIsNotDelivered(2);
+    }
+
+    private static void assertAnItemEndingAfterTheInterruptCheckIsNotDelivered(int releaseAtHookCall)
+    {
+        Thread caller = Thread.currentThread();
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        AtomicBoolean ended = new AtomicBoolean();
+        AtomicInteger hookCalls = new AtomicInteger();
+        InOrderPool.afterInterruptCheck = () -> {
+            if (hookCalls.incrementAndGet() == releaseAtHookCall)
+            {
+                release.countDown();
+                spinUntil(() -> ended.get() && idle(worker.get()));
+            }
+        };
+        List<Integer> delivered = new ArrayList<>();
+        assertThrows(OperationCanceledException.class, () -> InOrderPool.forEachInOrder(List.of(0), i -> {
+            worker.set(Thread.currentThread());
+            await(release);
+            caller.interrupt();
+            ended.set(true);
+            return i;
+        }, () -> false, 1, "test-pool", (index, result) -> delivered.add(index))); //$NON-NLS-1$
+        assertTrue(Thread.currentThread().isInterrupted());
+        assertEquals(List.of(), delivered);
+        assertEquals(releaseAtHookCall, hookCalls.get());
     }
 
     @Test

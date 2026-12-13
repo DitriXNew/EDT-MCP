@@ -47,6 +47,12 @@ public final class InOrderPool
     /** The slot of an item that did not start because the call was given up, or that the caller's stop broke. */
     private static final Object ABORTED = new Object();
 
+    /**
+     * Test hook run on the caller after its interrupt check, before it reads an item's slot and again before it asks
+     * whether the item's batch has ended; {@code null} in production.
+     */
+    static volatile Runnable afterInterruptCheck;
+
     /** The slot of an item whose work failed. */
     private record Failed(Throwable failure)
     {
@@ -189,6 +195,7 @@ public final class InOrderPool
                     int next = submitted;
                     pool.execute(() -> runBatch(next));
                 }
+                runHook();
                 Object slot = slots.getAndSet(index, null);
                 if (slot != null)
                 {
@@ -199,6 +206,7 @@ public final class InOrderPool
                     // Not handed out because an item failed: that failure is what propagates.
                     return ABORTED;
                 }
+                runHook();
                 if (left.get(batch) != 0)
                 {
                     slot = slots.getAndSet(index, null);
@@ -209,6 +217,15 @@ public final class InOrderPool
                     return taken(slot);
                 }
                 LockSupport.parkNanos(this, PARK_NANOS);
+            }
+        }
+
+        private static void runHook()
+        {
+            Runnable hook = afterInterruptCheck;
+            if (hook != null)
+            {
+                hook.run();
             }
         }
 
