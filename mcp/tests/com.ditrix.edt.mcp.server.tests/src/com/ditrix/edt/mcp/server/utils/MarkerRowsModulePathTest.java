@@ -347,6 +347,23 @@ public class MarkerRowsModulePathTest
     }
 
     @Test
+    public void testManyModuleKeysSkipTheRawUriTestAndTheParsedPathStillDecides()
+    {
+        List<String> paths = new ArrayList<>();
+        paths.add(MODULE_A);
+        for (int i = 0; paths.size() <= MarkerRows.RAW_URI_PRETEST_MAX_KEYS; i++)
+        {
+            paths.add("CommonModules/Other" + i + "/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        Set<String> keys = MarkerRows.modulePathKeys(paths);
+        String uriB = "platform:/resource/P/src/" + MODULE_B + "#/0"; //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("no substring scan per key above the cap", MarkerRows.rawUriMayHoldModule(uriB, keys)); //$NON-NLS-1$
+        assertFalse(MarkerRows.moduleLocationMatches(markerWithUri(uriB), keys));
+        assertTrue(MarkerRows.moduleLocationMatches(
+            markerWithUri("platform:/resource/P/src/" + MODULE_A + "#/0"), keys)); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
     public void testTheRawUriTestNeverRefusesWhatTheParsedPathKeeps()
     {
         List<String> uris = Arrays.asList(null, "", //$NON-NLS-1$

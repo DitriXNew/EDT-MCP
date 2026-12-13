@@ -41,6 +41,9 @@ import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
  */
 public final class MarkerRows
 {
+    /** Above this many module keys the raw-URI pretest is skipped: one parse and a set lookup cost less. */
+    static final int RAW_URI_PRETEST_MAX_KEYS = 16;
+
     private MarkerRows()
     {
         // Utility class
@@ -627,11 +630,12 @@ public final class MarkerRows
      *
      * @param uriToProblem the raw {@link StandardExtraInfo#TEXT_URI_TO_PROBLEM}, may be {@code null}
      * @param modulePathKeys the keys from {@link #modulePathKeys(Collection)}
-     * @return {@code false} only when the URI cannot match; {@code true} for no keys
+     * @return {@code false} only when the URI cannot match; {@code true} for no keys, and for more than
+     *         {@link #RAW_URI_PRETEST_MAX_KEYS} keys, whose substring scan would cost more than the parse
      */
     static boolean rawUriMayHoldModule(String uriToProblem, Set<String> modulePathKeys)
     {
-        if (modulePathKeys == null || modulePathKeys.isEmpty())
+        if (modulePathKeys == null || modulePathKeys.isEmpty() || modulePathKeys.size() > RAW_URI_PRETEST_MAX_KEYS)
         {
             return true;
         }
