@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.tools.hierarchy;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -21,6 +22,7 @@ import java.util.function.BooleanSupplier;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 
 import com.ditrix.edt.mcp.server.tools.hierarchy.CandidateModules.CandidateScan;
@@ -90,14 +92,22 @@ public final class CallerExpansion
         /** Invocation URIs already counted as semantic gaps across levels and targets. */
         final Set<URI> unresolved = new HashSet<>();
 
+        /**
+         * What the resource set held before the walk; {@link CandidateModules#unloadWalkResources} keeps these. The
+         * caller lists them inside the root's model read: the live set is never enumerated here.
+         */
+        final Set<Resource> initialResources = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
         TransitiveContext(IProject project, String projectName, ResourceSet resourceSet,
-            java.util.function.Consumer<Runnable> readExecutor, BslCallTargetResolver resolver)
+            java.util.function.Consumer<Runnable> readExecutor, BslCallTargetResolver resolver,
+            Collection<Resource> initialResources)
         {
             this.project = project;
             this.projectName = projectName;
             this.resourceSet = resourceSet;
             this.readExecutor = readExecutor;
             this.preparation = new BslCallPreparation(resolver);
+            this.initialResources.addAll(initialResources);
         }
     }
 

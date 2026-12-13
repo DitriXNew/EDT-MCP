@@ -251,13 +251,23 @@ public final class CallerReport
     }
 
     static String formatCallersOutput(String modulePath, String methodName,
-                                        List<CallerInfo> callers, int totalReferences, String incompleteReason)
+                                        List<CallerInfo> callers, int totalReferences, String incompleteReason,
+                                        boolean stoppedAtLimit)
     {
         StringBuilder sb = new StringBuilder();
         sb.append("## Call Hierarchy: ").append(modulePath).append(" :: ").append(methodName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         sb.append("**Direction:** Callers (who calls this method)\n"); //$NON-NLS-1$
-        sb.append("**Total references found:** ").append(totalReferences); //$NON-NLS-1$
-        sb.append(Pagination.truncationNotice(callers.size(), totalReferences));
+        sb.append("**Total references found:** "); //$NON-NLS-1$
+        if (stoppedAtLimit)
+        {
+            sb.append("at least ").append(totalReferences) //$NON-NLS-1$
+                .append(" (the search stopped once the row limit was reached, so the true total is unknown; pass " //$NON-NLS-1$
+                    + HierarchyRequest.KEY_EXACT_TOTAL + "=true for the exact count)"); //$NON-NLS-1$
+        }
+        else
+        {
+            sb.append(totalReferences).append(Pagination.truncationNotice(callers.size(), totalReferences));
+        }
         sb.append("\n\n"); //$NON-NLS-1$
 
         if (!incompleteReason.isEmpty())

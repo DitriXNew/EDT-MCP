@@ -739,6 +739,338 @@ public class GetMethodCallHierarchyToolTest
         assertEquals("123", CandidateModules.foldCase("123")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    // ==================== length gate, ordered parallel prefilter, exactTotal ====================
+
+    @Test
+    public void testFoldingKeepsTheLengthOfEveryBmpIdentifierCharacter()
+    {
+        // The prefilter skips a token whose length no searched name has; that is only sound while
+        // folding never changes the length of an identifier character.
+        for (char c = 0; c < Character.MAX_VALUE; c++)
+        {
+            if (Character.isLetterOrDigit(c) || c == '_')
+            {
+                assertEquals("U+" + Integer.toHexString(c), 1, //$NON-NLS-1$
+                    CandidateModules.foldCase(String.valueOf(c)).length());
+            }
+        }
+    }
+
+    @Test
+    public void testLengthGateFindsNamesOfDifferentLengths()
+    {
+        String text = "A = Foo(1); B = LongerName(); C = Mid_1();"; //$NON-NLS-1$
+        assertTrue(CandidateModules.mentionsAnyIdentifier(text, names("longername", "zz"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(CandidateModules.mentionsAnyIdentifier(text, names("qqqqqqqqqqqq", "foo"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(CandidateModules.mentionsAnyIdentifier(text, names("mid_1"))); //$NON-NLS-1$
+        assertFalse(CandidateModules.mentionsAnyIdentifier(text, names("longname", "fo", "mid_12"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void testPrefilterKeepsInputOrderOnAPool()
+    {
+        java.util.List<Integer> files = new java.util.ArrayList<>();
+        for (int i = 0; i < 1000; i++)
+        {
+            files.add(i);
+        }
+        byte[] verdicts = CandidateModules.prefilterInOrder(files,
+            i -> i % 7 == 0 ? null : (i % 3 == 0 ? "Call(" + i + ");" : "Other();"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            text -> text.startsWith("Call"), () -> false, 4); //$NON-NLS-1$
+        assertEquals(files.size(), verdicts.length);
+        for (int i = 0; i < verdicts.length; i++)
+        {
+            byte expected = i % 7 == 0 ? CandidateModules.PREFILTER_UNREADABLE
+                : i % 3 == 0 ? CandidateModules.PREFILTER_MENTIONS
+                : CandidateModules.PREFILTER_NO_MENTION;
+            assertEquals("file " + i, expected, verdicts[i]); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testPrefilterMarksFilesTheBudgetReachedFirst()
+    {
+        java.util.List<Integer> files = java.util.stream.IntStream.range(0, 200).boxed().toList();
+        java.util.concurrent.atomic.AtomicInteger checks = new java.util.concurrent.atomic.AtomicInteger();
+        byte[] verdicts = CandidateModules.prefilterInOrder(files, i -> "Call();", //$NON-NLS-1$
+            text -> true, () -> checks.incrementAndGet() > 50, 1);
+        for (int i = 0; i < verdicts.length; i++)
+        {
+            assertEquals("file " + i, i < 50 ? CandidateModules.PREFILTER_MENTIONS //$NON-NLS-1$
+                : CandidateModules.PREFILTER_NOT_EXAMINED, verdicts[i]);
+        }
+    }
+
+    @Test
+    public void testPrefilterPropagatesAReaderFailure()
+    {
+        java.util.List<Integer> files = java.util.stream.IntStream.range(0, 300).boxed().toList();
+        IllegalStateException failure = new IllegalStateException("context restart"); //$NON-NLS-1$
+        IllegalStateException thrown = org.junit.Assert.assertThrows(IllegalStateException.class,
+            () -> CandidateModules.prefilterInOrder(files, i -> {
+                if (i == 150)
+                {
+                    throw failure;
+                }
+                return "x"; //$NON-NLS-1$
+            }, text -> false, () -> false, 3));
+        org.junit.Assert.assertSame(failure, thrown);
+    }
+
+    @Test
+    public void testPrefilterReportsTheReaderFailureNotTheCancellationItsStopCausesInAnEarlierRead()
+    {
+        java.util.List<Integer> files = java.util.stream.IntStream.range(0, 3 * 64).boxed().toList();
+        IllegalStateException failure = new IllegalStateException("context restart"); //$NON-NLS-1$
+        java.util.concurrent.CountDownLatch heldStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch runningStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<Thread> failed = new java.util.concurrent.atomic.AtomicReference<>();
+        IllegalStateException thrown = org.junit.Assert.assertThrows(IllegalStateException.class,
+            () -> CandidateModules.prefilterInOrder(files, i -> {
+                if (i == 5)
+                {
+                    // Held until the failed thread is idle, its failure recorded: the read after this one does not start.
+                    heldStarted.countDown();
+                    awaitTestCondition(() -> failed.get() != null && (failed.get().getState() == Thread.State.WAITING
+                        || failed.get().getState() == Thread.State.TIMED_WAITING
+                        || failed.get().getState() == Thread.State.TERMINATED));
+                }
+                if (i == 64 + 5)
+                {
+                    // A read the stop interrupts fails the way readCandidateText's catch fails it.
+                    runningStarted.countDown();
+                    awaitTestCondition(() -> Thread.currentThread().isInterrupted());
+                    CandidateModules.rethrowIfContextRestart(
+                        new java.nio.channels.ClosedByInterruptException(), "P"); //$NON-NLS-1$
+                }
+                if (i == 2 * 64 + 5)
+                {
+                    // The reads before the held one must have started before the failure, or they would not.
+                    awaitTestCondition(() -> heldStarted.getCount() == 0 && runningStarted.getCount() == 0);
+                    failed.set(Thread.currentThread());
+                    throw failure;
+                }
+                return "x"; //$NON-NLS-1$
+            }, text -> false, () -> false, 3));
+        org.junit.Assert.assertSame(failure, thrown);
+    }
+
+    @Test
+    public void testPrefilterClassifiesAReadFailureOnThePoolWithTheCallersReadScope() throws Exception
+    {
+        var pluginField = com.ditrix.edt.mcp.server.Activator.class.getDeclaredField("plugin"); //$NON-NLS-1$
+        pluginField.setAccessible(true);
+        Object savedPlugin = pluginField.get(null);
+        try (var journal = new com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence())
+        {
+            var activator = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.Activator.class);
+            org.mockito.Mockito.when(activator.getProjectRestartEvidence()).thenReturn(journal);
+            pluginField.set(null, activator);
+            journal.record(com.ditrix.edt.mcp.server.utils.RestartEvidenceTestSupport.context("Base"), //$NON-NLS-1$
+                com._1c.g5.v8.dt.lifecycle.ServiceState.STARTED);
+            NullPointerException failure = new NullPointerException();
+            failure.setStackTrace(new StackTraceElement[0]);
+            java.util.List<Integer> files = java.util.stream.IntStream.range(0, 10).boxed().toList();
+            // A file of the extension fails as a restart of its base does, the way readCandidateText's catch sees it.
+            java.util.function.Function<Integer, String> reader = i -> {
+                if (i == 5)
+                {
+                    CandidateModules.rethrowIfContextRestart(failure, "Ext"); //$NON-NLS-1$
+                    return null;
+                }
+                return "x"; //$NON-NLS-1$
+            };
+
+            byte[] unscoped = CandidateModules.prefilterInOrder(files, reader, text -> false,
+                () -> false, 2);
+            assertEquals("outside a read scope only the file's own project counts", //$NON-NLS-1$
+                CandidateModules.PREFILTER_UNREADABLE, unscoped[5]);
+            NullPointerException thrown = org.junit.Assert.assertThrows(NullPointerException.class,
+                () -> com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence.withReadScope("Ext", "Base", //$NON-NLS-1$ //$NON-NLS-2$
+                    () -> CandidateModules.prefilterInOrder(files, reader, text -> false, () -> false, 2)));
+            org.junit.Assert.assertSame("the pool thread sees the caller's scope, base included", failure, thrown); //$NON-NLS-1$
+        }
+        finally
+        {
+            pluginField.set(null, savedPlugin);
+        }
+    }
+
+    /** Spins until {@code condition} holds; the ceiling is reached only when the code under test is broken. */
+    private static void awaitTestCondition(java.util.function.BooleanSupplier condition)
+    {
+        long ceiling = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        while (!condition.getAsBoolean())
+        {
+            if (System.nanoTime() - ceiling > 0)
+            {
+                throw new AssertionError("the awaited state was never reached"); //$NON-NLS-1$
+            }
+            Thread.onSpinWait();
+        }
+    }
+
+    @Test
+    public void testPrefilterOfAnInterruptedCallerReadsNoFile()
+    {
+        java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+        Thread.currentThread().interrupt();
+        try
+        {
+            org.junit.Assert.assertThrows(org.eclipse.core.runtime.OperationCanceledException.class,
+                () -> CandidateModules.prefilterInOrder(java.util.stream.IntStream.range(0, 300).boxed()
+                    .toList(), i -> {
+                        reads.incrementAndGet();
+                        return "Call();"; //$NON-NLS-1$
+                    }, text -> true, () -> false, 3));
+            assertTrue("the interrupt is kept", Thread.currentThread().isInterrupted()); //$NON-NLS-1$
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+        assertEquals(0, reads.get());
+    }
+
+    @Test
+    public void testPrefilterIsCancelledByAnInterruptWhileItReads()
+    {
+        Thread caller = Thread.currentThread();
+        try
+        {
+            org.junit.Assert.assertThrows(org.eclipse.core.runtime.OperationCanceledException.class,
+                () -> CandidateModules.prefilterInOrder(java.util.stream.IntStream.range(0, 300).boxed()
+                    .toList(), i -> {
+                        if (i == 100)
+                        {
+                            caller.interrupt();
+                        }
+                        return "Call();"; //$NON-NLS-1$
+                    }, text -> true, () -> false, 3));
+            assertTrue("the interrupt is kept", Thread.currentThread().isInterrupted()); //$NON-NLS-1$
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    public void testExactTotalIsRefusedWhereNoExactTotalExists()
+    {
+        for (String[] args : new String[][] { { "callers", "2" }, { "callees", "1" }, { "outgoing", "1" } }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("methodName", "Bar"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("direction", args[0]); //$NON-NLS-1$
+            params.put("depth", args[1]); //$NON-NLS-1$
+            params.put("exactTotal", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+            String result = new GetMethodCallHierarchyTool().execute(params);
+            assertTrue(args[0] + ": " + result, result.contains("exactTotal=true applies to direction 'callers'")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
+    public void testSchemaDeclaresExactTotal()
+    {
+        String schema = new GetMethodCallHierarchyTool().getInputSchema();
+        assertTrue(schema.contains("\"exactTotal\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("at least N")); //$NON-NLS-1$
+    }
+
+    /** The fixture module's method, which the other fixture module and a third one call. */
+    private static final String MARKER = "\u041c\u0430\u0440\u043a\u0435\u0440"; //$NON-NLS-1$
+
+    /**
+     * Asks for the callers of {@code CommonModules/EnglishName/Module.bsl :: Marker} with limit 1. The
+     * walk meets the root module, then two modules with two calls each.
+     *
+     * @param exactTotal the value of the parameter
+     * @param listingDepths receives the BM read depth at every listing of the request's resource set
+     * @return the answer
+     */
+    private static String callersWithLimitOne(String exactTotal, java.util.List<Integer> listingDepths)
+        throws Exception
+    {
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            var third = fixture.project().getFolder("src/CommonModules/Third"); //$NON-NLS-1$
+            third.create(true, true, null);
+            third.getFile("Module.bsl").create(new java.io.ByteArrayInputStream( //$NON-NLS-1$
+                ("EnglishName." + MARKER + "();\n").getBytes(java.nio.charset.StandardCharsets.UTF_8)), true, null); //$NON-NLS-1$ //$NON-NLS-2$
+            boolean[] armed = { false };
+            var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl()
+            {
+                @Override
+                public org.eclipse.emf.common.util.EList<org.eclipse.emf.ecore.resource.Resource> getResources()
+                {
+                    if (armed[0])
+                    {
+                        listingDepths.add(fixture.depth);
+                    }
+                    return super.getResources();
+                }
+            };
+            var root = BslFactory.eINSTANCE.createModule();
+            var method = BslFactory.eINSTANCE.createFunction();
+            method.setName(MARKER);
+            method.setExport(true);
+            root.getMethods().add(method);
+            addModule(resources, fixture.name(), "EnglishName", root); //$NON-NLS-1$
+            for (String caller : java.util.List.of("Third", "\u041a\u043e\u0434")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                var module = com.ditrix.edt.mcp.server.utils.BslCallTargetResolverTest.moduleWithCall(
+                    com.ditrix.edt.mcp.server.utils.BslCallTargetResolverTest.variableCall("EnglishName", MARKER)); //$NON-NLS-1$
+                var statement = BslFactory.eINSTANCE.createSimpleStatement();
+                statement.setLeft(com.ditrix.edt.mcp.server.utils.BslCallTargetResolverTest.variableCall(
+                    "EnglishName", MARKER)); //$NON-NLS-1$
+                module.getMethods().get(0).getStatements().add(statement);
+                addModule(resources, fixture.name(), caller, module);
+            }
+            var tool = new GetMethodCallHierarchyTool((project, path) -> root,
+                new com.ditrix.edt.mcp.server.utils.BslCallTargetResolver((access, expired) -> java.util.List.of()));
+            armed[0] = true;
+            return fixture.call(tool, Map.of("modulePath", "CommonModules/EnglishName/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+                "methodName", MARKER, "limit", "1", "exactTotal", exactTotal)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+    }
+
+    private static void addModule(org.eclipse.emf.ecore.resource.ResourceSet resources, String project, String module,
+        com._1c.g5.v8.dt.bsl.model.Module content)
+    {
+        var resource = content.eResource() != null ? content.eResource()
+            : new org.eclipse.emf.ecore.resource.impl.ResourceImpl();
+        resource.setURI(org.eclipse.emf.common.util.URI.createPlatformResourceURI(
+            project + "/src/CommonModules/" + module + "/Module.bsl", true)); //$NON-NLS-1$ //$NON-NLS-2$
+        if (content.eResource() == null)
+        {
+            resource.getContents().add(content);
+        }
+        resources.getResources().add(resource);
+    }
+
+    @Test
+    public void testExactTotalFromTheRequestDecidesWhetherTheCallersWalkStopsAtTheLimit() throws Exception
+    {
+        String stopped = callersWithLimitOne("false", new java.util.ArrayList<>()); //$NON-NLS-1$
+        assertTrue(stopped, stopped.contains("**Total references found:** at least 2 ")); //$NON-NLS-1$
+        String exact = callersWithLimitOne("true", new java.util.ArrayList<>()); //$NON-NLS-1$
+        assertTrue(exact, exact.contains("**Total references found:** 4")); //$NON-NLS-1$
+        assertFalse(exact, exact.contains("at least")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheRequestResourceSetIsListedOnlyInsideAModelRead() throws Exception
+    {
+        java.util.List<Integer> depths = new java.util.ArrayList<>();
+        String result = callersWithLimitOne("true", depths); //$NON-NLS-1$
+        assertTrue(result, result.contains("**Total references found:** 4")); //$NON-NLS-1$
+        assertFalse(depths.isEmpty());
+        assertFalse("listed outside a BM read: " + depths, depths.contains(0)); //$NON-NLS-1$
+    }
+
     // ==================== helpers ====================
 
     /**

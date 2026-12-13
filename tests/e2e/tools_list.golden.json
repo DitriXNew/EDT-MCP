@@ -3592,6 +3592,9 @@
           ],
           "type": "string"
         },
+        "exactTotal": {
+          "type": "boolean"
+        },
         "extApiPrefix": {
           "type": "string"
         },

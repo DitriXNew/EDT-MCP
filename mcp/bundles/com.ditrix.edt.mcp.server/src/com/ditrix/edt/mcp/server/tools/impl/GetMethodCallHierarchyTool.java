@@ -100,8 +100,12 @@ public class GetMethodCallHierarchyTool implements IMcpTool
                 + "with its Level and the row it was reached Via, and 'limit' then caps the callers " //$NON-NLS-1$
                 + "accepted and stops the walk there, so it cannot report a true total.") //$NON-NLS-1$
             .integerProperty(McpKeys.LIMIT,
-                "Max results. Default: 100, max: 500. With depth>1 this is the cap on unique " //$NON-NLS-1$
-                + "callers accepted, i.e. an execution budget, not just an output limit.") //$NON-NLS-1$
+                "Max results. Default: 100, max: 500. For callers it is also an execution budget: depth 1 " //$NON-NLS-1$
+                + "stops once this many call sites are found and reports the total as 'at least N'; " //$NON-NLS-1$
+                + "depth>1 caps the unique callers accepted.") //$NON-NLS-1$
+            .booleanProperty(HierarchyRequest.KEY_EXACT_TOTAL,
+                "Callers with depth 1 only. Default false. true walks every candidate module to report " //$NON-NLS-1$
+                + "the exact total (rows stay capped by limit); slow on a large configuration.") //$NON-NLS-1$
             .build();
     }
 

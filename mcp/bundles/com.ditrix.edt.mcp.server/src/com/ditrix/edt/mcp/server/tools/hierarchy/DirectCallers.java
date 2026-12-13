@@ -38,8 +38,12 @@ final class DirectCallers
         this.callResolver = callResolver;
     }
 
-    /** Collects direct call sites using the same bounded read host as the transitive walk. */
-    String findSingleHopCallers(TransitiveContext ctx, CallerNode root, int limit,
+    /**
+     * Collects direct call sites using the same bounded read host as the transitive walk. Unless
+     * {@code exactTotal} is set, the walk stops at the module where {@code limit} call sites have
+     * been found and reports the total as a lower bound.
+     */
+    String findSingleHopCallers(TransitiveContext ctx, CallerNode root, int limit, boolean exactTotal,
         BooleanSupplier expired)
     {
         var diag = new CallGraphTraversal.Diagnostics();
@@ -48,6 +52,7 @@ final class DirectCallers
         CallerSearch search = new CallerSearch(new BslCallTargetResolver.Target(
             root.methodUri, root.methodName, root.modulePath, root.exported), limit, expired);
         search.preparation = ctx.preparation;
+        search.exactTotal = exactTotal;
         List<CallerInfo> callers = new ArrayList<>();
         search.cutShort = scan.cutShort;
         scanSingleHopCandidates(ctx, scan.files, search, callers, diag);
@@ -57,7 +62,7 @@ final class DirectCallers
             reasons.add(CallerReport.semanticGapReason(search.unresolved));
         }
         return CallerReport.formatCallersOutput(root.modulePath, root.methodName, callers, search.totalReferences,
-            String.join("; ", reasons)); //$NON-NLS-1$
+            String.join("; ", reasons), search.stoppedAtLimit); //$NON-NLS-1$
     }
 
     /** Each chunk releases both the UI dispatcher and the BM read boundary before the next. */
@@ -74,11 +79,29 @@ final class DirectCallers
             List<IFile> chunk = candidates.subList(from, Math.min(from + CandidateModules.UI_CHUNK_SIZE, candidates.size()));
             List<IFile> deferred = new ArrayList<>();
             Map<IFile, CandidateCallers> results = new HashMap<>();
-            ctx.readExecutor.accept(() -> matchSingleHopChunk(ctx, chunk, search, callers, diag, results, deferred));
+            ctx.readExecutor.accept(() -> {
+                try
+                {
+                    matchSingleHopChunk(ctx, chunk, search, callers, diag, results, deferred);
+                }
+                finally
+                {
+                    CandidateModules.unloadWalkResources(ctx);
+                }
+            });
             if (!search.cutShort && !deferred.isEmpty())
             {
                 ctx.preparation.preparePending(ctx.project, search.expired);
-                ctx.readExecutor.accept(() -> matchSingleHopChunk(ctx, deferred, search, callers, diag, results, null));
+                ctx.readExecutor.accept(() -> {
+                    try
+                    {
+                        matchSingleHopChunk(ctx, deferred, search, callers, diag, results, null);
+                    }
+                    finally
+                    {
+                        CandidateModules.unloadWalkResources(ctx);
+                    }
+                });
             }
             // Preserve source order and the row limit even when an earlier file needed preparation.
             for (IFile file : chunk)
@@ -97,6 +120,19 @@ final class DirectCallers
             {
                 break;
             }
+            if (search.limitReachedAt != null)
+            {
+                // A lower bound only when something was left unread; reaching the limit on the
+                // last candidate still saw every call site.
+                search.stoppedAtLimit = from + chunk.indexOf(search.limitReachedAt) < candidates.size() - 1;
+                break;
+            }
+            // Revisited modules may fill the limit only once final; the next slice is then not read.
+            if (!search.exactTotal && callers.size() >= search.limit)
+            {
+                search.stoppedAtLimit = from + chunk.size() < candidates.size();
+                break;
+            }
         }
     }
 
@@ -105,6 +141,7 @@ final class DirectCallers
         List<CallerInfo> callers, CallGraphTraversal.Diagnostics diag,
         Map<IFile, CandidateCallers> results, List<IFile> deferred)
     {
+        int rows = callers.size();
         for (IFile file : chunk)
         {
             if (search.expired.getAsBoolean())
@@ -124,13 +161,27 @@ final class DirectCallers
             int count = scanCandidateInvocations(module, local,
                 path.equalsIgnoreCase(search.target.modulePath()), path, matches);
             results.put(file, new CandidateCallers(count, local.unresolved, List.copyOf(matches)));
-            if (!local.cutShort && deferred != null && ctx.preparation.hasPending(module))
+            boolean provisional = !local.cutShort && deferred != null && ctx.preparation.hasPending(module);
+            if (provisional)
             {
                 deferred.add(file);
             }
             if (local.cutShort)
             {
                 search.cutShort = true;
+                break;
+            }
+            // A module queued for preparation is provisional: its revisit may turn a shape match into
+            // a semantic negative, so only final module results count towards the row limit.
+            if (provisional)
+            {
+                continue;
+            }
+            rows += matches.size();
+            // Only the first pass stops: a deferred revisit re-reads modules already counted here.
+            if (deferred != null && !search.exactTotal && rows >= search.limit)
+            {
+                search.limitReachedAt = file;
                 break;
             }
         }
@@ -227,6 +278,15 @@ final class DirectCallers
         int totalReferences;
         boolean cutShort;
         BslCallPreparation preparation;
+
+        /** Walk every candidate for the exact total instead of stopping once {@link #limit} rows are found. */
+        boolean exactTotal;
+
+        /** The module at which the row limit was reached, or {@code null}. */
+        IFile limitReachedAt;
+
+        /** The walk stopped at the row limit with candidates left, so the total is a lower bound. */
+        boolean stoppedAtLimit;
 
         CallerSearch(BslCallTargetResolver.Target target, int limit, BooleanSupplier expired)
         {

@@ -36,6 +36,9 @@ public final class HierarchyRequest
     /** Input param: how many call-chain levels to walk (1 = the single hop this tool always did). */
     public static final String KEY_DEPTH = "depth"; //$NON-NLS-1$
 
+    /** Input param: callers at depth 1 walk every candidate for the exact total. */
+    public static final String KEY_EXACT_TOTAL = "exactTotal"; //$NON-NLS-1$
+
     /**
      * Default {@link #KEY_DEPTH}: one hop, rendered as individual call sites. A larger effective
      * depth selects the distinct-caller renderer. Both searches share the time/read-slice bounds.
@@ -142,6 +145,13 @@ public final class HierarchyRequest
                 + " recurse into. Use direction '" + KEY_CALLERS + "' for transitive impact analysis," //$NON-NLS-1$ //$NON-NLS-2$
                 + " or drop " + KEY_DEPTH + " for a single hop.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        if (request.exactTotal && (!KEY_CALLERS.equals(direction) || request.depth > DEFAULT_DEPTH))
+        {
+            return ToolResult.error(KEY_EXACT_TOTAL + "=true applies to direction '" + KEY_CALLERS //$NON-NLS-1$
+                + "' with " + KEY_DEPTH + " " + DEFAULT_DEPTH + " only. With " + KEY_DEPTH + ">" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                + DEFAULT_DEPTH + " 'limit' bounds the walk itself, so no exact total exists; 'callees' and" //$NON-NLS-1$
+                + " 'outgoing' always report their full count. Drop " + KEY_EXACT_TOTAL + ".").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         return null;
     }
 
@@ -156,6 +166,9 @@ public final class HierarchyRequest
         final String methodName;
         String extApiPrefix;
         int limit;
+
+        /** Callers at depth 1: walk every candidate for the exact total. */
+        boolean exactTotal;
 
         /** The effective depth after clamping into {@code [DEFAULT_DEPTH, MAX_DEPTH]}. */
         int depth;

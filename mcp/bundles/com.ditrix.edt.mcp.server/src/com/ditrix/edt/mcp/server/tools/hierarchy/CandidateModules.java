@@ -20,13 +20,16 @@ import org.eclipse.emf.ecore.resource.Resource;
 
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.host.Runnables;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.TransitiveContext;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
+import com.ditrix.edt.mcp.server.utils.InOrderPool;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
+import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
 
 /** Prefilters candidate modules and loads their ASTs with diagnostics. */
 public final class CandidateModules
@@ -153,6 +156,7 @@ public final class CandidateModules
         }
         try
         {
+            List<IFile> files = new ArrayList<>();
             srcFolder.accept(res -> {
                 if (expired.getAsBoolean())
                 {
@@ -161,27 +165,31 @@ public final class CandidateModules
                     scan.cutShort = true;
                     return false;
                 }
-                if (res.getType() != IResource.FILE
-                    || !"bsl".equalsIgnoreCase(((IFile)res).getFileExtension())) //$NON-NLS-1$
+                if (res.getType() == IResource.FILE
+                    && "bsl".equalsIgnoreCase(((IFile)res).getFileExtension())) //$NON-NLS-1$
                 {
-                    return true;
-                }
-                IFile file = (IFile)res;
-                String text = readCandidateText(file);
-                if (text == null)
-                {
-                    if (alreadyCounted.add(file.getProjectRelativePath().toString()))
-                    {
-                        diag.addUnreadableFile();
-                    }
-                    return true;
-                }
-                if (mentionsAnyIdentifier(text, foldedNames))
-                {
-                    scan.files.add(file);
+                    files.add((IFile)res);
                 }
                 return true;
             });
+            byte[] verdicts = prefilterInOrder(files, CandidateModules::readCandidateText,
+                text -> mentionsAnyIdentifier(text, foldedNames), expired, prefilterThreads());
+            for (int i = 0; i < verdicts.length; i++)
+            {
+                IFile file = files.get(i);
+                switch (verdicts[i])
+                {
+                    case PREFILTER_MENTIONS -> scan.files.add(file);
+                    case PREFILTER_UNREADABLE -> {
+                        if (alreadyCounted.add(file.getProjectRelativePath().toString()))
+                        {
+                            diag.addUnreadableFile();
+                        }
+                    }
+                    case PREFILTER_NOT_EXAMINED -> scan.cutShort = true;
+                    default -> { }
+                }
+            }
         }
         catch (Exception e)
         {
@@ -202,6 +210,55 @@ public final class CandidateModules
         boolean cutShort;
     }
 
+    /** Prefilter verdict: the file does not mention any searched name. */
+    public static final byte PREFILTER_NO_MENTION = 0;
+
+    /** Prefilter verdict: the file mentions a searched name and is a candidate. */
+    public static final byte PREFILTER_MENTIONS = 1;
+
+    /** Prefilter verdict: the file could not be read. */
+    public static final byte PREFILTER_UNREADABLE = 2;
+
+    /** Prefilter verdict: the time budget ran out before the file was examined. */
+    public static final byte PREFILTER_NOT_EXAMINED = 3;
+
+    static int prefilterThreads()
+    {
+        return InOrderPool.defaultThreads();
+    }
+
+    /**
+     * Reads and tests {@code files} on a bounded pool ({@link InOrderPool}) and returns one verdict
+     * per file in INPUT order, so the candidates keep the order a serial pass would give them. A file
+     * the time budget reached first is {@link #PREFILTER_NOT_EXAMINED}. A failure of {@code reader}
+     * other than an unreadable file (which it reports as {@code null}) is rethrown as it is; of several,
+     * the one of the earliest file that failed. {@code reader} runs on pool threads in the caller's read
+     * scope ({@link ProjectRestartEvidence#propagateReadScope}), so it classifies a failure as the caller would.
+     * Public so the headless tests can pin the order and the failure rules directly.
+     *
+     * @param files the files in visit order
+     * @param reader reads one file, {@code null} when it cannot be read
+     * @param mentions whether a file's text mentions any searched name
+     * @param expired the cooperative time signal, checked before each file
+     * @param threads the pool size
+     * @return the verdicts, index-aligned with {@code files}
+     */
+    public static <T> byte[] prefilterInOrder(List<T> files, java.util.function.Function<T, String> reader,
+        java.util.function.Predicate<String> mentions, BooleanSupplier expired, int threads)
+    {
+        byte[] verdicts = new byte[files.size()];
+        java.util.function.Consumer<Runnable> inReadScope = ProjectRestartEvidence.propagateReadScope(Runnable::run);
+        InOrderPool.forEachInOrder(files, file -> {
+            String[] read = new String[1];
+            inReadScope.accept(() -> read[0] = reader.apply(file));
+            String text = read[0];
+            return text == null ? PREFILTER_UNREADABLE
+                : mentions.test(text) ? PREFILTER_MENTIONS : PREFILTER_NO_MENTION;
+        }, expired, threads, "MCP-callers-prefilter", //$NON-NLS-1$
+            (i, verdict) -> verdicts[i] = verdict == null ? PREFILTER_NOT_EXAMINED : verdict);
+        return verdicts;
+    }
+
     /**
      * True when {@code text} contains any of {@code lowerNames} as a WHOLE identifier (letters,
      * digits and underscore, case-insensitive). Scans the text once and stops at the first hit.
@@ -218,6 +275,18 @@ public final class CandidateModules
         {
             return false;
         }
+        // Folding keeps the length of every BMP identifier character, so a token whose length no
+        // name has cannot match: skip it before the substring and the fold, which dominate the pass.
+        int maxLength = 0;
+        for (String name : foldedNames)
+        {
+            maxLength = Math.max(maxLength, name.length());
+        }
+        boolean[] nameLengths = new boolean[maxLength + 1];
+        for (String name : foldedNames)
+        {
+            nameLengths[name.length()] = true;
+        }
         int length = text.length();
         int index = 0;
         while (index < length)
@@ -232,7 +301,9 @@ public final class CandidateModules
             {
                 index++;
             }
-            if (foldedNames.contains(foldCase(text.substring(start, index))))
+            int tokenLength = index - start;
+            if (tokenLength <= maxLength && nameLengths[tokenLength]
+                && foldedNames.contains(foldCase(text.substring(start, index))))
             {
                 return true;
             }
@@ -316,6 +387,82 @@ public final class CandidateModules
                 diag.addUnloadableModule();
             }
             return null;
+        }
+    }
+
+    /**
+     * Unloads every resource the walk added to the request's resource set. Resolving a candidate's
+     * calls fills EDT's shared {@code BslCachedScopeProvider} with scopes keyed by the module's and
+     * its methods' unique names; they keep the parsed module reachable after the request - about
+     * 2 MB of heap per module, until EDT restarts or that module is reparsed. So the walk drops
+     * those entries ({@code clearScopes}, EDT's own call when it reparses a module) and then unloads
+     * the resource. Runs inside the host slice that loaded them; the resources the set held before
+     * the walk are kept.
+     *
+     * @param ctx the per-request context
+     */
+    static void unloadWalkResources(TransitiveContext ctx)
+    {
+        for (Resource resource : List.copyOf(ctx.resourceSet.getResources()))
+        {
+            if (ctx.initialResources.contains(resource))
+            {
+                continue;
+            }
+            try
+            {
+                if (!resource.getContents().isEmpty() && resource.getContents().get(0) instanceof Module module)
+                {
+                    clearCachedScopes(resource.getURI(), module);
+                }
+                resource.unload();
+            }
+            catch (RuntimeException e)
+            {
+                Log.warning("Could not unload caller candidate " + resource.getURI() //$NON-NLS-1$
+                    + ": " + e.getMessage()); //$NON-NLS-1$
+            }
+            ctx.resourceSet.getResources().remove(resource);
+        }
+    }
+
+    /** Logs the failure to clear EDT's scope cache once per JVM: it is the same for every module. */
+    private static final java.util.function.Consumer<Throwable> SCOPE_CACHE_FAILURE_WARNING =
+        scopeCacheFailureWarning();
+
+    /** @return a receiver that logs the first scope cache failure it is given and ignores the later ones */
+    public static java.util.function.Consumer<Throwable> scopeCacheFailureWarning()
+    {
+        return Runnables.once(e -> Log.warning("BSL scope cache cannot be cleared on this EDT: " + e)); //$NON-NLS-1$
+    }
+
+    /** Drops EDT's cached scopes of one module; without the BSL scope provider there is nothing to drop. */
+    private static void clearCachedScopes(URI uri, Module module)
+    {
+        clearCachedScopes(uri, module, SCOPE_CACHE_FAILURE_WARNING);
+    }
+
+    /**
+     * Drops EDT's cached scopes of one module and hands a failure to {@code warning}; public so a
+     * test can see where the failure goes.
+     */
+    public static void clearCachedScopes(URI uri, Module module, java.util.function.Consumer<Throwable> warning)
+    {
+        try
+        {
+            var services = org.eclipse.xtext.resource.IResourceServiceProvider.Registry.INSTANCE
+                .getResourceServiceProvider(uri);
+            var scopes = services == null ? null
+                : services.get(com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider.class);
+            if (scopes != null)
+            {
+                scopes.clearScopes(module);
+            }
+        }
+        catch (RuntimeException | LinkageError e)
+        {
+            // The unload still runs; only the cached scopes of this module stay until EDT reparses it.
+            warning.accept(e);
         }
     }
 }
