@@ -102,7 +102,7 @@ public class Activator extends AbstractUIPlugin implements PluginContext, EdtAcc
 
     /** In-process bridge exposed to sibling OSGi bundles by string service name. */
     private ServiceRegistration<?> bridgeRegistration;
-    private volatile CoreSemanticHost semanticHost;
+    private final AtomicReference<CoreSemanticHost> semanticHost = new AtomicReference<>();
 
     /**
      * EDT platform service access (OSGi service trackers + their getters).
@@ -320,8 +320,7 @@ public class Activator extends AbstractUIPlugin implements PluginContext, EdtAcc
 
     private void closeHeadlessLifetime()
     {
-        CoreSemanticHost host = semanticHost;
-        semanticHost = null;
+        CoreSemanticHost host = semanticHost.getAndSet(null);
         try { if (host != null) { host.close(); } }
         finally {
             HeadlessLifetime lifetime = headlessLifetime.getAndSet(null);
@@ -333,10 +332,10 @@ public class Activator extends AbstractUIPlugin implements PluginContext, EdtAcc
     void startSemanticBridge(BundleContext context, HeadlessLifetime lifetime, Runnable start, boolean publishHost)
     {
         try {
-            semanticHost = new CoreSemanticHost(context, lifetime);
+            semanticHost.set(new CoreSemanticHost(context, lifetime));
             publishBridge(context);
             start.run();
-            if (publishHost) { semanticHost.publish(context); }
+            if (publishHost) { semanticHost.get().publish(context); }
         } catch (RuntimeException | Error e) {
             rollbackSemanticBridge(e);
             throw e;
@@ -353,7 +352,7 @@ public class Activator extends AbstractUIPlugin implements PluginContext, EdtAcc
 
     public com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService getSemanticSearchService()
     {
-        CoreSemanticHost host = semanticHost;
+        CoreSemanticHost host = semanticHost.get();
         return host == null ? null : host.searchService();
     }
 
