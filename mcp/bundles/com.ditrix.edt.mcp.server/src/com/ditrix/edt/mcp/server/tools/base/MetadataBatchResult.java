@@ -98,7 +98,7 @@ final class MetadataBatchResult
 
     private static List<Integer> unknownSteps(BatchStop failure, MetadataChangeBatch.Step failedStep)
     {
-        return failure != null && failure.kind == WriteOutcome.Kind.OUTCOME_UNKNOWN
+        return failedStep != null && failure != null && failure.kind == WriteOutcome.Kind.OUTCOME_UNKNOWN
             ? List.of(failedStep.index()) : List.of();
     }
 

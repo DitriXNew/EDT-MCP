@@ -81,11 +81,12 @@ final class MergeRulesCheck
         try
         {
             comparison = authoritySupplier.authority(idGiven ? comparisonId : null);
-            RuleSnapshot snapshot = comparison.isPresent()
-                ? comparison.get().rulesFor(decisionPaths(document)) : RuleSnapshot.unreadable();
+            MergeRuleAuthority authority = comparison.orElse(null);
+            RuleSnapshot snapshot = authority != null
+                ? authority.rulesFor(decisionPaths(document)) : RuleSnapshot.unreadable();
             validated = snapshot.checked();
-            refusal = validated ? firstRefusedDecision(comparison.get().comparisonId(), snapshot,
-                document, requestedPaths) : null;
+            refusal = validated && authority != null ? firstRefusedDecision(authority.comparisonId(),
+                snapshot, document, requestedPaths) : null;
         }
         catch (RuntimeException e)
         {
