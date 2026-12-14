@@ -12,6 +12,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
@@ -51,7 +52,7 @@ public final class InOrderPool
      * Test hook run on the caller after its interrupt check, before it reads an item's slot and again before it asks
      * whether the item's batch has ended; {@code null} in production.
      */
-    static volatile Runnable afterInterruptCheck;
+    static final AtomicReference<Runnable> AFTER_INTERRUPT_CHECK = new AtomicReference<>();
 
     /** The slot of an item whose work failed. */
     private record Failed(Throwable failure)
@@ -222,7 +223,7 @@ public final class InOrderPool
 
         private static void runHook()
         {
-            Runnable hook = afterInterruptCheck;
+            Runnable hook = AFTER_INTERRUPT_CHECK.get();
             if (hook != null)
             {
                 hook.run();
