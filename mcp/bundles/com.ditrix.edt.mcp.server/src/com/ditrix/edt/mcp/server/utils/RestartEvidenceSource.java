@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceReference;
@@ -66,7 +67,7 @@ public final class RestartEvidenceSource implements AutoCloseable
     private final Object lock = new Object();
     private final ProjectRestartEvidence journal;
     private final Set<Attachment> attachments = new LinkedHashSet<>();
-    private volatile ProjectRestartEvidence published;
+    private final AtomicReference<ProjectRestartEvidence> published = new AtomicReference<>();
     private ServiceTracker<IServicesOrchestrator, Attachment> tracker;
     private boolean started;
     private boolean stopped;
@@ -86,7 +87,7 @@ public final class RestartEvidenceSource implements AutoCloseable
     /** @return the journal between {@link #start} and {@link #close}, else null; takes no lock */
     public ProjectRestartEvidence current()
     {
-        return published;
+        return published.get();
     }
 
     /**
@@ -102,7 +103,7 @@ public final class RestartEvidenceSource implements AutoCloseable
         {
             if (started || stopped) { return; }
             started = true;
-            published = journal;
+            published.set(journal);
         }
         var created = new ServiceTracker<>(context, IServicesOrchestrator.class, new Customizer(context));
         boolean opened = false;
@@ -186,7 +187,7 @@ public final class RestartEvidenceSource implements AutoCloseable
         synchronized (lock)
         {
             stopped = true;
-            published = null;
+            published.set(null);
             retired = tracker;
             tracker = null;
         }
