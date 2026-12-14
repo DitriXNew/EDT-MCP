@@ -393,7 +393,7 @@ public final class BslCallTargetResolver
             return null;
         }
         MetadataTypeInfo type = MetadataTypeUtils.resolve(token);
-        if (MANAGERS.contains(type))
+        if (type != null && MANAGERS.contains(type))
         {
             if (type.getEnglishPlural().equalsIgnoreCase(token))
             {

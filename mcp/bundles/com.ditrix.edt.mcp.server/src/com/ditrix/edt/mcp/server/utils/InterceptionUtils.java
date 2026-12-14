@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -242,8 +243,11 @@ public final class InterceptionUtils
     private static void collectAdoptingModuleLinks(IModuleExtensionService svc, Module extModule,
         Map<String, String> baseNames, Set<String> lines)
     {
+        // The service hands back real modules, so the methods are read first; projectName's fallback
+        // is only for a module that has no resource.
+        List<Method> extMethods = extModule.allMethods();
         String extProject = projectName(extModule);
-        for (Method extMethod : extModule.allMethods())
+        for (Method extMethod : extMethods)
         {
             Map<CaseInsensitiveString, Collection<Pragma>> targets = svc.getSourceMethodNames(extMethod);
             if (targets == null)
