@@ -2055,10 +2055,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             finished.countDown();
         }
 
-        void waitForFinish(long waitMillis)
+        /** Whether the job finished within the wait. */
+        boolean waitForFinish(long waitMillis)
         {
-            try { finished.await(Math.max(0, waitMillis), TimeUnit.MILLISECONDS); }
-            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            try { return finished.await(Math.max(0, waitMillis), TimeUnit.MILLISECONDS); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
         }
 
         synchronized Snapshot snapshot()

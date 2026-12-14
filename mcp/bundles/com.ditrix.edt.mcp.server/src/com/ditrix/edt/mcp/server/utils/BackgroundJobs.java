@@ -1991,29 +1991,28 @@ public final class BackgroundJobs implements AutoCloseable
             }
         }
 
-        void await(long waitMs)
+        /** Whether the job completed, and its owner exited where awaited, within the wait. */
+        boolean await(long waitMs)
         {
             if (waitMs <= 0)
             {
-                return;
+                return false;
             }
             BoundedJob.Deadline budget = new BoundedJob.Deadline(waitMs);
             try
             {
                 if (!completed.await(budget.remainingMs(), TimeUnit.MILLISECONDS))
                 {
-                    return; // A timeout still leaves the latest snapshot available to the caller.
+                    return false; // A timeout still leaves the latest snapshot available to the caller.
                 }
                 // The owner publishes its answer before it returns its slot; within the same budget, the
                 // caller sees that slot returned, so a slot still held after an answer is a retained child's.
-                if (awaitsOwnerExit())
-                {
-                    ownerExited.await(budget.remainingMs(), TimeUnit.MILLISECONDS);
-                }
+                return !awaitsOwnerExit() || ownerExited.await(budget.remainingMs(), TimeUnit.MILLISECONDS);
             }
             catch (InterruptedException e)
             {
                 Thread.currentThread().interrupt();
+                return false;
             }
         }
 
