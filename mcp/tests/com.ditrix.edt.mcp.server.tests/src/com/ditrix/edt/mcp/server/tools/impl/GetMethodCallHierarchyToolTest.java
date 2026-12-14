@@ -804,18 +804,21 @@ public class GetMethodCallHierarchyToolTest
     @Test
     public void testPrefilterOnAPoolKeepsTheExaminedFilesAPrefixWhenTheBudgetRunsOut()
     {
-        // File 0 is held in its read until file 64 (the next batch, on another thread) has been read;
-        // reading file 64 also ends the budget. So batch 1 has a verdict while batch 0 stops at file 1.
+        // File 64 (batch 1, another thread) waits until file 0 is inside its read, then ends the budget;
+        // file 0 stays in its read until file 64 is read. So batch 1 has a verdict while batch 0 stops at file 1.
         int later = 64;
         java.util.List<Integer> files = java.util.stream.IntStream.range(0, 200).boxed().toList();
+        java.util.concurrent.CountDownLatch firstEntered = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch laterRead = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicBoolean expired = new java.util.concurrent.atomic.AtomicBoolean();
         byte[] verdicts = CandidateModules.prefilterInOrder(files, i -> {
             if (i == 0)
             {
+                firstEntered.countDown();
                 try
                 {
-                    assertTrue("file 64 read on another thread", laterRead.await(10, java.util.concurrent.TimeUnit.SECONDS)); //$NON-NLS-1$
+                    assertTrue("file 64 read on another thread", //$NON-NLS-1$
+                        laterRead.await(10, java.util.concurrent.TimeUnit.SECONDS));
                 }
                 catch (InterruptedException e)
                 {
@@ -824,6 +827,15 @@ public class GetMethodCallHierarchyToolTest
             }
             else if (i == later)
             {
+                try
+                {
+                    assertTrue("file 0 entered its read", //$NON-NLS-1$
+                        firstEntered.await(10, java.util.concurrent.TimeUnit.SECONDS));
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
                 expired.set(true);
                 laterRead.countDown();
             }
