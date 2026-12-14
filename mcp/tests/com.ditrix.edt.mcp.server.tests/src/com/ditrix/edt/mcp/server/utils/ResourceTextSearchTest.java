@@ -281,6 +281,39 @@ public class ResourceTextSearchTest
     }
 
     @Test
+    public void anOrdinaryRegexCompletesWhenReadingTheFilesOutlastsTheBudget() throws CoreException
+    {
+        fixture.file("src/CommonModules/Beta/Module.bsl", "NEEDLE (\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        fixture.file("src/CommonModules/Gamma/Module.bsl", "none\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        ResourceTextSearch search = new ResourceTextSearch(RegexBudget.searchPattern("needle\\s*\\(?", true, false), //$NON-NLS-1$
+            ".bsl", null, null, 100, 0, true, file -> { //$NON-NLS-1$
+                // Each read takes three seconds: three files outlast a five-second budget for the scan.
+                clock.addAndGet(3_000_000_000L);
+                return BslModuleText.readFileLines(file);
+            }).regexClock(clock::get);
+        fixture.project().findMember("src").accept(search); //$NON-NLS-1$
+
+        assertEquals(2, search.getTotalMatches());
+        assertEquals(Arrays.asList("CommonModules/Alpha/Module.bsl", "CommonModules/Beta/Module.bsl"), //$NON-NLS-1$ //$NON-NLS-2$
+            List.copyOf(search.getMatchCountByFile().keySet()));
+        assertTrue(search.isComplete());
+    }
+
+    @Test
+    public void aCatastrophicRegexOnOneLineStillStopsAndTheNextScanRuns() throws CoreException
+    {
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        ResourceTextSearch search = new ResourceTextSearch(RegexBudget.searchPattern("(a+)+$", true, false), //$NON-NLS-1$
+            ".bsl", null, null, 100, 0, true, file -> List.of("a".repeat(4096) + "!")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .regexClock(() -> clock.getAndAdd(600_000));
+        org.junit.Assert.assertThrows(RegexBudget.Stopped.class,
+            () -> fixture.project().findMember("src").accept(search)); //$NON-NLS-1$
+        assertEquals(1, scan(RegexBudget.searchPattern("needle", true, false), ".bsl", null, null, 100, 0, true, //$NON-NLS-1$ //$NON-NLS-2$
+            null).getTotalMatches());
+    }
+
+    @Test
     public void scanPropagatesCancellationDuringMatchingInsteadOfSkippingAFile() throws Exception
     {
         try

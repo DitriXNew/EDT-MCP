@@ -118,6 +118,7 @@ public final class ResourceTextSearch implements IResourceVisitor
 
     private final Pattern pattern;
     private RegexBudget budget;
+    private java.util.function.LongSupplier regexClock = System::nanoTime;
     private final String extension;
     private final PathMask fileMask;
     private final String folderPrefix;
@@ -229,13 +230,20 @@ public final class ResourceTextSearch implements IResourceVisitor
         return relativePath;
     }
 
+    /** Test seam: the monotonic clock of the per-line regex deadline. */
+    ResourceTextSearch regexClock(java.util.function.LongSupplier nanoTime)
+    {
+        regexClock = nanoTime;
+        return this;
+    }
+
     @Override
     public boolean visit(IResource resource) throws CoreException
     {
-        // Creation may precede background queueing. Start the scan budget only on the worker.
+        // Per line, so reading and decoding a large project's files never count as matching (#1267).
         if (budget == null && (pattern.flags() & Pattern.LITERAL) == 0)
         {
-            budget = new RegexBudget();
+            budget = RegexBudget.perInput(regexClock);
         }
         if (Thread.currentThread().isInterrupted())
         {
