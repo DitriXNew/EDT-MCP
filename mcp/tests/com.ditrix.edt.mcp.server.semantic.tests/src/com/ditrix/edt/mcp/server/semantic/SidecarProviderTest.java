@@ -582,7 +582,7 @@ public class SidecarProviderTest {
     static void awaitStartup(SidecarEmbeddingProvider provider) throws Exception {
         var field = SidecarEmbeddingProvider.class.getDeclaredField("queryStartup");
         field.setAccessible(true);
-        var future = (CompletableFuture<?>) field.get(provider);
+        var future = (CompletableFuture<?>) ((AtomicReference<?>) field.get(provider)).get();
         assertNotNull(future);
         try { future.get(30, TimeUnit.SECONDS); }
         catch (ExecutionException e) { /* Caller asserts the resulting status / failure count. */ }
