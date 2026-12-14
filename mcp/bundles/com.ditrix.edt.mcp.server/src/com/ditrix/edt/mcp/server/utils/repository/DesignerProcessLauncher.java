@@ -174,6 +174,8 @@ interface DesignerProcessLauncher
                 }
                 catch (InterruptedException e)
                 {
+                    // The watcher thread ends here; keep the interrupt on it.
+                    Thread.currentThread().interrupt();
                     return;
                 }
             }

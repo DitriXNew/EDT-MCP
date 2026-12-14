@@ -208,6 +208,8 @@ final class SidecarProcess implements AutoCloseable {
                 request.completedAt = nanoClock.getAsLong();
                 request.reply.complete(result);
             } catch (Throwable e) {
+                // The request worker is interrupted only by close(); keep the flag for the pool to see.
+                if (e instanceof InterruptedException) { Thread.currentThread().interrupt(); }
                 request.completedAt = nanoClock.getAsLong();
                 request.reply.completeExceptionally(e);
                 if (e instanceof Error fatal) { throw fatal; }
