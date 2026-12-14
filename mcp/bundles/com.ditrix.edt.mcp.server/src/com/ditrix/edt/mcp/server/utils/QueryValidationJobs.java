@@ -366,7 +366,7 @@ public final class QueryValidationJobs implements AutoCloseable
         workers.shutdownNow();
     }
 
-    private void publish(Task task)
+    private synchronized void publish(Task task)
     {
         if (!task.published)
         {

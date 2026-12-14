@@ -191,17 +191,20 @@ final class DesignerOutputParser
     private static List<String> lines(String log, boolean logCut, String processOutput, SecretScrubber scrubber)
     {
         List<String> lines = new ArrayList<>();
-        for (String text : new String[] {log, processOutput})
+        String[] texts = {log, processOutput};
+        for (int t = 0; t < texts.length; t++)
         {
+            String text = texts[t];
             if (text == null)
             {
                 continue;
             }
+            boolean isLog = t == 0;
             String[] parts = text.split("\\R"); //$NON-NLS-1$
             for (int i = 0; i < parts.length; i++)
             {
                 // The last line of a cut log may end inside a credential: guard against a secret cut in two.
-                boolean tail = logCut && text == log && i == parts.length - 1;
+                boolean tail = logCut && isLog && i == parts.length - 1;
                 String line = parts[i];
                 String stripped = (tail ? scrubber.scrubCutTail(line) : scrubber.scrub(line)).strip();
                 if (!stripped.isEmpty() && stripped.charAt(0) == '\uFEFF')
