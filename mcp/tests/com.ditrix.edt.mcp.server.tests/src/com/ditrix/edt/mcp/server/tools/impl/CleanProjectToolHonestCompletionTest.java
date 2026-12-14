@@ -131,7 +131,7 @@ public class CleanProjectToolHonestCompletionTest
             onDrain.run();
             if (Thread.currentThread().isInterrupted()) { return false; }
             allowances.add(timeoutMs);
-            return Boolean.FALSE.equals(scopePending(scope)) && !scope.failure.hasPendingRestartJobs();
+            return Boolean.FALSE.equals(scopePending(scope)) && !scope.failure.get().hasPendingRestartJobs();
         }
         @Override DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
         {

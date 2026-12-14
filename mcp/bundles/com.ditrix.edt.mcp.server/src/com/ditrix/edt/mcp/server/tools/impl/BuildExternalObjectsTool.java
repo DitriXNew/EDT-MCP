@@ -24,6 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
@@ -701,7 +702,7 @@ public class BuildExternalObjectsTool implements IMcpTool
         // Auth-dialog auto-cancel is activity-scoped (#230): the activity is held for the native build, not
         // by the HTTP call, so it covers the build even after the call returned a jobId.
         support.ensureAuthDialogSuppressorInstalled();
-        bc.remainingBudget = progress::remainingMillis;
+        bc.remainingBudget.set(progress::remainingMillis);
         NativeHold hold = new NativeHold(support::disarmLaunchDialogs, support::markActivityEnd,
             progress.retainSlot());
         try
@@ -813,7 +814,7 @@ public class BuildExternalObjectsTool implements IMcpTool
         }
         catch (Throwable t) // NOSONAR a dump failure must be captured, never crash the Job
         {
-            bc.fatal = t;
+            bc.fatal.set(t);
         }
         finally
         {
@@ -1141,7 +1142,8 @@ public class BuildExternalObjectsTool implements IMcpTool
         int built = countBuilt(results);
         int failed = results.size() - built;
         List<String> notBuilt = notBuilt(bc, results);
-        boolean allOk = failed == 0 && notBuilt.isEmpty() && bc.fatal == null;
+        Throwable fatal = bc.fatal.get();
+        boolean allOk = failed == 0 && notBuilt.isEmpty() && fatal == null;
         if (allOk)
         {
             String message = results.isEmpty()
@@ -1151,10 +1153,10 @@ public class BuildExternalObjectsTool implements IMcpTool
             return putFacts(ToolResult.success(), bc, results, true).put(McpKeys.MESSAGE, message).toJson();
         }
         String message;
-        if (bc.fatal != null)
+        if (fatal != null)
         {
-            Log.error(NAME + " failed for project " + bc.project.getName(), bc.fatal); //$NON-NLS-1$
-            message = "External object build failed: " + bc.fatal.getMessage() + authHint(bc.fatal); //$NON-NLS-1$
+            Log.error(NAME + " failed for project " + bc.project.getName(), fatal); //$NON-NLS-1$
+            message = "External object build failed: " + fatal.getMessage() + authHint(fatal); //$NON-NLS-1$
             if (!results.isEmpty())
             {
                 message += " " + failureMessage(results, built, failed, elapsedMs); //$NON-NLS-1$
@@ -1172,7 +1174,7 @@ public class BuildExternalObjectsTool implements IMcpTool
     {
         if (!notBuilt.isEmpty())
         {
-            message += bc.fatal != null
+            message += bc.fatal.get() != null
                 ? " Not attempted after the failure: " + notBuilt + "." //$NON-NLS-1$ //$NON-NLS-2$
                 : " A stop was requested between objects (" //$NON-NLS-1$
                     + (bc.stopReason != null ? bc.stopReason : "the build was stopped") //$NON-NLS-1$
@@ -1470,11 +1472,11 @@ public class BuildExternalObjectsTool implements IMcpTool
         /** One result per attempted object, in target order. */
         final List<Map<String, Object>> results = Collections.synchronizedList(new ArrayList<>());
         /** A failure of the loop itself (application lock, server pre-flight), not of one object. */
-        volatile Throwable fatal;
+        final AtomicReference<Throwable> fatal = new AtomicReference<>();
         /** Why a stop between objects was requested (by the owner or at an object boundary), or {@code null}. */
         volatile String stopReason;
         /** The owner's remaining budget, read by the native loop at each object boundary. */
-        volatile LongSupplier remainingBudget = () -> Long.MAX_VALUE;
+        final AtomicReference<LongSupplier> remainingBudget = new AtomicReference<>(() -> Long.MAX_VALUE);
         /** How the wait for the stamped .mdo export ended; {@code null} when nothing was stamped. */
         volatile DiskExportState stampExportState;
         private boolean entered;
@@ -1506,7 +1508,7 @@ public class BuildExternalObjectsTool implements IMcpTool
         /** At an object boundary: whether the owner budget has run out (then the stop reason is recorded). */
         boolean budgetExpiredAtBoundary(long budgetMs)
         {
-            if (remainingBudget.getAsLong() > 0)
+            if (remainingBudget.get().getAsLong() > 0)
             {
                 return false;
             }

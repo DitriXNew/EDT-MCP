@@ -207,7 +207,7 @@ public class CleanProjectToolBoundedProbesTest
         };
         RestartScope scope = new RestartScope();
         scope.targets.add(new CleanProjectTool.RestartProject(new ProjectCleanInfo(null, null, "Target"), null));
-        scope.failure = mock(RestartJobFailureSignal.class);
+        scope.failure.set(mock(RestartJobFailureSignal.class));
         assertTrue(support.awaitRestarts(scope, 500));
         assertTrue("an idle gap before a second request is not completion", probes.get() >= 5);
         assertFalse("a short budget cannot replace the quiet window",

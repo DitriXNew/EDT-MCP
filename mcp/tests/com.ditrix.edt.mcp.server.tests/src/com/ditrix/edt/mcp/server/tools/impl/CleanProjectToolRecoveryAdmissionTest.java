@@ -926,7 +926,7 @@ public class CleanProjectToolRecoveryAdmissionTest
             scope = CleanProjectTool.registerRestartWaiters(
                 List.of(new ProjectCleanInfo(target.getWorkspaceProject(), target, "Target")),
                 dt -> List.of(dependent), dt -> null);
-            scope.failure = mock(RestartJobFailureSignal.class);
+            scope.failure.set(mock(RestartJobFailureSignal.class));
             support = new RestartSupport(manager, null, bootstrap)
             {
                 @Override Collection<String> queuedNames()
