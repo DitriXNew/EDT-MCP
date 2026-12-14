@@ -464,13 +464,16 @@ public final class HeadlessLifetime implements AutoCloseable
         if (start) { startCoordinator(); }
         phase.join();
         boolean interrupted = false;
-        synchronized (this) {
-            while (!closed && !bounded.isEmpty()) {
-                try { wait(); }
-                catch (InterruptedException e) { interrupted = true; }
+        try {
+            synchronized (this) {
+                while (!closed && !bounded.isEmpty()) {
+                    try { wait(); }
+                    catch (InterruptedException e) { interrupted = true; }
+                }
             }
+        } finally {
+            if (interrupted) { Thread.currentThread().interrupt(); }
         }
-        if (interrupted) { Thread.currentThread().interrupt(); }
     }
 
     private synchronized void arm()
