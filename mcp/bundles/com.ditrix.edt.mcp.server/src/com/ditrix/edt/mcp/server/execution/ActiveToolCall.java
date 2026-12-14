@@ -104,15 +104,15 @@ public class ActiveToolCall
     /** How many still run for this call: its worker, and each job that worker scheduled and that has not ended. */
     private final AtomicInteger running = new AtomicInteger();
     /** Runs when {@link #running} returns to zero; set before the worker starts. */
-    private volatile Runnable executionEnded;
+    private final AtomicReference<Runnable> executionEnded = new AtomicReference<>();
     /** Makes {@link #beginExecution} and the choice of the answer in {@link #selectAborted} one order. */
     private final Object beginLock = new Object();
     /** Where an outcome selected off the call's worker is delivered; {@code null} for the server's pool. */
-    private volatile Executor ownDelivery;
+    private final AtomicReference<Executor> ownDelivery = new AtomicReference<>();
     /** Whether {@link #beginExecution} was called; guarded by {@link #beginLock}. */
     private boolean begun;
     /** The execution slots the call takes; {@code null} for a call of a transport that takes none. */
-    private volatile ToolLane admission;
+    private final AtomicReference<ToolLane> admission = new AtomicReference<>();
 
     /**
      * Actions that wait for a moment in the call's life and run once it has come - or at once, when it already
@@ -186,13 +186,13 @@ public class ActiveToolCall
      */
     public void admittedBy(ToolLane slots)
     {
-        admission = slots;
+        admission.set(slots);
     }
 
     /** @return the execution slots the call takes, or {@code null} for a call of a transport that takes none */
     public ToolLane getAdmission()
     {
-        return admission;
+        return admission.get();
     }
 
     /**
@@ -234,7 +234,7 @@ public class ActiveToolCall
         {
             begun = true;
         }
-        executionEnded = ended;
+        executionEnded.set(ended);
         running.set(1);
         return releaseOnce();
     }
@@ -266,7 +266,7 @@ public class ActiveToolCall
         return Runnables.once(() -> {
             if (running.decrementAndGet() == 0)
             {
-                Runnable ended = executionEnded;
+                Runnable ended = executionEnded.get();
                 if (ended != null)
                 {
                     ended.run();
@@ -284,13 +284,13 @@ public class ActiveToolCall
      */
     public void deliveredOn(Executor delivery)
     {
-        this.ownDelivery = delivery;
+        this.ownDelivery.set(delivery);
     }
 
     /** @return the executor named by {@link #deliveredOn(Executor)}, or {@code null} for the server's pool */
     public Executor deliveredOn()
     {
-        return ownDelivery;
+        return ownDelivery.get();
     }
 
     /**
