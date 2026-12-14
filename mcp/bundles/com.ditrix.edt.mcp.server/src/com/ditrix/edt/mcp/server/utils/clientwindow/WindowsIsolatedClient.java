@@ -304,15 +304,21 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
         Thread closer = new Thread(() -> {
             // The closer is the handle's only owner, so an interrupt must not abandon it.
             boolean interrupted = false;
-            for (Thread worker : attached)
+            try
             {
-                while (worker.isAlive())
+                for (Thread worker : attached)
                 {
-                    try { worker.join(); }
-                    catch (InterruptedException e) { interrupted = true; }
+                    while (worker.isAlive())
+                    {
+                        try { worker.join(); }
+                        catch (InterruptedException e) { interrupted = true; }
+                    }
                 }
             }
-            if (interrupted) { Thread.currentThread().interrupt(); }
+            finally
+            {
+                if (interrupted) { Thread.currentThread().interrupt(); }
+            }
             if (!desktops.CloseDesktop(owned))
             {
                 Log.warning("CloseDesktop failed after the inspection workers exited (Windows error " //$NON-NLS-1$
@@ -381,7 +387,8 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
 
         private void waitForJob()
         {
-            try { WindowsIsolatedClient.this.wait(20); }
+            // Release runs on the client monitor already; the block makes the held lock visible at the wait.
+            try { synchronized (WindowsIsolatedClient.this) { WindowsIsolatedClient.this.wait(20); } }
             catch (InterruptedException e)
             {
                 Thread.currentThread().interrupt();
