@@ -743,31 +743,41 @@ public class BuildExternalObjectsTool implements IMcpTool
 
     /**
      * Waits for the native build job to END. Neither budget expiry nor an interrupt ends this wait: each
-     * only requests a stop between objects once, and the wait goes on. An observed interrupt is rethrown
-     * after the native end so the caller restores it (I9).
+     * only requests a stop between objects once, and the wait goes on. An observed interrupt is restored and
+     * rethrown after the native end (I9).
      */
     private void awaitNativeEnd(NativeRun run, BuildContext bc, ProgressReporter progress) throws InterruptedException
     {
         boolean interrupted = false;
-        while (true)
+        try
         {
-            try
+            while (true)
             {
-                if (run.awaitEnd(OBSERVE_SLICE_MS))
+                try
                 {
-                    break;
+                    if (run.awaitEnd(OBSERVE_SLICE_MS))
+                    {
+                        break;
+                    }
+                }
+                catch (InterruptedException e)
+                {
+                    interrupted = true;
+                }
+                if ((interrupted || progress.remainingMillis() <= 0) && bc.markStop(interrupted
+                    ? "the build owner was interrupted" : budgetExpired(budgetMs))) //$NON-NLS-1$
+                {
+                    progress.add("Requested a stop between objects (" + bc.stopReason //$NON-NLS-1$
+                        + "); waiting for the object in progress to end."); //$NON-NLS-1$
+                    run.requestStop();
                 }
             }
-            catch (InterruptedException e)
+        }
+        finally
+        {
+            if (interrupted)
             {
-                interrupted = true;
-            }
-            if ((interrupted || progress.remainingMillis() <= 0) && bc.markStop(interrupted
-                ? "the build owner was interrupted" : budgetExpired(budgetMs))) //$NON-NLS-1$
-            {
-                progress.add("Requested a stop between objects (" + bc.stopReason //$NON-NLS-1$
-                    + "); waiting for the object in progress to end."); //$NON-NLS-1$
-                run.requestStop();
+                Thread.currentThread().interrupt();
             }
         }
         if (interrupted)
