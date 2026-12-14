@@ -21,7 +21,8 @@ Callees are collected by walking the target method's own AST.
 Output contract (from formatCallersOutput / formatCalleesOutput):
   Heading:    "## Call Hierarchy: <modulePath> :: <methodName>"
   callers ->  "**Direction:** Callers (who calls this method)"
-              "**Total references found:** <n>"
+              "**Total references found:** <n>", or "at least <n> (...)" when the walk
+              stopped at `limit` with candidate modules unread (exactTotal=true reads all)
               then a table: "| # | Module | Method | Line | Call Code |"
               or "No callers found." when n == 0.
   callees ->  "**Direction:** Callees (what this method calls)"
@@ -621,6 +622,78 @@ def _row_for(text, method):
         _fail("expected exactly ONE row for method %r, got %d in:\n%s"
               % (method, len(hits), (text or "")[:1500]))
     return hits[0]
+
+
+# Two more call sites of Calc.Add in another module: with Calc.Test's own call that is three
+# sites in two candidate modules, enough for the depth-1 walk to stop with a module left unread.
+LIMIT_SOURCE = """
+Процедура Probe1224() Экспорт
+\tCalc.Add(1, 2);
+\tCalc.Add(3, 4);
+КонецПроцедуры
+"""
+
+
+def _single_hop_rows(text):
+    """Data rows of the single-hop table (# | Module | Method | Line | Call Code)."""
+    rows = []
+    for line in (text or "").splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.startswith("|") else []
+        if len(cells) == 5 and cells[0].isdigit():
+            rows.append(cells)
+    return rows
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="write-metadata")
+def test_depth_one_stops_at_the_limit_and_exact_total_walks_every_candidate():
+    """#1224: a depth-1 search ends at the module where `limit` call sites have been found.
+
+    With limit=1 and call sites in two modules, whichever module is read first already fills the
+    limit, so the other one is never read: the header must say the total is only a lower bound
+    ("at least"), never "showing 1 of N" - the tool does not know N. exactTotal=true reads both
+    modules and reports the exact 3; without a limit to reach, the default call is exact too."""
+    _seed(OK_MODULE, LIMIT_SOURCE, "Probe1224")
+    args = {"projectName": PROJECT, "modulePath": CALC, "methodName": "Add", "direction": "callers"}
+
+    stopped = call("get_method_call_hierarchy", dict(args, limit=1))
+    assert_ok(stopped, "callers of Calc.Add with limit=1")
+    assert_contains(stopped.text, "**Total references found:** at least ",
+                    "a walk stopped at the limit reports a lower bound")
+    assert_contains(stopped.text, "exactTotal=true", "the header names the way to the exact count")
+    assert_not_contains(stopped.text, "showing 1 of",
+                        "a stopped walk must not claim to know the total")
+    assert_not_contains(stopped.text, "**Total references found:** at least 3",
+                        "reaching 3 would mean both modules were read")
+    assert len(_single_hop_rows(stopped.text)) == 1, \
+        "limit=1 shows one row, got:\n%s" % (stopped.text or "")[:900]
+
+    exact = call("get_method_call_hierarchy", dict(args, limit=1, exactTotal=True))
+    assert_ok(exact, "callers of Calc.Add with limit=1 and exactTotal")
+    assert_contains(exact.text, "**Total references found:** 3 (showing 1 of 3)",
+                    "exactTotal reads both modules: Calc.Test's call and the two seeded ones")
+
+    whole = call("get_method_call_hierarchy", args)
+    assert_ok(whole, "callers of Calc.Add with the default limit")
+    assert_contains(whole.text, "**Total references found:** 3",
+                    "below the default limit the walk reads everything and the total is exact")
+    assert_not_contains(whole.text, "at least", "nothing was left unread")
+    assert len(_single_hop_rows(whole.text)) == 3, \
+        "three call sites, three rows, got:\n%s" % (whole.text or "")[:900]
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="read")
+def test_exact_total_with_depth_above_one_is_refused():
+    """exactTotal has nothing to make exact once depth>1: there `limit` bounds the walk itself."""
+    r = call("get_method_call_hierarchy", {
+        "projectName": PROJECT, "modulePath": CALC, "methodName": "Add",
+        "direction": "callers", "depth": 2, "exactTotal": True,
+    })
+    message = assert_error(r, "exactTotal with depth 2")
+    assert_error_quality(message, names=["exactTotal", "depth"], suggests=["Drop exactTotal"],
+                         ctx="exactTotal with depth 2")
+    assert_contains(message, "exactTotal=true applies to direction 'callers' with depth 1 only",
+                    "the refusal says where the parameter applies")
+    assert_no_diff("a refused read must not touch the project on disk")
 
 
 @e2e_test(tool="get_method_call_hierarchy", kind="read")

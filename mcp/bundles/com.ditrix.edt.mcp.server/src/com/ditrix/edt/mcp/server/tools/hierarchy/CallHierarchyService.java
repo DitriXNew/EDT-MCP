@@ -6,11 +6,13 @@
 
 package com.ditrix.edt.mcp.server.tools.hierarchy;
 
+import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 
@@ -62,6 +64,7 @@ public final class CallHierarchyService
         String extApiPrefix = HierarchyRequest.normalizeArg(JsonUtils.extractStringArgument(params, HierarchyRequest.KEY_EXT_API_PREFIX));
         int limit = JsonUtils.extractIntArgument(params, McpKeys.LIMIT, 100);
         int depth = JsonUtils.extractIntArgument(params, HierarchyRequest.KEY_DEPTH, HierarchyRequest.DEFAULT_DEPTH);
+        boolean exactTotal = JsonUtils.extractBooleanArgument(params, HierarchyRequest.KEY_EXACT_TOTAL, false);
 
         // methodName is optional (only required for callers/callees); require it manually below
         // after we have parsed and validated direction, so the guard can honour 'outgoing'.
@@ -73,6 +76,7 @@ public final class CallHierarchyService
 
         // Normalize + validate direction/methodName/extApiPrefix/depth; a non-null result is an error JSON.
         RequestArgs request = new RequestArgs(direction, methodName, extApiPrefix, limit, depth);
+        request.exactTotal = exactTotal;
         String validationError = HierarchyRequest.validateRequest(request);
         if (validationError != null)
         {
@@ -88,7 +92,7 @@ public final class CallHierarchyService
 
         if (HierarchyRequest.KEY_CALLERS.equals(request.direction))
         {
-            return findCallers(projectName, modulePath, request.methodName, request.limit);
+            return findCallers(projectName, modulePath, request.methodName, request.limit, request.exactTotal);
         }
         return runOnDisplay(projectName, modulePath, request);
     }
@@ -139,10 +143,13 @@ public final class CallHierarchyService
      * name, parse only those, and match each invocation to this exact method by its resolved
      * feature entry (falling back to the call qualifier when the resolver left entries empty).
      */
-    private String findCallers(String projectName, String modulePath, String methodName, int limit)
+    private String findCallers(String projectName, String modulePath, String methodName, int limit,
+        boolean exactTotal)
     {
-        return runCallerSearch(projectName, modulePath,
-            new RequestArgs(HierarchyRequest.KEY_CALLERS, methodName, null, limit, HierarchyRequest.DEFAULT_DEPTH));
+        RequestArgs request =
+            new RequestArgs(HierarchyRequest.KEY_CALLERS, methodName, null, limit, HierarchyRequest.DEFAULT_DEPTH);
+        request.exactTotal = exactTotal;
+        return runCallerSearch(projectName, modulePath, request);
     }
 
     /**
@@ -213,14 +220,15 @@ public final class CallHierarchyService
             // Capture the host-aware slice executor only after the root has passed validation.
             var readExecutor = transitiveExecutor(projectName);
             TransitiveContext context =
-                new TransitiveContext(ctx.project(), projectName, root.resourceSet, readExecutor, callResolver);
+                new TransitiveContext(ctx.project(), projectName, root.resourceSet, readExecutor, callResolver,
+                    root.initialResources);
             long deadline = CallerExpansion.transitiveDeadlineNanos(callStartedNanos);
             BooleanSupplier expired = () -> System.nanoTime() - deadline >= 0;
 
             CallerNode rootPayload = new CallerNode(modulePath, root.methodName, root.methodUri, 0, root.exported);
             if (request.depth == HierarchyRequest.DEFAULT_DEPTH)
             {
-                return direct.findSingleHopCallers(context, rootPayload, request.limit, expired);
+                return direct.findSingleHopCallers(context, rootPayload, request.limit, request.exactTotal, expired);
             }
             CallGraphTraversal.Node rootNode =
                 new CallGraphTraversal.Node(root.methodUri.toString(), rootPayload, true);
@@ -287,6 +295,7 @@ public final class CallHierarchyService
         // heading should show the method as its module writes it.
         out.methodName = method.getName() != null ? method.getName() : methodName;
         out.resourceSet = method.eResource().getResourceSet();
+        out.initialResources = List.copyOf(out.resourceSet.getResources());
     }
 
     /** Holder for the UI-thread resolution of the method the walk starts from. */
@@ -297,6 +306,7 @@ public final class CallHierarchyService
         URI methodUri;
         String methodName;
         ResourceSet resourceSet;
+        List<Resource> initialResources = List.of();
     }
 
     private static java.util.function.Consumer<Runnable> transitiveExecutor(String projectName)

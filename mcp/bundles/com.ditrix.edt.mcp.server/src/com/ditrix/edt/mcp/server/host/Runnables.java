@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.host;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * Composes the actions that give something back - a lease, a permit, a hold - and are reached from more than one
@@ -32,6 +33,26 @@ public final class Runnables
             if (done.compareAndSet(false, true))
             {
                 action.run();
+            }
+        };
+    }
+
+    /**
+     * Makes an action on a value run at most once, on the first value it is given, whoever calls it and however
+     * often. A later call returns at once, without waiting for the first call's action to end; an action that
+     * failed is not run again.
+     *
+     * @param <T> the type of the value
+     * @param action the action
+     * @return the same action, guarded
+     */
+    public static <T> Consumer<T> once(Consumer<T> action)
+    {
+        AtomicBoolean done = new AtomicBoolean();
+        return value -> {
+            if (done.compareAndSet(false, true))
+            {
+                action.accept(value);
             }
         };
     }

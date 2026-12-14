@@ -106,11 +106,29 @@ final class CallerMatching
     {
         List<IFile> deferred = new ArrayList<>();
         boolean[] cut = { false };
-        ctx.readExecutor.accept(() -> cut[0] = matchChunk(ctx, chunk, byName, found, diag, expired, deferred));
+        ctx.readExecutor.accept(() -> {
+            try
+            {
+                cut[0] = matchChunk(ctx, chunk, byName, found, diag, expired, deferred);
+            }
+            finally
+            {
+                CandidateModules.unloadWalkResources(ctx);
+            }
+        });
         if (!cut[0] && !deferred.isEmpty())
         {
             ctx.preparation.preparePending(ctx.project, expired);
-            ctx.readExecutor.accept(() -> cut[0] = matchChunk(ctx, deferred, byName, found, diag, expired, null));
+            ctx.readExecutor.accept(() -> {
+                try
+                {
+                    cut[0] = matchChunk(ctx, deferred, byName, found, diag, expired, null);
+                }
+                finally
+                {
+                    CandidateModules.unloadWalkResources(ctx);
+                }
+            });
         }
         return cut[0];
     }
