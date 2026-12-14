@@ -175,6 +175,8 @@
           "type": "integer"
         },
         "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -362,6 +364,8 @@
           "type": "boolean"
         },
         "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -625,6 +629,8 @@
           "type": "integer"
         },
         "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -1051,6 +1057,8 @@
           "type": "array"
         },
         "waitSeconds": {
+          "maximum": 25,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -2166,6 +2174,8 @@
           "type": "integer"
         },
         "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -2679,6 +2689,8 @@
           "type": "string"
         },
         "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -2708,6 +2720,8 @@
           "type": "string"
         },
         "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -2996,6 +3010,8 @@
           "type": "string"
         },
         "waitSeconds": {
+          "maximum": 25,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -3345,6 +3361,8 @@
           "type": "string"
         },
         "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -4452,6 +4470,8 @@
           "type": "string"
         },
         "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         },
         "xmlVersion": {
@@ -4515,6 +4535,8 @@
           "type": "string"
         },
         "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -5897,6 +5919,8 @@
         },
         "waitSeconds": {
           "description": "Preview only: how long this call waits before returning a jobId (default 45, accepts 0..45; 0 returns immediately). Poll get_job_status for the preview and contentHash. Refused with confirm=true; confirm runs synchronously under timeout.",
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -6157,6 +6181,8 @@
           "type": "string"
         },
         "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -6295,6 +6321,8 @@
           "type": "string"
         },
         "waitSeconds": {
+          "maximum": 25,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -7776,6 +7804,8 @@
           "type": "boolean"
         },
         "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         }
       },

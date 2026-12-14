@@ -123,7 +123,7 @@ public final class WriteReadinessWait
             MAX_WAIT_SECONDS) == null)
         {
             return KEY_WAIT_SECONDS + " must be an integer from 0 to " + MAX_WAIT_SECONDS + ", but was '" //$NON-NLS-1$ //$NON-NLS-2$
-                + params.get(KEY_WAIT_SECONDS) + "'. Pass 0 to return the jobId at once, or omit it to wait up to " //$NON-NLS-1$
+                + BackgroundJobPolling.asSent(params.get(KEY_WAIT_SECONDS)) + "'. Pass 0 to return the jobId at once, or omit it to wait up to " //$NON-NLS-1$
                 + DEFAULT_WAIT_SECONDS + " seconds in this call."; //$NON-NLS-1$
         }
         return null;

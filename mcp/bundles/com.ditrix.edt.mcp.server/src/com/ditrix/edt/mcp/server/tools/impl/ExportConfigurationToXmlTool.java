@@ -102,7 +102,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             .stringProperty(KEY_OUTPUT_PATH, "XML directory: new, empty or a previous XML export; " //$NON-NLS-1$
                 + "success replaces its entire contents (required)", true) //$NON-NLS-1$
             .integerProperty("waitSeconds", //$NON-NLS-1$
-                "Per-call wait, default 20, integer 0..45; expiry does not cancel export") //$NON-NLS-1$
+                "Per-call wait, default 20, integer 0..45; expiry does not cancel export", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();
     }
 

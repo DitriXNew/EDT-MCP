@@ -42,6 +42,15 @@ interface ScalarProperties<B> extends PropertySink<B>
         return scalar(name, description, "integer", required);
     }
 
+    /** An optional integer with inclusive bounds; the bounds stay on the wire when the description is stripped. */
+    default B integerProperty(String name, String description, int minimum, int maximum)
+    {
+        Map<String, Object> property = PropertySink.definition("integer", description);
+        property.put("minimum", Integer.valueOf(minimum));
+        property.put("maximum", Integer.valueOf(maximum));
+        return addProperty(name, property, false);
+    }
+
     default B numberProperty(String name, String description)
     {
         return scalar(name, description, "number", false);

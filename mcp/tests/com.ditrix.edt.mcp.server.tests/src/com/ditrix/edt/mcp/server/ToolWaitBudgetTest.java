@@ -7,10 +7,14 @@
 package com.ditrix.edt.mcp.server;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.Test;
@@ -19,6 +23,7 @@ import com.ditrix.edt.mcp.server.utils.ToolPreferences;
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.ToolArgumentValidator;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.impl.DebugPauseTool;
 import com.ditrix.edt.mcp.server.tools.impl.StepTool;
 import com.ditrix.edt.mcp.server.tools.impl.WaitForBreakTool;
@@ -26,6 +31,9 @@ import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
+import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /** Guards explicit waits against the transport deadline, including a full admission wait. */
@@ -144,5 +152,73 @@ public class ToolWaitBudgetTest
                 assertTrue(error, error.contains(Integer.toString(refused)));
             }
         }
+    }
+    /**
+     * Every waitSeconds declares 0..max in tools/list, and that max is the one its tool enforces: one second
+     * more is refused by the tool, the max itself is not.
+     */
+    @Test
+    public void everyWaitSecondsDeclaresTheRangeItsToolEnforces()
+    {
+        McpToolRegistry registry = McpToolRegistry.getInstance();
+        new McpServer().registerTools();
+        try
+        {
+            int checked = 0;
+            List<String> problems = new ArrayList<>();
+            for (IMcpTool tool : registry.getAllTools())
+            {
+                JsonObject schema = JsonParser.parseString(tool.getInputSchema()).getAsJsonObject();
+                JsonObject properties = schema.getAsJsonObject("properties"); //$NON-NLS-1$
+                JsonObject wait = properties == null ? null : properties.getAsJsonObject(WAIT); 
+                if (wait == null)
+                {
+                    continue;
+                }
+                assertEquals(tool.getName(), 0, wait.get("minimum").getAsInt()); //$NON-NLS-1$
+                int max = wait.get("maximum").getAsInt(); //$NON-NLS-1$
+                String range = "from 0 to " + max; //$NON-NLS-1$
+                String over = tool.execute(waitArguments(tool.getName(), schema, max + 1));
+                if (!over.contains(range))
+                {
+                    problems.add(tool.getName() + " over the max: " + over); //$NON-NLS-1$
+                }
+                String at = tool.execute(waitArguments(tool.getName(), schema, max));
+                if (at.contains(WAIT + " must be")) //$NON-NLS-1$
+                {
+                    problems.add(tool.getName() + " at the max: " + at); //$NON-NLS-1$
+                }
+                checked++;
+            }
+            assertTrue(String.join("\n", problems), problems.isEmpty()); //$NON-NLS-1$
+            assertTrue("waitSeconds tools found: " + checked, checked >= 16); //$NON-NLS-1$
+        }
+        finally
+        {
+            registry.clear();
+        }
+    }
+
+    /** Arguments a tool checks before its wait. */
+    private static final Map<String, Map<String, String>> REACH_THE_WAIT_CHECK = Map.of(
+        "get_comparison_node", Map.of("objectFqn", "Catalog.Absent")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    private static final String WAIT = "waitSeconds"; //$NON-NLS-1$
+
+    /** The wait plus a placeholder for each required argument; a wait that needs a readiness wait gets one. */
+    private static Map<String, String> waitArguments(String tool, JsonObject schema, int seconds)
+    {
+        Map<String, String> arguments = new HashMap<>(REACH_THE_WAIT_CHECK.getOrDefault(tool, Map.of()));
+        JsonArray required = schema.getAsJsonArray("required"); //$NON-NLS-1$
+        if (required != null)
+        {
+            required.forEach(name -> arguments.putIfAbsent(name.getAsString(), "Absent")); //$NON-NLS-1$
+        }
+        if (schema.getAsJsonObject("properties").has(WriteReadinessWait.KEY)) //$NON-NLS-1$
+        {
+            arguments.put(WriteReadinessWait.KEY, "1"); //$NON-NLS-1$
+        }
+        arguments.put(WAIT, Integer.toString(seconds));
+        return arguments;
     }
 }
