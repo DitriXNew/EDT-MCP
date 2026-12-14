@@ -712,20 +712,19 @@ public class CleanProjectTool implements IMcpTool
         }
     }
 
-    private static void cleanupScope(RestartScope scope, LongSupplier budget)
+    /** Whether the scope's cleanup finished within the budget; an interrupted owner does not wait for it. */
+    private static boolean cleanupScope(RestartScope scope, LongSupplier budget)
     {
         boolean interrupted = Thread.currentThread().isInterrupted();
         try
         {
             CountDownLatch cleaned = PLATFORM.cleanup(scope::cleanup);
-            if (!interrupted)
-            {
-                cleaned.await(budget.getAsLong(), TimeUnit.MILLISECONDS);
-            }
+            return !interrupted && cleaned.await(budget.getAsLong(), TimeUnit.MILLISECONDS);
         }
         catch (InterruptedException e)
         {
             interrupted = true;
+            return false;
         }
         finally
         {
