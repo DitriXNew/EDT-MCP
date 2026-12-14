@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
@@ -107,7 +108,7 @@ public final class SpreadsheetRenameRepair implements IRenameRefactoringContribu
         private final List<IProject> planningDependents;
         private volatile RefactoringSettings settings;
         private final AtomicBoolean attached = new AtomicBoolean();
-        private volatile List<Entry> entries = List.of();
+        private final AtomicReference<List<Entry>> entries = new AtomicReference<>(List.of());
 
         private Scope(IProject project, MdObject original, long ownerId,
             java.util.function.Function<IProject, Collection<IProject>> findDependents,
@@ -134,7 +135,7 @@ public final class SpreadsheetRenameRepair implements IRenameRefactoringContribu
 
         void arm(List<Entry> entries)
         {
-            this.entries = List.copyOf(entries);
+            this.entries.set(List.copyOf(entries));
         }
 
         @Override
@@ -219,7 +220,7 @@ public final class SpreadsheetRenameRepair implements IRenameRefactoringContribu
             {
                 return;
             }
-            for (Entry entry : scope.entries)
+            for (Entry entry : scope.entries.get())
             {
                 // Native LTK pre-operations may already have written BSL reference updates.
                 // Never veto the main rename here. All disk verification ran before perform().

@@ -11,6 +11,7 @@ import java.util.function.Supplier;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
 
@@ -236,7 +237,7 @@ public final class ReadToolExecution
     private static final class ReadAttempt
     {
         volatile String json;
-        volatile Exception failure;
+        final AtomicReference<Exception> failure = new AtomicReference<>();
         Exception restartArtifact;
         String lifecycleEvidence;
         volatile boolean skipped;
@@ -261,22 +262,23 @@ public final class ReadToolExecution
             }
             catch (Exception e)
             {
-                attempt.failure = e;
+                attempt.failure.set(e);
             }
         });
-        if (attempt.failure != null)
+        Exception failure = attempt.failure.get();
+        if (failure != null)
         {
-            String reason = PlatformFailures.restartReason(attempt.failure, settleProject, evidence);
-            Refusals.log(logContext, attempt.failure, reason);
+            String reason = PlatformFailures.restartReason(failure, settleProject, evidence);
+            Refusals.log(logContext, failure, reason);
             if (reason != null)
             {
-                attempt.restartArtifact = attempt.failure;
+                attempt.restartArtifact = failure;
                 // A known stack signature alone must not become evidence for a stackless retry.
-                if (PlatformFailures.isStacklessNpe(attempt.failure)) { attempt.lifecycleEvidence = reason; }
+                if (PlatformFailures.isStacklessNpe(failure)) { attempt.lifecycleEvidence = reason; }
             }
             else
             {
-                attempt.json = failureJson.apply(attempt.failure);
+                attempt.json = failureJson.apply(failure);
             }
         }
         return attempt;
