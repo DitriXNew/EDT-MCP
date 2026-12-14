@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.problems;
 
+import com.ditrix.edt.mcp.server.ActivatorSwap;
 import com.ditrix.edt.mcp.server.tools.impl.GetProjectErrorsTool;
 
 import static org.junit.Assert.assertEquals;
@@ -32,6 +33,7 @@ import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
 import com.e1c.g5.v8.dt.check.settings.CheckUid;
 import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
 import com.ditrix.edt.mcp.server.tools.problems.ProblemMarkers.ErrorInfo;
+import com.ditrix.edt.mcp.server.utils.MarkerIndexFixture;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.google.gson.JsonObject;
@@ -252,6 +254,79 @@ public class GetProjectErrorsPagingTest
     }
 
     @Test
+    public void testASeverityNarrowedWalkStillCountsTheOtherSeverities()
+    {
+        IProject p = openProject("P"); //$NON-NLS-1$
+        MarkerIndexFixture index = new MarkerIndexFixture(markerIn(p, MarkerSeverity.MINOR, "SU1"), //$NON-NLS-1$
+            markerIn(p, MarkerSeverity.MINOR, "SU2"), markerIn(p, MarkerSeverity.TRIVIAL, "SU3")); //$NON-NLS-1$ //$NON-NLS-2$
+        ProblemMarkers.CollectContext context = context(MarkerSeverity.MAJOR, 100, 0);
+
+        Map<IProject, List<Marker>> narrowed =
+            MarkerRows.groupMarkersByProject(index.manager(), "P", p, MarkerSeverity.MAJOR); //$NON-NLS-1$
+        assertTrue(ProblemMarkers.collectErrors(narrowed, null, context).isEmpty());
+        assertEquals(0, context.total());
+        assertTrue("the narrowed walk holds no other severity to count", //$NON-NLS-1$
+            ProblemMarkers.countOtherSeverities(narrowed, null, context).isEmpty());
+
+        Map<MarkerSeverity, Integer> expected = new EnumMap<>(MarkerSeverity.class);
+        expected.put(MarkerSeverity.MINOR, 2);
+        expected.put(MarkerSeverity.TRIVIAL, 1);
+        assertEquals(expected, ProblemMarkers.countOtherSeverities(
+            MarkerRows.otherSeveritiesScope(index.manager(), "P", p, MarkerSeverity.MAJOR, narrowed), null, context)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnEmptySeverityAnswerCountsTheOtherLevelsThroughTheReport() throws Exception
+    {
+        IProject p = openProject("P"); //$NON-NLS-1$
+        MarkerIndexFixture index = new MarkerIndexFixture(markerIn(p, MarkerSeverity.MINOR, "SU1"), //$NON-NLS-1$
+            markerIn(p, MarkerSeverity.TRIVIAL, "SU2")); //$NON-NLS-1$
+        try (ActivatorSwap swap = ActivatorSwap.install(a -> when(a.getMarkerManager()).thenReturn(index.manager())))
+        {
+            // The page is read narrowed to MAJOR by the index; the note must count the other levels anyway.
+            String md = ProjectProblems.getProjectErrors(null, "major", null, Collections.<String> emptyList(), //$NON-NLS-1$
+                100, false, false, Collections.<String> emptyList(), 0);
+            assertTrue(md, md.contains("Nothing has severity MAJOR, but 2 problem(s)")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testTheIndexedWalkGivesTheRowsAndTotalOfTheFullWalk()
+    {
+        IProject p = openProject("P"); //$NON-NLS-1$
+        IProject q = openProject("Q"); //$NON-NLS-1$
+        // EDT reads the projects' marker storages one after another, so a project's markers come together.
+        MarkerIndexFixture index = new MarkerIndexFixture(markerIn(q, MarkerSeverity.MINOR, "SU1"), //$NON-NLS-1$
+            markerIn(q, MarkerSeverity.MAJOR, "SU4"), markerIn(p, MarkerSeverity.MAJOR, "SU2"), //$NON-NLS-1$ //$NON-NLS-2$
+            markerIn(p, MarkerSeverity.MINOR, "SU3"), markerIn(p, MarkerSeverity.MAJOR, "SU5"), //$NON-NLS-1$ //$NON-NLS-2$
+            markerIn(p, MarkerSeverity.TRIVIAL, "SU6")); //$NON-NLS-1$
+        List<MarkerSeverity> severities = new ArrayList<>(Arrays.asList(MarkerSeverity.values()));
+        severities.add(null);
+
+        for (IProject project : Arrays.asList(p, q, null))
+        {
+            String name = project != null ? project.getName() : null;
+            for (MarkerSeverity severity : severities)
+            {
+                for (int offset : new int[] {0, 1})
+                {
+                    // The full walk as before: every marker, the name check, and the filters of the context.
+                    ProblemMarkers.CollectContext full = context(severity, 2, offset);
+                    List<ErrorInfo> fullRows = ProblemMarkers.collectErrors(
+                        MarkerRows.groupMarkersByProject(index.manager(), name, null, null), null, full);
+                    ProblemMarkers.CollectContext indexed = context(severity, 2, offset);
+                    List<ErrorInfo> indexedRows = ProblemMarkers.collectErrors(
+                        MarkerRows.groupMarkersByProject(index.manager(), name, project, severity), null, indexed);
+
+                    String at = name + "/" + severity + "@" + offset; //$NON-NLS-1$ //$NON-NLS-2$
+                    assertEquals(at, codes(fullRows), codes(indexedRows));
+                    assertEquals(at, full.total(), indexed.total());
+                }
+            }
+        }
+    }
+
+    @Test
     public void testTheOtherSeveritiesNoteNamesEachLevelAndTheRemedy()
     {
         Map<MarkerSeverity, Integer> counts = new EnumMap<>(MarkerSeverity.class);
@@ -448,6 +523,21 @@ public class GetProjectErrorsPagingTest
         IProject project = mock(IProject.class);
         when(project.getName()).thenReturn(name);
         return project;
+    }
+
+    private static IProject openProject(String name)
+    {
+        IProject project = project(name);
+        when(project.exists()).thenReturn(true);
+        when(project.isOpen()).thenReturn(true);
+        return project;
+    }
+
+    private static Marker markerIn(IProject project, MarkerSeverity severity, String checkCode)
+    {
+        Marker marker = marker(severity, checkCode);
+        when(marker.getProject()).thenReturn(project);
+        return marker;
     }
 
     private static List<ErrorInfo> rows(int count, String message)

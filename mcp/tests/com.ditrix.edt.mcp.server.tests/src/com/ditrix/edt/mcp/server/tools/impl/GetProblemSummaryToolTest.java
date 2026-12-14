@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.ActivatorSwap;
 import com.ditrix.edt.mcp.server.tools.problems.ProblemFields;
 
 import static org.junit.Assert.assertEquals;
@@ -40,6 +41,8 @@ import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.impl.GetProblemSummaryTool.GroupBy;
 import com.ditrix.edt.mcp.server.tools.impl.GetProblemSummaryTool.SummaryRow;
+import com.ditrix.edt.mcp.server.utils.MarkerIndexFixture;
+import com.ditrix.edt.mcp.server.utils.MarkerRows;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -375,6 +378,38 @@ public class GetProblemSummaryToolTest
     }
 
     @Test
+    public void testTheIndexedWalkKeepsTheSummaryRowsAndTheOtherSeverities()
+    {
+        IProject project = project("P"); //$NON-NLS-1$
+        when(project.isOpen()).thenReturn(true);
+        MarkerIndexFixture index = new MarkerIndexFixture(marker(project, MarkerSeverity.MAJOR, "SU1"), //$NON-NLS-1$
+            marker(project, MarkerSeverity.MINOR, "SU2"), marker(project, MarkerSeverity.MAJOR, "SU3")); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<IProject, List<Marker>> full = MarkerRows.groupMarkersByProject(index.manager(), "P", null, null); //$NON-NLS-1$
+        for (MarkerSeverity severity : MarkerSeverity.values())
+        {
+            Map<IProject, List<Marker>> narrowed =
+                MarkerRows.groupMarkersByProject(index.manager(), "P", project, severity); //$NON-NLS-1$
+            assertEquals(severity.name(),
+                checkCodes(GetProblemSummaryTool.collectRows(full, null, severity, null,
+                    Collections.<String> emptySet(), null, null, false)),
+                checkCodes(GetProblemSummaryTool.collectRows(narrowed, null, severity, null,
+                    Collections.<String> emptySet(), null, null, false)));
+        }
+
+        // CRITICAL leaves nothing: the note counts the other levels of the whole walk, not of the narrowed one.
+        Map<IProject, List<Marker>> critical =
+            MarkerRows.groupMarkersByProject(index.manager(), "P", project, MarkerSeverity.CRITICAL); //$NON-NLS-1$
+        assertTrue(critical.isEmpty());
+        List<SummaryRow> unfiltered = GetProblemSummaryTool.collectRows(
+            MarkerRows.otherSeveritiesScope(index.manager(), "P", project, MarkerSeverity.CRITICAL, critical), //$NON-NLS-1$
+            null, null, null, Collections.<String> emptySet(), null, null, false);
+        Map<MarkerSeverity, Integer> expected = new EnumMap<>(MarkerSeverity.class);
+        expected.put(MarkerSeverity.MAJOR, 2);
+        expected.put(MarkerSeverity.MINOR, 1);
+        assertEquals(expected, GetProblemSummaryTool.severityCounts(unfiltered, MarkerSeverity.CRITICAL));
+    }
+
+    @Test
     public void testCollectRowsKeepsTheSeverityAndFlagsAnUnresolvedPresentation()
     {
         IProject project = project("P"); //$NON-NLS-1$
@@ -510,6 +545,21 @@ public class GetProblemSummaryToolTest
         assertEquals("", GetProblemSummaryTool.filterLine(null, null, null, Collections.<String> emptyList())); //$NON-NLS-1$
     }
 
+    @Test
+    public void testAnEmptySeverityAnswerCountsTheOtherLevelsOfTheUnnarrowedScope() throws Exception
+    {
+        IProject p = project("P"); //$NON-NLS-1$
+        when(p.isOpen()).thenReturn(true);
+        MarkerIndexFixture index = new MarkerIndexFixture(marker(p, MarkerSeverity.MAJOR, "SU1"), //$NON-NLS-1$
+            marker(p, MarkerSeverity.MINOR, "SU2")); //$NON-NLS-1$
+        try (ActivatorSwap swap = ActivatorSwap.install(a -> when(a.getMarkerManager()).thenReturn(index.manager())))
+        {
+            // The rows are read narrowed to CRITICAL by the index; the note must count the other levels anyway.
+            String md = new GetProblemSummaryTool().execute(params("severity", "CRITICAL")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(md, md.contains("Nothing has severity CRITICAL, but 2 problem(s)")); //$NON-NLS-1$
+        }
+    }
+
     private static List<SummaryRow> rows(int count, String checkId, MarkerSeverity severity, String modulePath,
         String presentation)
     {
@@ -545,6 +595,16 @@ public class GetProblemSummaryToolTest
         when(project.getName()).thenReturn(name);
         when(project.exists()).thenReturn(true);
         return project;
+    }
+
+    private static List<String> checkCodes(List<SummaryRow> rows)
+    {
+        List<String> codes = new ArrayList<>();
+        for (SummaryRow row : rows)
+        {
+            codes.add(row.checkCode);
+        }
+        return codes;
     }
 
     private static Map<String, String> params(String... keyValues)

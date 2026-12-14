@@ -163,8 +163,10 @@ public final class ProjectProblems
 
             final Set<String> finalObjects = scanFilterVariants(objects, exactScope);
 
-            Map<IProject, List<Marker>> markersByProject =
-                MarkerRows.groupMarkersByProject(markerManager, projectName);
+            IProject indexProject = MarkerRows.indexProject(projectName);
+            Set<String> moduleIds = MarkerRows.moduleObjectIds(indexProject, modulePaths);
+            Map<IProject, List<Marker>> markersByProject = MarkerRows.groupMarkersByProject(markerManager,
+                projectName, indexProject, finalSeverityFilter, moduleIds);
 
             // Markers whose presentation could not be resolved even inside a transaction.
             // They are NOT dropped, but they are surfaced differently depending on context,
@@ -187,7 +189,8 @@ public final class ProjectProblems
             if (collectContext.total() == 0)
             {
                 ProblemTable.appendNoErrorsSection(md, projectName, severity, objects, ProblemFields.PARAM_OBJECTS, modulePaths);
-                ProblemMarkers.appendOtherSeverities(md, markersByProject, bmModelManager, collectContext);
+                ProblemMarkers.appendOtherSeverities(md, MarkerRows.otherSeveritiesScope(markerManager, projectName,
+                    indexProject, finalSeverityFilter, markersByProject, moduleIds), bmModelManager, collectContext);
             }
             else
             {

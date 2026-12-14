@@ -370,7 +370,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         ICheckRepository checkRepository, IProject project, String checkId, String modulePath, int line)
     {
         List<MarkerMatch> matches = new ArrayList<>();
-        markerManager.markers().forEach(marker -> {
+        MarkerRows.indexedMarkers(markerManager, project, null).forEach(marker -> {
             IProject markerProject = marker.getProject();
             if (markerProject == null || !markerProject.equals(project))
             {

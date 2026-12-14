@@ -980,6 +980,29 @@ def test_severity_that_leaves_nothing_names_the_other_levels():
     assert_contains(r.text, "omit severity", "the remedy is named")
 
 
+@e2e_test(tool="get_project_errors", kind="write-metadata")
+def test_exact_address_severity_that_leaves_nothing_names_the_other_levels():
+    """The objectFqns path keeps #918 too: the empty page names the problems at the other levels.
+
+    The rows of a severity-filtered call are read narrowed to that severity (#1226), so the note has to
+    be counted over the unnarrowed scope - a note taken from the narrowed rows would always be empty.
+    """
+    _seed_bsl_error_and_wait()
+    unfiltered = call("get_project_errors", {"projectName": PROJECT, "objectFqns": [EN_MODULE_OWNER]})
+    assert_ok(unfiltered, "the seeded module's address without a severity filter")
+    count = (unfiltered.structured or {}).get("problemsTotal")
+    if not isinstance(count, int) or count < 1:
+        _fail("the seeded module must hold problems, with problemsTotal: %r" % (unfiltered.structured,))
+
+    r = call("get_project_errors", {"projectName": PROJECT, "objectFqns": [EN_MODULE_OWNER],
+                                    "severity": "NONE"})
+    assert_ok(r, "the seeded module's address at severity NONE")
+    _assert_verdicts(r, resolved=[EN_MODULE_OWNER], not_found=[], unsupported=[])
+    assert_contains(_report(r), "Nothing has severity NONE, but %d problem(s)" % count,
+                    "the empty answer names the problems at the other levels")
+    assert_contains(_report(r), "omit severity", "the remedy is named")
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # NEGATIVE MATRIX
 # ──────────────────────────────────────────────────────────────────────────────
