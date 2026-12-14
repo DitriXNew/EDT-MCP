@@ -2,6 +2,7 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import com._1c.g5.v8.dt.bm.xtext.BmAwareResourceSetProvider;
@@ -124,35 +125,35 @@ public final class EdtAccess
 
     public interface Services extends Projects, Applications, EdtValidationServices, Editors, Integration { }
 
-    private static volatile Supplier<Services> provider = () -> null;
+    private static final AtomicReference<Supplier<Services>> PROVIDER = new AtomicReference<>(() -> null);
 
     public static void install(Supplier<Services> source)
     {
-        provider = source;
+        PROVIDER.set(source);
     }
 
     public static Projects projects()
     {
-        return provider.get();
+        return PROVIDER.get().get();
     }
 
     public static Applications applications()
     {
-        return provider.get();
+        return PROVIDER.get().get();
     }
 
     public static EdtValidationServices validation()
     {
-        return provider.get();
+        return PROVIDER.get().get();
     }
 
     public static Editors editors()
     {
-        return provider.get();
+        return PROVIDER.get().get();
     }
 
     public static Integration integration()
     {
-        return provider.get();
+        return PROVIDER.get().get();
     }
 }
