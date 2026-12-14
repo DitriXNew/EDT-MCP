@@ -657,7 +657,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         final String projectName;
         final Path location;
         final long startedAt;
-        private volatile BackgroundJobs jobs;
+        private final AtomicReference<BackgroundJobs> jobs = new AtomicReference<>();
         private volatile String jobId;
 
         ImportClaim(String projectName, Path location, long startedAt)
@@ -675,7 +675,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
 
         void attach(BackgroundJobs registry, String id)
         {
-            jobs = registry;
+            jobs.set(registry);
             jobId = id;
         }
 
@@ -686,7 +686,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
          */
         boolean isStale()
         {
-            BackgroundJobs registry = jobs;
+            BackgroundJobs registry = jobs.get();
             String id = jobId;
             if (registry == null || id == null)
             {
