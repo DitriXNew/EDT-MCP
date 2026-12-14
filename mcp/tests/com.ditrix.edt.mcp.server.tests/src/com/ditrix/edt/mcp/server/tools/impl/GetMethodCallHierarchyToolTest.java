@@ -804,18 +804,33 @@ public class GetMethodCallHierarchyToolTest
     @Test
     public void testPrefilterOnAPoolKeepsTheExaminedFilesAPrefixWhenTheBudgetRunsOut()
     {
-        java.util.List<Integer> files = java.util.stream.IntStream.range(0, 1000).boxed().toList();
-        java.util.concurrent.atomic.AtomicInteger checks = new java.util.concurrent.atomic.AtomicInteger();
-        byte[] verdicts = CandidateModules.prefilterInOrder(files, i -> "Call();", //$NON-NLS-1$
-            text -> true, () -> checks.incrementAndGet() > 100, 4);
-        int examined = 0;
-        while (examined < verdicts.length && verdicts[examined] == CandidateModules.PREFILTER_MENTIONS)
-        {
-            examined++;
-        }
-        // Batch 0 may start last and examine nothing; the rule is only that nothing after a gap is examined.
-        assertTrue("the budget cut the walk", examined < verdicts.length); //$NON-NLS-1$
-        for (int i = examined; i < verdicts.length; i++)
+        // File 0 is held in its read until file 64 (the next batch, on another thread) has been read;
+        // reading file 64 also ends the budget. So batch 1 has a verdict while batch 0 stops at file 1.
+        int later = 64;
+        java.util.List<Integer> files = java.util.stream.IntStream.range(0, 200).boxed().toList();
+        java.util.concurrent.CountDownLatch laterRead = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean expired = new java.util.concurrent.atomic.AtomicBoolean();
+        byte[] verdicts = CandidateModules.prefilterInOrder(files, i -> {
+            if (i == 0)
+            {
+                try
+                {
+                    assertTrue("file 64 read on another thread", laterRead.await(10, java.util.concurrent.TimeUnit.SECONDS)); //$NON-NLS-1$
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            else if (i == later)
+            {
+                expired.set(true);
+                laterRead.countDown();
+            }
+            return "Call();"; //$NON-NLS-1$
+        }, text -> true, expired::get, 4);
+        assertEquals(CandidateModules.PREFILTER_MENTIONS, verdicts[0]);
+        for (int i = 1; i < verdicts.length; i++)
         {
             assertEquals("file " + i, CandidateModules.PREFILTER_NOT_EXAMINED, verdicts[i]); //$NON-NLS-1$
         }
