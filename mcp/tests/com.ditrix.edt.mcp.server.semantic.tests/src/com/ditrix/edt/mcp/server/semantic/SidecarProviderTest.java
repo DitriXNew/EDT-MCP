@@ -1667,7 +1667,7 @@ public class SidecarProviderTest {
             var slot = queryField.get(provider);
             var sidecarField = slot.getClass().getDeclaredField("process");
             sidecarField.setAccessible(true);
-            var sidecar = (SidecarProcess) sidecarField.get(slot);
+            var sidecar = (SidecarProcess) ((AtomicReference<?>) sidecarField.get(slot)).get();
             var processField = SidecarProcess.class.getDeclaredField("process");
             processField.setAccessible(true);
             var child = (Process) processField.get(sidecar);
