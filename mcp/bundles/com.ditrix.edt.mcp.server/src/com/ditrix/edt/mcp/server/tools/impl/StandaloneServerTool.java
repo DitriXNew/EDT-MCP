@@ -757,7 +757,7 @@ public class StandaloneServerTool implements IMcpTool
         result.put(KEY_STATE, stateOf(state));
         if (liveLaunch != null)
         {
-            result.put(KEY_LIVE_LAUNCH, liveLaunch.booleanValue());
+            result.put(KEY_LIVE_LAUNCH, liveLaunch);
         }
         // processAlive is reported only for a process whose id was actually read: a stale STARTED
         // server whose launch is gone may still have a live ibsrv nobody can name.

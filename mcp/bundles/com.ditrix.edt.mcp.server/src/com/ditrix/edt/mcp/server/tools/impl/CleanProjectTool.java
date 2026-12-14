@@ -1463,7 +1463,7 @@ public class CleanProjectTool implements IMcpTool
             appendRestartStates(result);
             if (restartJobsFinished != null)
             {
-                result.put("restartJobsFinished", restartJobsFinished.booleanValue()); //$NON-NLS-1$
+                result.put("restartJobsFinished", restartJobsFinished); //$NON-NLS-1$
             }
             if (PHASE_LIFECYCLE.equals(phase) || !recoveryAttempted.isEmpty())
             {
