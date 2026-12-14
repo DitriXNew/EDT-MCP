@@ -40,21 +40,21 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
 
     // A bare registry has no preference store. The registrar binds the live policy before
     // publishing the built-ins, including when the bridge starts without an HTTP listener.
-    private volatile ToolPolicy policy = new ToolPolicy()
+    private final AtomicReference<ToolPolicy> currentPolicy = new AtomicReference<>(new ToolPolicy()
     {
         @Override public Set<String> getDisabledTools() { return Set.copyOf(DEFAULT_DISABLED); }
         @Override public boolean storedProgressiveDisclosure() { return false; }
-    };
+    });
 
     /** Binds the settings source, without resolving the launch preset or reading the store. */
     public void setPolicy(ToolPolicy policy)
     {
-        this.policy = java.util.Objects.requireNonNull(policy);
+        currentPolicy.set(java.util.Objects.requireNonNull(policy));
     }
 
     ToolPolicy policy()
     {
-        return policy;
+        return currentPolicy.get();
     }
 
     private McpToolRegistry()
@@ -163,7 +163,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
     public Collection<IMcpTool> getEnabledTools()
     {
         if (HostKind.current() == HostKind.HEADLESS) { return getAllTools(); }
-        Set<String> disabled = policy.getDisabledTools();
+        Set<String> disabled = policy().getDisabledTools();
         if (disabled.isEmpty())
         {
             return getAllTools();
@@ -216,7 +216,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
         IMcpTool tool = getTool(name);
         return tool != null
             && (HostKind.current() == HostKind.HEADLESS
-                || !policy.getDisabledTools().contains(tool.getName()));
+                || !policy().getDisabledTools().contains(tool.getName()));
     }
     
     /**
