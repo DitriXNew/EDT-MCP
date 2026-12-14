@@ -90,6 +90,7 @@ public class TextTemplateSearchTest
         {
             search.visit(file);
         }
+        search.finish();
         return search;
     }
 
@@ -174,6 +175,7 @@ public class TextTemplateSearchTest
         search.visit(file("Reports/Gone/Templates/Запрос/Template.txt", "needle"));
         search.visit(file("Arbitrary/Отчет/Templates/Запрос/Template.txt", "needle"));
         search.visit(file(REPORT, "needle"));
+        search.finish();
         assertEquals(List.of(REPORT), List.copyOf(search.getMatchCountByFile().keySet()));
         assertEquals(6, search.getTextTemplates().getBytesRead());
         assertEquals(0, search.getTextTemplates().getOversizedFiles());
@@ -188,6 +190,7 @@ public class TextTemplateSearchTest
         ResourceTextSearch search = ResourceTextSearch.withTextTemplates(Pattern.compile("needle"),
             null, null, 10, 0, true, path -> TextTemplateSearch.isTextTemplate((MetadataScope)null, path));
         search.visit(file(REPORT, "needle"));
+        search.finish();
         assertEquals(1, search.getSkippedFiles());
         assertEquals(0, search.getTextTemplates().getBytesRead());
         assertEquals(0, search.getTotalMatches());
@@ -271,6 +274,7 @@ public class TextTemplateSearchTest
         assertEquals(0, checked[0]);
         search.visit(file(REPORT, "needle"));
         search.visit(file("Reports/R/Templates/T/Template.txt", "needle"));
+        search.finish();
         assertEquals(2, checked[0]);
         assertEquals(1, search.getTotalMatches());
         assertEquals(6, search.getTextTemplates().getBytesRead());
@@ -369,6 +373,7 @@ public class TextTemplateSearchTest
             null, null, 10, 0, true);
         search.visit(file(REPORT, "needle")); //$NON-NLS-1$
         search.visit(file("CommonModules/A/Module.bsl", "needle\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        search.finish();
         assertEquals(1, search.getTotalMatches());
         assertEquals(List.of("CommonModules/A/Module.bsl"), //$NON-NLS-1$
             List.copyOf(search.getMatchCountByFile().keySet()));
@@ -509,6 +514,7 @@ public class TextTemplateSearchTest
             search.visit(full);
         }
         search.visit(file("CommonTemplates/Last/Template.txt", "absent")); //$NON-NLS-1$ //$NON-NLS-2$
+        search.finish();
         assertFalse(search.isComplete());
         assertEquals(1, search.getTextTemplates().getOversizedFiles());
         assertEquals(1, search.getTextTemplates().getBudgetSkippedFiles());
@@ -523,6 +529,7 @@ public class TextTemplateSearchTest
         }
         // The template budget must not stop the BSL walk.
         search.visit(file("CommonModules/Last/Module.bsl", "absent")); //$NON-NLS-1$ //$NON-NLS-2$
+        search.finish();
         assertEquals(1, search.getTotalMatches());
     }
 

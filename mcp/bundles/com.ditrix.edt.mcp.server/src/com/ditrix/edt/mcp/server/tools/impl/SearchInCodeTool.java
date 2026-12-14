@@ -325,7 +325,7 @@ public class SearchInCodeTool implements IMcpTool
     {
         try
         {
-            srcFolder.accept(search);
+            search.scan(srcFolder);
         }
         catch (RegexBudget.Stopped stopped)
         {

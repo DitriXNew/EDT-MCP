@@ -21,6 +21,7 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IResourceVisitor;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.OperationCanceledException;
 
 import com.ditrix.edt.mcp.server.host.Log;
 
@@ -28,8 +29,9 @@ import com.ditrix.edt.mcp.server.host.Log;
  * The one line-by-line text scanner over a project's {@code src/} tree, shared by the
  * full-text search tools ({@code search_in_code} over {@code *.bsl} and opt-in text templates,
  * {@code search_in_dcs}
- * over {@code *.dcs}). It is a resource visitor: walk a folder with
- * {@code folder.accept(search)} and read the result back from the accessors.
+ * over {@code *.dcs}). Run it with {@link #scan(IResource)} and read the result back from the accessors:
+ * the walk picks the files, then they are read and matched on a bounded pool ({@link InOrderPool}) and
+ * merged in walk order, so the result is the one a serial walk gives.
  * <p>
  * <b>Display path.</b> Every file is identified by its project-relative path with the leading
  * {@code src/} removed (e.g. {@code Reports/Stock/Templates/Main/Template.dcs}). The same string
@@ -117,8 +119,10 @@ public final class ResourceTextSearch implements IResourceVisitor
     }
 
     private final Pattern pattern;
-    private RegexBudget budget;
     private java.util.function.LongSupplier regexClock = System::nanoTime;
+    private int threads = InOrderPool.defaultThreads();
+    /** The files the walk picked, in walk order; read and matched by {@link #scan(IResource)}. */
+    private final List<Candidate> candidates = new ArrayList<>();
     private final String extension;
     private final PathMask fileMask;
     private final String folderPrefix;
@@ -237,14 +241,77 @@ public final class ResourceTextSearch implements IResourceVisitor
         return this;
     }
 
+    /** Test seam: the number of pool threads that read and match the files. */
+    ResourceTextSearch threads(int count)
+    {
+        threads = count;
+        return this;
+    }
+
+    /** A file the walk picked. */
+    private record Candidate(IFile file, String displayPath, boolean template)
+    {
+    }
+
+    /**
+     * One file read and matched on a pool thread: the matched line indexes, and the lines when details may be
+     * needed. A template is not read there ({@link #TEMPLATE}): its budget is shared and counted in walk order.
+     */
+    private record FileScan(List<String> lines, int[] matchedLines, Exception failure)
+    {
+    }
+
+    private static final FileScan TEMPLATE = new FileScan(null, null, null);
+
+    /**
+     * Walks {@code folder}, then reads and matches the picked files on the pool and merges them in walk order. A
+     * regex that exceeds its per-line budget throws {@link RegexBudget.Stopped}; an interrupt of the calling
+     * thread stops the scan with {@link #wasInterrupted()} and keeps what was merged before it.
+     *
+     * @param folder the folder to scan, usually the project's {@code src}
+     * @throws CoreException when the walk fails
+     */
+    public void scan(IResource folder) throws CoreException
+    {
+        folder.accept(this);
+        finish();
+    }
+
+    /**
+     * Reads and matches the files visited since the last call, as {@link #scan(IResource)} does after its walk;
+     * for a caller that visits files itself.
+     */
+    public void finish()
+    {
+        List<Candidate> picked = List.copyOf(candidates);
+        candidates.clear();
+        if (interrupted || picked.isEmpty())
+        {
+            return;
+        }
+        java.util.function.Consumer<Runnable> inReadScope = ProjectRestartEvidence.propagateReadScope(Runnable::run);
+        try
+        {
+            InOrderPool.forEachInOrder(picked, candidate -> {
+                if (candidate.template())
+                {
+                    return TEMPLATE;
+                }
+                FileScan[] scanned = new FileScan[1];
+                inReadScope.accept(() -> scanned[0] = readAndMatch(candidate));
+                return scanned[0];
+            }, () -> false, threads, "MCP-text-search", //$NON-NLS-1$
+                (i, scanned) -> merge(picked.get(i), scanned));
+        }
+        catch (OperationCanceledException cancelled)
+        {
+            interrupted = true;
+        }
+    }
+
     @Override
     public boolean visit(IResource resource) throws CoreException
     {
-        // Per line, so reading and decoding a large project's files never count as matching (#1267).
-        if (budget == null && (pattern.flags() & Pattern.LITERAL) == 0)
-        {
-            budget = RegexBudget.perInput(regexClock);
-        }
         if (Thread.currentThread().isInterrupted())
         {
             interrupted = true;
@@ -286,73 +353,145 @@ public final class ResourceTextSearch implements IResourceVisitor
             {
                 return false; // Not a TextDocument in this owner's metadata: consume no read budget.
             }
-            searchInFile((IFile)resource, displayPath, template);
+            candidates.add(new Candidate((IFile)resource, displayPath, template));
         }
-        catch (RegexBudget.Stopped stopped)
+        catch (Exception e) // NOSONAR a failed template check skips the file and is reported, never thrown
         {
-            throw stopped;
-        }
-        catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
-        {
-            Log.warning("Failed to search in file: " + displayPath + " - " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
-            skippedFiles++;
+            skip(displayPath, e);
         }
 
         return false;
     }
 
-    private void searchInFile(IFile file, String displayPath, boolean template) throws Exception
+    private void skip(String displayPath, Exception e)
     {
-        List<String> lines = template ? textTemplates.read(file) : lineReader.read(file);
+        Log.warning("Failed to search in file: " + displayPath + " - " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+        skippedFiles++;
+    }
+
+    /** Pool side: reads one module and finds its matching lines; touches no shared state. */
+    private FileScan readAndMatch(Candidate candidate)
+    {
+        List<String> lines;
+        try
+        {
+            lines = lineReader.read(candidate.file());
+        }
+        catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
+        {
+            return new FileScan(null, null, e);
+        }
+        // Per thread and per line, so reading a large project's files never counts as matching (#1267).
+        RegexBudget budget = regexBudget();
+        int[] matched = new int[lines.size()];
+        int count = 0;
+        for (int i = 0; i < lines.size(); i++)
+        {
+            if (find(budget, matchLineTransform.apply(lines.get(i))) != null)
+            {
+                matched[count++] = i;
+            }
+        }
+        return new FileScan(count > 0 && collectDetails ? lines : null, java.util.Arrays.copyOf(matched, count),
+            null);
+    }
+
+    /** @return a per-line budget for a regex, or {@code null} for a literal search */
+    private RegexBudget regexBudget()
+    {
+        return (pattern.flags() & Pattern.LITERAL) == 0 ? RegexBudget.perInput(regexClock) : null;
+    }
+
+    /** @return the matcher positioned on the line's first match, or {@code null} when the line does not match */
+    private Matcher find(RegexBudget budget, String line)
+    {
+        Matcher matcher = budget == null ? pattern.matcher(line) : budget.matcher(pattern, line);
+        try
+        {
+            return matcher.find() ? matcher : null;
+        }
+        catch (StackOverflowError tooDeep)
+        {
+            throw new RegexBudget.Stopped();
+        }
+    }
+
+    /** Caller side, in walk order: adds one file's matches; a template is read and matched here. */
+    private void merge(Candidate candidate, FileScan scanned)
+    {
+        if (scanned == TEMPLATE)
+        {
+            try
+            {
+                searchTemplate(candidate.file(), candidate.displayPath());
+            }
+            catch (RegexBudget.Stopped stopped)
+            {
+                throw stopped;
+            }
+            catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
+            {
+                skip(candidate.displayPath(), e);
+            }
+            return;
+        }
+        if (scanned.failure() != null)
+        {
+            skip(candidate.displayPath(), scanned.failure());
+            return;
+        }
+        int[] matched = scanned.matchedLines();
+        List<String> lines = scanned.lines();
+        for (int i : matched)
+        {
+            totalMatches++;
+            if (lines != null && collectedMatches < maxResults)
+            {
+                int from = Math.max(0, i - contextLines);
+                int to = Math.min(lines.size() - 1, i + contextLines);
+                List<String> context = new ArrayList<>();
+                for (int j = from; j <= to; j++)
+                {
+                    context.add((j + 1) + ": " + lines.get(j)); //$NON-NLS-1$
+                }
+                matchesByFile.computeIfAbsent(candidate.displayPath(), k -> new ArrayList<>())
+                    .add(new Match(i + 1, lines.get(i), context));
+                collectedMatches++;
+            }
+        }
+        if (matched.length > 0)
+        {
+            totalMatchedFiles++;
+            matchCountByFile.put(candidate.displayPath(), matched.length);
+        }
+    }
+
+    private void searchTemplate(IFile file, String displayPath) throws Exception
+    {
+        List<String> lines = textTemplates.read(file);
         if (lines == null)
         {
             return; // A template limit skip is reported separately from an I/O failure.
         }
+        RegexBudget budget = regexBudget();
         int fileMatches = 0;
-
         for (int i = 0; i < lines.size(); i++)
         {
-            String line = matchLineTransform.apply(lines.get(i));
-            Matcher matcher = budget == null ? pattern.matcher(line) : budget.matcher(pattern, line);
-            boolean found;
-            try
+            Matcher matcher = find(budget, matchLineTransform.apply(lines.get(i)));
+            if (matcher == null)
             {
-                found = matcher.find();
+                continue;
             }
-            catch (StackOverflowError tooDeep)
+            totalMatches++;
+            fileMatches++;
+            if (collectDetails && collectedMatches < maxResults)
             {
-                throw new RegexBudget.Stopped();
-            }
-            if (found)
-            {
-                totalMatches++;
-                fileMatches++;
-
-                // Collect detailed match info only when asked and within the limit
-                if (collectDetails && collectedMatches < maxResults)
-                {
-                    if (template)
-                    {
-                        String snippet = TextTemplateSearch.snippet(lines.get(i), matcher.start());
-                        matchesByFile.computeIfAbsent(displayPath, k -> new ArrayList<>())
-                            .add(new Match(i + 1, snippet, List.of(snippet), matcher.start() + 1));
-                        collectedMatches++;
-                        continue;
-                    }
-                    int from = Math.max(0, i - contextLines);
-                    int to = Math.min(lines.size() - 1, i + contextLines);
-                    List<String> context = new ArrayList<>();
-                    for (int j = from; j <= to; j++)
-                    {
-                        context.add((j + 1) + ": " + lines.get(j)); //$NON-NLS-1$
-                    }
-                    matchesByFile.computeIfAbsent(displayPath, k -> new ArrayList<>())
-                        .add(new Match(i + 1, lines.get(i), context));
-                    collectedMatches++;
-                }
+                String snippet = TextTemplateSearch.snippet(lines.get(i), matcher.start());
+                matchesByFile.computeIfAbsent(displayPath, k -> new ArrayList<>())
+                    .add(new Match(i + 1, snippet, List.of(snippet), matcher.start() + 1));
+                collectedMatches++;
             }
         }
-
         if (fileMatches > 0)
         {
             totalMatchedFiles++;

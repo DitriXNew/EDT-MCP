@@ -55,7 +55,7 @@ public class SearchResultFormatterTest
         Pattern pattern = Pattern.compile(Pattern.quote(query),
             Pattern.UNICODE_CHARACTER_CLASS | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
         ResourceTextSearch search = new ResourceTextSearch(pattern, ".bsl", null, null, 100, 1, details, reader); //$NON-NLS-1$
-        fixture.project().findMember("src").accept(search); //$NON-NLS-1$
+        search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
         return search;
     }
 
@@ -114,6 +114,7 @@ public class SearchResultFormatterTest
             ".bsl", null, null, 2, 0, false); //$NON-NLS-1$
         search.visit(fixture.project().findMember("src/" + BETA)); //$NON-NLS-1$
         search.visit(fixture.project().findMember("src/" + ALPHA)); //$NON-NLS-1$
+        search.finish();
         String first = formatter.format(SearchResultFormatter.MODE_FILES, "needle", search, 2, 0); //$NON-NLS-1$
         String tail = formatter.format(SearchResultFormatter.MODE_FILES, "needle", search, 2, 1); //$NON-NLS-1$
         assertTrue(first.length() <= OutputSizeGuard.MAX_CONTENT_CHARS);
@@ -222,7 +223,7 @@ public class SearchResultFormatterTest
         Pattern pattern = Pattern.compile(Pattern.quote(query),
             Pattern.UNICODE_CHARACTER_CLASS | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
         ResourceTextSearch search = new ResourceTextSearch(pattern, ".bsl", null, null, limit, contextLines, true); //$NON-NLS-1$
-        fixture.project().findMember("src").accept(search); //$NON-NLS-1$
+        search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
         return search;
     }
 
