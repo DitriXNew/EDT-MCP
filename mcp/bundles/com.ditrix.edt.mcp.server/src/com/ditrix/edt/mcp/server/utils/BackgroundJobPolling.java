@@ -60,9 +60,16 @@ public final class BackgroundJobPolling
         int maxSeconds)
     {
         return ToolResult.error(key + " must be an integer from 0 to " //$NON-NLS-1$
-            + maxSeconds + ", but was '" + value + "'. Pass 0 to return immediately, " //$NON-NLS-1$ //$NON-NLS-2$
+            + maxSeconds + ", but was '" + asSent(value) + "'. Pass 0 to return immediately, " //$NON-NLS-1$ //$NON-NLS-2$
             + "or omit it to wait up to " + defaultSeconds + " seconds in this call.") //$NON-NLS-1$ //$NON-NLS-2$
             .toJson();
+    }
+
+    /** The value as the client wrote it: a JSON integer arrives here as {@code 60.0}. */
+    public static String asSent(String value)
+    {
+        Long integral = JsonNumbers.parseIntegralLong(value);
+        return integral == null ? value : integral.toString();
     }
 
     /** Returns immediately for zero, otherwise waits up to the validated per-call budget. */

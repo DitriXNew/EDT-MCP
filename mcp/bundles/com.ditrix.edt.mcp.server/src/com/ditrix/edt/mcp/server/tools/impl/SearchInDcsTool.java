@@ -190,7 +190,7 @@ public class SearchInDcsTool implements IMcpTool
                     + "It may not be a configuration or extension project, or it is not loaded yet. " //$NON-NLS-1$
                     + "Use list_projects to check its type and state.").toJson(); //$NON-NLS-1$
             }
-            srcFolder.accept(search);
+            search.scan(srcFolder);
         }
         catch (RegexBudget.Stopped stopped)
         {

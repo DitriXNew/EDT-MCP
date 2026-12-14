@@ -181,7 +181,7 @@ public class CleanProjectTool implements IMcpTool
                 + "subsequent revalidation wait. All phases share a call budget of this timeout " //$NON-NLS-1$
                 + "plus 180 seconds, counted from the call.") //$NON-NLS-1$
             .integerProperty(KEY_WAIT_SECONDS, "Per-call wait, default " + DEFAULT_WAIT_SECONDS //$NON-NLS-1$
-                + ", integer 0.." + MAX_WAIT_SECONDS + "; expiry does not cancel the clean") //$NON-NLS-1$ //$NON-NLS-2$
+                + ", integer 0.." + MAX_WAIT_SECONDS + "; expiry does not cancel the clean", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
 

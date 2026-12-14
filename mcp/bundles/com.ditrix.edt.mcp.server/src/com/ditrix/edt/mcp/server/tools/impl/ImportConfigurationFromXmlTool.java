@@ -225,7 +225,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
                 "Deprecated alias of platformVersion; omit it or pass the same value.") //$NON-NLS-1$
             .integerProperty(KEY_WAIT_SECONDS,
                 "Seconds this call may wait before returning the job; defaults to " //$NON-NLS-1$
-                    + DEFAULT_WAIT_SECONDS + ", accepts 0 to " + MAX_WAIT_SECONDS + ".") //$NON-NLS-1$ //$NON-NLS-2$
+                    + DEFAULT_WAIT_SECONDS + ", accepts 0 to " + MAX_WAIT_SECONDS + ".", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
 

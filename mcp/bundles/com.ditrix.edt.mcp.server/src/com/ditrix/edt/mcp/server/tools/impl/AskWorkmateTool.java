@@ -181,7 +181,7 @@ public class AskWorkmateTool implements IMcpTool
                     + "job snapshot, in " //$NON-NLS-1$
                     + "seconds; defaults to " + DEFAULT_WAIT_SECONDS + ", accepts 0 to " //$NON-NLS-1$ //$NON-NLS-2$
                     + MAX_WAIT_SECONDS + ". Use 0 to return immediately. This does not extend " //$NON-NLS-1$
-                    + "the job's total timeoutSeconds budget.") //$NON-NLS-1$
+                    + "the job's total timeoutSeconds budget.", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$
             .stringProperty(KEY_WORKMATE_TOOL,
                 "Exact name of a Workmate tool to invoke directly, e.g. 'JShellSession', " //$NON-NLS-1$
                     + "'JShellManual' or 'JShell'. Passing this parameter selects the direct " //$NON-NLS-1$

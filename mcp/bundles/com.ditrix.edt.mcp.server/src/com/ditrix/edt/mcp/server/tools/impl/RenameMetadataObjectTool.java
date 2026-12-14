@@ -138,7 +138,7 @@ public class RenameMetadataObjectTool implements IMcpTool
                 "Preview only: how long this call waits before returning a jobId (default " //$NON-NLS-1$
                 + RenameOptions.DEFAULT_WAIT_SECONDS + ", accepts 0.." + RenameOptions.MAX_WAIT_SECONDS //$NON-NLS-1$
                 + "; 0 returns immediately). Poll get_job_status for the preview and contentHash. " //$NON-NLS-1$
-                + "Refused with confirm=true; confirm runs synchronously under timeout.") //$NON-NLS-1$
+                + "Refused with confirm=true; confirm runs synchronously under timeout.", 0, RenameOptions.MAX_WAIT_SECONDS) //$NON-NLS-1$
             .enumProperty(RenameOptions.KEY_TEXT_OCCURRENCES,
                 "include (default) keeps EDT's whole-word text matches enabled; exclude disables " //$NON-NLS-1$
                 + "module-file text leaves in both preview and confirm. Use the same value for " //$NON-NLS-1$

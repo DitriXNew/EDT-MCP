@@ -67,6 +67,12 @@ public final class ToolArgumentValidator
         "create_launch_config.automatedTestingPort", //$NON-NLS-1$
         "ask_workmate.workmateArgs"); //$NON-NLS-1$
 
+    /**
+     * Parameters whose declared bounds inform the client while the tool refuses an out-of-range value itself,
+     * naming the default and how to return at once. Their type is still checked here.
+     */
+    static final Set<String> TOOL_CHECKED_BOUNDS = Set.of("waitSeconds"); //$NON-NLS-1$
+
     /** Aliases a tool accepts besides its declared enum, lower-cased, by {@code tool.parameter}. */
     static final Map<String, Set<String>> EXTRA_ENUM_VALUES = Map.of(
         "create_metadata.callType", Set.of("override"), //$NON-NLS-1$ //$NON-NLS-2$
@@ -106,9 +112,25 @@ public final class ToolArgumentValidator
             {
                 continue;
             }
+            if (TOOL_CHECKED_BOUNDS.contains(entry.getKey()))
+            {
+                declared = withoutBounds(declared);
+            }
             ArgumentChecks.checkTopLevel(entry.getKey(), declared, GsonProvider.get().toJsonTree(entry.getValue()), problems);
         }
         return problems.isEmpty() ? null : message(toolName, problems);
+    }
+
+    private static JsonObject withoutBounds(JsonObject declared)
+    {
+        if (!declared.has("minimum") && !declared.has("maximum")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            return declared;
+        }
+        JsonObject copy = declared.deepCopy();
+        copy.remove("minimum"); //$NON-NLS-1$
+        copy.remove("maximum"); //$NON-NLS-1$
+        return copy;
     }
 
     private static boolean bypassValidation(String key, Object value)

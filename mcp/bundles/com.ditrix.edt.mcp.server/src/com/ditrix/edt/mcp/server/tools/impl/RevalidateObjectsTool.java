@@ -123,7 +123,7 @@ public class RevalidateObjectsTool implements IMcpTool
             .stringProperty(McpKeys.PROJECT_NAME, "EDT project name (required)", true) //$NON-NLS-1$
             .stringArrayProperty(KEY_OBJECTS, "FQNs to revalidate (e.g. ['Document.SalesOrder']). Russian type names supported (e.g. 'Документ.ПродажаТоваров'). Empty array = full project revalidation") //$NON-NLS-1$
             .integerProperty("waitSeconds", //$NON-NLS-1$
-                "Per-call wait, default 20, integer 0..45; expiry does not cancel revalidation") //$NON-NLS-1$
+                "Per-call wait, default 20, integer 0..45; expiry does not cancel revalidation", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();
     }
     

@@ -88,7 +88,7 @@ public class GetJobStatusTool implements IMcpTool
             .integerProperty(KEY_WAIT_SECONDS,
                 "Maximum time this poll may wait for a terminal state, in seconds; defaults to " //$NON-NLS-1$
                     + AskWorkmateTool.DEFAULT_WAIT_SECONDS + " and accepts 0 to " //$NON-NLS-1$
-                    + AskWorkmateTool.MAX_WAIT_SECONDS + ". Use 0 to return immediately.") //$NON-NLS-1$
+                    + AskWorkmateTool.MAX_WAIT_SECONDS + ". Use 0 to return immediately.", 0, AskWorkmateTool.MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();
     }
 

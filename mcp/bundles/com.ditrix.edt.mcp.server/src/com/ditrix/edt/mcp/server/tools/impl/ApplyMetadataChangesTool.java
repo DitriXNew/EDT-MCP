@@ -69,7 +69,7 @@ public class ApplyMetadataChangesTool implements IMcpTool
             .integerProperty(WriteReadinessWait.KEY_WAIT_SECONDS,
                 "How long this call waits for the batch job (0.." + WriteReadinessWait.MAX_WAIT_SECONDS //$NON-NLS-1$
                     + ", default " + WriteReadinessWait.DEFAULT_WAIT_SECONDS + "); expiry does not cancel the " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "batch, it returns the jobId.") //$NON-NLS-1$
+                    + "batch, it returns the jobId.", 0, WriteReadinessWait.MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();
         JsonObject object = JsonParser.parseString(schema).getAsJsonObject();
         JsonObject operations = object.getAsJsonObject("properties").getAsJsonObject("operations"); //$NON-NLS-1$ //$NON-NLS-2$

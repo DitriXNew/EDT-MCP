@@ -236,7 +236,7 @@ public class CompareConfigurationsTool implements IMcpTool
             .integerProperty(KEY_WAIT_SECONDS,
                 "Seconds this start call may wait before returning its job snapshot; " //$NON-NLS-1$
                     + "defaults to " + DEFAULT_WAIT_SECONDS + ", accepts 0 to " //$NON-NLS-1$ //$NON-NLS-2$
-                    + MAX_WAIT_SECONDS + ".") //$NON-NLS-1$
+                    + MAX_WAIT_SECONDS + ".", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$
             .integerProperty(KEY_LIMIT,
                 "Largest number of top objects listed in the report; counts stay whole.") //$NON-NLS-1$
             .booleanProperty(KEY_CHANGED_ONLY,

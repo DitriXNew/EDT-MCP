@@ -108,6 +108,12 @@ public class GetJobStatusToolTest
 
         params.put("waitSeconds", "-1"); //$NON-NLS-1$ //$NON-NLS-2$
         assertContains(tool.execute(params), "waitSeconds", "return immediately"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        // A JSON integer reaches the tool as 60.0; the refusal echoes it as the client sent it.
+        params.put("waitSeconds", "60.0"); //$NON-NLS-1$ //$NON-NLS-2$
+        String echoed = tool.execute(params);
+        assertContains(echoed, "but was '60'"); //$NON-NLS-1$
+        assertFalse(echoed, echoed.contains("60.0")); //$NON-NLS-1$
     }
 
     @Test

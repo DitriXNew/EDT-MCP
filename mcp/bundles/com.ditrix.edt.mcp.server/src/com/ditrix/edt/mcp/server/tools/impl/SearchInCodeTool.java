@@ -165,7 +165,7 @@ public class SearchInCodeTool implements IMcpTool
                 "more precise than fileMask. See guide for the full list.") //$NON-NLS-1$
             .integerProperty(KEY_WAIT_SECONDS,
                 "Seconds to wait inline before returning a jobId (0-" + MAX_WAIT_SECONDS //$NON-NLS-1$
-                + ", default " + DEFAULT_WAIT_SECONDS + ")") //$NON-NLS-1$ //$NON-NLS-2$
+                + ", default " + DEFAULT_WAIT_SECONDS + ")", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$ //$NON-NLS-2$
             .enumProperty("outputMode", //$NON-NLS-1$
                 "Output mode: 'full' (matches with context, default), 'lines' (one 'path:line: text' " //$NON-NLS-1$
                 + "row per match, no context), 'count', or 'files'", //$NON-NLS-1$
@@ -325,7 +325,7 @@ public class SearchInCodeTool implements IMcpTool
     {
         try
         {
-            srcFolder.accept(search);
+            search.scan(srcFolder);
         }
         catch (RegexBudget.Stopped stopped)
         {

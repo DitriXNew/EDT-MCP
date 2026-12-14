@@ -265,7 +265,7 @@ public class BuildExternalObjectsTool implements IMcpTool
                     + "without modifying the object (no Comment change, no .mdo diff); the build time is " //$NON-NLS-1$
                     + "still reported in the response message either way.") //$NON-NLS-1$
             .integerProperty(KEY_WAIT_SECONDS,
-                "Per-call wait, default 20, integer 0..45; expiry does not cancel the build") //$NON-NLS-1$
+                "Per-call wait, default 20, integer 0..45; expiry does not cancel the build", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();
     }
 

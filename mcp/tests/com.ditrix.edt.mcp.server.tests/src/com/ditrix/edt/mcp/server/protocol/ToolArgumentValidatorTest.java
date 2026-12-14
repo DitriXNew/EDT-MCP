@@ -115,6 +115,21 @@ public class ToolArgumentValidatorTest
         assertTrue(message, message.endsWith("Fix the values to match the tool's inputSchema and call again.")); //$NON-NLS-1$
     }
 
+    /** The declared waitSeconds range informs the client; the tool refuses an out-of-range wait with its own hint. */
+    @Test
+    public void aWaitOutsideItsDeclaredRangeIsLeftToTheToolButItsTypeIsChecked()
+    {
+        String schema = "{\"type\":\"object\",\"properties\":{" //$NON-NLS-1$
+            + "\"waitSeconds\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":45}," //$NON-NLS-1$
+            + "\"timeout\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":45}}}"; //$NON-NLS-1$
+        assertNull(ToolArgumentValidator.validate("demo", schema, map("waitSeconds", 60.0))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(ToolArgumentValidator.validate("demo", schema, map("waitSeconds", -1.0))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertRefused(ToolArgumentValidator.validate("demo", schema, map("waitSeconds", 1.5)), //$NON-NLS-1$ //$NON-NLS-2$
+            "waitSeconds must be an integer; got 1.5"); //$NON-NLS-1$
+        assertRefused(ToolArgumentValidator.validate("demo", schema, map("timeout", 60.0)), //$NON-NLS-1$ //$NON-NLS-2$
+            "timeout must be at most 45; got 60"); //$NON-NLS-1$
+    }
+
     @Test
     public void anUnreadableSchemaChecksNothing()
     {

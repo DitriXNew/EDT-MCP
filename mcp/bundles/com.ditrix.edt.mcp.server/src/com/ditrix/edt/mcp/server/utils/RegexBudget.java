@@ -6,16 +6,22 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
-/** One cooperative matching budget per scan/redaction pass, including all matcher subsequences. */
+/**
+ * A cooperative matching budget, including all matcher subsequences: one per redaction pass, or one per
+ * input ({@link #perInput()}) for a file scan, where reading the files must not count as matching.
+ */
 public final class RegexBudget
 {
     public static final int MAX_PATTERN_LENGTH = 2_000;
     private static final long MATCH_MS = 5_000L;
-    private final BoundedJob.Deadline deadline;
+    /** Restarts the deadline for every input; {@code null} keeps one deadline for the whole pass. */
+    private final LongSupplier perInputClock;
+    private BoundedJob.Deadline deadline;
     private int reads;
 
     public RegexBudget()
@@ -26,6 +32,23 @@ public final class RegexBudget
     RegexBudget(BoundedJob.Deadline deadline)
     {
         this.deadline = deadline;
+        this.perInputClock = null;
+    }
+
+    private RegexBudget(LongSupplier perInputClock)
+    {
+        this.perInputClock = perInputClock;
+    }
+
+    /** @return a budget that gives each {@link #matcher} input its own five seconds */
+    public static RegexBudget perInput()
+    {
+        return perInput(System::nanoTime);
+    }
+
+    static RegexBudget perInput(LongSupplier nanoTime)
+    {
+        return new RegexBudget(nanoTime);
     }
 
     /** Literal scans never interpret caller text as regular expressions. */
@@ -56,6 +79,10 @@ public final class RegexBudget
 
     public Matcher matcher(Pattern pattern, String input)
     {
+        if (perInputClock != null)
+        {
+            deadline = new BoundedJob.Deadline(MATCH_MS, perInputClock);
+        }
         check();
         return pattern.matcher(new CheckedText(input, 0, input.length()));
     }

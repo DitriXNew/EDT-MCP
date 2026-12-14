@@ -136,7 +136,7 @@ public class DeleteMetadataTool extends DeleteMetadataService
             .integerProperty(KEY_WAIT_SECONDS,
                 "Only with waitForReadySeconds > 0: how long this call waits for the job (0.." //$NON-NLS-1$
                 + WriteReadinessWait.MAX_WAIT_SECONDS + ", default " + WriteReadinessWait.DEFAULT_WAIT_SECONDS //$NON-NLS-1$
-                + "). Finished in time: the final answer; otherwise jobId to poll with get_job_status.") //$NON-NLS-1$
+                + "). Finished in time: the final answer; otherwise jobId to poll with get_job_status.", 0, WriteReadinessWait.MAX_WAIT_SECONDS) //$NON-NLS-1$
             .integerProperty(KEY_TIMEOUT,
                 "How long to wait for the UI-thread delete work, in seconds (default " //$NON-NLS-1$
                 + DEFAULT_DELETE_TIMEOUT_SECONDS + ", clamped to " + MIN_DELETE_TIMEOUT_SECONDS //$NON-NLS-1$

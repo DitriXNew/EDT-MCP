@@ -345,7 +345,7 @@ public class GetComparisonNodeTool implements IMcpTool
             .integerProperty(KEY_WAIT_SECONDS,
                 "Maximum time this call may wait for the node to finish comparing, in seconds; " //$NON-NLS-1$
                     + "defaults to " + DEFAULT_WAIT_SECONDS + " and accepts 0 to " //$NON-NLS-1$ //$NON-NLS-2$
-                    + MAX_WAIT_SECONDS + ".") //$NON-NLS-1$
+                    + MAX_WAIT_SECONDS + ".", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();
     }
 

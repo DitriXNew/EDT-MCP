@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -54,7 +55,7 @@ public class ResourceTextSearchTest
             ? new ResourceTextSearch(pattern, extension, fileMask, folderPrefix, limit, contextLines, details)
             : new ResourceTextSearch(pattern, extension, fileMask, folderPrefix, limit, contextLines, details,
                 reader);
-        fixture.project().findMember("src").accept(search); //$NON-NLS-1$
+        search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
         return search;
     }
 
@@ -171,7 +172,7 @@ public class ResourceTextSearchTest
     {
         ResourceTextSearch search = new ResourceTextSearch(literal("SELECT NEEDLE", false), ".dcs", "Stock", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             100, 0, true, BslModuleText::readFileLines, line -> line.replace("<query>", "")); //$NON-NLS-1$ //$NON-NLS-2$
-        fixture.project().findMember("src").accept(search); //$NON-NLS-1$
+        search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
 
         ResourceTextSearch.Match match = search.getMatchesByFile().get("Reports/Stock/Templates/Main/Template.dcs").get(0); //$NON-NLS-1$
         assertEquals("<query>SELECT NEEDLE</query>", match.getLineText()); //$NON-NLS-1$
@@ -281,21 +282,102 @@ public class ResourceTextSearchTest
     }
 
     @Test
-    public void scanPropagatesCancellationDuringMatchingInsteadOfSkippingAFile() throws Exception
+    public void anOrdinaryRegexCompletesWhenReadingTheFilesOutlastsTheBudget() throws CoreException
     {
-        try
-        {
-            scan(RegexBudget.searchPattern("(a+)+$", true, false), ".bsl", null, null, 1, 0, true,
+        fixture.file("src/CommonModules/Beta/Module.bsl", "NEEDLE (\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        fixture.file("src/CommonModules/Gamma/Module.bsl", "none\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        ResourceTextSearch search = new ResourceTextSearch(RegexBudget.searchPattern("needle\\s*\\(?", true, false), //$NON-NLS-1$
+            ".bsl", null, null, 100, 0, true, file -> { //$NON-NLS-1$
+                // Each read takes three seconds: three files outlast a five-second budget for the scan.
+                clock.addAndGet(3_000_000_000L);
+                return BslModuleText.readFileLines(file);
+            }).regexClock(clock::get);
+        search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
+
+        assertEquals(2, search.getTotalMatches());
+        assertEquals(Arrays.asList("CommonModules/Alpha/Module.bsl", "CommonModules/Beta/Module.bsl"), //$NON-NLS-1$ //$NON-NLS-2$
+            List.copyOf(search.getMatchCountByFile().keySet()));
+        assertTrue(search.isComplete());
+    }
+
+    @Test
+    public void aCatastrophicRegexOnOneLineStillStopsAndTheNextScanRuns() throws CoreException
+    {
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        ResourceTextSearch search = new ResourceTextSearch(RegexBudget.searchPattern("(a+)+$", true, false), //$NON-NLS-1$
+            ".bsl", null, null, 100, 0, true, file -> List.of("a".repeat(4096) + "!")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .regexClock(() -> clock.getAndAdd(600_000));
+        org.junit.Assert.assertThrows(RegexBudget.Stopped.class,
+            () -> search.scan(fixture.project().findMember("src"))); //$NON-NLS-1$
+        assertEquals(1, scan(RegexBudget.searchPattern("needle", true, false), ".bsl", null, null, 100, 0, true, //$NON-NLS-1$ //$NON-NLS-2$
+            null).getTotalMatches());
+    }
+
+    @Test
+    public void aCancelWhileThePoolReadsStopsTheScanIncompleteAndKeepsTheFlag() throws Exception
+    {
+        Thread caller = Thread.currentThread();
+        ResourceTextSearch search = scan(RegexBudget.searchPattern("(a+)+$", true, false), ".bsl", null, null, 1, //$NON-NLS-1$ //$NON-NLS-2$
+            0, true, file -> {
+                caller.interrupt();
+                return List.of("aaa!"); //$NON-NLS-1$
+            });
+        assertTrue(search.wasInterrupted());
+        assertFalse(search.isComplete());
+        assertTrue(Thread.currentThread().isInterrupted());
+    }
+
+    @Test
+    public void aRegexStoppedOnAPoolThreadReachesTheCaller() throws Exception
+    {
+        org.junit.Assert.assertThrows(RegexBudget.Stopped.class,
+            () -> scan(RegexBudget.searchPattern("(a+)+$", true, false), ".bsl", null, null, 1, 0, true, //$NON-NLS-1$ //$NON-NLS-2$
                 file -> {
-                    Thread.currentThread().interrupt();
-                    return List.of("aaa!");
-                });
-            org.junit.Assert.fail("Expected interrupted regex search");
-        }
-        catch (RegexBudget.Stopped stopped)
+                    Thread.currentThread().interrupt(); // the pool thread: its budget check stops the match
+                    return List.of("aaa!"); //$NON-NLS-1$
+                }));
+        assertFalse(Thread.currentThread().isInterrupted());
+    }
+
+    @Test
+    public void aPoolGivesTheTotalsDetailsAndOrderOfASerialScan() throws CoreException
+    {
+        for (int m = 0; m < 300; m++)
         {
-            assertTrue(Thread.currentThread().isInterrupted());
+            StringBuilder text = new StringBuilder();
+            for (int line = 0; line < 12; line++)
+            {
+                text.append((m * 7 + line) % 5 == 0 ? "Call Needle(" + m + ");" : "x = " + line + ";").append('\n'); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            }
+            fixture.file(String.format("src/CommonModules/M%03d/Module.bsl", m), text.toString()); //$NON-NLS-1$
         }
+        for (Pattern pattern : List.of(literal("needle", false), RegexBudget.searchPattern("needle\\(\\d+", true, false))) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            for (boolean details : new boolean[] { true, false })
+            {
+                ResourceTextSearch serial = new ResourceTextSearch(pattern, ".bsl", null, null, 50, 1, details).threads(1); //$NON-NLS-1$
+                serial.scan(fixture.project().findMember("src")); //$NON-NLS-1$
+                ResourceTextSearch pooled = new ResourceTextSearch(pattern, ".bsl", null, null, 50, 1, details).threads(4); //$NON-NLS-1$
+                pooled.scan(fixture.project().findMember("src")); //$NON-NLS-1$
+                assertTrue(serial.getTotalMatches() > 50);
+                assertEquals(serial.getTotalMatches(), pooled.getTotalMatches());
+                assertEquals(serial.getTotalMatchedFiles(), pooled.getTotalMatchedFiles());
+                assertEquals(serial.getShownMatches(), pooled.getShownMatches());
+                assertEquals(List.copyOf(serial.getMatchCountByFile().entrySet()),
+                    List.copyOf(pooled.getMatchCountByFile().entrySet()));
+                assertEquals(render(serial), render(pooled));
+                assertTrue(pooled.isComplete());
+            }
+        }
+    }
+
+    private static List<String> render(ResourceTextSearch search)
+    {
+        List<String> out = new ArrayList<>();
+        search.getMatchesByFile().forEach((path, matches) -> matches.forEach(
+            match -> out.add(path + ":" + match.getLineNumber() + ":" + match.getLineText() + ":" + match.getContextLines()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return out;
     }
 
     @Test

@@ -91,7 +91,7 @@ public class ExportConfigurationToFileTool implements IMcpTool
                 "true = export even when EDT reports the infobase out of date (default false).") //$NON-NLS-1$
             .integerProperty(KEY_WAIT_SECONDS,
                 "How long this call waits for the result before returning a jobId; defaults to " //$NON-NLS-1$
-                    + DEFAULT_WAIT_SECONDS + ", accepts 0 to " + MAX_WAIT_SECONDS + ".") //$NON-NLS-1$ //$NON-NLS-2$
+                    + DEFAULT_WAIT_SECONDS + ", accepts 0 to " + MAX_WAIT_SECONDS + ".", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
 
