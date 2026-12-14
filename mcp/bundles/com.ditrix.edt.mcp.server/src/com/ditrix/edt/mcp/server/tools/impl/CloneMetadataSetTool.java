@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
@@ -162,7 +163,8 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String targetName = JsonUtils.extractStringArgument(params, TARGET_PROJECT_NAME);
         List<String> fqns = new ArrayList<>();
-        for (String fqn : JsonArrayArguments.extractArrayArgument(params, FQNS))
+        // validateRequest has already refused a call without fqns.
+        for (String fqn : Objects.requireNonNull(JsonArrayArguments.extractArrayArgument(params, FQNS)))
         {
             fqns.add(MetadataTypeUtils.normalizeFqn(fqn));
         }
