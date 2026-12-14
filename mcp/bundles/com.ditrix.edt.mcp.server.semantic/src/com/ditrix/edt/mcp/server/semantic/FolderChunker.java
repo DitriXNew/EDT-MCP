@@ -2,6 +2,7 @@
 package com.ditrix.edt.mcp.server.semantic;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source;
@@ -192,7 +193,24 @@ final class FolderChunker {
     private record Title(int line, Kind kind, String name) {}
     private static final Pattern ANY_TITLE = title(FEATURE + "|" + RULE + "|" + BACKGROUND + "|" + SCENARIO, "");
 
-    private record Outline(String[] lines, boolean[] docString, List<Title> titles, int[] boundaries) {}
+    /** Compared by content; {@code toString} names only sizes, since the lines hold a whole feature file. */
+    private record Outline(String[] lines, boolean[] docString, List<Title> titles, int[] boundaries) {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Outline that && Arrays.equals(lines, that.lines) && Arrays.equals(docString, that.docString)
+                && titles.equals(that.titles) && Arrays.equals(boundaries, that.boundaries);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * (31 * (31 * Arrays.hashCode(lines) + Arrays.hashCode(docString)) + titles.hashCode()) + Arrays.hashCode(boundaries);
+        }
+
+        @Override
+        public String toString() {
+            return "Outline[lines=" + lines.length + ", titles=" + titles.size() + ", boundaries=" + boundaries.length + "]";
+        }
+    }
 
     /** Titles of a feature file and where each one's block starts (its tags and comments above it). */
     private static Outline outline(String content) {

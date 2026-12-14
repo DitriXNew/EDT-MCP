@@ -564,6 +564,15 @@ public class KeywordIndexTest
         }
     }
 
+    @Test public void priorVectorsCompareByContentAndPrintOnlyTheirSize() {
+        var vector = new KeywordIndex.PriorVector("hash", "key", new byte[]{1, 2});
+        var same = new KeywordIndex.PriorVector("hash", "key", new byte[]{1, 2});
+        assertEquals(vector, same);
+        assertEquals(vector.hashCode(), same.hashCode());
+        assertNotEquals(vector, new KeywordIndex.PriorVector("hash", "key", new byte[]{1, 3}));
+        assertEquals("PriorVector[embedHash=hash, cacheKey=key, encoded=2 bytes]", vector.toString());
+    }
+
     @Test public void sentencesPinOnlyIdentifierTokens() throws Exception {
         var index = new KeywordIndex(temp.newFolder().toPath(), "base");
         try (var build = index.new Build()) {
