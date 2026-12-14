@@ -16,8 +16,10 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -645,7 +647,26 @@ public final class StdioBootstrap implements AutoCloseable
      * @param toolResult whether the answers are tool results, as a tool call is answered without its tool's result
      * @param outcome what became of the request, said when no answer fits a frame
      */
-    private record Reply(JsonElement id, boolean toolResult, String outcome, String... answers) { }
+    private record Reply(JsonElement id, boolean toolResult, String outcome, String... answers)
+    {
+        @Override
+        public boolean equals(Object other)
+        {
+            return other instanceof Reply that && Objects.equals(id, that.id) && toolResult == that.toolResult
+                && Objects.equals(outcome, that.outcome) && Arrays.equals(answers, that.answers);
+        }
+
+        @Override
+        public int hashCode() { return 31 * Objects.hash(id, toolResult, outcome) + Arrays.hashCode(answers); }
+
+        /** Names only how many answers there are: an answer can be a whole tool result. */
+        @Override
+        public String toString()
+        {
+            return "Reply[id=" + id + ", toolResult=" + toolResult + ", outcome=" + outcome + ", answers="
+                + (answers == null ? 0 : answers.length) + "]";
+        }
+    }
 
     private void answer(Reply reply) throws IOException
     { answer(reply.id(), reply.toolResult(), reply.outcome(), reply.answers()); }

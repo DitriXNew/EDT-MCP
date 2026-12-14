@@ -8,9 +8,11 @@ package com.ditrix.edt.mcp.server.tools.rename;
 
 import static com.ditrix.edt.mcp.server.tools.rename.RenameChangeIdentity.identityPart;
 
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -400,10 +402,34 @@ public class MetadataRenameService
 
     /**
      * State shared by the leaves of one native refactoring item. All items share a single
-     * counter so preview indices and confirm-side numbering remain aligned.
+     * counter so preview indices and confirm-side numbering remain aligned. Compared by content;
+     * {@code toString} names only sizes and the counter's value.
      */
     record ScanContext(Map<String, ExactMatchInfo> exactMatches, List<ChangePoint> result,
-        int[] indexCounter, boolean optional, boolean nativeItemChecked) {}
+        int[] indexCounter, boolean optional, boolean nativeItemChecked)
+    {
+        @Override
+        public boolean equals(Object other)
+        {
+            return other instanceof ScanContext that && Objects.equals(exactMatches, that.exactMatches)
+                && Objects.equals(result, that.result) && Arrays.equals(indexCounter, that.indexCounter)
+                && optional == that.optional && nativeItemChecked == that.nativeItemChecked;
+        }
+
+        @Override
+        public int hashCode()
+        {
+            return 31 * Objects.hash(exactMatches, result, optional, nativeItemChecked) + Arrays.hashCode(indexCounter);
+        }
+
+        @Override
+        public String toString()
+        {
+            return "ScanContext[exactMatches=" + (exactMatches == null ? 0 : exactMatches.size()) + ", result="
+                + (result == null ? 0 : result.size()) + ", indexCounter=" + Arrays.toString(indexCounter)
+                + ", optional=" + optional + ", nativeItemChecked=" + nativeItemChecked + "]";
+        }
+    }
 
     /**
      * The missing-token refusal shared by the cheap tool-adapter preflight and the service guard.
