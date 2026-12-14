@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -1926,7 +1925,6 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         volatile boolean download;
         volatile Job followUp;
         final long started = System.currentTimeMillis();
-        final CountDownLatch finished = new CountDownLatch(1);
         final List<Progress> progress = new ArrayList<>();
         volatile State state = State.RUNNING;
         volatile boolean modified;
@@ -2052,14 +2050,19 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             this.error = error;
             completed = System.currentTimeMillis();
             state = terminal;
-            finished.countDown();
+            notifyAll();
         }
 
-        /** Whether the job finished within the wait. */
-        boolean waitForFinish(long waitMillis)
+        /** Waits until {@link #finish} runs or the wait runs out; the caller then reads the latest snapshot. */
+        synchronized void waitForFinish(long waitMillis)
         {
-            try { return finished.await(Math.max(0, waitMillis), TimeUnit.MILLISECONDS); }
-            catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0, waitMillis));
+            try {
+                for (long left = deadline - System.nanoTime(); state == State.RUNNING && left > 0; left = deadline - System.nanoTime()) {
+                    TimeUnit.NANOSECONDS.timedWait(this, left);
+                }
+            }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         }
 
         synchronized Snapshot snapshot()

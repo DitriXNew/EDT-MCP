@@ -1991,29 +1991,40 @@ public final class BackgroundJobs implements AutoCloseable
             }
         }
 
-        /** Whether the job completed, and its owner exited where awaited, within the wait. */
-        boolean await(long waitMs)
+        /** Waits within the budget for the job to complete and, where awaited, for its owner to exit. */
+        void await(long waitMs)
         {
             if (waitMs <= 0)
             {
-                return false;
+                return;
             }
             BoundedJob.Deadline budget = new BoundedJob.Deadline(waitMs);
             try
             {
-                if (!completed.await(budget.remainingMs(), TimeUnit.MILLISECONDS))
-                {
-                    return false; // A timeout still leaves the latest snapshot available to the caller.
-                }
                 // The owner publishes its answer before it returns its slot; within the same budget, the
                 // caller sees that slot returned, so a slot still held after an answer is a retained child's.
-                return !awaitsOwnerExit() || ownerExited.await(budget.remainingMs(), TimeUnit.MILLISECONDS);
+                for (CountDownLatch pending = pendingExit(); pending != null; pending = pendingExit())
+                {
+                    if (!pending.await(budget.remainingMs(), TimeUnit.MILLISECONDS))
+                    {
+                        break; // A timeout still leaves the latest snapshot available to the caller.
+                    }
+                }
             }
             catch (InterruptedException e)
             {
                 Thread.currentThread().interrupt();
-                return false;
             }
+        }
+
+        /** What {@link #await} still waits for: the job's completion, then its owner's exit where awaited. */
+        private CountDownLatch pendingExit()
+        {
+            if (completed.getCount() > 0)
+            {
+                return completed;
+            }
+            return awaitsOwnerExit() && ownerExited.getCount() > 0 ? ownerExited : null;
         }
 
         private synchronized boolean awaitsOwnerExit()
