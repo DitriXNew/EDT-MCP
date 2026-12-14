@@ -130,7 +130,7 @@ final class ClientLaunchResult
             putIfPresent(already, LaunchTool.KEY_CONFIGURATION_TYPE, configurationType);
             if (attach != null)
             {
-                already.put(LaunchTool.KEY_ATTACH, attach.booleanValue());
+                already.put(LaunchTool.KEY_ATTACH, attach);
             }
             putIfPresent(already, McpKeys.PROJECT, project);
             putIfPresent(already, McpKeys.APPLICATION_ID, applicationId);
