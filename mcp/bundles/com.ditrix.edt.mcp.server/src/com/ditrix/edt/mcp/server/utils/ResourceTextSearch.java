@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -259,6 +260,26 @@ public final class ResourceTextSearch implements IResourceVisitor
      */
     private record FileScan(List<String> lines, int[] matchedLines, Exception failure)
     {
+        @Override
+        public boolean equals(Object other)
+        {
+            return other instanceof FileScan that && Objects.equals(lines, that.lines)
+                && Arrays.equals(matchedLines, that.matchedLines) && Objects.equals(failure, that.failure);
+        }
+
+        @Override
+        public int hashCode()
+        {
+            return 31 * (31 * Objects.hashCode(lines) + Arrays.hashCode(matchedLines)) + Objects.hashCode(failure);
+        }
+
+        /** Names only sizes: the lines are a whole file's text. */
+        @Override
+        public String toString()
+        {
+            return "FileScan[lines=" + (lines == null ? 0 : lines.size()) + ", matchedLines="
+                + (matchedLines == null ? 0 : matchedLines.length) + ", failure=" + failure + "]";
+        }
     }
 
     private static final FileScan TEMPLATE = new FileScan(null, null, null);
