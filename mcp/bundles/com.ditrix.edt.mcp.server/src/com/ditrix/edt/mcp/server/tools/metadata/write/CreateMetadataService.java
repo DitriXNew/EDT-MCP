@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.metadata.write;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
@@ -144,7 +145,8 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
      */
     static String unsupportedChildKindRefusal(MetadataScope scope, String normFqn)
     {
-        String[] parts = normFqn.split("\\."); //$NON-NLS-1$
+        // create_metadata requires fqn, so its normalized address is never null here.
+        String[] parts = Objects.requireNonNull(normFqn).split("\\."); //$NON-NLS-1$
         if (parts.length < 4 || !MetadataNodeResolver.isValidArity(parts.length))
         {
             return null;
