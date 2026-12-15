@@ -668,7 +668,7 @@ public class CleanProjectTool implements IMcpTool
             PLATFORM.call(budget.getAsLong(), () -> {
                 // The job evidence is filtered by the scope's names: name the targets before it listens.
                 scope.admit(collection.projectsToClean);
-                scope.failure = support.watchFailures(scope);
+                scope.failure.set(support.watchFailures(scope));
                 registerRestartWaiters(scope, collection.projectsToClean, support::dependents, support::prepare);
                 return scope;
             });
@@ -750,7 +750,7 @@ public class CleanProjectTool implements IMcpTool
         {
             this.report = report;
             this.scope = report.scope;
-            this.failure = scope.failure;
+            this.failure = scope.failure.get();
             this.support = support;
             this.budget = budget;
             this.hooks = hooks;
@@ -1087,7 +1087,7 @@ public class CleanProjectTool implements IMcpTool
     {
         return support.awaitRestarts(scope, budget.getAsLong()) && !Thread.currentThread().isInterrupted()
             && probe(budget.getAsLong(),
-                () -> scope.receiptsRecorded() && !scope.failure.hasForeignCompletion(), false);
+                () -> scope.receiptsRecorded() && !scope.failure.get().hasForeignCompletion(), false);
     }
 
     private static long remainingMs(long deadline, RestartSupport support)
@@ -1190,7 +1190,7 @@ public class CleanProjectTool implements IMcpTool
         }
         Boolean after = support.scopePending(scope);
         Boolean pending = pendingAcrossRead(before, after);
-        boolean unproven = !scope.receiptsRecorded() || scope.failure.hasForeignCompletion();
+        boolean unproven = !scope.receiptsRecorded() || scope.failure.get().hasForeignCompletion();
         List<RestartSnapshot> snapshots = new ArrayList<>();
         for (RestartProject project : projects)
         {
@@ -1300,7 +1300,7 @@ public class CleanProjectTool implements IMcpTool
             {
                 return null;
             }
-            RestartJobFailureSignal failure = scope.failure;
+            RestartJobFailureSignal failure = scope.failure.get();
             if (failure == null || !failure.hasFailed())
             {
                 return null;
@@ -1658,7 +1658,7 @@ public class CleanProjectTool implements IMcpTool
                     continue;
                 }
                 if (!Boolean.FALSE.equals(support.scopePending(scope)) || !scope.receiptsRecorded()
-                    || scope.failure.hasForeignCompletion())
+                    || scope.failure.get().hasForeignCompletion())
                 {
                     return " Recovery was not attempted for remaining dependent projects because EDT restart " //$NON-NLS-1$
                         + "jobs became pending or unobservable before a recovery start. " //$NON-NLS-1$
@@ -2237,7 +2237,7 @@ public class CleanProjectTool implements IMcpTool
         /** Set by {@link #cleanup()}: a reading that outlived the call must not register another listener. */
         private boolean closed;
         /** The restart-job evidence of this call, filtered by {@link #names()}. */
-        volatile RestartJobFailureSignal failure;
+        final AtomicReference<RestartJobFailureSignal> failure = new AtomicReference<>();
 
         List<RestartProject> all()
         {
@@ -2249,9 +2249,10 @@ public class CleanProjectTool implements IMcpTool
         RestartProject watch(ProjectCleanInfo info, ProjectRestartWaiter waiter)
         {
             names.add(info.name);
-            if (waiter != null && failure != null)
+            RestartJobFailureSignal signal = failure.get();
+            if (waiter != null && signal != null)
             {
-                waiter.observeClean(failure::lifecycleEvent);
+                waiter.observeClean(signal::lifecycleEvent);
             }
             return new RestartProject(info, waiter);
         }
@@ -2376,7 +2377,7 @@ public class CleanProjectTool implements IMcpTool
             }
             finally
             {
-                RestartJobFailureSignal signal = failure;
+                RestartJobFailureSignal signal = failure.get();
                 if (signal != null)
                 {
                     signal.close();
@@ -2724,7 +2725,7 @@ public class CleanProjectTool implements IMcpTool
                 scope.admit(relatedProjects(scope));
                 var projects = scope.related().stream().filter(info -> info.lifecycleApplicable)
                     .map(info -> info.name).toList();
-                return projects.isEmpty() ? Boolean.FALSE : restartPending(projects, scope.failure);
+                return projects.isEmpty() ? Boolean.FALSE : restartPending(projects, scope.failure.get());
             }
             catch (RuntimeException e)
             {
