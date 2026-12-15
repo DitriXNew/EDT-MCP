@@ -718,9 +718,9 @@ public class CleanProjectTool implements IMcpTool
         try
         {
             CountDownLatch cleaned = PLATFORM.cleanup(scope::cleanup);
-            if (!interrupted)
+            if (!interrupted && !cleaned.await(budget.getAsLong(), TimeUnit.MILLISECONDS))
             {
-                cleaned.await(budget.getAsLong(), TimeUnit.MILLISECONDS);
+                Log.debug("Project clean: scope cleanup outlived the call budget and finishes in the background"); //$NON-NLS-1$
             }
         }
         catch (InterruptedException e)

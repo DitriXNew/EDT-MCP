@@ -172,8 +172,11 @@ public final class CloneCallEvidence extends BoundedJob.CallEvidence
             {
                 try
                 {
-                    publication.await(remaining, TimeUnit.NANOSECONDS);
-                    break;
+                    if (publication.await(remaining, TimeUnit.NANOSECONDS))
+                    {
+                        break;
+                    }
+                    // Timed out: the deadline has passed, so the loop ends.
                 }
                 catch (InterruptedException e)
                 {
