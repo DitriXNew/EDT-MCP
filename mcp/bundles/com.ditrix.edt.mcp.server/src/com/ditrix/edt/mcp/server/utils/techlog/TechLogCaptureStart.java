@@ -15,14 +15,43 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
 
 import com.ditrix.edt.mcp.server.utils.techlog.TechLogCapture.Options;
 import com.google.gson.JsonObject;
 
+/** Compared by content; {@code toString} names only the sizes of the logcfg.xml bytes. */
 record TechLogCaptureStart(TechLogCapture capture, Options o, String id, byte[] original, byte[] generated)
 {
+    @Override
+    public boolean equals(Object other)
+    {
+        return other instanceof TechLogCaptureStart that && Objects.equals(capture, that.capture)
+            && Objects.equals(o, that.o) && Objects.equals(id, that.id) && Arrays.equals(original, that.original)
+            && Arrays.equals(generated, that.generated);
+    }
+
+    @Override
+    public int hashCode()
+    {
+        return 31 * (31 * Objects.hash(capture, o, id) + Arrays.hashCode(original)) + Arrays.hashCode(generated);
+    }
+
+    @Override
+    public String toString()
+    {
+        return "TechLogCaptureStart[capture=" + capture + ", o=" + o + ", id=" + id + ", original="
+            + size(original) + ", generated=" + size(generated) + "]";
+    }
+
+    private static String size(byte[] bytes)
+    {
+        return bytes == null ? "none" : bytes.length + " bytes";
+    }
+
     static String start(TechLogCapture capture, Options o, Supplier<String> refusal, Path state) throws Exception
     {
         Path target = capture.target();
