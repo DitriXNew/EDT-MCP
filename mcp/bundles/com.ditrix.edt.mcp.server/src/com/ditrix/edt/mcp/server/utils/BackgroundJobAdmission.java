@@ -109,8 +109,9 @@ public final class BackgroundJobAdmission
     private static Path realDestination(Path destination)
     {
         Path absolute = destination.toAbsolutePath().normalize();
+        // An absolute path has at least its root, so the walk up starts with a prefix.
         Path prefix = absolute;
-        while (prefix != null)
+        do
         {
             try
             {
@@ -125,6 +126,7 @@ public final class BackgroundJobAdmission
                 throw new UncheckedIOException(failure);
             }
         }
+        while (prefix != null);
         throw new UncheckedIOException(new NoSuchFileException(absolute.toString()));
     }
 

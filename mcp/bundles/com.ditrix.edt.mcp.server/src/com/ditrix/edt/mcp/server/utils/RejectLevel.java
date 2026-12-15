@@ -90,8 +90,16 @@ public enum RejectLevel
      */
     public static RejectLevel fromPreferenceIndex(int index)
     {
-        RejectLevel[] all = values();
-        return all[Math.max(0, Math.min(all.length - 1, index))];
+        // The last level at or below the index, or the first level when the index is below them all.
+        RejectLevel nearest = null;
+        for (RejectLevel level : values())
+        {
+            if (nearest == null || level.preferenceIndex() <= index)
+            {
+                nearest = level;
+            }
+        }
+        return nearest;
     }
 
     /** @return the wire values in declaration order */
