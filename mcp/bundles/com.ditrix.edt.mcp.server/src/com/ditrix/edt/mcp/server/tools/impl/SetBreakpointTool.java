@@ -300,6 +300,12 @@ public class SetBreakpointTool implements IMcpTool
         }
         catch (BreakpointRequestInterrupted e)
         {
+            // Keep the interrupt that ended the wait; a request stopped because its response already went out
+            // was never interrupted, so there is nothing to keep.
+            if (e.interrupted)
+            {
+                Thread.currentThread().interrupt();
+            }
             return ToolResult.error(e.getMessage()).toJson();
         }
         catch (Exception e)
@@ -602,7 +608,7 @@ public class SetBreakpointTool implements IMcpTool
             catch (InterruptedException e)
             {
                 Thread.currentThread().interrupt();
-                throw new BreakpointRequestInterrupted(project.getName());
+                throw new BreakpointRequestInterrupted(project.getName(), true);
             }
         }
         requireActiveCall(project, responseDelivered);
@@ -630,19 +636,24 @@ public class SetBreakpointTool implements IMcpTool
     {
         private static final long serialVersionUID = 1L;
 
-        BreakpointRequestInterrupted(String projectName)
+        /** Whether the thread was interrupted, as opposed to the call's response having already gone out. */
+        final boolean interrupted;
+
+        BreakpointRequestInterrupted(String projectName, boolean interrupted)
         {
             super("Breakpoint request interrupted for project " + projectName //$NON-NLS-1$
                 + ". No breakpoint changed."); //$NON-NLS-1$
+            this.interrupted = interrupted;
         }
     }
 
     private static void requireActiveCall(IProject project, BooleanSupplier responseDelivered)
         throws InterruptedException
     {
-        if (Thread.currentThread().isInterrupted() || responseDelivered.getAsBoolean())
+        boolean interrupted = Thread.currentThread().isInterrupted();
+        if (interrupted || responseDelivered.getAsBoolean())
         {
-            throw new BreakpointRequestInterrupted(project.getName());
+            throw new BreakpointRequestInterrupted(project.getName(), interrupted);
         }
     }
 
