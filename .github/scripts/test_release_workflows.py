@@ -256,5 +256,98 @@ class ReleaseSelectionTests(unittest.TestCase):
         self.assertIn("Failed to fetch all GitHub release pages", result.stderr)
 
 
+class MavenRetryTests(unittest.TestCase):
+    """The Maven retry wrapper must retry only unambiguously transient diagnostics."""
+    RETRY = ROOT / ".github/scripts/mvn-retry.sh"
+
+    # The Maven Central hiccup that produced six red CI runs (issue #1265).
+    TYCHO_LOG = (
+        "[ERROR] [ERROR] Some problems were encountered while processing the POMs:\n"
+        "[ERROR] Unresolveable build extension: Plugin "
+        "org.eclipse.tycho:tycho-maven-plugin:5.0.4 or one of its dependencies "
+        "could not be resolved:\n"
+        "\tFailed to read artifact descriptor for "
+        "org.eclipse.tycho:tycho-maven-plugin:jar:5.0.4\n"
+        "[ERROR] The build could not read 1 project -> [Help 1]\n"
+        "[ERROR]   The project com.ditrix.edt.mcp:parent:1.0.0-SNAPSHOT "
+        "(/home/runner/work/EDT-MCP/EDT-MCP/mcp/pom.xml) has 1 error\n"
+        "[ERROR]     Unresolveable build extension: Plugin "
+        "org.eclipse.tycho:tycho-maven-plugin:5.0.4 or one of its dependencies "
+        "could not be resolved:\n"
+        "[ERROR]     \tFailed to read artifact descriptor for "
+        "org.eclipse.tycho:tycho-maven-plugin:jar:5.0.4\n"
+        "[ERROR]     -> [Help 2]\n"
+    )
+    # Both must stay hard failures: they are real causes, not resolution hiccups.
+    NON_PARSEABLE_LOG = "[ERROR] Non-parseable POM /tmp/pom.xml: expected '}'\n"
+    MISSING_ARTIFACT_LOG = (
+        "[ERROR] Could not find artifact org.eclipse.tycho:tycho-maven-plugin:"
+        "jar:5.0.4 in central (https://repo.maven.apache.org/maven2)\n"
+    )
+
+    def run_retry(self, log, fail_through=3):
+        """Run the real script with a stub mvn; return (CompletedProcess, invocations)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            stub_log = path / "stub.log"
+            stub_log.write_text(log, encoding="utf-8", newline="\n")
+            args_log = path / "args.log"
+            stub = path / "mvn"
+            stub.write_text(
+                '#!/usr/bin/env bash\n'
+                'printf "%s\\n" "$*" >> "$MVN_ARGS_LOG"\n'
+                'cat "$MVN_STUB_LOG"\n'
+                'n=$(wc -l < "$MVN_ARGS_LOG")\n'
+                'if [[ "$n" -le "$MVN_FAIL_THROUGH" ]]; then exit 1; fi\n'
+                'exit 0\n',
+                encoding="utf-8", newline="\n")
+            stub.chmod(0o755)
+            env = dict(os.environ,
+                       MVN_RETRY_SLEEP_SECONDS="0",
+                       MVN_STUB_LOG=str(stub_log),
+                       MVN_ARGS_LOG=str(args_log),
+                       MVN_FAIL_THROUGH=str(fail_through))
+            # Git Bash does not normalize Windows paths from environment
+            # variables. Convert before PATH, and verify the stub is selected so
+            # an offline test can never call a real Maven installation.
+            script = (
+                'set -e; '
+                'export RUNNER_TEMP="$PWD"; '
+                'if command -v cygpath >/dev/null; then '
+                '  export MVN_STUB_LOG="$(cygpath -u "$MVN_STUB_LOG")"; '
+                '  export MVN_ARGS_LOG="$(cygpath -u "$MVN_ARGS_LOG")"; '
+                'fi; '
+                'export PATH="$(dirname "$MVN_STUB_LOG"):$PATH"; '
+                'test "$(command -v mvn)" = "$(dirname "$MVN_STUB_LOG")/mvn"; '
+                'bash "$1" clean verify --batch-mode'
+            )
+            result = subprocess.run(["bash", "-c", script, "_", str(self.RETRY)],
+                                    cwd=tmp, env=env, text=True, capture_output=True)
+            invocations = args_log.read_text().splitlines() if args_log.exists() else []
+            return result, invocations
+
+    def test_tycho_resolution_log_is_retried(self):
+        result, invocations = self.run_retry(self.TYCHO_LOG)
+        self.assertEqual(len(invocations), 3, result.stdout + result.stderr)
+        self.assertIn("transient p2 repository failure", result.stdout + result.stderr)
+
+    def test_retry_attempts_force_dependency_refresh(self):
+        result, invocations = self.run_retry(self.TYCHO_LOG, fail_through=2)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(invocations), 3)
+        # Attempt 1 preserves the caller's arguments; retries add -U.
+        self.assertNotIn("-U", invocations[0])
+        self.assertIn("-U", invocations[1])
+        self.assertIn("-U", invocations[2])
+
+    def test_real_failures_are_not_retried(self):
+        for log in (self.NON_PARSEABLE_LOG, self.MISSING_ARTIFACT_LOG):
+            with self.subTest(log=log.strip()):
+                result, invocations = self.run_retry(log)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(len(invocations), 1)
+                self.assertIn("not retrying", result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
