@@ -2,21 +2,22 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.groups;
 
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /** The navigator service follows the bundle lifecycle. */
 public final class GroupServices
 {
-    private static volatile Supplier<IGroupService> provider = () -> null;
+    private static final AtomicReference<Supplier<IGroupService>> PROVIDER = new AtomicReference<>(() -> null);
 
     public static void install(Supplier<IGroupService> source)
     {
-        provider = source;
+        PROVIDER.set(source);
     }
 
     public static IGroupService current()
     {
-        return provider.get();
+        return PROVIDER.get().get();
     }
 
     private GroupServices() { }
