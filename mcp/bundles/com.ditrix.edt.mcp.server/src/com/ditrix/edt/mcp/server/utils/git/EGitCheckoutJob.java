@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.utils.git;
 
+import java.util.concurrent.atomic.AtomicReference;
+
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -29,7 +31,7 @@ final class EGitCheckoutJob extends Job
     private final Repository repository;
     private final BranchOperation operation;
     private volatile boolean entered;
-    private volatile CoreException failure;
+    private final AtomicReference<CoreException> failure = new AtomicReference<>();
 
     EGitCheckoutJob(Repository repository, String fullRef)
     {
@@ -50,7 +52,7 @@ final class EGitCheckoutJob extends Job
         }
         catch (CoreException e)
         {
-            failure = e;
+            failure.set(e);
         }
         return Status.OK_STATUS;
     }
@@ -62,7 +64,7 @@ final class EGitCheckoutJob extends Job
 
     CoreException failure()
     {
-        return failure;
+        return failure.get();
     }
 
     CheckoutResult checkoutResult()

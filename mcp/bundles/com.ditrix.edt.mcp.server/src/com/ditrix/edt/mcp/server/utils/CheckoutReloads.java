@@ -10,6 +10,7 @@ import java.util.Collection;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -124,10 +125,10 @@ public final class CheckoutReloads
     private static final Map<String, Entry> PENDING = new ConcurrentHashMap<>();
 
     /** Test hook run just before an idle registration is removed; {@code null} in production. */
-    static volatile Runnable beforeSettle;
+    static final AtomicReference<Runnable> BEFORE_SETTLE = new AtomicReference<>();
 
     /** Test hook run just before an expired registration is removed; {@code null} in production. */
-    static volatile Runnable beforeExpire;
+    static final AtomicReference<Runnable> BEFORE_EXPIRE = new AtomicReference<>();
 
     private CheckoutReloads()
     {
@@ -338,7 +339,7 @@ public final class CheckoutReloads
             {
                 return true;
             }
-            Runnable hook = beforeExpire;
+            Runnable hook = BEFORE_EXPIRE.get();
             if (hook != null)
             {
                 hook.run();
@@ -402,7 +403,7 @@ public final class CheckoutReloads
                     return State.SETTLING;
                 }
             }
-            Runnable hook = beforeSettle;
+            Runnable hook = BEFORE_SETTLE.get();
             if (hook != null)
             {
                 hook.run();
@@ -425,7 +426,7 @@ public final class CheckoutReloads
     static void clear()
     {
         PENDING.clear();
-        beforeSettle = null;
-        beforeExpire = null;
+        BEFORE_SETTLE.set(null);
+        BEFORE_EXPIRE.set(null);
     }
 }

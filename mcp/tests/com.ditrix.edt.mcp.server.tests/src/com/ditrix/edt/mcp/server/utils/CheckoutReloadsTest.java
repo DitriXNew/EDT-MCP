@@ -115,10 +115,10 @@ public class CheckoutReloadsTest
         CheckoutReloads.register(List.of("P"), IDLE, T0); //$NON-NLS-1$
         CheckoutReloads.observe("P", false, T0); //$NON-NLS-1$
         long settleAt = T0 + ms(CheckoutReloads.STABLE_MS);
-        CheckoutReloads.beforeSettle = () -> {
-            CheckoutReloads.beforeSettle = null;
+        CheckoutReloads.BEFORE_SETTLE.set(() -> {
+            CheckoutReloads.BEFORE_SETTLE.set(null);
             CheckoutReloads.register(List.of("P"), IDLE, settleAt); //$NON-NLS-1$
-        };
+        });
 
         assertEquals(State.SETTLING, CheckoutReloads.observe("P", false, settleAt)); //$NON-NLS-1$
         assertTrue("the newer registration stays", CheckoutReloads.isPending("P", settleAt)); //$NON-NLS-1$ //$NON-NLS-2$
@@ -186,10 +186,10 @@ public class CheckoutReloadsTest
     {
         CheckoutReloads.register(List.of("P"), IDLE, T0); //$NON-NLS-1$
         long at = T0 + ms(CheckoutReloads.EXPIRY_MS);
-        CheckoutReloads.beforeExpire = () -> {
-            CheckoutReloads.beforeExpire = null;
+        CheckoutReloads.BEFORE_EXPIRE.set(() -> {
+            CheckoutReloads.BEFORE_EXPIRE.set(null);
             CheckoutReloads.register(List.of("P"), IDLE, at); //$NON-NLS-1$
-        };
+        });
 
         assertTrue(CheckoutReloads.isPending("P", at)); //$NON-NLS-1$
     }

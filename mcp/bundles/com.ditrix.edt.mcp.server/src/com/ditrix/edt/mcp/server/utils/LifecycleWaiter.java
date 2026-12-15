@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
@@ -450,7 +451,7 @@ public final class LifecycleWaiter
         private volatile boolean seenStopped;
         private final IServiceContextLifecycleListener listener;
         private final long registrationTime;
-        private volatile BiConsumer<ProjectContext, ServiceState> cleanObserver;
+        private final AtomicReference<BiConsumer<ProjectContext, ServiceState>> cleanObserver = new AtomicReference<>();
 
         /**
          * Also deliver every event with its context to a clean. The clean attributes an event by the marks EDT
@@ -459,7 +460,7 @@ public final class LifecycleWaiter
          */
         public void observeClean(BiConsumer<ProjectContext, ServiceState> observer)
         {
-            cleanObserver = observer;
+            cleanObserver.set(observer);
         }
         /** Every lifecycle event of the project seen since the listener was registered. */
         private final java.util.concurrent.atomic.AtomicLong lifecycleEvents = new java.util.concurrent.atomic.AtomicLong();
@@ -499,7 +500,7 @@ public final class LifecycleWaiter
         private void recordState(ProjectContext context, ServiceState state)
         {
             lifecycleEvents.incrementAndGet();
-            BiConsumer<ProjectContext, ServiceState> observer = cleanObserver;
+            BiConsumer<ProjectContext, ServiceState> observer = cleanObserver.get();
             if (observer != null)
             {
                 observer.accept(context, state);

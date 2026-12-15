@@ -13,6 +13,7 @@ import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
@@ -35,9 +36,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     private final Path root;
     static final String WORKSPACE = ":workspace:";
     private final SemanticSettings settings;
-    private volatile java.util.function.Supplier<SemanticSettings> currentSettings;
+    private final AtomicReference<java.util.function.Supplier<SemanticSettings>> currentSettings = new AtomicReference<>();
     private final ThreadLocal<SemanticSettings> settingsSnapshot = new ThreadLocal<>();
-    void currentSettings(java.util.function.Supplier<SemanticSettings> supplier) { currentSettings = supplier; }
+    void currentSettings(java.util.function.Supplier<SemanticSettings> supplier) { currentSettings.set(supplier); }
     /** True when {@code next} binds other startup values than this running service did. */
     boolean needsRestart(SemanticSettings next) { return !settings.startupBound().equals(next.startupBound()); }
     private SemanticSettings effectiveSettings() {
@@ -45,7 +46,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         return run != null ? run : readCurrentSettings();
     }
     private SemanticSettings readCurrentSettings() {
-        var supplier = currentSettings;
+        var supplier = currentSettings.get();
         return supplier == null ? settings : supplier.get();
     }
     private <T> T withCurrentSettings(java.util.function.Supplier<T> read) {

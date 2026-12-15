@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package com.ditrix.edt.mcp.server.semantic;
 
+import java.util.concurrent.atomic.AtomicReference;
+
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.resources.IResourceChangeListener;
 import org.eclipse.core.resources.IResourceChangeEvent;
@@ -14,8 +16,8 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 
 public final class SemanticComponent
 {
-    private static volatile KeywordSearchService guiService;
-    static KeywordSearchService guiService() { return guiService; }
+    private static final AtomicReference<KeywordSearchService> GUI_SERVICE = new AtomicReference<>();
+    static KeywordSearchService guiService() { return GUI_SERVICE.get(); }
     private SemanticHost host;
     private KeywordSearchService search;
     private IResourceChangeListener listener;
@@ -30,7 +32,7 @@ public final class SemanticComponent
                 : SemanticSettings.from(System.getenv()));
         if (host.kind() == SemanticHost.Kind.GUI) {
             search.currentSettings(() -> SemanticPreferences.settings(SemanticPreferences.node()));
-            guiService = search;
+            GUI_SERVICE.set(search);
         }
         try {
             var service = search;
@@ -66,7 +68,7 @@ public final class SemanticComponent
             registration = context.registerService(SemanticSearchService.class, search, null);
         }
         catch (RuntimeException e) {
-            guiService = null;
+            GUI_SERVICE.set(null);
             try { removeListener(); } finally { search.close(); search = null; }
             throw e;
         }
@@ -81,7 +83,7 @@ public final class SemanticComponent
 
     public void deactivate()
     {
-        guiService = null;
+        GUI_SERVICE.set(null);
         try {
             removeListener();
         } finally {
