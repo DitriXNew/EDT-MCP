@@ -166,7 +166,7 @@ public final class StdioBootstrap implements AutoCloseable
     private volatile String status = StartupCoordinator.CONNECTING;
     private record LaunchFailure(String message, long recordedAt) { }
     /** The launch diagnostic is retained only until the same call is due to be retried. */
-    private volatile LaunchFailure launchFailure;
+    private final AtomicReference<LaunchFailure> launchFailure = new AtomicReference<>();
     private CompletableFuture<String> preparation;
     private JsonObject initialize;
     private final Handshake handshake = new Handshake();
@@ -477,7 +477,7 @@ public final class StdioBootstrap implements AutoCloseable
             if (current != null) { reply = forward(call.request, call.id, current); }
             else
             {
-                LaunchFailure failure = launchFailure;
+                LaunchFailure failure = launchFailure.get();
                 // What the attach said when it ended; the status at the call's arrival while it has not.
                 boolean said = call.prepared.isDone() && !call.prepared.isCompletedExceptionally();
                 reply = new Reply(call.id, true, McpConstants.NOTHING_RAN,
@@ -841,18 +841,18 @@ public final class StdioBootstrap implements AutoCloseable
         boolean released = false;
         try
         {
-            LaunchFailure previous = launchFailure;
+            LaunchFailure previous = launchFailure.get();
             if (previous != null && nanoTime.getAsLong() - previous.recordedAt()
                 >= TimeUnit.SECONDS.toNanos(StartupCoordinator.START_RETRY_SECONDS))
             {
                 // Retry the coordinator, which still owns the claim and duplicate-start checks.
-                launchFailure = null;
+                launchFailure.set(null);
             }
             var registry = registries.open();
             var endpoint = registry.read();
             if (endpoint == null || !EndpointRegistry.live(endpoint))
             {
-                LaunchFailure failure = launchFailure;
+                LaunchFailure failure = launchFailure.get();
                 if (failure != null) { status = failure.message(); return; }
                 if (!starter.supportsStartup())
                 { status = StartupCoordinator.OPEN_WORKSPACE; return; }
@@ -904,7 +904,7 @@ public final class StdioBootstrap implements AutoCloseable
                     // parked while one is published, and no timer of a parked call ever sends it.
                     settleWaiting();
                 }
-                launchFailure = null;
+                launchFailure.set(null);
                 // Attached: what waits for this attach, and the next attach, go on whenever this client takes the
                 // notification below.
                 prepared.complete(status);
@@ -920,7 +920,7 @@ public final class StdioBootstrap implements AutoCloseable
         catch (Exception e)
         {
             status = attachFailed(e);
-            if (launching.get()) { launchFailure = new LaunchFailure(status, nanoTime.getAsLong()); }
+            if (launching.get()) { launchFailure.set(new LaunchFailure(status, nanoTime.getAsLong())); }
         }
         finally
         {

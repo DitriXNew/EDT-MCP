@@ -47,7 +47,7 @@ public class InOrderPoolTest
     @After
     public void clearInterrupt()
     {
-        InOrderPool.afterInterruptCheck = null;
+        InOrderPool.AFTER_INTERRUPT_CHECK.set(null);
         Thread.interrupted();
     }
 
@@ -255,13 +255,13 @@ public class InOrderPoolTest
         AtomicReference<Thread> worker = new AtomicReference<>();
         AtomicBoolean ended = new AtomicBoolean();
         AtomicInteger hookCalls = new AtomicInteger();
-        InOrderPool.afterInterruptCheck = () -> {
+        InOrderPool.AFTER_INTERRUPT_CHECK.set(() -> {
             if (hookCalls.incrementAndGet() == releaseAtHookCall)
             {
                 release.countDown();
                 spinUntil(() -> ended.get() && idle(worker.get()));
             }
-        };
+        });
         List<Integer> delivered = new ArrayList<>();
         assertThrows(OperationCanceledException.class, () -> InOrderPool.forEachInOrder(List.of(0), i -> {
             worker.set(Thread.currentThread());
