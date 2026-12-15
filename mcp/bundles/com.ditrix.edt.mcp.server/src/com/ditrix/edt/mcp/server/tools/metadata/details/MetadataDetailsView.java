@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.tools.metadata.details;
 
 import java.util.List;
+import java.util.Objects;
 
 import com._1c.g5.v8.dt.metadata.mdclass.BasicFeature;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
@@ -215,7 +216,7 @@ final class MetadataDetailsView
         }
         // Only the special views above may consume a deeper address. The generic resolver reads
         // Type.Name only, so otherwise it would render the owner even for a missing member (#731).
-        String normalizedFqn = MetadataTypeUtils.normalizeFqn(fqn);
+        String normalizedFqn = Objects.requireNonNull(MetadataTypeUtils.normalizeFqn(fqn));
         MetadataNodeResolver.MetadataNode referenced = MetadataNodeResolver.resolveExisting(ctx.scope, normalizedFqn);
         boolean referencedTop = referenced != null
             && ReferencedTopObjects.isReferencedTopCollection(referenced.feature);
