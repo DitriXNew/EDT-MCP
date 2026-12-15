@@ -122,8 +122,8 @@ public class StartupOrchestrator
         {
             if (remainingMs <= 0)
             {
-                Log.warning("Workbench did not start within 10 min. " //$NON-NLS-1$
-                    + "Tag filter and Navigator integrations were not initialized."); //$NON-NLS-1$
+                Log.warning("No workbench after 10 min. " //$NON-NLS-1$
+                    + "Tag filter and Navigator integrations stay uninitialized."); //$NON-NLS-1$
                 return;
             }
             long waitMs = Math.min(delayMs, remainingMs);
