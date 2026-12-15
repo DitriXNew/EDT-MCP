@@ -6,8 +6,10 @@
 
 package com.ditrix.edt.mcp.server;
 
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongConsumer;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -23,6 +25,7 @@ import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.preferences.UpdateChecker;
 import com.ditrix.edt.mcp.server.tags.ui.FilterByTagManager;
 import com.ditrix.edt.mcp.server.ui.NavigatorToolbarCustomizer;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.LaunchShells;
 import com.ditrix.edt.mcp.server.utils.WorkmateChatSessionPublisher;
 
@@ -43,7 +46,7 @@ import com.ditrix.edt.mcp.server.utils.WorkmateChatSessionPublisher;
  */
 public class StartupOrchestrator
 {
-    private static final long WORKBENCH_RETRY_MS = 250;
+    static final long WORKBENCH_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(10);
 
     @FunctionalInterface
     interface UiScheduler
@@ -110,13 +113,34 @@ public class StartupOrchestrator
         }
     }
 
+    /** A command-line application may never start a workbench. Let job manager joins finish. */
+    static final class WorkbenchRetry
+    {
+        private long delayMs = 250;
+
+        void scheduleNext(long remainingMs, LongConsumer schedule)
+        {
+            if (remainingMs <= 0)
+            {
+                Log.warning("Workbench did not start within 10 min. " //$NON-NLS-1$
+                    + "Tag filter and Navigator integrations were not initialized."); //$NON-NLS-1$
+                return;
+            }
+            long waitMs = Math.min(delayMs, remainingMs);
+            delayMs = Math.min(delayMs * 2, 5_000);
+            schedule.accept(waitMs);
+        }
+    }
+
     private static void whenWorkbenchReady(BooleanSupplier active, Runnable step)
     {
+        BoundedJob.Deadline deadline = new BoundedJob.Deadline(WORKBENCH_TIMEOUT_MS);
         if (postIfReady(step))
         {
             return;
         }
 
+        WorkbenchRetry backoff = new WorkbenchRetry();
         Job retry = new Job("Wait for the EDT workbench") //$NON-NLS-1$
         {
             @Override
@@ -128,14 +152,14 @@ public class StartupOrchestrator
                 }
                 if (!postIfReady(step))
                 {
-                    schedule(WORKBENCH_RETRY_MS);
+                    backoff.scheduleNext(deadline.remainingMs(), this::schedule);
                 }
                 return Status.OK_STATUS;
             }
         };
         retry.setSystem(true);
         retry.setUser(false);
-        retry.schedule(WORKBENCH_RETRY_MS);
+        backoff.scheduleNext(deadline.remainingMs(), retry::schedule);
     }
 
     /** Returns false only while waiting for a workbench. A disposed display means shutdown. */
