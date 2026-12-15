@@ -1173,7 +1173,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             }
         }
         if (job.vectorRate != null && job.vectorError == null) {
-            job.vectorRate.modulesCompleted(processed - job.vectorModules, 0);
+            job.vectorRate.modulesCompleted((long) processed - job.vectorModules, 0);
             job.vectorModules = processed;
         }
         pending.clear();

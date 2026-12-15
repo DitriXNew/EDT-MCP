@@ -101,7 +101,7 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
     }
 
     private List<float[]> request(List<String> texts) throws IOException {
-        Duration requestTimeout = scaleTimeout ? Duration.ofSeconds(10 + texts.size()) : timeout;
+        Duration requestTimeout = scaleTimeout ? Duration.ofSeconds(10L + texts.size()) : timeout;
         Long deadline = queryDeadline.get();
         if (deadline != null) {
             long remaining = deadline - System.nanoTime();
