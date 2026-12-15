@@ -452,8 +452,9 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
     /** Deadline wording for the job's pre-commit budget, owned by this tool. */
     private static TimeoutMessages timeoutMessages(long budgetMs)
     {
-        String budget = budgetMs % TimeUnit.MINUTES.toMillis(1) == 0
-            ? TimeUnit.MILLISECONDS.toMinutes(budgetMs) + " minutes" //$NON-NLS-1$
+        long minutes = TimeUnit.MILLISECONDS.toMinutes(budgetMs);
+        String budget = TimeUnit.MINUTES.toMillis(minutes) == budgetMs
+            ? minutes + " minutes" //$NON-NLS-1$
             : Math.max(1L, TimeUnit.MILLISECONDS.toSeconds(budgetMs)) + " seconds"; //$NON-NLS-1$
         return new TimeoutMessages(
             String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, "the import", //$NON-NLS-1$

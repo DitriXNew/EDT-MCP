@@ -887,8 +887,8 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         {
             return 0;
         }
-        long perSecond = TimeUnit.SECONDS.toNanos(1);
-        return (int)((left + perSecond - 1) / perSecond);
+        // Rounds up to whole seconds: a part of a second still counts as one.
+        return (int)TimeUnit.NANOSECONDS.toSeconds(left + TimeUnit.SECONDS.toNanos(1) - 1);
     }
 
     /**
