@@ -5,10 +5,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.miscellaneous.PerFieldAnalyzerWrapper;
@@ -214,8 +216,24 @@ final class KeywordIndex
         return new Manifest(Map.copyOf(data), reader.numDocs());
     }
 
+    /** Compared by content; {@code toString} names only the vector's size. */
     record PriorVector(String embedHash, String cacheKey, byte[] encoded) {
         float[] vector() { return HalfVector.decode(encoded); }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof PriorVector that && Objects.equals(embedHash, that.embedHash)
+                && Objects.equals(cacheKey, that.cacheKey) && Arrays.equals(encoded, that.encoded);
+        }
+
+        @Override
+        public int hashCode() { return 31 * Objects.hash(embedHash, cacheKey) + Arrays.hashCode(encoded); }
+
+        @Override
+        public String toString() {
+            return "PriorVector[embedHash=" + embedHash + ", cacheKey=" + cacheKey + ", encoded="
+                + (encoded == null ? 0 : encoded.length) + " bytes]";
+        }
     }
 
     final class PriorVectors implements AutoCloseable {
