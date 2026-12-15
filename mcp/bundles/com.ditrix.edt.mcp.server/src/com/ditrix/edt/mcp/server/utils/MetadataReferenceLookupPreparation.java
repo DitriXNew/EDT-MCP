@@ -4,6 +4,8 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier.*;
 
+import java.util.Objects;
+
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
@@ -118,7 +120,8 @@ public final class MetadataReferenceLookupPreparation
                 return form;
             }
         }
-        if (owner instanceof MdObject && norm.indexOf('.') < 0)
+        // The write path (MetadataReferencePreparation) refuses an empty or missing value before it resolves.
+        if (owner instanceof MdObject && Objects.requireNonNull(norm).indexOf('.') < 0)
         {
             MdObject ownForm = FormStructureReader.findOwnedForm((MdObject)owner, norm);
             if (ownForm != null)
