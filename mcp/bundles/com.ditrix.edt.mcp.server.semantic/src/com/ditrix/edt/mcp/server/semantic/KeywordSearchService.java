@@ -10,10 +10,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
@@ -1926,7 +1927,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         volatile boolean download;
         volatile Job followUp;
         final long started = System.currentTimeMillis();
-        final CountDownLatch finished = new CountDownLatch(1);
+        // Wakes waitForFinish once finish() has moved the state off RUNNING.
+        private final ReentrantLock finishLock = new ReentrantLock();
+        private final Condition finishedSignal = finishLock.newCondition();
         final List<Progress> progress = new ArrayList<>();
         volatile State state = State.RUNNING;
         volatile boolean modified;
@@ -2052,13 +2055,20 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             this.error = error;
             completed = System.currentTimeMillis();
             state = terminal;
-            finished.countDown();
+            finishLock.lock();
+            try { finishedSignal.signalAll(); } finally { finishLock.unlock(); }
         }
 
+        /** Waits until {@link #finish} runs or the wait runs out; the caller then reads the latest snapshot. */
         void waitForFinish(long waitMillis)
         {
-            try { finished.await(Math.max(0, waitMillis), TimeUnit.MILLISECONDS); }
+            finishLock.lock();
+            try {
+                long left = TimeUnit.MILLISECONDS.toNanos(Math.max(0, waitMillis));
+                while (state == State.RUNNING && left > 0) { left = finishedSignal.awaitNanos(left); }
+            }
             catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            finally { finishLock.unlock(); }
         }
 
         synchronized Snapshot snapshot()

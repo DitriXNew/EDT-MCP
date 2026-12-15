@@ -1991,6 +1991,7 @@ public final class BackgroundJobs implements AutoCloseable
             }
         }
 
+        /** Waits within the budget for the job to complete and, where awaited, for its owner to exit. */
         void await(long waitMs)
         {
             if (waitMs <= 0)
@@ -2000,21 +2001,30 @@ public final class BackgroundJobs implements AutoCloseable
             BoundedJob.Deadline budget = new BoundedJob.Deadline(waitMs);
             try
             {
-                if (!completed.await(budget.remainingMs(), TimeUnit.MILLISECONDS))
-                {
-                    return; // A timeout still leaves the latest snapshot available to the caller.
-                }
                 // The owner publishes its answer before it returns its slot; within the same budget, the
                 // caller sees that slot returned, so a slot still held after an answer is a retained child's.
-                if (awaitsOwnerExit())
+                for (CountDownLatch pending = pendingExit(); pending != null; pending = pendingExit())
                 {
-                    ownerExited.await(budget.remainingMs(), TimeUnit.MILLISECONDS);
+                    if (!pending.await(budget.remainingMs(), TimeUnit.MILLISECONDS))
+                    {
+                        break; // A timeout still leaves the latest snapshot available to the caller.
+                    }
                 }
             }
             catch (InterruptedException e)
             {
                 Thread.currentThread().interrupt();
             }
+        }
+
+        /** What {@link #await} still waits for: the job's completion, then its owner's exit where awaited. */
+        private CountDownLatch pendingExit()
+        {
+            if (completed.getCount() > 0)
+            {
+                return completed;
+            }
+            return awaitsOwnerExit() && ownerExited.getCount() > 0 ? ownerExited : null;
         }
 
         private synchronized boolean awaitsOwnerExit()
