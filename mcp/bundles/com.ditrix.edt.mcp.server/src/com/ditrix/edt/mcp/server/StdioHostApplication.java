@@ -5,6 +5,7 @@ package com.ditrix.edt.mcp.server;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import org.eclipse.equinox.app.IApplication;
@@ -39,7 +40,7 @@ public class StdioHostApplication implements IApplication
 
     private final CountDownLatch stopped = new CountDownLatch(1);
     private final Runtime runtime;
-    private volatile Consumer<Boolean> shutdownCompletion;
+    private final AtomicReference<Consumer<Boolean>> shutdownCompletion = new AtomicReference<>();
 
     public StdioHostApplication() { this(new StdioHostPlatform()); }
     StdioHostApplication(Runtime runtime) { this.runtime = runtime; }
@@ -78,7 +79,7 @@ public class StdioHostApplication implements IApplication
             try (HeadlessLifetime lifetime = new HeadlessLifetime(idle, this::stop)) {
                 try {
                     runtime.armHostShutdown(completion -> lifetime.requestShutdown(() -> {
-                        shutdownCompletion = completion;
+                        shutdownCompletion.set(completion);
                         stop();
                     }));
                     // Startup counts as work, including project restoration and import.
@@ -99,7 +100,7 @@ public class StdioHostApplication implements IApplication
         {
             // Idle and framework shutdown keep their original transport teardown order.
             // A command keeps its requesting socket open just long enough for the receipt.
-            var completion = shutdownCompletion;
+            var completion = shutdownCompletion.get();
             if (initialized && completion == null) {
                 result |= finish(runtime::stopTransport, "Cannot stop headless transport");
             }
