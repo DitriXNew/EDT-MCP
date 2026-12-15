@@ -185,12 +185,12 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
 
     private static final DestructiveConsentGate INSTANCE = new DestructiveConsentGate();
 
-    private volatile ConsentPrompt.Factory promptFactory;
+    private final AtomicReference<ConsentPrompt.Factory> promptFactory = new AtomicReference<>();
 
     /** Called by the windowed plugin before accepting requests. No binding means no prompt may open. */
     public void setPromptFactory(ConsentPrompt.Factory factory)
     {
-        promptFactory = java.util.Objects.requireNonNull(factory);
+        promptFactory.set(java.util.Objects.requireNonNull(factory));
     }
 
     /**
@@ -529,7 +529,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
     private ConsentDecision promptForConsent(String toolName, ConsentPreview preview, Display display,
         Shell shell)
     {
-        ConsentPrompt.Factory factory = promptFactory;
+        ConsentPrompt.Factory factory = promptFactory.get();
         if (factory == null)
         {
             Log.info("Destructive-consent gate: no UI prompt available, refusing '" + toolName + "'.");
