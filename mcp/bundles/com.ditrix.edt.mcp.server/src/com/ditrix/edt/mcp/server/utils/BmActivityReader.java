@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
@@ -38,7 +39,8 @@ public final class BmActivityReader implements BmActivity.Reader
     private static final BmActivity.FirstSeen WAITERS = new BmActivity.FirstSeen(false);
 
     /** Where {@link #withGateHint} finds the BM platform; replaced only by tests. */
-    private static volatile Supplier<Object> hintPlatform = BmActivityReader::edtPlatform;
+    private static final AtomicReference<Supplier<Object>> HINT_PLATFORM =
+        new AtomicReference<>(BmActivityReader::edtPlatform);
 
     /** The thread dumps; replaced only by tests. */
     interface Sampler
@@ -281,7 +283,7 @@ public final class BmActivityReader implements BmActivity.Reader
     {
         try
         {
-            Object platform = hintPlatform.get();
+            Object platform = HINT_PLATFORM.get().get();
             return platform == null ? text : BmActivity.withGateHint(text, BmActivity.readGate(platform));
         }
         catch (VirtualMachineError e)
@@ -301,7 +303,7 @@ public final class BmActivityReader implements BmActivity.Reader
      */
     public static void overrideHintPlatformForTests(Supplier<Object> source)
     {
-        hintPlatform = source == null ? BmActivityReader::edtPlatform : source;
+        HINT_PLATFORM.set(source == null ? BmActivityReader::edtPlatform : source);
     }
 
     private static List<String> startingProjects()
