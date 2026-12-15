@@ -80,7 +80,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             var job = active.get(WORKSPACE);
             if (job != null) {
                 job.stop("Stopped by user");
-                if (job.followUp != null) { job.followUp.stop("Stopped by user"); }
+                Job queuedNext = job.followUp.get();
+                if (queuedNext != null) { queuedNext.stop("Stopped by user"); }
             }
         }
         fireChanged();
@@ -248,20 +249,23 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     // and resume decisions. Queue an explicit pass instead of
                     // mutating those decisions underneath the worker.
                     // A cancelled follow-up still drains from the executor; a new request needs its own job.
-                    if (previous.followUp == null || previous.followUp.stopping()) {
-                        previous.followUp = new Job(base, projectNames, false, unavailable, false, force, download);
-                        register(previous.followUp);
-                        previous.progress("Explicit indexing queued: " + previous.followUp.id);
+                    Job queuedNext = previous.followUp.get();
+                    if (queuedNext == null || queuedNext.stopping()) {
+                        queuedNext = new Job(base, projectNames, false, unavailable, false, force, download);
+                        previous.followUp.set(queuedNext);
+                        register(queuedNext);
+                        previous.progress("Explicit indexing queued: " + queuedNext.id);
                         fireChanged();
                     } else {
-                        if (force) { previous.followUp.force = true; }
-                        if (download) { previous.followUp.download = true; }
+                        if (force) { queuedNext.force = true; }
+                        if (download) { queuedNext.download = true; }
                     }
-                    return new Submission(previous.followUp.id, Placement.queued, previous.id, true);
+                    return new Submission(queuedNext.id, Placement.queued, previous.id, true);
                 }
                 return new Submission(previous.id, Placement.joined, previous.id, previous.automatic);
             }
-            String queued = previous.followUp == null || previous.followUp.stopping() ? "" : ", then " + previous.followUp.id;
+            Job queuedNext = previous.followUp.get();
+            String queued = queuedNext == null || queuedNext.stopping() ? "" : ", then " + queuedNext.id;
             throw new IllegalStateException("An index job is running (" + previous.id + queued
                 + "); cancel it and wait before retrying.");
         }
@@ -330,7 +334,10 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                                                 (System.nanoTime() - preparationStart) / 1e9));
                                             job.closePrior();
                                             job.vectorError = null;
-                                            job.vectorCount = job.cacheHits = job.embedded = job.tokenizerRejected = 0;
+                                            job.vectorCount.set(0);
+                                            job.cacheHits.set(0);
+                                            job.embedded.set(0);
+                                            job.tokenizerRejected.set(0);
                                             job.vectorModules = 0;
                                             rebuild(job);
                                         } catch (ModelStore.ModelUnavailable e) {
@@ -363,11 +370,12 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 job.changedFolderFiles = Set.of();
                 job.finish(result, message);
                 if (result == State.DONE && !job.clear && !job.automatic && !job.stopping() && !draining
-                    && vectors != null && job.vectorError == null && job.vectorCount > 0) {
+                    && vectors != null && job.vectorError == null && job.vectorCount.get() > 0) {
                     try { vectors.provider.prewarmQuery(); }
                     catch (RuntimeException e) { job.progress("Query pre-warm deferred: " + reason(e)); }
                 }
-                if (job.followUp != null) { active.replace(job.base, job, job.followUp); }
+                Job queuedNext = job.followUp.get();
+                if (queuedNext != null) { active.replace(job.base, job, queuedNext); }
                 else { active.remove(job.base, job); }
                 // Scheduled only now: a refresh while this job is still active would merge into it and be lost.
                 // Files saved during the run joined it after its snapshot; they still need their own pass.
@@ -451,7 +459,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         for (var scan : folders.values()) {
             for (var file : scan.files()) { fileSizes.put("fileDocs:" + file.address(), file.size()); }
         }
-        job.rate = new IndexRate(clock, (long) total + folderTotal, priorCounts.isEmpty() ? null : priorCounts, fileSizes);
+        job.rate.set(new IndexRate(clock, (long) total + folderTotal, priorCounts.isEmpty() ? null : priorCounts, fileSizes));
         boolean existing = previousManifest != null && (Boolean.parseBoolean(previousManifest.data().get("complete"))
             || previousManifest.data().containsKey("detailsProblem"));
         var target = existing ? published.staging() : published;
@@ -485,7 +493,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     manifest.put("vectorStorage", "half16");
                     manifest.put("canaryTexts", String.join("\n", VectorSession.CANARIES));
                     manifest.put("canaries", vectors.canaryHeader());
-                    job.vectorRate = new IndexRate(clock, (long) total + folderTotal);
+                    job.vectorRate.set(new IndexRate(clock, (long) total + folderTotal));
                 }
             } catch (IOException e) {
                 job.vectorError = reason(e);
@@ -536,9 +544,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     manifest.remove("docs:" + address);
                     manifest.remove("skipped:" + address);
                 }
-                job.vectorCount = Long.parseLong(manifest.getOrDefault("vectorCount", "0"));
-                job.embedded = Long.parseLong(manifest.getOrDefault("embedded", "0"));
-                job.cacheHits = Long.parseLong(manifest.getOrDefault("cacheHits", "0"));
+                job.vectorCount.set(Long.parseLong(manifest.getOrDefault("vectorCount", "0")));
+                job.embedded.set(Long.parseLong(manifest.getOrDefault("embedded", "0")));
+                job.cacheHits.set(Long.parseLong(manifest.getOrDefault("cacheHits", "0")));
             } else { fingerprints.clear(); }
             long lastCheckpoint = clock.getAsLong();
             int lastProcessed = 0;
@@ -550,7 +558,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 
                 if (resume && !retryModules.isEmpty()) {
                     build.deleteModules(retryModules);
-                    job.vectorCount = build.vectorCount();
+                    job.vectorCount.set(build.vectorCount());
                 }
                 // The method checkpoint is independent of folder enumeration/configuration.
                 // Reconcile the folder portion against this walk before any resumed checkpoint.
@@ -611,8 +619,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     }
                     build.restoreModules(published, reuse, true, effectiveSettings().scope(), pending, job.vectorError == null && vectors != null);
                 }
-                job.vectorCount = build.vectorCount();
-                manifest.put("vectorCount", Long.toString(job.vectorCount));
+                job.vectorCount.set(build.vectorCount());
+                manifest.put("vectorCount", Long.toString(job.vectorCount.get()));
                 if (!existing && !resume && previousManifest == null) {
                     checkpoint(build, manifest, job, processed, skipped, false, true);
                 }
@@ -629,8 +637,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             processed++;
                             skipped += manifest.containsKey("skipped:" + project + "/" + path) ? 1 : 0;
                             String countKey = "docs:" + project + "/" + path;
-                            job.rate.resume(countKey, Long.parseLong(manifest.getOrDefault(countKey, "0")));
-                            if (job.vectorRate != null) { job.vectorRate.resume(1, 0); job.vectorModules++; }
+                            job.rate.get().resume(countKey, Long.parseLong(manifest.getOrDefault(countKey, "0")));
+                            IndexRate currentVectorRate = job.vectorRate.get();
+                            if (currentVectorRate != null) { currentVectorRate.resume(1, 0); job.vectorModules++; }
                             continue;
                         }
                         String problem = null;
@@ -673,7 +682,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         }
                         manifest.putIfAbsent(key, "unverified");
                         manifest.put("docs:" + project + "/" + path, Long.toString(added));
-                        job.rate.moduleCompleted("docs:" + project + "/" + path, added);
+                        job.rate.get().moduleCompleted("docs:" + project + "/" + path, added);
 
                         processed++;
                         // Publish a small initial sample for first-use latency, then amortize fsync.
@@ -733,14 +742,14 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             if (FolderCorpus.policyRejection(content.problem())) {
                                 if (inCheckpoint) {
                                     build.deleteModules(Set.of(address));
-                                    job.vectorCount = build.vectorCount();
+                                    job.vectorCount.set(build.vectorCount());
                                 }
                                 count = 0;
                             } else if (inCheckpoint) { count = Long.parseLong(manifest.get(countKey)); }
                             else {
                                 var restored = restoreFolder(build, prior, file, manifest, pending);
                                 count = restored.chunks();
-                                job.vectorCount += restored.vectors();
+                                job.vectorCount.addAndGet(restored.vectors());
                             }
                             // Problems must not become a clean stamp/hash hit.
                             manifest.remove(hashKey);
@@ -754,7 +763,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             } else {
                                 if (inCheckpoint) {
                                     build.deleteModules(Set.of(address));
-                                    job.vectorCount = build.vectorCount();
+                                    job.vectorCount.set(build.vectorCount());
                                 }
                                 if (chunks == null) { chunks = source == Source.documentation
                                     ? FolderChunker.markdown(file.project(), file.folder().toString(), file.relative(), content.text())
@@ -768,7 +777,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         manifest.put(problemKey, content.problem());
                         manifest.put(stampKey, file.stamp());
                         folderProcessed++;
-                        job.rate.moduleCompleted(countKey, count);
+                        job.rate.get().moduleCompleted(countKey, count);
                         boolean due = processed + folderProcessed - lastProcessed >= CHECKPOINT_MODULES
                             || clock.getAsLong() - lastCheckpoint >= CHECKPOINT_MS;
                         if (due || pending.size() >= 256) {
@@ -820,7 +829,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             }
                             finishFolderRetry(job, entry.getKey(), entry.getValue(), previousManifest, manifest);
                         }
-                        job.vectorCount = build.vectorCount();
+                        job.vectorCount.set(build.vectorCount());
                         if (remote != null) {
                             countRemoteDirty(remote, pending, job);
                             if (remoteCapExceeded(remote, job)) { return; }
@@ -845,8 +854,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             .collect(java.util.stream.Collectors.toSet());
                         build.restoreModules(published, addresses, java.util.Objects.equals(
                             previousManifest.data().get("vectorIdentity"), manifest.get("vectorIdentity")), effectiveSettings().scope(), pending);
-                        job.vectorCount = build.vectorCount();
-                        manifest.put("vectorCount", Long.toString(job.vectorCount));
+                        job.vectorCount.set(build.vectorCount());
+                        manifest.put("vectorCount", Long.toString(job.vectorCount.get()));
                     }
                     boolean complete = !job.stopping();
                     if (complete && !existing) { complete = job.beginPublication(); }
@@ -1041,8 +1050,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (!changed.isEmpty()) {
             build.deleteModules(changed);
             changed(Set.of(job.base));
-            job.vectorCount = build.vectorCount();
-            manifest.put("vectorCount", Long.toString(job.vectorCount));
+            job.vectorCount.set(build.vectorCount());
+            manifest.put("vectorCount", Long.toString(job.vectorCount.get()));
         }
         return newlySkipped;
     }
@@ -1119,8 +1128,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 var old = job.matchingPrior(method);
                 if (old != null) {
                     reused.add(old);
-                    job.cacheHits++;
-                    job.vectorCount++;
+                    job.cacheHits.incrementAndGet();
+                    job.vectorCount.incrementAndGet();
                 } else {
                     reused.add(null);
                     missing.add(method);
@@ -1144,10 +1153,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             catch (IOException invalid) { throw failure; }
                         }
                     }
-                    job.cacheHits += result.hits();
-                    job.embedded += result.embedded();
-                    job.vectorCount += result.vectors().stream().filter(java.util.Objects::nonNull).count();
-                    if (job.vectorRate != null) { job.vectorRate.modulesCompleted(0, result.embedded()); }
+                    job.cacheHits.addAndGet(result.hits());
+                    job.embedded.addAndGet(result.embedded());
+                    job.vectorCount.addAndGet(result.vectors().stream().filter(java.util.Objects::nonNull).count());
+                    IndexRate currentVectorRate = job.vectorRate.get();
+                    if (currentVectorRate != null) { currentVectorRate.modulesCompleted(0, result.embedded()); }
                 } catch (IOException e) {
                     if (job.stopping()) { return false; }
                     job.failVector(e);
@@ -1163,7 +1173,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 boolean rejected = old == null && result != null && vector == null;
                 if (old == null) { embeddedIndex++; }
                 if (rejected) {
-                    job.tokenizerRejected++;
+                    job.tokenizerRejected.incrementAndGet();
                     if (job.loggedTokenizerRejections++ < 5) {
                         String warning = "Tokenizer rejected document " + method.key();
                         org.eclipse.core.runtime.Platform.getLog(org.osgi.framework.FrameworkUtil.getBundle(KeywordSearchService.class)).info(warning);
@@ -1173,14 +1183,15 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 build.add(method, vector, key, manifest.getOrDefault("fingerprint:" + method.address(), ""), rejected);
             }
         }
-        if (job.vectorRate != null && job.vectorError == null) {
-            job.vectorRate.modulesCompleted((long) processed - job.vectorModules, 0);
+        IndexRate currentVectorRate = job.vectorRate.get();
+        if (currentVectorRate != null && job.vectorError == null) {
+            currentVectorRate.modulesCompleted((long) processed - job.vectorModules, 0);
             job.vectorModules = processed;
         }
         pending.clear();
-        manifest.put("vectorCount", Long.toString(job.vectorCount));
-        manifest.put("cacheHits", Long.toString(job.cacheHits));
-        manifest.put("embedded", Long.toString(job.embedded));
+        manifest.put("vectorCount", Long.toString(job.vectorCount.get()));
+        manifest.put("cacheHits", Long.toString(job.cacheHits.get()));
+        manifest.put("embedded", Long.toString(job.embedded.get()));
         recordVectorReason(manifest, job);
         return true;
     }
@@ -1203,8 +1214,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             catch (IOException e) { job.failVector(e); }
         }
         recordVectorReason(manifest, job);
-        job.tokenizerRejected = build.tokenizerRejectedCount();
-        manifest.put("tokenizerRejected", Long.toString(job.tokenizerRejected));
+        job.tokenizerRejected.set(build.tokenizerRejectedCount());
+        manifest.put("tokenizerRejected", Long.toString(job.tokenizerRejected.get()));
         manifest.put("processed", Integer.toString(processed));
         manifest.put("skipped", Integer.toString(skipped));
         manifest.put("complete", Boolean.toString(complete));
@@ -1662,7 +1673,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 }
             }
         }
-        boolean refreshing = running && job.automatic && complete && !job.clear && job.followUp == null
+        boolean refreshing = running && job.automatic && complete && !job.clear && job.followUp.get() == null
             && changedSettings.isEmpty() && !membershipChanged;
         var readiness = running && !refreshing ? Readiness.indexing
             : !settings.enabled() ? Readiness.stopped
@@ -1716,7 +1727,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         boolean runningVectorJob = running && !job.clear && vectors != null;
         // Missing assets and a previous failed download are expected while a
         // confirmed job prepares the built-in engine; don't tell users to start it again.
-        Job next = runningVectorJob ? job.followUp : null;
+        Job next = runningVectorJob ? job.followUp.get() : null;
         boolean downloadQueued = next != null && !next.stopping() && next.download;
         boolean preparingBuiltin = runningVectorJob
             && vectors.provider instanceof SidecarEmbeddingProvider sidecar
@@ -1811,7 +1822,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         catch (NumberFormatException e) { /* An unreadable time reads as unknown. */ }
         if (!settings.enabled()) { return new Freshness(FreshnessState.disabled, indexedAt, null, false, null, List.of()); }
         if (running) {
-            Job queued = job.followUp == null || job.followUp.stopping() ? null : job.followUp;
+            Job queuedNext = job.followUp.get();
+            Job queued = queuedNext == null || queuedNext.stopping() ? null : queuedNext;
             return new Freshness(FreshnessState.indexing, indexedAt, job.id, job.automatic, queued == null ? null : queued.id, List.of());
         }
         if (manifest == null) { return new Freshness(FreshnessState.notIndexed, null, null, false, null, List.of()); }
@@ -1883,7 +1895,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         draining = true;
         active.values().forEach(j -> {
             j.stop("Host is shutting down");
-            if (j.followUp != null) { j.followUp.stop("Host is shutting down"); }
+            Job queuedNext = j.followUp.get();
+            if (queuedNext != null) { queuedNext.stop("Host is shutting down"); }
         });
         if (refresh != null) { refresh.cancel(false); }
         // Signal only: the worker owns checkpoint I/O and lease confirmation.
@@ -1926,7 +1939,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         volatile boolean force;
         // Set only by an IDE start the user confirmed; nothing else may download the built-in engine.
         volatile boolean download;
-        volatile Job followUp;
+        final java.util.concurrent.atomic.AtomicReference<Job> followUp = new java.util.concurrent.atomic.AtomicReference<>();
         final long started = System.currentTimeMillis();
         // Wakes waitForFinish once finish() has moved the state off RUNNING.
         private final ReentrantLock finishLock = new ReentrantLock();
@@ -1939,14 +1952,17 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         // The scope and folder settings this pass indexes, captured when it enumerates.
         volatile String appliedSettings;
         volatile boolean recheckMembership;
-        volatile IndexRate rate;
-        volatile IndexRate vectorRate;
+        final java.util.concurrent.atomic.AtomicReference<IndexRate> rate = new java.util.concurrent.atomic.AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicReference<IndexRate> vectorRate = new java.util.concurrent.atomic.AtomicReference<>();
         volatile String vectorError;
         // A real vector failure of this run; vectorError also carries unavailability and preparation progress.
         volatile String vectorFailure;
         volatile boolean vectorStopped;
         boolean vectorUnavailable;
-        volatile long vectorCount, embedded, cacheHits, tokenizerRejected;
+        final java.util.concurrent.atomic.AtomicLong vectorCount = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong embedded = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong cacheHits = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong tokenizerRejected = new java.util.concurrent.atomic.AtomicLong();
         int loggedTokenizerRejections;
         KeywordIndex.PriorVectors priorVectors;
 
@@ -1979,7 +1995,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 
         PhaseProgress phase()
         {
-            var current = rate;
+            var current = rate.get();
             var phase = current == null ? new PhaseProgress(clear ? "Clearing" : "Warming up (enumerating modules)", null, null, null)
                 : current.snapshot();
             return stopping() ? new PhaseProgress("Stopping", phase.documentsPerSecond(),
@@ -1987,25 +2003,25 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
 
         PhaseProgress vectorPhase() {
-            var currentVectorRate = vectorRate;
+            var currentVectorRate = vectorRate.get();
             String currentError = vectorError;
             if (currentVectorRate == null) { return currentError == null ? unavailable : errorPhase(currentError); }
-            Long expected = rate.estimatedTotalDocuments();
-            Long remaining = expected == null ? null : Math.max(0, expected - vectorCount - tokenizerRejected);
+            Long expected = rate.get().estimatedTotalDocuments();
+            Long remaining = expected == null ? null : Math.max(0, expected - vectorCount.get() - tokenizerRejected.get());
             // Path B does not know the future cache-hit ratio until it extracts the remaining modules.
             var phase = currentVectorRate.embeddingSnapshot(remaining);
             var error = currentError == null ? null : errorPhase(currentError);
             return new PhaseProgress(error == null ? phase.state() : error.state(),
                 phase.documentsPerSecond(), remaining, stopping() ? null : error == null ? phase.etaSeconds() : error.etaSeconds(),
-                embedded, cacheHits, phase.percent());
+                embedded.get(), cacheHits.get(), phase.percent());
         }
 
         String liveVectorCoverage() {
-            var current = rate;
-            if (current == null || vectorRate == null) { return ""; }
-            long live = vectorCount;
+            var current = rate.get();
+            if (current == null || vectorRate.get() == null) { return ""; }
+            long live = vectorCount.get();
             return live + "/" + Math.max(live, current.documents()) + " documents have vectors (in progress); counts extracted so far. "
-                + tokenizerSummary(tokenizerRejected);
+                + tokenizerSummary(tokenizerRejected.get());
         }
 
         String phaseMessage()
@@ -2081,7 +2097,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             return new Snapshot(id, "semantic_index", state, started, completed,
                 (completed == 0 ? System.currentTimeMillis() : completed) - started, entries,
                 state == State.DONE ? (clear ? "Index cleared" : "Index checkpointed"
-                    + (tokenizerRejected == 0 ? "" : "; " + tokenizerSummary(tokenizerRejected).strip()))
+                    + (tokenizerRejected.get() == 0 ? "" : "; " + tokenizerSummary(tokenizerRejected.get()).strip()))
                     : state == State.CANCELLED ? stopReason + ". Committed checkpoints remain searchable." : null,
                 error, clear ? "Cancel clearing the workspace index" + " before it begins; a completed clear is not undone."
                     : "Stop indexing the workspace" + " after the current module; committed checkpoints remain searchable.");
