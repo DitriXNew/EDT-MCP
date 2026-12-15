@@ -350,21 +350,27 @@ public final class InOrderPool
     private static void awaitTermination(ThreadPoolExecutor pool)
     {
         boolean interrupted = false;
-        boolean terminated = false;
-        while (!terminated)
+        try
         {
-            try
+            boolean terminated = false;
+            while (!terminated)
             {
-                terminated = pool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
-            }
-            catch (InterruptedException e)
-            {
-                interrupted = true;
+                try
+                {
+                    terminated = pool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
+                }
+                catch (InterruptedException e)
+                {
+                    interrupted = true;
+                }
             }
         }
-        if (interrupted)
+        finally
         {
-            Thread.currentThread().interrupt();
+            if (interrupted)
+            {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 }
