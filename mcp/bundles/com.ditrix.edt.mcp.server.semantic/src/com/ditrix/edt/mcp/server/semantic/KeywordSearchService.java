@@ -449,7 +449,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         for (var scan : folders.values()) {
             for (var file : scan.files()) { fileSizes.put("fileDocs:" + file.address(), file.size()); }
         }
-        job.rate = new IndexRate(clock, total + folderTotal, priorCounts.isEmpty() ? null : priorCounts, fileSizes);
+        job.rate = new IndexRate(clock, (long) total + folderTotal, priorCounts.isEmpty() ? null : priorCounts, fileSizes);
         boolean existing = previousManifest != null && (Boolean.parseBoolean(previousManifest.data().get("complete"))
             || previousManifest.data().containsKey("detailsProblem"));
         var target = existing ? published.staging() : published;
@@ -483,7 +483,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     manifest.put("vectorStorage", "half16");
                     manifest.put("canaryTexts", String.join("\n", VectorSession.CANARIES));
                     manifest.put("canaries", vectors.canaryHeader());
-                    job.vectorRate = new IndexRate(clock, total + folderTotal);
+                    job.vectorRate = new IndexRate(clock, (long) total + folderTotal);
                 }
             } catch (IOException e) {
                 job.vectorError = reason(e);
