@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.groups.ui;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
@@ -43,7 +44,7 @@ public class GroupSelectionHelper implements ISelectionChangedListener {
     private static final long SELECTION_RESTORE_TIMEOUT_MS = 2000;
     
     private final TreeViewer viewer;
-    private volatile IStructuredSelection lastNonEmptySelection;
+    private final AtomicReference<IStructuredSelection> lastNonEmptySelection = new AtomicReference<>();
     private volatile long lastSelectionTime;
     
     /**
@@ -80,7 +81,8 @@ public class GroupSelectionHelper implements ISelectionChangedListener {
             
             // Only try to restore if the last non-empty selection was recent
             // This avoids interfering with intentional selection clearing
-            if (lastNonEmptySelection != null && !lastNonEmptySelection.isEmpty() 
+            IStructuredSelection last = lastNonEmptySelection.get();
+            if (last != null && !last.isEmpty() 
                     && timeSinceLastSelection < SELECTION_RESTORE_TIMEOUT_MS) {
                 tryRestoreGroupedSelection();
             }
@@ -89,7 +91,7 @@ public class GroupSelectionHelper implements ISelectionChangedListener {
             // This is important because Navigator may change selection to Project before clearing
             Object firstElement = selection.getFirstElement();
             if (firstElement instanceof EObject) {
-                lastNonEmptySelection = selection;
+                lastNonEmptySelection.set(selection);
                 lastSelectionTime = System.currentTimeMillis();
             }
         }
@@ -99,7 +101,8 @@ public class GroupSelectionHelper implements ISelectionChangedListener {
      * Attempts to restore selection for objects that are in groups.
      */
     private void tryRestoreGroupedSelection() {
-        if (lastNonEmptySelection == null || lastNonEmptySelection.isEmpty()) {
+        IStructuredSelection last = lastNonEmptySelection.get();
+        if (last == null || last.isEmpty()) {
             return;
         }
         
@@ -109,7 +112,7 @@ public class GroupSelectionHelper implements ISelectionChangedListener {
         }
         
         // Check if any selected element is in a group
-        boolean hasGroupedElements = hasGroupedElements(groupService);
+        boolean hasGroupedElements = hasGroupedElements(last, groupService);
 
         if (hasGroupedElements) {
             // Schedule selection restoration asynchronously
@@ -123,11 +126,12 @@ public class GroupSelectionHelper implements ISelectionChangedListener {
     /**
      * Scans the remembered selection for any element that belongs to a group.
      *
+     * @param selection the remembered selection to scan
      * @param groupService the (non-null) group service used to resolve group membership
      * @return {@code true} as soon as one selected metadata object is found in a group
      */
-    private boolean hasGroupedElements(IGroupService groupService) {
-        for (Iterator<?> it = lastNonEmptySelection.iterator(); it.hasNext();) {
+    private boolean hasGroupedElements(IStructuredSelection selection, IGroupService groupService) {
+        for (Iterator<?> it = selection.iterator(); it.hasNext();) {
             Object element = it.next();
 
             if (element instanceof EObject eObject) {
@@ -155,7 +159,8 @@ public class GroupSelectionHelper implements ISelectionChangedListener {
             return;
         }
         
-        if (lastNonEmptySelection == null || lastNonEmptySelection.isEmpty()) {
+        IStructuredSelection last = lastNonEmptySelection.get();
+        if (last == null || last.isEmpty()) {
             return;
         }
         
@@ -164,14 +169,14 @@ public class GroupSelectionHelper implements ISelectionChangedListener {
             return;
         }
 
-        List<TreePath> treePaths = collectGroupedTreePaths(groupService);
+        List<TreePath> treePaths = collectGroupedTreePaths(last, groupService);
 
         if (!treePaths.isEmpty()) {
             TreeSelection treeSelection = new TreeSelection(treePaths.toArray(new TreePath[0]));
             viewer.setSelection(treeSelection, true);
         } else {
             // Fallback to original selection
-            viewer.setSelection(lastNonEmptySelection, true);
+            viewer.setSelection(last, true);
         }
     }
     
@@ -181,13 +186,14 @@ public class GroupSelectionHelper implements ISelectionChangedListener {
      * {@link GroupNavigatorAdapter}. Elements that are not {@link EObject}s, carry no
      * project/fqn, are not grouped, or whose adapter cannot be located are skipped.
      *
+     * @param selection the remembered selection to resolve
      * @param groupService the (non-{@code null}) group service to resolve groups with
      * @return the collected tree paths (possibly empty, never {@code null})
      */
-    private List<TreePath> collectGroupedTreePaths(IGroupService groupService) {
+    private List<TreePath> collectGroupedTreePaths(IStructuredSelection selection, IGroupService groupService) {
         List<TreePath> treePaths = new ArrayList<>();
 
-        for (Iterator<?> it = lastNonEmptySelection.iterator(); it.hasNext();) {
+        for (Iterator<?> it = selection.iterator(); it.hasNext();) {
             Object element = it.next();
             TreePath path = groupedTreePathFor(element, groupService);
             if (path != null) {

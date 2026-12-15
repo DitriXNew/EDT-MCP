@@ -10,6 +10,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 import org.eclipse.core.runtime.CoreException;
@@ -35,7 +36,7 @@ public final class MetadataTopObjects
     /** EDT's extension point for the per-EClass file exporters that {@code forceExport} dispatches to. */
     private static final String EXPORTER_EXTENSION_POINT = "com._1c.g5.v8.dt.core.bmObjectExporter"; //$NON-NLS-1$
 
-    private static volatile List<IBmObjectExporter> exporters;
+    private static final AtomicReference<List<IBmObjectExporter>> EXPORTERS = new AtomicReference<>();
 
     private static final Map<EClass, Boolean> EXPORTABLE = new ConcurrentHashMap<>();
 
@@ -123,12 +124,12 @@ public final class MetadataTopObjects
     /** The registered exporters, created once from the extension point EDT's own registry reads. */
     private static List<IBmObjectExporter> exporters()
     {
-        List<IBmObjectExporter> loaded = exporters;
+        List<IBmObjectExporter> loaded = EXPORTERS.get();
         if (loaded == null)
         {
             synchronized (MetadataTopObjects.class)
             {
-                loaded = exporters;
+                loaded = EXPORTERS.get();
                 if (loaded == null)
                 {
                     loaded = new ArrayList<>();
@@ -145,7 +146,7 @@ public final class MetadataTopObjects
                                 + element.getAttribute("class"), e); //$NON-NLS-1$
                         }
                     }
-                    exporters = loaded;
+                    EXPORTERS.set(loaded);
                 }
             }
         }

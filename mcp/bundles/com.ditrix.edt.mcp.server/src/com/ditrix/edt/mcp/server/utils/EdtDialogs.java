@@ -45,7 +45,7 @@ public class EdtDialogs
     private final AtomicReference<Display> installing = new AtomicReference<>();
     private final Map<Shell, Entry> entries = new IdentityHashMap<>();
     private final AtomicReference<List<Listed>> snapshot = new AtomicReference<>(List.of());
-    private volatile Display installedDisplay;
+    private final AtomicReference<Display> installedDisplay = new AtomicReference<>();
     private Runnable filterDisposable;
     private final java.util.function.Supplier<Display> displaySource;
     /** The {@link System#nanoTime()} scale a {@link #answerableUntil} cutoff is on. */
@@ -106,7 +106,7 @@ public class EdtDialogs
 
     public void ensureInstalled()
     {
-        Display current = installedDisplay;
+        Display current = installedDisplay.get();
         if (current != null && !current.isDisposed())
         {
             return;
@@ -147,7 +147,7 @@ public class EdtDialogs
 
     Runnable install(Display display)
     {
-        if (display.isDisposed() || installedDisplay == display)
+        if (display.isDisposed() || installedDisplay.get() == display)
         {
             return filterDisposable;
         }
@@ -156,11 +156,11 @@ public class EdtDialogs
         org.eclipse.swt.widgets.Listener listener = event -> observe(display, event);
         int[] types = {SWT.Show, SWT.Activate, SWT.Hide, SWT.Dispose};
         for (int type : types) { display.addFilter(type, listener); }
-        installedDisplay = display;
+        installedDisplay.set(display);
         sweep(display);
         filterDisposable = ListenerDisposables.register(() -> removeFilters(display, () -> {
             for (int type : types) { display.removeFilter(type, listener); }
-            installedDisplay = null;
+            installedDisplay.set(null);
             entries.clear();
             snapshot.set(List.of());
         }));

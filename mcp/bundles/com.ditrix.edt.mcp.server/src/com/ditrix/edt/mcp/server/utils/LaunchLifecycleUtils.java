@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -231,7 +232,7 @@ public final class LaunchLifecycleUtils
          * then. Read only through {@link #isCarrierAlive()} — its liveness is what tells a
          * waiting entry apart from an abandoned one.
          */
-        private volatile Job carrier;
+        private final AtomicReference<Job> carrier = new AtomicReference<>();
 
         public PrepInFlight(long startedAtMs)
         {
@@ -250,7 +251,7 @@ public final class LaunchLifecycleUtils
          */
         public void trackScheduledJob(Job scheduledJob)
         {
-            this.carrier = scheduledJob;
+            this.carrier.set(scheduledJob);
         }
 
         /**
@@ -265,7 +266,7 @@ public final class LaunchLifecycleUtils
          */
         public boolean hasTrackedCarrier()
         {
-            return carrier != null;
+            return carrier.get() != null;
         }
 
         /**
@@ -277,7 +278,7 @@ public final class LaunchLifecycleUtils
          */
         private boolean isCarrierAlive()
         {
-            Job job = carrier;
+            Job job = carrier.get();
             if (job == null)
             {
                 // Not handed over yet: either nobody has scheduled it (the creating thread is
