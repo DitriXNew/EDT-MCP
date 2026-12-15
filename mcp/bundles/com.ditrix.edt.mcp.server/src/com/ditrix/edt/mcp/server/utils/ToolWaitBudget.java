@@ -115,9 +115,9 @@ public final class ToolWaitBudget
                 CURRENT.set(phase);
                 try
                 {
-                    synchronized (deadline)
+                    synchronized (phase.deadline)
                     {
-                        if (!deadline.admit()) throw new OperationCanceledException();
+                        if (!phase.deadline.admit()) throw new OperationCanceledException();
                         phase.entered = true;
                     }
                     answer.set(work.get());
@@ -128,9 +128,9 @@ public final class ToolWaitBudget
                     else CURRENT.set(previous);
                 }
             }, ended::jobFinished);
-            synchronized (deadline)
+            synchronized (phase.deadline)
             {
-                if (!result.isSuccess()) deadline.close();
+                if (!result.isSuccess()) phase.deadline.close();
                 entered = phase.entered;
                 mutating = phase.mutating;
             }
