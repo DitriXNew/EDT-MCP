@@ -768,7 +768,7 @@ public class SetInfobaseCredentialsTool implements IMcpTool
             .put("verificationReason", storeResult.verificationReason()); //$NON-NLS-1$
         if (storeResult.passwordMatched() != null)
         {
-            result.put("passwordMatched", storeResult.passwordMatched().booleanValue()); //$NON-NLS-1$
+            result.put("passwordMatched", storeResult.passwordMatched()); //$NON-NLS-1$
         }
         return result.put(McpKeys.MESSAGE, storageStatement + " for application '" //$NON-NLS-1$
                 + displayName + "' (user '" + storedUser + "', access " //$NON-NLS-1$ //$NON-NLS-2$
@@ -790,7 +790,7 @@ public class SetInfobaseCredentialsTool implements IMcpTool
             .put(McpKeys.APPLICATION_ID, applicationId)
             .put("storedFor", storedFor(storeResult)) //$NON-NLS-1$
             .put("verification", verificationName(storeResult)) //$NON-NLS-1$
-            .put("passwordMatched", storeResult.passwordMatched().booleanValue()); //$NON-NLS-1$
+            .put("passwordMatched", storeResult.passwordMatched()); //$NON-NLS-1$
         return result.toJson();
     }
 
