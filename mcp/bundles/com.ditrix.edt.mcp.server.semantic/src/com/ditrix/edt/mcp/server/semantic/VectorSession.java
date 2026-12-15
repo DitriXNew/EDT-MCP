@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 final class VectorSession {
     static final List<String> CANARIES = List.of("Find the value of an object attribute", "Получить значение реквизита объекта");
@@ -14,7 +15,7 @@ final class VectorSession {
     private VectorCache.Header header;
     private int batches;
     private volatile String queryValidated;
-    private volatile QueryFailure queryFailure;
+    private final AtomicReference<QueryFailure> queryFailure = new AtomicReference<>();
     private record QueryFailure(String identity, long at, String reason) { }
     private final java.util.function.LongSupplier clock;
     private final java.time.Duration queryTimeout;
@@ -114,7 +115,7 @@ final class VectorSession {
 
     private float[] embedQuery(String text, String generationIdentity, String generationCanaries, EmbeddingProvider.Role role,
         java.util.function.BooleanSupplier superseded) throws IOException {
-        var failed = queryFailure;
+        var failed = queryFailure.get();
         if (failed != null && generationIdentity.equals(failed.identity()) && clock.getAsLong() - failed.at() < 60_000) {
             throw new IOException(failed.reason() + "; query retry cooldown");
         }
@@ -148,7 +149,7 @@ final class VectorSession {
                     } finally { embedding.run(); }
                     validatedQueryHeader(generationIdentity, generationCanaries);
                     if ((generationIdentity + "#" + provider.queryGeneration()).equals(validated)) {
-                        queryFailure = null;
+                        queryFailure.set(null);
                         return result;
                     }
                     queryValidated = null;
@@ -160,7 +161,7 @@ final class VectorSession {
             if (!(e instanceof EmbeddingProvider.QueryNotReady) && !(e instanceof ModelStore.ModelUnavailable)
                 && !(e instanceof SidecarProtocol.RemoteError remote && "tokenize_failed".equals(remote.code()))
                 && !Thread.currentThread().isInterrupted()) {
-                queryFailure = new QueryFailure(generationIdentity, clock.getAsLong(), e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                queryFailure.set(new QueryFailure(generationIdentity, clock.getAsLong(), e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
             }
             throw e;
         }

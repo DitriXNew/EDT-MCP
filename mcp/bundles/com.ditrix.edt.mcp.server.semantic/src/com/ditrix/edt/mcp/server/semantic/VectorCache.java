@@ -6,6 +6,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.CRC32;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.store.NIOFSDirectory;
@@ -569,8 +570,8 @@ final class VectorCache {
     }
     private record PruneSnapshot(List<Path> workspaces, List<Path> packs, String stamp) { }
     private record Compacted(Path source, Path temp, long originalLength, int removed) { }
-    private volatile int lastPruneSkipped;
-    int lastPruneSkipped() { return lastPruneSkipped; }
+    private final AtomicInteger lastPruneSkipped = new AtomicInteger();
+    int lastPruneSkipped() { return lastPruneSkipped.get(); }
 
     // Scan indexes outside the global lock. If an indexing run starts or finishes
     // during the scan, retry pruning later rather than dropping uncommitted keys.
@@ -585,7 +586,7 @@ final class VectorCache {
             Set<String> result = new HashSet<>();
             for (Path workspace : workspaces) {
                 try { result.addAll(references(List.of(workspace))); }
-                catch (IOException | RuntimeException e) { lastPruneSkipped++; }
+                catch (IOException | RuntimeException e) { lastPruneSkipped.incrementAndGet(); }
             }
             return result;
         }, automatic);
@@ -621,7 +622,7 @@ final class VectorCache {
             catch (java.nio.channels.OverlappingFileLockException e) { return 0; }
             if (lease == null) { return 0; }
             try (lease) {
-                lastPruneSkipped = 0;
+                lastPruneSkipped.set(0);
                 return compact(grace, scanner, automatic);
             }
         }
@@ -668,12 +669,12 @@ final class VectorCache {
             }
             List<Path> registered;
             try { registered = workspaces(); }
-            catch (IOException e) { lastPruneSkipped++; return null; }
+            catch (IOException e) { lastPruneSkipped.incrementAndGet(); return null; }
             return new PruneSnapshot(registered, entries(), stampValue());
         });
         if (snapshot == null) { return 0; }
         Set<String> referenced = scanner.scan(snapshot.workspaces());
-        if (lastPruneSkipped > 0) { return 0; }
+        if (lastPruneSkipped.get() > 0) { return 0; }
         var compacted = new ArrayList<Compacted>();
         try {
             for (Path p : snapshot.packs()) {
