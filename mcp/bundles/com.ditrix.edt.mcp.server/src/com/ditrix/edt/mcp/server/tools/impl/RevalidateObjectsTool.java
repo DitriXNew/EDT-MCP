@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
@@ -339,7 +340,7 @@ public class RevalidateObjectsTool implements IMcpTool
                 Thread.currentThread().interrupt();
             }
             // A close failure cannot erase settlement already observed inside the watch.
-            state.failure = e;
+            state.failure.set(e);
         }
     }
 
@@ -353,8 +354,9 @@ public class RevalidateObjectsTool implements IMcpTool
         private boolean settled;
         private boolean revoked;
         private String settledResult;
-        volatile Throwable failure;
-        volatile SettlementObservation observation = new SettlementObservation(null, null, false);
+        final AtomicReference<Throwable> failure = new AtomicReference<>();
+        final AtomicReference<SettlementObservation> observation =
+            new AtomicReference<>(new SettlementObservation(null, null, false));
         volatile String operation;
         boolean interrupted;
 
@@ -386,7 +388,7 @@ public class RevalidateObjectsTool implements IMcpTool
         synchronized String finish(String projectName, Throwable cause, boolean expired)
         {
             revoked = true;
-            Throwable failure = cause == null ? this.failure : cause;
+            Throwable failure = cause == null ? this.failure.get() : cause;
             if (!enteredPlatformWork)
             {
                 String detail = failure == null
@@ -400,7 +402,7 @@ public class RevalidateObjectsTool implements IMcpTool
             {
                 return settledResult;
             }
-            SettlementObservation observed = observation;
+            SettlementObservation observed = observation.get();
             String unsettled = expired ? withSettlementObservations(ToolResult.errorWithUnknownMutationOutcome(
                 "Revalidation settlement deadline expired for '" + projectName //$NON-NLS-1$
                     + "'. A platform call may still be running in EDT; no shared jobs were cancelled. " //$NON-NLS-1$
@@ -543,10 +545,10 @@ public class RevalidateObjectsTool implements IMcpTool
                 {
                     throw new InterruptedException();
                 }
-                state.observation = new SettlementObservation(build, validation, buildFailed);
+                state.observation.set(new SettlementObservation(build, validation, buildFailed));
                 BuildUtils.BuildWatch.Snapshot before = watch.snapshot();
                 buildFailed = before.failed();
-                state.observation = new SettlementObservation(build, validation, buildFailed);
+                state.observation.set(new SettlementObservation(build, validation, buildFailed));
                 if (build != BuildUtils.BuildWait.DRAINED)
                 {
                     support.pause();
@@ -558,10 +560,10 @@ public class RevalidateObjectsTool implements IMcpTool
                 }
                 checkBudget(monitor);
                 validation = support.validation(project);
-                state.observation = new SettlementObservation(build, validation, buildFailed);
+                state.observation.set(new SettlementObservation(build, validation, buildFailed));
                 BuildUtils.BuildWatch.Snapshot after = watch.snapshot();
                 buildFailed = after.failed();
-                state.observation = new SettlementObservation(build, validation, buildFailed);
+                state.observation.set(new SettlementObservation(build, validation, buildFailed));
                 checkBudget(monitor);
                 // Linearize the settled observation at this final queue pass, AFTER the DD snapshot.
                 // A build queued before this pass is either still found (even with scheduled delivery
@@ -573,7 +575,7 @@ public class RevalidateObjectsTool implements IMcpTool
                 checkBudget(monitor);
                 BuildUtils.BuildWatch.Snapshot confirmed = watch.snapshot();
                 buildFailed = confirmed.failed();
-                state.observation = new SettlementObservation(build, validation, buildFailed);
+                state.observation.set(new SettlementObservation(build, validation, buildFailed));
                 if (pending || before.events() != after.events() || after.events() != confirmed.events()
                     || after.unfinished() || confirmed.unfinished())
                 {
@@ -611,7 +613,7 @@ public class RevalidateObjectsTool implements IMcpTool
             {
                 Thread.currentThread().interrupt();
             }
-            state.failure = e;
+            state.failure.set(e);
         }
     }
 
