@@ -13,7 +13,6 @@ import java.util.Set;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.jface.viewers.ViewerFilter;
-import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.navigator.CommonNavigator;
 import org.eclipse.ui.navigator.CommonViewer;
@@ -43,10 +42,11 @@ public class FilterByTagManager { // NOSONAR intentional singleton (Eclipse serv
     /** The filter instance */
     private TagSearchFilter tagFilter;
 
-    private FilterByTagManager() {
-        // Singleton - reset toggle state on creation (fresh start)
-        // Delay execution to ensure command service is available
-        org.eclipse.swt.widgets.Display.getDefault().asyncExec(() -> TagFilterWorkbench.updateToggleState(false));
+    private FilterByTagManager() { }
+
+    /** Clears the persisted command toggle on the workbench UI thread at startup. */
+    public static void resetToggleState() {
+        TagFilterWorkbench.updateToggleState(false);
     }
 
     /**
@@ -60,48 +60,46 @@ public class FilterByTagManager { // NOSONAR intentional singleton (Eclipse serv
     }
 
     /**
-     * Opens the filter by tag dialog.
+     * Opens the filter by tag dialog on the UI thread.
      */
     public void openFilterDialog() {
-        Display.getDefault().asyncExec(() -> {
-            try {
-                Shell shell = TagFilterWorkbench.getActiveShell();
-                if (shell == null) {
-                    return;
-                }
+        try {
+            Shell shell = TagFilterWorkbench.getActiveShell();
+            if (shell == null) {
+                return;
+            }
 
-                IV8ProjectManager projectManager = TagFilterWorkbench.getV8ProjectManager();
-                if (projectManager == null) {
-                    Log.error("V8ProjectManager not available", null);
-                    return;
-                }
+            IV8ProjectManager projectManager = TagFilterWorkbench.getV8ProjectManager();
+            if (projectManager == null) {
+                Log.error("V8ProjectManager not available", null);
+                return;
+            }
 
-                FilterByTagDialog dialog = new FilterByTagDialog(shell, projectManager);
-                dialog.setInitialSelection(selectedTags);
-                dialog.setInitialShowUntaggedOnly(showUntaggedOnly);
-                dialog.open();
+            FilterByTagDialog dialog = new FilterByTagDialog(shell, projectManager);
+            dialog.setInitialSelection(selectedTags);
+            dialog.setInitialShowUntaggedOnly(showUntaggedOnly);
+            dialog.open();
 
-                if (dialog.isFilterEnabled()) {
-                    // Apply new filter
-                    selectedTags = dialog.getSelectedTags();
-                    showUntaggedOnly = dialog.isShowUntaggedOnly();
-                    if (!selectedTags.isEmpty() || showUntaggedOnly) {
-                        activateFilter();
-                    } else {
-                        deactivateFilter();
-                    }
-                } else if (dialog.isTurnedOff()) {
-                    // Turn off filter
-                    selectedTags.clear();
-                    showUntaggedOnly = false;
+            if (dialog.isFilterEnabled()) {
+                // Apply new filter
+                selectedTags = dialog.getSelectedTags();
+                showUntaggedOnly = dialog.isShowUntaggedOnly();
+                if (!selectedTags.isEmpty() || showUntaggedOnly) {
+                    activateFilter();
+                } else {
                     deactivateFilter();
                 }
-                // else: Cancel - do nothing
-
-            } catch (Exception e) {
-                Log.error("Error opening filter by tag dialog", e);
+            } else if (dialog.isTurnedOff()) {
+                // Turn off filter
+                selectedTags.clear();
+                showUntaggedOnly = false;
+                deactivateFilter();
             }
-        });
+            // else: Cancel - do nothing
+
+        } catch (Exception e) {
+            Log.error("Error opening filter by tag dialog", e);
+        }
     }
 
     /**
