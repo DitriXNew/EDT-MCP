@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.exportxml;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 
@@ -23,7 +24,7 @@ final class ExportState
     private boolean entered;
     private boolean revoked;
     private String settledResult;
-    volatile Throwable failure;
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
     volatile String operationError;
     volatile boolean interrupted;
     volatile boolean filesystemPrepared;
@@ -74,7 +75,7 @@ final class ExportState
     synchronized String finish(Throwable cause)
     {
         revoked = true;
-        Throwable observed = cause == null ? failure : cause;
+        Throwable observed = cause == null ? failure.get() : cause;
         if (!entered)
         {
             ToolResult result = ToolResult.error(XmlExport.noRun(observed == null

@@ -82,7 +82,7 @@ final class ExportAttempt
         }
         catch (Error e)
         {
-            state.failure = e;
+            state.failure.set(e);
             throw e;
         }
         catch (Exception e)
@@ -216,7 +216,7 @@ final class ExportAttempt
         {
             Thread.currentThread().interrupt();
         }
-        state.failure = e;
+        state.failure.set(e);
         if (!(e instanceof OperationCanceledException) && !(e instanceof InterruptedException))
         {
             state.operationError = CliReflectionErrors.toErrorJson(e, "Export", "CLI"); //$NON-NLS-1$ //$NON-NLS-2$
