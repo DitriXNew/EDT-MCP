@@ -10,6 +10,7 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -193,10 +194,8 @@ final class GitEnvironment
                 new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)))
             {
                 firstLine.set(reader.readLine());
-                while (reader.readLine() != null)
-                {
-                    // keep draining so git can finish writing
-                }
+                // keep draining so git can finish writing
+                reader.transferTo(Writer.nullWriter());
             }
             catch (IOException e) // NOSONAR the probe result is best-effort by design
             {
