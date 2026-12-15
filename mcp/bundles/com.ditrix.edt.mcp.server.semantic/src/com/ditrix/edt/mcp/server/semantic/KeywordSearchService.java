@@ -17,6 +17,7 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
+import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
@@ -638,7 +639,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             if (fingerprint != null) {
                                 manifest.put(key, fingerprint.sourceBytesHash() + ":" + fingerprint.metadataHash());
                             }
-                            var module = host.loadModule(project, path);
+                            var module = loadModuleForRebuild(project, path);
                             if (fingerprint != null && module != null
                                 && (!fingerprint.sourceTextHash().equals(MethodExtractor.sourceHash(module))
                                     || !fingerprint.equals(host.moduleFingerprint(project, path)))) {
@@ -1010,6 +1011,17 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     }
 
     private record ModuleAddress(String project, String path) { }
+
+    private Module loadModuleForRebuild(String project, String path) {
+        try {
+            return host.loadModule(project, path);
+        } catch (AssertionError failure) {
+            // EDT can assert while resolving a module's BSL context. ForkJoinTask may copy
+            // the assertion without its message. Keep the original diagnostic in the skip report.
+            var detail = failure.getCause() instanceof AssertionError cause ? cause : failure;
+            throw new IllegalStateException("EDT module load failed: " + reason(detail), failure);
+        }
+    }
 
     private static String reason(Throwable failure) {
         String message = failure.getMessage();
