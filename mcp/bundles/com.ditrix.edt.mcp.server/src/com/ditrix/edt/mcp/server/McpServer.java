@@ -186,7 +186,8 @@ public class McpServer implements ServerRuntime
      * stopping it closes the set, which ends the calls in it and refuses any handoff still on its way - each with
      * {@link #abortToolCall}.
      */
-    private volatile TrackedCalls httpCalls = new TrackedCalls(this::abortToolCall);
+    private final AtomicReference<TrackedCalls> httpCalls =
+        new AtomicReference<>(new TrackedCalls(this::abortToolCall));
 
     /** The clock of the cancellation marks; package-visible so a test can move it past their lifetime. */
     LongSupplier clock = System::currentTimeMillis;
@@ -400,7 +401,7 @@ public class McpServer implements ServerRuntime
         // erased that answer authorizes it.
         long deadline = deferredResponseDeadlineMs;
         TrackedCalls listenerCalls = new TrackedCalls(this::abortToolCall);
-        httpCalls = listenerCalls;
+        httpCalls.set(listenerCalls);
         server.createContext("/mcp", //$NON-NLS-1$
             guard(new McpHttpHandler(this, protocolHandler, interruptibleExecutor, allowRemote, null, deadline, listenerCalls),
                 allowRemote, server.getAddress().getPort(), false));
@@ -1001,7 +1002,7 @@ public class McpServer implements ServerRuntime
      */
     public TrackedCalls getDeferredHttpCalls()
     {
-        return httpCalls;
+        return httpCalls.get();
     }
 
     /**
@@ -1067,7 +1068,7 @@ public class McpServer implements ServerRuntime
         // Closing the set and taking its calls is one step: a handoff still on its way is refused, and so is
         // a call of this listener that gets its permit only now - neither starts. Each is ended by
         // abortToolCall, whose delivery runs off this thread, which holds the server's monitor.
-        httpCalls.close();
+        httpCalls.get().close();
     }
 
     /**

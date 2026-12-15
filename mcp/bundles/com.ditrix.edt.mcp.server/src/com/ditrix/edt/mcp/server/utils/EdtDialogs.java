@@ -44,7 +44,7 @@ public class EdtDialogs
     private static final long UI_TIMEOUT_MS = 500;
     private final AtomicReference<Display> installing = new AtomicReference<>();
     private final Map<Shell, Entry> entries = new IdentityHashMap<>();
-    private volatile List<Listed> snapshot = List.of();
+    private final AtomicReference<List<Listed>> snapshot = new AtomicReference<>(List.of());
     private volatile Display installedDisplay;
     private Runnable filterDisposable;
     private final java.util.function.Supplier<Display> displaySource;
@@ -152,7 +152,7 @@ public class EdtDialogs
             return filterDisposable;
         }
         entries.clear();
-        snapshot = List.of();
+        snapshot.set(List.of());
         org.eclipse.swt.widgets.Listener listener = event -> observe(display, event);
         int[] types = {SWT.Show, SWT.Activate, SWT.Hide, SWT.Dispose};
         for (int type : types) { display.addFilter(type, listener); }
@@ -162,7 +162,7 @@ public class EdtDialogs
             for (int type : types) { display.removeFilter(type, listener); }
             installedDisplay = null;
             entries.clear();
-            snapshot = List.of();
+            snapshot.set(List.of());
         }));
         return filterDisposable;
     }
@@ -340,10 +340,10 @@ public class EdtDialogs
 
     private void publish()
     {
-        snapshot = entries.values().stream().filter(entry -> entry.data != null)
+        snapshot.set(entries.values().stream().filter(entry -> entry.data != null)
             .map(entry -> new Listed(entry.data, entry.cutoffNanos))
             .sorted((a, b) -> a.data().get("dialogId").getAsString()
-                .compareTo(b.data().get("dialogId").getAsString())).toList();
+                .compareTo(b.data().get("dialogId").getAsString())).toList());
         synchronized (this)
         {
             notifyAll();
@@ -365,7 +365,7 @@ public class EdtDialogs
      */
     private List<JsonObject> undecided()
     {
-        return snapshot.stream().filter(listed -> !pastCutoff(listed.cutoffNanos())).map(Listed::data).toList();
+        return snapshot.get().stream().filter(listed -> !pastCutoff(listed.cutoffNanos())).map(Listed::data).toList();
     }
 
     public JsonArray cachedDialogs()
