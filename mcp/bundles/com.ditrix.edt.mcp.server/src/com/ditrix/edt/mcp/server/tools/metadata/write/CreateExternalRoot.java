@@ -77,7 +77,7 @@ public final class CreateExternalRoot
      * @param eClass the root EClass the FQN's type token names
      * @return the create-result JSON (success or a ready-to-return error)
      */
-    Supplier<String> createExternalRoot(Project ctx, String projectName, String normFqn, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
+    Supplier<String> createExternalRoot(ResolvedProject ctx, String projectName, String normFqn, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
         EClass eClass, Props props, boolean expectedNotExists, MdNameNormalizer.Report normReport)
     {
         final String name = normFqn.substring(normFqn.indexOf('.') + 1);
@@ -112,7 +112,7 @@ public final class CreateExternalRoot
             normReport, name, synonymLanguage, bm);
     }
 
-    private Supplier<String> planExternalRoot(Project ctx, String projectName,
+    private Supplier<String> planExternalRoot(ResolvedProject ctx, String projectName,
         String normFqn, EClass eClass, Props props, boolean expectedNotExists, MdNameNormalizer.Report normReport,
         String name, String synonymLanguage, BmContext bm)
     {

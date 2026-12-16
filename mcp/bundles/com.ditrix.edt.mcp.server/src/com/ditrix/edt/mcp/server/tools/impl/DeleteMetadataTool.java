@@ -276,7 +276,9 @@ public class DeleteMetadataTool extends DeleteMetadataService
         return VendorSupportGuard.Intent.DELETE;
     }
 
+    // Re-declared in this package so the tool's same-package tests can call the protected entry point.
     @Override
+    @SuppressWarnings("java:S1185")
     protected String executeOnUiThread(Map<String, String> params)
     {
         return super.executeOnUiThread(params);

@@ -104,7 +104,7 @@ public final class MetadataRegistration
         Element current = root;
         var classifier = MdClassPackage.eINSTANCE.getEClassifier(elementName(root));
         EClass ownerType = classifier instanceof EClass ? (EClass)classifier : null;
-        String addressedPrefix = registeringContainer;
+        StringBuilder addressed = new StringBuilder().append(registeringContainer);
         for (int i = 0; i < remainder.length; i += 2)
         {
             // Subsystem registration is a reference, outside the generic containment-kind map.
@@ -117,7 +117,7 @@ public final class MetadataRegistration
                 return false;
             }
             String name = remainder[i + 1];
-            addressedPrefix += "." + remainder[i] + "." + name; //$NON-NLS-1$ //$NON-NLS-2$
+            String addressedPrefix = addressed.append('.').append(remainder[i]).append('.').append(name).toString();
             Element match = null;
             for (Element candidate : directChildren(current, feature))
             {

@@ -41,7 +41,7 @@ import com.google.gson.JsonObject;
  * <b>What survives, and why it is an allowlist rather than a rule.</b> A few parameter
  * descriptions state a fact the schema cannot express, and dropping them measurably
  * breaks a request: {@code get_markers.markerKind} is the only place that says a
- * {@code task} marker means TODO/FIXME/XXX/HACK, and without it "find every FIXME" stops
+ * {@code task} marker means a To-do, Fix-me, XXX or HACK tag, and without it "find every Fix-me" stops
  * resolving to {@code get_markers} at all. Those are listed in {@link #KEEP}; every other
  * parameter description stops at this wire boundary and lives on in the sources and in
  * {@code get_tool_guide}. A tool added later is stripped by default, which is the
@@ -164,7 +164,7 @@ public final class InputSchemaCompactor
         keep.put("validate_query", asSet("queryText", "method"));
         // Level address shape and conditional mode semantics cannot be expressed by these scalar schemas.
         keep.put("sort_metadata", asSet("fqn", "mode", "recursive", "items", "direction", "positions"));
-        // The only statement anywhere that a 'task' marker means TODO/FIXME/XXX/HACK.
+        // The only statement anywhere that a 'task' marker means a To-do, Fix-me, XXX or HACK tag.
         // priority sub-filters the TASK family only - a bookmark has no priority, and the
         // combination is rejected. The enum lists high|normal|low with nothing saying that.
         keep.put("get_markers", asSet("markerKind", "priority")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

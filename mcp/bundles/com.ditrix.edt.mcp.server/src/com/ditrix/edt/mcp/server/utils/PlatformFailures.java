@@ -135,6 +135,19 @@ public final class PlatformFailures
     }
 
     /**
+     * Restores the thread's interrupt status when a caught failure is the interruption itself.
+     *
+     * @param failure the caught exception (may be {@code null})
+     */
+    public static void restoreInterrupt(Throwable failure)
+    {
+        if (failure instanceof InterruptedException)
+        {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
      * Known transient EDT context-restart signature: a {@link NullPointerException} whose top
      * stack frame is exactly {@code CurrentDescriptions$ResourceSetAware.getExportedObjects}
      * in Xtext's builder (its index delegate is not wired yet while the project context

@@ -37,8 +37,10 @@ public class JsonRpcRequest
     private Map<String, Object> params;
 
     /** The id member as the message carries it; not a member of the message itself. */
+    @SuppressWarnings("java:S2065") // transient is how Gson leaves a field out; this class is never serialized by Java
     private transient JsonElement idToken = JsonNull.INSTANCE;
 
+    @SuppressWarnings("java:S2065") // as above: kept out of the Gson payload
     private transient boolean idMember;
 
     /**

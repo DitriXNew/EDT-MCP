@@ -368,32 +368,39 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
             if (!jobs.TerminateJobObject(job, 1)) { throw WindowsNative.failure("TerminateJobObject"); }
             try (Memory accounting = new Memory(48))
             {
-                long deadline = System.nanoTime() + 5_000_000_000L;
-                while (true)
+                awaitEmptyJob(accounting);
+            }
+        }
+
+        private void awaitEmptyJob(Memory accounting)
+        {
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            // Release runs on the client monitor already; the block makes the held lock visible at the wait.
+            synchronized (WindowsIsolatedClient.this)
+            {
+                while (activeProcesses(accounting) != 0)
                 {
-                    if (!jobs.QueryInformationJobObject(job, 1, accounting, 48, null))
-                    {
-                        throw WindowsNative.failure("QueryInformationJobObject");
-                    }
-                    if (accounting.getInt(40) == 0) { break; }
                     if (System.nanoTime() >= deadline)
                     {
                         throw new IllegalStateException("The isolated Windows job still has active processes; retry terminate_launch.");
                     }
-                    waitForJob();
+                    try { WindowsIsolatedClient.this.wait(20); }
+                    catch (InterruptedException e)
+                    {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("Interrupted while terminating the isolated Windows job.", e);
+                    }
                 }
             }
         }
 
-        private void waitForJob()
+        private int activeProcesses(Memory accounting)
         {
-            // Release runs on the client monitor already; the block makes the held lock visible at the wait.
-            try { synchronized (WindowsIsolatedClient.this) { WindowsIsolatedClient.this.wait(20); } }
-            catch (InterruptedException e)
+            if (!jobs.QueryInformationJobObject(job, 1, accounting, 48, null))
             {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("Interrupted while terminating the isolated Windows job.", e);
+                throw WindowsNative.failure("QueryInformationJobObject");
             }
+            return accounting.getInt(40);
         }
 
         private void closeProcess()

@@ -242,16 +242,18 @@ public final class InfobaseBindings
             return unverified(json, projectName, setDefault, deleting);
         }
         var completed = new AtomicReference<String>();
-        try (var admission = new CredentialWriteControl())
+        var admission = new CredentialWriteControl();
+        BoundedJob.Result recovered;
+        try (admission)
         {
-            var recovered = BoundedJob.runWithCancellation("Restore EDT application bindings", //$NON-NLS-1$
+            recovered = BoundedJob.runWithCancellation("Restore EDT application bindings", //$NON-NLS-1$
                 ApplicationSupport.LOOKUP_TIMEOUT_MS, monitor ->
                     completed.set(restore(json, projectName, setDefault, deleting, admission)), admission::close);
-            admission.close();
-            if (recovered.isSuccess() && !admission.writeInProgress() && completed.get() != null)
-            {
-                return completed.get();
-            }
+        }
+        // Admission is closed before a pending write is read.
+        if (recovered.isSuccess() && !admission.writeInProgress() && completed.get() != null)
+        {
+            return completed.get();
         }
         return unverified(json, projectName, setDefault, deleting);
     }

@@ -228,7 +228,7 @@ public final class CreationRequest
 
     private String validateInsertBeforeWrite(String projectName, String fqn, int position)
     {
-        Project ctx = session.resolve(projectName, fqn);
+        ResolvedProject ctx = session.resolve(projectName, fqn);
         if (ctx.hasError())
         {
             return ctx.error;

@@ -158,7 +158,7 @@ final class ComparisonNodeProblems
         // real row has to be refused, and `scope` is itself bounded by the same limit, so this
         // cannot walk more than one capped page further.
         boolean truncated = false;
-        outer: for (ComparisonNode candidate : scope)
+        for (ComparisonNode candidate : scope)
         {
             List<PotentialMergeProblemDescription> problems =
                 access.potentialProblems(nodeId(candidate));
@@ -175,11 +175,15 @@ final class ComparisonNodeProblems
                 if (count >= limit)
                 {
                     truncated = true;
-                    break outer;
+                    break;
                 }
                 rows.append(MarkdownUtils.tableRow(Long.toString(nodeId(candidate)),
                     problem.getShortDescription(), problem.getFullDescription()));
                 count++;
+            }
+            if (truncated)
+            {
+                break;
             }
         }
         return new ProblemRows(rows, count, truncated);

@@ -105,7 +105,7 @@ public class ManageProfilingResultsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            if (e instanceof InterruptedException) { Thread.currentThread().interrupt(); }
+            PlatformFailures.restoreInterrupt(e);
             return ToolResult.error("Cannot manage profiling results: " + PlatformFailures.describe(e)).toJson();
         }
     }

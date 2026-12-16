@@ -65,15 +65,16 @@ final class StatusWatcher implements AutoCloseable {
                 failed = true;
             } finally {
                 boolean retry = failed;
+                List<Row> snapshot = List.copyOf(rows);
                 if (!display.isDisposed()) { display.asyncExec(() -> {
                     if (closed || control.isDisposed()) { return; }
                     running = false;
-                    try { if (!retry) { receiver.accept(List.copyOf(rows)); } }
+                    try { if (!retry) { receiver.accept(snapshot); } }
                     finally {
                         if (pending) { pending = false; refresh(); }
-                        else if (retry || rows.stream().anyMatch(r -> r.status() != null && r.status().jobId() != null)) {
+                        else if (retry || snapshot.stream().anyMatch(r -> r.status() != null && r.status().jobId() != null)) {
                             display.timerExec(1000, timer);
-                        } else if (rows.stream().anyMatch(r -> r.status() == null || r.status().coverage().message().contains("still loading"))) {
+                        } else if (snapshot.stream().anyMatch(r -> r.status() == null || r.status().coverage().message().contains("still loading"))) {
                             // A project not ready at startup emits no event when it becomes ready.
                             display.timerExec(5000, timer);
                         }

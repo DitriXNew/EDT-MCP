@@ -273,10 +273,7 @@ public class RevalidateObjectsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            if (e instanceof InterruptedException)
-            {
-                Thread.currentThread().interrupt();
-            }
+            PlatformFailures.restoreInterrupt(e);
             return state.finish(projectName, e, progress.remainingMillis() <= 0);
         }
     }
@@ -322,10 +319,7 @@ public class RevalidateObjectsTool implements IMcpTool
                 }
                 catch (Exception e)
                 {
-                    if (e instanceof InterruptedException)
-                    {
-                        Thread.currentThread().interrupt();
-                    }
+                    PlatformFailures.restoreInterrupt(e);
                     result = revalidationFailure(projectName, e);
                 }
                 // A refusal after refresh still needs settlement; never discard either error.
@@ -335,10 +329,7 @@ public class RevalidateObjectsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            if (e instanceof InterruptedException)
-            {
-                Thread.currentThread().interrupt();
-            }
+            PlatformFailures.restoreInterrupt(e);
             // A close failure cannot erase settlement already observed inside the watch.
             state.failure.set(e);
         }
@@ -609,10 +600,7 @@ public class RevalidateObjectsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            if (e instanceof InterruptedException)
-            {
-                Thread.currentThread().interrupt();
-            }
+            PlatformFailures.restoreInterrupt(e);
             state.failure.set(e);
         }
     }

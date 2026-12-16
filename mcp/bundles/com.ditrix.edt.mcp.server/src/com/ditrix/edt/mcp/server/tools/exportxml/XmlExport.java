@@ -99,10 +99,7 @@ public final class XmlExport
         }
         catch (Exception e)
         {
-            if (e instanceof InterruptedException)
-            {
-                Thread.currentThread().interrupt();
-            }
+            PlatformFailures.restoreInterrupt(e);
             return state.finish(e);
         }
         catch (Error e)

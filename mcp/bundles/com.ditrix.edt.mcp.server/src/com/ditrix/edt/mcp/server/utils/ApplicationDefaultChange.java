@@ -159,9 +159,10 @@ public final class ApplicationDefaultChange
         // Association changes and GUI edits still have no atomic public SDK boundary here.
         var restored = new AtomicReference<>(Restoration.UNVERIFIED);
         var admission = new CredentialWriteControl();
+        BoundedJob.Result result;
         try (admission)
         {
-            var result = BoundedJob.runWithCancellation("Restore explicit EDT application default", //$NON-NLS-1$
+            result = BoundedJob.runWithCancellation("Restore explicit EDT application default", //$NON-NLS-1$
                 timeoutMs, monitor -> {
                     try (var coordination = InfobaseMutationCoordinator.acquire())
                     {
@@ -214,18 +215,17 @@ public final class ApplicationDefaultChange
                         }
                     }
                 }, admission::close);
-            // Close admission before reading pending, as with bounded credential writes. A
-            // native call that already owns a permit can still commit after this response.
-            admission.close();
-            if (admission.writeInProgress())
-            {
-                return Restoration.PENDING;
-            }
-            return result.isSuccess() ? restored.get() : Restoration.UNVERIFIED;
         }
         catch (Exception failure)
         {
             return admission.writeInProgress() ? Restoration.PENDING : Restoration.UNVERIFIED;
         }
+        // Admission is closed before pending is read, as with bounded credential writes. A
+        // native call that already owns a permit can still commit after this response.
+        if (admission.writeInProgress())
+        {
+            return Restoration.PENDING;
+        }
+        return result.isSuccess() ? restored.get() : Restoration.UNVERIFIED;
     }
 }

@@ -256,12 +256,14 @@ public final class SpreadsheetRenameRepair implements IRenameRefactoringContribu
                 duplicate.add(key);
             }
         }
-        unique.forEach((key, language) -> {
+        for (var entry : unique.entrySet())
+        {
+            LanguageInfo language = entry.getValue();
             String current = language.getDescription();
-            if (!duplicate.contains(key) && (current == null || current.isBlank()))
+            if (!duplicate.contains(entry.getKey()) && (current == null || current.isBlank()))
             {
-                language.setDescription(descriptions.get(key));
+                language.setDescription(descriptions.get(entry.getKey()));
             }
-        });
+        }
     }
 }

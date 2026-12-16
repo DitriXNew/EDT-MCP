@@ -13,6 +13,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -35,7 +36,7 @@ public final class ExportDestination
      * or is written by the new export, so a previous export may lose a type folder while foreign content (.git, README,
      * CI files) is never deleted.
      */
-    public static final Set<String> EXPORT_ENTRY_NAMES = exportEntryNames();
+    public static final Set<String> EXPORT_ENTRY_NAMES = Collections.unmodifiableSet(exportEntryNames());
 
     /** The root file that proves a populated destination is a previous XML export. */
     private static final String ROOT_FILE = "Configuration.xml"; //$NON-NLS-1$
@@ -56,7 +57,7 @@ public final class ExportDestination
                 names.add(type.getEnglishPlural());
             }
         }
-        return Set.copyOf(names);
+        return names;
     }
 
     private final List<String> links = new ArrayList<>();

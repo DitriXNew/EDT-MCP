@@ -308,7 +308,6 @@ public final class EndpointRegistry
             // through it, so the state stays unknown rather than reading as absent.
             if (attributes.isSymbolicLink() && options.length > 0) { return false; }
             try { return Files.readAttributes(current, BasicFileAttributes.class, options).isDirectory(); }
-            catch (NoSuchFileException e) { return false; }
             catch (IOException | SecurityException e) { return false; }
         }
         return false;

@@ -1580,7 +1580,7 @@ public final class MergeRulesDocument
          *
          * @return the component, never {@code null}; ask {@link #mainState()} what it establishes
          */
-        public String main()
+        public String mainComponent()
         {
             return main;
         }
@@ -1590,7 +1590,7 @@ public final class MergeRulesDocument
          *
          * @return the component, never {@code null}; ask {@link #otherState()} what it establishes
          */
-        public String other()
+        public String otherComponent()
         {
             return other;
         }

@@ -231,7 +231,7 @@ final class CommandSimulation
         {
             return CommandSectionErrors.foreignCommandError(section, at, item, policy);
         }
-        return new Entry(at, entry, item, membership).apply();
+        return new EntryEdit(at, entry, item, membership).apply();
     }
 
     private Item command(String commandRef, Set<Item> candidates, boolean requireResolved)
@@ -287,7 +287,7 @@ final class CommandSimulation
         return null;
     }
 
-    private final class Entry
+    private final class EntryEdit
     {
         private final String at;
         private final JsonObject entry;
@@ -299,7 +299,7 @@ final class CommandSimulation
         private final String after;
         private final String before;
 
-        Entry(String at, JsonObject entry, Item item, String membership)
+        EntryEdit(String at, JsonObject entry, Item item, String membership)
         {
             this.at = at;
             this.entry = entry;
