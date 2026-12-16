@@ -6,13 +6,13 @@ import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import com.google.gson.*;
-import com.ditrix.edt.mcp.server.protocol.McpKeys;
 
 final class SidecarProtocol {
     static final int MAX_LINE = 8 * 1024 * 1024;
     static final int MAX_TEXT = 65536;
     static final int MAX_TEXTS = 1024;
     private static final Gson GSON = new Gson();
+    private static final String MESSAGE = "message";
 
     static byte[] request(long id, String method, Map<String, ?> params) {
         return GSON.toJson(Map.of("id", id, "method", method, "params", params)).getBytes(StandardCharsets.UTF_8);
@@ -64,8 +64,8 @@ final class SidecarProtocol {
                 return result;
             }
             var failure = object.getAsJsonObject("error");
-            String message = failure.has(McpKeys.MESSAGE) && failure.get(McpKeys.MESSAGE).isJsonPrimitive()
-                ? failure.get(McpKeys.MESSAGE).getAsString().replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", " ").strip() : "";
+            String message = failure.has(MESSAGE) && failure.get(MESSAGE).isJsonPrimitive()
+                ? failure.get(MESSAGE).getAsString().replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", " ").strip() : "";
             if (message.codePointCount(0, message.length()) > 300) {
                 message = message.substring(0, message.offsetByCodePoints(0, 300)) + "...";
             }

@@ -40,7 +40,6 @@ import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.similarities.BM25Similarity;
 import org.apache.lucene.store.NIOFSDirectory;
 import org.apache.lucene.util.BytesRef;
-import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 
 final class KeywordIndex
@@ -66,6 +65,7 @@ final class KeywordIndex
     private static final String FOLDER_DOCUMENT = "folderDocument";
     private static final String SIGNATURE = "Signature";
     private static final String SOURCE = "source";
+    private static final String PROJECT = "project";
     private static final String ORDINAL = "ordinal";
     private static final String DUPLICATE = "duplicate";
     private static final String CALL_PATH = "callPath";
@@ -457,7 +457,7 @@ final class KeywordIndex
                     var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
                     for (int i = 0; i < leaf.reader().maxDoc(); i++) {
                         if (live != null && !live.get(i)) { continue; }
-                        var locator = fields.document(i, Set.of(McpKeys.PROJECT, "path", SOURCE));
+                        var locator = fields.document(i, Set.of(PROJECT, "path", SOURCE));
                         if (locator.get(SOURCE) != null && !Source.methods.name().equals(locator.get(SOURCE))) {
                             String address = locator.get(SOURCE) + ":" + locator.get("path");
                             if (!modules.contains(address)) { continue; }
@@ -471,10 +471,10 @@ final class KeywordIndex
                             } else { pending.add(chunk); }
                             continue;
                         }
-                        String address = locator.get(McpKeys.PROJECT) + "/" + locator.get("path");
+                        String address = locator.get(PROJECT) + "/" + locator.get("path");
                         if (!modules.contains(address)) { continue; }
                         var old = fields.document(i);
-                        var method = new MethodDocument(old.get(McpKeys.PROJECT), old.get("path"), old.get("name"),
+                        var method = new MethodDocument(old.get(PROJECT), old.get("path"), old.get("name"),
                             number(old, ORDINAL), Boolean.parseBoolean(old.get(DUPLICATE)), old.get(CALL_PATH),
                             old.get("words"), old.get(SIGNATURE_2), old.get(DESCRIPTION), old.get("parameters"),
                             old.get("returns"), ModuleKind.valueOf(old.get("kind")), Boolean.parseBoolean(old.get(EXPORTED)),
@@ -556,7 +556,7 @@ final class KeywordIndex
     private static Document document(MethodDocument m, String moduleFingerprint)
     {
         var d = new Document();
-        indexed(d, McpKeys.PROJECT, m.project(), true);
+        indexed(d, PROJECT, m.project(), true);
         stored(d, "path", m.path());
         indexed(d, MODULE, m.project() + "/" + m.path(), false);
         stored(d, "name", m.name());
@@ -593,7 +593,7 @@ final class KeywordIndex
 
     private static Document document(TextDocument m) {
         var d = new Document();
-        indexed(d, McpKeys.PROJECT, m.project(), true);
+        indexed(d, PROJECT, m.project(), true);
         indexed(d, SOURCE, m.source().name(), true);
         indexed(d, MODULE, m.address(), false);
         stored(d, "path", m.path());
@@ -868,12 +868,12 @@ final class KeywordIndex
         var spans = new java.util.HashMap<Integer, int[]>();
         var texts = new java.util.HashMap<Integer, String>();
         var kept = new java.util.HashMap<String, List<Integer>>();
-        var fields = Set.of(SOURCE, McpKeys.PROJECT, "path", HEADING, START, "end", DESCRIPTION);
+        var fields = Set.of(SOURCE, PROJECT, "path", HEADING, START, "end", DESCRIPTION);
         for (var it = ranked.iterator(); it.hasNext();) {
             var score = it.next();
             var doc = searcher.storedFields().document(score.doc, fields);
             if (!Source.documentation.name().equals(doc.get(SOURCE))) { continue; }
-            String section = doc.get(McpKeys.PROJECT) + "\n" + doc.get("path") + "\n" + String.join("\n", doc.getValues(HEADING));
+            String section = doc.get(PROJECT) + "\n" + doc.get("path") + "\n" + String.join("\n", doc.getValues(HEADING));
             int[] span = { number(doc, START), number(doc, "end") };
             String text = doc.get(DESCRIPTION);
             int[] into = null;
@@ -949,7 +949,7 @@ final class KeywordIndex
         Float similarity, String match, int[] span) throws IOException
     {
             var doc = searcher.storedFields().document(score.doc);
-            var location = new Location(doc.get(McpKeys.PROJECT), doc.get("path"),
+            var location = new Location(doc.get(PROJECT), doc.get("path"),
                 span == null ? number(doc, START) : span[0], span == null ? number(doc, "end") : span[1]);
             Float dense = "KNN".equals(mode) ? Float.valueOf(score.score) : similarity;
             if (Source.documentation.name().equals(doc.get(SOURCE))) {
@@ -984,7 +984,7 @@ final class KeywordIndex
     private static Query filters(SearchRequest request, Set<String> projects)
     {
         var filter = new BooleanQuery.Builder().add(new MatchAllDocsQuery(), Occur.FILTER);
-        if (!projects.isEmpty()) { filter.add(terms(McpKeys.PROJECT, projects), Occur.FILTER); }
+        if (!projects.isEmpty()) { filter.add(terms(PROJECT, projects), Occur.FILTER); }
         var sources = new BooleanQuery.Builder();
         if (request.sources().contains(Source.methods)) {
             var methods = new BooleanQuery.Builder()
