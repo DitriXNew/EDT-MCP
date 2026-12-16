@@ -18,6 +18,8 @@ import org.eclipse.core.resources.IProject;
 /** Extension names and workspace scope of a launch update. */
 public final class LaunchUpdateScope
 {
+    private static final String CONFIGURATION = "configuration"; //$NON-NLS-1$
+
     private LaunchUpdateScope() { }
 
     /**
@@ -72,9 +74,9 @@ public final class LaunchUpdateScope
         {
             return "all"; //$NON-NLS-1$
         }
-        if ("configuration".equalsIgnoreCase(scope)) //$NON-NLS-1$
+        if (CONFIGURATION.equalsIgnoreCase(scope))
         {
-            return "configuration"; //$NON-NLS-1$
+            return CONFIGURATION;
         }
         List<String> names = new ArrayList<>(parseRequestedExtensionNames(scope));
         if (names.isEmpty())
@@ -127,7 +129,7 @@ public final class LaunchUpdateScope
         {
             return LaunchExtensionProjects.collectLaunchAndExtensionProjects(launchProject);
         }
-        if ("configuration".equalsIgnoreCase(scope)) //$NON-NLS-1$
+        if (CONFIGURATION.equalsIgnoreCase(scope))
         {
             List<IProject> only = new ArrayList<>();
             only.add(launchProject);
@@ -233,7 +235,7 @@ public final class LaunchUpdateScope
     {
         String scope = updateScope != null ? updateScope.trim() : ""; //$NON-NLS-1$
         if (launchProject == null || scope.isEmpty()
-            || "all".equalsIgnoreCase(scope) || "configuration".equalsIgnoreCase(scope)) //$NON-NLS-1$ //$NON-NLS-2$
+            || "all".equalsIgnoreCase(scope) || CONFIGURATION.equalsIgnoreCase(scope)) //$NON-NLS-1$
         {
             return null;
         }

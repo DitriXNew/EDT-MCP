@@ -24,6 +24,9 @@ import com.google.gson.JsonObject;
 /** Routes addressed mutations and prepares bulk schema payloads. */
 final class DcsSchemaPayload
 {
+    private static final String DATA_SOURCES = "dataSources"; //$NON-NLS-1$
+    private static final String DATA_SETS = "dataSets"; //$NON-NLS-1$
+
     private DcsSchemaPayload() {}
 
     static String requestStringMembersError(Request request)
@@ -44,7 +47,7 @@ final class DcsSchemaPayload
             case TYPE_SCHEMA:
                 return normalizeSchemaBody(schema, request, dataSetValidation);
             case TYPE_DATA_SOURCE:
-                return namedPayload(schema, request, "dataSources", KEY_NAME); //$NON-NLS-1$
+                return namedPayload(schema, request, DATA_SOURCES, KEY_NAME);
             case TYPE_DATA_SET:
                 return DcsDataSetPayload.dataSetPayload(schema, request, dataSetValidation);
             case TYPE_FIELD:
@@ -72,9 +75,9 @@ final class DcsSchemaPayload
         }
         JsonObject body = request.body.deepCopy();
         mergeDataSourceDefaults(schema, body);
-        if (body.has("dataSets") && body.get("dataSets").isJsonArray()) //$NON-NLS-1$ //$NON-NLS-2$
+        if (body.has(DATA_SETS) && body.get(DATA_SETS).isJsonArray())
         {
-            for (JsonObject entry : objects(body.getAsJsonArray("dataSets"))) //$NON-NLS-1$
+            for (JsonObject entry : objects(body.getAsJsonArray(DATA_SETS)))
             {
                 String name = DcsSchemaJson.stringMember(entry, KEY_NAME);
                 DataSet existing = findDataSet(schema, name);
@@ -97,9 +100,9 @@ final class DcsSchemaPayload
 
     private static void mergeDataSourceDefaults(DataCompositionSchema schema, JsonObject body)
     {
-        if (body.has("dataSources") && body.get("dataSources").isJsonArray()) //$NON-NLS-1$ //$NON-NLS-2$
+        if (body.has(DATA_SOURCES) && body.get(DATA_SOURCES).isJsonArray())
         {
-            for (JsonObject entry : objects(body.getAsJsonArray("dataSources"))) //$NON-NLS-1$
+            for (JsonObject entry : objects(body.getAsJsonArray(DATA_SOURCES)))
             {
                 mergeDataSourceType(schema, entry, DcsSchemaJson.stringMember(entry, KEY_NAME));
             }
@@ -121,7 +124,7 @@ final class DcsSchemaPayload
         }
         JsonObject entry = request.body.deepCopy();
         entry.addProperty(keyMember, keyed.key);
-        if ("dataSources".equals(collection)) //$NON-NLS-1$
+        if (DATA_SOURCES.equals(collection))
         {
             mergeDataSourceType(schema, entry, keyed.key);
         }

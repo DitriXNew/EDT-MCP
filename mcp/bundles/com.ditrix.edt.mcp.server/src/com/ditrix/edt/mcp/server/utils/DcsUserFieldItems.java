@@ -33,6 +33,14 @@ import com.google.gson.JsonObject;
 /** Builds expression and case user fields, validating their identity and kind before replacement. */
 final class DcsUserFieldItems
 {
+    private static final String DATA_PATH = "dataPath"; //$NON-NLS-1$
+    private static final String ITEMS = ".items["; //$NON-NLS-1$
+    private static final String EXPRESSION = "expression"; //$NON-NLS-1$
+    private static final String DETAIL_EXPRESSION = "detailExpression"; //$NON-NLS-1$
+    private static final String DETAIL_EXPRESSION_PRESENTATION = "detailExpressionPresentation"; //$NON-NLS-1$
+    private static final String TOTAL_EXPRESSION = "totalExpression"; //$NON-NLS-1$
+    private static final String VARIANTS = "variants"; //$NON-NLS-1$
+
     private DcsUserFieldItems() {}
 
     static String replace(JsonObject body, String action,
@@ -52,7 +60,7 @@ final class DcsUserFieldItems
         // A rebuilt field starts empty, so an omitted dataPath would silently produce a
         // user field with no data path at all rather than keeping the old one. Replace is
         // authoritative, which makes the identity the caller's responsibility to restate.
-        if (!body.has("dataPath")) //$NON-NLS-1$
+        if (!body.has(DATA_PATH))
         {
             return "action='replace' at '" + at + "' must restate 'dataPath': a replacement " //$NON-NLS-1$ //$NON-NLS-2$
                 + "is built from the body alone, so an omitted identity would clear it. " //$NON-NLS-1$
@@ -71,10 +79,10 @@ final class DcsUserFieldItems
     {
         JsonObject itemBody = arrayObject(array, i, path + ".items"); //$NON-NLS-1$
         if (itemBody == null) return parseScratch().arrayObjectError;
-        String kind = requiredString(itemBody, KEY_KIND, path + ".items[" + i + "]"); //$NON-NLS-1$ //$NON-NLS-2$
+        String kind = requiredString(itemBody, KEY_KIND, path + ITEMS + i + "]"); //$NON-NLS-1$
         if (parseScratch().stringError != null) return parseScratch().stringError;
         UserField item;
-        if ("expression".equalsIgnoreCase(kind)) //$NON-NLS-1$
+        if (EXPRESSION.equalsIgnoreCase(kind))
         {
             item = DcsFactory.eINSTANCE.createDataCompositionUserFieldExpression();
         }
@@ -84,11 +92,11 @@ final class DcsUserFieldItems
         }
         else
         {
-            return "User-field kind '" + kind + "' at '" + path + ".items[" + i //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return "User-field kind '" + kind + "' at '" + path + ITEMS + i //$NON-NLS-1$ //$NON-NLS-2$
                 + "]' is invalid. Use kind='expression' or kind='case'."; //$NON-NLS-1$
         }
         String error = apply(item, itemBody, action, languages, version,
-            path + ".items[" + i + "]"); //$NON-NLS-1$ //$NON-NLS-2$
+            path + ITEMS + i + "]"); //$NON-NLS-1$
         if (error != null) return error;
         holder.getItems().add(item);
         return null;
@@ -108,7 +116,7 @@ final class DcsUserFieldItems
             parseScratch().userFieldKindError = parseScratch().stringError;
             return null;
         }
-        if ("expression".equalsIgnoreCase(kind)) //$NON-NLS-1$
+        if (EXPRESSION.equalsIgnoreCase(kind))
         {
             return DcsFactory.eINSTANCE.createDataCompositionUserFieldExpression();
         }
@@ -124,19 +132,19 @@ final class DcsUserFieldItems
     static String apply(UserField field, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, Version version, String path)
     {
-        String expectedKind = field instanceof DataCompositionUserFieldExpression ? "expression" : "case"; //$NON-NLS-1$ //$NON-NLS-2$
+        String expectedKind = field instanceof DataCompositionUserFieldExpression ? EXPRESSION : "case"; //$NON-NLS-1$
         String kindError = kindMustBe(body, path, expectedKind);
         if (kindError != null) return kindError;
         String members;
         if (field instanceof DataCompositionUserFieldExpression)
         {
-            members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_USE, "dataPath", KEY_TITLE, //$NON-NLS-1$
-                "detailExpression", "detailExpressionPresentation", "totalExpression", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_USE, DATA_PATH, KEY_TITLE,
+                DETAIL_EXPRESSION, DETAIL_EXPRESSION_PRESENTATION, TOTAL_EXPRESSION,
                 "totalExpressionPresentation"); //$NON-NLS-1$
         }
         else
         {
-            members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_USE, "dataPath", KEY_TITLE, "variants"); //$NON-NLS-1$ //$NON-NLS-2$
+            members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_USE, DATA_PATH, KEY_TITLE, VARIANTS);
         }
         if (members != null) return members;
         String propertiesError = applyUserFieldProperties(field, body, languages, path);
@@ -145,7 +153,7 @@ final class DcsUserFieldItems
         {
             return applyExpressionMembers(field, body, path);
         }
-        else if (body.has("variants")) //$NON-NLS-1$
+        else if (body.has(VARIANTS))
         {
             return applyCaseVariants(field, body, action, languages, path);
         }
@@ -155,17 +163,17 @@ final class DcsUserFieldItems
     private static String applyExpressionMembers(UserField field, JsonObject body, String path)
     {
         DataCompositionUserFieldExpression expression = (DataCompositionUserFieldExpression)field;
-        String[] membersToSet = {"detailExpression", "detailExpressionPresentation", //$NON-NLS-1$ //$NON-NLS-2$
-            "totalExpression", "totalExpressionPresentation"}; //$NON-NLS-1$ //$NON-NLS-2$
+        String[] membersToSet = {DETAIL_EXPRESSION, DETAIL_EXPRESSION_PRESENTATION,
+            TOTAL_EXPRESSION, "totalExpressionPresentation"}; //$NON-NLS-1$
         for (String member : membersToSet)
         {
             if (!body.has(member)) continue;
             String value = optionalString(body, member, path);
             if (parseScratch().stringError != null) return parseScratch().stringError;
-            if ("detailExpression".equals(member)) expression.setDetailExpression(value); //$NON-NLS-1$
-            else if ("detailExpressionPresentation".equals(member)) //$NON-NLS-1$
+            if (DETAIL_EXPRESSION.equals(member)) expression.setDetailExpression(value);
+            else if (DETAIL_EXPRESSION_PRESENTATION.equals(member))
                 expression.setDetailExpressionPresentation(value);
-            else if ("totalExpression".equals(member)) expression.setTotalExpression(value); //$NON-NLS-1$
+            else if (TOTAL_EXPRESSION.equals(member)) expression.setTotalExpression(value);
             else expression.setTotalExpressionPresentation(value);
         }
         return null;
@@ -174,7 +182,7 @@ final class DcsUserFieldItems
     private static String applyCaseVariants(UserField field, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, String path)
     {
-        JsonObject value = object(body, "variants", path); //$NON-NLS-1$
+        JsonObject value = object(body, VARIANTS, path);
         if (value == null) return parseScratch().objectError;
         DataCompositionUserFieldCase caseField = (DataCompositionUserFieldCase)field;
         String missing = missingHolderUpdate(action, caseField.getVariants(),
@@ -199,9 +207,9 @@ final class DcsUserFieldItems
             if (use == null) return parseScratch().booleanError;
             field.setUse(use.booleanValue());
         }
-        if (body.has("dataPath")) //$NON-NLS-1$
+        if (body.has(DATA_PATH))
         {
-            String value = requiredString(body, "dataPath", path); //$NON-NLS-1$
+            String value = requiredString(body, DATA_PATH, path);
             if (parseScratch().stringError != null) return parseScratch().stringError;
             field.setDataPath(value);
         }

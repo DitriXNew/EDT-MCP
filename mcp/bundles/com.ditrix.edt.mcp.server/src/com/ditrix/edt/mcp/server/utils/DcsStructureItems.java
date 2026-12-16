@@ -25,6 +25,8 @@ import com.google.gson.JsonObject;
 /** Creates, appends or replaces a grouping, table or chart in its owning collection. */
 final class DcsStructureItems
 {
+    private static final String GROUPING = "grouping"; //$NON-NLS-1$
+
     private DcsStructureItems() {}
 
     static String applyStructureCollection(List<StructureItem> items, JsonObject body, String action,
@@ -68,7 +70,7 @@ final class DcsStructureItems
         }
         if (kind == null)
         {
-            kind = selectedAxisKind != null ? selectedAxisKind.token : "grouping"; //$NON-NLS-1$
+            kind = selectedAxisKind != null ? selectedAxisKind.token : GROUPING;
         }
         AxisItemKind axisKind = AxisItemKind.ofToken(kind);
         if (axisKind != null)
@@ -78,7 +80,7 @@ final class DcsStructureItems
             return DcsAxisWriter.applyAxisItem(axisKind, item, body, action, languages, version,
                 where + "/" + selector, items); //$NON-NLS-1$
         }
-        if ("grouping".equalsIgnoreCase(kind)) //$NON-NLS-1$
+        if (GROUPING.equalsIgnoreCase(kind))
         {
             DataCompositionGroup group = DcsFactory.eINSTANCE.createDataCompositionGroup();
             items.set(index, group);
@@ -118,7 +120,7 @@ final class DcsStructureItems
 
     private static String groupingKindError(String kind, JsonObject body, String where)
     {
-        if (kind != null && !"grouping".equalsIgnoreCase(kind)) //$NON-NLS-1$
+        if (kind != null && !GROUPING.equalsIgnoreCase(kind))
         {
             return "Structure item kind '" + kind + "' at '" + where //$NON-NLS-1$ //$NON-NLS-2$
                 + "' is invalid. Use kind='grouping', kind='table', or kind='chart'."; //$NON-NLS-1$

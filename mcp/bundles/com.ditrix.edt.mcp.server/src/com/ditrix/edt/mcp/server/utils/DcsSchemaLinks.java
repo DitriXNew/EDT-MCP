@@ -18,6 +18,11 @@ import com.google.gson.JsonObject;
 /** Updates one data set link while preserving the unset state of omitted attributes. */
 final class DcsSchemaLinks
 {
+    private static final String PARAMETER = "parameter"; //$NON-NLS-1$
+    private static final String PARAMETER_LIST_ALLOWED = "parameterListAllowed"; //$NON-NLS-1$
+    private static final String START_EXPRESSION = "startExpression"; //$NON-NLS-1$
+    private static final String REQUIRED = "required"; //$NON-NLS-1$
+
     private DcsSchemaLinks() {}
 
     private static final String KEY_LINK_CONDITION_EXPRESSION = "linkConditionExpression"; //$NON-NLS-1$
@@ -72,27 +77,27 @@ final class DcsSchemaLinks
         addMissingFeature(body, "destinationDataSet", link, "destinationDataSet"); //$NON-NLS-1$ //$NON-NLS-2$
         addMissingFeature(body, "sourceExpression", link, "sourceExpression"); //$NON-NLS-1$ //$NON-NLS-2$
         addMissingFeature(body, "destinationExpression", link, "destinationExpression"); //$NON-NLS-1$ //$NON-NLS-2$
-        addMissingFeature(body, "parameter", link, "parameter"); //$NON-NLS-1$ //$NON-NLS-2$
-        addMissingFeature(body, "parameterListAllowed", link, "parameterListAllowed"); //$NON-NLS-1$ //$NON-NLS-2$
+        addMissingFeature(body, PARAMETER, link, PARAMETER);
+        addMissingFeature(body, PARAMETER_LIST_ALLOWED, link, PARAMETER_LIST_ALLOWED);
         if (!body.has(KEY_LEGACY_LINK_CONDITION))
             addMissingFeature(body, KEY_LINK_CONDITION_EXPRESSION, link,
                 KEY_LINK_CONDITION_EXPRESSION);
-        addMissingFeature(body, "startExpression", link, "startExpression"); //$NON-NLS-1$ //$NON-NLS-2$
-        addMissingFeature(body, "required", link, "required"); //$NON-NLS-1$ //$NON-NLS-2$
+        addMissingFeature(body, START_EXPRESSION, link, START_EXPRESSION);
+        addMissingFeature(body, REQUIRED, link, REQUIRED);
     }
 
     private static void restoreUnsetDataSetLinkFeatures(JsonObject requested,
         DataCompositionSchemaDataSetLink existing, DataCompositionSchemaDataSetLink replacement)
     {
-        restoreUnsetFeature(requested, "parameter", existing, replacement, "parameter"); //$NON-NLS-1$ //$NON-NLS-2$
-        restoreUnsetFeature(requested, "parameterListAllowed", existing, replacement, //$NON-NLS-1$
-            "parameterListAllowed"); //$NON-NLS-1$
+        restoreUnsetFeature(requested, PARAMETER, existing, replacement, PARAMETER);
+        restoreUnsetFeature(requested, PARAMETER_LIST_ALLOWED, existing, replacement,
+            PARAMETER_LIST_ALLOWED);
         if (!requested.has(KEY_LEGACY_LINK_CONDITION))
             restoreUnsetFeature(requested, KEY_LINK_CONDITION_EXPRESSION, existing, replacement,
                 KEY_LINK_CONDITION_EXPRESSION);
-        restoreUnsetFeature(requested, "startExpression", existing, replacement, //$NON-NLS-1$
-            "startExpression"); //$NON-NLS-1$
-        restoreUnsetFeature(requested, "required", existing, replacement, "required"); //$NON-NLS-1$ //$NON-NLS-2$
+        restoreUnsetFeature(requested, START_EXPRESSION, existing, replacement,
+            START_EXPRESSION);
+        restoreUnsetFeature(requested, REQUIRED, existing, replacement, REQUIRED);
     }
 
     private static void restoreUnsetFeature(JsonObject requested, String member, EObject existing,

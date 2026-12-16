@@ -33,6 +33,8 @@ import com.google.gson.JsonPrimitive;
 /** Represents stored typed values as inputs accepted by the parameter writer. */
 final class DcsTypedBodies
 {
+    private static final String COLOR = "color"; //$NON-NLS-1$
+
     private DcsTypedBodies() {}
 
     /** {color:{<source member>:<Name>}} for a {@code <Source>.<Name>} reference, or null. */
@@ -44,7 +46,7 @@ final class DcsTypedBodies
         JsonObject named = new JsonObject();
         named.addProperty(member, name.substring(dot + 1));
         JsonObject body = new JsonObject();
-        body.add("color", named); //$NON-NLS-1$
+        body.add(COLOR, named);
         return body;
     }
 
@@ -146,7 +148,7 @@ final class DcsTypedBodies
         {
             // The writer rebuilds 'auto' as a color value with no color, so a stored AutoColor
             // (which EDT saves as black) differs and refuses.
-            style.addProperty("color", "auto"); //$NON-NLS-1$ //$NON-NLS-2$
+            style.addProperty(COLOR, "auto"); //$NON-NLS-1$
             bodies.add(style);
         }
         else if (color instanceof ColorDef)
@@ -155,7 +157,7 @@ final class DcsTypedBodies
             rgb.addProperty("red", ((ColorDef)color).getRed()); //$NON-NLS-1$
             rgb.addProperty("green", ((ColorDef)color).getGreen()); //$NON-NLS-1$
             rgb.addProperty("blue", ((ColorDef)color).getBlue()); //$NON-NLS-1$
-            style.add("color", rgb); //$NON-NLS-1$
+            style.add(COLOR, rgb);
             bodies.add(style);
         }
     }

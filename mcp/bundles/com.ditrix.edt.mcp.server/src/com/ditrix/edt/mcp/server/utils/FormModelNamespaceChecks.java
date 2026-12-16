@@ -19,6 +19,8 @@ import org.eclipse.emf.ecore.EObject;
 /** Member names, IDs and presentation flags in each form namespace. */
 final class FormModelNamespaceChecks
 {
+    private static final String THIS = "This "; //$NON-NLS-1$
+
     private FormModelNamespaceChecks() { }
 
     private static final String FEATURE_COLUMNS = "columns"; //$NON-NLS-1$
@@ -103,7 +105,7 @@ final class FormModelNamespaceChecks
             if (!FormValidationTree.isAddition(member))
             {
                 findings.add(new Finding(SEVERITY_ERROR, CODE_UNNAMED_MEMBER, path,
-                    "This " + member.eClass().getName() + " has no name, so no tool can address " //$NON-NLS-1$ //$NON-NLS-2$
+                    THIS + member.eClass().getName() + " has no name, so no tool can address " //$NON-NLS-1$
                         + "it and a second unnamed one is indistinguishable from it.")); //$NON-NLS-1$
             }
         }
@@ -134,7 +136,7 @@ final class FormModelNamespaceChecks
         if (single(member, featureName) == null)
         {
             findings.add(new Finding(SEVERITY_ERROR, CODE_MISSING_PRESENTATION_FLAG, path,
-                "This " + memberKind + " has no '" + featureName + "' holder. " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                THIS + memberKind + " has no '" + featureName + "' holder. " //$NON-NLS-1$ //$NON-NLS-2$
                     + "The platform's own factory gives every form attribute and column both " //$NON-NLS-1$
                     + "'view' and 'edit', and a form written without them can be refused when " //$NON-NLS-1$
                     + "the configuration loads.")); //$NON-NLS-1$
@@ -160,7 +162,7 @@ final class FormModelNamespaceChecks
             if (!FormValidationTree.isAddition(member))
             {
                 findings.add(new Finding(SEVERITY_ERROR, CODE_MISSING_ID, path,
-                    "This " + kindLabel + " has no id; it serializes without an <id> element and EDT " //$NON-NLS-1$ //$NON-NLS-2$
+                    THIS + kindLabel + " has no id; it serializes without an <id> element and EDT " //$NON-NLS-1$
                         + "then refuses the form.")); //$NON-NLS-1$
             }
             return;

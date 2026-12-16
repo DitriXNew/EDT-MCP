@@ -15,6 +15,8 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 /** Resolves custom and standard commands against the button's owning form or item. */
 public final class FormButtonCommand
 {
+    private static final String STANDARD_COMMAND = "StandardCommand"; //$NON-NLS-1$
+
     private FormButtonCommand()
     {
     }
@@ -96,18 +98,18 @@ public final class FormButtonCommand
     private static EObject resolveStandardCommand(EObject formModel, EObject buttonOrContainer,
         String commandName, String[] parts)
     {
-        if (parts.length == 2 && "StandardCommand".equalsIgnoreCase(parts[0])) //$NON-NLS-1$
+        if (parts.length == 2 && STANDARD_COMMAND.equalsIgnoreCase(parts[0]))
         {
             return findStandardCommand(formModel, parts[1]);
         }
 
         EObject itemSource = owningItemStandardCommandSource(formModel, buttonOrContainer);
         if (parts.length == 4 && "Item".equalsIgnoreCase(parts[0]) //$NON-NLS-1$
-            && "StandardCommand".equalsIgnoreCase(parts[2])) //$NON-NLS-1$
+            && STANDARD_COMMAND.equalsIgnoreCase(parts[2]))
         {
             return standardCommandFromNamedSource(formModel, parts[1], parts[3]);
         }
-        if (parts.length == 3 && "StandardCommand".equalsIgnoreCase(parts[1])) //$NON-NLS-1$
+        if (parts.length == 3 && STANDARD_COMMAND.equalsIgnoreCase(parts[1]))
         {
             return standardCommandFromNamedSource(formModel, parts[0], parts[2]);
         }

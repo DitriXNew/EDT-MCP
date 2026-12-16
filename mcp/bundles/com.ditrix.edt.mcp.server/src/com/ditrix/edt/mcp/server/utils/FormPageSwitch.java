@@ -27,6 +27,8 @@ import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper.SyncRender;
  */
 public final class FormPageSwitch
 {
+    private static final String ELEMENT = "Element '"; //$NON-NLS-1$
+
     private static final String LAST_DOMAIN_SELECTION_FIELD = "lastDomainSelection"; //$NON-NLS-1$
     private static final int SWITCH_TIMEOUT_MS = 10000;
 
@@ -94,7 +96,7 @@ public final class FormPageSwitch
         catch (RuntimeException e)
         {
             Log.error("Could not show form element '" + target.getName() + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
-            return "Element '" + target.getName() + "' could not be shown: the form editor threw while it " //$NON-NLS-1$ //$NON-NLS-2$
+            return ELEMENT + target.getName() + "' could not be shown: the form editor threw while it " //$NON-NLS-1$
                 + "was re-rendered; the EDT log has the cause."; //$NON-NLS-1$
         }
         finally
@@ -127,13 +129,13 @@ public final class FormPageSwitch
                 return "The form model is still loading, so element '" + target.getName() //$NON-NLS-1$
                     + "' could not be shown. Try again."; //$NON-NLS-1$
             }
-            return "Element '" + target.getName() + "' could not be shown: " + cause(select.outcome) + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return ELEMENT + target.getName() + "' could not be shown: " + cause(select.outcome) + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         // Update-only with an empty selection keeps the switched pages and drops the frame.
         SyncRender clear = EditorScreenshotHelper.renderRequestedFormSynchronously(representation, new int[0], true);
         if (clear.outcome != RenderOutcome.RENDERED)
         {
-            return "Element '" + target.getName() + "' was shown, but the selection frame could not be " //$NON-NLS-1$ //$NON-NLS-2$
+            return ELEMENT + target.getName() + "' was shown, but the selection frame could not be " //$NON-NLS-1$
                 + "cleared from the image (" + cause(clear.outcome) + "). Try again."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return null;

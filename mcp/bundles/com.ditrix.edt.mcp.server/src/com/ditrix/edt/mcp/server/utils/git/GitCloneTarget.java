@@ -51,6 +51,8 @@ import com.ditrix.edt.mcp.server.utils.ProjectContext;
  */
 public final class GitCloneTarget
 {
+    private static final String THE_CLONE_TARGET = "The clone target '"; //$NON-NLS-1$
+
     /** The clone targets of this server that are being set up, run or cleaned up right now. */
     private static final List<Claim> CLAIMS = new ArrayList<>();
 
@@ -164,7 +166,7 @@ public final class GitCloneTarget
         Path parent = spelled.getParent();
         if (parent == null || spelled.getFileName() == null)
         {
-            return Checked.refused("The clone target '" + spelled + "' is a filesystem root. Name a new " //$NON-NLS-1$ //$NON-NLS-2$
+            return Checked.refused(THE_CLONE_TARGET + spelled + "' is a filesystem root. Name a new " //$NON-NLS-1$
                 + "directory under it instead."); //$NON-NLS-1$
         }
         if (!Files.isDirectory(parent))
@@ -227,7 +229,7 @@ public final class GitCloneTarget
                     + "the git configuration in a terminal."); //$NON-NLS-1$
             case ENTRY:
             case FOUND:
-                return Checked.refused("The clone target '" + spelled + "' lies inside the git repository at '" //$NON-NLS-1$ //$NON-NLS-2$
+                return Checked.refused(THE_CLONE_TARGET + spelled + "' lies inside the git repository at '" //$NON-NLS-1$
                     + enclosing.root() + "'. A clone there would create a repository nested inside it (the " //$NON-NLS-1$
                     + "outer one would see it as untracked files), so it is refused. Name a directory " //$NON-NLS-1$
                     + "outside every git work tree."); //$NON-NLS-1$
@@ -248,7 +250,7 @@ public final class GitCloneTarget
         {
             if (segment.toString().startsWith(STAGING_PREFIX))
             {
-                return "The clone target '" + target + "' is, or lies inside, a staging directory of another " //$NON-NLS-1$ //$NON-NLS-2$
+                return THE_CLONE_TARGET + target + "' is, or lies inside, a staging directory of another " //$NON-NLS-1$
                     + "clone ('" + segment + "'). Such a path is never a clone target: pick a new path outside it."; //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
@@ -274,10 +276,10 @@ public final class GitCloneTarget
         catch (IOException | RuntimeException e)
         {
             Log.error(GitFailureLog.typesOnly("git clone: reading the clone target failed", e), null); //$NON-NLS-1$
-            return "The clone target '" + target + "' could not be read, so this tool cannot tell whether " //$NON-NLS-1$ //$NON-NLS-2$
+            return THE_CLONE_TARGET + target + "' could not be read, so this tool cannot tell whether " //$NON-NLS-1$
                 + "something is already there. The clone is refused: check the path in a terminal."; //$NON-NLS-1$
         }
-        return "The clone target '" + target + "' already exists. This tool clones only into a NEW directory, " //$NON-NLS-1$ //$NON-NLS-2$
+        return THE_CLONE_TARGET + target + "' already exists. This tool clones only into a NEW directory, " //$NON-NLS-1$
             + "which it creates: remove the empty directory or pick a new path."; //$NON-NLS-1$
     }
 
@@ -292,7 +294,7 @@ public final class GitCloneTarget
             {
                 if (real.startsWith(folder) || spelled.startsWith(folder))
                 {
-                    return "The clone target '" + spelled + "' lies inside the folder of EDT project '" //$NON-NLS-1$ //$NON-NLS-2$
+                    return THE_CLONE_TARGET + spelled + "' lies inside the folder of EDT project '" //$NON-NLS-1$
                         + project.name() + "' (" + lexical + "). A clone there would put a second " //$NON-NLS-1$ //$NON-NLS-2$
                         + "repository among the project's own files, so it is refused. Name a directory " //$NON-NLS-1$
                         + "outside every workspace project folder."; //$NON-NLS-1$

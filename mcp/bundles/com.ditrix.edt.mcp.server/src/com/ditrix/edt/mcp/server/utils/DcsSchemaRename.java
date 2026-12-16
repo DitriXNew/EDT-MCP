@@ -28,6 +28,9 @@ import com._1c.g5.v8.dt.dcs.model.schema.DataSetField;
 /** Renames an existing node after checking its sibling keys and selector. */
 final class DcsSchemaRename
 {
+    private static final String TO = "' to '"; //$NON-NLS-1$
+    private static final String RENAME = "rename"; //$NON-NLS-1$
+
     private DcsSchemaRename() {}
 
     /**
@@ -101,7 +104,7 @@ final class DcsSchemaRename
                 Arrays.asList("dataSets"), newKey); //$NON-NLS-1$
             if (collisionAddress != null)
             {
-                return "Cannot rename dataSet '" + oldKey + "' to '" + newKey //$NON-NLS-1$ //$NON-NLS-2$
+                return "Cannot rename dataSet '" + oldKey + TO + newKey //$NON-NLS-1$
                     + "' at '" + request.address + "' because data set '" + newKey //$NON-NLS-1$ //$NON-NLS-2$
                     + "' already exists at '" + collisionAddress //$NON-NLS-1$
                     + "'. Choose an unused 'name' and retry."; //$NON-NLS-1$
@@ -109,14 +112,14 @@ final class DcsSchemaRename
         }
         if (existing.contains(newKey))
         {
-            return "Cannot rename " + request.type + " '" + oldKey + "' to '" + newKey //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return "Cannot rename " + request.type + " '" + oldKey + TO + newKey //$NON-NLS-1$ //$NON-NLS-2$
                 + "' at '" + request.address + "' because sibling '" + newKey //$NON-NLS-1$ //$NON-NLS-2$
                 + "' already exists. Choose an unused '" + member + "' and retry."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (field && fieldTarget.parent != null
             && !newKey.startsWith(fieldTarget.parent.getDataPath() + ".")) //$NON-NLS-1$
         {
-            return "Cannot rename " + request.type + " '" + oldKey + "' to '" + newKey //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return "Cannot rename " + request.type + " '" + oldKey + TO + newKey //$NON-NLS-1$ //$NON-NLS-2$
                 + "' because it would move the node outside parent folder '" //$NON-NLS-1$
                 + fieldTarget.parent.getDataPath() + "'. Keep that dataPath prefix."; //$NON-NLS-1$
         }
@@ -133,7 +136,7 @@ final class DcsSchemaRename
             List<DataSetField> matches = DcsSchemaFields.dataSetFields(fieldTarget.fields(), oldKey);
             if (matches.size() != 1)
             {
-                return DcsSchemaSelectors.ambiguousIdentity(request, "rename", oldKey, matches.size()); //$NON-NLS-1$
+                return DcsSchemaSelectors.ambiguousIdentity(request, RENAME, oldKey, matches.size());
             }
             DataSetField addressed = matches.get(0);
             if (!DcsSchemaSelectors.fieldSubtypeMatches(request.type, addressed))
@@ -147,7 +150,7 @@ final class DcsSchemaRename
             List<DataSet> matches = DcsSchemaLookup.matchingDataSets(dataSetTarget.owner, oldKey);
             if (matches.size() != 1)
             {
-                return DcsSchemaSelectors.ambiguousIdentity(request, "rename", oldKey, matches.size()); //$NON-NLS-1$
+                return DcsSchemaSelectors.ambiguousIdentity(request, RENAME, oldKey, matches.size());
             }
             target = matches.get(0);
         }
@@ -156,7 +159,7 @@ final class DcsSchemaRename
             List<EObject> matches = DcsSchemaIdentity.identityMatches(schema, request.type, oldKey);
             if (matches.size() != 1)
             {
-                return DcsSchemaSelectors.ambiguousIdentity(request, "rename", oldKey, matches.size()); //$NON-NLS-1$
+                return DcsSchemaSelectors.ambiguousIdentity(request, RENAME, oldKey, matches.size());
             }
             target = matches.get(0);
         }

@@ -25,6 +25,8 @@ import com.google.gson.JsonObject;
 /** Resolves variant names and selectors for exact settings changes. */
 final class DcsVariantTargets
 {
+    private static final String VARIANTS = "variants"; //$NON-NLS-1$
+
     private DcsVariantTargets() {}
 
     static SchemaResult planSchemaVariant(DataCompositionSchema schema, String action,
@@ -33,11 +35,11 @@ final class DcsVariantTargets
     {
         List<String> segments = address.segments();
         String pointerName = null;
-        if (segments.isEmpty() || segments.size() == 1 && "variants".equals(segments.get(0))) //$NON-NLS-1$
+        if (segments.isEmpty() || segments.size() == 1 && VARIANTS.equals(segments.get(0)))
         {
             // natural key comes from body
         }
-        else if (segments.size() == 2 && "variants".equals(segments.get(0))) //$NON-NLS-1$
+        else if (segments.size() == 2 && VARIANTS.equals(segments.get(0)))
         {
             pointerName = segments.get(1);
         }
@@ -107,7 +109,7 @@ final class DcsVariantTargets
             segments.remove(0);
             return SettingsLocation.defaultSettings(copy(schema.getDefaultSettings()), segments);
         }
-        if (segments.size() >= 3 && "variants".equals(segments.get(0)) //$NON-NLS-1$
+        if (segments.size() >= 3 && VARIANTS.equals(segments.get(0))
             && "settings".equals(segments.get(2))) //$NON-NLS-1$
         {
             String name = segments.get(1);

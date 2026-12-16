@@ -27,6 +27,8 @@ import com.google.gson.JsonObject;
 /** Parses JSON into a detached schema plan without touching the model. */
 final class DcsSchemaParser
 {
+    private static final String FIELD_USE_RESTRICTION = "Field useRestriction ("; //$NON-NLS-1$
+
     private DcsSchemaParser() {}
 
     static ParseResult parseBody(JsonObject spec,
@@ -133,7 +135,7 @@ final class DcsSchemaParser
         JsonElement element = entry.get(KEY_USE_RESTRICTION);
         if (!element.isJsonObject())
         {
-            return UseRestrictionResult.failed("Field useRestriction (" + where //$NON-NLS-1$
+            return UseRestrictionResult.failed(FIELD_USE_RESTRICTION + where
                 + ") must be an object with boolean field/condition/group/order members."); //$NON-NLS-1$
         }
         JsonObject object = element.getAsJsonObject();
@@ -152,13 +154,13 @@ final class DcsSchemaParser
         {
             if (boolMember(object, key) == null)
             {
-                return UseRestrictionResult.failed("Field useRestriction (" + where + ") member '" //$NON-NLS-1$ //$NON-NLS-2$
+                return UseRestrictionResult.failed(FIELD_USE_RESTRICTION + where + ") member '" //$NON-NLS-1$
                     + key + "' must be true or false."); //$NON-NLS-1$
             }
         }
         if (plan.isEmpty())
         {
-            return UseRestrictionResult.failed("Field useRestriction (" + where //$NON-NLS-1$
+            return UseRestrictionResult.failed(FIELD_USE_RESTRICTION + where
                 + ") needs at least one of: field, condition, group, order."); //$NON-NLS-1$
         }
         return UseRestrictionResult.ok(plan);

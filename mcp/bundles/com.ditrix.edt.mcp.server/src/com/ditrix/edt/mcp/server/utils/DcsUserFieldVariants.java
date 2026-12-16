@@ -31,6 +31,10 @@ import com.google.gson.JsonObject;
 /** Writes case variants and their filter descendants on a detached user field. */
 final class DcsUserFieldVariants
 {
+    private static final String FILTER = "filter"; //$NON-NLS-1$
+    private static final String VALUE = "value"; //$NON-NLS-1$
+    private static final String PRESENTATION_VALUE = "presentationValue"; //$NON-NLS-1$
+
     private DcsUserFieldVariants() {}
 
     static String apply(DataCompositionUserFieldsCaseVariants holder,
@@ -87,7 +91,7 @@ final class DcsUserFieldVariants
             }
             return applyUserFieldVariant(variant, body, action, languages, at);
         }
-        if (!"filter".equals(path.get(2))) //$NON-NLS-1$
+        if (!FILTER.equals(path.get(2)))
         {
             return "Case-variant child address at '" + at //$NON-NLS-1$
                 + "' is authorable only through filter/items/<index>. Copy it from get."; //$NON-NLS-1$
@@ -117,8 +121,8 @@ final class DcsUserFieldVariants
     private static String applyUserFieldVariant(DataCompositionUserFieldsVariant variant,
         JsonObject body, String action, DcsPresentationParser.LanguageContext languages, String path)
     {
-        String members = JsonUtils.unknownMemberError(body, path, KEY_USE, "filter", "value", //$NON-NLS-1$ //$NON-NLS-2$
-            "presentationValue"); //$NON-NLS-1$
+        String members = JsonUtils.unknownMemberError(body, path, KEY_USE, FILTER, VALUE,
+            PRESENTATION_VALUE);
         if (members != null) return members;
         if (body.has(KEY_USE))
         {
@@ -132,9 +136,9 @@ final class DcsUserFieldVariants
     private static String applyVariantFilter(DataCompositionUserFieldsVariant variant, JsonObject body,
         String action, DcsPresentationParser.LanguageContext languages, String path)
     {
-        if (body.has("filter")) //$NON-NLS-1$
+        if (body.has(FILTER))
         {
-            JsonObject filterBody = object(body, "filter", path); //$NON-NLS-1$
+            JsonObject filterBody = object(body, FILTER, path);
             if (filterBody == null) return parseScratch().objectError;
             String missing = missingHolderUpdate(action, variant.getFilter(), path + ".filter"); //$NON-NLS-1$
             if (missing != null) return missing;
@@ -153,15 +157,15 @@ final class DcsUserFieldVariants
     {
         String filterError = applyVariantFilter(variant, body, action, languages, path);
         if (filterError != null) return filterError;
-        if (body.has("value")) //$NON-NLS-1$
+        if (body.has(VALUE))
         {
-            ValueResult parsed = DcsSettingsValueWriter.value(body.get("value"), path + ".value"); //$NON-NLS-1$ //$NON-NLS-2$
+            ValueResult parsed = DcsSettingsValueWriter.value(body.get(VALUE), path + ".value"); //$NON-NLS-1$
             if (parsed.error != null) return parsed.error;
             variant.setValue(parsed.value);
         }
-        if (body.has("presentationValue")) //$NON-NLS-1$
+        if (body.has(PRESENTATION_VALUE))
         {
-            PresentationResult parsed = presentation(body.get("presentationValue"), languages, //$NON-NLS-1$
+            PresentationResult parsed = presentation(body.get(PRESENTATION_VALUE), languages,
                 path + ".presentationValue"); //$NON-NLS-1$
             if (parsed.error != null) return parsed.error;
             variant.setPresentationValue(parsed.value);

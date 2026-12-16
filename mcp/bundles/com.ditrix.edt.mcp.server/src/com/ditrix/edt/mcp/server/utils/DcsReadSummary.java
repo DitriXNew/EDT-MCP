@@ -32,6 +32,19 @@ import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionSettings;
 /** Builds aggregate sections for schema and dynamic-list root summaries. */
 final class DcsReadSummary
 {
+    private static final String ADDRESS = "Address"; //$NON-NLS-1$
+    private static final String DATA_SOURCES = "dataSources"; //$NON-NLS-1$
+    private static final String DATA_SETS = "dataSets"; //$NON-NLS-1$
+    private static final String DATA_SET_LINKS = "dataSetLinks"; //$NON-NLS-1$
+    private static final String CALCULATED_FIELDS = "Calculated fields"; //$NON-NLS-1$
+    private static final String CALCULATED_FIELDS_2 = "calculatedFields"; //$NON-NLS-1$
+    private static final String TOTAL_FIELDS = "totalFields"; //$NON-NLS-1$
+    private static final String PARAMETERS = "Parameters"; //$NON-NLS-1$
+    private static final String PARAMETERS_2 = "parameters"; //$NON-NLS-1$
+    private static final String MAIN_TABLE = "mainTable"; //$NON-NLS-1$
+    private static final String FIELDS = "fields"; //$NON-NLS-1$
+    private static final String LIST_SETTINGS = "listSettings"; //$NON-NLS-1$
+
     private DcsReadSummary() {}
 
     static String renderSchemaSummary(String rootFqn, DataCompositionSchema schema,
@@ -39,15 +52,15 @@ final class DcsReadSummary
     {
         StringBuilder result = summaryHeader("Data Composition Schema", rootFqn); //$NON-NLS-1$
         result.append("## Counts\n\n"); //$NON-NLS-1$
-        result.append(MarkdownUtils.tableHeader("Section", "Count", "Address")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        appendCount(result, "Data sources", size(schema, "dataSources"), child(rootFqn, "dataSources")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        appendCount(result, "Data sets", size(schema, "dataSets"), child(rootFqn, "dataSets")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        appendCount(result, "Data set links", size(schema, "dataSetLinks"), //$NON-NLS-1$ //$NON-NLS-2$
-            child(rootFqn, "dataSetLinks")); //$NON-NLS-1$
-        appendCount(result, "Calculated fields", size(schema, "calculatedFields"), //$NON-NLS-1$ //$NON-NLS-2$
-            child(rootFqn, "calculatedFields")); //$NON-NLS-1$
-        appendCount(result, "Total fields", size(schema, "totalFields"), child(rootFqn, "totalFields")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        appendCount(result, "Parameters", size(schema, "parameters"), child(rootFqn, "parameters")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        result.append(MarkdownUtils.tableHeader("Section", "Count", ADDRESS)); //$NON-NLS-1$ //$NON-NLS-2$
+        appendCount(result, "Data sources", size(schema, DATA_SOURCES), child(rootFqn, DATA_SOURCES)); //$NON-NLS-1$
+        appendCount(result, "Data sets", size(schema, DATA_SETS), child(rootFqn, DATA_SETS)); //$NON-NLS-1$
+        appendCount(result, "Data set links", size(schema, DATA_SET_LINKS), //$NON-NLS-1$
+            child(rootFqn, DATA_SET_LINKS));
+        appendCount(result, CALCULATED_FIELDS, size(schema, CALCULATED_FIELDS_2),
+            child(rootFqn, CALCULATED_FIELDS_2));
+        appendCount(result, "Total fields", size(schema, TOTAL_FIELDS), child(rootFqn, TOTAL_FIELDS)); //$NON-NLS-1$
+        appendCount(result, PARAMETERS, size(schema, PARAMETERS_2), child(rootFqn, PARAMETERS_2));
         appendCount(result, "Templates", size(schema, DcsTemplateProjection.TEMPLATES), //$NON-NLS-1$
             child(rootFqn, DcsTemplateProjection.TEMPLATES));
         appendCount(result, "Group templates", size(schema, DcsTemplateProjection.GROUP_TEMPLATES), //$NON-NLS-1$
@@ -64,18 +77,18 @@ final class DcsReadSummary
         List<SummarySection> sections = new ArrayList<>();
         if (schema != null)
         {
-            addNameSection(sections, "Data sources", DcsSettingsCollections.directItems(rootFqn, schema, "dataSources"), language); //$NON-NLS-1$ //$NON-NLS-2$
-            addNameSection(sections, "Data sets", DcsSettingsCollections.directItems(rootFqn, schema, "dataSets"), language); //$NON-NLS-1$ //$NON-NLS-2$
+            addNameSection(sections, "Data sources", DcsSettingsCollections.directItems(rootFqn, schema, DATA_SOURCES), language); //$NON-NLS-1$
+            addNameSection(sections, "Data sets", DcsSettingsCollections.directItems(rootFqn, schema, DATA_SETS), language); //$NON-NLS-1$
             addDataSetLinksSection(sections, rootFqn, schema);
-            addNameSection(sections, "Calculated fields", //$NON-NLS-1$
-                DcsSettingsCollections.directItems(rootFqn, schema, "calculatedFields"), language); //$NON-NLS-1$
-            addNameSection(sections, "Total fields", DcsSettingsCollections.directItems(rootFqn, schema, "totalFields"), language); //$NON-NLS-1$ //$NON-NLS-2$
-            addNameSection(sections, "Parameters", DcsSettingsCollections.directItems(rootFqn, schema, "parameters"), language); //$NON-NLS-1$ //$NON-NLS-2$
-            addRowsSection(sections, "Templates", MarkdownUtils.tableHeader("Name", "Summary", "Address"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            addNameSection(sections, CALCULATED_FIELDS,
+                DcsSettingsCollections.directItems(rootFqn, schema, CALCULATED_FIELDS_2), language);
+            addNameSection(sections, "Total fields", DcsSettingsCollections.directItems(rootFqn, schema, TOTAL_FIELDS), language); //$NON-NLS-1$
+            addNameSection(sections, PARAMETERS, DcsSettingsCollections.directItems(rootFqn, schema, PARAMETERS_2), language);
+            addRowsSection(sections, "Templates", MarkdownUtils.tableHeader("Name", "Summary", ADDRESS), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 DcsTemplateProjection.templateRows(schema, rootFqn));
-            addRowsSection(sections, "Group templates", MarkdownUtils.tableHeader("Address", "Binding"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            addRowsSection(sections, "Group templates", MarkdownUtils.tableHeader(ADDRESS, "Binding"), //$NON-NLS-1$ //$NON-NLS-2$
                 DcsTemplateProjection.bindingRows(schema, rootFqn, DcsTemplateProjection.GROUP_TEMPLATES));
-            addRowsSection(sections, "Group header templates", MarkdownUtils.tableHeader("Address", "Binding"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            addRowsSection(sections, "Group header templates", MarkdownUtils.tableHeader(ADDRESS, "Binding"), //$NON-NLS-1$ //$NON-NLS-2$
                 DcsTemplateProjection.bindingRows(schema, rootFqn,
                     DcsTemplateProjection.GROUP_HEADER_TEMPLATES));
             addNameSection(sections, "Variants", DcsSettingsCollections.directItems(rootFqn, schema, MODEL_FEATURE_VARIANTS), language); //$NON-NLS-1$
@@ -106,12 +119,12 @@ final class DcsReadSummary
                 properties.add(MarkdownUtils.tableRow(attribute.getName(),
                     DcsCollectionPages.boundedTableCell(DcsReadPresentation.displayValue(value, language), address)));
             }
-            EStructuralFeature mainTable = root.eClass().getEStructuralFeature("mainTable"); //$NON-NLS-1$
+            EStructuralFeature mainTable = root.eClass().getEStructuralFeature(MAIN_TABLE);
             if (mainTable != null)
             {
-                properties.add(MarkdownUtils.tableRow("mainTable", //$NON-NLS-1$
+                properties.add(MarkdownUtils.tableRow(MAIN_TABLE,
                     DcsCollectionPages.boundedTableCell(DcsReadPresentation.displayValue(root.eGet(mainTable), language),
-                        child(rootFqn, "mainTable")))); //$NON-NLS-1$
+                        child(rootFqn, MAIN_TABLE))));
             }
         }
         if (!properties.isEmpty())
@@ -120,19 +133,19 @@ final class DcsReadSummary
                 MarkdownUtils.tableHeader("Property", "Value"), properties)); //$NON-NLS-1$ //$NON-NLS-2$
         }
         result.append("## Counts\n\n"); //$NON-NLS-1$
-        result.append(MarkdownUtils.tableHeader("Section", "Count", "Address")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        appendCount(result, "Fields", size(root, "fields"), child(rootFqn, "fields")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        appendCount(result, "Calculated fields", size(root, "calculatedFields"), //$NON-NLS-1$ //$NON-NLS-2$
-            child(rootFqn, "calculatedFields")); //$NON-NLS-1$
-        appendCount(result, "Parameters", size(root, "parameters"), child(rootFqn, "parameters")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        DataCompositionSettings settings = asSettings(featureValue(root, "listSettings")); //$NON-NLS-1$
-        appendCount(result, "List settings", settings == null ? 0 : 1, child(rootFqn, "listSettings")); //$NON-NLS-1$ //$NON-NLS-2$
-        appendSettingsCounts(result, settings, child(rootFqn, "listSettings")); //$NON-NLS-1$
+        result.append(MarkdownUtils.tableHeader("Section", "Count", ADDRESS)); //$NON-NLS-1$ //$NON-NLS-2$
+        appendCount(result, "Fields", size(root, FIELDS), child(rootFqn, FIELDS)); //$NON-NLS-1$
+        appendCount(result, CALCULATED_FIELDS, size(root, CALCULATED_FIELDS_2),
+            child(rootFqn, CALCULATED_FIELDS_2));
+        appendCount(result, PARAMETERS, size(root, PARAMETERS_2), child(rootFqn, PARAMETERS_2));
+        DataCompositionSettings settings = asSettings(featureValue(root, LIST_SETTINGS));
+        appendCount(result, "List settings", settings == null ? 0 : 1, child(rootFqn, LIST_SETTINGS)); //$NON-NLS-1$
+        appendSettingsCounts(result, settings, child(rootFqn, LIST_SETTINGS));
         result.append('\n');
-        addNameSection(sections, "Fields", DcsSettingsCollections.directItems(rootFqn, root, "fields"), language); //$NON-NLS-1$ //$NON-NLS-2$
-        addNameSection(sections, "Calculated fields", //$NON-NLS-1$
-            DcsSettingsCollections.directItems(rootFqn, root, "calculatedFields"), language); //$NON-NLS-1$
-        addNameSection(sections, "Parameters", DcsSettingsCollections.directItems(rootFqn, root, "parameters"), language); //$NON-NLS-1$ //$NON-NLS-2$
+        addNameSection(sections, "Fields", DcsSettingsCollections.directItems(rootFqn, root, FIELDS), language); //$NON-NLS-1$
+        addNameSection(sections, CALCULATED_FIELDS,
+            DcsSettingsCollections.directItems(rootFqn, root, CALCULATED_FIELDS_2), language);
+        addNameSection(sections, PARAMETERS, DcsSettingsCollections.directItems(rootFqn, root, PARAMETERS_2), language);
         return DcsSummaryPages.renderSummaryPage(result.toString(), sections,
             "_Query text and recursive list settings are omitted from this summary. Drill down with an address._\n", //$NON-NLS-1$
             limit, offset, maxPageChars);
@@ -192,7 +205,7 @@ final class DcsReadSummary
                 DcsReadPresentation.itemKind(item.value), item.address));
         }
         sections.add(new SummarySection(title,
-            MarkdownUtils.tableHeader("Name", "Kind", "Address"), rows)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            MarkdownUtils.tableHeader("Name", "Kind", ADDRESS), rows)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static void addRowsSection(List<SummarySection> sections, String title, String header,
@@ -212,7 +225,7 @@ final class DcsReadSummary
             return;
         }
         List<String> rows = new ArrayList<>();
-        String collectionAddress = child(rootFqn, "dataSetLinks"); //$NON-NLS-1$
+        String collectionAddress = child(rootFqn, DATA_SET_LINKS);
         for (int i = 0; i < schema.getDataSetLinks().size(); i++)
         {
             DataCompositionSchemaDataSetLink link = schema.getDataSetLinks().get(i);
@@ -222,7 +235,7 @@ final class DcsReadSummary
                 address)));
         }
         sections.add(new SummarySection("Data set links", //$NON-NLS-1$
-            MarkdownUtils.tableHeader("Address", "Link"), rows)); //$NON-NLS-1$ //$NON-NLS-2$
+            MarkdownUtils.tableHeader(ADDRESS, "Link"), rows)); //$NON-NLS-1$
     }
 
     private static String endpoint(String dataSetName)

@@ -31,14 +31,18 @@ import com.google.gson.JsonObject;
 /** Writes selected fields and nested groups on a detached settings tree. */
 final class DcsSelectionWriter
 {
+    private static final String SELECTION = "selection"; //$NON-NLS-1$
+    private static final String ITEMS = "/items"; //$NON-NLS-1$
+    private static final String ITEMS_2 = "/items/"; //$NON-NLS-1$
+
     private DcsSelectionWriter() {}
 
     static String applyMember(SettingsAccess owner, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, String path)
     {
-        if (body.has("selection")) //$NON-NLS-1$
+        if (body.has(SELECTION))
         {
-            JsonObject value = object(body, "selection", path); //$NON-NLS-1$
+            JsonObject value = object(body, SELECTION, path);
             if (value == null)
             {
                 return parseScratch().objectError;
@@ -74,7 +78,7 @@ final class DcsSelectionWriter
             }
             holder = DcsFactory.eINSTANCE.createDataCompositionSelectedFields();
         }
-        String error = applySelectionPath(holder, path, body, action, languages, "selection"); //$NON-NLS-1$
+        String error = applySelectionPath(holder, path, body, action, languages, SELECTION);
         if (error == null)
         {
             owner.selection(holder);
@@ -113,9 +117,9 @@ final class DcsSelectionWriter
             {
                 items.clear();
             }
-            return DcsSelectionItems.append(items, body, action, languages, where + "/items"); //$NON-NLS-1$
+            return DcsSelectionItems.append(items, body, action, languages, where + ITEMS);
         }
-        int selected = index(path.get(1), items.size(), where + "/items"); //$NON-NLS-1$
+        int selected = index(path.get(1), items.size(), where + ITEMS);
         if (parseScratch().indexError != null)
         {
             return parseScratch().indexError;
@@ -124,7 +128,7 @@ final class DcsSelectionWriter
         if (path.size() == 2)
         {
             return DcsSelectionItems.applyAt(items, selected, body, action, languages,
-                where + "/items/" + path.get(1)); //$NON-NLS-1$
+                where + ITEMS_2 + path.get(1));
         }
         if (!(item instanceof DataCompositionSelectedFieldGroup))
         {
@@ -133,7 +137,7 @@ final class DcsSelectionWriter
         }
         return applySelectedItemsPath(((DataCompositionSelectedFieldGroup)item).getItems(),
             path.subList(2, path.size()), body, action, languages,
-            where + "/items/" + path.get(1)); //$NON-NLS-1$
+            where + ITEMS_2 + path.get(1));
     }
 
     static String applySelection(DataCompositionSelectedFields selection, JsonObject body,
@@ -187,7 +191,7 @@ final class DcsSelectionWriter
         if (path.size() < 2 || !KEY_ITEMS.equals(path.get(0)))
             return "Selection removal at '" + where //$NON-NLS-1$
                 + "' needs items/<index>. Copy it from get."; //$NON-NLS-1$
-        int selected = index(path.get(1), items.size(), where + "/items"); //$NON-NLS-1$
+        int selected = index(path.get(1), items.size(), where + ITEMS);
         if (parseScratch().indexError != null) return parseScratch().indexError;
         if (path.size() == 2)
         {
@@ -199,7 +203,7 @@ final class DcsSelectionWriter
             && KEY_ITEMS.equals(path.get(2)))
         {
             return removeSelectedItems(((DataCompositionSelectedFieldGroup)item).getItems(),
-                path.subList(2, path.size()), where + "/items/" + path.get(1)); //$NON-NLS-1$ //$NON-NLS-2$
+                path.subList(2, path.size()), where + ITEMS_2 + path.get(1));
         }
         return "Selection address at '" + where //$NON-NLS-1$
             + "' does not select exactly one removable node."; //$NON-NLS-1$

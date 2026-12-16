@@ -94,6 +94,8 @@ import com.ditrix.edt.mcp.server.host.HostKind;
  */
 public final class DestructiveConsentGate // NOSONAR intentional singleton (Eclipse service / getInstance); a single instance is by design
 {
+    private static final String DESTRUCTIVE_OPERATION = "Destructive operation '"; //$NON-NLS-1$
+
     /**
      * Environment variable that overrides the consent gate for automated runs.
      * When set to {@code allow} (case-insensitive) the gate short-circuits to
@@ -383,7 +385,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
     {
         if (decision == ConsentDecision.UNATTENDED)
         {
-            return "Destructive operation '" + toolName + "' needs a human to confirm it, and this " //$NON-NLS-1$ //$NON-NLS-2$
+            return DESTRUCTIVE_OPERATION + toolName + "' needs a human to confirm it, and this " //$NON-NLS-1$
                 + "EDT has no UI session to ask (headless or shutting down), so it was refused and " //$NON-NLS-1$
                 + "nothing was changed. To run it unattended, set " + ENV_DESTRUCTIVE_CONSENT //$NON-NLS-1$
                 + "=allow on the EDT process at launch; otherwise re-run it on an EDT workbench " //$NON-NLS-1$
@@ -394,7 +396,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
             // No dialog was ever shown, and the wait was the probe's, not the prompt's: naming the
             // prompt budget or the Preferences allowance here would send the operator after a
             // dialog that does not exist and a setting the wedged probe never reaches.
-            return "Destructive operation '" + toolName + "' was refused because the EDT workbench " //$NON-NLS-1$ //$NON-NLS-2$
+            return DESTRUCTIVE_OPERATION + toolName + "' was refused because the EDT workbench " //$NON-NLS-1$
                 + "did not answer within " + SHELL_PROBE_TIMEOUT_MS + " ms: its UI thread is busy " //$NON-NLS-1$ //$NON-NLS-2$
                 + "or wedged, so no confirmation dialog could be shown and nothing was changed. " //$NON-NLS-1$
                 + "Free the UI thread (finish or cancel what the workbench is doing, or restart " //$NON-NLS-1$
@@ -436,7 +438,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
      */
     static String timeoutMessage(String toolName, int waitSeconds, boolean sessionAllowed)
     {
-        String head = "Destructive operation '" + toolName + "' was not confirmed within " + waitSeconds //$NON-NLS-1$ //$NON-NLS-2$
+        String head = DESTRUCTIVE_OPERATION + toolName + "' was not confirmed within " + waitSeconds //$NON-NLS-1$
             + " s: nobody answered the confirmation dialog in EDT, so the call was refused, the dialog " //$NON-NLS-1$
             + "does not stay open, and nothing was changed. "; //$NON-NLS-1$
         String repeat = sessionAllowed

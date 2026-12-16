@@ -46,6 +46,10 @@ import com.e1c.g5.v8.dt.platform.standaloneserver.core.SessionCommandBuilder;
  */
 public final class InfobaseSessionSupport
 {
+    private static final String SESSION = "session"; //$NON-NLS-1$
+    private static final String IBCMD_SESSION = "ibcmd session "; //$NON-NLS-1$
+    private static final String THE_IBCMD_SESSION = "The ibcmd session "; //$NON-NLS-1$
+
     /** EDT uses the same deadline for its own standalone-server session cleanup command. */
     private static final long COMMAND_TIMEOUT_MS = 10_000L;
 
@@ -750,7 +754,7 @@ public final class InfobaseSessionSupport
             }
             String key = line.substring(0, colon).trim();
             String value = line.substring(colon + 1).trim();
-            if ("session".equals(key) && current.containsKey("session")) //$NON-NLS-1$ //$NON-NLS-2$
+            if (SESSION.equals(key) && current.containsKey(SESSION))
             {
                 unreadableBlocks += addSession(current, currentMalformed, sessions);
                 current.clear();
@@ -932,7 +936,7 @@ public final class InfobaseSessionSupport
         {
             return 0;
         }
-        String id = values.get("session"); //$NON-NLS-1$
+        String id = values.get(SESSION);
         if (id == null || id.isBlank())
         {
             return 1;
@@ -999,23 +1003,23 @@ public final class InfobaseSessionSupport
         {
             Throwable failure = unwrap(result.getFailure());
             Log.error("infobase sessions: ibcmd session " + action + " failed", failure); //$NON-NLS-1$ //$NON-NLS-2$
-            return "ibcmd session " + action + " failed: " + PlatformFailures.describe(failure); //$NON-NLS-1$ //$NON-NLS-2$
+            return IBCMD_SESSION + action + " failed: " + PlatformFailures.describe(failure); //$NON-NLS-1$
         }
         switch (result.getOutcome())
         {
             case TIMED_OUT:
-                return "ibcmd session " + action //$NON-NLS-1$
+                return IBCMD_SESSION + action
                     + " exceeded its bounded worker deadline; the process was asked to stop."; //$NON-NLS-1$
             case TIMED_OUT_BEFORE_START:
                 return "The bounded ibcmd session " + action //$NON-NLS-1$
                     + " job timed out before it started; retry after EDT background work settles."; //$NON-NLS-1$
             case INTERRUPTED:
-                return "The ibcmd session " + action + " command was interrupted; retry the call."; //$NON-NLS-1$ //$NON-NLS-2$
+                return THE_IBCMD_SESSION + action + " command was interrupted; retry the call."; //$NON-NLS-1$
             case NOT_RUN:
-                return "The ibcmd session " + action //$NON-NLS-1$
+                return THE_IBCMD_SESSION + action
                     + " job was cancelled before it ran; retry the call."; //$NON-NLS-1$
             default:
-                return "The ibcmd session " + action + " command did not complete."; //$NON-NLS-1$ //$NON-NLS-2$
+                return THE_IBCMD_SESSION + action + " command did not complete."; //$NON-NLS-1$
         }
     }
 
@@ -1024,16 +1028,16 @@ public final class InfobaseSessionSupport
     {
         if (command.timedOut)
         {
-            return "ibcmd session " + action + " timed out after 10 seconds and was terminated."; //$NON-NLS-1$ //$NON-NLS-2$
+            return IBCMD_SESSION + action + " timed out after 10 seconds and was terminated."; //$NON-NLS-1$
         }
         if (command.exitCode == 0)
         {
             return null;
         }
         String diagnostic = command.stderr.isBlank() ? command.stdout : command.stderr;
-        logRawOutput("ibcmd session " + action + " failed with exit code " //$NON-NLS-1$ //$NON-NLS-2$
+        logRawOutput(IBCMD_SESSION + action + " failed with exit code " //$NON-NLS-1$
             + command.exitCode, diagnostic);
-        return "ibcmd session " + action + " failed with exit code " + command.exitCode //$NON-NLS-1$ //$NON-NLS-2$
+        return IBCMD_SESSION + action + " failed with exit code " + command.exitCode //$NON-NLS-1$
             + ". The raw output was written to the EDT log."; //$NON-NLS-1$
     }
 

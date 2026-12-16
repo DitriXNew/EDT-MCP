@@ -32,6 +32,9 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 /** Serializes staging changes and checks the observed identity and version after a hash probe. */
 final class DcsUploadStore
 {
+    private static final String WAS_DISCARDED = "' was discarded; "; //$NON-NLS-1$
+    private static final String NOTHING_WAS_WRITTEN = " Nothing was written."; //$NON-NLS-1$
+
     private static final long IDLE_EXPIRY_NANOS = TimeUnit.MINUTES.toNanos(IDLE_EXPIRY_MINUTES);
     private final LongSupplier clock;
     private final Supplier<String> ids;
@@ -90,7 +93,7 @@ final class DcsUploadStore
                 uploads.remove(uploadId);
                 return new Step(ToolResult.error("Upload '" + uploadId + "' changed while this restart " //$NON-NLS-1$ //$NON-NLS-2$
                     + "was being checked: another call restarted or continued it at the same time. " //$NON-NLS-1$
-                    + "Upload '" + uploadId + "' was discarded; " + RESTART + " Nothing was written.") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + "Upload '" + uploadId + WAS_DISCARDED + RESTART + NOTHING_WAS_WRITTEN) //$NON-NLS-1$
                     .toJson(), null);
             }
         }
@@ -168,13 +171,13 @@ final class DcsUploadStore
     {
         uploads.remove(uploadId);
         return new Step(ToolResult.error(mismatch + " Upload '" + uploadId //$NON-NLS-1$
-            + "' was discarded; " + RESTART + " Nothing was written.").toJson(), null); //$NON-NLS-1$ //$NON-NLS-2$
+            + WAS_DISCARDED + RESTART + NOTHING_WAS_WRITTEN).toJson(), null);
     }
     Step refuse(String uploadId, String message)
     {
         boolean discarded = uploadId != null && discard(uploadId);
         return new Step(ToolResult.error(message + (discarded
-            ? " Upload '" + uploadId + "' was discarded; " + RESTART + " Nothing was written." //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            ? " Upload '" + uploadId + WAS_DISCARDED + RESTART + NOTHING_WAS_WRITTEN //$NON-NLS-1$
             : " Nothing was staged or written.")).toJson(), null); //$NON-NLS-1$
     }
 

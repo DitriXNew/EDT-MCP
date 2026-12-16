@@ -28,6 +28,10 @@ import com.google.gson.JsonObject;
 /** Plans schema root changes and resolves exact settings targets. */
 final class DcsSchemaSettings
 {
+    private static final String DEFAULT_SETTINGS = "defaultSettings"; //$NON-NLS-1$
+    private static final String VARIANTS = "variants"; //$NON-NLS-1$
+    private static final String SCHEMA_SETTINGS_BODY = "schema settings body"; //$NON-NLS-1$
+
     private DcsSchemaSettings() {}
 
     static SchemaResult planSchemaScoped(DataCompositionSchema schema, String action, String type,
@@ -70,7 +74,7 @@ final class DcsSchemaSettings
             defaultTouched = true;
             variantsTouched = true;
         }
-        if (body.has("defaultSettings")) //$NON-NLS-1$
+        if (body.has(DEFAULT_SETTINGS))
         {
             SettingsResult planned = planDefaultSettings(defaultSettings, body, action, languages, version);
             if (!planned.isSuccess())
@@ -80,9 +84,9 @@ final class DcsSchemaSettings
             defaultSettings = planned.settings();
             defaultTouched = true;
         }
-        if (body.has("variants")) //$NON-NLS-1$
+        if (body.has(VARIANTS))
         {
-            JsonArray array = array(body, "variants", "schema settings body"); //$NON-NLS-1$ //$NON-NLS-2$
+            JsonArray array = array(body, VARIANTS, SCHEMA_SETTINGS_BODY);
             if (array == null)
             {
                 return SchemaResult.failure(parseScratch().arrayError);
@@ -110,7 +114,7 @@ final class DcsSchemaSettings
     private static SettingsResult planDefaultSettings(DataCompositionSettings defaultSettings,
         JsonObject body, String action, DcsPresentationParser.LanguageContext languages, Version version)
     {
-        JsonObject settingsBody = object(body, "defaultSettings", "schema settings body"); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject settingsBody = object(body, DEFAULT_SETTINGS, SCHEMA_SETTINGS_BODY);
         if (settingsBody == null)
         {
             return SettingsResult.failure(parseScratch().objectError);
@@ -129,7 +133,7 @@ final class DcsSchemaSettings
         }
         for (int i = 0; i < array.size(); i++)
         {
-            JsonObject variantBody = arrayObject(array, i, "variants"); //$NON-NLS-1$
+            JsonObject variantBody = arrayObject(array, i, VARIANTS);
             if (variantBody == null)
             {
                 return parseScratch().arrayObjectError;
@@ -151,8 +155,8 @@ final class DcsSchemaSettings
             return "type='schema' settings target the bare root; got '" //$NON-NLS-1$
                 + address + "'. Remove the '#/...' fragment."; //$NON-NLS-1$
         }
-        return JsonUtils.unknownMemberError(body, "schema settings body", //$NON-NLS-1$
-            "defaultSettings", "variants"); //$NON-NLS-1$ //$NON-NLS-2$
+        return JsonUtils.unknownMemberError(body, SCHEMA_SETTINGS_BODY,
+            DEFAULT_SETTINGS, VARIANTS);
     }
 
     private static SchemaResult planSchemaChild(DataCompositionSchema schema, String action, String type,
@@ -162,7 +166,7 @@ final class DcsSchemaSettings
         boolean defaultTouched = false;
         boolean variantsTouched = false;
         if (ACTION_REMOVE.equals(action) && address.segments().size() == 1
-            && "defaultSettings".equals(address.segments().get(0))) //$NON-NLS-1$
+            && DEFAULT_SETTINGS.equals(address.segments().get(0)))
         {
             if (schema.getDefaultSettings() == null)
                 return SchemaResult.failure("defaultSettings is not present. Re-run get."); //$NON-NLS-1$

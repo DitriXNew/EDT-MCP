@@ -24,6 +24,9 @@ import com.google.gson.JsonObject;
 /** Stages named template edits on new or copied descriptions without modifying attached objects. */
 final class DcsTemplateChanges
 {
+    private static final String TEMPLATE_NAME = "Template name '"; //$NON-NLS-1$
+    private static final String AT = "' at '"; //$NON-NLS-1$
+
     private DcsTemplateChanges()
     {
         // Utility class
@@ -40,7 +43,7 @@ final class DcsTemplateChanges
         List<Integer> exact = state.templatesNamed(name, false);
         if (exact.size() > 1)
         {
-            return "Template name '" + name + "' at '" + path + "' is ambiguous: " + exact.size() //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return TEMPLATE_NAME + name + AT + path + "' is ambiguous: " + exact.size() //$NON-NLS-1$
                 + " templates carry it. Address one of them by index (" + state.selectors() + ")."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (exact.size() == 1)
@@ -71,7 +74,7 @@ final class DcsTemplateChanges
         {
             List<Integer> namesakes = state.templatesNamed(selector, false);
             return namesakes.size() > 1
-                ? "Template name '" + selector + "' at '" + address + "' is ambiguous: " + namesakes.size() //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                ? TEMPLATE_NAME + selector + AT + address + "' is ambiguous: " + namesakes.size() //$NON-NLS-1$
                     + " templates carry it, so the read addresses them by index. Address one of: " //$NON-NLS-1$
                     + state.selectors() + "." //$NON-NLS-1$
                 : "No template '" + selector + "' exists at '" + address + "'. Existing: " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -180,14 +183,14 @@ final class DcsTemplateChanges
         }
         if (DcsAddress.isZeroBasedIndex(name))
         {
-            return "Template name '" + name + "' at '" + path + "' reads as an index, so the read could " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return TEMPLATE_NAME + name + AT + path + "' reads as an index, so the read could " //$NON-NLS-1$
                 + "not address the template by it. Give it a name that is not a number."; //$NON-NLS-1$
         }
         for (int i : state.templatesNamed(name, true))
         {
             if (i != self)
             {
-                return "Template name '" + name + "' at '" + path + "' collides with the existing template '" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return TEMPLATE_NAME + name + AT + path + "' collides with the existing template '" //$NON-NLS-1$
                     + state.templates.get(i).getName() + "' (names are compared case-insensitively). " //$NON-NLS-1$
                     + "Choose another name, or address that template to change it."; //$NON-NLS-1$
             }
