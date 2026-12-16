@@ -14,10 +14,12 @@ import java.util.List;
 
 import org.eclipse.emf.ecore.EObject;
 
+import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils.MetadataTypeInfo;
+
 /** Determines whether a qualified command name addresses this form, including nested owners. */
 final class FormCommandAddress
 {
-    private static final String COMMON_FORM = "CommonForm"; //$NON-NLS-1$
+    private static final String COMMON_FORM = MetadataTypeInfo.COMMON_FORM.getEnglishSingular();
 
     private FormCommandAddress()
     {

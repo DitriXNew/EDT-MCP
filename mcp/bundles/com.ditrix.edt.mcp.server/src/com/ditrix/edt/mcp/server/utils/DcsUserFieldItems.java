@@ -34,6 +34,10 @@ import com.google.gson.JsonObject;
 final class DcsUserFieldItems
 {
     private static final String ITEMS = ".items["; //$NON-NLS-1$
+    /** The {@code kind} of an expression user field (as opposed to {@code case}). */
+    private static final String KIND_EXPRESSION = "expression"; //$NON-NLS-1$
+    /** The {@code variants} member of a case user field: its conditional value alternatives. */
+    private static final String KEY_CASE_VARIANTS = "variants"; //$NON-NLS-1$
     private static final String DETAIL_EXPRESSION = "detailExpression"; //$NON-NLS-1$
     private static final String DETAIL_EXPRESSION_PRESENTATION = "detailExpressionPresentation"; //$NON-NLS-1$
     private static final String TOTAL_EXPRESSION = "totalExpression"; //$NON-NLS-1$
@@ -79,7 +83,7 @@ final class DcsUserFieldItems
         String kind = requiredString(itemBody, KEY_KIND, path + ITEMS + i + "]"); //$NON-NLS-1$
         if (parseScratch().stringError != null) return parseScratch().stringError;
         UserField item;
-        if (DcsWriter.KEY_EXPRESSION.equalsIgnoreCase(kind))
+        if (KIND_EXPRESSION.equalsIgnoreCase(kind))
         {
             item = DcsFactory.eINSTANCE.createDataCompositionUserFieldExpression();
         }
@@ -113,7 +117,7 @@ final class DcsUserFieldItems
             parseScratch().userFieldKindError = parseScratch().stringError;
             return null;
         }
-        if (DcsWriter.KEY_EXPRESSION.equalsIgnoreCase(kind))
+        if (KIND_EXPRESSION.equalsIgnoreCase(kind))
         {
             return DcsFactory.eINSTANCE.createDataCompositionUserFieldExpression();
         }
@@ -129,7 +133,7 @@ final class DcsUserFieldItems
     static String apply(UserField field, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, Version version, String path)
     {
-        String expectedKind = field instanceof DataCompositionUserFieldExpression ? DcsWriter.KEY_EXPRESSION : "case"; //$NON-NLS-1$
+        String expectedKind = field instanceof DataCompositionUserFieldExpression ? KIND_EXPRESSION : "case"; //$NON-NLS-1$
         String kindError = kindMustBe(body, path, expectedKind);
         if (kindError != null) return kindError;
         String members;
@@ -141,7 +145,7 @@ final class DcsUserFieldItems
         }
         else
         {
-            members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_USE, DcsWriter.KEY_DATA_PATH, KEY_TITLE, DcsReadFeatures.FEATURE_VARIANTS);
+            members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_USE, DcsWriter.KEY_DATA_PATH, KEY_TITLE, KEY_CASE_VARIANTS);
         }
         if (members != null) return members;
         String propertiesError = applyUserFieldProperties(field, body, languages, path);
@@ -150,7 +154,7 @@ final class DcsUserFieldItems
         {
             return applyExpressionMembers(field, body, path);
         }
-        else if (body.has(DcsReadFeatures.FEATURE_VARIANTS))
+        else if (body.has(KEY_CASE_VARIANTS))
         {
             return applyCaseVariants(field, body, action, languages, path);
         }
@@ -179,7 +183,7 @@ final class DcsUserFieldItems
     private static String applyCaseVariants(UserField field, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, String path)
     {
-        JsonObject value = object(body, DcsReadFeatures.FEATURE_VARIANTS, path);
+        JsonObject value = object(body, KEY_CASE_VARIANTS, path);
         if (value == null) return parseScratch().objectError;
         DataCompositionUserFieldCase caseField = (DataCompositionUserFieldCase)field;
         String missing = missingHolderUpdate(action, caseField.getVariants(),
