@@ -188,7 +188,10 @@ public final class FormColumnWriter
         }
         AdditionalColumnTable table = FormColumnSource.resolveAdditionalColumnTable(formModel, FormModelValues.stringFeature(owner, FEATURE_NAME),
             ref.tablePathSegments);
-        return table.error != null ? table.error
-            : containsName(table.childNames, newName) ? additionalColumnClash(newName, table.segments) : null;
+        if (table.error != null)
+        {
+            return table.error;
+        }
+        return containsName(table.childNames, newName) ? additionalColumnClash(newName, table.segments) : null;
     }
 }

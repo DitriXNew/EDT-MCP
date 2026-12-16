@@ -186,8 +186,11 @@ public final class BinaryToXmlConverter
             return DumpKind.EXTERNAL;
         }
         Boolean extension = isExtensionDump(configurationXml);
-        return extension == null ? DumpKind.UNREADABLE
-            : extension.booleanValue() ? DumpKind.EXTENSION : DumpKind.CONFIGURATION;
+        if (extension == null)
+        {
+            return DumpKind.UNREADABLE;
+        }
+        return extension.booleanValue() ? DumpKind.EXTENSION : DumpKind.CONFIGURATION;
     }
 
     /**
@@ -474,12 +477,25 @@ public final class BinaryToXmlConverter
                 return "The platform dump could not be read: its root file " + roots.get(0).getFileName() //$NON-NLS-1$
                     + " is not a metadata object dump."; //$NON-NLS-1$
             }
-            return expected.equals(actual) ? null
-                : "The file's extension promises an " + kind.label() + ", but it holds an " //$NON-NLS-1$ //$NON-NLS-2$
-                    + ("ExternalReport".equals(actual) ? SourceKind.EXTERNAL_REPORT.label() //$NON-NLS-1$
-                        : "ExternalDataProcessor".equals(actual) ? SourceKind.EXTERNAL_DATA_PROCESSOR.label() //$NON-NLS-1$
-                        : "object of type " + actual) //$NON-NLS-1$
-                    + ". Rename the file to the matching extension (.epf or .erf) and import it again."; //$NON-NLS-1$
+            if (expected.equals(actual))
+            {
+                return null;
+            }
+            String held;
+            if ("ExternalReport".equals(actual)) //$NON-NLS-1$
+            {
+                held = SourceKind.EXTERNAL_REPORT.label();
+            }
+            else if ("ExternalDataProcessor".equals(actual)) //$NON-NLS-1$
+            {
+                held = SourceKind.EXTERNAL_DATA_PROCESSOR.label();
+            }
+            else
+            {
+                held = "object of type " + actual; //$NON-NLS-1$
+            }
+            return "The file's extension promises an " + kind.label() + ", but it holds an " + held //$NON-NLS-1$ //$NON-NLS-2$
+                + ". Rename the file to the matching extension (.epf or .erf) and import it again."; //$NON-NLS-1$
         }
         Path configurationXml = xmlDir.resolve(CONFIGURATION_XML);
         if (!Files.isRegularFile(configurationXml))

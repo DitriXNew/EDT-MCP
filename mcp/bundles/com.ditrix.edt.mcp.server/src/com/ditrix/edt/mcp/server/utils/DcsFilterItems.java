@@ -143,7 +143,11 @@ final class DcsFilterItems
             : JsonUtils.unknownMemberError(body, path, KEY_KIND, "left", "comparisonType", "right", KEY_USE, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 KEY_PRESENTATION, "application", KEY_VIEW_MODE, KEY_USER_SETTING_ID, //$NON-NLS-1$
                 KEY_USER_SETTING_PRESENTATION);
-        return members != null ? members : kindMustBe(body, path, group ? "group" : "item"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (members != null)
+        {
+            return members;
+        }
+        return kindMustBe(body, path, group ? "group" : "item"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static String applyFilterGroup(FilterItem item, JsonObject body, String action,

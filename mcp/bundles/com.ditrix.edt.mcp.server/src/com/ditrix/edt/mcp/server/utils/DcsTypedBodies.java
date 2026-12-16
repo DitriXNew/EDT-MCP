@@ -94,7 +94,11 @@ final class DcsTypedBodies
         Color color = rebuilt.value instanceof ColorValue ? ((ColorValue)rebuilt.value).getValue() : null;
         String restated = color instanceof ColorRef
             ? AppearanceValueBuilder.colorReferenceName((ColorRef)color) : null;
-        return name.equals(restated) ? null : "the writer would rebuild it as " //$NON-NLS-1$
+        if (name.equals(restated))
+        {
+            return null;
+        }
+        return "the writer would rebuild it as " //$NON-NLS-1$
             + (restated == null ? "another color" : restated) + ", not " + name; //$NON-NLS-1$ //$NON-NLS-2$
     }
 

@@ -82,10 +82,19 @@ final class DcsSchemaReferences
         Set<String> dataSourceNames = guardedNames(schema.getDataSources(), DataCompositionSchemaDataSource::getName);
         for (DataSet dataSet : dataSets)
         {
-            String dataSource = dataSet instanceof DataCompositionSchemaDataSetQuery
-                ? ((DataCompositionSchemaDataSetQuery)dataSet).getDataSource()
-                : dataSet instanceof DataCompositionSchemaDataSetObject
-                    ? ((DataCompositionSchemaDataSetObject)dataSet).getDataSource() : null;
+            String dataSource;
+            if (dataSet instanceof DataCompositionSchemaDataSetQuery)
+            {
+                dataSource = ((DataCompositionSchemaDataSetQuery)dataSet).getDataSource();
+            }
+            else if (dataSet instanceof DataCompositionSchemaDataSetObject)
+            {
+                dataSource = ((DataCompositionSchemaDataSetObject)dataSet).getDataSource();
+            }
+            else
+            {
+                dataSource = null;
+            }
             if (dataSource == null || dataSource.isEmpty()
                 || dataSourceNames.contains(guardIdentity(dataSource)))
             {

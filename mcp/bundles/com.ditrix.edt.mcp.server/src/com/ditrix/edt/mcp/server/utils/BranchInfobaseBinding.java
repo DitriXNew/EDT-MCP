@@ -187,9 +187,19 @@ public final class BranchInfobaseBinding
                 {
                     Path boundDir = fileDirOf(ib);
                     long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
-                    Boolean same = boundDir == null ? Boolean.FALSE
-                        : remainingMs <= 0 ? null
-                        : probeBounded(probe, targetDir, boundDir, remainingMs);
+                    Boolean same;
+                    if (boundDir == null)
+                    {
+                        same = Boolean.FALSE;
+                    }
+                    else if (remainingMs <= 0)
+                    {
+                        same = null;
+                    }
+                    else
+                    {
+                        same = probeBounded(probe, targetDir, boundDir, remainingMs);
+                    }
                     if (same == null)
                     {
                         unansweredProbe = "'" + targetDir + "' and bound infobase '" + ib.getName() //$NON-NLS-1$ //$NON-NLS-2$

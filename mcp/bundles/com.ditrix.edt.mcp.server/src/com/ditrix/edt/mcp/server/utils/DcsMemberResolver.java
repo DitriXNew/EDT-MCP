@@ -71,8 +71,15 @@ final class DcsMemberResolver
         String error = resolveCommonMembers(item.members, item.resolved,
             current == null ? null : current.getValueType(), null, path);
         if (error != null) return error;
-        TypeDescription effectiveType = item.members.has(KEY_VALUE_TYPE)
-            ? item.resolved.valueType : current == null ? null : current.getValueType();
+        TypeDescription effectiveType;
+        if (item.members.has(KEY_VALUE_TYPE))
+        {
+            effectiveType = item.resolved.valueType;
+        }
+        else
+        {
+            effectiveType = current == null ? null : current.getValueType();
+        }
         if (item.members.has(KEY_VALUES))
         {
             var values = DcsMemberValues.values(item.members.get(KEY_VALUES), effectiveType,

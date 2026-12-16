@@ -84,10 +84,22 @@ public final class DcsMutationGuard
             return "action='replace' refuses target '" + target //$NON-NLS-1$
                 + "' because it contains content this writer cannot model: " //$NON-NLS-1$
                 + String.join(", ", blocked) //$NON-NLS-1$
-                + (parameterRefusal ? parameterWayOut(catalogues != null && catalogues.isSchemaRoot())
-                    : templateRefusal ? TEMPLATE_WAY_OUT
-                    : ". Remove or relocate those nodes in the DCS designer, or replace a narrower " //$NON-NLS-1$
-                        + "fully modelled node."); //$NON-NLS-1$
+                + wayOut(catalogues);
+        }
+
+        /** How the refusal ends: the way out of a parameter or a template refusal, or the general one. */
+        private String wayOut(DcsWriterCatalogues catalogues)
+        {
+            if (parameterRefusal)
+            {
+                return parameterWayOut(catalogues != null && catalogues.isSchemaRoot());
+            }
+            if (templateRefusal)
+            {
+                return TEMPLATE_WAY_OUT;
+            }
+            return ". Remove or relocate those nodes in the DCS designer, or replace a narrower " //$NON-NLS-1$
+                + "fully modelled node."; //$NON-NLS-1$
         }
     }
 

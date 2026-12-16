@@ -70,10 +70,19 @@ public final class FormGenerationSupport
     public static void validate(MdObject owner, String ownerEnglishType, FormType type,
         boolean generateContent, boolean setAsDefault, List<String> objectFields)
     {
-        boolean supported = type == FormType.OBJECT
-            ? MetadataTypeObjects.hasObjectFormMainAttribute(ownerEnglishType)
-            : type == FormType.RECORD_SET ? ownerEnglishType.endsWith("Register")
-                : defaultFeature(owner, type) != null;
+        boolean supported;
+        if (type == FormType.OBJECT)
+        {
+            supported = MetadataTypeObjects.hasObjectFormMainAttribute(ownerEnglishType);
+        }
+        else if (type == FormType.RECORD_SET)
+        {
+            supported = ownerEnglishType.endsWith("Register"); //$NON-NLS-1$
+        }
+        else
+        {
+            supported = defaultFeature(owner, type) != null;
+        }
         if (type == FormType.RECORD && owner instanceof InformationRegister
             && ((InformationRegister)owner).getWriteMode() == RegisterWriteMode.RECORDER_SUBORDINATE)
         {

@@ -134,9 +134,19 @@ final class DcsParameterGuard
     private static String typedParameterRefusal(DataCompositionParameterValue item,
         DcsWriterCatalogues catalogues, boolean appearance, List<Value> values, EObject holder)
     {
-        DcsWriterCatalogues.Lookup catalogue = appearance
-            ? catalogues.appearanceCatalogue() : holder instanceof ParameterValues
-                ? catalogues.outputCatalogue((ParameterValues)holder) : null;
+        DcsWriterCatalogues.Lookup catalogue;
+        if (appearance)
+        {
+            catalogue = catalogues.appearanceCatalogue();
+        }
+        else if (holder instanceof ParameterValues)
+        {
+            catalogue = catalogues.outputCatalogue((ParameterValues)holder);
+        }
+        else
+        {
+            catalogue = null;
+        }
         if (catalogue == null || catalogue.failure() != null)
         {
             return "typed catalogue for platform " + catalogues.version() + " unavailable: " //$NON-NLS-1$ //$NON-NLS-2$

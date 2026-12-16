@@ -162,8 +162,19 @@ public final class FormSourceCheck
         public void notifyChanged(Notification notification)
         {
             int feature = notification.getFeatureID(Resource.class);
-            List<Resource.Diagnostic> target = feature == Resource.RESOURCE__ERRORS ? errors
-                : feature == Resource.RESOURCE__WARNINGS ? warnings : null;
+            List<Resource.Diagnostic> target;
+            if (feature == Resource.RESOURCE__ERRORS)
+            {
+                target = errors;
+            }
+            else if (feature == Resource.RESOURCE__WARNINGS)
+            {
+                target = warnings;
+            }
+            else
+            {
+                target = null;
+            }
             if (target == null)
             {
                 return;

@@ -109,7 +109,11 @@ final class AdoptedPropertyRules
     static Collection<MdPropertyType> availableTypes(Request request, EStructuralFeature feature, Environment env)
     {
         Version version = request.version;
-        return version == null ? null : feature == AdoptedPropertyRouter.BASIC_FEATURE_TYPE
+        if (version == null)
+        {
+            return null;
+        }
+        return feature == AdoptedPropertyRouter.BASIC_FEATURE_TYPE
             ? basicFeaturePropertyTypes(request.target, version, env) : env.propertyTypes(request.target, feature, version);
     }
 
