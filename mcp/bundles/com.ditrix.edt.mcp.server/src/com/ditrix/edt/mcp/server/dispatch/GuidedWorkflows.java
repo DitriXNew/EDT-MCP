@@ -37,7 +37,6 @@ import com.google.gson.JsonParser;
 final class GuidedWorkflows
 {
     private static final String DESCRIPTION = "description";
-    private static final String ARGUMENTS = "arguments";
     private static final String RESOURCE = "resource";
     private static final String GUIDE_NAME = "guideName";
 
@@ -104,7 +103,7 @@ final class GuidedWorkflows
             argument.addProperty("required", true);
             JsonArray arguments = new JsonArray();
             arguments.add(argument);
-            prompt.add(ARGUMENTS, arguments);
+            prompt.add(McpKeys.ARGUMENTS, arguments);
             prompts.add(prompt);
         }
         return WorkflowJson.arrayResult("prompts", prompts);
@@ -127,7 +126,7 @@ final class GuidedWorkflows
     private JsonObject getPrompt(JsonObject params)
     {
         access.requirePrompt(WorkflowJson.string(params, "name", false));
-        JsonObject arguments = WorkflowJson.object(params, ARGUMENTS, true);
+        JsonObject arguments = WorkflowJson.object(params, McpKeys.ARGUMENTS, true);
         if (!arguments.keySet().equals(java.util.Set.of(McpKeys.PROJECT_NAME)))
         {
             throw invalid("edt_project_health requires only the projectName argument. See prompts/list.");
@@ -264,7 +263,7 @@ final class GuidedWorkflows
         private JsonObject resolvedArguments(JsonObject params, String template)
         {
             JsonObject context = WorkflowJson.object(params, "context", false);
-            JsonObject resolved = WorkflowJson.object(context, ARGUMENTS, false);
+            JsonObject resolved = WorkflowJson.object(context, McpKeys.ARGUMENTS, false);
             for (String key : resolved.keySet())
             {
                 if (!McpKeys.PROJECT_NAME.equals(key) && !(GUIDES_URI.equals(template) && GUIDE_NAME.equals(key)))

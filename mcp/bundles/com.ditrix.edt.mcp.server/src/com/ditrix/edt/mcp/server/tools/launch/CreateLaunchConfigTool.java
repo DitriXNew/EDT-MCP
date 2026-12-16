@@ -65,8 +65,6 @@ public class CreateLaunchConfigTool implements IMcpTool
     private static final String ATTACH = "attach"; //$NON-NLS-1$
     private static final String DEBUG_SERVER_URL = "debugServerUrl"; //$NON-NLS-1$
     private static final String INFOBASE_ALIAS = "infobaseAlias"; //$NON-NLS-1$
-    private static final String ACTION = "action"; //$NON-NLS-1$
-    private static final String PROJECT = "project"; //$NON-NLS-1$
 
     public static final String NAME = "create_launch_config"; //$NON-NLS-1$
 
@@ -182,9 +180,9 @@ public class CreateLaunchConfigTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty(ACTION, "Always 'created' on success.") //$NON-NLS-1$
+            .stringProperty(McpKeys.ACTION, "Always 'created' on success.") //$NON-NLS-1$
             .stringProperty("name", "Exact name of the created launch configuration.") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty(PROJECT, "Project the configuration targets.") //$NON-NLS-1$
+            .stringProperty(McpKeys.PROJECT, "Project the configuration targets.") //$NON-NLS-1$
             .stringProperty(KEY_CLIENT_TYPE, "Client kind: thin, thick, web, or attach.")
             .stringProperty(DEBUG_SERVER_URL, "Saved debug server URL for attach.")
             .stringProperty(INFOBASE_ALIAS, "Saved infobase debug alias for attach.") //$NON-NLS-1$
@@ -307,9 +305,9 @@ public class CreateLaunchConfigTool implements IMcpTool
             ILaunchConfiguration saved = wc.doSave();
 
             ToolResult result = ToolResult.success()
-                .put(ACTION, "created") //$NON-NLS-1$
+                .put(McpKeys.ACTION, "created") //$NON-NLS-1$
                 .put("name", saved.getName()) //$NON-NLS-1$
-                .put(PROJECT, projectName)
+                .put(McpKeys.PROJECT, projectName)
                 .put(KEY_CLIENT_TYPE, clientType)
                 .put(McpKeys.APPLICATION_ID, effectiveApplicationId)
                 .put("type", LaunchConfigUtils.LAUNCH_CONFIG_TYPE_ID) //$NON-NLS-1$
@@ -419,8 +417,8 @@ public class CreateLaunchConfigTool implements IMcpTool
                 wc.setAttribute(LaunchConfigUtils.ATTR_MCP_MANAGED_ATTACH, true);
                 wc.setMappedResources(new IProject[] {resolved.project});
                 ILaunchConfiguration saved = wc.doSave();
-                return ToolResult.success().put(ACTION, "created").put("name", saved.getName())
-                    .put(PROJECT, projectName).put(McpKeys.APPLICATION_ID, applicationId)
+                return ToolResult.success().put(McpKeys.ACTION, "created").put("name", saved.getName())
+                    .put(McpKeys.PROJECT, projectName).put(McpKeys.APPLICATION_ID, applicationId)
                     .put(KEY_CLIENT_TYPE, ATTACH).put("type", LaunchConfigUtils.TYPE_REMOTE_RUNTIME)
                     .put(INFOBASE_ALIAS, alias).put(DEBUG_SERVER_URL, url).toJson();
             }

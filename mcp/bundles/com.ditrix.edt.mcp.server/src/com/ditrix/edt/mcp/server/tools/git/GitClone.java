@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -31,7 +32,6 @@ import com.google.gson.JsonParser;
 final class GitClone
 {
     private static final String WAS_NOT_TOUCHED = "' was not touched."; //$NON-NLS-1$
-    private static final String ERROR = "error"; //$NON-NLS-1$
 
     /** The most a clone may run before its process is killed: a large repository over a slow link. */
     static final long CLONE_TIMEOUT_SECONDS = 30L * 60;
@@ -385,7 +385,7 @@ final class GitClone
         }
         else
         {
-            error = result.has(ERROR) ? result.get(ERROR).getAsString() : "git clone failed."; //$NON-NLS-1$
+            error = result.has(McpKeys.ERROR) ? result.get(McpKeys.ERROR).getAsString() : "git clone failed."; //$NON-NLS-1$
         }
         if (cancelled)
         {
@@ -393,7 +393,7 @@ final class GitClone
         }
         error += cleanup;
         result.addProperty("success", false); //$NON-NLS-1$
-        result.addProperty(ERROR, error);
+        result.addProperty(McpKeys.ERROR, error);
         result.addProperty(GitCommand.KEY_COMMAND, safeCommand);
         result.addProperty(GitCommand.KEY_DIRECTORY, directory.toString());
         result.addProperty(GitCommand.KEY_CLEANED_UP, clean);
@@ -506,7 +506,7 @@ final class GitClone
                 String json = report.get(cancelWaitMillis, TimeUnit.MILLISECONDS);
                 JsonObject result = JsonParser.parseString(json).getAsJsonObject();
                 boolean clean = result.has(GitCommand.KEY_CLEANED_UP) && result.get(GitCommand.KEY_CLEANED_UP).getAsBoolean();
-                String message = result.has(ERROR) ? result.get(ERROR).getAsString() : "The clone was stopped."; //$NON-NLS-1$
+                String message = result.has(McpKeys.ERROR) ? result.get(McpKeys.ERROR).getAsString() : "The clone was stopped."; //$NON-NLS-1$
                 return clean ? BackgroundJobs.CommittedCancellation.stopped(message, json)
                     : BackgroundJobs.CommittedCancellation.stopInitiated(message, json);
             }
