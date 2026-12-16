@@ -45,10 +45,20 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 
 final class KeywordIndex
 {
+    /** Manifest key prefix for a module the extractor skipped; the value says why. */
+    static final String SKIPPED = "skipped:";
+    /** Manifest key prefix for a module's content fingerprint. */
+    static final String FINGERPRINT = "fingerprint:";
+    /** Manifest key prefix for the number of documents a module produced. */
+    static final String DOCS = "docs:";
+    /** Manifest key prefix for a folder file's content hash. */
+    static final String FILE_HASH = "fileHash:";
+    /** Names both the flag field of a document the tokenizer rejected and the manifest count of such documents. */
+    static final String TOKENIZER_REJECTED = "tokenizerRejected";
+
     private static final String GENERATION_LOCK = "generation.lock";
     private static final String DETAILS = "details";
     private static final String DETAILS_BYTES = "detailsBytes";
-    private static final String TOKENIZER_REJECTED = "tokenizerRejected";
     private static final String HALF_VECTOR = "halfVector";
     private static final String EMBED_HASH = "embedHash";
     private static final String VECTOR_KEY = "vectorKey";
@@ -67,7 +77,6 @@ final class KeywordIndex
     private static final String START = "start";
     private static final String LANGUAGE = "language";
     private static final String META_HASH = "metaHash";
-    private static final String SKIPPED = "skipped:";
     private static final String VISIBILITY = "visibility";
     private static final String EXACT = "exact";
     private static final String HEADING = "heading";
@@ -508,7 +517,7 @@ final class KeywordIndex
             var summary = new HashMap<String, String>();
             var details = new java.util.TreeMap<String, String>();
             data.forEach((key, value) -> {
-                if (key.startsWith("fingerprint:") || key.startsWith("docs:") || key.startsWith(SKIPPED) || key.startsWith("fileHash:")
+                if (key.startsWith(FINGERPRINT) || key.startsWith(DOCS) || key.startsWith(SKIPPED) || key.startsWith(FILE_HASH)
                     || key.startsWith("fileDocs:") || key.startsWith("fileProblem:") || key.startsWith("fileStamp:")) {
                     details.put(key, value);
                 } else { summary.put(key, value); }
