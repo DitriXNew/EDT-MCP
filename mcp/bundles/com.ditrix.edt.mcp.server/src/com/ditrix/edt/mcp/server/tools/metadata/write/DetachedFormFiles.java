@@ -28,6 +28,8 @@ import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataService.Regi
 /** Checks detached resources and the form files that referenced them after EDT export. */
 final class DetachedFormFiles
 {
+    private static final String ITS_FILE = "Its file "; //$NON-NLS-1$
+
 
     private final DeleteFiles service;
     private final boolean drainEstablished;
@@ -153,15 +155,15 @@ final class DetachedFormFiles
         switch (state)
         {
         case REMOVED:
-            return "Its file " + path + (drainEstablished ? " is not on disk after EDT's export." //$NON-NLS-1$
+            return ITS_FILE + path + (drainEstablished ? " is not on disk after EDT's export." //$NON-NLS-1$
                 : " is not on disk, but EDT's export was not observed to finish; re-check the form before relying on it."); //$NON-NLS-1$
         case STILL_PRESENT:
-            return "Its file " + path + (drainEstablished //$NON-NLS-1$
+            return ITS_FILE + path + (drainEstablished
                 ? " is still on disk after EDT's export finished; remove it or re-check before relying on it." //$NON-NLS-1$
                 : " is still on disk and EDT's export was not observed to finish; re-check it before relying on it."); //$NON-NLS-1$
         case UNVERIFIED:
         default:
-            return "Its file " + path + " could not be checked on disk; re-check it before relying on it."; //$NON-NLS-1$ //$NON-NLS-2$
+            return ITS_FILE + path + " could not be checked on disk; re-check it before relying on it."; //$NON-NLS-1$
         }
     }
 }

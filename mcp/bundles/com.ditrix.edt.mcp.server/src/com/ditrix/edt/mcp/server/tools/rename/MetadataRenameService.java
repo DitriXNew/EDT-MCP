@@ -53,6 +53,8 @@ import com.ditrix.edt.mcp.server.utils.SubsystemUtils;
  */
 public class MetadataRenameService
 {
+    private static final String OBJECT_NOT_FOUND = "Object not found: "; //$NON-NLS-1$
+
     final RenamePreview preview = new RenamePreview(this);
     final RenameChanges changes = new RenameChanges(this);
     final RenameSignature signature = new RenameSignature(this);
@@ -622,17 +624,17 @@ public class MetadataRenameService
         if (subsystemSegment != null)
         {
             // The one refusal every subsystem write gives an empty or padded segment.
-            return "Object not found: " + fqn + ". " + subsystemSegment; //$NON-NLS-1$ //$NON-NLS-2$
+            return OBJECT_NOT_FOUND + fqn + ". " + subsystemSegment; //$NON-NLS-1$
         }
         if (RenameTargets.hasEmptySegment(fqn))
         {
-            return "Object not found: " + fqn + ". The address has an empty segment (a doubled, leading or " //$NON-NLS-1$ //$NON-NLS-2$
+            return OBJECT_NOT_FOUND + fqn + ". The address has an empty segment (a doubled, leading or " //$NON-NLS-1$
                 + "trailing '.'); write it as 'Type.Name' or 'Type.Name.Kind.Name'."; //$NON-NLS-1$
         }
         String padded = RenameTargets.paddedSegment(fqn);
         if (padded != null)
         {
-            return "Object not found: " + fqn + ". The address has a padded segment '" + padded //$NON-NLS-1$ //$NON-NLS-2$
+            return OBJECT_NOT_FOUND + fqn + ". The address has a padded segment '" + padded //$NON-NLS-1$
                 + "'. A Name is matched exactly as written, so remove the whitespace around it."; //$NON-NLS-1$
         }
         return null;

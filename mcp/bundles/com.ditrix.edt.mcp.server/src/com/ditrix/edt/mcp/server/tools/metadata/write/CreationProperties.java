@@ -31,6 +31,8 @@ import com.google.gson.JsonObject;
 /** Parses supported properties and prepares the metadata-specific changes before writing. */
 public final class CreationProperties
 {
+    private static final String COMMENT = "comment"; //$NON-NLS-1$
+
     private CreationProperties() {}
 
     /**
@@ -112,7 +114,7 @@ public final class CreationProperties
             }
             String value = CreateMetadataService.asString(prop.get(KEY_VALUE));
             String lower = name.toLowerCase(Locale.ROOT);
-            if ((KEY_SYNONYM.equals(lower) || "comment".equals(lower)) && value == null) //$NON-NLS-1$
+            if ((KEY_SYNONYM.equals(lower) || COMMENT.equals(lower)) && value == null)
             {
                 // An absent, null, object or array value reads as no text at all, and the object was created
                 // without the synonym / comment the call asked for - refused instead (#930 review).
@@ -135,8 +137,8 @@ public final class CreationProperties
                 out.synonym = normReport.apply(KEY_SYNONYM, value);
                 out.language = CreateMetadataService.asString(prop.get(KEY_LANGUAGE));
                 break;
-            case "comment": //$NON-NLS-1$
-                out.comment = normReport.apply("comment", value); //$NON-NLS-1$
+            case COMMENT:
+                out.comment = normReport.apply(COMMENT, value);
                 break;
             case "templatetype": //$NON-NLS-1$
                 out.templateType = TemplateContentSupport.resolveType(value);

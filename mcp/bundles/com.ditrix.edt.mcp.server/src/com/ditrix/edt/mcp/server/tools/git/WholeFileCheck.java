@@ -35,6 +35,8 @@ import com.ditrix.edt.mcp.server.utils.git.AssociationStoreFile;
 /** What {@link BranchBindingFile#checkWholeFile} found; the plan built from it re-checks what it relied on. */
 final class WholeFileCheck
 {
+    private static final String EXTENSION_PROJECT = "extension project '"; //$NON-NLS-1$
+
     /** A refusal decided outright (a read failure, a referencing branch), or {@code null}. */
     String refusal;
 
@@ -156,7 +158,7 @@ final class WholeFileCheck
             {
                 if (!plannedDependents.contains(dependent))
                 {
-                    return changedRefusal(label, "extension project '" + dependent.getName() //$NON-NLS-1$
+                    return changedRefusal(label, EXTENSION_PROJECT + dependent.getName()
                         + "' now depends on this project"); //$NON-NLS-1$
                 }
             }
@@ -192,7 +194,7 @@ final class WholeFileCheck
             else if (spared)
             {
                 return !now.ok() ? now.error()
-                    : changedRefusal(label, "extension project '" + dependent.getName() //$NON-NLS-1$
+                    : changedRefusal(label, EXTENSION_PROJECT + dependent.getName()
                         + "' no longer reads this branch (it reads '" + BranchContexts.displayName(now.context()) //$NON-NLS-1$
                         + "' now), so EDT would delete the binding it keeps for this branch"); //$NON-NLS-1$
             }
@@ -220,7 +222,7 @@ final class WholeFileCheck
                 ctx);
             if (dependentReference != null)
             {
-                return changedRefusal(label, "extension project '" + extension //$NON-NLS-1$
+                return changedRefusal(label, EXTENSION_PROJECT + extension
                     + "' now keeps its binding here as a reference to branch '" //$NON-NLS-1$
                     + BranchContexts.displayName(dependentReference) + "'"); //$NON-NLS-1$
             }

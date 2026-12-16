@@ -36,6 +36,11 @@ import com.google.gson.JsonParser;
 /** Optional, read-only workflow catalogue; transport and tool registration stay independent. */
 final class GuidedWorkflows
 {
+    private static final String DESCRIPTION = "description";
+    private static final String ARGUMENTS = "arguments";
+    private static final String RESOURCE = "resource";
+    private static final String GUIDE_NAME = "guideName";
+
     static final String HEALTH_PROMPT = "edt_project_health";
     static final String PROBLEMS_URI = "edt://projects/{projectName}/problems";
     static final String GUIDES_URI = "edt://projects/{projectName}/guides/{guideName}";
@@ -92,14 +97,14 @@ final class GuidedWorkflows
         {
             JsonObject prompt = new JsonObject();
             prompt.addProperty("name", HEALTH_PROMPT);
-            prompt.addProperty("description", HEALTH_DESCRIPTION);
+            prompt.addProperty(DESCRIPTION, HEALTH_DESCRIPTION);
             JsonObject argument = new JsonObject();
             argument.addProperty("name", McpKeys.PROJECT_NAME);
-            argument.addProperty("description", "Accessible, open EDT workspace project name (use completion or list_projects).");
+            argument.addProperty(DESCRIPTION, "Accessible, open EDT workspace project name (use completion or list_projects).");
             argument.addProperty("required", true);
             JsonArray arguments = new JsonArray();
             arguments.add(argument);
-            prompt.add("arguments", arguments);
+            prompt.add(ARGUMENTS, arguments);
             prompts.add(prompt);
         }
         return WorkflowJson.arrayResult("prompts", prompts);
@@ -122,7 +127,7 @@ final class GuidedWorkflows
     private JsonObject getPrompt(JsonObject params)
     {
         access.requirePrompt(WorkflowJson.string(params, "name", false));
-        JsonObject arguments = WorkflowJson.object(params, "arguments", true);
+        JsonObject arguments = WorkflowJson.object(params, ARGUMENTS, true);
         if (!arguments.keySet().equals(java.util.Set.of(McpKeys.PROJECT_NAME)))
         {
             throw invalid("edt_project_health requires only the projectName argument. See prompts/list.");
@@ -144,16 +149,16 @@ final class GuidedWorkflows
             + "Read the problems resource again after any authorized repair to compare results.");
         messages.add(WorkflowJson.message(instruction));
         JsonObject report = new JsonObject();
-        report.addProperty("type", "resource");
-        report.add("resource", readResource(uri));
+        report.addProperty("type", RESOURCE);
+        report.add(RESOURCE, readResource(uri));
         messages.add(WorkflowJson.message(report));
         JsonObject guide = new JsonObject();
-        guide.addProperty("type", "resource");
-        guide.add("resource", WorkflowJson.content(McpConstants.GUIDE_URI_SCHEME + McpConstants.TOOL_GET_PROJECT_ERRORS,
+        guide.addProperty("type", RESOURCE);
+        guide.add(RESOURCE, WorkflowJson.content(McpConstants.GUIDE_URI_SCHEME + McpConstants.TOOL_GET_PROJECT_ERRORS,
             GuideRenderer.render(registry.getTool(McpConstants.TOOL_GET_PROJECT_ERRORS))));
         messages.add(WorkflowJson.message(guide));
         JsonObject result = WorkflowJson.arrayResult("messages", messages);
-        result.addProperty("description", HEALTH_DESCRIPTION);
+        result.addProperty(DESCRIPTION, HEALTH_DESCRIPTION);
         return result;
     }
 
@@ -167,7 +172,7 @@ final class GuidedWorkflows
             throw invalid("Invalid EDT resource path: " + rawUri + ". Use resources/templates/list.");
         }
         String project = ProjectPath.decodeSegment(segments[1], McpKeys.PROJECT_NAME);
-        String guideName = guide ? ProjectPath.decodeSegment(segments[3], "guideName") : null;
+        String guideName = guide ? ProjectPath.decodeSegment(segments[3], GUIDE_NAME) : null;
         access.requireProject(project, RESOURCE_NOT_FOUND);
         if (problems)
         {
@@ -259,10 +264,10 @@ final class GuidedWorkflows
         private JsonObject resolvedArguments(JsonObject params, String template)
         {
             JsonObject context = WorkflowJson.object(params, "context", false);
-            JsonObject resolved = WorkflowJson.object(context, "arguments", false);
+            JsonObject resolved = WorkflowJson.object(context, ARGUMENTS, false);
             for (String key : resolved.keySet())
             {
-                if (!McpKeys.PROJECT_NAME.equals(key) && !(GUIDES_URI.equals(template) && "guideName".equals(key)))
+                if (!McpKeys.PROJECT_NAME.equals(key) && !(GUIDES_URI.equals(template) && GUIDE_NAME.equals(key)))
                 {
                     throw invalid("Unknown completion context argument: " + key + ". Use the arguments declared by the prompt or template.");
                 }
@@ -283,7 +288,7 @@ final class GuidedWorkflows
             {
                 candidates = accessible;
             }
-            else if ("guideName".equals(name) && GUIDES_URI.equals(template))
+            else if (GUIDE_NAME.equals(name) && GUIDES_URI.equals(template))
             {
                 candidates = guideCandidates(resolved, accessible);
             }
@@ -473,7 +478,7 @@ final class GuidedWorkflows
             JsonObject result = new JsonObject();
             result.addProperty("uriTemplate", uri);
             result.addProperty("name", name);
-            result.addProperty("description", description);
+            result.addProperty(DESCRIPTION, description);
             result.addProperty("mimeType", "text/markdown");
             return result;
         }

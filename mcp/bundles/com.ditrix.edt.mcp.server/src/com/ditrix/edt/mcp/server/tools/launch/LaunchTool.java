@@ -38,6 +38,8 @@ import com.ditrix.edt.mcp.server.tools.launch.LaunchRequest.LaunchOptions;
  */
 public class LaunchTool implements IMcpTool
 {
+    private static final String ACCEPTED_VALUES = "'. Accepted values: "; //$NON-NLS-1$
+
     public static final String NAME = "launch"; //$NON-NLS-1$
 
     /** Input/output key: requested EDT launch mode. */
@@ -238,7 +240,7 @@ public class LaunchTool implements IMcpTool
         if (mode == null)
         {
             return ToolResult.error("Unknown mode value: '" + rawMode //$NON-NLS-1$
-                + "'. Accepted values: " + MODE_DEBUG + ", " + MODE_RUN + ".").toJson(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + ACCEPTED_VALUES + MODE_DEBUG + ", " + MODE_RUN + ".").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
@@ -252,7 +254,7 @@ public class LaunchTool implements IMcpTool
         if (policy == null)
         {
             return ToolResult.error("Unknown externalInfobaseChanges value: '" + rawPolicy //$NON-NLS-1$
-                + "'. Accepted values: " + ExternalInfobaseChangesPolicy.acceptedValues()).toJson(); //$NON-NLS-1$
+                + ACCEPTED_VALUES + ExternalInfobaseChangesPolicy.acceptedValues()).toJson();
         }
         String rawPortPolicy =
             JsonUtils.extractStringArgument(params, "standaloneServerPortConflict"); //$NON-NLS-1$
@@ -261,7 +263,7 @@ public class LaunchTool implements IMcpTool
         if (portPolicy == null)
         {
             return ToolResult.error("Unknown standaloneServerPortConflict value: '" + rawPortPolicy //$NON-NLS-1$
-                + "'. Accepted values: " //$NON-NLS-1$
+                + ACCEPTED_VALUES
                 + StandaloneServerPortConflictPolicy.acceptedValues()).toJson();
         }
 

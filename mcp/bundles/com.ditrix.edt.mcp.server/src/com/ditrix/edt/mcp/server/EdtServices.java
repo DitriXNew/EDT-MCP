@@ -70,6 +70,9 @@ import com.google.inject.Injector;
  */
 public class EdtServices
 {
+    private static final String FORM_BUNDLE = "form bundle '"; //$NON-NLS-1$
+    private static final String NOT_FOUND_IN_THE_RUNNING = "' not found in the running platform"; //$NON-NLS-1$
+
     /** Service trackers */
     private ServiceTracker<IRuntimeRegistry, IRuntimeRegistry> runtimeRegistryTracker;
     private ServiceTracker<IV8ProjectManager, IV8ProjectManager> v8ProjectManagerTracker;
@@ -726,8 +729,8 @@ public class EdtServices
             Bundle formBundle = Platform.getBundle(FORM_BUNDLE_ID);
             if (formBundle == null)
             {
-                Activator.logError("form bundle '" + FORM_BUNDLE_ID //$NON-NLS-1$
-                    + "' not found in the running platform", null); //$NON-NLS-1$
+                Activator.logError(FORM_BUNDLE + FORM_BUNDLE_ID
+                    + NOT_FOUND_IN_THE_RUNNING, null);
                 return null;
             }
             ensureFormBundleActive(formBundle);
@@ -793,7 +796,7 @@ public class EdtServices
         Bundle formBundle = Platform.getBundle(FORM_BUNDLE_ID);
         if (formBundle == null)
         {
-            Activator.logError("form bundle '" + FORM_BUNDLE_ID + "' not found in the running platform", null); //$NON-NLS-1$ //$NON-NLS-2$
+            Activator.logError(FORM_BUNDLE + FORM_BUNDLE_ID + NOT_FOUND_IN_THE_RUNNING, null);
             return null;
         }
         try
@@ -951,8 +954,8 @@ public class EdtServices
             Bundle formBundle = Platform.getBundle(FORM_BUNDLE_ID);
             if (formBundle == null)
             {
-                Activator.logError("form bundle '" + FORM_BUNDLE_ID //$NON-NLS-1$
-                    + "' not found in the running platform", null); //$NON-NLS-1$
+                Activator.logError(FORM_BUNDLE + FORM_BUNDLE_ID
+                    + NOT_FOUND_IN_THE_RUNNING, null);
                 return null;
             }
             ensureFormBundleActive(formBundle);

@@ -27,6 +27,8 @@ import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteProblems.Refactoring
 /** Classifies EDT refactoring problems and renders the corresponding preview, refusal and consent messages. */
 final class DeleteRefactoringReport
 {
+    private static final String CANNOT_DELETE = "Cannot delete '"; //$NON-NLS-1$
+
 
     private DeleteRefactoringReport() {}
 
@@ -105,18 +107,18 @@ final class DeleteRefactoringReport
     {
         if (problems.supportLocks > 0)
         {
-            return "Cannot delete '" + fqn + "': EDT reports " + problems.supportLocks //$NON-NLS-1$ //$NON-NLS-2$
+            return CANNOT_DELETE + fqn + "': EDT reports " + problems.supportLocks //$NON-NLS-1$
                 + " vendor-support lock(s) on objects the delete would change (platformProhibitions " //$NON-NLS-1$
                 + "entries with supportLock=true), and force=true does not override vendor support. " //$NON-NLS-1$
                 + "Nothing was deleted." + SUPPORT_LOCK_REMEDY; //$NON-NLS-1$
         }
         if (problems.references.isEmpty())
         {
-            return "Cannot delete '" + fqn + "': EDT reports " + problems.prohibitions.size() //$NON-NLS-1$ //$NON-NLS-2$
+            return CANNOT_DELETE + fqn + "': EDT reports " + problems.prohibitions.size() //$NON-NLS-1$
                 + " platform prohibition(s). Resolve the platform restriction, or call again with " //$NON-NLS-1$
                 + "force=true to delete anyway."; //$NON-NLS-1$
         }
-        String message = "Cannot delete '" + fqn + "': it has " + problems.references.size() //$NON-NLS-1$ //$NON-NLS-2$
+        String message = CANNOT_DELETE + fqn + "': it has " + problems.references.size() //$NON-NLS-1$
             + " incoming reference(s) that the refactoring cannot auto-clean"; //$NON-NLS-1$
         if (!problems.prohibitions.isEmpty())
         {

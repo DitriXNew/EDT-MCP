@@ -38,13 +38,15 @@ record LocalClone(IProject project, String projectName, String fqn, String newNa
     IBmModel model, IProjectFileSystemSupport fs, ITopObjectFqnGenerator generator, boolean extensionProject,
     String baseNamespace, String baseName)
 {
+    private static final String CONFIGURATION = "Configuration";
+
     String run(boolean confirm, String expectedHash, CloneCallEvidence evidence) throws Exception
     {
         MetadataClonePlan preview;
         try
         {
             preview = BmTransactions.read(model, NAME + ": preview", (tx, monitor) -> {
-                Configuration config = (Configuration)tx.getTopObjectByFqn("Configuration");
+                Configuration config = (Configuration)tx.getTopObjectByFqn(CONFIGURATION);
                 MdObject source = MetadataClonePlan.source(config, fqn);
                 Configuration base = CloneProjects.baseOf(tx, extensionProject, baseNamespace, baseName, projectName);
                 checkDestination(config, source, newName, projectName, base, baseName);
@@ -88,7 +90,7 @@ record LocalClone(IProject project, String projectName, String fqn, String newNa
     private String apply(IBmTransaction tx, MetadataClonePlan preview, String expectedHash, CloneCallEvidence evidence,
         String applyWarning, CloneWrite write)
     {
-        Configuration config = (Configuration)tx.getTopObjectByFqn("Configuration");
+        Configuration config = (Configuration)tx.getTopObjectByFqn(CONFIGURATION);
         MdObject source = MetadataClonePlan.source(config, fqn);
         Configuration base = CloneProjects.baseOf(tx, extensionProject, baseNamespace, baseName, projectName);
         checkDestination(config, source, newName, projectName, base, baseName);
@@ -149,7 +151,7 @@ record LocalClone(IProject project, String projectName, String fqn, String newNa
     {
         String target = source.eClass().getName() + "." + MetadataClonePlan.effectiveName(config, source, newName);
         String refusal = VendorSupportGuard.refusalFor(config, MetadataScope.ofConfiguration(config),
-            "Configuration", target, "modified to create a clone");
+            CONFIGURATION, target, "modified to create a clone");
         if (refusal != null)
         {
             throw new IllegalArgumentException(refusal);

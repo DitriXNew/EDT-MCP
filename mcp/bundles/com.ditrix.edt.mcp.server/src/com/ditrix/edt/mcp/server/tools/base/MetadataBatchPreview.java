@@ -18,6 +18,8 @@ import com.google.gson.JsonObject;
 /** Obtains scoped delete previews and builds the preview-only response. */
 final class MetadataBatchPreview
 {
+    private static final String CONTENT_HASH = "contentHash"; //$NON-NLS-1$
+
     private MetadataBatchPreview()
     {
     }
@@ -67,7 +69,7 @@ final class MetadataBatchPreview
         String hash = batch.contentHash(scopeHashes(previews));
         out.put(MetadataBatchRunner.KEY_SUCCESS, true);
         out.put(McpKeys.ACTION, "preview"); //$NON-NLS-1$
-        out.put("contentHash", hash); //$NON-NLS-1$
+        out.put(CONTENT_HASH, hash);
         out.put("stepCount", batch.steps().size()); //$NON-NLS-1$
         out.put("steps", entries); //$NON-NLS-1$
         out.put("checks", "arguments and step targets only; each tool's own checks run at execution"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -114,9 +116,9 @@ final class MetadataBatchPreview
         Map<Integer, String> hashes = new java.util.TreeMap<>();
         previews.forEach((index, answer) -> {
             JsonObject json = WriteOutcome.parse(answer);
-            if (json != null && json.has("contentHash") && json.get("contentHash").isJsonPrimitive()) //$NON-NLS-1$ //$NON-NLS-2$
+            if (json != null && json.has(CONTENT_HASH) && json.get(CONTENT_HASH).isJsonPrimitive())
             {
-                hashes.put(index, json.get("contentHash").getAsString()); //$NON-NLS-1$
+                hashes.put(index, json.get(CONTENT_HASH).getAsString());
             }
         });
         return hashes;

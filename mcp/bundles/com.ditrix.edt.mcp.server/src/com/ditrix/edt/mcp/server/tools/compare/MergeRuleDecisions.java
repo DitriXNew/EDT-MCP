@@ -32,6 +32,9 @@ import com.google.gson.JsonObject;
 /** Parses and normalizes a batch of decisions before changing the document. */
 final class MergeRuleDecisions
 {
+    private static final String IN = " in '"; //$NON-NLS-1$
+    private static final String DECISION = "Decision #"; //$NON-NLS-1$
+
     private MergeRuleDecisions()
     {
     }
@@ -86,7 +89,7 @@ final class MergeRuleDecisions
     private static String duplicatePathRefusal(int first, int second, List<String> path)
     {
         return ToolResult.error("Nothing was written: decisions #" + first + " and #" + second //$NON-NLS-1$ //$NON-NLS-2$
-            + " in '" + KEY_DECISIONS + "' both address " + renderPath(path) //$NON-NLS-1$ //$NON-NLS-2$
+            + IN + KEY_DECISIONS + "' both address " + renderPath(path) //$NON-NLS-1$
             + ". Only one rule can be recorded on a node, so the later one would silently " //$NON-NLS-1$
             + "overwrite the earlier and the report would count both as written. Send one " //$NON-NLS-1$
             + "decision per node - keep the rule you want and drop the other. Two keys that " //$NON-NLS-1$
@@ -106,7 +109,7 @@ final class MergeRuleDecisions
         JsonElement ruleElement = raw.get(FIELD_RULE);
         if (ruleElement == null || !ruleElement.isJsonPrimitive())
         {
-            return ParsedDecision.refused(ToolResult.error("Decision #" + position + " has no '" //$NON-NLS-1$ //$NON-NLS-2$
+            return ParsedDecision.refused(ToolResult.error(DECISION + position + " has no '" //$NON-NLS-1$
                 + FIELD_RULE + "'. Each " + KEY_DECISIONS //$NON-NLS-1$
                 + " element is {path, rule}, where rule is one of " //$NON-NLS-1$
                 + String.join(", ", AUTHORABLE_RULES) + ".").toJson()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -134,7 +137,7 @@ final class MergeRuleDecisions
             // report called it a root decision as if that had been asked for. It is refused by
             // position, like every other malformed decision, and [] stays the one way to say
             // "everything".
-            return ParsedDecision.refused(ToolResult.error("Decision #" + position + " has no '" //$NON-NLS-1$ //$NON-NLS-2$
+            return ParsedDecision.refused(ToolResult.error(DECISION + position + " has no '" //$NON-NLS-1$
                 + FIELD_PATH + "'. Nothing was written. The whole configuration is addressed by an " //$NON-NLS-1$
                 + "EXPLICIT empty array - {\"" + FIELD_PATH + "\": [], \"" + FIELD_RULE //$NON-NLS-1$ //$NON-NLS-2$
                 + "\": \"" + rule + "\"} - so that a rule over everything is never the result of a " //$NON-NLS-1$ //$NON-NLS-2$
@@ -143,7 +146,7 @@ final class MergeRuleDecisions
         }
         if (!pathElement.isJsonArray())
         {
-            return ParsedDecision.refused(ToolResult.error("Decision #" + position + " has a '" //$NON-NLS-1$ //$NON-NLS-2$
+            return ParsedDecision.refused(ToolResult.error(DECISION + position + " has a '" //$NON-NLS-1$
                 + FIELD_PATH
                 + "' that is not an array of keys. Send [] for the whole configuration, or the key " //$NON-NLS-1$
                 + "chain below the root, e.g. ['commonModules','A:A:A'].").toJson()); //$NON-NLS-1$
@@ -181,8 +184,8 @@ final class MergeRuleDecisions
             // decision this tool refuses by position.
             if (!segment.isJsonPrimitive() || !segment.getAsJsonPrimitive().isString())
             {
-                return ParsedDecision.refused(ToolResult.error("Decision #" + position //$NON-NLS-1$
-                    + ": key #" + (index + 1) + " in '" + FIELD_PATH + "' is " + segment //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return ParsedDecision.refused(ToolResult.error(DECISION + position
+                    + ": key #" + (index + 1) + IN + FIELD_PATH + "' is " + segment //$NON-NLS-1$ //$NON-NLS-2$
                     + ", which is not a string. A key is the text EDT matches against the " //$NON-NLS-1$
                     + "file - a collection's model feature name, or an object's three names - " //$NON-NLS-1$
                     + "so send it quoted: [] addresses the whole configuration, " //$NON-NLS-1$
@@ -192,8 +195,8 @@ final class MergeRuleDecisions
             String key = segment.getAsString();
             if (key.isBlank())
             {
-                return ParsedDecision.refused(ToolResult.error("Decision #" + position //$NON-NLS-1$
-                    + ": key #" + (index + 1) + " in '" + FIELD_PATH //$NON-NLS-1$ //$NON-NLS-2$
+                return ParsedDecision.refused(ToolResult.error(DECISION + position
+                    + ": key #" + (index + 1) + IN + FIELD_PATH //$NON-NLS-1$
                     + "' is blank. Every key must name something: [] addresses the whole " //$NON-NLS-1$
                     + "configuration, ['commonModules'] a collection, " //$NON-NLS-1$
                     + "['commonModules','A:A:A'] one object.").toJson()); //$NON-NLS-1$
@@ -221,14 +224,14 @@ final class MergeRuleDecisions
     {
         if (MergeRule.get(rule) == null)
         {
-            return ToolResult.error("Decision #" + position + ": '" + rule + "' is not a merge rule. " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return ToolResult.error(DECISION + position + ": '" + rule + "' is not a merge rule. " //$NON-NLS-1$ //$NON-NLS-2$
                 + "The file spells rules the way the platform does, in camel case - " //$NON-NLS-1$
                 + String.join(", ", AUTHORABLE_RULES) //$NON-NLS-1$
                 + " - not as a Java constant (GET_FROM_OTHER is not a rule literal).").toJson(); //$NON-NLS-1$
         }
         if (REFUSED_RULES.contains(rule))
         {
-            return ToolResult.error("Decision #" + position + ": '" + rule + "' is refused. It names a " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return ToolResult.error(DECISION + position + ": '" + rule + "' is refused. It names a " //$NON-NLS-1$ //$NON-NLS-2$
                 + "merge whose behaviour is configured elsewhere - a custom merge carries its own " //$NON-NLS-1$
                 + "nested settings, an external-tool merge names the tool - so the bare literal " //$NON-NLS-1$
                 + "would record a decision nobody made here. Set it in the comparison window; this " //$NON-NLS-1$
@@ -236,7 +239,7 @@ final class MergeRuleDecisions
         }
         if (!AUTHORABLE_RULES.contains(rule))
         {
-            return ToolResult.error("Decision #" + position + ": '" + rule + "' is a merge rule this " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return ToolResult.error(DECISION + position + ": '" + rule + "' is a merge rule this " //$NON-NLS-1$ //$NON-NLS-2$
                 + "tool does not author. It writes " + String.join(", ", AUTHORABLE_RULES) + ".").toJson(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         return null;

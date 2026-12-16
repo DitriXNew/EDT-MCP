@@ -15,6 +15,8 @@ import java.util.TreeSet;
 /** A parsed and validated git invocation. No repository is opened until validation succeeds. */
 public final class GitCommand
 {
+    private static final String MERGE = "merge"; //$NON-NLS-1$
+
     /** MCP tool name. */
     public static final String NAME = "git"; //$NON-NLS-1$
 
@@ -49,7 +51,7 @@ public final class GitCommand
     static final Set<String> ALLOWED_SUBCOMMANDS = Set.of(
         "status", "diff", "log", "show", "blame", "ls-files", "rev-parse", "describe", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
         "add", "restore", "commit", "stash", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        "fetch", "pull", "push", "merge", "cherry-pick", "revert", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        "fetch", "pull", "push", MERGE, "cherry-pick", "revert", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         "branch", "checkout", "switch", "tag", "remote", "init", "clone"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
 
     /** The subcommand that creates a repository in the project folder (#934). */
@@ -82,7 +84,7 @@ public final class GitCommand
      * harmless - their {@code --strategy} is blocked by the long-option list like everywhere else.
      */
     private static final Set<String> STRATEGY_SUBCOMMANDS =
-        Set.of("merge", "pull"); //$NON-NLS-1$ //$NON-NLS-2$
+        Set.of(MERGE, "pull"); //$NON-NLS-1$
 
     /**
      * Subcommands whose {@code -F} is the short spelling of {@code --file} (read the message from a
@@ -90,7 +92,7 @@ public final class GitCommand
      * legitimate.
      */
     private static final Set<String> MESSAGE_FILE_SUBCOMMANDS =
-        Set.of("commit", "tag", "merge"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Set.of("commit", "tag", MERGE); //$NON-NLS-1$ //$NON-NLS-2$
 
     private final List<String> argv;
 

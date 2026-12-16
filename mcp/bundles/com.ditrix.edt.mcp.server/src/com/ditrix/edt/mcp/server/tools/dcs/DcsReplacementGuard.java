@@ -28,6 +28,8 @@ import com.google.gson.JsonObject;
 /** Evaluates whole-root and scoped replacement refusals against live catalogues. */
 final class DcsReplacementGuard
 {
+    private static final String VARIANTS = "variants"; //$NON-NLS-1$
+
     private DcsReplacementGuard() { }
 
     /** Uses the root's writer catalogue; the source seam also exercises tool routing headlessly. */
@@ -57,12 +59,12 @@ final class DcsReplacementGuard
     {
         List<String> segments = address.segments();
         if ("variant".equals(type) && whole instanceof DataCompositionSchema //$NON-NLS-1$
-            && (segments.isEmpty() || segments.size() <= 2 && "variants".equals(segments.get(0)))) //$NON-NLS-1$
+            && (segments.isEmpty() || segments.size() <= 2 && VARIANTS.equals(segments.get(0))))
         {
             String name = DcsSettingsWriter.variantReplacementName((DataCompositionSchema)whole, address, body);
             if (name == null) return null; // A new variant discards no existing subtree.
             DcsAddress target = DcsAddress.parse(DcsAddress.render(address.rootFqn(),
-                List.of("variants", name))).address(); //$NON-NLS-1$
+                List.of(VARIANTS, name))).address();
             return DcsMutationGuard.replaceError(whole, target, catalogues);
         }
         return replaceSettingsRefusal(whole, settingsRoot, type, address, catalogues, segments);
@@ -75,7 +77,7 @@ final class DcsReplacementGuard
         boolean settingsTarget = whole instanceof DynamicListExtInfo
             ? segments.equals(List.of("listSettings")) //$NON-NLS-1$
             : whole instanceof DataCompositionSchema && (segments.equals(List.of("defaultSettings")) //$NON-NLS-1$
-                || segments.size() == 3 && "variants".equals(segments.get(0)) //$NON-NLS-1$
+                || segments.size() == 3 && VARIANTS.equals(segments.get(0))
                     && "settings".equals(segments.get(2))); //$NON-NLS-1$
         if (settingsTarget && !defaultPath.isEmpty())
         {
@@ -137,7 +139,7 @@ final class DcsReplacementGuard
         if ("variant".equals(type)) //$NON-NLS-1$
         {
             DcsAddress.ParseResult parsed = DcsAddress.parse(
-                DcsAddress.render(address.rootFqn(), List.of("variants"))); //$NON-NLS-1$
+                DcsAddress.render(address.rootFqn(), List.of(VARIANTS)));
             if (parsed.isSuccess())
             {
                 return DcsMutationGuard.replaceError(whole, parsed.address(), catalogues);

@@ -36,6 +36,8 @@ import org.eclipse.emf.ecore.InternalEObject;
 
 final class FormAdoptionFailure
 {
+    private static final String CONFIGURATION = "Configuration"; //$NON-NLS-1$
+
     private FormAdoptionFailure() { }
 
     static String failedFormAdoption(AdoptionSource source, IExtensionProject target,
@@ -53,11 +55,11 @@ final class FormAdoptionFailure
         }
         inspectPictures(model, adopter, target, missing, alreadyPresent, completedDirty,
             adoptedPictures, dirty, unresolved);
-        dirty.remove("Configuration"); //$NON-NLS-1$
+        dirty.remove(CONFIGURATION);
         boolean persisted = !completedDirty.isEmpty() && completedPersisted;
         if (!dirty.isEmpty())
         {
-            dirty.add("Configuration"); //$NON-NLS-1$
+            dirty.add(CONFIGURATION);
             WriteScope.recordWrite(target.getProject());
             persisted = BmTransactions.forceExportToDisk(target.getProject(), new ArrayList<>(dirty))
                 && (completedDirty.isEmpty() || completedPersisted);
@@ -135,7 +137,7 @@ final class FormAdoptionFailure
             URI uri = copy != null && copy.eIsProxy() ? ((InternalEObject)copy).eProxyURI() : null;
             EObject inTx = uri != null ? (EObject)tx.getObjectByUri(uri)
                 : copy instanceof IBmObject ? (EObject)tx.getObjectById(((IBmObject)copy).bmGetId()) : null;
-            IBmObject root = tx.getTopObjectByFqn("Configuration"); //$NON-NLS-1$
+            IBmObject root = tx.getTopObjectByFqn(CONFIGURATION);
             return dirtyFqns(inTx, root instanceof Configuration ? (Configuration)root : null);
         });
     }

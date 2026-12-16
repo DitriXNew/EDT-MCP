@@ -19,6 +19,8 @@ import com.google.gson.JsonParser;
 /** Standalone server success and failure responses. */
 final class StandaloneStartResult
 {
+    private static final String FAILED_TO_START_STANDALONE_SERVER = "Failed to start standalone server '"; //$NON-NLS-1$
+
     private StandaloneStartResult() { }
 
     @FunctionalInterface
@@ -100,7 +102,7 @@ final class StandaloneStartResult
     /** Builds a precondition error without suggesting an inapplicable thin-client fallback. */
     static String standalonePreconditionError(String configName, String reason)
     {
-        return ToolResult.error("Failed to start standalone server '" + configName + "': " //$NON-NLS-1$ //$NON-NLS-2$
+        return ToolResult.error(FAILED_TO_START_STANDALONE_SERVER + configName + "': " //$NON-NLS-1$
             + reason).toJson();
     }
 
@@ -109,7 +111,7 @@ final class StandaloneStartResult
     {
         String separator = reason.endsWith(".") || reason.endsWith("!") || reason.endsWith("?") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             ? " " : ". "; //$NON-NLS-1$ //$NON-NLS-2$
-        return ToolResult.error("Failed to start standalone server '" + configName + "': " //$NON-NLS-1$ //$NON-NLS-2$
+        return ToolResult.error(FAILED_TO_START_STANDALONE_SERVER + configName + "': " //$NON-NLS-1$
             + reason + separator + LaunchTool.STANDALONE_THIN_CLIENT_FALLBACK).toJson();
     }
 
@@ -118,7 +120,7 @@ final class StandaloneStartResult
     {
         String separator = reason.endsWith(".") || reason.endsWith("!") || reason.endsWith("?") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             ? " " : ". "; //$NON-NLS-1$ //$NON-NLS-2$
-        return ToolResult.error("Failed to start standalone server '" + configName + "': " //$NON-NLS-1$ //$NON-NLS-2$
+        return ToolResult.error(FAILED_TO_START_STANDALONE_SERVER + configName + "': " //$NON-NLS-1$
             + reason + separator
             + StandaloneServerStateRecovery.inconclusiveStartGuidance(configName)).toJson();
     }

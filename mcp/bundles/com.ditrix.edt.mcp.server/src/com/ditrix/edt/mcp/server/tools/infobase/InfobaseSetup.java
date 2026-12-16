@@ -40,6 +40,8 @@ import com.google.gson.JsonParser;
 /** Registers, associates and verifies one infobase under a captured project context. */
 class InfobaseSetup
 {
+    private static final String ERROR = "error"; //$NON-NLS-1$
+
     String prepareInfobase(String projectName, InfobaseTarget target,
             String infobaseName, String platform, boolean setDefault, boolean register,
             Credentials credentials)
@@ -156,7 +158,7 @@ class InfobaseSetup
             ? new InfobaseRegistration.Rollback(false, false, false)
             : InfobaseRegistration.rollback(context.assocManager, context.ibManager, context.project,
                 reference, associationContext, this::clearRegistrationCredentials);
-        String message = json.get("error").getAsString() + " " + rollback.message() //$NON-NLS-1$ //$NON-NLS-2$
+        String message = json.get(ERROR).getAsString() + " " + rollback.message() //$NON-NLS-1$
             + (register ? "" : " The newly created database files were kept; inspect them before retrying create."); //$NON-NLS-1$ //$NON-NLS-2$
         ToolResult failed = ToolResult.error(message);
         InfobaseCreationReport.copyFailureFields(json, failed);
@@ -170,7 +172,7 @@ class InfobaseSetup
             if (retainDefault)
             {
                 failed.put("rollbackCompleted", false); //$NON-NLS-1$
-                failed.put("error", json.get("error").getAsString() //$NON-NLS-1$ //$NON-NLS-2$
+                failed.put(ERROR, json.get(ERROR).getAsString()
                     + (defaultRestoration == ApplicationDefaultChange.Restoration.PENDING
                         ? " Default restoration is still in progress: an admitted native write may complete after this response. The owned application, association, registration and database files were retained. Wait for EDT's default-restoration operation to finish, or restart EDT if it is stuck, before inspecting/changing the default or retrying cleanup from the original branch." //$NON-NLS-1$
                         : " Default restoration could not be verified. The owned application, association, registration and database files were retained; inspect the project's default in EDT, then retry cleanup from the original branch.")); //$NON-NLS-1$ //$NON-NLS-2$
