@@ -122,7 +122,7 @@ final class DcsUserFieldItems
     }
 
     static String apply(UserField field, JsonObject body, String action,
-        DcsPresentationParser.LanguageContext languages, String path)
+        DcsPresentationParser.LanguageContext languages, Version version, String path)
     {
         String expectedKind = field instanceof DataCompositionUserFieldExpression ? "expression" : "case"; //$NON-NLS-1$ //$NON-NLS-2$
         String kindError = kindMustBe(body, path, expectedKind);
