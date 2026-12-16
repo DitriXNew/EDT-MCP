@@ -62,7 +62,6 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
     private static final String ROUTE_MAP_FQN = "routeMapFqn"; //$NON-NLS-1$
     private static final String PERSISTED = "persisted"; //$NON-NLS-1$
     private static final String REFRESH_THE_PROJECT_AND_RETRY = "'. Refresh the project and retry."; //$NON-NLS-1$
-    private static final String MARKER_COUNT = "markerCount"; //$NON-NLS-1$
 
     public static final String NAME = "business_process_route_map";
 
@@ -558,9 +557,9 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
             success.addProperty(McpKeys.MESSAGE, WrittenObjectMarkers.join(message,
                 "No markers were observed for the route-map FQN; "
                     + "validation is incomplete. Re-check with get_project_errors or the EDT route-map editor."));
-            if (success.has(MARKER_COUNT) && success.get(MARKER_COUNT).getAsInt() == 0)
+            if (success.has(WrittenObjectMarkers.KEY_COUNT) && success.get(WrittenObjectMarkers.KEY_COUNT).getAsInt() == 0)
             {
-                success.remove(MARKER_COUNT);
+                success.remove(WrittenObjectMarkers.KEY_COUNT);
             }
         }
     }
