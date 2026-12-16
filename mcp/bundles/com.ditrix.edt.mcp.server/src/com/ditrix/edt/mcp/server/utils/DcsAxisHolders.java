@@ -29,7 +29,7 @@ import com.google.gson.JsonObject;
 /** Edits selection, appearance and output parameters on tables, charts and their groups. */
 final class DcsAxisHolders
 {
-    private static final String OUTPUT_PARAMETERS = "outputParameters"; //$NON-NLS-1$
+    static final String OUTPUT_PARAMETERS = "outputParameters"; //$NON-NLS-1$
 
     private DcsAxisHolders() {}
 

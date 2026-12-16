@@ -43,7 +43,7 @@ final class DcsFormTargetsResolver
 
     private static final String ECLASS_DYNAMIC_LIST_EXT_INFO = "DynamicListExtInfo"; //$NON-NLS-1$
     private static final String FEATURE_EXT_INFO = "extInfo"; //$NON-NLS-1$
-    private static final String FEATURE_LIST_SETTINGS = "listSettings"; //$NON-NLS-1$
+    static final String FEATURE_LIST_SETTINGS = "listSettings"; //$NON-NLS-1$
     static Resolution resolveDynamicList(ProjectContext.ConfigurationResult context,
         IBmModel bmModel, DcsAddress address, RootClassification classification,
         boolean allowPlainDynamicList)

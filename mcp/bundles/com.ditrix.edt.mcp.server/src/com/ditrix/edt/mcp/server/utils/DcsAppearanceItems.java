@@ -27,7 +27,7 @@ import com.google.gson.JsonObject;
 /** Applies typed appearance items and nested value arrays. */
 final class DcsAppearanceItems
 {
-    private static final String NESTED_PARAMETER_VALUES = "nestedParameterValues";
+    static final String NESTED_PARAMETER_VALUES = "nestedParameterValues";
     private static final String APPEARANCE_KEY = "Appearance key '";
 
     private DcsAppearanceItems() {}

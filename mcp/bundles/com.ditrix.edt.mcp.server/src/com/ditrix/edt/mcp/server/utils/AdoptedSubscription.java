@@ -35,8 +35,8 @@ import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter.SourcePlan;
 /** Plans changes to the source types of an adopted event subscription. */
 final class AdoptedSubscription
 {
-    private static final String SOURCE = "source"; //$NON-NLS-1$
-    private static final String SOURCE_OF = "'source' of "; //$NON-NLS-1$
+    static final String SOURCE = "source"; //$NON-NLS-1$
+    static final String SOURCE_OF = "'source' of "; //$NON-NLS-1$
 
     private AdoptedSubscription()
     {

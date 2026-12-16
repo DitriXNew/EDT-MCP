@@ -21,7 +21,6 @@ import com.google.gson.JsonObject;
 /** Resolves addressed mutations within a grouping. */
 final class DcsGroupingPath
 {
-    private static final String OUTPUT_PARAMETERS = "outputParameters"; //$NON-NLS-1$
 
     private DcsGroupingPath() {}
 
@@ -44,7 +43,7 @@ final class DcsGroupingPath
                     action, languages, where);
             case DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE:
                 return applyGroupAppearance(group, tail, body, action, languages, version, where);
-            case OUTPUT_PARAMETERS:
+            case DcsAxisHolders.OUTPUT_PARAMETERS:
                 return "Group output-parameter node updates are not addressable separately. Update " //$NON-NLS-1$
                     + "the group body and pass outputParameters there."; //$NON-NLS-1$
             default:
@@ -89,14 +88,14 @@ final class DcsGroupingPath
             switch (head)
             {
                 case DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE: group.setConditionalAppearance(null); return null;
-                case OUTPUT_PARAMETERS: group.setOutputParameters(null); return null;
+                case DcsAxisHolders.OUTPUT_PARAMETERS: group.setOutputParameters(null); return null;
                 default: break;
             }
         }
         if (DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE.equals(head))
             return DcsConditionalAppearanceWriter.removeConditionalAppearancePath(group.getConditionalAppearance(), tail,
                 where + "/conditionalAppearance"); //$NON-NLS-1$
-        if (OUTPUT_PARAMETERS.equals(head))
+        if (DcsAxisHolders.OUTPUT_PARAMETERS.equals(head))
             return removeIndexed(group.getOutputParameters() == null ? null
                 : group.getOutputParameters().getItems(), tail, where + "/outputParameters"); //$NON-NLS-1$
         return "Grouping child address '" + where + "/" + String.join("/", path) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
