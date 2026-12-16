@@ -205,12 +205,12 @@ public final class BslDuplicateMethods
             {
                 branches = BslSyntaxChecker.conditionalBranches(lines);
             }
-            groups.add(group(name, same, branches, masked));
+            groups.add(group(same, branches, masked));
         }
         return groups;
     }
 
-    private static Group group(String name, List<BslModuleUtils.MethodSpan> same, int[][] branches,
+    private static Group group(List<BslModuleUtils.MethodSpan> same, int[][] branches,
         List<String> masked)
     {
         Kind worst = Kind.EXCLUSIVE;

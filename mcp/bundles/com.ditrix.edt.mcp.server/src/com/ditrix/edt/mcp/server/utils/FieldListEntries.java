@@ -176,10 +176,10 @@ final class FieldListEntries
             return "'" + entry + "' names a field of " + label + ", but '" + property + "' of " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 + ownerAddress + " holds fields of " + ownerAddress + " itself only."; //$NON-NLS-1$ //$NON-NLS-2$
         }
-        return tableField(entry, parts, ownerAddress, property, out);
+        return tableField(entry, parts, ownerAddress, out);
     }
 
-    private static String tableField(String entry, String[] parts, String ownerAddress, String property, Target out)
+    private static String tableField(String entry, String[] parts, String ownerAddress, Target out)
     {
         if (parts.length != 6)
         {

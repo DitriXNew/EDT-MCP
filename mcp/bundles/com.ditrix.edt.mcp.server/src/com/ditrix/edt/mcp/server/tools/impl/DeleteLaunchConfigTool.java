@@ -135,7 +135,7 @@ public class DeleteLaunchConfigTool implements IMcpTool
         // ── 6. Preview / confirm gate ──────────────────────────────────────────
         if (!confirm)
         {
-            return renderResult(configName, confirm, project, typeId);
+            return renderResult(configName, project, typeId);
         }
 
         // ── 7. Delete ──────────────────────────────────────────────────────────
@@ -167,7 +167,7 @@ public class DeleteLaunchConfigTool implements IMcpTool
         }
     }
 
-    private String renderResult(String configName, boolean confirm, String project, String typeId)
+    private String renderResult(String configName, String project, String typeId)
     {
         ToolResult result = ToolResult.success()
             .put(McpKeys.ACTION, "preview") //$NON-NLS-1$

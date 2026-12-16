@@ -163,19 +163,19 @@ final class MetadataPropertyRead
     // Pure renderers need only the value. The few cases depending on the owning object or
     // feature stay in renderValue, after the guarded read has established presence.
     private static final Map<ValueKind, Function<Object, Rendered>> RENDERERS = Map.ofEntries(
-        Map.entry(ValueKind.LOCALIZED_STRING, value -> MetadataCollectionRead.renderLocalizedString(value)),
+        Map.entry(ValueKind.LOCALIZED_STRING, MetadataCollectionRead::renderLocalizedString),
         Map.entry(ValueKind.TYPE_DESCRIPTION, value -> value instanceof TypeDescription type
             ? MetadataTypeIdentity.renderTypeDescription(type) : Rendered.ABSENT),
         Map.entry(ValueKind.ENUM, value -> Rendered.of(value instanceof org.eclipse.emf.common.util.Enumerator entry
             ? entry.getName() : String.valueOf(value))),
-        Map.entry(ValueKind.MANY_ENUM, value -> MetadataCollectionRead.renderEnumList(value)),
-        Map.entry(ValueKind.REFERENCE, value -> MetadataReferenceLabels.referenceTarget(value)),
-        Map.entry(ValueKind.MANY_REFERENCE, value -> MetadataCollectionRead.renderReferenceList(value)),
+        Map.entry(ValueKind.MANY_ENUM, MetadataCollectionRead::renderEnumList),
+        Map.entry(ValueKind.REFERENCE, MetadataReferenceLabels::referenceTarget),
+        Map.entry(ValueKind.MANY_REFERENCE, MetadataCollectionRead::renderReferenceList),
         Map.entry(ValueKind.FORM_CHOICE_VALUES, value -> Rendered.of(FormChoiceParameters.render(value).toString())),
-        Map.entry(ValueKind.FIELD_LIST, value -> MetadataCollectionRead.renderFieldList(value)),
+        Map.entry(ValueKind.FIELD_LIST, MetadataCollectionRead::renderFieldList),
         Map.entry(ValueKind.EXCLUDED_COMMANDS, value ->
             Rendered.array(JsonParser.parseString(ExcludedCommandsSupport.render(value)).getAsJsonArray())),
-        Map.entry(ValueKind.MCORE_VALUE_LIST, value -> MetadataXdtoRead.renderMcoreValueList(value)),
+        Map.entry(ValueKind.MCORE_VALUE_LIST, MetadataXdtoRead::renderMcoreValueList),
         Map.entry(ValueKind.STYLE_VALUE, value -> Rendered.of(renderStyleValue(value))),
         Map.entry(ValueKind.PICTURE, value -> Rendered.of(MetadataPictureRead.renderPicture(value))),
         Map.entry(ValueKind.QNAME, value -> Rendered.of(value instanceof QName qname ? renderQName(qname) : null)),

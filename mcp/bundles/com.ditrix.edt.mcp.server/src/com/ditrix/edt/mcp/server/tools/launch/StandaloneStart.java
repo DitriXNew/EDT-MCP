@@ -77,8 +77,7 @@ final class StandaloneStart
             }
             if (!outcome.conclusive())
             {
-                String notice = StandaloneServerStateRecovery.appendInconclusiveStartNotice(
-                    outcome.failure(), configName);
+                String notice = StandaloneServerStateRecovery.appendInconclusiveStartNotice(outcome.failure());
                 return new StartOutcome(StandaloneStartResult.standaloneInconclusiveAttemptError(configName,
                     notice == null ? outcome.failure() : notice), false,
                     outcome.portsReassigned(), outcome.portReassignmentOutcomeUnknown());

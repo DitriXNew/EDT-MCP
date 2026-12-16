@@ -272,10 +272,9 @@ public final class UseAlwaysSupport
      * for a path - a legacy multi-language one by its active spelling - is EDT's call.
      *
      * @param formModel the form content model, in the write transaction
-     * @param attribute the attribute, in the write transaction
      * @param plans the plans from {@link #plan}
      */
-    public static void apply(EObject formModel, FormAttribute attribute, List<Plan> plans)
+    public static void apply(EObject formModel, List<Plan> plans)
     {
         Form form = (Form)formModel;
         Platform platform = Platform.current();
@@ -318,10 +317,10 @@ public final class UseAlwaysSupport
                 + "' is not inside a form model."); //$NON-NLS-1$
         }
         Form form = (Form)formModel;
-        return renderIdentity(attribute, formAttribute, form);
+        return renderIdentity(formAttribute, form);
     }
 
-    private static String[] renderIdentity(EObject attribute, FormAttribute formAttribute, Form form)
+    private static String[] renderIdentity(FormAttribute formAttribute, Form form)
     {
         JsonObject text = new JsonObject();
         List<String> identity = new ArrayList<>();

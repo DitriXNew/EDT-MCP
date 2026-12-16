@@ -19,6 +19,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
@@ -274,14 +275,14 @@ public class UpdateDatabaseTool implements IMcpTool
         private String baseProject;
         private ApplicationSupport.PinnedTarget target;
 
-        /** Pins what the routing saw; {@link #recheck(Function)} confirms it after every wait. */
+        /** Pins what the routing saw; {@link #recheck(UnaryOperator)} confirms it after every wait. */
         void pin(ApplicationSupport.PinnedTarget pinned)
         {
             this.target = pinned;
         }
 
         /**
-         * @param id the application the update targets, checked again by {@link #recheck(Function)}
+         * @param id the application the update targets, checked again by {@link #recheck(UnaryOperator)}
          * @param rule runs the selection of an application the caller did not name again (the only application
          *     of the project behind an unbound launch configuration); {@code null} when the id was named
          */
@@ -307,14 +308,14 @@ public class UpdateDatabaseTool implements IMcpTool
          * @param state the strict-write readiness check of a project name ({@code null} = ready)
          * @return the refusal sentence, or {@code null} when the target is unchanged and ready
          */
-        String recheck(Function<String, String> state)
+        String recheck(UnaryOperator<String> state)
         {
             return target == null ? "The update target was not routed, so it cannot be confirmed." //$NON-NLS-1$
                 : target.recheck(state);
         }
 
         /**
-         * The re-check of {@link #recheck(Function)} without its reads ({@link
+         * The re-check of {@link #recheck(UnaryOperator)} without its reads ({@link
          * ApplicationSupport.PinnedTarget#recheckWithoutRead}): behind the first owner read at routing, and
          * behind a bounded wait of the confirmation sequence itself (the branch binding probe, arming the
          * update dialog auto-confirmer), where the owner is not read a second time.
@@ -322,7 +323,7 @@ public class UpdateDatabaseTool implements IMcpTool
          * @param state the strict-write readiness check of a project name ({@code null} = ready)
          * @return the refusal sentence, or {@code null} when the target is unchanged and ready
          */
-        String recheckWithoutRead(Function<String, String> state)
+        String recheckWithoutRead(UnaryOperator<String> state)
         {
             return target == null ? "The update target was not routed, so it cannot be confirmed." //$NON-NLS-1$
                 : target.recheckWithoutRead(state);
@@ -569,7 +570,7 @@ public class UpdateDatabaseTool implements IMcpTool
      * @return the project to continue with, or the refusal
      */
     static Route route(String projectName, IProject project, ApplicationSupport.DependentProjects dependents,
-        Function<String, String> state, Function<IProject, ApplicationSupport.ApplicationOwner> ownerReader,
+        UnaryOperator<String> state, Function<IProject, ApplicationSupport.ApplicationOwner> ownerReader,
         Redirect redirect)
     {
         if (project != null && dependents.isClassificationUnknown(project))
@@ -1160,10 +1161,10 @@ public class UpdateDatabaseTool implements IMcpTool
         // list read above.
         ApplicationSupport.BoundedRead<Optional<IApplication>> defaultRead =
             ApplicationSupport.getDefaultApplicationBounded(appManager, project, timeoutMs);
-        return fallbackApplicationId(project, projectName, configName, onlyId, defaultRead);
+        return fallbackApplicationId(projectName, configName, onlyId, defaultRead);
     }
 
-    private static ApplicationFallback fallbackApplicationId(IProject project, String projectName, String configName,
+    private static ApplicationFallback fallbackApplicationId(String projectName, String configName,
         String onlyId, ApplicationSupport.BoundedRead<Optional<IApplication>> defaultRead)
     {
         if (!defaultRead.concluded())
@@ -1465,7 +1466,7 @@ public class UpdateDatabaseTool implements IMcpTool
             // Bounded: queueing behind another operation on this infobase is correct, but a holder
             // wedged in a platform call must not park this call forever.
             ApplicationUpdateState stateAfter;
-            Function<String, String> readiness = name -> ProjectStateChecker.strictWriteErrorOrNull(name);
+            UnaryOperator<String> readiness = ProjectStateChecker::strictWriteErrorOrNull;
             LaunchLifecycleUtils.LaunchLock updateLock =
                 LaunchLifecycleUtils.lockFor(projectName, applicationId);
             LaunchLifecycleUtils.Acquisition acquisition =

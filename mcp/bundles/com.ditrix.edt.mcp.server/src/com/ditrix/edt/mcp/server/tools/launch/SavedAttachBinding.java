@@ -6,7 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.launch;
 
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
@@ -84,7 +84,7 @@ final class SavedAttachBinding
 
     // Validate at the dispatch boundary only: an earlier association lookup can see the previous
     // branch while EDT imports the checked-out model.
-    static void dispatchWithAttachBinding(ILaunchConfiguration config, Function<String, String> checkoutReloadCheck,
+    static void dispatchWithAttachBinding(ILaunchConfiguration config, UnaryOperator<String> checkoutReloadCheck,
         AttachBindingCheck bindingCheck, LaunchDispatch dispatch) throws CoreException
     {
         String typeId = LaunchConfigUtils.getConfigTypeId(config);

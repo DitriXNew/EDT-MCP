@@ -481,10 +481,10 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "'. Nothing was written: methods are copied only between modules of one project; pass " //$NON-NLS-1$
                 + "a src/-relative fromModulePath of '" + project.getName() + "'.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        return validateFileOwner(project, file, modulePath, parameter, owner);
+        return validateFileOwner(project, modulePath, parameter, owner);
     }
 
-    private static String validateFileOwner(IProject project, IFile file, String modulePath,
+    private static String validateFileOwner(IProject project, String modulePath,
         String parameter, IProject owner)
     {
         if (owner == null || !owner.equals(project))

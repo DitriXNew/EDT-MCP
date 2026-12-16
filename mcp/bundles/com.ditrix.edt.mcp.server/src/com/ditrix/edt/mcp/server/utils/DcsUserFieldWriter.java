@@ -99,7 +99,7 @@ final class DcsUserFieldWriter
         }
         else if (path.size() == 2)
         {
-            error = DcsUserFieldItems.apply(field, body, action, languages, version, at);
+            error = DcsUserFieldItems.apply(field, body, action, languages, at);
         }
         else if (!(field instanceof DataCompositionUserFieldCase)
             || !"variants".equals(path.get(2))) //$NON-NLS-1$

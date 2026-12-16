@@ -159,7 +159,7 @@ public final class BslModuleModels
      * resolving a base inside a UI/BM catch could acquire EDT locks.
      */
     static Module readModule(ResourceSet resourceSet, URI uri, boolean rethrowRestart,
-        String scopeProject, java.util.function.Function<String, String> evidence)
+        String scopeProject, java.util.function.UnaryOperator<String> evidence)
     {
         try
         {

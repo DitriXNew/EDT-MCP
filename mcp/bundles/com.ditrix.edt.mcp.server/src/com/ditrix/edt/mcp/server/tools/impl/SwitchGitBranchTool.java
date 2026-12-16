@@ -232,10 +232,10 @@ public class SwitchGitBranchTool implements IMcpTool
 
         // --- execute the checkout via the shared bounded-Job helper (never on the UI thread) ---
 
-        return checkoutBranch(project, repo, branch, refName, previousShort);
+        return checkoutBranch(project, repo, refName, previousShort);
     }
 
-    private String checkoutBranch(IProject project, Repository repo, String branch,
+    private String checkoutBranch(IProject project, Repository repo,
         String refName, String previousShort) throws Exception
     {
         String targetShort = refName.substring(REFS_HEADS.length());

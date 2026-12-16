@@ -200,7 +200,7 @@ public final class PlatformFailures
 
     /** Classification seam: evidence is queried only for a stackless candidate. */
     static String restartReason(Throwable failure, String scopeProject,
-        java.util.function.Function<String, String> evidence)
+        java.util.function.UnaryOperator<String> evidence)
     {
         if (isContextRestartArtifact(failure))
         {
@@ -539,10 +539,10 @@ public final class PlatformFailures
         {
             return own;
         }
-        return matchChildStatus(status, filter, depth, own);
+        return matchChildStatus(status, filter, depth);
     }
 
-    private static String matchChildStatus(IStatus status, Predicate<String> filter, int depth, String own)
+    private static String matchChildStatus(IStatus status, Predicate<String> filter, int depth)
     {
         IStatus[] children = status.getChildren();
         if (children != null)

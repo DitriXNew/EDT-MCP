@@ -95,7 +95,7 @@ final class AdoptedStatePlanner
     {
         List<EStructuralFeature> toRead = prepared.stream()
             .filter(one -> one.request().state() == MdPropertyState.CHECKED)
-            .map(one -> one.feature()).toList();
+            .map(Prepared::feature).toList();
         return toRead.isEmpty() ? new BaseValue<>(BaseRead.Status.FOUND, null, Map.of())
             : reader.read(project, target, toRead);
     }
