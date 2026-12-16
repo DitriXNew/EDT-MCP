@@ -26,8 +26,6 @@ import com.google.gson.JsonObject;
 /** Builds top-level and nested data set mutations from addressed requests. */
 final class DcsDataSetPayload
 {
-    private static final String DATA_SETS = "dataSets"; //$NON-NLS-1$
-
     private DcsDataSetPayload() {}
 
     static PayloadResult dataSetPayload(DataCompositionSchema schema, Request request,
@@ -38,7 +36,7 @@ final class DcsDataSetPayload
         {
             return addressedDataSet(schema, request, path, dataSetValidation);
         }
-        KeyResult keyed = DcsSchemaKeys.naturalKey(request, DATA_SETS, KEY_NAME);
+        KeyResult keyed = DcsSchemaKeys.naturalKey(request, DcsWriter.KEY_DATA_SETS, KEY_NAME);
         if (keyed.error != null)
         {
             return PayloadResult.failure(keyed.error);
@@ -46,7 +44,7 @@ final class DcsDataSetPayload
         DataSet existing = findDataSet(schema, keyed.key);
         if (ACTION_UPDATE.equals(request.action) && existing == null)
         {
-            return PayloadResult.failure(missing(request, keyed.key, keys(schema, DATA_SETS, null)));
+            return PayloadResult.failure(missing(request, keyed.key, keys(schema, DcsWriter.KEY_DATA_SETS, null)));
         }
         if (ACTION_UPDATE.equals(request.action))
         {
@@ -57,7 +55,7 @@ final class DcsDataSetPayload
         JsonObject entry = request.body.deepCopy();
         entry.addProperty(KEY_NAME, keyed.key);
         String error = DcsDataSetDefaults.normalizeDataSet(entry, existing, keyed.key, dataSetValidation);
-        return error == null ? PayloadResult.success(DcsSchemaPayload.wrap(DATA_SETS, entry))
+        return error == null ? PayloadResult.success(DcsSchemaPayload.wrap(DcsWriter.KEY_DATA_SETS, entry))
             : PayloadResult.failure(error);
     }
 
@@ -108,7 +106,7 @@ final class DcsDataSetPayload
             error = DcsDataSetDefaults.normalizeDataSet(dataSet, root, root.getName(), dataSetValidation);
             if (error != null) return PayloadResult.failure(error);
         }
-        return PayloadResult.success(DcsSchemaPayload.wrap(DATA_SETS, dataSet));
+        return PayloadResult.success(DcsSchemaPayload.wrap(DcsWriter.KEY_DATA_SETS, dataSet));
     }
 
     static JsonObject nestedDataSetPayload(List<DataSet> parents, JsonObject leaf)

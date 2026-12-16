@@ -25,9 +25,6 @@ import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionSettings;
 /** Classifies schema, settings and dynamic-list nodes, including scalar and collection targets. */
 final class DcsNodeTypes
 {
-    private static final String DATA_SET = "dataSet"; //$NON-NLS-1$
-    private static final String USER_SETTINGS = "userSettings"; //$NON-NLS-1$
-
     private DcsNodeTypes() {}
 
     static final String TYPE_SCHEMA = "schema"; //$NON-NLS-1$
@@ -54,11 +51,11 @@ final class DcsNodeTypes
         {
             return TYPE_DYNAMIC_LIST;
         }
-        if (DATA_SET.equals(ownerType) && FEATURE_QUERY.equals(node.collection))
+        if (DcsSchemaWriter.TYPE_DATA_SET.equals(ownerType) && FEATURE_QUERY.equals(node.collection))
         {
-            return DATA_SET;
+            return DcsSchemaWriter.TYPE_DATA_SET;
         }
-        return USER_SETTINGS;
+        return DcsSettingsWriter.TYPE_USER_SETTINGS;
     }
 
     static String typeOf(EObject object, EObject owner)
@@ -92,7 +89,7 @@ final class DcsNodeTypes
         }
         if (object instanceof DataSet)
         {
-            return DATA_SET;
+            return DcsSchemaWriter.TYPE_DATA_SET;
         }
         if (object instanceof DataCompositionSchemaDataSetFieldFolder)
         {
@@ -104,7 +101,7 @@ final class DcsNodeTypes
         }
         if (object instanceof DataCompositionSettings)
         {
-            return USER_SETTINGS;
+            return DcsSettingsWriter.TYPE_USER_SETTINGS;
         }
         return schemaTypeName(name);
     }
@@ -190,7 +187,7 @@ final class DcsNodeTypes
 
     private static final Map<String, String> COLLECTION_TYPES = Map.ofEntries(
         Map.entry("dataSources", "dataSource"), //$NON-NLS-1$ //$NON-NLS-2$
-        Map.entry("dataSets", DATA_SET), //$NON-NLS-1$
+        Map.entry("dataSets", DcsSchemaWriter.TYPE_DATA_SET), //$NON-NLS-1$
         Map.entry("dataSetLinks", TYPE_SCHEMA), //$NON-NLS-1$
         Map.entry(DcsTemplateProjection.TEMPLATES, TYPE_SCHEMA),
         Map.entry(DcsTemplateProjection.GROUP_TEMPLATES, TYPE_SCHEMA),
@@ -200,10 +197,10 @@ final class DcsNodeTypes
         Map.entry("calculatedFields", "calculatedField"), //$NON-NLS-1$ //$NON-NLS-2$
         Map.entry("totalFields", "totalField"), //$NON-NLS-1$ //$NON-NLS-2$
         Map.entry(FEATURE_VARIANTS, "variant"), //$NON-NLS-1$
-        Map.entry("additionalProperties", USER_SETTINGS)); //$NON-NLS-1$
+        Map.entry("additionalProperties", DcsSettingsWriter.TYPE_USER_SETTINGS)); //$NON-NLS-1$
 
     private static String collectionType(String collection)
     {
-        return collection == null ? USER_SETTINGS : COLLECTION_TYPES.get(collection);
+        return collection == null ? DcsSettingsWriter.TYPE_USER_SETTINGS : COLLECTION_TYPES.get(collection);
     }
 }

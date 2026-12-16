@@ -36,9 +36,6 @@ import com.google.gson.JsonObject;
 /** Applies conditional appearance rules, including their filters, styles and scope flags. */
 final class DcsConditionalRules
 {
-    private static final String FILTER = "filter"; //$NON-NLS-1$
-    private static final String APPEARANCE = "appearance"; //$NON-NLS-1$
-
     private DcsConditionalRules() {}
 
     static String applyItems(DataCompositionConditionalAppearance holder, JsonObject body, String action,
@@ -82,7 +79,7 @@ final class DcsConditionalRules
         JsonObject body, String action, DcsPresentationParser.LanguageContext languages, Version version,
         String path)
     {
-        String members = JsonUtils.unknownMemberError(body, path, KEY_USE, "selection", FILTER, APPEARANCE, //$NON-NLS-1$
+        String members = JsonUtils.unknownMemberError(body, path, KEY_USE, "selection", DcsSettingsWriter.TYPE_FILTER, DcsWriter.KEY_APPEARANCE, //$NON-NLS-1$
             KEY_PRESENTATION, KEY_VIEW_MODE, KEY_USER_SETTING_ID, KEY_USER_SETTING_PRESENTATION,
             "useInGroup", "useInHierarchicalGroup", "useInOverall", "useInFieldsHeader", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "useInHeader", "useInParameters", "useInFilter", "useInResourceFieldsHeader", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -128,9 +125,9 @@ final class DcsConditionalRules
     private static String applyAppearanceFilter(DataCompositionConditionalAppearanceItem item,
         JsonObject body, String action, DcsPresentationParser.LanguageContext languages, String path)
     {
-        if (body.has(FILTER))
+        if (body.has(DcsSettingsWriter.TYPE_FILTER))
         {
-            JsonObject value = object(body, FILTER, path);
+            JsonObject value = object(body, DcsSettingsWriter.TYPE_FILTER, path);
             if (value == null) return parseScratch().objectError;
             String missing = missingHolderUpdate(action, item.getFilter(), path + ".filter"); //$NON-NLS-1$
             if (missing != null) return missing;
@@ -146,9 +143,9 @@ final class DcsConditionalRules
     private static String applyAppearanceStyle(DataCompositionConditionalAppearanceItem item, JsonObject body,
         String action, DcsPresentationParser.LanguageContext languages, Version version, String path)
     {
-        if (body.has(APPEARANCE))
+        if (body.has(DcsWriter.KEY_APPEARANCE))
         {
-            JsonObject value = object(body, APPEARANCE, path);
+            JsonObject value = object(body, DcsWriter.KEY_APPEARANCE, path);
             if (value == null) return parseScratch().objectError;
             DataCompositionAppearance current = ACTION_REPLACE.equals(action)
                 ? null : item.getAppearance();

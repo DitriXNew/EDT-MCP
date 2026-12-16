@@ -29,8 +29,6 @@ import com.google.gson.JsonObject;
 /** Edits selection, appearance and output parameters on tables, charts and their groups. */
 final class DcsAxisHolders
 {
-    private static final String SELECTION = "selection"; //$NON-NLS-1$
-    private static final String CONDITIONAL_APPEARANCE = "conditionalAppearance"; //$NON-NLS-1$
     private static final String OUTPUT_PARAMETERS = "outputParameters"; //$NON-NLS-1$
 
     private DcsAxisHolders() {}
@@ -47,7 +45,7 @@ final class DcsAxisHolders
 
     static boolean isAxisHolder(String member)
     {
-        return SELECTION.equals(member) || CONDITIONAL_APPEARANCE.equals(member)
+        return DcsSettingsWriter.TYPE_SELECTION.equals(member) || DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE.equals(member)
             || OUTPUT_PARAMETERS.equals(member);
     }
 
@@ -67,20 +65,20 @@ final class DcsAxisHolders
     private static String applyAxisAppearance(EObject owner, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, Version version, String path, boolean fresh)
     {
-        if (body.has(CONDITIONAL_APPEARANCE))
+        if (body.has(DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE))
         {
-            JsonObject value = object(body, CONDITIONAL_APPEARANCE, path);
+            JsonObject value = object(body, DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE, path);
             if (value == null) return parseScratch().objectError;
             String missing = missingHolderUpdate(action,
-                (EObject)DcsStructureWriter.feature(owner, CONDITIONAL_APPEARANCE),
+                (EObject)DcsStructureWriter.feature(owner, DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE),
                 path + ".conditionalAppearance"); //$NON-NLS-1$
             if (missing != null) return missing;
             DataCompositionConditionalAppearance holder = workingHolder(owner,
-                CONDITIONAL_APPEARANCE, fresh);
+                DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE, fresh);
             String error = DcsConditionalAppearanceWriter.applyConditionalAppearance(holder, value, action, languages, version,
                 path + ".conditionalAppearance"); //$NON-NLS-1$
             if (error != null) return error;
-            DcsStructureWriter.setFeature(owner, CONDITIONAL_APPEARANCE, holder);
+            DcsStructureWriter.setFeature(owner, DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE, holder);
         }
         return null;
     }
@@ -108,17 +106,17 @@ final class DcsAxisHolders
     private static String applyAxisSelection(EObject owner, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, String path, boolean fresh)
     {
-        if (body.has(SELECTION))
+        if (body.has(DcsSettingsWriter.TYPE_SELECTION))
         {
-            JsonObject value = object(body, SELECTION, path);
+            JsonObject value = object(body, DcsSettingsWriter.TYPE_SELECTION, path);
             if (value == null) return parseScratch().objectError;
-            String missing = missingHolderUpdate(action, (EObject)DcsStructureWriter.feature(owner, SELECTION),
+            String missing = missingHolderUpdate(action, (EObject)DcsStructureWriter.feature(owner, DcsSettingsWriter.TYPE_SELECTION),
                 path + ".selection"); //$NON-NLS-1$
             if (missing != null) return missing;
-            DataCompositionSelectedFields holder = workingHolder(owner, SELECTION, fresh);
+            DataCompositionSelectedFields holder = workingHolder(owner, DcsSettingsWriter.TYPE_SELECTION, fresh);
             String error = DcsSelectionWriter.applySelection(holder, value, action, languages, path + ".selection"); //$NON-NLS-1$
             if (error != null) return error;
-            DcsStructureWriter.setFeature(owner, SELECTION, holder);
+            DcsStructureWriter.setFeature(owner, DcsSettingsWriter.TYPE_SELECTION, holder);
         }
         return null;
     }
@@ -170,9 +168,9 @@ final class DcsAxisHolders
         }
         Object holder = DcsStructureWriter.feature(owner, member);
         String at = where + "/" + member; //$NON-NLS-1$
-        if (SELECTION.equals(member))
+        if (DcsSettingsWriter.TYPE_SELECTION.equals(member))
             return DcsSelectionWriter.removeSelectionPath((DataCompositionSelectedFields)holder, tail, at);
-        if (CONDITIONAL_APPEARANCE.equals(member))
+        if (DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE.equals(member))
             return DcsConditionalAppearanceWriter.removeConditionalAppearancePath((DataCompositionConditionalAppearance)holder, tail,
                 at);
         return removeIndexed(holder == null ? null : ((ParameterValues)holder).getItems(), tail, at);

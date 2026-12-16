@@ -29,7 +29,6 @@ import com.google.gson.JsonPrimitive;
 /** Converts localized text, colors and fonts to the declared settings parameter type. */
 final class DcsParameterPresentation
 {
-    private static final String VALUE = "value"; //$NON-NLS-1$
     private static final String PARAMETER_AT = "Parameter at '"; //$NON-NLS-1$
 
     private DcsParameterPresentation() {}
@@ -65,7 +64,7 @@ final class DcsParameterPresentation
         DcsPresentationParser.LanguageContext languages, String path)
     {
         JsonObject spec = raw instanceof JsonObject object ? object : null;
-        if (spec != null && spec.has(KEY_KIND) && spec.has(VALUE))
+        if (spec != null && spec.has(KEY_KIND) && spec.has(DcsWriter.KEY_VALUE))
         {
             ValueResult supplied = DcsSettingsValueWriter.value(raw, path);
             if (supplied.error != null) return supplied;
@@ -92,12 +91,12 @@ final class DcsParameterPresentation
         if (raw != null && raw.isJsonObject() && raw.getAsJsonObject().has(KEY_KIND))
         {
             JsonObject spec = raw.getAsJsonObject();
-            String error = JsonUtils.unknownMemberError(spec, path, KEY_KIND, VALUE);
+            String error = JsonUtils.unknownMemberError(spec, path, KEY_KIND, DcsWriter.KEY_VALUE);
             if (error != null) return ValueResult.failure(error);
-            if (!kind.equals(DcsSchemaJson.stringMember(spec, KEY_KIND)) || !spec.has(VALUE))
+            if (!kind.equals(DcsSchemaJson.stringMember(spec, KEY_KIND)) || !spec.has(DcsWriter.KEY_VALUE))
                 return ValueResult.failure(PARAMETER_AT + path + "' expects kind='" //$NON-NLS-1$
                     + kind + "' with a value. Use the matching appearance value kind."); //$NON-NLS-1$
-            raw = spec.get(VALUE);
+            raw = spec.get(DcsWriter.KEY_VALUE);
         }
         return buildStyle(raw, kind, expected, path);
     }

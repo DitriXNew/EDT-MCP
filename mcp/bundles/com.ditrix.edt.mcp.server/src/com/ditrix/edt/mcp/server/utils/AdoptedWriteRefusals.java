@@ -13,7 +13,7 @@ final class AdoptedWriteRefusals
 {
     private static final String OF = "' of "; //$NON-NLS-1$
     private static final String WAS_NOT_WRITTEN = " was not written: "; //$NON-NLS-1$
-    private static final String IS_ADOPTED_FROM_THE_BASE = " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    private static final String IS_ADOPTED_FROM_THE_BASE = " is adopted from the base " //$NON-NLS-1$
             + "configuration"; //$NON-NLS-1$
 
     private AdoptedWriteRefusals()

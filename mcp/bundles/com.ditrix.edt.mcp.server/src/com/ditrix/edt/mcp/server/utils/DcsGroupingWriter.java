@@ -39,7 +39,6 @@ import com.google.gson.JsonObject;
 /** Applies grouped settings and their child paths. */
 final class DcsGroupingWriter
 {
-    private static final String GROUP_FIELDS = "groupFields"; //$NON-NLS-1$
     private static final String OUTPUT_PARAMETERS = "outputParameters"; //$NON-NLS-1$
 
     private DcsGroupingWriter() {}
@@ -53,7 +52,7 @@ final class DcsGroupingWriter
         {
             return kindError;
         }
-        String members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_NAME, KEY_USE, GROUP_FIELDS,
+        String members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_NAME, KEY_USE, DcsTemplateBody.KEY_GROUP_FIELDS,
             "selection", "filter", "order", OUTPUT_PARAMETERS, KEY_ITEMS, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             KEY_VIEW_MODE, KEY_USER_SETTING_ID, KEY_USER_SETTING_PRESENTATION,
             "itemsViewMode", "itemsUserSettingID", "itemsUserSettingPresentation", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -128,9 +127,9 @@ final class DcsGroupingWriter
     private static String applyGroupFieldsMember(DataCompositionGroup group, JsonObject body, String action,
         String path)
     {
-        if (body.has(GROUP_FIELDS))
+        if (body.has(DcsTemplateBody.KEY_GROUP_FIELDS))
         {
-            JsonObject value = object(body, GROUP_FIELDS, path);
+            JsonObject value = object(body, DcsTemplateBody.KEY_GROUP_FIELDS, path);
             if (value == null)
             {
                 return parseScratch().objectError;

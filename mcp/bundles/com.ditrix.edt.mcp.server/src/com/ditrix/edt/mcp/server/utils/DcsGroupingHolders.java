@@ -16,11 +16,6 @@ import com.google.gson.JsonObject;
 /** Routes child settings shared by groupings and axis groups. */
 final class DcsGroupingHolders
 {
-    private static final String SELECTION = "selection"; //$NON-NLS-1$
-    private static final String FILTER = "filter"; //$NON-NLS-1$
-    private static final String ORDER = "order"; //$NON-NLS-1$
-    private static final String GROUP_FIELDS = "groupFields"; //$NON-NLS-1$
-
     private DcsGroupingHolders() {}
 
     static String applyGroupingHolderPath(GroupingSettingsAccess owner, String member,
@@ -29,13 +24,13 @@ final class DcsGroupingHolders
     {
         switch (member)
         {
-            case SELECTION:
+            case DcsSettingsWriter.TYPE_SELECTION:
                 return DcsSelectionWriter.applySelectionPath(owner, path, body, action, languages);
-            case FILTER:
+            case DcsSettingsWriter.TYPE_FILTER:
                 return DcsFilterWriter.applyFilterPath(owner, path, body, action, languages);
-            case ORDER:
+            case DcsSettingsWriter.TYPE_ORDER:
                 return DcsOrderWriter.applyOrderPath(owner, path, body, action, languages);
-            case GROUP_FIELDS:
+            case DcsTemplateBody.KEY_GROUP_FIELDS:
                 return DcsGroupFieldWriter.applyGroupFieldsPath(owner, path, body, action, where);
             default:
                 return "Grouping path segment '" + member + "' at '" + where //$NON-NLS-1$ //$NON-NLS-2$
@@ -45,8 +40,8 @@ final class DcsGroupingHolders
 
     static boolean isGroupingHolder(String member)
     {
-        return GROUP_FIELDS.equals(member) || SELECTION.equals(member)
-            || FILTER.equals(member) || ORDER.equals(member);
+        return DcsTemplateBody.KEY_GROUP_FIELDS.equals(member) || DcsSettingsWriter.TYPE_SELECTION.equals(member)
+            || DcsSettingsWriter.TYPE_FILTER.equals(member) || DcsSettingsWriter.TYPE_ORDER.equals(member);
     }
 
     static String removeGroupingHolder(GroupingSettingsAccess owner, List<String> path,
@@ -55,14 +50,14 @@ final class DcsGroupingHolders
         String head = path.get(0);
         List<String> tail = path.subList(1, path.size());
         if (tail.isEmpty() && clearHolder(owner, head)) return null;
-        if (GROUP_FIELDS.equals(head))
+        if (DcsTemplateBody.KEY_GROUP_FIELDS.equals(head))
             return removeIndexed(owner.groupFields() == null ? null : owner.groupFields().getItems(),
                 tail, where + "/groupFields"); //$NON-NLS-1$
-        if (SELECTION.equals(head))
+        if (DcsSettingsWriter.TYPE_SELECTION.equals(head))
             return DcsSelectionWriter.removeSelectionPath(owner.selection(), tail, where + "/selection"); //$NON-NLS-1$
-        if (FILTER.equals(head))
+        if (DcsSettingsWriter.TYPE_FILTER.equals(head))
             return DcsFilterWriter.removeFilterPath(owner.filter(), tail, where + "/filter"); //$NON-NLS-1$
-        if (ORDER.equals(head))
+        if (DcsSettingsWriter.TYPE_ORDER.equals(head))
             return removeIndexed(owner.order() == null ? null : owner.order().getItems(),
                 tail, where + "/order"); //$NON-NLS-1$
         return "Grouping child address '" + where + "/" + String.join("/", path) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -73,10 +68,10 @@ final class DcsGroupingHolders
     {
         switch (head)
         {
-            case GROUP_FIELDS: owner.groupFields(null); return true;
-            case SELECTION: owner.selection(null); return true;
-            case FILTER: owner.filter(null); return true;
-            case ORDER: owner.order(null); return true;
+            case DcsTemplateBody.KEY_GROUP_FIELDS: owner.groupFields(null); return true;
+            case DcsSettingsWriter.TYPE_SELECTION: owner.selection(null); return true;
+            case DcsSettingsWriter.TYPE_FILTER: owner.filter(null); return true;
+            case DcsSettingsWriter.TYPE_ORDER: owner.order(null); return true;
             default: return false;
         }
     }

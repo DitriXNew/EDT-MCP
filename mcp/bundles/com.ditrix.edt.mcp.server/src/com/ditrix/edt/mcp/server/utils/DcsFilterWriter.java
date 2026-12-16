@@ -31,7 +31,6 @@ import com.google.gson.JsonObject;
 /** Writes filter expressions and groups on a detached settings tree. */
 final class DcsFilterWriter
 {
-    private static final String FILTER = "filter"; //$NON-NLS-1$
     private static final String ITEMS = "/items"; //$NON-NLS-1$
     private static final String ITEMS_2 = "/items/"; //$NON-NLS-1$
 
@@ -40,9 +39,9 @@ final class DcsFilterWriter
     static String applyMember(SettingsAccess owner, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, String path)
     {
-        if (body.has(FILTER))
+        if (body.has(DcsSettingsWriter.TYPE_FILTER))
         {
-            JsonObject value = object(body, FILTER, path);
+            JsonObject value = object(body, DcsSettingsWriter.TYPE_FILTER, path);
             if (value == null)
             {
                 return parseScratch().objectError;
@@ -77,7 +76,7 @@ final class DcsFilterWriter
             }
             holder = DcsFactory.eINSTANCE.createDataCompositionFilter();
         }
-        String error = applyFilterPath(holder, path, body, action, languages, FILTER);
+        String error = applyFilterPath(holder, path, body, action, languages, DcsSettingsWriter.TYPE_FILTER);
         if (error == null)
         {
             owner.filter(holder);

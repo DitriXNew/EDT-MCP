@@ -29,7 +29,6 @@ final class DcsAppearanceItems
 {
     private static final String NESTED_PARAMETER_VALUES = "nestedParameterValues";
     private static final String APPEARANCE_KEY = "Appearance key '";
-    private static final String VALUE = "value";
 
     private DcsAppearanceItems() {}
 
@@ -100,15 +99,15 @@ final class DcsAppearanceItems
     private static String normalizeAppearanceValue(JsonObject scalar, JsonArray nested,
         String name, String path)
     {
-        if (!scalar.has(VALUE) && !scalar.has(KEY_VALUES) && (nested == null || nested.isEmpty()))
+        if (!scalar.has(DcsWriter.KEY_VALUE) && !scalar.has(KEY_VALUES) && (nested == null || nested.isEmpty()))
             return APPEARANCE_KEY + name + "' needs a value or nestedParameterValues. Pass a typed value or nested items.";
         if (scalar.has(KEY_VALUES))
         {
             JsonArray values = array(scalar, KEY_VALUES, path);
             if (values == null) return parseScratch().arrayError;
-            if (scalar.has(VALUE) || values.size() != 1)
+            if (scalar.has(DcsWriter.KEY_VALUE) || values.size() != 1)
                 return APPEARANCE_KEY + name + "' needs exactly one value. Use value or a one-element values array.";
-            scalar.add(VALUE, values.get(0));
+            scalar.add(DcsWriter.KEY_VALUE, values.get(0));
             scalar.remove(KEY_VALUES);
         }
         return null;
