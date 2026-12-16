@@ -36,7 +36,6 @@ import com.google.gson.JsonObject;
  */
 public final class XdtoStructureReader
 {
-    private static final String OBJECT_TYPE = "ObjectType"; //$NON-NLS-1$
     private static final String VALUE_TYPE = "ValueType"; //$NON-NLS-1$
 
     /** Shared Markdown table column header: a member's programmatic name. */
@@ -102,7 +101,7 @@ public final class XdtoStructureReader
         if (parts.length == 2 && !parts[1].isEmpty())
         {
             String name = parts[1];
-            if (OBJECT_TYPE.equalsIgnoreCase(parts[0]))
+            if (XdtoWriter.KIND_OBJECT_TYPE.equalsIgnoreCase(parts[0]))
             {
                 if (name.startsWith("\"")) //$NON-NLS-1$
                 {
@@ -236,7 +235,7 @@ public final class XdtoStructureReader
         int index = Math.max(0, offset);
         if (index < pkg.getObjects().size())
         {
-            return memberAddress(fqn, OBJECT_TYPE, pkg.getObjects().get(index).getName());
+            return memberAddress(fqn, XdtoWriter.KIND_OBJECT_TYPE, pkg.getObjects().get(index).getName());
         }
         index -= pkg.getObjects().size();
         if (index < pkg.getProperties().size())
@@ -312,7 +311,7 @@ public final class XdtoStructureReader
         {
             renderObjectType(sb, type, List.of());
             renderMemberSummary(sb, "Properties", type.getProperties().size(), //$NON-NLS-1$
-                memberAddress(fqn, OBJECT_TYPE, type.getName()));
+                memberAddress(fqn, XdtoWriter.KIND_OBJECT_TYPE, type.getName()));
         }
     }
 

@@ -19,8 +19,7 @@ import com.google.gson.JsonElement;
 final class PredefinedValueCode
 {
     private static final String CODE = "'code' "; //$NON-NLS-1$
-    private static final String CODE_MUST_BE_A_NON = " code must be a " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + "non-negative integer."; //$NON-NLS-1$
+    private static final String CODE_MUST_BE_NON_NEGATIVE = " code must be a non-negative integer."; //$NON-NLS-1$
 
     /**
      * Digit cap for a numeric code when the Catalog's {@code codeLength} is 0 (= unlimited): the
@@ -118,7 +117,7 @@ final class PredefinedValueCode
         catch (NumberFormatException e)
         {
             // Valid JSON, but its exponent is outside BigDecimal's int scale (e.g. 1e2147483648).
-            return CODE + code + " is out of range; a numeric " + ownerKind + CODE_MUST_BE_A_NON; //$NON-NLS-1$
+            return CODE + code + " is out of range; a numeric " + ownerKind + CODE_MUST_BE_NON_NEGATIVE; //$NON-NLS-1$
         }
         String error = validateNumericCode(bd, codeLength, ownerKind, ownerName);
         if (error != null)
@@ -140,7 +139,7 @@ final class PredefinedValueCode
     {
         if (bd.signum() < 0)
         {
-            return CODE + bd + " is negative; a numeric " + ownerKind + CODE_MUST_BE_A_NON; //$NON-NLS-1$
+            return CODE + bd + " is negative; a numeric " + ownerKind + CODE_MUST_BE_NON_NEGATIVE; //$NON-NLS-1$
         }
         // Digit-count math on precision/scale - NEVER materialize the integer (toBigInteger/
         // toPlainString on e.g. 1e100000000 would expand a tiny request into a gigabyte), and
@@ -164,7 +163,7 @@ final class PredefinedValueCode
             BigDecimal stripped = bd.stripTrailingZeros();
             if (stripped.scale() > 0)
             {
-                return CODE + bd + " has a fractional part; a numeric " + ownerKind + CODE_MUST_BE_A_NON; //$NON-NLS-1$
+                return CODE + bd + " has a fractional part; a numeric " + ownerKind + CODE_MUST_BE_NON_NEGATIVE; //$NON-NLS-1$
             }
             digitCount = (long)stripped.precision() - stripped.scale();
         }

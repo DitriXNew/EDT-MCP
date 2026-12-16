@@ -25,7 +25,6 @@ import com.google.gson.JsonParser;
 public final class MetadataDeleteBatch
 {
     private static final String FORCE = "force";
-    private static final String INVALID_NOW = "invalidNow";
     private static final String UNSUPPORTED_BATCH = "unsupportedBatch";
     private static final String OPERATION_INDEX = "operationIndex";
     private static final String REASON = "reason";
@@ -68,32 +67,32 @@ public final class MetadataDeleteBatch
         {
             if (!KEYS.contains(key))
             {
-                batch.error(-1, INVALID_NOW, "Parameter '" + key
+                batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "Parameter '" + key
                     + "' is not supported in a batch. Pass operations instead of fqn; omit timeout.");
             }
         }
         String project = JsonUtils.extractStringArgument(params, "projectName");
         if (project == null || project.isBlank())
         {
-            batch.error(-1, INVALID_NOW, "Provide a non-empty projectName.");
+            batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "Provide a non-empty projectName.");
         }
         for (String key : List.of(ATOMIC, "confirm", FORCE))
         {
             if (params.containsKey(key) && !"true".equals(params.get(key)) && !"false".equals(params.get(key)))
             {
-                batch.error(-1, INVALID_NOW, "Parameter '" + key + "' must be a boolean; pass true or false.");
+                batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "Parameter '" + key + "' must be a boolean; pass true or false.");
             }
         }
         String waitError = WriteReadinessWait.invalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
         if (waitError != null)
         {
-            batch.error(-1, INVALID_NOW, waitError);
+            batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, waitError);
         }
         String waitSecondsError = WriteReadinessWait.waitSecondsInvalidMessage(params,
             MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
         if (waitError == null && waitSecondsError != null)
         {
-            batch.error(-1, INVALID_NOW, waitSecondsError);
+            batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, waitSecondsError);
         }
         if ("false".equals(params.get(ATOMIC)) || "true".equals(params.get(FORCE)))
         {
@@ -106,7 +105,7 @@ public final class MetadataDeleteBatch
             if (!input.isJsonArray() || input.getAsJsonArray().isEmpty()
                 || input.getAsJsonArray().size() > MAX_OPERATIONS)
             {
-                batch.error(-1, INVALID_NOW, "operations must be an array of 1..100 {action:'delete', fqn:'...'} objects.");
+                batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "operations must be an array of 1..100 {action:'delete', fqn:'...'} objects.");
                 return batch;
             }
             int index = 0;
@@ -114,7 +113,7 @@ public final class MetadataDeleteBatch
             {
                 if (!item.isJsonObject())
                 {
-                    batch.error(index, INVALID_NOW, "operations[" + index + "] must be an object with action and fqn.");
+                    batch.error(index, MetadataBatchVirtualState.INVALID_NOW, "operations[" + index + "] must be an object with action and fqn.");
                 }
                 else
                 {
@@ -125,7 +124,7 @@ public final class MetadataDeleteBatch
         }
         catch (RuntimeException e)
         {
-            batch.error(-1, INVALID_NOW, "Cannot parse operations. Pass a JSON array of {action:'delete', fqn:'...'} objects.");
+            batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "Cannot parse operations. Pass a JSON array of {action:'delete', fqn:'...'} objects.");
         }
         return batch;
     }
@@ -136,7 +135,7 @@ public final class MetadataDeleteBatch
         {
             if (!Set.of(McpKeys.ACTION, "fqn").contains(key))
             {
-                error(index, INVALID_NOW, "Unknown operation parameter '" + key + "'. Use only action and fqn.");
+                error(index, MetadataBatchVirtualState.INVALID_NOW, "Unknown operation parameter '" + key + "'. Use only action and fqn.");
             }
         }
         if (!"delete".equals(string(item.get(McpKeys.ACTION))))
@@ -151,7 +150,7 @@ public final class MetadataDeleteBatch
         }
         if (fqn == null || fqn.isBlank())
         {
-            error(index, INVALID_NOW, "Provide a non-empty string fqn for operations[" + index + "].");
+            error(index, MetadataBatchVirtualState.INVALID_NOW, "Provide a non-empty string fqn for operations[" + index + "].");
             return;
         }
         try
@@ -173,7 +172,7 @@ public final class MetadataDeleteBatch
         }
         catch (RuntimeException e)
         {
-            error(index, INVALID_NOW, "Invalid fqn '" + fqn + "'. Use get_metadata_details to find a form member address.");
+            error(index, MetadataBatchVirtualState.INVALID_NOW, "Invalid fqn '" + fqn + "'. Use get_metadata_details to find a form member address.");
         }
     }
 

@@ -619,7 +619,6 @@ public class MetadataReferenceService
          */
         public String identityPath;
 
-
         /** Constructor for metadata references. */
         public ReferenceInfo(String category, String sourcePath, String feature, IBmObject sourceObject)
         {

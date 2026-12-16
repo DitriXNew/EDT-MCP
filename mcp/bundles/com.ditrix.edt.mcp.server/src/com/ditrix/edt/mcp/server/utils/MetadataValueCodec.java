@@ -44,7 +44,6 @@ import com.google.gson.JsonParser;
 public final class MetadataValueCodec
 {
     private static final String FIXED_ARRAY = "fixedArray";
-    private static final String VALUE = "value";
     private static final String VALUES = "values";
 
     private MetadataValueCodec() { }
@@ -73,7 +72,7 @@ public final class MetadataValueCodec
                 for (Plan item : values) array.getValues().add(item.create(tx));
                 return array;
             }
-            return ScalarValueCodec.parse(JsonParser.parseString(scalarJson).getAsJsonObject(), VALUE);
+            return ScalarValueCodec.parse(JsonParser.parseString(scalarJson).getAsJsonObject(), "value");
         }
     }
 
@@ -82,14 +81,14 @@ public final class MetadataValueCodec
         if (raw == null || !raw.isJsonObject())
             throw ScalarValueCodec.bad(path, String.valueOf(raw), "Pass a ValueSpec object with 'kind'.");
         JsonObject object = raw.getAsJsonObject();
-        String kind = ScalarValueCodec.string(object.get("kind"), path + ".kind");
+        String kind = ScalarValueCodec.string(object.get(ScalarValueCodec.KEY_KIND), path + ".kind");
         if (ScalarValueCodec.supports(kind))
         {
             ScalarValueCodec.parse(object, path);
             return new Plan(kind, object.toString(), null, List.of());
         }
         String unknown = JsonUtils.unknownMemberError(object, path,
-            "ref".equals(kind) ? new String[] { "kind", "ref" } : new String[] { "kind", VALUES });
+            "ref".equals(kind) ? new String[] { ScalarValueCodec.KEY_KIND, "ref" } : new String[] { ScalarValueCodec.KEY_KIND, VALUES });
         if (unknown != null) throw new IllegalArgumentException(unknown);
         return parseReferenceOrArray(path, resolver, object, kind);
     }
@@ -235,12 +234,12 @@ public final class MetadataValueCodec
             if (canonical == null && target instanceof MdObject)
                 canonical = MetadataNodeResolver.addressOf((MdObject)target);
             if (canonical == null) throw new IllegalStateException("Cannot read the stored reference; retry after indexing.");
-            result.addProperty("kind", "ref");
+            result.addProperty(ScalarValueCodec.KEY_KIND, "ref");
             result.addProperty("ref", canonical);
         }
         else if (value instanceof FixedArrayValue array)
         {
-            result.addProperty("kind", FIXED_ARRAY);
+            result.addProperty(ScalarValueCodec.KEY_KIND, FIXED_ARRAY);
             JsonArray values = new JsonArray();
             for (Value item : array.getValues()) values.add(render(item, unwrap));
             result.add(VALUES, values);
@@ -248,14 +247,26 @@ public final class MetadataValueCodec
         else if (value instanceof StringValue string)
         {
             // EDT stores an empty string fill value as a null value; render what the writer accepts.
-            result.addProperty("kind", "string");
-            result.addProperty(VALUE, string.getValue() == null ? "" : string.getValue());
+            result.addProperty(ScalarValueCodec.KEY_KIND, "string");
+            result.addProperty(ScalarValueCodec.KEY_VALUE, string.getValue() == null ? "" : string.getValue());
         }
-        else if (value instanceof NumberValue number) { result.addProperty("kind", "number"); result.addProperty(VALUE, number.getValue()); }
-        else if (value instanceof BooleanValue bool) { result.addProperty("kind", "boolean"); result.addProperty(VALUE, bool.isValue()); }
-        else if (value instanceof DateValue date) { result.addProperty("kind", "date"); result.addProperty(VALUE, date.getValue().toString()); }
-        else if (value instanceof UndefinedValue) result.addProperty("kind", "undefined");
-        else if (value instanceof NullValue) result.addProperty("kind", "null");
+        else if (value instanceof NumberValue number)
+        {
+            result.addProperty(ScalarValueCodec.KEY_KIND, "number");
+            result.addProperty(ScalarValueCodec.KEY_VALUE, number.getValue());
+        }
+        else if (value instanceof BooleanValue bool)
+        {
+            result.addProperty(ScalarValueCodec.KEY_KIND, "boolean");
+            result.addProperty(ScalarValueCodec.KEY_VALUE, bool.isValue());
+        }
+        else if (value instanceof DateValue date)
+        {
+            result.addProperty(ScalarValueCodec.KEY_KIND, "date");
+            result.addProperty(ScalarValueCodec.KEY_VALUE, date.getValue().toString());
+        }
+        else if (value instanceof UndefinedValue) result.addProperty(ScalarValueCodec.KEY_KIND, "undefined");
+        else if (value instanceof NullValue) result.addProperty(ScalarValueCodec.KEY_KIND, "null");
         else throw new IllegalStateException("Cannot render stored Value kind " + value.eClass().getName());
         return result;
     }
