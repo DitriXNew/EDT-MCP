@@ -622,6 +622,30 @@ public class CleanRestartEpochTest
         assertNull(CleanRestartLifecycle.origin(context, ServiceState.STOPPED));
     }
 
+    /** The context is EDT's object: our entries are written and read without waiting on its monitor (java:S2445). */
+    @Test public void contextEntriesDoNotWaitOnTheEdtContextMonitor() throws Exception
+    {
+        IDtProject project = mock(IDtProject.class);
+        var context = new ProjectContext(project);
+        ExecutorService other = Executors.newSingleThreadExecutor();
+        try
+        {
+            synchronized (context)
+            {
+                var entries = other.submit(() -> {
+                    new CleanRestartLifecycle().disposing(context); // Outside a restart job: recorded as foreign.
+                    assertNull(CleanRestartLifecycle.origin(context, ServiceState.STOPPED));
+                    return CleanRestartEpoch.recoveryRequest(context);
+                });
+                assertNull(entries.get(10, TimeUnit.SECONDS));
+            }
+        }
+        finally
+        {
+            other.shutdownNow();
+        }
+    }
+
     @Test public void aFailedJobNeedsBothHalvesFromThatJobAndItsOwnDone()
     {
         for (boolean ownStop : new boolean[] {false, true})

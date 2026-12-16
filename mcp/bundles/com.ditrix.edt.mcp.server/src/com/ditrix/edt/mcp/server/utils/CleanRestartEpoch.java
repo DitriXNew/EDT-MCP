@@ -282,10 +282,7 @@ public class CleanRestartEpoch
 
     static Object recoveryRequest(ProjectContext context)
     {
-        synchronized (context)
-        {
-            return context.getCustomServiceContext(RECOVERY_REQUEST);
-        }
+        return CleanRestartLifecycle.customContext(context, RECOVERY_REQUEST);
     }
 
     /**

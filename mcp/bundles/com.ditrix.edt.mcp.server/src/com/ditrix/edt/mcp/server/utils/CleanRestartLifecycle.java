@@ -37,6 +37,12 @@ public final class CleanRestartLifecycle
 
     private static final Origin FOREIGN = new Origin(null);
 
+    /**
+     * Guards this plugin's reads and writes of a project context's custom service map. The context belongs to EDT,
+     * so its monitor is not ours to take; this lock is held only around the single map access.
+     */
+    private static final Object CONTEXT_LOCK = new Object();
+
     @LifecycleParticipant(phase = LifecyclePhase.DISPOSING)
     public void disposing(ProjectContext context)
     {
@@ -54,7 +60,7 @@ public final class CleanRestartLifecycle
         Job job = Job.getJobManager().currentJob();
         // A long-lived context must not retain the job and its entire batch of projects.
         Origin origin = job instanceof ProjectRestartJob ? new Origin(job) : FOREIGN;
-        synchronized (context)
+        synchronized (CONTEXT_LOCK)
         {
             context.putCustomServiceContext(key, origin);
         }
@@ -62,11 +68,7 @@ public final class CleanRestartLifecycle
 
     static Job origin(ProjectContext context, ServiceState state)
     {
-        Object origin;
-        synchronized (context)
-        {
-            origin = context.getCustomServiceContext(state == ServiceState.STARTED ? START : STOP);
-        }
+        Object origin = customContext(context, state == ServiceState.STARTED ? START : STOP);
         if (origin != null)
         {
             return origin instanceof Origin phase ? phase.get() : null;
@@ -76,6 +78,15 @@ public final class CleanRestartLifecycle
         Job current = Job.getJobManager().currentJob();
         return current instanceof ProjectRestartJob && inlineRestart(Thread.currentThread().getStackTrace(), state)
             ? current : null;
+    }
+
+    /** Reads one entry of the context's custom service map under {@link #CONTEXT_LOCK}. */
+    static Object customContext(ProjectContext context, String key)
+    {
+        synchronized (CONTEXT_LOCK)
+        {
+            return context.getCustomServiceContext(key);
+        }
     }
 
     static boolean inlineRestart(StackTraceElement[] stack, ServiceState state)
