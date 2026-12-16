@@ -390,8 +390,19 @@ public final class MetadataClonePlan
         {
             return null;
         }
-        String storage = location == null ? null : location.eIsProxy() ? "the source's storage"
-            : MetadataNodeResolver.resolvableAddressOf(location);
+        String storage;
+        if (location == null)
+        {
+            storage = null;
+        }
+        else if (location.eIsProxy())
+        {
+            storage = "the source's storage"; //$NON-NLS-1$
+        }
+        else
+        {
+            storage = MetadataNodeResolver.resolvableAddressOf(location);
+        }
         StringBuilder kept = new StringBuilder("the clone keeps ");
         if (location != null)
         {

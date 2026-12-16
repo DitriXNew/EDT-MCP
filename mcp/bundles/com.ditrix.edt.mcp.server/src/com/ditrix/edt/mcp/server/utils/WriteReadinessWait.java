@@ -170,16 +170,31 @@ public final class WriteReadinessWait
      */
     public static String refusal(String refusal, Outcome outcome, int waitSeconds)
     {
-        String base = refusal == null ? ToolResult.error("The project is not ready.").toJson() //$NON-NLS-1$
-            : ToolResult.isErrorPayload(refusal) ? refusal : ToolResult.error(refusal).toJson();
-        String note = outcome == Outcome.CANCELLED
-            ? "The job was cancelled (or ran out of its budget) while waiting for the project to become ready. " //$NON-NLS-1$
-                + McpConstants.NOTHING_RAN_RETRY_IS_SAFE
-            : outcome == Outcome.INTERRUPTED
-            ? "The wait for the project to become ready (" + KEY + "=" + waitSeconds //$NON-NLS-1$ //$NON-NLS-2$
-                + ") was interrupted. " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
-            : "Waited " + waitSeconds + " s (" + KEY + ") and the project is still not ready. " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String base;
+        if (refusal == null)
+        {
+            base = ToolResult.error("The project is not ready.").toJson(); //$NON-NLS-1$
+        }
+        else
+        {
+            base = ToolResult.isErrorPayload(refusal) ? refusal : ToolResult.error(refusal).toJson();
+        }
+        String note;
+        if (outcome == Outcome.CANCELLED)
+        {
+            note = "The job was cancelled (or ran out of its budget) while waiting for the project to become ready. " //$NON-NLS-1$
                 + McpConstants.NOTHING_RAN_RETRY_IS_SAFE;
+        }
+        else if (outcome == Outcome.INTERRUPTED)
+        {
+            note = "The wait for the project to become ready (" + KEY + "=" + waitSeconds //$NON-NLS-1$ //$NON-NLS-2$
+                + ") was interrupted. " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE; //$NON-NLS-1$
+        }
+        else
+        {
+            note = "Waited " + waitSeconds + " s (" + KEY + ") and the project is still not ready. " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + McpConstants.NOTHING_RAN_RETRY_IS_SAFE;
+        }
         return ToolResult.appendErrorNote(base, note);
     }
 }

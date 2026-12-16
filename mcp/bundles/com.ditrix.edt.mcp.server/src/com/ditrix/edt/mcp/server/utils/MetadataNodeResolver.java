@@ -592,10 +592,7 @@ public final class MetadataNodeResolver
             if (ref == null && unique)
             {
                 // Forms are addressable but deliberately excluded from the creation grammar.
-                String feature = current instanceof Subsystem
-                    && SubsystemUtils.parseSubsystemPath(fqn) != null ? "subsystems" //$NON-NLS-1$
-                    : i == parts.length - 2 && FormMemberAddress.parseFormPath(fqn) != null
-                        ? "forms" : null; //$NON-NLS-1$
+                String feature = addressOnlyFeature(current, fqn, i == parts.length - 2);
                 if (feature != null && current.eClass().getEStructuralFeature(feature) instanceof EReference member)
                 {
                     ref = member;
@@ -618,6 +615,16 @@ public final class MetadataNodeResolver
             current = child;
         }
         return new MetadataNode(current, owner, lastFeature, false);
+    }
+
+    /** The addressable member feature the creation grammar leaves out (subsystems, forms), or {@code null}. */
+    private static String addressOnlyFeature(MdObject current, String fqn, boolean lastPair)
+    {
+        if (current instanceof Subsystem && SubsystemUtils.parseSubsystemPath(fqn) != null)
+        {
+            return "subsystems"; //$NON-NLS-1$
+        }
+        return lastPair && FormMemberAddress.parseFormPath(fqn) != null ? "forms" : null; //$NON-NLS-1$
     }
 
     /**

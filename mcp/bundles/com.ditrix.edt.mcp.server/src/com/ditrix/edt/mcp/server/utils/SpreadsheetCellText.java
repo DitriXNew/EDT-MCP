@@ -20,7 +20,20 @@ final class SpreadsheetCellText
     {
         FillType fill = cell == null ? FillType.TEXT : fillType(document, cell.getFormatIndex());
         boolean parameter = fill == FillType.PARAMETER;
-        data.addProperty("type", parameter ? "parameter" : fill == FillType.TEMPLATE ? "template" : "text"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String type;
+        if (parameter)
+        {
+            type = "parameter"; //$NON-NLS-1$
+        }
+        else if (fill == FillType.TEMPLATE)
+        {
+            type = "template"; //$NON-NLS-1$
+        }
+        else
+        {
+            type = "text"; //$NON-NLS-1$
+        }
+        data.addProperty("type", type); //$NON-NLS-1$
         Text text = displayText(document, cell, fill);
         if (text != null && notEmpty(text.value()))
         {
@@ -36,7 +49,11 @@ final class SpreadsheetCellText
 
     static Text displayText(SpreadsheetDocument document, Cell cell, FillType fill)
     {
-        return cell == null ? null : fill == FillType.PARAMETER ? new Text(null, cell.getParameter())
+        if (cell == null)
+        {
+            return null;
+        }
+        return fill == FillType.PARAMETER ? new Text(null, cell.getParameter())
             : cellText(cell.getText(), document.getLanguageSettings());
     }
 

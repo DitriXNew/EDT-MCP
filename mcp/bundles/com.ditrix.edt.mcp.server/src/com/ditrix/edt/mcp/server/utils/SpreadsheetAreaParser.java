@@ -60,9 +60,12 @@ final class SpreadsheetAreaParser
 
     private static AreaType areaType(JsonElement typeToken)
     {
-        return typeToken == null || typeToken.isJsonNull() ? AreaType.RECTANGLE
-            : typeToken.isJsonPrimitive() && typeToken.getAsJsonPrimitive().isString()
-                ? AreaType.fromToken(typeToken.getAsString()) : null;
+        if (typeToken == null || typeToken.isJsonNull())
+        {
+            return AreaType.RECTANGLE;
+        }
+        return typeToken.isJsonPrimitive() && typeToken.getAsJsonPrimitive().isString()
+            ? AreaType.fromToken(typeToken.getAsString()) : null;
     }
 
     private static String parseRectangle(JsonObject entry, String where, String name, Plan plan)

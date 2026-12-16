@@ -1486,8 +1486,11 @@ public final class FormStructureReader
         }
         // The two kinds are told apart by the LABEL, not by a parenthesised suffix: this string
         // is escaped as a cell, so brackets would reach the caller as "\(standard\)".
-        return name.isEmpty() ? "" //$NON-NLS-1$
-            : (standard ? "standardCommand: " : "command: ") + name; //$NON-NLS-1$ //$NON-NLS-2$
+        if (name.isEmpty())
+        {
+            return ""; //$NON-NLS-1$
+        }
+        return (standard ? "standardCommand: " : "command: ") + name; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** Builds the {@code group: ...} extras from a group's {@code extInfo} (EClass + group + behavior). */

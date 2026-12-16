@@ -24,8 +24,11 @@ public final class MetadataRegistration
         if (projectName == null || file == null || container == null || fqn == null)
             return State.UNVERIFIABLE;
         Element root = readRoot(projectName, file, container);
-        return root == null ? State.UNVERIFIABLE
-            : containsRegistration(root, container, fqn) ? State.PRESENT : State.ABSENT;
+        if (root == null)
+        {
+            return State.UNVERIFIABLE;
+        }
+        return containsRegistration(root, container, fqn) ? State.PRESENT : State.ABSENT;
     }
 
     public static boolean verifyRename(String projectName, String oldFqn, String newFqn)
@@ -110,8 +113,15 @@ public final class MetadataRegistration
             // Subsystem registration is a reference, outside the generic containment-kind map.
             boolean subsystem = SubsystemUtils.isSubsystemTypeToken(remainder[i]);
             EReference reference = MetadataNodeResolver.childFeature(ownerType, remainder[i]);
-            String feature = subsystem ? "subsystems" //$NON-NLS-1$
-                : reference == null ? null : reference.getName();
+            String feature;
+            if (subsystem)
+            {
+                feature = "subsystems"; //$NON-NLS-1$
+            }
+            else
+            {
+                feature = reference == null ? null : reference.getName();
+            }
             if (feature == null)
             {
                 return false;

@@ -363,9 +363,9 @@ public final class DesignerCommand
     @Override
     public String toString()
     {
+        String whole = wholeConfiguration ? ", whole configuration" : ""; //$NON-NLS-1$ //$NON-NLS-2$
         return "DesignerCommand[" + operation.designerSwitch() //$NON-NLS-1$
-            + (objects == null ? (wholeConfiguration ? ", whole configuration" : "") //$NON-NLS-1$ //$NON-NLS-2$
-                : ", objects=" + objects.size()) //$NON-NLS-1$
+            + (objects == null ? whole : ", objects=" + objects.size()) //$NON-NLS-1$
             + "]"; //$NON-NLS-1$
     }
 }

@@ -281,7 +281,18 @@ public final class MetadataDeleteBatch
             String reason = string(result.get("reason"));
             if (reason == null)
             {
-                reason = committed ? "failedAfterCommit" : unknown ? "batchOutcomeUnknown" : "batchRefused";
+                if (committed)
+                {
+                    reason = "failedAfterCommit"; //$NON-NLS-1$
+                }
+                else if (unknown)
+                {
+                    reason = "batchOutcomeUnknown"; //$NON-NLS-1$
+                }
+                else
+                {
+                    reason = "batchRefused"; //$NON-NLS-1$
+                }
             }
             String message = string(result.get("error"));
             result.add("failedOperation", GsonProvider.get().toJsonTree(

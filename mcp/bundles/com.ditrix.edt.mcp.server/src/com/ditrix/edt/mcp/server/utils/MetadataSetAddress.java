@@ -30,7 +30,11 @@ record MetadataSetAddress(MetadataSetLinks links)
             return name(copy);
         }
         String name = name(original);
-        return name == null ? null : original instanceof MdObject ? links.rename.name(name) : links.rename.text(name);
+        if (name == null)
+        {
+            return null;
+        }
+        return original instanceof MdObject ? links.rename.name(name) : links.rename.text(name);
     }
 
     /**
@@ -71,7 +75,11 @@ record MetadataSetAddress(MetadataSetLinks links)
         {
             root = links.resolve.apply(address(links.sourceNamespace, top, null));
         }
-        return known ? steps.get(0).feature().getEContainingClass() : root == null ? null : root.eClass();
+        if (known)
+        {
+            return steps.get(0).feature().getEContainingClass();
+        }
+        return root == null ? null : root.eClass();
     }
 
     private EClass append(StringBuilder result, String top, String path, String segment, Step step, EClass type, boolean last)
@@ -97,8 +105,15 @@ record MetadataSetAddress(MetadataSetLinks links)
 
     private static EReference reference(String top, String path, Step step, EClass type, String feature)
     {
-        EStructuralFeature structural = step != null ? step.feature()
-            : type == null ? null : type.getEStructuralFeature(feature);
+        EStructuralFeature structural;
+        if (step != null)
+        {
+            structural = step.feature();
+        }
+        else
+        {
+            structural = type == null ? null : type.getEStructuralFeature(feature);
+        }
         if (!(structural instanceof EReference reference))
         {
             throw new IllegalStateException("Cannot rebuild clone address '" + top + "#" + path

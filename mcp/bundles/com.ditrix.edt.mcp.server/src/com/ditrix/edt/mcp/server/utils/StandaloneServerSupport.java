@@ -216,9 +216,7 @@ public final class StandaloneServerSupport
             {
                 if (bounded.isSuccess())
                 {
-                    failure = status == null
-                        ? "EDT returned no status from the standalone-server start" //$NON-NLS-1$
-                        : status.isOK() ? null : PlatformFailures.describeStatus(status);
+                    failure = statusFailure(status);
                 }
                 else
                 {
@@ -232,6 +230,16 @@ public final class StandaloneServerSupport
             String note = InfobaseAuthDialogSuppressor.accessSettingsDialogFailureNote(
                 accessDialogsBefore, accessDialogsAfter);
             return note.isEmpty() ? failure : failure + " " + note; //$NON-NLS-1$
+        }
+
+        /** The failure a completed start's status reports, or {@code null} when the status is OK. */
+        private static String statusFailure(IStatus status)
+        {
+            if (status == null)
+            {
+                return "EDT returned no status from the standalone-server start"; //$NON-NLS-1$
+            }
+            return status.isOK() ? null : PlatformFailures.describeStatus(status);
         }
     }
 
