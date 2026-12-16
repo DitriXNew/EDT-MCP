@@ -18,8 +18,6 @@ import com.ditrix.edt.mcp.server.utils.DcsAddress.SegmentKind;
 /** Decides when a decoded DCS pointer segment denotes an index or a natural key. */
 public final class DcsPointerSegments
 {
-    private static final String ITEMS = "items"; //$NON-NLS-1$
-
     private final List<String> segments;
     private final List<SegmentKind> segmentKinds;
 
@@ -118,12 +116,12 @@ public final class DcsPointerSegments
         }
         String collection = segments.get(position - 1);
         return NATURAL_KEY_COLLECTIONS.contains(collection)
-            || ITEMS.equals(collection) && !isStrictIndexPosition(segments, position);
+            || DcsWriter.KEY_ITEMS.equals(collection) && !isStrictIndexPosition(segments, position);
     }
 
     static boolean isFlexibleIndexPosition(List<String> segments, int position)
     {
-        return position > 0 && ITEMS.equals(segments.get(position - 1))
+        return position > 0 && DcsWriter.KEY_ITEMS.equals(segments.get(position - 1))
             && !isStrictIndexPosition(segments, position);
     }
 
@@ -139,7 +137,7 @@ public final class DcsPointerSegments
         {
             return true;
         }
-        if (!ITEMS.equals(collection))
+        if (!DcsWriter.KEY_ITEMS.equals(collection))
         {
             return false;
         }

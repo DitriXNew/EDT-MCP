@@ -26,9 +26,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 /** Models the EDT property dependencies of standard field availability. */
 final class FieldAvailability
 {
-    private static final String DESCRIPTION = "Description"; //$NON-NLS-1$
-    private static final String NUMBER = "Number"; //$NON-NLS-1$
-
     private FieldAvailability() { }
 
     /**
@@ -76,31 +73,31 @@ final class FieldAvailability
         List<Availability> rules = new ArrayList<>();
         rules.add(aboveZero(MdClassPackage.Literals.CATALOG, "Code", both, false, //$NON-NLS-1$
             MdClassPackage.Literals.CATALOG__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.CATALOG, DESCRIPTION, both, false,
+        rules.add(aboveZero(MdClassPackage.Literals.CATALOG, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.CATALOG__DESCRIPTION_LENGTH));
         rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES, "Code", both, false, //$NON-NLS-1$
             MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES, DESCRIPTION, both, false,
+        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES__DESCRIPTION_LENGTH));
         rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_ACCOUNTS, "Code", both, false, //$NON-NLS-1$
             MdClassPackage.Literals.CHART_OF_ACCOUNTS__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_ACCOUNTS, DESCRIPTION, both, false,
+        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_ACCOUNTS, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.CHART_OF_ACCOUNTS__DESCRIPTION_LENGTH));
         rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES, "Code", both, false, //$NON-NLS-1$
             MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES, DESCRIPTION, both, false,
+        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES__DESCRIPTION_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.TASK, DESCRIPTION, both, false,
+        rules.add(aboveZero(MdClassPackage.Literals.TASK, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.TASK__DESCRIPTION_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.DOCUMENT, NUMBER, both, false,
+        rules.add(aboveZero(MdClassPackage.Literals.DOCUMENT, FormModelNames.EN_DOCUMENT_NUMBER, both, false,
             MdClassPackage.Literals.DOCUMENT__NUMBER_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.BUSINESS_PROCESS, NUMBER, both, false,
+        rules.add(aboveZero(MdClassPackage.Literals.BUSINESS_PROCESS, FormModelNames.EN_DOCUMENT_NUMBER, both, false,
             MdClassPackage.Literals.BUSINESS_PROCESS__NUMBER_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.TASK, NUMBER, both, false,
+        rules.add(aboveZero(MdClassPackage.Literals.TASK, FormModelNames.EN_DOCUMENT_NUMBER, both, false,
             MdClassPackage.Literals.TASK__NUMBER_LENGTH));
         rules.add(aboveZero(MdClassPackage.Literals.EXCHANGE_PLAN, "Code", dataLock, true, //$NON-NLS-1$
             MdClassPackage.Literals.EXCHANGE_PLAN__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.EXCHANGE_PLAN, DESCRIPTION, dataLock, true,
+        rules.add(aboveZero(MdClassPackage.Literals.EXCHANGE_PLAN, FormModelNames.EN_CATALOG_DESCRIPTION, dataLock, true,
             MdClassPackage.Literals.EXCHANGE_PLAN__DESCRIPTION_LENGTH));
         rules.add(whileSet(MdClassPackage.Literals.CATALOG, "Parent", dataLock, //$NON-NLS-1$
             MdClassPackage.Literals.CATALOG__HIERARCHICAL));

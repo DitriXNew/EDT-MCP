@@ -15,7 +15,7 @@ final class CommandNames
 {
     private CommandNames() { }
 
-    private static final String STANDARD_COMMAND_TOKEN = "StandardCommand"; //$NON-NLS-1$
+    static final String STANDARD_COMMAND_TOKEN = "StandardCommand"; //$NON-NLS-1$
 
     private static final Set<String> STANDARD_COMMAND_TOKENS = new LinkedHashSet<>(java.util.Arrays.asList(
         "standardcommand", "standardcommands", //$NON-NLS-1$ //$NON-NLS-2$

@@ -23,7 +23,7 @@ import com.google.gson.JsonObject;
 /** Routes root and addressed settings members to their writers. */
 final class DcsSettingsBody
 {
-    private static final String DATA_PARAMETERS = "dataParameters"; //$NON-NLS-1$
+    static final String DATA_PARAMETERS = "dataParameters"; //$NON-NLS-1$
 
     private DcsSettingsBody() {}
 

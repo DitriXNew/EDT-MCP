@@ -26,7 +26,6 @@ import com.ditrix.edt.mcp.server.utils.DcsTargetResolver.TargetKind;
 /** Selects the renderer for an addressed schema, form, list or settings node. */
 final class DcsReadNode
 {
-    private static final String CONDITIONAL_APPEARANCE = "conditionalAppearance"; //$NON-NLS-1$
     private static final String TYPE = "Type '"; //$NON-NLS-1$
 
     private DcsReadNode() {}
@@ -36,9 +35,9 @@ final class DcsReadNode
     {
         if (kind == TargetKind.FORM)
         {
-            if (!CONDITIONAL_APPEARANCE.equals(type))
+            if (!DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE.equals(type))
             {
-                return typeMismatch(type, CONDITIONAL_APPEARANCE, canonicalRoot);
+                return typeMismatch(type, DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE, canonicalRoot);
             }
             return Result.success(renderFormConditionalAppearance(canonicalRoot, root,
                 language, DcsReadPages.characterPageLimit(limit, maxPageChars), offset, maxPageChars));
@@ -118,7 +117,7 @@ final class DcsReadNode
             DcsSettingsOutline.appendObjectOutline(result, appearance, address, 0, language);
             full = result.toString();
         }
-        return DcsReadPages.renderTextPage(address, CONDITIONAL_APPEARANCE, full, limit, offset, false,
+        return DcsReadPages.renderTextPage(address, DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE, full, limit, offset, false,
             maxPageChars);
     }
 

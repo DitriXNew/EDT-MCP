@@ -31,7 +31,6 @@ import com.google.gson.JsonObject;
 /** Writes selected fields and nested groups on a detached settings tree. */
 final class DcsSelectionWriter
 {
-    private static final String SELECTION = "selection"; //$NON-NLS-1$
     private static final String ITEMS = "/items"; //$NON-NLS-1$
     private static final String ITEMS_2 = "/items/"; //$NON-NLS-1$
 
@@ -40,9 +39,9 @@ final class DcsSelectionWriter
     static String applyMember(SettingsAccess owner, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, String path)
     {
-        if (body.has(SELECTION))
+        if (body.has(DcsSettingsWriter.TYPE_SELECTION))
         {
-            JsonObject value = object(body, SELECTION, path);
+            JsonObject value = object(body, DcsSettingsWriter.TYPE_SELECTION, path);
             if (value == null)
             {
                 return parseScratch().objectError;
@@ -78,7 +77,7 @@ final class DcsSelectionWriter
             }
             holder = DcsFactory.eINSTANCE.createDataCompositionSelectedFields();
         }
-        String error = applySelectionPath(holder, path, body, action, languages, SELECTION);
+        String error = applySelectionPath(holder, path, body, action, languages, DcsSettingsWriter.TYPE_SELECTION);
         if (error == null)
         {
             owner.selection(holder);

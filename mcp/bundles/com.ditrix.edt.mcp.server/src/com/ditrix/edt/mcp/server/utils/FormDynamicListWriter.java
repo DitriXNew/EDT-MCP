@@ -27,7 +27,7 @@ public final class FormDynamicListWriter
     }
 
     /** The dynamic list's main table - a DbViewDef reference (resolved from an object FQN). */
-    private static final String FEATURE_MAIN_TABLE = "mainTable"; //$NON-NLS-1$
+    static final String FEATURE_MAIN_TABLE = "mainTable"; //$NON-NLS-1$
     /** "Dynamic data reading" - the designer enables it for a new dynamic list. */
     private static final String FEATURE_DYNAMIC_DATA_READ = "dynamicDataRead"; //$NON-NLS-1$
     private static final String FEATURE_AUTO_FILL_AVAILABLE_FIELDS = "autoFillAvailableFields"; //$NON-NLS-1$

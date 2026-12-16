@@ -29,7 +29,6 @@ import com.google.gson.JsonObject;
 final class DcsSchemaSettings
 {
     private static final String DEFAULT_SETTINGS = "defaultSettings"; //$NON-NLS-1$
-    private static final String VARIANTS = "variants"; //$NON-NLS-1$
     private static final String SCHEMA_SETTINGS_BODY = "schema settings body"; //$NON-NLS-1$
 
     private DcsSchemaSettings() {}
@@ -84,9 +83,9 @@ final class DcsSchemaSettings
             defaultSettings = planned.settings();
             defaultTouched = true;
         }
-        if (body.has(VARIANTS))
+        if (body.has(DcsReadFeatures.FEATURE_VARIANTS))
         {
-            JsonArray array = array(body, VARIANTS, SCHEMA_SETTINGS_BODY);
+            JsonArray array = array(body, DcsReadFeatures.FEATURE_VARIANTS, SCHEMA_SETTINGS_BODY);
             if (array == null)
             {
                 return SchemaResult.failure(parseScratch().arrayError);
@@ -133,7 +132,7 @@ final class DcsSchemaSettings
         }
         for (int i = 0; i < array.size(); i++)
         {
-            JsonObject variantBody = arrayObject(array, i, VARIANTS);
+            JsonObject variantBody = arrayObject(array, i, DcsReadFeatures.FEATURE_VARIANTS);
             if (variantBody == null)
             {
                 return parseScratch().arrayObjectError;
@@ -156,7 +155,7 @@ final class DcsSchemaSettings
                 + address + "'. Remove the '#/...' fragment."; //$NON-NLS-1$
         }
         return JsonUtils.unknownMemberError(body, SCHEMA_SETTINGS_BODY,
-            DEFAULT_SETTINGS, VARIANTS);
+            DEFAULT_SETTINGS, DcsReadFeatures.FEATURE_VARIANTS);
     }
 
     private static SchemaResult planSchemaChild(DataCompositionSchema schema, String action, String type,

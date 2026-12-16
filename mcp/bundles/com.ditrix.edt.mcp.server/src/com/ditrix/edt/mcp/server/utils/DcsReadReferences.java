@@ -26,8 +26,6 @@ import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaDataSetQuery;
 /** Collects canonical schema references, including links and hierarchy parameters. */
 final class DcsReadReferences
 {
-    private static final String PARAMETER = "parameter"; //$NON-NLS-1$
-
     private DcsReadReferences() {}
 
     static void collectReferences(EObject object, String address, String kind,
@@ -39,7 +37,7 @@ final class DcsReadReferences
         collectOwnerReferences(object, address, kind, identity, result);
         // Expressions name fields by data path and parameters as '&Name'. Query text names only
         // parameters in this identity surface; query source/alias tokens are not DCS field nodes.
-        if (fieldReferenceKind(kind) || PARAMETER.equals(kind))
+        if (fieldReferenceKind(kind) || DcsWriter.KEY_PARAMETER.equals(kind))
         {
             DcsExpressionReferences.collectTextReferences(object, address, kind, identity, result);
         }
@@ -62,7 +60,7 @@ final class DcsReadReferences
         {
             result.add(parentAddress(address));
         }
-        if (PARAMETER.equals(kind) && object instanceof DataCompositionParameter
+        if (DcsWriter.KEY_PARAMETER.equals(kind) && object instanceof DataCompositionParameter
             && DcsExpressionReferences.sameIdentity(identity, ((DataCompositionParameter)object).getValue()))
         {
             result.add(parentAddress(address));
@@ -72,7 +70,7 @@ final class DcsReadReferences
     private static void collectLinkReferences(EObject object, String address, String kind, String identity,
         Set<String> result)
     {
-        if (PARAMETER.equals(kind) && object instanceof DataCompositionSchemaDataSetLink
+        if (DcsWriter.KEY_PARAMETER.equals(kind) && object instanceof DataCompositionSchemaDataSetLink
             && DcsExpressionReferences.sameIdentity(identity, ((DataCompositionSchemaDataSetLink)object).getParameter()))
         {
             result.add(address);
@@ -97,7 +95,7 @@ final class DcsReadReferences
                 (DataCompositionSchemaDataSetField)object;
             if (("dataSet".equals(kind) //$NON-NLS-1$
                 && DcsExpressionReferences.sameIdentity(identity, field.getInHierarchyDataSet()))
-                || (PARAMETER.equals(kind)
+                || (DcsWriter.KEY_PARAMETER.equals(kind)
                     && DcsExpressionReferences.sameIdentity(identity, field.getInHierarchyDataSetParameter())))
             {
                 result.add(address);

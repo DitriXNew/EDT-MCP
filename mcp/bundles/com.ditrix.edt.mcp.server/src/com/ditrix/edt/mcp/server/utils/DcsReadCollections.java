@@ -30,9 +30,6 @@ import com.ditrix.edt.mcp.server.utils.DcsTargetResolver.TargetKind;
 /** Enumerates root collections and field folders, including union descendants. */
 final class DcsReadCollections
 {
-    private static final String FIELDS = "fields"; //$NON-NLS-1$
-    private static final String DATA_SETS = "dataSets"; //$NON-NLS-1$
-
     private DcsReadCollections() {}
 
     static CollectionRef rootCollection(String rootFqn, TargetKind kind, EObject root,
@@ -44,7 +41,7 @@ final class DcsReadCollections
         }
         return switch (type)
         {
-            case "field" -> kind == TargetKind.DYNAMIC_LIST ? DcsSettingsCollections.directCollection(rootFqn, root, FIELDS) //$NON-NLS-1$
+            case "field" -> kind == TargetKind.DYNAMIC_LIST ? DcsSettingsCollections.directCollection(rootFqn, root, DcsWriter.KEY_FIELDS) //$NON-NLS-1$
                 : schemaFields(rootFqn, root);
             case "parameter" -> DcsSettingsCollections.directCollection(rootFqn, root, "parameters"); //$NON-NLS-1$ //$NON-NLS-2$
             case "calculatedField" -> DcsSettingsCollections.directCollection(rootFqn, root, "calculatedFields"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -82,7 +79,7 @@ final class DcsReadCollections
     private static CollectionRef schemaFields(String rootFqn, EObject root, boolean foldersOnly)
     {
         List<NodeRef> result = new ArrayList<>();
-        Object value = featureValue(root, DATA_SETS);
+        Object value = featureValue(root, DcsWriter.KEY_DATA_SETS);
         if (value instanceof List<?>)
         {
             List<?> dataSets = (List<?>)value;
@@ -93,12 +90,12 @@ final class DcsReadCollections
                 {
                     continue;
                 }
-                String dataSetSelector = selector(DATA_SETS, null, (EObject)dataSet, i);
-                String dataSetAddress = child(child(rootFqn, DATA_SETS), dataSetSelector);
+                String dataSetSelector = selector(DcsWriter.KEY_DATA_SETS, null, (EObject)dataSet, i);
+                String dataSetAddress = child(child(rootFqn, DcsWriter.KEY_DATA_SETS), dataSetSelector);
                 collectDataSetFields((EObject)dataSet, dataSetAddress, result, foldersOnly);
             }
         }
-        return CollectionRef.success(child(rootFqn, DATA_SETS), result);
+        return CollectionRef.success(child(rootFqn, DcsWriter.KEY_DATA_SETS), result);
     }
 
     private static void collectDataSetFields(EObject dataSet, String dataSetAddress,
@@ -106,7 +103,7 @@ final class DcsReadCollections
     {
         if (dataSet instanceof DataSet)
         {
-            collectFieldLevel((DataSet)dataSet, null, child(dataSetAddress, FIELDS),
+            collectFieldLevel((DataSet)dataSet, null, child(dataSetAddress, DcsWriter.KEY_FIELDS),
                 result, foldersOnly);
         }
         if (!(dataSet instanceof DataCompositionSchemaDataSetUnion))
@@ -142,16 +139,16 @@ final class DcsReadCollections
         for (int i = 0; i < fields.size(); i++)
         {
             DataSetField field = fields.get(i);
-            String address = child(collectionAddress, selector(FIELDS, owner, field, i));
+            String address = child(collectionAddress, selector(DcsWriter.KEY_FIELDS, owner, field, i));
             if (!foldersOnly || field instanceof DataCompositionSchemaDataSetFieldFolder)
             {
-                result.add(new NodeRef(field, address, FIELDS, owner,
+                result.add(new NodeRef(field, address, DcsWriter.KEY_FIELDS, owner,
                     Collections.<NodeRef>emptyList()));
             }
             if (field instanceof DataCompositionSchemaDataSetFieldFolder)
             {
                 collectFieldLevel(dataSet, (DataCompositionSchemaDataSetFieldFolder)field,
-                    child(address, FIELDS), result, foldersOnly);
+                    child(address, DcsWriter.KEY_FIELDS), result, foldersOnly);
             }
         }
     }

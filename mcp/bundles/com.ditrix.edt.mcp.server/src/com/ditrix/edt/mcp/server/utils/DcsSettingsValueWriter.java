@@ -31,8 +31,6 @@ import com.google.gson.JsonObject;
 /** Parses ValueSpec objects and routes values by their declared parameter types. */
 final class DcsSettingsValueWriter
 {
-    private static final String VALUE = "value"; //$NON-NLS-1$
-
     private DcsSettingsValueWriter() {}
 
     /** Maps a JSON value to the platform-declared parameter type for every typed parameter path. */
@@ -64,7 +62,7 @@ final class DcsSettingsValueWriter
                 : expected instanceof DateValue ? "date" : "string"; //$NON-NLS-1$ //$NON-NLS-2$
             JsonObject spec = new JsonObject();
             spec.addProperty(KEY_KIND, kind);
-            spec.add(VALUE, raw);
+            spec.add(DcsWriter.KEY_VALUE, raw);
             raw = spec;
         }
         ValueResult value = value(raw, path);
@@ -100,7 +98,7 @@ final class DcsSettingsValueWriter
                 + "' must be an object with 'kind' and 'value'."); //$NON-NLS-1$
         }
         JsonObject object = element.getAsJsonObject();
-        String members = JsonUtils.unknownMemberError(object, path, KEY_KIND, VALUE);
+        String members = JsonUtils.unknownMemberError(object, path, KEY_KIND, DcsWriter.KEY_VALUE);
         if (members != null)
         {
             return ValueResult.failure(members);
@@ -110,7 +108,7 @@ final class DcsSettingsValueWriter
         {
             return ValueResult.failure(parseScratch().stringError);
         }
-        JsonElement raw = object.get(VALUE);
+        JsonElement raw = object.get(DcsWriter.KEY_VALUE);
         try
         {
             if (isScalar(kind)) return ValueResult.success(ScalarValueCodec.parse(object, path));

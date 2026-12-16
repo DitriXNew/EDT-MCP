@@ -18,11 +18,6 @@ import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionSettings;
 /** Removes addressed holders, fields or parameters from a detached settings tree. */
 final class DcsSettingsRemoval
 {
-    private static final String SELECTION = "selection"; //$NON-NLS-1$
-    private static final String FILTER = "filter"; //$NON-NLS-1$
-    private static final String DATA_PARAMETERS = "dataParameters"; //$NON-NLS-1$
-    private static final String ORDER = "order"; //$NON-NLS-1$
-    private static final String CONDITIONAL_APPEARANCE = "conditionalAppearance"; //$NON-NLS-1$
     private static final String OUTPUT_PARAMETERS = "outputParameters"; //$NON-NLS-1$
     private static final String USER_FIELDS = "userFields"; //$NON-NLS-1$
 
@@ -56,11 +51,11 @@ final class DcsSettingsRemoval
     {
         switch (head)
         {
-            case SELECTION: settings.setSelection(null); return true;
-            case FILTER: settings.setFilter(null); return true;
-            case DATA_PARAMETERS: settings.setDataParameters(null); return true;
-            case ORDER: settings.setOrder(null); return true;
-            case CONDITIONAL_APPEARANCE: settings.setConditionalAppearance(null); return true;
+            case DcsSettingsWriter.TYPE_SELECTION: settings.setSelection(null); return true;
+            case DcsSettingsWriter.TYPE_FILTER: settings.setFilter(null); return true;
+            case DcsSettingsBody.DATA_PARAMETERS: settings.setDataParameters(null); return true;
+            case DcsSettingsWriter.TYPE_ORDER: settings.setOrder(null); return true;
+            case DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE: settings.setConditionalAppearance(null); return true;
             case OUTPUT_PARAMETERS: settings.setOutputParameters(null); return true;
             case USER_FIELDS: settings.setUserFields(null); return true;
             case KEY_ADDITIONAL_PROPERTIES: settings.setAdditionalProperties(null); return true;
@@ -71,10 +66,10 @@ final class DcsSettingsRemoval
     private static String removeParameterOrField(DataCompositionSettings settings, List<String> path,
         String type, String head, List<String> tail)
     {
-        if (DATA_PARAMETERS.equals(head))
+        if (DcsSettingsBody.DATA_PARAMETERS.equals(head))
         {
             return removeIndexed(settings.getDataParameters() == null ? null
-                : settings.getDataParameters().getItems(), tail, DATA_PARAMETERS);
+                : settings.getDataParameters().getItems(), tail, DcsSettingsBody.DATA_PARAMETERS);
         }
         if (OUTPUT_PARAMETERS.equals(head))
         {
@@ -85,9 +80,9 @@ final class DcsSettingsRemoval
         {
             return DcsUserFieldWriter.removeUserFieldsPath(settings.getUserFields(), tail, USER_FIELDS);
         }
-        if (FILTER.equals(head))
+        if (DcsSettingsWriter.TYPE_FILTER.equals(head))
         {
-            return DcsFilterWriter.removeFilterPath(settings.getFilter(), tail, FILTER);
+            return DcsFilterWriter.removeFilterPath(settings.getFilter(), tail, DcsSettingsWriter.TYPE_FILTER);
         }
         return "action='remove' cannot address settings path '" + String.join("/", path) //$NON-NLS-1$ //$NON-NLS-2$
             + "' for type='" + type + "'. Copy an exact node address from dcs action='get'."; //$NON-NLS-1$ //$NON-NLS-2$
@@ -96,19 +91,19 @@ final class DcsSettingsRemoval
     private static String removeSettingsChild(DataCompositionSettings settings, List<String> path,
         String type, String head, List<String> tail)
     {
-        if (SELECTION.equals(head))
+        if (DcsSettingsWriter.TYPE_SELECTION.equals(head))
         {
-            return DcsSelectionWriter.removeSelectionPath(settings.getSelection(), tail, SELECTION);
+            return DcsSelectionWriter.removeSelectionPath(settings.getSelection(), tail, DcsSettingsWriter.TYPE_SELECTION);
         }
-        if (ORDER.equals(head))
+        if (DcsSettingsWriter.TYPE_ORDER.equals(head))
         {
             return removeIndexed(settings.getOrder() == null ? null : settings.getOrder().getItems(),
-                tail, ORDER);
+                tail, DcsSettingsWriter.TYPE_ORDER);
         }
-        if (CONDITIONAL_APPEARANCE.equals(head))
+        if (DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE.equals(head))
         {
             return DcsConditionalAppearanceWriter.removeConditionalAppearancePath(settings.getConditionalAppearance(), tail,
-                CONDITIONAL_APPEARANCE);
+                DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE);
         }
         return removeParameterOrField(settings, path, type, head, tail);
     }
