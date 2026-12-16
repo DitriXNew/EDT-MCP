@@ -106,7 +106,7 @@ public final class SpreadsheetRenameRepair implements IRenameRefactoringContribu
         private final long ownerId;
         private final java.util.function.Function<IProject, Collection<IProject>> findDependents;
         private final List<IProject> planningDependents;
-        private volatile RefactoringSettings settings;
+        private final AtomicReference<RefactoringSettings> settings = new AtomicReference<>();
         private final AtomicBoolean attached = new AtomicBoolean();
         private final AtomicReference<List<Entry>> entries = new AtomicReference<>(List.of());
 
@@ -129,7 +129,7 @@ public final class SpreadsheetRenameRepair implements IRenameRefactoringContribu
 
         public boolean canRestore()
         {
-            return project != null && settings != null && attached.get()
+            return project != null && settings.get() != null && attached.get()
                 && checkedDependents(project, findDependents).isEmpty();
         }
 
@@ -145,9 +145,10 @@ public final class SpreadsheetRenameRepair implements IRenameRefactoringContribu
             {
                 CONSTRUCTING.remove();
             }
-            if (settings != null)
+            RefactoringSettings built = settings.get();
+            if (built != null)
             {
-                BUILDING.remove(settings, this);
+                BUILDING.remove(built, this);
             }
         }
     }
@@ -157,9 +158,8 @@ public final class SpreadsheetRenameRepair implements IRenameRefactoringContribu
         RefactoringStatus status)
     {
         Scope scope = CONSTRUCTING.get();
-        if (scope != null && scope.original == object && scope.settings == null)
+        if (scope != null && scope.original == object && scope.settings.compareAndSet(null, settings))
         {
-            scope.settings = settings;
             BUILDING.put(settings, scope);
         }
         return List.of();

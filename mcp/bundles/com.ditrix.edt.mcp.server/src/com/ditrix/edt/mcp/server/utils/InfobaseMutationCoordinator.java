@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -96,7 +97,7 @@ final class InfobaseMutationCoordinator
             }
             // A retry must not erase the previous tombstone if lookup/cleanup fails.
             next.removalStarted = previous != null && previous.removalStarted;
-            next.recoverySnapshot = previous == null ? null : previous.recoverySnapshot;
+            next.recoverySnapshot.set(previous == null ? null : previous.recoverySnapshot.get());
             return next;
         });
         return next;
@@ -106,7 +107,7 @@ final class InfobaseMutationCoordinator
     static InfobaseReference recoverySnapshot(UUID id)
     {
         Deletion state = DELETIONS.get(id);
-        var snapshot = state == null ? null : state.recoverySnapshot;
+        var snapshot = state == null ? null : state.recoverySnapshot.get();
         return snapshot == null ? null : EcoreUtil.copy(snapshot);
     }
 
@@ -115,7 +116,7 @@ final class InfobaseMutationCoordinator
         private final UUID id;
         private final AtomicBoolean active = new AtomicBoolean(true);
         private volatile boolean removalStarted;
-        private volatile InfobaseReference recoverySnapshot;
+        private final AtomicReference<InfobaseReference> recoverySnapshot = new AtomicReference<>();
         private boolean cleanupCompleted;
 
         private Deletion(UUID id)
@@ -143,9 +144,9 @@ final class InfobaseMutationCoordinator
             var snapshot = EcoreUtil.copy(reference);
             DELETIONS.compute(id, (key, current) -> {
                 Deletion target = current == null ? this : current;
-                if (!target.cleanupCompleted && (target == this || target.recoverySnapshot == null))
+                if (!target.cleanupCompleted && (target == this || target.recoverySnapshot.get() == null))
                 {
-                    target.recoverySnapshot = snapshot;
+                    target.recoverySnapshot.set(snapshot);
                 }
                 return target;
             });
@@ -157,7 +158,7 @@ final class InfobaseMutationCoordinator
                 if (current == this)
                 {
                     cleanupCompleted = true;
-                    recoverySnapshot = null;
+                    recoverySnapshot.set(null);
                 }
                 return current;
             });
@@ -185,7 +186,7 @@ final class InfobaseMutationCoordinator
             // Check and removal share the same map operation as observedAbsence: a late reload
             // either seals this claim before close, or reinstates an inactive tombstone afterward.
             DELETIONS.computeIfPresent(id, (key, current) ->
-                current == this && !removalStarted && recoverySnapshot == null ? null : current);
+                current == this && !removalStarted && recoverySnapshot.get() == null ? null : current);
             // Once deletion was attempted, retain a process-lifetime tombstone even if read-back
             // failed. Stale resolved applications must never recreate unreachable secure settings.
             // A new explicit cleanup may replace an inactive claim and verify/retry the same UUID.
