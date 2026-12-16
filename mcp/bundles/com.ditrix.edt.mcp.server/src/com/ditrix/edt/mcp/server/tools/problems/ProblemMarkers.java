@@ -325,7 +325,6 @@ final class ProblemMarkers
          * Whether this row carries the unresolved-location placeholder; counted only among the rows a page
          * really renders. {@code transient}: internal, never part of the structured {@code problems} payload.
          */
-        @SuppressWarnings("java:S2065") // transient is how Gson leaves a field out; this class is never serialized by Java
-        transient boolean presentationUnresolved;
+        transient boolean presentationUnresolved; // NOSONAR transient is how Gson leaves a field out; never Java-serialized
     }
 }
