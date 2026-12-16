@@ -2955,6 +2955,32 @@ public class KeywordSearchServiceTest
             assertEquals(Readiness.notIndexed, service.status().coverage().readiness());
         }
     }
+    @Test public void moduleLoadAssertionSkipsOnlyTheAffectedModule() throws Exception
+    {
+        var host = new Host(false);
+        host.onLoad = n -> {
+            if (n == 1) {
+                // ForkJoinTask can rethrow a message-less copy with the original assertion as its cause.
+                var failure = new AssertionError();
+                failure.initCause(new AssertionError("Missing BSL context"));
+                throw failure;
+            }
+        };
+        try (var service = new KeywordSearchService(host, temp.getRoot().toPath(), keywordSettings())) {
+            var job = service.await(service.start(), 30000);
+            assertEquals(job.errorMessage(), State.DONE, job.state());
+            var methods = service.status().coverage().sources().get(0);
+            assertEquals(1, methods.skipped());
+            assertTrue(methods.detail().contains("base/CommonModules/M0/Module.bsl"));
+            assertTrue(methods.detail().contains("Missing BSL context"));
+            assertEquals(39, service.search(request()).total());
+
+            assertEquals(State.DONE, service.await(service.start(), 30000).state());
+            assertEquals(0, service.status().coverage().sources().get(0).skipped());
+            assertEquals(40, service.search(request()).total());
+        }
+    }
+
     @Test public void rebuildSkipsOneBrokenModuleButPublishesOtherModulesReady() throws Exception
     {
         var host = new Host(false);
