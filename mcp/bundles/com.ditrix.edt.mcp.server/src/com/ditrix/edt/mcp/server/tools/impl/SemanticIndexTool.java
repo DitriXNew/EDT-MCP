@@ -15,6 +15,10 @@ import com.ditrix.edt.mcp.server.tools.semantic.SemanticToolSupport;
 
 public class SemanticIndexTool implements IMcpTool
 {
+    private static final String STATUS = "status";
+    private static final String REINDEX = "reindex";
+    private static final String CLEAR_INDEX = "clearIndex";
+
     public static final String NAME = "semantic_index";
     private final Supplier<SemanticSearchService> service;
 
@@ -31,7 +35,7 @@ public class SemanticIndexTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .enumProperty(McpKeys.ACTION, "clearIndex removes the workspace index and manifest, not the shared cache.",
-                true, "start", "status", "reindex", "clearIndex").build();
+                true, "start", STATUS, REINDEX, CLEAR_INDEX).build();
     }
 
     @Override public String execute(Map<String, String> params)
@@ -39,25 +43,25 @@ public class SemanticIndexTool implements IMcpTool
         var required = JsonUtils.requireArgument(params, McpKeys.ACTION, ". Use start, status, reindex or clearIndex.");
         if (required != null) { return required; }
         String action = JsonUtils.extractStringArgument(params, McpKeys.ACTION);
-        if (!java.util.List.of("start", "status", "reindex", "clearIndex").contains(action)) {
+        if (!java.util.List.of("start", STATUS, REINDEX, CLEAR_INDEX).contains(action)) {
             return ToolResult.error("action='" + action + "' is invalid; use start, status, reindex or clearIndex.").toJson();
         }
         try {
             var provider = service.get();
             if (provider == null) { return SemanticToolSupport.notInstalled(); }
-            if ("status".equals(action)) {
+            if (STATUS.equals(action)) {
                 var status = provider.status();
                 return "# Semantic index\n\n" + job(status.jobId()) + SemanticToolSupport.coverage(status.coverage());
             }
             // The service decides start, join or queue where it enqueues, so the answer cannot race the job.
             SemanticSearchService.Submission submission = null;
             String jobId;
-            if ("clearIndex".equals(action)) { jobId = provider.clearIndex(); }
+            if (CLEAR_INDEX.equals(action)) { jobId = provider.clearIndex(); }
             else {
-                submission = provider.submit("reindex".equals(action));
+                submission = provider.submit(REINDEX.equals(action));
                 jobId = submission == null ? null : submission.jobId();
             }
-            if (jobId == null && "clearIndex".equals(action)) { return "# Semantic index: clearIndex\n\nWorkspace index cleared."; }
+            if (jobId == null && CLEAR_INDEX.equals(action)) { return "# Semantic index: clearIndex\n\nWorkspace index cleared."; }
             if (jobId == null || jobId.isBlank()) {
                 return ToolResult.error("Semantic index did not return a jobId. Check semantic_index action=status before retrying.").toJson();
             }
@@ -76,7 +80,7 @@ public class SemanticIndexTool implements IMcpTool
         return switch (placement) {
             case started -> "Started a new indexing pass.\n\n";
             case joined -> "Indexing was already running (" + origin + "); joined it, no second pass was started."
-                + ("reindex".equals(action) ? " The full rebuild was not applied: wait for this job to end, then call reindex again." : "")
+                + (REINDEX.equals(action) ? " The full rebuild was not applied: wait for this job to end, then call reindex again." : "")
                 + "\n\n";
             case queued -> "An automatic refresh, job " + MarkdownUtils.inlineCode(submission.runningJobId())
                 + ", is running; this explicit pass is queued and starts when it ends.\n\n";

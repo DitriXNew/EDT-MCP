@@ -36,6 +36,9 @@ import com.ditrix.edt.mcp.server.utils.VariableSerializer;
  */
 public class GetVariablesTool implements IMcpTool
 {
+    private static final String VARIABLES = "variables"; //$NON-NLS-1$
+    private static final String COUNT = "count"; //$NON-NLS-1$
+
     public static final String NAME = "get_variables"; //$NON-NLS-1$
     private static final long EVALUATION_WAIT_MS = 1_000L;
 
@@ -68,8 +71,8 @@ public class GetVariablesTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .objectArrayProperty("variables", "Variables in the frame or expanded node, with name/value/type") //$NON-NLS-1$ //$NON-NLS-2$
-            .integerProperty("count", "Number of variables returned") //$NON-NLS-1$ //$NON-NLS-2$
+            .objectArrayProperty(VARIABLES, "Variables in the frame or expanded node, with name/value/type") //$NON-NLS-1$
+            .integerProperty(COUNT, "Number of variables returned") //$NON-NLS-1$
             .booleanProperty("pending", "True while EDT is still evaluating frame variables") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("message", "Retry guidance while evaluation is pending") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
@@ -136,7 +139,7 @@ public class GetVariablesTool implements IMcpTool
             long left = deadline - System.nanoTime();
             if (left <= 0)
             {
-                return ToolResult.success().put("variables", List.of()).put("count", 0) //$NON-NLS-1$ //$NON-NLS-2$
+                return ToolResult.success().put(VARIABLES, List.of()).put(COUNT, 0)
                     .put("pending", true).put("message", //$NON-NLS-1$ //$NON-NLS-2$
                         "EDT is still evaluating local variables. Retry get_variables with the same " //$NON-NLS-1$
                             + "frameRef or threadId while the thread remains suspended.").toJson(); //$NON-NLS-1$
@@ -167,8 +170,8 @@ public class GetVariablesTool implements IMcpTool
             vars = variables == null ? List.of() : VariableSerializer.serializeVariables(variables, registry);
         }
         return ToolResult.success()
-            .put("variables", vars) //$NON-NLS-1$
-            .put("count", vars.size()) //$NON-NLS-1$
+            .put(VARIABLES, vars)
+            .put(COUNT, vars.size())
             .toJson();
     }
 

@@ -41,6 +41,12 @@ import com.e1c.g5.dt.applications.IApplication;
 /** Lists and manages compiled extensions directly in an application's infobase. */
 public class InfobaseExtensionsTool implements IMcpTool
 {
+    private static final String EXTENSION_NAME = "extensionName"; //$NON-NLS-1$
+    private static final String SAFE_MODE = "safeMode"; //$NON-NLS-1$
+    private static final String PROTECTION_FROM_DANGEROUS_ACTIONS = "protectionFromDangerousActions"; //$NON-NLS-1$
+    private static final String CONFIRM = "confirm"; //$NON-NLS-1$
+    private static final String VERIFICATION = "verification"; //$NON-NLS-1$
+
     /** Two application lookup windows precede the operation, whose job also reserves consent. */
     static final int MAX_TIMEOUT_SECONDS = MetadataCascadeBudget.MAX_EXTENSION_TIMEOUT_SECONDS;
 
@@ -73,12 +79,12 @@ public class InfobaseExtensionsTool implements IMcpTool
             .stringProperty(McpKeys.PROJECT_NAME, "Configuration project owning the application.", true)
             .stringProperty(McpKeys.APPLICATION_ID, "Exact target ID from get_applications; never inferred.", true)
             .enumProperty(McpKeys.ACTION, "Default list.", "list", "install", "update", "uninstall")
-            .stringProperty("extensionName", "Required for writes: exact programmatic extension name.")
+            .stringProperty(EXTENSION_NAME, "Required for writes: exact programmatic extension name.")
             .stringProperty("cfePath", "Required for install/update: absolute path on the EDT host.")
-            .booleanProperty("safeMode", "Install defaults true; update preserves the installed value.")
-            .booleanProperty("protectionFromDangerousActions", "Install defaults true; update preserves the installed value.")
+            .booleanProperty(SAFE_MODE, "Install defaults true; update preserves the installed value.")
+            .booleanProperty(PROTECTION_FROM_DANGEROUS_ACTIONS, "Install defaults true; update preserves the installed value.")
             .stringProperty("expectedVersion", "Optional exact read-back version; update verification requires a value different from the installed version unless only a runtime flag changed and no new version is claimed.")
-            .booleanProperty("confirm", "Default false previews; true requests consent and executes the write.")
+            .booleanProperty(CONFIRM, "Default false previews; true requests consent and executes the write.")
             .stringProperty("expectedHash", "Required with confirm=true: contentHash from the preview; changed inputs require a fresh preview.")
             .integerProperty("timeoutSeconds", "Operation deadline, 10.." + MAX_TIMEOUT_SECONDS //$NON-NLS-1$ //$NON-NLS-2$
                 + "; default 120; includes planning; consent pauses this deadline. A timeout does not imply rollback.") //$NON-NLS-1$
@@ -96,7 +102,7 @@ public class InfobaseExtensionsTool implements IMcpTool
             .objectArrayProperty("extensions", "Installed extension records with name, version, active, safeMode and protectionFromDangerousActions; versionReported:false replaces version when the Designer agent did not report it.")
             .objectProperty("actualState", "Observed extension state after a write; absent after uninstall.")
             .objectProperty("stateBefore", "Observed extension state before a write.")
-            .stringProperty("extensionName", "Exact name selected by the caller.")
+            .stringProperty(EXTENSION_NAME, "Exact name selected by the caller.")
             .booleanProperty("requestedSafeMode", "Effective safeMode in the preview.")
             .booleanProperty("requestedProtectionFromDangerousActions", "Effective protection in the preview.")
             .stringProperty("message", "Preview instructions.")
@@ -104,7 +110,7 @@ public class InfobaseExtensionsTool implements IMcpTool
             .booleanProperty("requiresConfirmation", "True for a write preview.")
             .stringProperty("contentHash", "Preview state hash; pass as expectedHash with confirm=true.")
             .booleanProperty("extensionInstalled", "Actual presence after a completed write.")
-            .stringProperty("verification", "verified, verifiedFlagsOnly (changed flags confirmed, content not verified), mismatched or notVerified.")
+            .stringProperty(VERIFICATION, "verified, verifiedFlagsOnly (changed flags confirmed, content not verified), mismatched or notVerified.")
             .stringProperty("verificationReason", "Why read-back could not verify the operation.")
             .stringProperty("verificationScope", "The observations this verification proves.")
             .booleanProperty("mutationOutcomeUnknown", "A failed or cancelled write may have changed the infobase.")
@@ -142,7 +148,7 @@ public class InfobaseExtensionsTool implements IMcpTool
         String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
         try
         {
-            for (String key : List.of("confirm", "safeMode", "protectionFromDangerousActions"))
+            for (String key : List.of(CONFIRM, SAFE_MODE, PROTECTION_FROM_DANGEROUS_ACTIONS))
             {
                 if (params.containsKey(key) && !List.of("true", "false").contains(params.get(key)))
                 {
@@ -152,13 +158,13 @@ public class InfobaseExtensionsTool implements IMcpTool
             String action = JsonUtils.extractStringArgument(params, McpKeys.ACTION);
             action = action == null ? "list" : action;
             String file = JsonUtils.extractStringArgument(params, "cfePath");
-            Request request = new Request(action, JsonUtils.extractStringArgument(params, "extensionName"),
+            Request request = new Request(action, JsonUtils.extractStringArgument(params, EXTENSION_NAME),
                 file == null ? null : Path.of(file),
-                params.containsKey("safeMode") ? JsonUtils.extractBooleanArgument(params, "safeMode", true) : null,
-                params.containsKey("protectionFromDangerousActions")
-                    ? JsonUtils.extractBooleanArgument(params, "protectionFromDangerousActions", true) : null,
+                params.containsKey(SAFE_MODE) ? JsonUtils.extractBooleanArgument(params, SAFE_MODE, true) : null,
+                params.containsKey(PROTECTION_FROM_DANGEROUS_ACTIONS)
+                    ? JsonUtils.extractBooleanArgument(params, PROTECTION_FROM_DANGEROUS_ACTIONS, true) : null,
                 JsonUtils.extractStringArgument(params, "expectedVersion"),
-                JsonUtils.extractBooleanArgument(params, "confirm", false),
+                JsonUtils.extractBooleanArgument(params, CONFIRM, false),
                 JsonUtils.extractStringArgument(params, "expectedHash"));
             String validation = InfobaseExtensionLifecycle.validate(request);
             if (validation != null)
@@ -306,7 +312,7 @@ public class InfobaseExtensionsTool implements IMcpTool
         boolean unknown = ConsentOperationBudget.mutationAdmitted(budget);
         if (!unknown && budget != null && BoundedJob.isInconclusive(bounded.getOutcome()))
         {
-            return ToolWaitBudget.unadmittedMutation(NAME, timeoutMs).put("verification", "notVerified") //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolWaitBudget.unadmittedMutation(NAME, timeoutMs).put(VERIFICATION, "notVerified") //$NON-NLS-1$
                 .put(McpKeys.APPLICATION_ID, applicationId).toJson();
         }
         String reason = bounded.getFailure() != null ? PlatformFailures.describeWithRootCause(bounded.getFailure())
@@ -315,7 +321,7 @@ public class InfobaseExtensionsTool implements IMcpTool
             ToolResult.error("Infobase extension operation failed: " + reason //$NON-NLS-1$
             + ". Check set_infobase_credentials for authentication, infobase_sessions for locks, " //$NON-NLS-1$
             + "and the EDT Error Log. Read action=list before retrying.") //$NON-NLS-1$
-            .put("verification", "notVerified") //$NON-NLS-1$ //$NON-NLS-2$
+            .put(VERIFICATION, "notVerified") //$NON-NLS-1$
             .put(McpKeys.APPLICATION_ID, applicationId).toJson());
     }
 

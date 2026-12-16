@@ -35,6 +35,8 @@ import com.ditrix.edt.mcp.server.utils.BmThreadSampler;
  */
 public class GetBmActivityTool implements IMcpTool
 {
+    private static final String WAITING_SERVICE_OPERATIONS = "waitingServiceOperations"; //$NON-NLS-1$
+
     public static final String NAME = McpConstants.TOOL_GET_BM_ACTIVITY;
 
     static final String KEY_SAMPLE_MS = "sampleMs"; //$NON-NLS-1$
@@ -103,7 +105,7 @@ public class GetBmActivityTool implements IMcpTool
             .objectArrayProperty("transactions", "Active BM transactions: thread, readOnly, namespaces, " //$NON-NLS-1$ //$NON-NLS-2$
                 + "observedForMs (since this tool first saw it; absent on the first call), ownerIsMcpTool (absent " //$NON-NLS-1$
                 + "when the owner's full stack could not be read)") //$NON-NLS-1$
-            .objectArrayProperty("waitingServiceOperations", "Threads parked in beginServiceOperation: thread, " //$NON-NLS-1$ //$NON-NLS-2$
+            .objectArrayProperty(WAITING_SERVICE_OPERATIONS, "Threads parked in beginServiceOperation: thread, " //$NON-NLS-1$
                 + "operation, observedForMs") //$NON-NLS-1$
             .objectArrayProperty("blockedOnGate", "Threads parked in beginTransaction behind the gate") //$NON-NLS-1$ //$NON-NLS-2$
             .objectProperty("uiThread", "The UI thread; absent on a headless host") //$NON-NLS-1$ //$NON-NLS-2$
@@ -204,7 +206,7 @@ public class GetBmActivityTool implements IMcpTool
             entry.put("observedForMs", waiter.observedForMs()); //$NON-NLS-1$
             waiters.add(entry);
         }
-        result.put("waitingServiceOperations", waiters); //$NON-NLS-1$
+        result.put(WAITING_SERVICE_OPERATIONS, waiters);
         List<Object> blocked = new ArrayList<>();
         for (ThreadFacts thread : snapshot.blockedOnGate())
         {
@@ -226,7 +228,7 @@ public class GetBmActivityTool implements IMcpTool
         entry.put("state", gate.state()); //$NON-NLS-1$
         entry.put("activeTransactions", gate.activeTransactions()); //$NON-NLS-1$
         entry.put("serviceOperationRunning", gate.serviceOperationRunning()); //$NON-NLS-1$
-        entry.put("waitingServiceOperations", gate.waitingServiceOperations()); //$NON-NLS-1$
+        entry.put(WAITING_SERVICE_OPERATIONS, gate.waitingServiceOperations());
         entry.put("uninterruptableOperations", gate.uninterruptableOperations()); //$NON-NLS-1$
         if (snapshot.runner() != null)
         {

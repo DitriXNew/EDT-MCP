@@ -40,6 +40,8 @@ import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
  */
 public class ValidateQueryTool implements IMcpTool
 {
+    private static final String ISSUES = "issues"; //$NON-NLS-1$
+
     public static final String NAME = QueryValidationJobs.TOOL;
     
     private static final long TIMEOUT_MS = TimeUnit.SECONDS.toMillis(30);
@@ -107,7 +109,7 @@ public class ValidateQueryTool implements IMcpTool
             .integerProperty("errorCount", "Number of ERROR-severity issues") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("warningCount", "Number of WARNING-severity issues") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("infoCount", "Number of INFO-severity issues") //$NON-NLS-1$ //$NON-NLS-2$
-            .objectArrayProperty("issues", //$NON-NLS-1$
+            .objectArrayProperty(ISSUES,
                 "Validation issues; each has severity, message, optional line/column/offset") //$NON-NLS-1$
             .stringProperty(McpKeys.MODULE_PATH, "Stored module scanned in modulePath mode")
             .objectArrayProperty("queries", "Validated literals: method, module line/column, shared verdict and module-mapped issues")
@@ -300,8 +302,8 @@ public class ValidateQueryTool implements IMcpTool
             available &= validation.available();
             Map<String, Object> values = new LinkedHashMap<>(validation.values(includeFields));
             @SuppressWarnings("unchecked")
-            var issues = (List<Map<String, Object>>)values.get("issues");
-            values.put("issues", issues.stream().map(literal::mapIssue).toList());
+            var issues = (List<Map<String, Object>>)values.get(ISSUES);
+            values.put(ISSUES, issues.stream().map(literal::mapIssue).toList());
             entry.putAll(values);
             progress.addQuery(entry);
         }

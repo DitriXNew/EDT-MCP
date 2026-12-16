@@ -117,6 +117,10 @@ import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
  */
 public class CreateProjectTool implements IMcpTool
 {
+    private static final String BASE_PROJECT = "Base project '"; //$NON-NLS-1$
+    private static final String EXTERNAL_OBJECTS_PROJECT = "External objects project '"; //$NON-NLS-1$
+    private static final String EXISTS_AFTER_CREATION_EXCEEDED_THE = "' exists after creation exceeded the "; //$NON-NLS-1$
+
     public static final String NAME = "create_project"; //$NON-NLS-1$
 
     /** Timeout (ms) for the background project-creation Job. */
@@ -1561,7 +1565,7 @@ public class CreateProjectTool implements IMcpTool
         if (baseProjectName != null
             && !baseProject.get().equals(ExtensionOriginUtils.resolveBaseProject(createdHolder[0])))
         {
-            return ToolResult.errorAfterMutation("Base project '" + baseProjectName //$NON-NLS-1$
+            return ToolResult.errorAfterMutation(BASE_PROJECT + baseProjectName
                 + "' was not confirmed for external objects project '" + finalEffectiveProjectName //$NON-NLS-1$
                 + "'. Wait for EDT to finish loading and check list_projects before using it; " //$NON-NLS-1$
                 + "do not repeat create_project.").toJson(); //$NON-NLS-1$
@@ -1586,7 +1590,7 @@ public class CreateProjectTool implements IMcpTool
         String runtime = ProjectImportValidation.runtimeVersionOf(base);
         if (runtime == null)
         {
-            return new VersionResolution(ToolResult.error("Base project '" + base.getName() //$NON-NLS-1$
+            return new VersionResolution(ToolResult.error(BASE_PROJECT + base.getName()
                 + "' has no available runtime version. Wait for it to finish loading in EDT and retry.").toJson(), null); //$NON-NLS-1$
         }
         VersionResolution inherited = parseVersion(runtime);
@@ -1637,7 +1641,7 @@ public class CreateProjectTool implements IMcpTool
                 in.createdProject, requestedSv, in.projectState);
         }
 
-        String message = "External objects project '" + in.effectiveProjectName + "' created."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String message = EXTERNAL_OBJECTS_PROJECT + in.effectiveProjectName + "' created."; //$NON-NLS-1$
         if (scriptVariantNote != null)
         {
             message = message + " " + scriptVariantNote; //$NON-NLS-1$
@@ -1706,16 +1710,16 @@ public class CreateProjectTool implements IMcpTool
         String message;
         if (rootConfirmed)
         {
-            message = "External objects project '" + effectiveProjectName //$NON-NLS-1$
-                + "' exists after creation exceeded the " + (CREATE_TIMEOUT_MS / 1000) //$NON-NLS-1$
+            message = EXTERNAL_OBJECTS_PROJECT + effectiveProjectName
+                + EXISTS_AFTER_CREATION_EXCEEDED_THE + (CREATE_TIMEOUT_MS / 1000)
                 + "s wait window; requested root '" + externalObject.canonicalFqn //$NON-NLS-1$
                 + "' was CONFIRMED through metadata scope resolution, but project creation did " //$NON-NLS-1$
                 + "not finish within the wait window." + verification; //$NON-NLS-1$
         }
         else
         {
-            message = "External objects project '" + effectiveProjectName //$NON-NLS-1$
-                + "' exists after creation exceeded the " + (CREATE_TIMEOUT_MS / 1000) //$NON-NLS-1$
+            message = EXTERNAL_OBJECTS_PROJECT + effectiveProjectName
+                + EXISTS_AFTER_CREATION_EXCEEDED_THE + (CREATE_TIMEOUT_MS / 1000)
                 + "s wait window, but requested root '" + externalObject.canonicalFqn //$NON-NLS-1$
                 + "' was NOT CONFIRMED. EDT may still be indexing the project, or creation may fail " //$NON-NLS-1$
                 + "after creating its container." + verification; //$NON-NLS-1$
@@ -1761,14 +1765,14 @@ public class CreateProjectTool implements IMcpTool
             .put(KEY_VERSION, version.toString())
             .put(KEY_STATE, VAL_CREATED)
             .put(KEY_CODESTYLE, slowPathCodestyleMap());
-        String message = "External objects project '" + effectiveProjectName //$NON-NLS-1$
+        String message = EXTERNAL_OBJECTS_PROJECT + effectiveProjectName
                 + "' created (creation completed past the " //$NON-NLS-1$
                 + (CREATE_TIMEOUT_MS / 1000) + MSG_WAIT_WINDOW_SUFFIX;
         if (!putObservedExternalBase(slowResult, effectiveProjectName, baseProjectName))
         {
             slowResult.put(McpKeys.ACTION, VAL_VERIFICATION_REQUIRED);
-            message = "External objects project '" + effectiveProjectName //$NON-NLS-1$
-                    + "' exists after creation exceeded the " + (CREATE_TIMEOUT_MS / 1000) //$NON-NLS-1$
+            message = EXTERNAL_OBJECTS_PROJECT + effectiveProjectName
+                    + EXISTS_AFTER_CREATION_EXCEEDED_THE + (CREATE_TIMEOUT_MS / 1000)
                     + "s wait window." + unconfirmedExternalBaseMessage(baseProjectName); //$NON-NLS-1$
         }
         if (scriptVariantStr != null && !scriptVariantStr.isEmpty())
@@ -2406,7 +2410,7 @@ public class CreateProjectTool implements IMcpTool
         }
         if (!baseCtx.isOpen())
         {
-            return BaseProjectResolution.failure(ToolResult.error("Base project '" + baseProjectName //$NON-NLS-1$
+            return BaseProjectResolution.failure(ToolResult.error(BASE_PROJECT + baseProjectName
                 + "' exists but is not open. Open it first.").toJson()); //$NON-NLS-1$
         }
         IProject baseIProject = baseCtx.project();

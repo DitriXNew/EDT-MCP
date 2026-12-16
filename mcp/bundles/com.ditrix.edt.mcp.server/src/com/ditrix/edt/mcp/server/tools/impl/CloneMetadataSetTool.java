@@ -38,6 +38,9 @@ import com.google.gson.JsonParser;
  */
 public class CloneMetadataSetTool extends AbstractMetadataCloneTool
 {
+    private static final String CONFIRM = "confirm"; //$NON-NLS-1$
+    private static final String EXPECTED_HASH = "expectedHash"; //$NON-NLS-1$
+
     public static final String NAME = "clone_metadata_set";
 
     /** The most objects one set may hold. */
@@ -77,8 +80,8 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
                 + "the TYPE token may be Russian/English; Name is a programmatic identifier", true)
             .stringProperty(FROM_PREFIX, "Name prefix in the source, for example Old_; only with toPrefix")
             .stringProperty(TO_PREFIX, "New prefix replacing fromPrefix; only with fromPrefix")
-            .booleanProperty("confirm", "Default false: preview only. True requires expectedHash from the same preview")
-            .stringProperty("expectedHash", "contentHash from preview; required with confirm=true")
+            .booleanProperty(CONFIRM, "Default false: preview only. True requires expectedHash from the same preview")
+            .stringProperty(EXPECTED_HASH, "contentHash from preview; required with confirm=true")
             .build();
     }
 
@@ -123,8 +126,8 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
             JsonArrayArguments.extractArrayArgument(params, FQNS), params.containsKey(FROM_PREFIX),
             JsonUtils.extractStringArgument(params, FROM_PREFIX), params.containsKey(TO_PREFIX),
             JsonUtils.extractStringArgument(params, TO_PREFIX),
-            JsonUtils.extractBooleanArgument(params, "confirm", false),
-            JsonUtils.extractStringArgument(params, "expectedHash"));
+            JsonUtils.extractBooleanArgument(params, CONFIRM, false),
+            JsonUtils.extractStringArgument(params, EXPECTED_HASH));
         return error == null ? null : ToolResult.error(error).toJson();
     }
 
@@ -171,8 +174,8 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
         String from = JsonUtils.extractStringArgument(params, FROM_PREFIX);
         String to = JsonUtils.extractStringArgument(params, TO_PREFIX);
         CloneSetPlan.Request request = new CloneSetPlan.Request(fqns, from == null ? PrefixRename.NONE : new PrefixRename(from, to),
-            JsonUtils.extractBooleanArgument(params, "confirm", false),
-            JsonUtils.extractStringArgument(params, "expectedHash"));
+            JsonUtils.extractBooleanArgument(params, CONFIRM, false),
+            JsonUtils.extractStringArgument(params, EXPECTED_HASH));
         return CloneSetProjects.execute(projectName, targetName, request, evidence);
     }
 

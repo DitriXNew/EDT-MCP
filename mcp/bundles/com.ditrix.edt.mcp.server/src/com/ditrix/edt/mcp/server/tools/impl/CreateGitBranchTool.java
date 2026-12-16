@@ -67,6 +67,8 @@ import com.e1c.g5.dt.applications.IApplicationManager;
  */
 public class CreateGitBranchTool implements IMcpTool
 {
+    private static final String BRANCH = "Branch '"; //$NON-NLS-1$
+
     /** MCP tool name. */
     public static final String NAME = "create_git_branch"; //$NON-NLS-1$
 
@@ -431,14 +433,14 @@ public class CreateGitBranchTool implements IMcpTool
         BranchContexts.Resolution resolution = BranchContexts.resolve(createdRef);
         if (!resolution.ok())
         {
-            warnings.add("Branch '" + branch + "' was created, but application '" + applicationId //$NON-NLS-1$ //$NON-NLS-2$
+            warnings.add(BRANCH + branch + "' was created, but application '" + applicationId //$NON-NLS-1$
                 + "' was not attached to it: " + resolution.error()); //$NON-NLS-1$
             return;
         }
         InfobaseAssociationContext ctx = resolution.target().context();
         if (!BranchBindingLock.tryLock())
         {
-            warnings.add("Branch '" + branch + "' was created, but application '" + applicationId //$NON-NLS-1$ //$NON-NLS-2$
+            warnings.add(BRANCH + branch + "' was created, but application '" + applicationId //$NON-NLS-1$
                 + "' was not attached to it: " + BranchBindingLock.busyReason() //$NON-NLS-1$
                 + "; attach it with set_branch_infobase."); //$NON-NLS-1$
             return;
@@ -482,7 +484,7 @@ public class CreateGitBranchTool implements IMcpTool
         {
             Log.error("create_git_branch: attach failed for branch '" + branch + "', application '" //$NON-NLS-1$ //$NON-NLS-2$
                 + applicationId + "'", e); //$NON-NLS-1$
-            warnings.add("Branch '" + branch + "' was created, but attaching application '" + applicationId //$NON-NLS-1$ //$NON-NLS-2$
+            warnings.add(BRANCH + branch + "' was created, but attaching application '" + applicationId //$NON-NLS-1$
                 + "' failed: " + e.getMessage()); //$NON-NLS-1$
             return false;
         }

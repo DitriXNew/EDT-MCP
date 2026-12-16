@@ -43,6 +43,8 @@ import com.ditrix.edt.mcp.server.utils.ProfilingSessionRegistry;
  */
 public class StopProfilingTool implements IMcpTool
 {
+    private static final String MEASUREMENT_ID = "measurementId"; //$NON-NLS-1$
+
     public static final String NAME = "stop_profiling"; //$NON-NLS-1$
 
     /** Output key: whether profiling is still active after the call. */
@@ -81,7 +83,7 @@ public class StopProfilingTool implements IMcpTool
             .booleanProperty(KEY_STOPPED, "Whether profiling was actually toggled off") //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID, "Application id the result refers to") //$NON-NLS-1$
             .stringProperty(McpKeys.MESSAGE, "Human-readable summary of the outcome") //$NON-NLS-1$
-            .stringProperty("measurementId", "New measurement UUID, only when observed after stopping")
+            .stringProperty(MEASUREMENT_ID, "New measurement UUID, only when observed after stopping")
             .stringProperty("name", "Observed measurement name, only when the new measurement arrived")
             .build();
     }
@@ -238,12 +240,12 @@ public class StopProfilingTool implements IMcpTool
             catch (RuntimeException e)
             {
                 return ToolResult.error("Profiling stopped, but " + e.getMessage())
-                    .put(KEY_STOPPED, true).put(KEY_ACTIVE, false).put("measurementId", measurement.getUuid().toString());
+                    .put(KEY_STOPPED, true).put(KEY_ACTIVE, false).put(MEASUREMENT_ID, measurement.getUuid().toString());
             }
         }
         IProfilingResult observed = service.getResults().stream().filter(r -> r.getUuid().equals(measurement.getUuid()))
             .findFirst().orElseThrow(() -> new IllegalStateException("New measurement is no longer loaded. Use get_profiling_results mode=list."));
-        return response.put("measurementId", observed.getUuid().toString()).put("name", observed.getName())
+        return response.put(MEASUREMENT_ID, observed.getUuid().toString()).put("name", observed.getName())
             .put(McpKeys.MESSAGE, "Profiling stopped. New measurement " + (name == null ? "observed" : "named '" + observed.getName() + "'")
                 + "; use get_profiling_results with measurementId." + viewNote);
     }

@@ -41,6 +41,8 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
  */
 public class ValidateXdtoPackageTool implements IMcpTool
 {
+    private static final String XDTO_PACKAGE = "**XDTO package `"; //$NON-NLS-1$
+
     public static final String NAME = "validate_xdto_package"; //$NON-NLS-1$
 
     /** Default result cap when {@code limit} is omitted (mirrors get_project_errors). */
@@ -169,17 +171,17 @@ public class ValidateXdtoPackageTool implements IMcpTool
             {
                 // No problem matched, but at least one marker's location was unresolvable, so
                 // membership in this package could not be decided - do not assert validity.
-                md.append("**XDTO package `").append(fqn).append("`: no problems matched, but some " //$NON-NLS-1$ //$NON-NLS-2$
+                md.append(XDTO_PACKAGE).append(fqn).append("`: no problems matched, but some " //$NON-NLS-1$
                     + "markers could not be checked** — run revalidate_objects and validate again.\n\n"); //$NON-NLS-1$
             }
             else
             {
-                md.append("**XDTO package `").append(fqn).append("` is valid** — no problems reported.\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                md.append(XDTO_PACKAGE).append(fqn).append("` is valid** — no problems reported.\n\n"); //$NON-NLS-1$
             }
         }
         else
         {
-            md.append("**XDTO package `").append(fqn).append("`: problems found**\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            md.append(XDTO_PACKAGE).append(fqn).append("`: problems found**\n\n"); //$NON-NLS-1$
         }
         md.append(problems);
         return md.toString();

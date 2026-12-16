@@ -44,6 +44,13 @@ import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 /** Reorders metadata through BM list moves, then exports each changed file owner. */
 public class SortMetadataTool extends AbstractMetadataWriteTool
 {
+    private static final String ALPHABETICAL = "alphabetical";
+    private static final String EXPLICIT = "explicit";
+    private static final String POSITIONS = "positions";
+    private static final String ALREADY_SORTED = "alreadySorted";
+    private static final String COLLECTIONS = "collections";
+    private static final String ORDER_2 = "order";
+
     public static final String NAME = "sort_metadata";
     private static final int SUMMARY_CAP = Pagination.DEFAULT_LIMIT;
 
@@ -73,12 +80,12 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
             .stringProperty("fqn", "Level: Configuration, Configuration.Catalogs, Catalog.X, "
                 + "or Catalog.X.Attributes. TYPE/KIND tokens accept Russian/English; Names are programmatic.", true)
             .enumProperty("mode", "Default alphabetical; list reads current order without writing. Explicit/move require a collection fqn.",
-                "alphabetical", "explicit", "move", "list")
+                ALPHABETICAL, EXPLICIT, "move", "list")
             .booleanProperty("recursive", "Default false. Alphabetical only: also order owned descendants.")
             .stringArrayProperty("items", "Explicit mode: sibling Names in desired order; unlisted members follow stably.")
             .stringProperty("objectName", "Move mode: one sibling's programmatic Name.")
             .enumProperty("direction", "Move mode: up/down, mutually exclusive with before/after.", "up", "down")
-            .integerProperty("positions", "Positive move distance; default 1. Clamped at collection ends.")
+            .integerProperty(POSITIONS, "Positive move distance; default 1. Clamped at collection ends.")
             .stringProperty("before", "Move mode: place objectName before this sibling Name.")
             .stringProperty("after", "Move mode: place objectName after this sibling Name.")
             .build();
@@ -91,8 +98,8 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
             .booleanProperty("success", "Whether the operation completed.", true)
             .stringProperty("fqn", "Requested level.")
             .stringProperty("mode", "'list' for a read-only order snapshot; omitted for sorting.")
-            .booleanProperty("alreadySorted", "Sorting only: true if no collection changed.")
-            .objectArrayProperty("collections", "All collections at the requested level: fqn, order, moved "
+            .booleanProperty(ALREADY_SORTED, "Sorting only: true if no collection changed.")
+            .objectArrayProperty(COLLECTIONS, "All collections at the requested level: fqn, order, moved "
                 + "({name,from,to}, 1-based), alreadySorted, autosort policy and warning when reordered. List returns fqn, order and autosort.")
             .objectArrayProperty("subCollections", "First 100 descendant summaries: fqn, size, movedCount, alreadySorted, autosort, warning.")
             .integerProperty("subCollectionCount", "Total descendant collections processed, including empty lists.")
@@ -120,14 +127,14 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
         List<String> items = JsonArrayArguments.extractArrayArgument(params, "items");
         String objectName = JsonUtils.extractStringArgument(params, "objectName");
         String direction = JsonUtils.extractStringArgument(params, "direction");
-        int positions = JsonUtils.extractIntArgument(params, "positions", 0);
+        int positions = JsonUtils.extractIntArgument(params, POSITIONS, 0);
         String before = JsonUtils.extractStringArgument(params, "before");
         String after = JsonUtils.extractStringArgument(params, "after");
-        Request request = new Request(mode == null ? "alphabetical" : mode, recursive, items,
-            objectName, direction, params.containsKey("positions") ? positions : 1, before, after);
+        Request request = new Request(mode == null ? ALPHABETICAL : mode, recursive, items,
+            objectName, direction, params.containsKey(POSITIONS) ? positions : 1, before, after);
         try
         {
-            request.validate(params.containsKey("positions"));
+            request.validate(params.containsKey(POSITIONS));
             ProjectContext ctx = resolveProjectAndConfig(projectName);
             if (ctx.hasError())
             {
@@ -168,10 +175,10 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
             {
                 return ToolResult.errorAfterMutation(verification).toJson();
             }
-            return MetadataAutoSort.summarize(ToolResult.success().put("fqn", fqn).put("collections", outcome.level)
+            return MetadataAutoSort.summarize(ToolResult.success().put("fqn", fqn).put(COLLECTIONS, outcome.level)
                 .put("subCollections", outcome.descendants).put("subCollectionCount", outcome.descendantCount)
                 .put("truncated", outcome.descendantCount > SUMMARY_CAP)
-                .put("sensitiveCollections", outcome.warnings).put("alreadySorted", outcome.exports.isEmpty())
+                .put("sensitiveCollections", outcome.warnings).put(ALREADY_SORTED, outcome.exports.isEmpty())
                 .put("autosortCollections", outcome.maintained).put("autosortCollectionCount", outcome.maintainedCount)
                 .put("persisted", persisted), outcome.maintained).toJson();
         }
@@ -190,7 +197,7 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
     static List<Change> plan(Configuration config, String fqn, Request request, MetadataAutoSort.Settings autosort)
     {
         MetadataOrdering.Level level = MetadataOrdering.resolve(config, fqn);
-        if (!"alphabetical".equals(request.mode) && !level.singleCollection())
+        if (!ALPHABETICAL.equals(request.mode) && !level.singleCollection())
         {
             throw new IllegalArgumentException("mode '" + request.mode
                 + "' requires one collection fqn, e.g. Catalog.X.Attributes or Configuration.Catalogs.");
@@ -266,7 +273,7 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
                 String address = MetadataOrdering.collectionAddress(level.owner(), ref);
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("fqn", address);
-                row.put("order", MetadataOrdering.members(level.owner(), ref).stream().map(MdObject::getName).toList());
+                row.put(ORDER_2, MetadataOrdering.members(level.owner(), ref).stream().map(MdObject::getName).toList());
                 MetadataAutoSort.putNotice(row, autosort.forCollection(ref), address, MetadataAutoSort.MAINTAINED);
                 snapshot.add(row);
             }
@@ -274,7 +281,7 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
         });
         WriteScope.recordNothingQueued();
         return MetadataAutoSort.summarize(ToolResult.success().put("mode", "list").put("fqn", fqn)
-            .put("collections", rows), rows).toJson();
+            .put(COLLECTIONS, rows), rows).toJson();
     }
 
     static String refreshCommittedOrder(IBmModel model, Configuration config, Outcome outcome)
@@ -301,7 +308,7 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
         }
         for (Map<String, Object> row : outcome.level)
         {
-            row.put("order", committed.get(row.get("fqn")));
+            row.put(ORDER_2, committed.get(row.get("fqn")));
         }
         return null;
     }
@@ -319,15 +326,15 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
     {
         void validate(boolean hasPositions)
         {
-            if (!Set.of("alphabetical", "explicit", "move", "list").contains(mode))
+            if (!Set.of(ALPHABETICAL, EXPLICIT, "move", "list").contains(mode))
             {
                 throw new IllegalArgumentException("Unknown mode '" + mode + "'; use alphabetical, explicit, move or list.");
             }
-            if (recursive && !"alphabetical".equals(mode))
+            if (recursive && !ALPHABETICAL.equals(mode))
             {
                 throw new IllegalArgumentException("recursive=true requires mode alphabetical; list/explicit/move are single-level only.");
             }
-            if ((items != null) != "explicit".equals(mode))
+            if ((items != null) != EXPLICIT.equals(mode))
             {
                 throw new IllegalArgumentException("items is required only for mode explicit; omit it for other modes.");
             }
@@ -400,7 +407,7 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
             this.descendant = descendant;
             this.fqn = MetadataOrdering.collectionAddress(owner, ref);
             this.autosort = autosort;
-            if (!"alphabetical".equals(request.mode))
+            if (!ALPHABETICAL.equals(request.mode))
             {
                 autosort.requireManualOrder(fqn);
             }
@@ -411,7 +418,7 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
                 throw new IllegalArgumentException("Collection '" + fqn + "' contains an unresolved or unnamed member. "
                     + "Resolve the project's get_project_errors before sorting.");
             }
-            if (!"alphabetical".equals(request.mode)
+            if (!ALPHABETICAL.equals(request.mode)
                 && originalNames.stream().map(n -> n.toLowerCase(Locale.ROOT)).distinct().count() != originalNames.size())
             {
                 throw new IllegalArgumentException("Ambiguous sibling Names in '" + fqn
@@ -501,7 +508,7 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
                     maintained.add(Map.of("fqn", change.fqn, "autosort", row.get("autosort")));
                 }
             }
-            row.put("alreadySorted", actual.moved().isEmpty());
+            row.put(ALREADY_SORTED, actual.moved().isEmpty());
             if (!actual.moved().isEmpty())
             {
                 String warning = MetadataOrdering.warning(change.owner, change.ref);
@@ -521,7 +528,7 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
             }
             else
             {
-                row.put("order", actual.names());
+                row.put(ORDER_2, actual.names());
                 row.put("moved", actual.moved());
                 level.add(row);
             }
