@@ -71,10 +71,10 @@ final class DcsChartSchema
             && ((DataCompositionSchemaDataSetQuery)dataSet).isAutoFillAvailableFields();
         for (DataSetField field : dataSet.getFields())
         {
-            if (!(field instanceof DataCompositionSchemaDataSetField)) continue;
-            DataCompositionSchemaDataSetField dataSetField = (DataCompositionSchemaDataSetField)field;
-            String dataPath = dataSetField.getDataPath();
+            String dataPath = field instanceof DataCompositionSchemaDataSetField
+                ? ((DataCompositionSchemaDataSetField)field).getDataPath() : null;
             if (dataPath == null || dataPath.isEmpty()) continue;
+            DataCompositionSchemaDataSetField dataSetField = (DataCompositionSchemaDataSetField)field;
             boolean groupable = !restrictsGroup(dataSetField.getUseRestriction());
             FieldInfo info = fields.computeIfAbsent(lower(dataPath), key -> new FieldInfo(dataPath));
             info.groupable |= groupable;

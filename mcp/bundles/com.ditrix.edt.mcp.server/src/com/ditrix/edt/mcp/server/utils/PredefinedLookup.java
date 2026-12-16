@@ -98,18 +98,17 @@ public final class PredefinedLookup
                 continue;
             }
             PredefinedItem it = frame.list.get(frame.index++);
-            if (!seen.add(it))
+            if (seen.add(it))
             {
-                continue;
-            }
-            if (name.equalsIgnoreCase(it.getName()))
-            {
-                return new Located(it, frame.list, frame.parentName);
-            }
-            List<? extends PredefinedItem> children = PredefinedContainers.childrenOf(it);
-            if (!children.isEmpty())
-            {
-                stack.push(new WalkFrame(children, it.getName(), frame.depth + 1));
+                if (name.equalsIgnoreCase(it.getName()))
+                {
+                    return new Located(it, frame.list, frame.parentName);
+                }
+                List<? extends PredefinedItem> children = PredefinedContainers.childrenOf(it);
+                if (!children.isEmpty())
+                {
+                    stack.push(new WalkFrame(children, it.getName(), frame.depth + 1));
+                }
             }
         }
         return null;

@@ -25,8 +25,11 @@ final class BslHighlighter {
         while (i < n) {
             char c = text.charAt(i);
             int start = i;
-            if (c == '\n') { lineStart = true; i++; continue; }
-            if (Character.isWhitespace(c)) { i++; continue; }
+            if (Character.isWhitespace(c)) {
+                if (c == '\n') { lineStart = true; }
+                i++;
+                continue;
+            }
             if (c == '/' && i + 1 < n && text.charAt(i + 1) == '/') {
                 i = lineEnd(text, i);
                 tokens.add(new Token(start, i - start, Kind.COMMENT));
@@ -34,15 +37,7 @@ final class BslHighlighter {
                 i = lineEnd(text, i);
                 tokens.add(new Token(start, i - start, Kind.PREPROCESSOR));
             } else if (c == '"') {
-                i++;
-                while (i < n) {
-                    if (text.charAt(i) == '"') {
-                        if (i + 1 < n && text.charAt(i + 1) == '"') { i += 2; continue; }
-                        i++;
-                        break;
-                    }
-                    i++;
-                }
+                i = stringEnd(text, i + 1);
                 tokens.add(new Token(start, i - start, Kind.STRING));
             } else if (c == '\'') {
                 int close = text.indexOf('\'', i + 1);
@@ -62,6 +57,21 @@ final class BslHighlighter {
             lineStart = false;
         }
         return tokens;
+    }
+
+    private static int stringEnd(String text, int from) {
+        int n = text.length();
+        int i = from;
+        while (i < n) {
+            if (text.charAt(i) != '"') {
+                i++;
+            } else if (i + 1 < n && text.charAt(i + 1) == '"') {
+                i += 2;
+            } else {
+                return i + 1;
+            }
+        }
+        return n;
     }
 
     private static int lineEnd(String text, int from) {

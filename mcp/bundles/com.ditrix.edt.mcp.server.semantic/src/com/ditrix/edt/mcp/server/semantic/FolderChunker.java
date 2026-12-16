@@ -56,10 +56,7 @@ final class FolderChunker {
                 if (fence == null) { fence = value; }
                 else if (value.charAt(0) == fence.charAt(0) && value.length() >= fence.length()
                     && lines[i].strip().equals(value)) { fence = null; }
-                continue;
-            }
-            if (fence != null) { continue; }
-            if (lines[i].isBlank() && (i + 1 == to || !lines[i + 1].isBlank())) {
+            } else if (fence == null && lines[i].isBlank() && (i + 1 == to || !lines[i + 1].isBlank())) {
                 addBlock(out, lines, start, i + 1);
                 start = i + 1;
             }
@@ -122,19 +119,7 @@ final class FolderChunker {
         var result = new ArrayList<TextDocument>();
         var ordinals = new java.util.HashMap<List<String>, Integer>();
         String[] lines = content.split("\\R", -1);
-        int start = 0;
-        if (lines.length > 0 && lines[0].equals("---")) {
-            boolean key = false;
-            for (int i = 1; i < lines.length && i < 100; i++) {
-                if (lines[i].equals("---") || lines[i].equals("...")) { if (key) { start = i + 1; } break; }
-                // Before the first key a "#" line reads as a heading: keep the block as Markdown.
-                if (lines[i].isBlank() || key && lines[i].stripLeading().startsWith("#")) { continue; }
-                if (key && (lines[i].startsWith(" ") || lines[i].startsWith("\t")
-                    || lines[i].matches("-[ \t]+.*"))) { continue; }
-                if (!lines[i].matches("[\\p{L}\\p{N}_.-]+:(?:[ \t]+.*)?")) { break; }
-                key = true;
-            }
-        }
+        int start = lines.length > 0 && lines[0].equals("---") ? frontMatterEnd(lines) : 0;
         var chain = new ArrayList<String>();
         chain.add(relative.substring(relative.lastIndexOf('/') + 1));
         var depths = new ArrayList<Integer>();
@@ -178,6 +163,19 @@ final class FolderChunker {
         markdownSection(result, ordinals, project, folder, relative, chain, lines, section, lines.length);
         return result;
     }
+    // The first line after a YAML front matter that opens on line 0, or 0 when it is not one.
+    private static int frontMatterEnd(String[] lines) {
+        boolean key = false;
+        for (int i = 1; i < lines.length && i < 100; i++) {
+            if (lines[i].equals("---") || lines[i].equals("...")) { return key ? i + 1 : 0; }
+            // Before the first key a "#" line reads as a heading: keep the block as Markdown.
+            if (lines[i].isBlank() || key && (lines[i].stripLeading().startsWith("#")
+                || lines[i].startsWith(" ") || lines[i].startsWith("\t") || lines[i].matches("-[ \t]+.*"))) { continue; }
+            if (!lines[i].matches("[\\p{L}\\p{N}_.-]+:(?:[ \t]+.*)?")) { return 0; }
+            key = true;
+        }
+        return 0;
+    }
     private static void markdownSection(List<TextDocument> result, java.util.Map<List<String>, Integer> ordinals, String project, String folder, String relative,
         List<String> chain, String[] lines, int start, int end) {
         var key = List.copyOf(chain);
@@ -215,11 +213,7 @@ final class FolderChunker {
     /** Titles of a feature file and where each one's block starts (its tags and comments above it). */
     private static Outline outline(String content) {
         String[] lines = content.split("\\R", -1);
-        String dialect = "";
-        for (String line : lines) {
-            if (line.strip().matches("#\\s*language:\\s*(ru|en)")) { dialect = line.substring(line.indexOf(':') + 1).strip(); break; }
-            if (!line.isBlank() && !line.stripLeading().startsWith("#")) { break; }
-        }
+        String dialect = dialect(lines);
         var patterns = new java.util.EnumMap<Kind, Pattern>(Kind.class);
         patterns.put(Kind.FEATURE, title(FEATURE, dialect));
         patterns.put(Kind.RULE, title(RULE, dialect));
@@ -233,12 +227,14 @@ final class FolderChunker {
             if (delimiterOpen != null) {
                 docString[i] = true;
                 if (delimiterOpen.equals(delimiter)) { delimiterOpen = null; }
-                continue;
-            }
-            if (delimiter != null) { docString[i] = true; delimiterOpen = delimiter; continue; }
-            for (var entry : patterns.entrySet()) {
-                var m = entry.getValue().matcher(lines[i]);
-                if (m.matches()) { titles.add(new Title(i, entry.getKey(), m.group(1).strip())); break; }
+            } else if (delimiter != null) {
+                docString[i] = true;
+                delimiterOpen = delimiter;
+            } else {
+                for (var entry : patterns.entrySet()) {
+                    var m = entry.getValue().matcher(lines[i]);
+                    if (m.matches()) { titles.add(new Title(i, entry.getKey(), m.group(1).strip())); break; }
+                }
             }
         }
         int[] boundaries = new int[titles.size()];
@@ -250,6 +246,15 @@ final class FolderChunker {
             boundaries[t] = boundary;
         }
         return new Outline(lines, docString, titles, boundaries);
+    }
+
+    // The "# language:" directive in the comments that open a feature file, or "" when there is none.
+    private static String dialect(String[] lines) {
+        for (String line : lines) {
+            if (line.strip().matches("#\\s*language:\\s*(ru|en)")) { return line.substring(line.indexOf(':') + 1).strip(); }
+            if (!line.isBlank() && !line.stripLeading().startsWith("#")) { break; }
+        }
+        return "";
     }
 
     /**
@@ -395,12 +400,15 @@ final class FolderChunker {
         }
         boolean steps = false;
         for (int i = title + 1; i < end; i++) {
-            if (docString[i]) { continue; }
             String line = lines[i].strip();
-            if (line.isEmpty() || line.startsWith("@") || line.startsWith("|")) { continue; }
-            if (line.startsWith("#")) { if (comment(line)) { kept.add(line); } continue; }
-            if (STEP.matcher(line).matches()) { steps = true; continue; }
-            if (!steps) { kept.add(line); }
+            if (docString[i] || line.isEmpty() || line.startsWith("@") || line.startsWith("|")) { continue; }
+            if (line.startsWith("#")) {
+                if (comment(line)) { kept.add(line); }
+            } else if (STEP.matcher(line).matches()) {
+                steps = true;
+            } else if (!steps) {
+                kept.add(line);
+            }
         }
         return String.join("\n", kept);
     }

@@ -153,11 +153,7 @@ final class FormIdNormalizer
         for (EObject member : members)
         {
             int id = FormModelValues.intFeature(member, FEATURE_ID);
-            if (id > 0 && seen.add(Integer.valueOf(id)))
-            {
-                continue;
-            }
-            if (!isFormObjectRenumberable(member))
+            if ((id > 0 && seen.add(Integer.valueOf(id))) || !isFormObjectRenumberable(member))
             {
                 continue;
             }

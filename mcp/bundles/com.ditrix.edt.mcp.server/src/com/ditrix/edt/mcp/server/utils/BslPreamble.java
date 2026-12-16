@@ -98,23 +98,17 @@ public final class BslPreamble
 
         int idx = declarationLine1Based - 2;
         int owned = declarationLine1Based;
-        while (idx >= 0)
+        while (idx >= 0 && isTrivia(sourceLines.get(idx).trim(), masked.get(idx).trim()))
         {
-            String trimmed = sourceLines.get(idx).trim();
-            if (isTrivia(trimmed, masked.get(idx).trim()))
-            {
-                owned = idx + 1;
-                idx--;
-                continue;
-            }
-            if (!trimmed.isEmpty())
-            {
-                // Code ends the preamble. A pragma with arguments split across lines would end
-                // it here too - its tail looks like code - but such a module never reaches this
-                // point: unaddressableDeclarationLine refuses it, because a whole-line scanner
-                // cannot say where that pragma ends and both wrong answers destroy something.
-                break;
-            }
+            owned = idx + 1;
+            idx--;
+        }
+        // Code ends the preamble. A pragma with arguments split across lines would end
+        // it here too - its tail looks like code - but such a module never reaches this
+        // point: unaddressableDeclarationLine refuses it, because a whole-line scanner
+        // cannot say where that pragma ends and both wrong answers destroy something.
+        if (idx >= 0 && sourceLines.get(idx).trim().isEmpty())
+        {
             // A blank run: cross it only to an ANNOTATION above it - "&AtClient", an explaining
             // comment, a blank line and the declaration are one unit. Ownership then starts at
             // that annotation and stops: a comment ABOVE it, on the far side of a blank line, is
@@ -122,12 +116,10 @@ public final class BslPreamble
             // replaceMethod delete a note that belongs to somebody else. A group of comments
             // alone is not crossed at all, which is the documentation adjacency policy.
             int annotation = topAnnotationAboveBlankRun(sourceLines, masked, idx);
-            if (annotation < 0)
+            if (annotation >= 0)
             {
-                break;
+                owned = annotation + 1;
             }
-            owned = annotation + 1;
-            break;
         }
         return owned;
     }

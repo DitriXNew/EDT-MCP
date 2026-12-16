@@ -164,8 +164,7 @@ public final class ClientWindowLaunch
         if (launch == null) { return result; }
         for (IProcess process : launch.getProcesses())
         {
-            if (process.isTerminated()) { continue; }
-            String value = process.getAttribute(IProcess.ATTR_PROCESS_ID);
+            String value = process.isTerminated() ? null : process.getAttribute(IProcess.ATTR_PROCESS_ID);
             if (value == null || !value.matches("\\d+")) { continue; }
             long pid = Long.parseLong(value);
             result.add(pid);

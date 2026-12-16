@@ -58,15 +58,14 @@ final class DanglingScan
             // Read WITHOUT resolving proxies: a dangling target must stay a proxy so
             // eIsProxy() can detect it; resolving a valid ref returns the real object.
             Object value = cfg.eGet(ref, false);
-            if (!(value instanceof EList<?> list))
+            if (value instanceof EList<?> list)
             {
-                continue;
-            }
-            List<EObject> dangling = collectDangling(list, ref, tx, result);
-            if (remove && !dangling.isEmpty())
-            {
-                list.removeAll(dangling);
-                removedAny = true;
+                List<EObject> dangling = collectDangling(list, ref, tx, result);
+                if (remove && !dangling.isEmpty())
+                {
+                    list.removeAll(dangling);
+                    removedAny = true;
+                }
             }
         }
         return removedAny;

@@ -91,41 +91,35 @@ final class QueryFunctionDepth
         for (int i = 0; i < text.length();)
         {
             char c = text.charAt(i);
-            if (Character.isWhitespace(c)) { i++; continue; }
-            if (c == '/' && i + 1 < text.length() && text.charAt(i + 1) == '/')
+            if (Character.isWhitespace(c)) i++;
+            else if (c == '/' && i + 1 < text.length() && text.charAt(i + 1) == '/')
             {
                 while (i < text.length() && text.charAt(i) != '\n' && text.charAt(i) != '\r') i++;
-                continue;
             }
-            if (c == '"')
+            else if (c == '"')
             {
-                i++;
-                while (i < text.length())
-                {
-                    if (text.charAt(i++) != '"') continue;
-                    if (i < text.length() && text.charAt(i) == '"') i++;
-                    else break;
-                }
+                i = DcsExpressionReferences.afterStringLiteral(text, i);
                 identifier = null;
-                continue;
             }
-            if (Character.isLetter(c) || c == '_')
+            else if (Character.isLetter(c) || c == '_')
             {
                 int start = i++;
                 while (i < text.length() && (Character.isLetterOrDigit(text.charAt(i))
                     || text.charAt(i) == '_')) i++;
                 identifier = text.substring(start, i).toUpperCase(Locale.ROOT);
-                continue;
             }
-            if (c == '(')
+            else
             {
-                boolean call = identifier != null && !KEYWORDS.contains(identifier);
-                brackets.push(call);
-                if (call) maximum = Math.max(maximum, ++depth);
+                if (c == '(')
+                {
+                    boolean call = identifier != null && !KEYWORDS.contains(identifier);
+                    brackets.push(call);
+                    if (call) maximum = Math.max(maximum, ++depth);
+                }
+                else if (c == ')' && !brackets.isEmpty() && brackets.pop()) depth--;
+                identifier = null;
+                i++;
             }
-            else if (c == ')' && !brackets.isEmpty() && brackets.pop()) depth--;
-            identifier = null;
-            i++;
         }
         return maximum;
     }

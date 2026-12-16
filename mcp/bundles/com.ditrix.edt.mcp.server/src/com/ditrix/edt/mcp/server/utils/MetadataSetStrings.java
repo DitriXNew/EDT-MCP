@@ -27,26 +27,27 @@ final class MetadataSetStrings
             }
             Object before = original.eGet(attribute);
             Object after = copy.eGet(attribute);
-            Object expected;
             if (before instanceof String text)
             {
-                expected = attribute == MdClassPackage.Literals.MD_OBJECT__NAME ? rename.name(text) : rename.text(text);
+                requireSwapped(member, key, attribute,
+                    attribute == MdClassPackage.Literals.MD_OBJECT__NAME ? rename.name(text) : rename.text(text), after);
             }
             else if (before instanceof List<?> values && values.stream().allMatch(String.class::isInstance))
             {
                 // AbstractDataPath identities are composed from a many-valued string feature (segments).
-                expected = values.stream().map(value -> rename.text((String)value)).toList();
+                requireSwapped(member, key, attribute, values.stream().map(value -> rename.text((String)value)).toList(),
+                    after);
             }
-            else
-            {
-                continue;
-            }
-            if (!expected.equals(after))
-            {
-                throw new IllegalStateException("Clone of " + member.sourceTop() + " has '" + after + "' in '"
-                    + attribute.getName() + "' at '" + key + "' where the prefix swap gives '" + expected
-                    + "'. Inspect the clone before retrying.");
-            }
+        }
+    }
+
+    private static void requireSwapped(Member member, String key, EAttribute attribute, Object expected, Object after)
+    {
+        if (!expected.equals(after))
+        {
+            throw new IllegalStateException("Clone of " + member.sourceTop() + " has '" + after + "' in '"
+                + attribute.getName() + "' at '" + key + "' where the prefix swap gives '" + expected
+                + "'. Inspect the clone before retrying.");
         }
     }
 

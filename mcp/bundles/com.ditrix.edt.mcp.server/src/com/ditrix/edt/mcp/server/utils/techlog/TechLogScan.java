@@ -53,12 +53,15 @@ final class TechLogScan
         for (Source source : sources)
         {
             if (index.limited) break;
-            if (TechLogHours.endsBefore(source, lower)) { index.skippedFiles++; continue; }
-            try (var zip = source.member().isEmpty() ? null : new ZipFile(source.file().toFile());
-                InputStream input = new BufferedInputStream(zip == null ? Files.newInputStream(source.file())
-                    : zip.getInputStream(zip.getEntry(source.member()))))
+            if (TechLogHours.endsBefore(source, lower)) { index.skippedFiles++; }
+            else
             {
-                scan(input, source);
+                try (var zip = source.member().isEmpty() ? null : new ZipFile(source.file().toFile());
+                    InputStream input = new BufferedInputStream(zip == null ? Files.newInputStream(source.file())
+                        : zip.getInputStream(zip.getEntry(source.member()))))
+                {
+                    scan(input, source);
+                }
             }
         }
         return index;

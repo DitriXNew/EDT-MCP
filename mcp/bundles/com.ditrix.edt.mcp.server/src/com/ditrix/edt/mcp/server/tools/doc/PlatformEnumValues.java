@@ -73,16 +73,15 @@ final class PlatformEnumValues
                 break;
             }
             String valueName = useRussian && value.getNameRu() != null ? value.getNameRu() : value.getName();
-            if (!filter.matches(value.getName(), value.getNameRu()))
+            if (filter.matches(value.getName(), value.getNameRu()))
             {
-                continue;
+                if (count == before)
+                {
+                    sb.append("## Values\n\n"); //$NON-NLS-1$
+                }
+                appendValue(sb, type, value, enumName, valueName, useRussian);
+                count++;
             }
-            if (count == before)
-            {
-                sb.append("## Values\n\n"); //$NON-NLS-1$
-            }
-            appendValue(sb, type, value, enumName, valueName, useRussian);
-            count++;
         }
         sb.append('\n');
         return count;

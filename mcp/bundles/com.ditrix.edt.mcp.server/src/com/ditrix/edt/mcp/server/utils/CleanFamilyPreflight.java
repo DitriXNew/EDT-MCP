@@ -159,29 +159,30 @@ public final class CleanFamilyPreflight
             {
                 related.add(quoted(name) + " (a project to clean): " + state); //$NON-NLS-1$
                 named.add(name);
-                continue;
             }
-            if (targetsUnknown != null)
+            else if (targetsUnknown != null)
             {
                 unknown.add(quoted(name) + ": " + state); //$NON-NLS-1$
                 named.add(name);
-                continue;
             }
-            try
+            else
             {
-                String configuration = configurationOf(handles.get(name), name, platform);
-                if (configuration != null && (configurations.contains(configuration)
-                    || configurations.contains(name)))
+                try
                 {
-                    related.add(quoted(name) + " (configuration " + quoted(configuration) + "): " + state); //$NON-NLS-1$ //$NON-NLS-2$
+                    String configuration = configurationOf(handles.get(name), name, platform);
+                    if (configuration != null && (configurations.contains(configuration)
+                        || configurations.contains(name)))
+                    {
+                        related.add(quoted(name) + " (configuration " + quoted(configuration) + "): " + state); //$NON-NLS-1$ //$NON-NLS-2$
+                        named.add(name);
+                    }
+                }
+                catch (RuntimeException e)
+                {
+                    unknown.add(quoted(name) + ": " + state + "; its configuration could not be read (" //$NON-NLS-1$ //$NON-NLS-2$
+                        + reason(e) + ")"); //$NON-NLS-1$
                     named.add(name);
                 }
-            }
-            catch (RuntimeException e)
-            {
-                unknown.add(quoted(name) + ": " + state + "; its configuration could not be read (" //$NON-NLS-1$ //$NON-NLS-2$
-                    + reason(e) + ")"); //$NON-NLS-1$
-                named.add(name);
             }
         }
         if (related.isEmpty() && unknown.isEmpty())

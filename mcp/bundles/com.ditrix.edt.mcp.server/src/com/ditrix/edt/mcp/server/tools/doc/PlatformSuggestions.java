@@ -218,14 +218,13 @@ final class PlatformSuggestions
             {
                 break;
             }
-            if (PlatformNameIndex.LINE_BREAK.matcher(candidate).find())
+            if (!PlatformNameIndex.LINE_BREAK.matcher(candidate).find())
             {
-                continue;
-            }
-            attempts++;
-            if (accepts(candidate))
-            {
-                kept.add(candidate);
+                attempts++;
+                if (accepts(candidate))
+                {
+                    kept.add(candidate);
+                }
             }
         }
         return new Pass(kept, attempts);

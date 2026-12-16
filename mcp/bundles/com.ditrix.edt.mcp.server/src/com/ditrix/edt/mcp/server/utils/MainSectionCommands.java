@@ -85,12 +85,11 @@ final class MainSectionCommands
                 continue;
             }
             String ref = CommandEntryValues.stringValue(entry, CommandInterfaceSection.KEY_COMMAND);
-            if (section.findItem(ref) != null)
+            if (section.findItem(ref) == null)
             {
-                continue;
+                Command command = resolveMainSectionCommand(config, ref);
+                addCandidate(section, stored, command);
             }
-            Command command = resolveMainSectionCommand(config, ref);
-            addCandidate(section, stored, command);
         }
     }
 

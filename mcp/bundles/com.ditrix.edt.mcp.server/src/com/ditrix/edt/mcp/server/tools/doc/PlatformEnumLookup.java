@@ -113,11 +113,7 @@ final class PlatformEnumLookup
     {
         for (TypeItem typeItem : property.getTypes())
         {
-            if (!(typeItem instanceof Type))
-            {
-                continue;
-            }
-            ContextDef holder = ((Type)typeItem).getContextDef();
+            ContextDef holder = typeItem instanceof Type ? ((Type)typeItem).getContextDef() : null;
             if (holder == null)
             {
                 continue;

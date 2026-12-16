@@ -91,9 +91,12 @@ public final class IpcListener implements AutoCloseable
                 if (!slots.tryAcquire()) { channel.close(); continue; }
                 JsonFrames.Socket peer = new JsonFrames.Socket(channel);
                 var lease = lifetime == null ? null : lifetime.connect();
-                if (lifetime != null && lease == null) { peer.close(); slots.release(); continue; }
-                peers.add(peer);
-                DaemonThreads.named("edt-mcp-ipc-peer").newThread(() -> { try (lease) { serve(peer); } }).start();
+                if (lifetime != null && lease == null) { peer.close(); slots.release(); }
+                else
+                {
+                    peers.add(peer);
+                    DaemonThreads.named("edt-mcp-ipc-peer").newThread(() -> { try (lease) { serve(peer); } }).start();
+                }
             }
             catch (IOException e) { return; }
         }

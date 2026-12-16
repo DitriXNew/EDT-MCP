@@ -357,16 +357,18 @@ final class ComparisonProperties
             if (!row.present[i])
             {
                 anyAbsent = true;
-                continue;
-            }
-            anyPresent = true;
-            if (row.readFailed[i])
-            {
-                anyUnreadable = true;
             }
             else
             {
-                readable.add(java.util.Objects.toString(row.identities[i], "")); //$NON-NLS-1$
+                anyPresent = true;
+                if (row.readFailed[i])
+                {
+                    anyUnreadable = true;
+                }
+                else
+                {
+                    readable.add(java.util.Objects.toString(row.identities[i], "")); //$NON-NLS-1$
+                }
             }
         }
         return classify(anyPresent, anyAbsent, anyUnreadable, readable.size());

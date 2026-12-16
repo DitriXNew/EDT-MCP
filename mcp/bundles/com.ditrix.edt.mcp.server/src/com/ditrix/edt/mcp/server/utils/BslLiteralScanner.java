@@ -211,6 +211,11 @@ public final class BslLiteralScanner
                 prefix = false;
                 continue;
             }
+            else if (prefix && state.insideString && value == '|')
+            {
+                prefix = false;
+                visitor.character(input, value, false, true);
+            }
             else
             {
                 if (prefix && state.insideString)
@@ -218,13 +223,6 @@ public final class BslLiteralScanner
                     if (value == '/' && input.peekNext() == '/')
                     {
                         comment = true;
-                    }
-                    else if (value == '|')
-                    {
-                        prefix = false;
-                        visitor.character(input, value, false, true);
-                        input.advance();
-                        continue;
                     }
                     else if (conservative)
                     {

@@ -191,21 +191,18 @@ final class GitRedaction
                 // The URL ended: what follows is plain text again, where '=' separates rather than
                 // joins. Without this reset, one '?' anywhere would hide every later URL.
                 inQueryOrFragment = false;
-                continue;
             }
-            if (c == '?' || c == '#')
+            else if (c == '?' || c == '#')
             {
                 inQueryOrFragment = true;
-                continue;
             }
-            if (!text.startsWith(SCHEME_SEPARATOR, i))
+            else if (text.startsWith(SCHEME_SEPARATOR, i))
             {
-                continue;
-            }
-            int next = nextSchemeStart(text, from, i, inQueryOrFragment);
-            if (next >= 0)
-            {
-                return next;
+                int next = nextSchemeStart(text, from, i, inQueryOrFragment);
+                if (next >= 0)
+                {
+                    return next;
+                }
             }
         }
         return text.length();
