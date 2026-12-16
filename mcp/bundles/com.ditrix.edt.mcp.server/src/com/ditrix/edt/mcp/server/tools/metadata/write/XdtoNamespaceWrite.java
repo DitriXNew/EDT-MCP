@@ -23,6 +23,7 @@ import com._1c.g5.v8.dt.xdto.model.Package;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.utils.McoreValueListBuilder;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.ditrix.edt.mcp.server.utils.XdtoWriteException;
 import com.ditrix.edt.mcp.server.utils.XdtoWriter;
@@ -31,8 +32,6 @@ import com.ditrix.edt.mcp.server.utils.XdtoWriter;
 record XdtoNamespaceWrite(ITopObjectFqnGenerator generator, long configBmId,
     java.util.function.Supplier<String> error)
 {
-    private static final String XDTO_PACKAGE = "XDTOPackage."; //$NON-NLS-1$
-
     static XdtoNamespaceWrite prepare(Configuration config, List<String> applied)
     {
         // An XDTOPackage's target namespace lives in TWO synced places: the mdclass 'namespace' (this
@@ -154,7 +153,7 @@ record XdtoNamespaceWrite(ITopObjectFqnGenerator generator, long configBmId,
         if (!locked.isEmpty())
         {
             throw new XdtoWriteException(ToolResult.error(VendorSupportGuard.cascadeRefusal(
-                XDTO_PACKAGE + changedPkg.getName(), "changed", //$NON-NLS-1$
+                McoreValueListBuilder.XDTO_PREFIX + changedPkg.getName(), "changed", //$NON-NLS-1$
                 "its namespace change would rewrite the XDTO packages that reference '" + oldNamespace //$NON-NLS-1$
                     + "':", locked)).toJson()); //$NON-NLS-1$
         }
@@ -192,7 +191,7 @@ record XdtoNamespaceWrite(ITopObjectFqnGenerator generator, long configBmId,
         {
             return;
         }
-        exportFqnsOut.add(XDTO_PACKAGE + other.getName());
+        exportFqnsOut.add(McoreValueListBuilder.XDTO_PREFIX + other.getName());
         if (resolved.contentFqn != null)
         {
             exportFqnsOut.add(resolved.contentFqn);
@@ -238,7 +237,7 @@ record XdtoNamespaceWrite(ITopObjectFqnGenerator generator, long configBmId,
             com._1c.g5.v8.dt.xdto.model.Package content = contentOf.apply(other);
             if (content != null && XdtoWriter.referencesNamespace(content, oldNamespace) && !editable.test(other))
             {
-                locked.add(XDTO_PACKAGE + other.getName());
+                locked.add(McoreValueListBuilder.XDTO_PREFIX + other.getName());
             }
         }
         return locked;

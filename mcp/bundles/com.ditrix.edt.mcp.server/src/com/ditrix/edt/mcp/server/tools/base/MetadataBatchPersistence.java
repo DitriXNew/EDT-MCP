@@ -10,6 +10,7 @@ import java.util.Set;
 
 import com.ditrix.edt.mcp.server.tools.base.MetadataBatchResult.BatchStop;
 import com.ditrix.edt.mcp.server.utils.WriteOutcome;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
@@ -17,7 +18,6 @@ import com.google.gson.JsonObject;
 final class MetadataBatchPersistence
 {
     private static final String PERSISTED = "persisted"; //$NON-NLS-1$
-    private static final String WRITTEN_PROJECTS = "writtenProjects"; //$NON-NLS-1$
 
     private MetadataBatchPersistence()
     {
@@ -63,10 +63,10 @@ final class MetadataBatchPersistence
         Set<String> projects = new LinkedHashSet<>();
         for (Map<String, Object> entry : entries)
         {
-            if (entry.get(MetadataBatchRunner.KEY_RESULT) instanceof JsonObject result && result.has(WRITTEN_PROJECTS)
-                && result.get(WRITTEN_PROJECTS).isJsonArray())
+            if (entry.get(MetadataBatchRunner.KEY_RESULT) instanceof JsonObject result && result.has(WriteScope.RESULT_MEMBER)
+                && result.get(WriteScope.RESULT_MEMBER).isJsonArray())
             {
-                for (JsonElement project : result.getAsJsonArray(WRITTEN_PROJECTS))
+                for (JsonElement project : result.getAsJsonArray(WriteScope.RESULT_MEMBER))
                 {
                     projects.add(project.getAsString());
                 }
