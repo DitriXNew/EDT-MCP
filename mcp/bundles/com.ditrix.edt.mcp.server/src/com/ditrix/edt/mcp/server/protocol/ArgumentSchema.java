@@ -44,7 +44,19 @@ final class ArgumentSchema
             return types;
         }
         JsonPrimitive primitive = value.getAsJsonPrimitive();
-        String own = primitive.isBoolean() ? BOOLEAN : primitive.isNumber() ? NUMBER : STRING;
+        String own;
+        if (primitive.isBoolean())
+        {
+            own = BOOLEAN;
+        }
+        else if (primitive.isNumber())
+        {
+            own = NUMBER;
+        }
+        else
+        {
+            own = STRING;
+        }
         List<String> ordered = new ArrayList<>(types);
         String match = NUMBER.equals(own) && !types.contains(NUMBER) ? INTEGER : own;
         if (ordered.remove(match))

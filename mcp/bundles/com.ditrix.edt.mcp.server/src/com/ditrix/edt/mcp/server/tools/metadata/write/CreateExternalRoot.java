@@ -136,9 +136,16 @@ public final class CreateExternalRoot
             }
 
             boolean persisted = BmTransactions.forceExportToDisk(ctx.project, Collections.singletonList(rootFqn));
-            List<String> localesMissing = synonymLanguage == null ? null
-                : HostKind.current() == HostKind.HEADLESS ? preparedMissing
+            List<String> localesMissing;
+            if (synonymLanguage == null)
+            {
+                localesMissing = null;
+            }
+            else
+            {
+                localesMissing = HostKind.current() == HostKind.HEADLESS ? preparedMissing
                     : ctx.scope.localesMissing(Collections.singletonList(synonymLanguage));
+            }
             return session.created(new SuccessInfo(rootFqn, eClass, name, persisted, props, synonymLanguage,
                 localesMissing, HostKind.current() == HostKind.HEADLESS ? preparedUnused
                     : ctx.scope.isDeclaredButUnused(synonymLanguage), null, normReport));

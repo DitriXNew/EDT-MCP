@@ -40,8 +40,15 @@ final class PlatformTypeMarkdown
         // exactly the model-only one. Read ONLY for 'detailed': the concise rendering drops every
         // description anyway, and each lookup walks the doc tree and parses a page on the UI thread -
         // at limit 200 that is hundreds of page loads whose result is then thrown away. Issue #299.
-        PlatformHelpService help = detailed ? new PlatformHelpService(version, useRussian ? "ru" : "en") //$NON-NLS-1$ //$NON-NLS-2$
-            : PlatformHelpService.disabled();
+        PlatformHelpService help;
+        if (detailed)
+        {
+            help = new PlatformHelpService(version, useRussian ? "ru" : "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        else
+        {
+            help = PlatformHelpService.disabled();
+        }
         String typeName = helpNameFor(documented, type, help);
 
         appendTypeHeader(sb, type, useRussian);

@@ -340,7 +340,11 @@ final class GuidedWorkflows
         private static int rank(String candidate, String query)
         {
             String lower = candidate.toLowerCase(Locale.ROOT);
-            return lower.equals(query) ? 0 : lower.startsWith(query) ? 1 : 2;
+            if (lower.equals(query))
+            {
+                return 0;
+            }
+            return lower.startsWith(query) ? 1 : 2;
         }
     }
 

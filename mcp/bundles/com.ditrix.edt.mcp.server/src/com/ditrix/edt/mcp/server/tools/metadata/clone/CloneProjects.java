@@ -122,8 +122,11 @@ public final class CloneProjects
         {
             return null;
         }
-        return sourceBase.equals(destination) ? destinationNamespace
-            : sourceBase.equals(destinationBase) ? destinationBaseNamespace : null;
+        if (sourceBase.equals(destination))
+        {
+            return destinationNamespace;
+        }
+        return sourceBase.equals(destinationBase) ? destinationBaseNamespace : null;
     }
 
     /** Reads the cross-project state in the transaction it is given. */

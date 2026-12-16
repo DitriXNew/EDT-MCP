@@ -414,17 +414,25 @@ public class SetBreakpointTool implements IMcpTool
         }
         if (conditionProvided || hitCountProvided)
         {
-            warning.append(conditionProvided && hitCountProvided
-                ? "The condition and hit count were NOT applied" //$NON-NLS-1$
-                : conditionProvided
-                    ? "The condition was NOT applied" //$NON-NLS-1$
-                    : "The hit count was NOT applied"); //$NON-NLS-1$
+            warning.append(notAppliedSentence(conditionProvided, hitCountProvided));
             // The aggregate flag is false for the mixed set too, so the prose has to say WHERE:
             // the native twin did take the condition, and "not applied" alone reads as nowhere.
             warning.append(everyOne ? ". " : " to the marker-only breakpoints. "); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return warning.append("Verify in EDT that the breakpoint appears in the Breakpoints view.") //$NON-NLS-1$
             .toString();
+    }
+
+    /** Which of the supplied settings were not applied: the condition, the hit count, or both. */
+    private static String notAppliedSentence(boolean conditionProvided, boolean hitCountProvided)
+    {
+        if (conditionProvided && hitCountProvided)
+        {
+            return "The condition and hit count were NOT applied"; //$NON-NLS-1$
+        }
+        return conditionProvided
+            ? "The condition was NOT applied" //$NON-NLS-1$
+            : "The hit count was NOT applied"; //$NON-NLS-1$
     }
 
     /**

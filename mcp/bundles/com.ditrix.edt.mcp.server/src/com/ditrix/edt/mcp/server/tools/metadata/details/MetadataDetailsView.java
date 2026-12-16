@@ -243,8 +243,15 @@ final class MetadataDetailsView
     private static void appendTop(String fqn, StringBuilder sb, List<String[]> failures, RenderContext ctx,
         LazyContent content, String[] nestedChain, boolean referencedTop, MetadataNodeResolver.MetadataNode referenced)
     {
-        MdObject mdObject = nestedChain != null ? SubsystemUtils.resolveInScope(ctx.scope, nestedChain)
-            : referencedTop ? referenced.object : MetadataResolution.resolveObject(ctx.scope, fqn);
+        MdObject mdObject;
+        if (nestedChain != null)
+        {
+            mdObject = SubsystemUtils.resolveInScope(ctx.scope, nestedChain);
+        }
+        else
+        {
+            mdObject = referencedTop ? referenced.object : MetadataResolution.resolveObject(ctx.scope, fqn);
+        }
         if (mdObject == null)
         {
             failures.add(new String[] { fqn, nestedChain != null && !ctx.scope.isExternalObjects()

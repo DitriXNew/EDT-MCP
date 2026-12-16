@@ -1054,9 +1054,8 @@ public class CleanProjectTool implements IMcpTool
         {
             RestartSnapshot earlier = decided.stream().filter(snapshot -> snapshot.project == later.project)
                 .findFirst().orElse(null);
-            result.add(later.sameConfirmedContext(earlier) ? later
-                : later.project.info.lifecycleApplicable ? RestartSnapshot.unknown(later.project)
-                    : later);
+            boolean unknown = !later.sameConfirmedContext(earlier) && later.project.info.lifecycleApplicable;
+            result.add(unknown ? RestartSnapshot.unknown(later.project) : later);
         }
         return result;
     }
@@ -1546,8 +1545,11 @@ public class CleanProjectTool implements IMcpTool
 
         RestartSnapshot withUnconfirmedQuiescence()
         {
-            return project.info.lifecycleApplicable ? new RestartSnapshot(project, started,
-                Boolean.TRUE.equals(pending) ? Boolean.TRUE : null, generation) : this;
+            if (!project.info.lifecycleApplicable)
+            {
+                return this;
+            }
+            return new RestartSnapshot(project, started, Boolean.TRUE.equals(pending) ? Boolean.TRUE : null, generation);
         }
 
         Map<String, Object> state()

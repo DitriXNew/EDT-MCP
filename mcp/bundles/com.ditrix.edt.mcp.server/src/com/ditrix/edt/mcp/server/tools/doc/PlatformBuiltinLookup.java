@@ -66,8 +66,15 @@ final class PlatformBuiltinLookup
         }
 
         // Build documentation for the found method
-        PlatformHelpService help = detailed ? new PlatformHelpService(version, useRussian ? "ru" : "en") //$NON-NLS-1$ //$NON-NLS-2$
-            : PlatformHelpService.disabled();
+        PlatformHelpService help;
+        if (detailed)
+        {
+            help = new PlatformHelpService(version, useRussian ? "ru" : "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        else
+        {
+            help = PlatformHelpService.disabled();
+        }
         return PlatformBuiltinMarkdown.buildBuiltinMethodDocumentation(foundMethod, useRussian, help);
     }
 

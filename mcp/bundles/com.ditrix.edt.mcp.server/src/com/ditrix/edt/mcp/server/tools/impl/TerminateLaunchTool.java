@@ -737,19 +737,26 @@ public class TerminateLaunchTool implements IMcpTool
             else
             {
                 result.code = R_TIMEOUT;
-                result.note = LaunchSessionLookup.emptyLaunch(launch) ? EMPTY_LAUNCH_NOTE
-                    : LaunchSessionLookup.clientExited(launch) ? CLIENT_EXITED_NOTE
-                    : "Force-terminate sent but launch still not marked terminated."; //$NON-NLS-1$
+                result.note = timeoutNote(launch,
+                    "Force-terminate sent but launch still not marked terminated."); //$NON-NLS-1$
             }
         }
         else
         {
             result.code = R_TIMEOUT;
-            result.note = LaunchSessionLookup.emptyLaunch(launch) ? EMPTY_LAUNCH_NOTE
-                : LaunchSessionLookup.clientExited(launch) ? CLIENT_EXITED_NOTE
-                : "Still terminating in background. " //$NON-NLS-1$
-                    + "Re-run with `force=true` to kill the OS process."; //$NON-NLS-1$
+            result.note = timeoutNote(launch, "Still terminating in background. " //$NON-NLS-1$
+                + "Re-run with `force=true` to kill the OS process."); //$NON-NLS-1$
         }
+    }
+
+    /** The note of a termination that timed out: an empty launch, an exited client, or {@code otherwise}. */
+    private static String timeoutNote(ILaunch launch, String otherwise)
+    {
+        if (LaunchSessionLookup.emptyLaunch(launch))
+        {
+            return EMPTY_LAUNCH_NOTE;
+        }
+        return LaunchSessionLookup.clientExited(launch) ? CLIENT_EXITED_NOTE : otherwise;
     }
 
     /**

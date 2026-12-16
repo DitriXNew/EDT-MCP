@@ -670,11 +670,7 @@ public class StandaloneServerTool implements IMcpTool
                 stopped.putInto(result);
             }
             describeServer(result, project, application, server, env, true);
-            return result.put(McpKeys.MESSAGE, (already
-                ? "The standalone server was already running under a live launch; nothing was " //$NON-NLS-1$
-                    + "started. "
-                : (restart ? "The standalone server was restarted. " //$NON-NLS-1$
-                    : "The standalone server was started. ")) //$NON-NLS-1$
+            return result.put(McpKeys.MESSAGE, startedOpening(already, restart)
                 + "The stop hold is released, so plugin-driven starts proceed again." //$NON-NLS-1$
                 + (outcome.portsReassigned()
                     ? " EDT moved it to other ports (its configuration was rewritten)." : "")) //$NON-NLS-1$ //$NON-NLS-2$
@@ -723,6 +719,17 @@ public class StandaloneServerTool implements IMcpTool
     }
 
     // ==================== shared rendering ====================
+
+    /** The opening sentence of a start that succeeded: found running, restarted, or started. */
+    private static String startedOpening(boolean already, boolean restart)
+    {
+        if (already)
+        {
+            return "The standalone server was already running under a live launch; nothing was " //$NON-NLS-1$
+                + "started. "; //$NON-NLS-1$
+        }
+        return restart ? "The standalone server was restarted. " : "The standalone server was started. "; //$NON-NLS-1$ //$NON-NLS-2$
+    }
 
     private static ToolResult heldFlag(ToolResult result, IProject project, String applicationId)
     {

@@ -73,9 +73,12 @@ public final class AdoptionLookup
 
     public static EObject sourceForWrite(EObject original, MetadataScope scope, String fqn)
     {
-        return HostKind.current() == HostKind.HEADLESS
-            ? scope.project() == null ? MetadataNodeResolver.resolveAddress(scope, fqn, YO_FALLBACK)
-                : sourceInRead(scope.project(), fqn, original) : original;
+        if (HostKind.current() != HostKind.HEADLESS)
+        {
+            return original;
+        }
+        return scope.project() == null ? MetadataNodeResolver.resolveAddress(scope, fqn, YO_FALLBACK)
+            : sourceInRead(scope.project(), fqn, original);
     }
 
     public static EObject sourceInRead(IProject base, String fqn, EObject windowed)

@@ -285,8 +285,11 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
             }
         }
         String missing = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, KEY_FQN, KEY_TEMPLATE);
-        return missing != null ? missing : parseTemplateSpec(params.get(KEY_TEMPLATE)) == null
-            ? malformedTemplateError() : null;
+        if (missing != null)
+        {
+            return missing;
+        }
+        return parseTemplateSpec(params.get(KEY_TEMPLATE)) == null ? malformedTemplateError() : null;
     }
 
     private static int readOffset(Map<String, String> params)

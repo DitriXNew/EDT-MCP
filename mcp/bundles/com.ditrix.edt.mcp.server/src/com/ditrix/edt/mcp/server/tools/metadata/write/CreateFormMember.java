@@ -195,8 +195,15 @@ public final class CreateFormMember
         // The locale a title actually landed under: the caller's when it supplied one, otherwise the
         // resolved fallback for a TABLE, which always gets a GENERATED title (its own name). Any other
         // kind without a title writes nothing localized, so it reports nothing.
-        String writtenTitleLanguage = titleLanguage != null ? titleLanguage
-            : (fKind == FormElementWriter.Kind.TABLE ? writeTitleLanguage : null);
+        String writtenTitleLanguage;
+        if (titleLanguage != null)
+        {
+            writtenTitleLanguage = titleLanguage;
+        }
+        else
+        {
+            writtenTitleLanguage = fKind == FormElementWriter.Kind.TABLE ? writeTitleLanguage : null;
+        }
         if (writtenTitleLanguage != null)
         {
             // The element is NEW, so its title map carries exactly the locale just written; the rest

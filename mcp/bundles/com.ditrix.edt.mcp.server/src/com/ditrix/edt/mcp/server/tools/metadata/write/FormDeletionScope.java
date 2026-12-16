@@ -108,14 +108,25 @@ final class FormDeletionScope
         for (EObject object = member; object != null && object != formModel; object = object.eContainer())
         {
             EStructuralFeature feature = object.eContainingFeature();
-            String name = ownNameOf(object);
-            String key = name != null ? name
-                : object instanceof FormAttributeAdditionalColumns ? tablePathKeyOf(object)
-                : feature != null && feature.isMany()
-                    ? "#" + ((List<?>)object.eContainer().eGet(feature)).indexOf(object) : ""; //$NON-NLS-1$ //$NON-NLS-2$
+            String key = segmentKeyOf(object, feature, ownNameOf(object));
             segments.push((feature == null ? "?" : feature.getName()) + '[' + key + ']'); //$NON-NLS-1$
         }
         return String.join("/", segments) + ':' + member.eClass().getName(); //$NON-NLS-1$
+    }
+
+    /** The key of one segment: its own name, an additional-column entry's table path, a list index, or empty. */
+    private static String segmentKeyOf(EObject object, EStructuralFeature feature, String name)
+    {
+        if (name != null)
+        {
+            return name;
+        }
+        if (object instanceof FormAttributeAdditionalColumns)
+        {
+            return tablePathKeyOf(object);
+        }
+        return feature != null && feature.isMany()
+            ? "#" + ((List<?>)object.eContainer().eGet(feature)).indexOf(object) : ""; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** An additional-column entry's table path, with {@code #n} when n earlier siblings share it. */

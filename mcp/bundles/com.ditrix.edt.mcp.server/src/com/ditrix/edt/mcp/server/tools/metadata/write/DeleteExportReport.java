@@ -40,11 +40,20 @@ final class DeleteExportReport
         JsonObject batch = JsonParser.parseString(result).getAsJsonObject();
         if (VAL_EXECUTED.equals(resultString(batch, McpKeys.ACTION)))
         {
-            batch.addProperty("persistenceState", !batch.get("exportSubmitted").getAsBoolean()
-                ? "exportNotSubmitted" : drainEstablished
-                    ? "exportDrainedBytesUnverified" : "exportUnobservable");
+            batch.addProperty("persistenceState", //$NON-NLS-1$
+                persistenceStateOf(batch.get("exportSubmitted").getAsBoolean(), drainEstablished)); //$NON-NLS-1$
         }
         return GsonProvider.toJson(batch);
+    }
+
+    /** The batch's {@code persistenceState}: whether its export was submitted and whether its drain was observed. */
+    private static String persistenceStateOf(boolean exportSubmitted, boolean drainEstablished)
+    {
+        if (!exportSubmitted)
+        {
+            return "exportNotSubmitted"; //$NON-NLS-1$
+        }
+        return drainEstablished ? "exportDrainedBytesUnverified" : "exportUnobservable"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     static String registration(JsonObject object, String projectName, String targetFqn, String registeringContainer,

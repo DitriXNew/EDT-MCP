@@ -146,9 +146,7 @@ public class ManageTechLogTool implements IMcpTool
         var index = TechLogReader.read(WorkspacePaths.requireAllowed(Path.of(path), "path"), TechLogReader.MAX_BUDGET_MB, TechLogReader.MAX_BUDGET_SECONDS, from, to);
         if (index.limited || index.rejected > 0 || index.incompleteTail > 0)
             throw new IllegalArgumentException("Export input incomplete/rejected: " + TechLogAnalysis.header(index)
-                + (index.limited ? "Export the log in from/to windows"
-                    : index.incompleteTail > 0 ? "A file ends mid-record; stop the capture and let the writer finish before exporting"
-                    : "Rejected records cannot be exported; point path at files without the rejected lines named above"));
+                + incompleteExportAdvice(index));
         String denied = consent("Export technological log CSV", outputPath); if (denied != null) return denied;
         boolean created = false;
         try
@@ -179,6 +177,17 @@ public class ManageTechLogTool implements IMcpTool
             throw e;
         }
         return "CSV exported with UTF-8 BOM to " + output + ". Rows: " + (kind.equals("events") ? index.events.size() : index.groups.size()) + ".";
+    }
+
+    /** What to do about an export input that was capped, ends mid-record or has rejected records. */
+    private static String incompleteExportAdvice(TechLogReader.Index index)
+    {
+        if (index.limited)
+        {
+            return "Export the log in from/to windows"; //$NON-NLS-1$
+        }
+        return index.incompleteTail > 0 ? "A file ends mid-record; stop the capture and let the writer finish before exporting" //$NON-NLS-1$
+            : "Rejected records cannot be exported; point path at files without the rejected lines named above"; //$NON-NLS-1$
     }
 
     private static void row(BufferedWriter writer, String... cells) throws java.io.IOException
