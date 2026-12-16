@@ -29,7 +29,6 @@ import com.google.gson.JsonObject;
 /** Adds a concrete runtime type produced by a metadata object. */
 final class MetadataTypeProduced
 {
-    private static final String TYPE_KIND = "Type kind '"; //$NON-NLS-1$
     private static final String OBJECT = "Object '"; //$NON-NLS-1$
 
     private MetadataTypeProduced()
@@ -52,7 +51,7 @@ final class MetadataTypeProduced
         String rawRef = MetadataTypeJson.jsonString(item.get("ref")); //$NON-NLS-1$
         if (rawRef == null || rawRef.trim().isEmpty())
         {
-            return error(TYPE_KIND + kind + "' requires a non-empty 'ref'. Pass the object's bare " //$NON-NLS-1$
+            return error(MetadataTypeRules.TYPE_KIND + kind + "' requires a non-empty 'ref'. Pass the object's bare " //$NON-NLS-1$
                 + "Name or a qualified metadata FQN such as '" + producedKind.englishMetadataType //$NON-NLS-1$
                 + ".Name'."); //$NON-NLS-1$
         }
@@ -90,11 +89,11 @@ final class MetadataTypeProduced
             : " Pass {kind:'" + canonical + "'} without ref to use its abstract form."; //$NON-NLS-1$ //$NON-NLS-2$
         if ("Recalculation".equals(producedKind.englishMetadataType)) //$NON-NLS-1$
         {
-            return error(TYPE_KIND + kind + "' is a produced type of a NESTED object (" //$NON-NLS-1$
+            return error(MetadataTypeRules.TYPE_KIND + kind + "' is a produced type of a NESTED object (" //$NON-NLS-1$
                 + producedKind.englishMetadataType + " lives inside its owning register" //$NON-NLS-1$
                 + "), which cannot be addressed by ref." + retry); //$NON-NLS-1$
         }
-        return error(TYPE_KIND + kind + "' is a produced type of a NESTED object; a nested " //$NON-NLS-1$
+        return error(MetadataTypeRules.TYPE_KIND + kind + "' is a produced type of a NESTED object; a nested " //$NON-NLS-1$
             + "object is addressed through its owner, not by ref." + retry); //$NON-NLS-1$
     }
 
@@ -108,7 +107,7 @@ final class MetadataTypeProduced
             if (refEnglishType != null
                 && !producedKind.englishMetadataType.equalsIgnoreCase(refEnglishType))
             {
-                return error(TYPE_KIND + kind + "' selects metadata type '" //$NON-NLS-1$
+                return error(MetadataTypeRules.TYPE_KIND + kind + "' selects metadata type '" //$NON-NLS-1$
                     + producedKind.englishMetadataType + "', but qualified ref '" + ref //$NON-NLS-1$ //$NON-NLS-2$
                     + "' selects metadata type '" + refEnglishType + "'. Make the kind and ref type " //$NON-NLS-1$ //$NON-NLS-2$
                     + "tokens match, or pass the bare object Name as ref."); //$NON-NLS-1$

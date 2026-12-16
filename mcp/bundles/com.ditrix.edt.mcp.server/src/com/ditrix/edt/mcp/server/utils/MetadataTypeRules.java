@@ -13,7 +13,8 @@ import static com.ditrix.edt.mcp.server.utils.MetadataTypeBuilder.TypeTarget;
 final class MetadataTypeRules
 {
     private static final String UNKNOWN_TYPE_KIND = "Unknown type kind '"; //$NON-NLS-1$
-    private static final String TYPE_KIND = "Type kind '"; //$NON-NLS-1$
+    /** Opens a diagnostic about a type kind; the caller appends the kind and the closing quote. */
+    static final String TYPE_KIND = "Type kind '"; //$NON-NLS-1$
 
     private MetadataTypeRules()
     {

@@ -18,6 +18,9 @@ import com.ditrix.edt.mcp.server.utils.PredefinedWriter.ItemProps;
 /** Checks owner-specific property restrictions and description limits. */
 final class PredefinedOwnerRules
 {
+    /** Closes a quoted item name and leads into {@link #ownerLabel(EObject)} in an error message. */
+    static final String ITEM_ON_OWNER = "' on "; //$NON-NLS-1$
+
     private PredefinedOwnerRules()
     {
     }
