@@ -12,6 +12,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.*;
 
 final class PinnedDownload {
+    private static final String DOWNLOAD_STOPPED = " download stopped";
+    private static final String DOWNLOADING = "downloading ";
+
     private final String mirror, title, label, hint;
     private final HttpClient http;
     PinnedDownload(String mirror, HttpClient http, String title, String hint) {
@@ -30,7 +33,7 @@ final class PinnedDownload {
                 if (lock == null) {
                     progress.accept("downloading: waiting for " + label + " lock");
                     try { Thread.sleep(100); }
-                    catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException(title + " download stopped"); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException(title + DOWNLOAD_STOPPED); }
                 }
             }
             try {
@@ -49,7 +52,7 @@ final class PinnedDownload {
             var request = HttpRequest.newBuilder(URI.create(mirror + "/" + asset.name().replace('/', '-')))
                 .timeout(Duration.ofMinutes(30));
             if (offset > 0) { request.header("Range", "bytes=" + offset + "-"); }
-            progress.accept("downloading " + asset.name() + ": " + offset + "/" + asset.size() + " bytes");
+            progress.accept(DOWNLOADING + asset.name() + ": " + offset + "/" + asset.size() + " bytes");
             var future = http.sendAsync(request.GET().build(), HttpResponse.BodyHandlers.ofInputStream());
             HttpResponse<InputStream> response;
             try {
@@ -59,7 +62,7 @@ final class PinnedDownload {
                     catch (java.util.concurrent.TimeoutException e) { /* Check cancellation. */ }
                 }
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt(); throw new IOException(title + " download stopped");
+                Thread.currentThread().interrupt(); throw new IOException(title + DOWNLOAD_STOPPED);
             } catch (java.util.concurrent.ExecutionException e) {
                 for (Throwable cause = e; cause != null; cause = cause.getCause()) {
                     if (cause instanceof ProviderFactory.ProxyConfigurationException proxy) { throw new IOException(proxy.getMessage()); }
@@ -142,19 +145,19 @@ final class PinnedDownload {
                     published = done;
                     stalled = false;
                     long rate = (long)((done - offset) / Math.max(0.001, (now - start) / 1e9));
-                    progress.accept("downloading " + asset.name() + ": " + done + "/" + asset.size() + " bytes; "
+                    progress.accept(DOWNLOADING + asset.name() + ": " + done + "/" + asset.size() + " bytes; "
                         + rate + " bytes/s; ETA " + ((asset.size() - done) / Math.max(1, rate)) + " s");
                 } else if (!finished && now - lastActivity >= TimeUnit.SECONDS.toNanos(5)
                     && (lastUpdate == 0 || now - lastUpdate >= TimeUnit.SECONDS.toNanos(5))) {
                     lastUpdate = now;
                     stalled = true;
-                    progress.accept("downloading " + asset.name() + ": " + done + "/" + asset.size() + " bytes; stalled "
+                    progress.accept(DOWNLOADING + asset.name() + ": " + done + "/" + asset.size() + " bytes; stalled "
                         + TimeUnit.NANOSECONDS.toSeconds(now - lastActivity) + " s");
                 }
                 if (finished) { return; }
             }
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt(); throw new IOException(title + " download stopped");
+            Thread.currentThread().interrupt(); throw new IOException(title + DOWNLOAD_STOPPED);
         } catch (ExecutionException e) {
             if (e.getCause() instanceof IOException failure) { throw new IOException(title + " download failed: " + failure.getMessage(), failure); }
             throw new IOException(title + " download failed", e);

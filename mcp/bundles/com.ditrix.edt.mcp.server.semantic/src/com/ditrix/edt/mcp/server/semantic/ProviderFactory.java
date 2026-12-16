@@ -13,6 +13,8 @@ import org.osgi.framework.FrameworkUtil;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
 
 final class ProviderFactory {
+    private static final String EDT_MCP_SEMANTIC_TRUNCATE_DIM_2 = "EDT_MCP_SEMANTIC_TRUNCATE_DIM";
+
     static final class ProxyConfigurationException extends IllegalStateException {
         private static final long serialVersionUID = 1L;
 
@@ -30,12 +32,12 @@ final class ProviderFactory {
             var descriptor = List.of(ProviderDescriptor.USER2, ProviderDescriptor.E5).stream()
                 .filter(d -> d.model().equals(model)).findFirst().orElseGet(() -> new ProviderDescriptor(model,
                     "", "", "endpoint", Integer.parseInt(env.getOrDefault("EDT_MCP_SEMANTIC_OUTPUT_DIM", "1536")),
-                    Integer.parseInt(env.getOrDefault("EDT_MCP_SEMANTIC_TRUNCATE_DIM",
+                    Integer.parseInt(env.getOrDefault(EDT_MCP_SEMANTIC_TRUNCATE_DIM_2,
                         env.getOrDefault("EDT_MCP_SEMANTIC_OUTPUT_DIM", "1536"))), "", ""));
             descriptor = new ProviderDescriptor(model, env.getOrDefault("EDT_MCP_SEMANTIC_QUERY_TEMPLATE", descriptor.queryTemplate()),
                 env.getOrDefault("EDT_MCP_SEMANTIC_DOCUMENT_TEMPLATE", descriptor.documentTemplate()),
                 env.getOrDefault("EDT_MCP_SEMANTIC_CHAIN", descriptor.chain()), descriptor.outputDim(),
-                Integer.parseInt(env.getOrDefault("EDT_MCP_SEMANTIC_TRUNCATE_DIM", Integer.toString(descriptor.truncateDim()))),
+                Integer.parseInt(env.getOrDefault(EDT_MCP_SEMANTIC_TRUNCATE_DIM_2, Integer.toString(descriptor.truncateDim()))),
                 env.getOrDefault("EDT_MCP_SEMANTIC_REVISION", descriptor.revision()), descriptor.localFileHash());
             String key = kind == SemanticHost.Kind.HEADLESS ? "" : SemanticPreferences.apiKey();
             if (key.isBlank()) { key = env.getOrDefault("EDT_MCP_SEMANTIC_API_KEY", ""); }
@@ -87,7 +89,7 @@ final class ProviderFactory {
             }
             return new Selection(new SidecarEmbeddingProvider(List.of(sidecar.executable().toString()),
                 windows, store,
-                Integer.parseInt(env.getOrDefault("EDT_MCP_SEMANTIC_TRUNCATE_DIM", "256")), settings.bulkSessions(),
+                Integer.parseInt(env.getOrDefault(EDT_MCP_SEMANTIC_TRUNCATE_DIM_2, "256")), settings.bulkSessions(),
                 settings.intraThreads(), settings.idleTimeout(),
                 message -> org.eclipse.core.runtime.Platform.getLog(FrameworkUtil.getBundle(ProviderFactory.class))
                     .warn("Embedding sidecar: " + message),

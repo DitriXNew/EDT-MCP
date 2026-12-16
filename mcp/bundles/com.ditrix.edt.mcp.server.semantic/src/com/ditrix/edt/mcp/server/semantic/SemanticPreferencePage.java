@@ -14,6 +14,28 @@ import org.eclipse.ui.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
 public final class SemanticPreferencePage extends PreferencePage implements IWorkbenchPreferencePage {
+    private static final String BUILTIN = "builtin";
+    private static final String OPENAI = "openai";
+    private static final String DEVICE_2 = "DEVICE";
+    private static final String GPU_BATCH_2 = "GPU_BATCH";
+    private static final String BULK_SESSIONS_2 = "BULK_SESSIONS";
+    private static final String INTRA_THREADS_2 = "INTRA_THREADS";
+    private static final String LOCAL_MODEL = "localModel";
+    private static final String MODEL_DIR_2 = "MODEL_DIR";
+    private static final String SECURE_ERROR = "secureError";
+    private static final String MODEL_2 = "MODEL";
+    private static final String QUERY_TEMPLATE_2 = "QUERY_TEMPLATE";
+    private static final String DOCUMENT_TEMPLATE_2 = "DOCUMENT_TEMPLATE";
+    private static final String CHAIN_2 = "CHAIN";
+    private static final String OUTPUT_DIM_2 = "OUTPUT_DIM";
+    private static final String TRUNCATE_DIM_2 = "TRUNCATE_DIM";
+    private static final String SCOPE = "scope";
+    private static final String DEFAULT = "default";
+    private static final String DOC_DIRS_2 = "DOC_DIRS";
+    private static final String TEST_DIRS_2 = "TEST_DIRS";
+    private static final String MIN_RELATIVE_SCORE_2 = "MIN_RELATIVE_SCORE";
+    private static final String CACHE = "cache";
+
     static final String DOCUMENTATION_URL = "https://github.com/DitriXNew/EDT-MCP/blob/master/docs/semantic-search.md";
 
     private final Map<String, Text> fields = new LinkedHashMap<>();
@@ -82,39 +104,39 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         tab(text("generalTab"), generalPage).setToolTipText(text("generalTabTip"));
         tabs.setSelection(0);
         var provider = group(generalPage, "provider");
-        builtin = radio(provider, "builtin"); builtin.setEnabled(nativeProblem.isEmpty());
-        openai = radio(provider, "openai"); none = radio(provider, "none");
+        builtin = radio(provider, BUILTIN); builtin.setEnabled(nativeProblem.isEmpty());
+        openai = radio(provider, OPENAI); none = radio(provider, "none");
         if (!nativeProblem.isEmpty()) { new Label(provider, SWT.WRAP).setText(nativeProblem); }
         switch (settings.providerKind()) {
-            case "openai" -> openai.setSelection(true);
+            case OPENAI -> openai.setSelection(true);
             case "none" -> none.setSelection(true);
             default -> builtin.setSelection(true);
         }
         for (var radio : List.of(builtin, openai, none)) { radio.addListener(SWT.Selection, e -> updateZones()); }
         builtinGroup = section(tabs, "builtinGroup");
         builtinGroup.setVisible(false);
-        tip(new Label(builtinGroup, SWT.NONE), "DEVICE").setText(text("DEVICE"));
+        tip(new Label(builtinGroup, SWT.NONE), DEVICE_2).setText(text(DEVICE_2));
         var deviceRow = new Composite(builtinGroup, SWT.NONE);
         var rowLayout = new GridLayout(2, false); rowLayout.marginWidth = 0; rowLayout.marginHeight = 0;
         deviceRow.setLayout(rowLayout);
         deviceRow.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         device = new Combo(deviceRow, SWT.READ_ONLY);
-        tip(device, "DEVICE");
+        tip(device, DEVICE_2);
         gpu = new Label(deviceRow, SWT.NONE);
         gpu.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         device.setItems(new String[] {"auto", "cpu", "gpu"});
         device.select(List.of("auto", "cpu", "gpu").indexOf(settings.device()));
-        field(builtinGroup, "GPU_BATCH", hint("GPU_BATCH", inherited), values, false);
-        field(builtinGroup, "BULK_SESSIONS", hint("BULK_SESSIONS", inherited), values, false);
-        field(builtinGroup, "INTRA_THREADS", hint("INTRA_THREADS", inherited), values, false);
+        field(builtinGroup, GPU_BATCH_2, hint(GPU_BATCH_2, inherited), values, false);
+        field(builtinGroup, BULK_SESSIONS_2, hint(BULK_SESSIONS_2, inherited), values, false);
+        field(builtinGroup, INTRA_THREADS_2, hint(INTRA_THREADS_2, inherited), values, false);
         field(builtinGroup, "SIDECAR_DIR", "", values, false);
-        tip(new Label(builtinGroup, SWT.NONE), "localModel").setText(text("modelSource"));
-        local = new Button(builtinGroup, SWT.CHECK); local.setText(text("localModel")); tip(local, "localModel");
-        local.setSelection(effective.containsKey(SemanticPreferences.PREFIX + "MODEL_DIR"));
-        field(builtinGroup, "MODEL_DIR", "", values, false);
+        tip(new Label(builtinGroup, SWT.NONE), LOCAL_MODEL).setText(text("modelSource"));
+        local = new Button(builtinGroup, SWT.CHECK); local.setText(text(LOCAL_MODEL)); tip(local, LOCAL_MODEL);
+        local.setSelection(effective.containsKey(SemanticPreferences.PREFIX + MODEL_DIR_2));
+        field(builtinGroup, MODEL_DIR_2, "", values, false);
         local.addListener(SWT.Selection, e -> {
-            if (!local.getSelection() && inherited.environment().containsKey(SemanticPreferences.PREFIX + "MODEL_DIR")) {
-                fields.get("MODEL_DIR").setText("");
+            if (!local.getSelection() && inherited.environment().containsKey(SemanticPreferences.PREFIX + MODEL_DIR_2)) {
+                fields.get(MODEL_DIR_2).setText("");
                 local.setSelection(true);
             }
             updateZones();
@@ -128,23 +150,23 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         key.setMessage(text("apiKeyHint"));
         originalKey = savedKey;
         if (savedKey != null) { key.setText(savedKey); }
-        else { setErrorMessage(text("secureError")); }
-        for (String id : List.of("MODEL", "TIMEOUT_SECONDS", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN",
-            "OUTPUT_DIM", "TRUNCATE_DIM", "REVISION")) {
+        else { setErrorMessage(text(SECURE_ERROR)); }
+        for (String id : List.of(MODEL_2, "TIMEOUT_SECONDS", QUERY_TEMPLATE_2, DOCUMENT_TEMPLATE_2, CHAIN_2,
+            OUTPUT_DIM_2, TRUNCATE_DIM_2, "REVISION")) {
             field(openaiGroup, id, hint(id, inherited), values, false);
         }
         // Any field that feeds a model hint refreshes them, including when an override is cleared.
-        for (String id : List.of("MODEL", "OUTPUT_DIM", "QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN", "TRUNCATE_DIM")) {
+        for (String id : List.of(MODEL_2, OUTPUT_DIM_2, QUERY_TEMPLATE_2, DOCUMENT_TEMPLATE_2, CHAIN_2, TRUNCATE_DIM_2)) {
             fields.get(id).addModifyListener(e -> refreshModelHints());
         }
         var indexing = section(generalPage, "indexingGroup");
-        tip(new Label(indexing, SWT.NONE), "scope").setText(text("scope"));
+        tip(new Label(indexing, SWT.NONE), SCOPE).setText(text(SCOPE));
         scope = new Combo(indexing, SWT.READ_ONLY);
-        tip(scope, "scope");
+        tip(scope, SCOPE);
         scope.setItems(new String[] { text("scopeDefault"), text("scopeExported"), text("scopeAll") });
-        scope.select(Math.max(0, List.of("default", "exported", "all").indexOf(effective.getOrDefault(SemanticPreferences.PREFIX + "SCOPES", "default"))));
-        field(indexing, "DOC_DIRS", "", values, true);
-        field(indexing, "TEST_DIRS", "", values, true);
+        scope.select(Math.max(0, List.of(DEFAULT, "exported", "all").indexOf(effective.getOrDefault(SemanticPreferences.PREFIX + "SCOPES", DEFAULT))));
+        field(indexing, DOC_DIRS_2, "", values, true);
+        field(indexing, TEST_DIRS_2, "", values, true);
         var rules = new Label(indexing, SWT.WRAP);
         var rulesData = new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1);
         rulesData.widthHint = 300;
@@ -153,13 +175,13 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         // Say at once, before Apply, that an edited scope or folder list needs an indexing pass.
         indexingBaseline = indexingInput();
         scope.addListener(SWT.Selection, e -> indexingEdited());
-        fields.get("DOC_DIRS").addModifyListener(e -> indexingEdited());
-        fields.get("TEST_DIRS").addModifyListener(e -> indexingEdited());
+        fields.get(DOC_DIRS_2).addModifyListener(e -> indexingEdited());
+        fields.get(TEST_DIRS_2).addModifyListener(e -> indexingEdited());
         var search = section(generalPage, "searchGroup");
-        field(search, "MIN_RELATIVE_SCORE", hint("MIN_RELATIVE_SCORE", inherited), values, false);
-        var cacheGroup = group(generalPage, "cache");
+        field(search, MIN_RELATIVE_SCORE_2, hint(MIN_RELATIVE_SCORE_2, inherited), values, false);
+        var cacheGroup = group(generalPage, CACHE);
         updateZones();
-        cache = new Label(cacheGroup, SWT.NONE); cache.setText(text("unknown")); tip(cache, "cache");
+        cache = new Label(cacheGroup, SWT.NONE); cache.setText(text("unknown")); tip(cache, CACHE);
         button(cacheGroup, "exportCache", () -> transfer(true));
         button(cacheGroup, "importCache", () -> transfer(false));
         button(cacheGroup, "clearCache", () -> SemanticUi.clearCache(root, this::refresh));
@@ -191,7 +213,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         }
     }
     private String indexingInput() {
-        return scope.getSelectionIndex() + "|" + folders("DOC_DIRS") + "|" + folders("TEST_DIRS");
+        return scope.getSelectionIndex() + "|" + folders(DOC_DIRS_2) + "|" + folders(TEST_DIRS_2);
     }
     private String folders(String id) {
         return String.join(java.io.File.pathSeparator, fields.get(id).getText().lines().map(String::strip).filter(v -> !v.isEmpty()).toList());
@@ -232,37 +254,37 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     static String hint(String id, SemanticSettings settings) {
         return switch (id) {
             case "TIMEOUT_SECONDS" -> Long.toString(settings.embeddingTimeout().toSeconds());
-            case "GPU_BATCH" -> Integer.toString(settings.gpuBatch());
-            case "MIN_RELATIVE_SCORE" -> Integer.toString(settings.minRelativeScore());
-            case "BULK_SESSIONS" -> Integer.toString(settings.bulkSessions());
-            case "INTRA_THREADS" -> Integer.toString(settings.intraThreads());
+            case GPU_BATCH_2 -> Integer.toString(settings.gpuBatch());
+            case MIN_RELATIVE_SCORE_2 -> Integer.toString(settings.minRelativeScore());
+            case BULK_SESSIONS_2 -> Integer.toString(settings.bulkSessions());
+            case INTRA_THREADS_2 -> Integer.toString(settings.intraThreads());
             default -> hint(id, settings.environment());
         };
     }
     // Mirrors ProviderFactory.create over validated settings: a set value wins, except that a known
     // model always brings its own output dimension.
     static String hint(String id, Map<String, String> environment) {
-        String model = environment.getOrDefault(SemanticPreferences.PREFIX + "MODEL", ProviderDescriptor.USER2.model());
+        String model = environment.getOrDefault(SemanticPreferences.PREFIX + MODEL_2, ProviderDescriptor.USER2.model());
         var known = java.util.stream.Stream.of(ProviderDescriptor.USER2, ProviderDescriptor.E5)
             .filter(d -> d.model().equals(model)).findFirst();
         String set = environment.get(SemanticPreferences.PREFIX + id);
-        if (id.equals("OUTPUT_DIM")) {
+        if (id.equals(OUTPUT_DIM_2)) {
             return known.map(d -> Integer.toString(d.outputDim())).orElse(set != null ? set : "1536");
         }
         if (set != null) { return set; }
         return switch (id) {
             case "URL" -> "http://localhost:1234/v1";
-            case "MODEL" -> ProviderDescriptor.USER2.model();
-            case "QUERY_TEMPLATE" -> known.map(ProviderDescriptor::queryTemplate).orElse(text("templateHint"));
-            case "DOCUMENT_TEMPLATE" -> known.map(ProviderDescriptor::documentTemplate).orElse(text("templateHint"));
-            case "CHAIN" -> known.map(ProviderDescriptor::chain).orElse("endpoint");
-            case "TRUNCATE_DIM" -> known.map(d -> Integer.toString(d.truncateDim()))
-                .orElse(environment.getOrDefault(SemanticPreferences.PREFIX + "OUTPUT_DIM", "1536"));
+            case MODEL_2 -> ProviderDescriptor.USER2.model();
+            case QUERY_TEMPLATE_2 -> known.map(ProviderDescriptor::queryTemplate).orElse(text("templateHint"));
+            case DOCUMENT_TEMPLATE_2 -> known.map(ProviderDescriptor::documentTemplate).orElse(text("templateHint"));
+            case CHAIN_2 -> known.map(ProviderDescriptor::chain).orElse("endpoint");
+            case TRUNCATE_DIM_2 -> known.map(d -> Integer.toString(d.truncateDim()))
+                .orElse(environment.getOrDefault(SemanticPreferences.PREFIX + OUTPUT_DIM_2, "1536"));
             case "REVISION" -> text("revisionHint");
             default -> "";
         };
     }
-    private static final List<String> MODEL_HINTS = List.of("QUERY_TEMPLATE", "DOCUMENT_TEMPLATE", "CHAIN", "OUTPUT_DIM", "TRUNCATE_DIM");
+    private static final List<String> MODEL_HINTS = List.of(QUERY_TEMPLATE_2, DOCUMENT_TEMPLATE_2, CHAIN_2, OUTPUT_DIM_2, TRUNCATE_DIM_2);
     // The model-dependent hints follow the form as typed: the raw environment and system properties plus
     // the form, validated afresh as Apply would, so a dimension invalid for the typed model is dropped.
     private void refreshModelHints() {
@@ -271,7 +293,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             if (!field.getText().isBlank() && !id.endsWith("_DIRS")) { prefixed.put(SemanticPreferences.PREFIX + id, field.getText().strip()); }
         });
         // These hints describe the OpenAI-compatible tab, whose values apply only to that provider.
-        prefixed.put(SemanticPreferences.PREFIX + "PROVIDER", "openai");
+        prefixed.put(SemanticPreferences.PREFIX + "PROVIDER", OPENAI);
         SemanticSettings validated;
         try { validated = SemanticSettings.from(env, SemanticPreferences.explicit(prefixed)); }
         catch (RuntimeException e) { validated = inherited; }
@@ -288,7 +310,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         engineTab = toggle(engineTab, builtin.getSelection(), "builtinGroup", builtinGroup);
         connectionTab = toggle(connectionTab, openai.getSelection(), "openaiGroup", openaiGroup);
         for (var child : builtinGroup.getChildren()) {
-            child.setEnabled(builtin.getSelection() && (child != fields.get("MODEL_DIR") || local.getSelection()));
+            child.setEnabled(builtin.getSelection() && (child != fields.get(MODEL_DIR_2) || local.getSelection()));
         }
         for (var child : openaiGroup.getChildren()) {
             child.setEnabled(openai.getSelection() && (child != key || originalKey != null));
@@ -355,7 +377,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     private void checkFolders(String id, Label result, Button check) {
         var service = SemanticUi.service();
         if (service == null) { showCheck(result, text("checkNoService")); return; }
-        var source = "DOC_DIRS".equals(id) ? com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.documentation
+        var source = DOC_DIRS_2.equals(id) ? com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.documentation
             : com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source.tests;
         var lines = checkLines(id);
         int edits = checkEdits.getOrDefault(id, 0);
@@ -400,8 +422,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         if (hint == null || hint.isEmpty()) { return purpose; }
         String key = SemanticPreferences.PREFIX + id;
         var values = validated.environment();
-        boolean knownDimension = id.equals("OUTPUT_DIM") && java.util.stream.Stream.of(ProviderDescriptor.USER2, ProviderDescriptor.E5)
-            .anyMatch(d -> d.model().equals(values.getOrDefault(SemanticPreferences.PREFIX + "MODEL", ProviderDescriptor.USER2.model())));
+        boolean knownDimension = id.equals(OUTPUT_DIM_2) && java.util.stream.Stream.of(ProviderDescriptor.USER2, ProviderDescriptor.E5)
+            .anyMatch(d -> d.model().equals(values.getOrDefault(SemanticPreferences.PREFIX + MODEL_2, ProviderDescriptor.USER2.model())));
         String source = validated.sources().get(key);
         boolean fromEnv = !knownDimension && hint.equals(values.get(key)) && source != null && !source.startsWith("plugin preference ");
         return purpose + "\n\n" + (fromEnv ? text("inheritedFromEnv", key, hint) : text("inheritedDefault", hint));
@@ -437,7 +459,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
                     var result = service.importCache(Path.of(path));
                     display.asyncExec(() -> {
                         if (!root.isDisposed()) {
-                            org.eclipse.jface.dialogs.MessageDialog.openInformation(root.getShell(), text("cache"),
+                            org.eclipse.jface.dialogs.MessageDialog.openInformation(root.getShell(), text(CACHE),
                                 text("importResult", result.imported(), result.skipped()));
                             refresh();
                         }
@@ -450,8 +472,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         if (root == null || builtin == null) { return; }
         stored = Map.of();
         inherited = SemanticSettings.from(env);
-        builtin.setSelection(inherited.providerKind().equals("builtin"));
-        openai.setSelection(inherited.providerKind().equals("openai"));
+        builtin.setSelection(inherited.providerKind().equals(BUILTIN));
+        openai.setSelection(inherited.providerKind().equals(OPENAI));
         none.setSelection(inherited.providerKind().equals("none"));
         fields.forEach((id, field) -> {
             field.setText("");
@@ -460,7 +482,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             field.setToolTipText(inheritedTip(id, hint, inherited));
         });
         refreshModelHints();
-        local.setSelection(inherited.environment().containsKey(SemanticPreferences.PREFIX + "MODEL_DIR"));
+        local.setSelection(inherited.environment().containsKey(SemanticPreferences.PREFIX + MODEL_DIR_2));
         updateZones();
         device.select(List.of("auto", "cpu", "gpu").indexOf(inherited.device()));
         scope.select(inherited.scope().ordinal());
@@ -479,16 +501,16 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         var values = new HashMap<String, String>();
         fields.forEach((id, field) -> {
             String value = field.getText();
-            if (id.equals("DOC_DIRS") || id.equals("TEST_DIRS")) {
+            if (id.equals(DOC_DIRS_2) || id.equals(TEST_DIRS_2)) {
                 value = String.join(java.io.File.pathSeparator, value.lines().map(String::strip).filter(v -> !v.isEmpty()).toList());
             }
             if (!value.isEmpty()) { values.put(id, value); }
         });
-        if (!local.getSelection()) { values.remove("MODEL_DIR"); }
-        else if (!values.containsKey("MODEL_DIR") && !inherited.environment().containsKey(SemanticPreferences.PREFIX + "MODEL_DIR")) { setErrorMessage(text("folderRequired")); return false; }
-        rememberChoice(values, "PROVIDER", openai.getSelection() ? "openai" : none.getSelection() ? "none" : "builtin", inherited.providerKind());
-        rememberChoice(values, "DEVICE", device.getText(), inherited.device());
-        rememberChoice(values, "SCOPES", List.of("default", "exported", "all").get(scope.getSelectionIndex()),
+        if (!local.getSelection()) { values.remove(MODEL_DIR_2); }
+        else if (!values.containsKey(MODEL_DIR_2) && !inherited.environment().containsKey(SemanticPreferences.PREFIX + MODEL_DIR_2)) { setErrorMessage(text("folderRequired")); return false; }
+        rememberChoice(values, "PROVIDER", openai.getSelection() ? OPENAI : none.getSelection() ? "none" : BUILTIN, inherited.providerKind());
+        rememberChoice(values, DEVICE_2, device.getText(), inherited.device());
+        rememberChoice(values, "SCOPES", List.of(DEFAULT, "exported", "all").get(scope.getSelectionIndex()),
             inherited.scope().name().toLowerCase(Locale.ROOT));
         var prefixed = new HashMap<String, String>();
         values.forEach((id, value) -> prefixed.put(SemanticPreferences.PREFIX + id, value));
@@ -513,9 +535,9 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
             stored = SemanticPreferences.load(preferences);
             inherited = SemanticSettings.from(env);
             refreshWarnings(settings);
-            setErrorMessage(originalKey == null ? text("secureError") : null);
+            setErrorMessage(originalKey == null ? text(SECURE_ERROR) : null);
             if (restart && restartPrompt != null) { restartPrompt.accept(text("providerRestart")); }
             return super.performOk();
-        } catch (Exception e) { setErrorMessage(text("secureError")); return false; }
+        } catch (Exception e) { setErrorMessage(text(SECURE_ERROR)); return false; }
     }
 }

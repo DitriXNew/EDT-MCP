@@ -40,10 +40,38 @@ import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.similarities.BM25Similarity;
 import org.apache.lucene.store.NIOFSDirectory;
 import org.apache.lucene.util.BytesRef;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 
 final class KeywordIndex
 {
+    private static final String GENERATION_LOCK = "generation.lock";
+    private static final String DETAILS = "details";
+    private static final String DETAILS_BYTES = "detailsBytes";
+    private static final String TOKENIZER_REJECTED = "tokenizerRejected";
+    private static final String HALF_VECTOR = "halfVector";
+    private static final String EMBED_HASH = "embedHash";
+    private static final String VECTOR_KEY = "vectorKey";
+    private static final String MODULE = "module";
+    private static final String FOLDER_DOCUMENT = "folderDocument";
+    private static final String SIGNATURE = "Signature";
+    private static final String SOURCE = "source";
+    private static final String ORDINAL = "ordinal";
+    private static final String DUPLICATE = "duplicate";
+    private static final String CALL_PATH = "callPath";
+    private static final String SIGNATURE_2 = "signature";
+    private static final String DESCRIPTION = "description";
+    private static final String EXPORTED = "exported";
+    private static final String DEPRECATED = "deprecated";
+    private static final String REGIONS = "regions";
+    private static final String START = "start";
+    private static final String LANGUAGE = "language";
+    private static final String META_HASH = "metaHash";
+    private static final String SKIPPED = "skipped:";
+    private static final String VISIBILITY = "visibility";
+    private static final String EXACT = "exact";
+    private static final String HEADING = "heading";
+
     private static final com.google.gson.Gson GSON = new com.google.gson.Gson();
     private static final List<String> LANGUAGES = List.of("ru", "en", "generic");
     private final Path path;
@@ -67,7 +95,7 @@ final class KeywordIndex
         private final NIOFSDirectory directory = new NIOFSDirectory(path);
         private final org.apache.lucene.store.Lock lock;
         ProjectLock() throws IOException {
-            try { lock = directory.obtainLock("generation.lock"); }
+            try { lock = directory.obtainLock(GENERATION_LOCK); }
             catch (IOException | RuntimeException e) { directory.close(); throw e; }
         }
         @Override public void close() throws IOException {
@@ -118,7 +146,7 @@ final class KeywordIndex
     private static boolean clearLegacy(Path path, boolean staging) throws IOException {
         if (!legacyIndex(path)) { return false; }
         try (var directory = new NIOFSDirectory(path);
-             var generation = staging ? directory.obtainLock("generation.lock") : null;
+             var generation = staging ? directory.obtainLock(GENERATION_LOCK) : null;
              var writer = directory.obtainLock(IndexWriter.WRITE_LOCK_NAME)) {
             if (!legacyIndex(path)) { return false; }
             clearLocked(directory);
@@ -142,10 +170,10 @@ final class KeywordIndex
     private static boolean emptyPending(Path directory) throws IOException {
         if (!Files.isDirectory(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return false; }
         try (var entries = Files.list(directory)) {
-            if (entries.anyMatch(p -> !Set.of(IndexWriter.WRITE_LOCK_NAME, "generation.lock").contains(p.getFileName().toString()))) { return false; }
+            if (entries.anyMatch(p -> !Set.of(IndexWriter.WRITE_LOCK_NAME, GENERATION_LOCK).contains(p.getFileName().toString()))) { return false; }
         }
         try (var dir = new NIOFSDirectory(directory);
-             var generation = dir.obtainLock("generation.lock");
+             var generation = dir.obtainLock(GENERATION_LOCK);
              var writer = dir.obtainLock(IndexWriter.WRITE_LOCK_NAME)) { return true; }
     }
 
@@ -153,10 +181,10 @@ final class KeywordIndex
         try {
             if (!Files.isDirectory(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return; }
             try (var entries = Files.list(directory)) {
-                if (entries.anyMatch(p -> !Set.of(IndexWriter.WRITE_LOCK_NAME, "generation.lock").contains(p.getFileName().toString()))) { return; }
+                if (entries.anyMatch(p -> !Set.of(IndexWriter.WRITE_LOCK_NAME, GENERATION_LOCK).contains(p.getFileName().toString()))) { return; }
             }
             Files.deleteIfExists(directory.resolve(IndexWriter.WRITE_LOCK_NAME));
-            Files.deleteIfExists(directory.resolve("generation.lock"));
+            Files.deleteIfExists(directory.resolve(GENERATION_LOCK));
             Files.deleteIfExists(directory);
         } catch (IOException ignored) { /* Best effort. */ }
     }
@@ -181,14 +209,14 @@ final class KeywordIndex
                     path.resolve(reader.getIndexCommit().getSegmentsFileName())).toMillis()));
             } catch (IOException | RuntimeException e) { /* The time stays unknown. */ }
         }
-        if (data.containsKey("details")) {
-            String file = data.get("details");
-            if (details) { data.remove("details"); }
+        if (data.containsKey(DETAILS)) {
+            String file = data.get(DETAILS);
+            if (details) { data.remove(DETAILS); }
             try {
                 if (!file.matches("semantic-details-[a-f0-9-]{36}")) { throw new IOException("Invalid manifest details path"); }
                 Path detailPath = path.resolve(file);
                 if (!Files.isRegularFile(detailPath) || !Files.isReadable(detailPath) || Files.size(detailPath) < 4
-                    || data.containsKey("detailsBytes") && !data.get("detailsBytes").equals(Long.toString(Files.size(detailPath)))) {
+                    || data.containsKey(DETAILS_BYTES) && !data.get(DETAILS_BYTES).equals(Long.toString(Files.size(detailPath)))) {
                     throw new IOException("Missing or unreadable manifest details");
                 }
                 if (details) {
@@ -205,8 +233,8 @@ final class KeywordIndex
                 data.put("detailsProblem", "Missing or unreadable semantic manifest details; rebuild required");
             }
         }
-        if (details) { data.remove("detailsBytes"); }
-        for (String key : List.of("total", "processed", "skipped", "vectorCount", "embedded", "cacheHits", "tokenizerRejected")) {
+        if (details) { data.remove(DETAILS_BYTES); }
+        for (String key : List.of("total", "processed", "skipped", "vectorCount", "embedded", "cacheHits", TOKENIZER_REJECTED)) {
             if (data.containsKey(key)) {
                 try {
                     if (Long.parseLong(data.get(key)) < 0) { throw new NumberFormatException(); }
@@ -249,7 +277,7 @@ final class KeywordIndex
                 for (var leaf : reader.leaves()) {
                     var live = leaf.reader().getLiveDocs();
                     var fields = leaf.reader().storedFields();
-                    var values = DocValues.getBinary(leaf.reader(), "halfVector");
+                    var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
                     for (int i = 0; i < leaf.reader().maxDoc(); i++) {
                         if ((live == null || live.get(i)) && values.advanceExact(i)) {
                             var key = fields.document(i, Set.of("key")).get("key");
@@ -266,14 +294,14 @@ final class KeywordIndex
         PriorVector get(String key) throws IOException {
             Integer docId = docIds.get(key);
             if (docId == null) { return null; }
-            var fields = reader.storedFields().document(docId, Set.of("embedHash", "vectorKey"));
-            if (fields.get("vectorKey") == null) { return null; }
+            var fields = reader.storedFields().document(docId, Set.of(EMBED_HASH, VECTOR_KEY));
+            if (fields.get(VECTOR_KEY) == null) { return null; }
             var leaves = reader.leaves();
             var leaf = leaves.get(org.apache.lucene.index.ReaderUtil.subIndex(docId, leaves));
-            var values = DocValues.getBinary(leaf.reader(), "halfVector");
+            var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
             if (!values.advanceExact(docId - leaf.docBase)) { return null; }
             var bytes = values.binaryValue();
-            return new PriorVector(fields.get("embedHash"), fields.get("vectorKey"),
+            return new PriorVector(fields.get(EMBED_HASH), fields.get(VECTOR_KEY),
                 java.util.Arrays.copyOfRange(bytes.bytes, bytes.offset, bytes.offset + bytes.length));
         }
 
@@ -294,11 +322,11 @@ final class KeywordIndex
             searcher = new IndexSearcher(reader);
         }
         List<TextDocument> chunks(FolderCorpus.FileEntry entry) throws IOException {
-            var query = new TermQuery(new Term("module", entry.address()));
+            var query = new TermQuery(new Term(MODULE, entry.address()));
             int count = searcher.count(query);
             var result = new ArrayList<TextDocument>(count);
             for (var hit : searcher.search(query, Math.max(1, count)).scoreDocs) {
-                String json = searcher.storedFields().document(hit.doc, Set.of("folderDocument")).get("folderDocument");
+                String json = searcher.storedFields().document(hit.doc, Set.of(FOLDER_DOCUMENT)).get(FOLDER_DOCUMENT);
                 if (json == null) { return null; }
                 var document = GSON.fromJson(json, TextDocument.class);
                 if (!document.folder().equals(entry.folder().toString()) || !document.project().equals(entry.project())) { return null; }
@@ -310,20 +338,20 @@ final class KeywordIndex
          * a resumed checkpoint. A term lookup avoids scanning all method docs. */
         record Restored(long chunks, long vectors) {}
         Restored restore(Build build, FolderCorpus.FileEntry entry, boolean retainVectors, List<IndexedDocument> pending) throws IOException {
-            var query = new TermQuery(new Term("module", entry.address()));
+            var query = new TermQuery(new Term(MODULE, entry.address()));
             int count = searcher.count(query);
             long vectors = 0;
             for (var hit : searcher.search(query, Math.max(1, count)).scoreDocs) {
                 var old = searcher.storedFields().document(hit.doc);
-                var chunk = GSON.fromJson(old.get("folderDocument"), TextDocument.class);
+                var chunk = GSON.fromJson(old.get(FOLDER_DOCUMENT), TextDocument.class);
                 var doc = document(chunk);
-                if (retainVectors && old.get("vectorKey") != null) {
+                if (retainVectors && old.get(VECTOR_KEY) != null) {
                     var leaves = reader.leaves();
                     var leaf = leaves.get(org.apache.lucene.index.ReaderUtil.subIndex(hit.doc, leaves));
-                    var values = DocValues.getBinary(leaf.reader(), "halfVector");
+                    var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
                     if (values.advanceExact(hit.doc - leaf.docBase)) {
-                        doc.add(new BinaryDocValuesField("halfVector", BytesRef.deepCopyOf(values.binaryValue())));
-                        stored(doc, "vectorKey", old.get("vectorKey"));
+                        doc.add(new BinaryDocValuesField(HALF_VECTOR, BytesRef.deepCopyOf(values.binaryValue())));
+                        stored(doc, VECTOR_KEY, old.get(VECTOR_KEY));
                         vectors++;
                         build.writer.addDocument(doc);
                         continue;
@@ -343,7 +371,7 @@ final class KeywordIndex
         Map<String, Analyzer> fields = new HashMap<>();
         for (String lang : LANGUAGES) {
             fields.put(lang, new KeywordAnalyzer(lang, false));
-            fields.put(lang + "Signature", new KeywordAnalyzer(lang, true));
+            fields.put(lang + SIGNATURE, new KeywordAnalyzer(lang, true));
         }
         return new PerFieldAnalyzerWrapper(new KeywordAnalyzer("generic", false), fields);
     }
@@ -365,7 +393,7 @@ final class KeywordIndex
                 // CREATE resets the writer's live commit data, not the previous reader's snapshot.
                 if (DirectoryReader.indexExists(directory)) {
                     var commits = DirectoryReader.listCommits(directory);
-                    previousDetails = commits.get(commits.size() - 1).getUserData().get("details");
+                    previousDetails = commits.get(commits.size() - 1).getUserData().get(DETAILS);
                 }
                 writer = new IndexWriter(directory, new IndexWriterConfig(analyzer)
                     .setOpenMode(resume ? IndexWriterConfig.OpenMode.APPEND : IndexWriterConfig.OpenMode.CREATE)
@@ -389,16 +417,16 @@ final class KeywordIndex
 
         void add(IndexedDocument method, float[] vector, String vectorKey, String moduleFingerprint, boolean tokenizerRejected) throws IOException {
             Document doc = method instanceof MethodDocument m ? document(m, moduleFingerprint) : document((TextDocument) method);
-            if (tokenizerRejected) { indexed(doc, "tokenizerRejected", "true", true); }
+            if (tokenizerRejected) { indexed(doc, TOKENIZER_REJECTED, "true", true); }
             if (vector != null) {
-                doc.add(new BinaryDocValuesField("halfVector", new BytesRef(HalfVector.encode(vector))));
-                stored(doc, "vectorKey", vectorKey);
+                doc.add(new BinaryDocValuesField(HALF_VECTOR, new BytesRef(HalfVector.encode(vector))));
+                stored(doc, VECTOR_KEY, vectorKey);
             }
             writer.addDocument(doc);
         }
 
         void deleteModules(Set<String> modules) throws IOException {
-            if (!modules.isEmpty()) { writer.deleteDocuments(terms("module", modules)); }
+            if (!modules.isEmpty()) { writer.deleteDocuments(terms(MODULE, modules)); }
         }
 
         // Copy only skipped modules from the published snapshot. Recreate indexed fields
@@ -417,46 +445,46 @@ final class KeywordIndex
                 for (var leaf : reader.leaves()) {
                     var live = leaf.reader().getLiveDocs();
                     var fields = leaf.reader().storedFields();
-                    var values = DocValues.getBinary(leaf.reader(), "halfVector");
+                    var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
                     for (int i = 0; i < leaf.reader().maxDoc(); i++) {
                         if (live != null && !live.get(i)) { continue; }
-                        var locator = fields.document(i, Set.of("project", "path", "source"));
-                        if (locator.get("source") != null && !Source.methods.name().equals(locator.get("source"))) {
-                            String address = locator.get("source") + ":" + locator.get("path");
+                        var locator = fields.document(i, Set.of(McpKeys.PROJECT, "path", SOURCE));
+                        if (locator.get(SOURCE) != null && !Source.methods.name().equals(locator.get(SOURCE))) {
+                            String address = locator.get(SOURCE) + ":" + locator.get("path");
                             if (!modules.contains(address)) { continue; }
                             var old = fields.document(i);
-                            var chunk = GSON.fromJson(old.get("folderDocument"), TextDocument.class);
+                            var chunk = GSON.fromJson(old.get(FOLDER_DOCUMENT), TextDocument.class);
                             var doc = document(chunk);
-                            if (retainVectors && old.get("vectorKey") != null && values.advanceExact(i)) {
-                                doc.add(new BinaryDocValuesField("halfVector", BytesRef.deepCopyOf(values.binaryValue())));
-                                stored(doc, "vectorKey", old.get("vectorKey"));
+                            if (retainVectors && old.get(VECTOR_KEY) != null && values.advanceExact(i)) {
+                                doc.add(new BinaryDocValuesField(HALF_VECTOR, BytesRef.deepCopyOf(values.binaryValue())));
+                                stored(doc, VECTOR_KEY, old.get(VECTOR_KEY));
                                 writer.addDocument(doc);
                             } else { pending.add(chunk); }
                             continue;
                         }
-                        String address = locator.get("project") + "/" + locator.get("path");
+                        String address = locator.get(McpKeys.PROJECT) + "/" + locator.get("path");
                         if (!modules.contains(address)) { continue; }
                         var old = fields.document(i);
-                        var method = new MethodDocument(old.get("project"), old.get("path"), old.get("name"),
-                            number(old, "ordinal"), Boolean.parseBoolean(old.get("duplicate")), old.get("callPath"),
-                            old.get("words"), old.get("signature"), old.get("description"), old.get("parameters"),
-                            old.get("returns"), ModuleKind.valueOf(old.get("kind")), Boolean.parseBoolean(old.get("exported")),
-                            Boolean.parseBoolean(old.get("deprecated")), old.get("regions").isEmpty() ? List.of()
-                                : List.of(old.get("regions").split(" > ")), number(old, "start"), number(old, "end"),
-                            old.get("hash"), old.get("language"));
+                        var method = new MethodDocument(old.get(McpKeys.PROJECT), old.get("path"), old.get("name"),
+                            number(old, ORDINAL), Boolean.parseBoolean(old.get(DUPLICATE)), old.get(CALL_PATH),
+                            old.get("words"), old.get(SIGNATURE_2), old.get(DESCRIPTION), old.get("parameters"),
+                            old.get("returns"), ModuleKind.valueOf(old.get("kind")), Boolean.parseBoolean(old.get(EXPORTED)),
+                            Boolean.parseBoolean(old.get(DEPRECATED)), old.get(REGIONS).isEmpty() ? List.of()
+                                : List.of(old.get(REGIONS).split(" > ")), number(old, START), number(old, "end"),
+                            old.get("hash"), old.get(LANGUAGE));
                         if (!scope.includes(method)) { continue; }
                         var doc = document(method, "");
-                        doc.removeFields("metaHash");
-                        stored(doc, "metaHash", old.get("metaHash"));
-                        if (retainVectors && old.get("vectorKey") != null && values.advanceExact(i)) {
-                            doc.add(new BinaryDocValuesField("halfVector", BytesRef.deepCopyOf(values.binaryValue())));
-                            stored(doc, "vectorKey", old.get("vectorKey"));
+                        doc.removeFields(META_HASH);
+                        stored(doc, META_HASH, old.get(META_HASH));
+                        if (retainVectors && old.get(VECTOR_KEY) != null && values.advanceExact(i)) {
+                            doc.add(new BinaryDocValuesField(HALF_VECTOR, BytesRef.deepCopyOf(values.binaryValue())));
+                            stored(doc, VECTOR_KEY, old.get(VECTOR_KEY));
                         }
-                        else if (fillMissingVectors && !"true".equals(old.get("tokenizerRejected"))) {
+                        else if (fillMissingVectors && !"true".equals(old.get(TOKENIZER_REJECTED))) {
                             pending.add(method);
                             continue;
                         }
-                        if (retainVectors && "true".equals(old.get("tokenizerRejected"))) { indexed(doc, "tokenizerRejected", "true", true); }
+                        if (retainVectors && "true".equals(old.get(TOKENIZER_REJECTED))) { indexed(doc, TOKENIZER_REJECTED, "true", true); }
                         writer.addDocument(doc);
                     }
                 }
@@ -465,13 +493,13 @@ final class KeywordIndex
 
         long tokenizerRejectedCount() throws IOException {
             try (var reader = DirectoryReader.open(writer)) {
-                return new IndexSearcher(reader).count(new TermQuery(new Term("tokenizerRejected", "true")));
+                return new IndexSearcher(reader).count(new TermQuery(new Term(TOKENIZER_REJECTED, "true")));
             }
         }
 
         long vectorCount() throws IOException {
             try (var reader = DirectoryReader.open(writer)) {
-                return new IndexSearcher(reader).count(new org.apache.lucene.search.FieldExistsQuery("halfVector"));
+                return new IndexSearcher(reader).count(new org.apache.lucene.search.FieldExistsQuery(HALF_VECTOR));
             }
         }
 
@@ -480,7 +508,7 @@ final class KeywordIndex
             var summary = new HashMap<String, String>();
             var details = new java.util.TreeMap<String, String>();
             data.forEach((key, value) -> {
-                if (key.startsWith("fingerprint:") || key.startsWith("docs:") || key.startsWith("skipped:") || key.startsWith("fileHash:")
+                if (key.startsWith("fingerprint:") || key.startsWith("docs:") || key.startsWith(SKIPPED) || key.startsWith("fileHash:")
                     || key.startsWith("fileDocs:") || key.startsWith("fileProblem:") || key.startsWith("fileStamp:")) {
                     details.put(key, value);
                 } else { summary.put(key, value); }
@@ -490,13 +518,13 @@ final class KeywordIndex
                 out.writeInt(details.size());
                 for (var e : details.entrySet()) { out.writeUTF(e.getKey()); out.writeUTF(e.getValue()); }
             });
-            details.entrySet().stream().filter(e -> e.getKey().startsWith("skipped:")).limit(10)
+            details.entrySet().stream().filter(e -> e.getKey().startsWith(SKIPPED)).limit(10)
                 .forEach(e -> summary.put(e.getKey(), e.getValue()));
             summary.put("partialExtraction", Long.toString(details.entrySet().stream()
-                .filter(e -> e.getKey().startsWith("skipped:") && e.getValue().matches("(Partial extraction \\(\\d+ methods indexed\\): )?Incomplete method declaration(?:: [^;]+)?(; Incomplete method declaration(?:: [^;]+)?)*"))
+                .filter(e -> e.getKey().startsWith(SKIPPED) && e.getValue().matches("(Partial extraction \\(\\d+ methods indexed\\): )?Incomplete method declaration(?:: [^;]+)?(; Incomplete method declaration(?:: [^;]+)?)*"))
                 .count()));
-            summary.put("details", file);
-            summary.put("detailsBytes", Long.toString(Files.size(path.resolve(file))));
+            summary.put(DETAILS, file);
+            summary.put(DETAILS_BYTES, Long.toString(Files.size(path.resolve(file))));
             final String keep = previousDetails;
             writer.setLiveCommitData(summary.entrySet());
             writer.commit();
@@ -519,56 +547,56 @@ final class KeywordIndex
     private static Document document(MethodDocument m, String moduleFingerprint)
     {
         var d = new Document();
-        indexed(d, "project", m.project(), true);
+        indexed(d, McpKeys.PROJECT, m.project(), true);
         stored(d, "path", m.path());
-        indexed(d, "module", m.project() + "/" + m.path(), false);
+        indexed(d, MODULE, m.project() + "/" + m.path(), false);
         stored(d, "name", m.name());
         stored(d, "key", m.key());
-        stored(d, "embedHash", MethodExtractor.hash(m.embedText()));
-        stored(d, "metaHash", MethodExtractor.hash(m.toString() + moduleFingerprint));
-        stored(d, "ordinal", Integer.toString(m.ordinal()));
-        stored(d, "duplicate", Boolean.toString(m.duplicate()));
+        stored(d, EMBED_HASH, MethodExtractor.hash(m.embedText()));
+        stored(d, META_HASH, MethodExtractor.hash(m.toString() + moduleFingerprint));
+        stored(d, ORDINAL, Integer.toString(m.ordinal()));
+        stored(d, DUPLICATE, Boolean.toString(m.duplicate()));
         stored(d, "hash", m.hash());
-        stored(d, "start", Integer.toString(m.start()));
+        stored(d, START, Integer.toString(m.start()));
         stored(d, "end", Integer.toString(m.end()));
-        stored(d, "signature", m.signature());
-        stored(d, "description", m.description());
+        stored(d, SIGNATURE_2, m.signature());
+        stored(d, DESCRIPTION, m.description());
         stored(d, "parameters", m.parameters());
         stored(d, "returns", m.returns());
-        stored(d, "callPath", m.callPath());
+        stored(d, CALL_PATH, m.callPath());
         stored(d, "words", m.nameWords());
-        stored(d, "regions", String.join(" > ", m.regions()));
-        stored(d, "language", m.language());
+        stored(d, REGIONS, String.join(" > ", m.regions()));
+        stored(d, LANGUAGE, m.language());
         indexed(d, "kind", m.kind().name(), true);
-        indexed(d, "visibility", m.visibility(), true);
-        indexed(d, "exported", Boolean.toString(m.exported()), true);
-        indexed(d, "deprecated", Boolean.toString(m.deprecated()), true);
-        indexed(d, "source", Source.methods.name(), true);
-        indexed(d, "exact", MethodExtractor.lower(m.name()), false);
-        indexed(d, "exact", MethodExtractor.lower(m.callPath()), false);
+        indexed(d, VISIBILITY, m.visibility(), true);
+        indexed(d, EXPORTED, Boolean.toString(m.exported()), true);
+        indexed(d, DEPRECATED, Boolean.toString(m.deprecated()), true);
+        indexed(d, SOURCE, Source.methods.name(), true);
+        indexed(d, EXACT, MethodExtractor.lower(m.name()), false);
+        indexed(d, EXACT, MethodExtractor.lower(m.callPath()), false);
         String text = String.join("\n", m.callPath(), m.description(), m.parameters(), m.returns());
         for (String lang : LANGUAGES) {
             d.add(new TextField(lang, text, Field.Store.NO));
-            d.add(new TextField(lang + "Signature", m.signature(), Field.Store.NO));
+            d.add(new TextField(lang + SIGNATURE, m.signature(), Field.Store.NO));
         }
         return d;
     }
 
     private static Document document(TextDocument m) {
         var d = new Document();
-        indexed(d, "project", m.project(), true);
-        indexed(d, "source", m.source().name(), true);
-        indexed(d, "module", m.address(), false);
+        indexed(d, McpKeys.PROJECT, m.project(), true);
+        indexed(d, SOURCE, m.source().name(), true);
+        indexed(d, MODULE, m.address(), false);
         stored(d, "path", m.path());
         stored(d, "key", m.key());
-        stored(d, "embedHash", MethodExtractor.hash(m.embedText()));
-        stored(d, "start", Integer.toString(m.start()));
+        stored(d, EMBED_HASH, MethodExtractor.hash(m.embedText()));
+        stored(d, START, Integer.toString(m.start()));
         stored(d, "end", Integer.toString(m.end()));
-        stored(d, "description", m.text());
-        stored(d, "folderDocument", GSON.toJson(m));
+        stored(d, DESCRIPTION, m.text());
+        stored(d, FOLDER_DOCUMENT, GSON.toJson(m));
         indexed(d, "folderLanguage", m.language(), false);
-        stored(d, "language", m.language());
-        m.headings().forEach(v -> stored(d, "heading", v));
+        stored(d, LANGUAGE, m.language());
+        m.headings().forEach(v -> stored(d, HEADING, v));
         stored(d, "feature", m.feature());
         stored(d, "scenario", m.scenario());
         m.tags().forEach(v -> indexed(d, "tag", v, true));
@@ -605,15 +633,15 @@ final class KeywordIndex
             if (!DirectoryReader.indexExists(directory)) { return null; }
             try (var reader = DirectoryReader.open(directory)) {
                 var searcher = new IndexSearcher(reader);
-                var module = new TermQuery(new Term("module", method.project() + "/" + method.path()));
+                var module = new TermQuery(new Term(MODULE, method.project() + "/" + method.path()));
                 for (var candidate : searcher.search(module, Math.max(1, searcher.count(module))).scoreDocs) {
-                    var doc = searcher.storedFields().document(candidate.doc, Set.of("key", "embedHash"));
-                    if (!method.key().equals(doc.get("key")) || !MethodExtractor.hash(method.embedText()).equals(doc.get("embedHash"))) {
+                    var doc = searcher.storedFields().document(candidate.doc, Set.of("key", EMBED_HASH));
+                    if (!method.key().equals(doc.get("key")) || !MethodExtractor.hash(method.embedText()).equals(doc.get(EMBED_HASH))) {
                         continue;
                     }
                     int leafId = org.apache.lucene.index.ReaderUtil.subIndex(candidate.doc, reader.leaves());
                     var leaf = reader.leaves().get(leafId);
-                    var values = DocValues.getBinary(leaf.reader(), "halfVector");
+                    var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
                     if (values.advanceExact(candidate.doc - leaf.docBase)) {
                         var bytes = values.binaryValue();
                         return HalfVector.decode(java.util.Arrays.copyOfRange(bytes.bytes, bytes.offset, bytes.offset + bytes.length));
@@ -685,7 +713,7 @@ final class KeywordIndex
         int excludedDoc = -1;
         if (excluded != null) {
             // Legacy commits stored the key without indexing it.
-            var sameModule = new TermQuery(new Term("module", excluded.project() + "/" + excluded.path()));
+            var sameModule = new TermQuery(new Term(MODULE, excluded.project() + "/" + excluded.path()));
             for (var candidate : searcher.search(sameModule, Math.max(1, searcher.count(sameModule))).scoreDocs) {
                 if (excluded.key().equals(searcher.storedFields().document(candidate.doc, Set.of("key")).get("key"))) {
                     excludedDoc = candidate.doc;
@@ -693,7 +721,7 @@ final class KeywordIndex
                 }
             }
         }
-        Query exact = excluded == null ? terms("exact", exactTokens(request.query())) : new MatchNoDocsQuery();
+        Query exact = excluded == null ? terms(EXACT, exactTokens(request.query())) : new MatchNoDocsQuery();
         Query pinned = new BooleanQuery.Builder().add(filters, Occur.FILTER)
             .add(exact, Occur.MUST).build();
         Query rest = new BooleanQuery.Builder().add(filters, Occur.FILTER)
@@ -706,7 +734,7 @@ final class KeywordIndex
             Query hybridCandidates = new BooleanQuery.Builder()
                 .add(new TermQuery(new Term("folderLanguage", FolderChunker.language(request.query()))), Occur.SHOULD)
                 .add(hybrid ? new BooleanQuery.Builder().add(new MatchAllDocsQuery(), Occur.MUST)
-                    .add(terms("source", List.of(Source.documentation.name(), Source.tests.name())), Occur.MUST_NOT).build()
+                    .add(terms(SOURCE, List.of(Source.documentation.name(), Source.tests.name())), Occur.MUST_NOT).build()
                     : new MatchNoDocsQuery(), Occur.SHOULD)
                 .build();
             // Keyword fusion only on request; otherwise every source ranks by meaning alone.
@@ -788,7 +816,7 @@ final class KeywordIndex
         for (var leaf : searcher.getIndexReader().leaves()) {
             var scorer = weight.scorer(leaf);
             if (scorer == null) { continue; }
-            var values = DocValues.getBinary(leaf.reader(), "halfVector");
+            var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
             var twoPhase = scorer.twoPhaseIterator();
             var docs = twoPhase == null ? scorer.iterator() : TwoPhaseIterator.asDocIdSetIterator(twoPhase);
             var live = leaf.reader().getLiveDocs();
@@ -831,14 +859,14 @@ final class KeywordIndex
         var spans = new java.util.HashMap<Integer, int[]>();
         var texts = new java.util.HashMap<Integer, String>();
         var kept = new java.util.HashMap<String, List<Integer>>();
-        var fields = Set.of("source", "project", "path", "heading", "start", "end", "description");
+        var fields = Set.of(SOURCE, McpKeys.PROJECT, "path", HEADING, START, "end", DESCRIPTION);
         for (var it = ranked.iterator(); it.hasNext();) {
             var score = it.next();
             var doc = searcher.storedFields().document(score.doc, fields);
-            if (!Source.documentation.name().equals(doc.get("source"))) { continue; }
-            String section = doc.get("project") + "\n" + doc.get("path") + "\n" + String.join("\n", doc.getValues("heading"));
-            int[] span = { number(doc, "start"), number(doc, "end") };
-            String text = doc.get("description");
+            if (!Source.documentation.name().equals(doc.get(SOURCE))) { continue; }
+            String section = doc.get(McpKeys.PROJECT) + "\n" + doc.get("path") + "\n" + String.join("\n", doc.getValues(HEADING));
+            int[] span = { number(doc, START), number(doc, "end") };
+            String text = doc.get(DESCRIPTION);
             int[] into = null;
             for (int other : kept.getOrDefault(section, List.of())) {
                 int[] best = spans.get(other);
@@ -912,28 +940,28 @@ final class KeywordIndex
         Float similarity, String match, int[] span) throws IOException
     {
             var doc = searcher.storedFields().document(score.doc);
-            var location = new Location(doc.get("project"), doc.get("path"),
-                span == null ? number(doc, "start") : span[0], span == null ? number(doc, "end") : span[1]);
+            var location = new Location(doc.get(McpKeys.PROJECT), doc.get("path"),
+                span == null ? number(doc, START) : span[0], span == null ? number(doc, "end") : span[1]);
             Float dense = "KNN".equals(mode) ? Float.valueOf(score.score) : similarity;
-            if (Source.documentation.name().equals(doc.get("source"))) {
-                hits.add(new DocumentationHit(location, List.of(doc.getValues("heading")), excerpt(doc.get("description")), dense, match));
+            if (Source.documentation.name().equals(doc.get(SOURCE))) {
+                hits.add(new DocumentationHit(location, List.of(doc.getValues(HEADING)), excerpt(doc.get(DESCRIPTION)), dense, match));
                 return;
             }
-            if (Source.tests.name().equals(doc.get("source"))) {
+            if (Source.tests.name().equals(doc.get(SOURCE))) {
                 hits.add(new TestHit(location, TestKind.scenario, doc.get("feature"), doc.get("scenario"),
-                    List.of(doc.getValues("tag")), excerpt(doc.get("description")), 0, List.of(), dense, match));
+                    List.of(doc.getValues("tag")), excerpt(doc.get(DESCRIPTION)), 0, List.of(), dense, match));
                 return;
             }
-            String visibility = doc.get("visibility");
+            String visibility = doc.get(VISIBILITY);
             // exported/private already say it; only an API-region method needs its Export flag.
-            String text = doc.get("callPath") + "; " + doc.get("kind") + "; " + visibility
-                + (!visibility.endsWith("Api") ? "" : Boolean.parseBoolean(doc.get("exported")) ? "; exported" : "; non-exported")
-                + (doc.get("regions").isBlank() ? "" : "; regions: " + doc.get("regions"))
+            String text = doc.get(CALL_PATH) + "; " + doc.get("kind") + "; " + visibility
+                + (!visibility.endsWith("Api") ? "" : Boolean.parseBoolean(doc.get(EXPORTED)) ? "; exported" : "; non-exported")
+                + (doc.get(REGIONS).isBlank() ? "" : "; regions: " + doc.get(REGIONS))
                 + (pinned ? "; exact-name match" : match != null ? "; " + match : "; " + mode + " score: " + score.score)
-                + (similarity == null ? "" : "; KNN score: " + similarity) + "\n" + excerpt(doc.get("description"));
+                + (similarity == null ? "" : "; KNN score: " + similarity) + "\n" + excerpt(doc.get(DESCRIPTION));
             hits.add(new MethodHit(location,
-                doc.get("name"), number(doc,"ordinal"), doc.get("hash"), Boolean.parseBoolean(doc.get("duplicate")),
-                Boolean.parseBoolean(doc.get("deprecated")), doc.get("signature"), text));
+                doc.get("name"), number(doc,ORDINAL), doc.get("hash"), Boolean.parseBoolean(doc.get(DUPLICATE)),
+                Boolean.parseBoolean(doc.get(DEPRECATED)), doc.get(SIGNATURE_2), text));
     }
 
     private static String excerpt(String description)
@@ -947,25 +975,25 @@ final class KeywordIndex
     private static Query filters(SearchRequest request, Set<String> projects)
     {
         var filter = new BooleanQuery.Builder().add(new MatchAllDocsQuery(), Occur.FILTER);
-        if (!projects.isEmpty()) { filter.add(terms("project", projects), Occur.FILTER); }
+        if (!projects.isEmpty()) { filter.add(terms(McpKeys.PROJECT, projects), Occur.FILTER); }
         var sources = new BooleanQuery.Builder();
         if (request.sources().contains(Source.methods)) {
             var methods = new BooleanQuery.Builder()
-                .add(new TermQuery(new Term("source", Source.methods.name())), Occur.FILTER);
+                .add(new TermQuery(new Term(SOURCE, Source.methods.name())), Occur.FILTER);
             if (!request.moduleKinds().isEmpty()) {
                 methods.add(terms("kind", request.moduleKinds().stream().map(Enum::name).toList()), Occur.FILTER);
             }
             if (request.visibility() == Visibility.exported) {
-                methods.add(new TermQuery(new Term("exported", "true")), Occur.FILTER);
+                methods.add(new TermQuery(new Term(EXPORTED, "true")), Occur.FILTER);
             } else if (request.visibility() != Visibility.all) {
-                methods.add(new TermQuery(new Term("visibility", request.visibility().name())), Occur.FILTER);
+                methods.add(new TermQuery(new Term(VISIBILITY, request.visibility().name())), Occur.FILTER);
             }
-            if (!request.includeDeprecated()) { methods.add(new TermQuery(new Term("deprecated", "false")), Occur.FILTER); }
+            if (!request.includeDeprecated()) { methods.add(new TermQuery(new Term(DEPRECATED, "false")), Occur.FILTER); }
             sources.add(methods.build(), Occur.SHOULD);
         }
         for (Source source : List.of(Source.documentation, Source.tests)) {
             if (request.sources().contains(source)) {
-                sources.add(new TermQuery(new Term("source", source.name())), Occur.SHOULD);
+                sources.add(new TermQuery(new Term(SOURCE, source.name())), Occur.SHOULD);
             }
         }
         filter.add(sources.build(), Occur.FILTER);
@@ -1013,7 +1041,7 @@ final class KeywordIndex
             for (boolean signature : List.of(false, true)) {
                 try (var analyzer = new KeywordAnalyzer(lang, signature)) {
                     for (String token : analyzer.tokens(text).stream().distinct().limit(128).toList()) {
-                        query.add(new TermQuery(new Term(signature ? lang + "Signature" : lang, token)), Occur.SHOULD);
+                        query.add(new TermQuery(new Term(signature ? lang + SIGNATURE : lang, token)), Occur.SHOULD);
                     }
                 }
             }
@@ -1032,7 +1060,7 @@ final class KeywordIndex
     }
     private static void clearLocked(NIOFSDirectory directory) throws IOException {
         for (String file : directory.listAll()) {
-            if (!file.equals(IndexWriter.WRITE_LOCK_NAME) && !file.equals("generation.lock")) {
+            if (!file.equals(IndexWriter.WRITE_LOCK_NAME) && !file.equals(GENERATION_LOCK)) {
                 directory.deleteFile(file);
             }
         }

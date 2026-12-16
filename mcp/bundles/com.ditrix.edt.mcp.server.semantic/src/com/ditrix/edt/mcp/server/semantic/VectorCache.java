@@ -12,6 +12,11 @@ import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.store.NIOFSDirectory;
 
 final class VectorCache {
+    private static final String HEADER = "header";
+    private static final String S_0_1_9_0_9 = "0|[1-9][0-9]*";
+    private static final String REGISTRY = "registry";
+    private static final String LAST_PRUNE = "last-prune";
+
     private static final long EXPIRY = Duration.ofDays(30).toMillis();
     private static final Object JVM_LOCK = new Object();
     private static final String MARKER = "EDT-MCP-vector-cache-v2";
@@ -79,7 +84,7 @@ final class VectorCache {
 
     private Header readHeader(String id) throws IOException {
         Path dir = identity(id);
-        Path p = dir.resolve("header");
+        Path p = dir.resolve(HEADER);
         if (!Files.exists(p)) { return new Header(nextUnusedEpoch(dir), List.of()); }
         try (var input = new DataInputStream(Files.newInputStream(p))) {
             return readHeader(input);
@@ -170,13 +175,13 @@ final class VectorCache {
             }
             if (actual.canaries().isEmpty() || next.epoch() != actual.epoch() || next.pending() != actual.pending()
                 || next.confirmable() != actual.confirmable() || next.observedAt() != actual.observedAt()) {
-                atomic(identity(id).resolve("header"), out -> writeHeader(out, next));
+                atomic(identity(id).resolve(HEADER), out -> writeHeader(out, next));
             }
             cleanTemps(identity(id));
             cleanStaleImports();
             sweepStaleCompactions(identity(id));
             try (var paths = Files.list(identity(id))) {
-                for (Path epoch : paths.filter(p -> p.getFileName().toString().matches("0|[1-9][0-9]*")
+                for (Path epoch : paths.filter(p -> p.getFileName().toString().matches(S_0_1_9_0_9)
                     && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)).toList()) { cleanTemps(epoch); }
             }
             return next;
@@ -191,7 +196,7 @@ final class VectorCache {
             var current = readHeader(id);
             if (current.epoch() == before.epoch() && current.pending() && current.confirmable()
                 && current.observedAt() == before.observedAt()) {
-                atomic(identity(id).resolve("header"), out -> writeHeader(out,
+                atomic(identity(id).resolve(HEADER), out -> writeHeader(out,
                     new Header(current.epoch(), current.canaries(), true, false)));
             }
             return null;
@@ -430,17 +435,17 @@ final class VectorCache {
             locked(() -> {
                 mark();
                 stamp();
-                atomic(ownedDirectory(root.resolve("registry")).resolve(MethodExtractor.hash(path.toString())), out -> {
+                atomic(ownedDirectory(root.resolve(REGISTRY)).resolve(MethodExtractor.hash(path.toString())), out -> {
                     out.writeUTF(path.toString()); out.writeLong(now);
                 });
-                cleanTemps(root.resolve("registry"));
+                cleanTemps(root.resolve(REGISTRY));
                 return null;
             });
             registered.put(path, now);
         }
     }
     private List<Path> workspaces() throws IOException {
-        Path registry = root.resolve("registry");
+        Path registry = root.resolve(REGISTRY);
         var result = new ArrayList<Path>();
         if (!Files.isDirectory(registry, LinkOption.NOFOLLOW_LINKS)) { return result; }
         try (var paths = Files.list(registry)) {
@@ -470,7 +475,7 @@ final class VectorCache {
         try (var ids = Files.list(root)) {
             for (Path id : ids.filter(p -> hash(p.getFileName().toString()) && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
                 try (var epochs = Files.list(id)) {
-                    for (Path epoch : epochs.filter(p -> p.getFileName().toString().matches("0|[1-9][0-9]*")
+                    for (Path epoch : epochs.filter(p -> p.getFileName().toString().matches(S_0_1_9_0_9)
                         && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
                         Path pack = epoch.resolve("vectors.pack");
                         if (Files.isRegularFile(pack, LinkOption.NOFOLLOW_LINKS)) { result.add(pack); }
@@ -596,7 +601,7 @@ final class VectorCache {
     int automaticPrune() throws IOException {
         if (!marked()) { return 0; }
         boolean due = locked(() -> {
-            Path marker = root.resolve("last-prune");
+            Path marker = root.resolve(LAST_PRUNE);
             long now = clock.getAsLong();
             if (activeRuns() || Files.exists(marker) && now - Files.getLastModifiedTime(marker).toMillis() < Duration.ofDays(1).toMillis()) {
                 return false;
@@ -630,7 +635,7 @@ final class VectorCache {
 
     private static void sweepCompactionTemps(Path identity) throws IOException {
         try (var epochs = Files.list(identity)) {
-            for (Path epoch : epochs.filter(p -> p.getFileName().toString().matches("0|[1-9][0-9]*")
+            for (Path epoch : epochs.filter(p -> p.getFileName().toString().matches(S_0_1_9_0_9)
                 && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
                 try (var paths = Files.list(epoch)) {
                     for (Path temp : paths.filter(p -> p.getFileName().toString().matches("compact-.+\\.tmp")).toList()) {
@@ -658,7 +663,7 @@ final class VectorCache {
         if (!marked()) { return 0; }
         var snapshot = locked(() -> {
             if (!marked() || activeRuns()) { return null; }
-            Path marker = root.resolve("last-prune");
+            Path marker = root.resolve(LAST_PRUNE);
             if (automatic && Files.exists(marker) && clock.getAsLong() - Files.getLastModifiedTime(marker).toMillis() < Duration.ofDays(1).toMillis()) {
                 return null;
             }
@@ -729,7 +734,7 @@ final class VectorCache {
                         removed += pack.removed();
                     }
                     if (automatic && complete) {
-                        Path marker = root.resolve("last-prune");
+                        Path marker = root.resolve(LAST_PRUNE);
                         long now = clock.getAsLong();
                         atomic(marker, out -> out.writeLong(now));
                         Files.setLastModifiedTime(marker, java.nio.file.attribute.FileTime.fromMillis(now));
