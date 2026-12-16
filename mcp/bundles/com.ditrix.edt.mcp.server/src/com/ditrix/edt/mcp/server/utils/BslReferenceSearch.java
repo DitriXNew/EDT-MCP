@@ -66,6 +66,8 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesRes
 @SuppressWarnings("restriction")
 public final class BslReferenceSearch
 {
+    private static final String UNKNOWN = "<unknown>"; //$NON-NLS-1$
+
     /** The two index operations used by the scope policy. */
     interface Finder
     {
@@ -222,17 +224,17 @@ public final class BslReferenceSearch
     {
         if (project == null)
         {
-            return "<unknown>"; //$NON-NLS-1$
+            return UNKNOWN;
         }
         try
         {
             String name = project.getName();
-            return name != null ? name : "<unknown>"; //$NON-NLS-1$
+            return name != null ? name : UNKNOWN;
         }
         catch (RuntimeException e)
         {
             // Logging must not prevent the complete fallback after scope resolution failed.
-            return "<unknown>"; //$NON-NLS-1$
+            return UNKNOWN;
         }
     }
 }

@@ -29,14 +29,16 @@ import com.google.gson.JsonObject;
 /** Writes sort keys on a detached settings tree. */
 final class DcsOrderWriter
 {
+    private static final String ORDER = "order"; //$NON-NLS-1$
+
     private DcsOrderWriter() {}
 
     static String applyMember(SettingsAccess owner, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, String path)
     {
-        if (body.has("order")) //$NON-NLS-1$
+        if (body.has(ORDER))
         {
-            JsonObject value = object(body, "order", path); //$NON-NLS-1$
+            JsonObject value = object(body, ORDER, path);
             if (value == null)
             {
                 return parseScratch().objectError;
@@ -71,7 +73,7 @@ final class DcsOrderWriter
             }
             holder = DcsFactory.eINSTANCE.createDataCompositionOrder();
         }
-        String error = applyOrderPath(holder, path, body, action, languages, "order"); //$NON-NLS-1$
+        String error = applyOrderPath(holder, path, body, action, languages, ORDER);
         if (error == null)
         {
             owner.order(holder);

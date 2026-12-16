@@ -30,6 +30,8 @@ import com.google.gson.JsonObject;
 /** Writes the field selection of a conditional appearance rule, by body or by path. */
 final class DcsConditionalFields
 {
+    private static final String ITEMS = "/items/"; //$NON-NLS-1$
+
     private DcsConditionalFields() {}
 
     static String applyRuleSelection(List<String> path, JsonObject body, String action, String where,
@@ -44,13 +46,13 @@ final class DcsConditionalFields
             if (ACTION_UPDATE.equals(action))
             {
                 return "action='update' cannot find conditional-appearance selection at '" //$NON-NLS-1$
-                    + where + "/items/" + path.get(1) //$NON-NLS-1$
+                    + where + ITEMS + path.get(1)
                     + "/selection'. Use action='upsert' to create it."; //$NON-NLS-1$
             }
             fields = DcsFactory.eINSTANCE.createDataCompositionAppearanceFields();
         }
         String error = applyAppearanceFieldsPath(fields, path.subList(3, path.size()), body,
-            action, where + "/items/" + path.get(1) + "/selection"); //$NON-NLS-1$ //$NON-NLS-2$
+            action, where + ITEMS + path.get(1) + "/selection"); //$NON-NLS-1$
         if (error == null) item.setSelection(fields);
         return error;
     }
@@ -119,7 +121,7 @@ final class DcsConditionalFields
             field = DcsFactory.eINSTANCE.createDataCompositionAppearanceField();
             fields.getItems().set(selected, field);
         }
-        return applyAppearanceField(field, body, holderPath + "/items/" + path.get(1)); //$NON-NLS-1$
+        return applyAppearanceField(field, body, holderPath + ITEMS + path.get(1));
     }
 
     private static String applyAppearanceField(DataCompositionAppearanceField field, JsonObject body,

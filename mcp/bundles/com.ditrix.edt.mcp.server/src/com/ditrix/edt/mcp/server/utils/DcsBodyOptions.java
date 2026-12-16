@@ -28,6 +28,8 @@ import com.ditrix.edt.mcp.server.utils.DcsOptions.Option;
 /** Enumerates model literals and flags accepted in DCS write bodies. */
 final class DcsBodyOptions
 {
+    private static final String VIEW_MODE = "viewMode"; //$NON-NLS-1$
+
     private DcsBodyOptions()
     {
         // Utility class
@@ -45,14 +47,14 @@ final class DcsBodyOptions
                 break;
             case "grouping": //$NON-NLS-1$
                 addEnum(result, "groupState", DataCompositionSettingsItemState.values()); //$NON-NLS-1$
-                addEnum(result, "viewMode", DataCompositionSettingsItemViewMode.values()); //$NON-NLS-1$
+                addEnum(result, VIEW_MODE, DataCompositionSettingsItemViewMode.values());
                 addEnum(result, "itemsViewMode", DataCompositionSettingsItemViewMode.values()); //$NON-NLS-1$
                 addEnum(result, "groupFields.items[].groupType", DataCompositionGroupType.values()); //$NON-NLS-1$
                 addEnum(result, "groupFields.items[].periodAdditionType", //$NON-NLS-1$
                     DataCompositionPeriodAdditionType.values());
                 break;
             case "selection": //$NON-NLS-1$
-                addEnum(result, "viewMode", DataCompositionSettingsItemViewMode.values()); //$NON-NLS-1$
+                addEnum(result, VIEW_MODE, DataCompositionSettingsItemViewMode.values());
                 addEnum(result, "placement", DataCompositionFieldPlacement.values()); //$NON-NLS-1$
                 break;
             case "groupField": //$NON-NLS-1$
@@ -83,21 +85,21 @@ final class DcsBodyOptions
         switch (type)
         {
             case "filter": //$NON-NLS-1$
-                addEnum(result, "viewMode", DataCompositionSettingsItemViewMode.values()); //$NON-NLS-1$
+                addEnum(result, VIEW_MODE, DataCompositionSettingsItemViewMode.values());
                 addEnum(result, "application", DataCompositionFilterApplicationType.values()); //$NON-NLS-1$
                 addEnum(result, "groupType", DataCompositionFilterItemsGroupType.values()); //$NON-NLS-1$
                 addEnum(result, "comparisonType", DataCompositionComparisonType.values()); //$NON-NLS-1$
                 break;
             case "order": //$NON-NLS-1$
-                addEnum(result, "viewMode", DataCompositionSettingsItemViewMode.values()); //$NON-NLS-1$
+                addEnum(result, VIEW_MODE, DataCompositionSettingsItemViewMode.values());
                 addEnum(result, "orderType", DataCompositionSortDirection.values()); //$NON-NLS-1$
                 break;
             case "dataParameter": //$NON-NLS-1$
             case "outputParameter": //$NON-NLS-1$
-                addEnum(result, "viewMode", DataCompositionSettingsItemViewMode.values()); //$NON-NLS-1$
+                addEnum(result, VIEW_MODE, DataCompositionSettingsItemViewMode.values());
                 break;
             case "conditionalAppearance": //$NON-NLS-1$
-                addEnum(result, "viewMode", DataCompositionSettingsItemViewMode.values()); //$NON-NLS-1$
+                addEnum(result, VIEW_MODE, DataCompositionSettingsItemViewMode.values());
                 for (String member : new String[] {"useInGroup", "useInHierarchicalGroup", //$NON-NLS-1$ //$NON-NLS-2$
                     "useInOverall", "useInFieldsHeader", "useInHeader", "useInParameters", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                     "useInFilter", "useInResourceFieldsHeader", "useInOverallHeader", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -107,12 +109,12 @@ final class DcsBodyOptions
                 }
                 break;
             case "table": //$NON-NLS-1$
-                addEnum(result, "viewMode", DataCompositionSettingsItemViewMode.values()); //$NON-NLS-1$
+                addEnum(result, VIEW_MODE, DataCompositionSettingsItemViewMode.values());
                 addEnum(result, "rowsViewMode", DataCompositionSettingsItemViewMode.values()); //$NON-NLS-1$
                 addEnum(result, "columnsViewMode", DataCompositionSettingsItemViewMode.values()); //$NON-NLS-1$
                 break;
             case "chart": //$NON-NLS-1$
-                addEnum(result, "viewMode", DataCompositionSettingsItemViewMode.values()); //$NON-NLS-1$
+                addEnum(result, VIEW_MODE, DataCompositionSettingsItemViewMode.values());
                 addChartAxes(result);
                 break;
             default:

@@ -23,6 +23,9 @@ import com.google.gson.JsonObject;
 /** Validates link conditions and appends the link plans in request order. */
 final class DcsDataSetLinkParser
 {
+    private static final String DATA_SET_LINK = "Data-set link '"; //$NON-NLS-1$
+    private static final String MEMBER = "' member '"; //$NON-NLS-1$
+
     private DcsDataSetLinkParser() {}
 
     static String parseDataSetLinks(JsonObject spec, DcsSchemaPlan plan)
@@ -47,7 +50,7 @@ final class DcsDataSetLinkParser
             if (entry.has(member) && !entry.get(member).isJsonNull()
                 && !isStringMember(entry, member))
             {
-                return "Data-set link '" + where + "' member '" + member //$NON-NLS-1$ //$NON-NLS-2$
+                return DATA_SET_LINK + where + MEMBER + member
                     + "' must be a string or null."; //$NON-NLS-1$
             }
         }
@@ -55,7 +58,7 @@ final class DcsDataSetLinkParser
             && !java.util.Objects.equals(stringMember(entry, KEY_LINK_CONDITION_EXPRESSION),
                 stringMember(entry, KEY_LINK_CONDITION)))
         {
-            return "Data-set link '" + where + "' supplies both canonical '" //$NON-NLS-1$ //$NON-NLS-2$
+            return DATA_SET_LINK + where + "' supplies both canonical '" //$NON-NLS-1$
                 + KEY_LINK_CONDITION_EXPRESSION + "' and legacy '" + KEY_LINK_CONDITION //$NON-NLS-1$
                 + "' with different values. Keep only the canonical member."; //$NON-NLS-1$
         }
@@ -68,13 +71,13 @@ final class DcsDataSetLinkParser
         Boolean parameterListAllowed = boolMember(entry, KEY_PARAMETER_LIST_ALLOWED);
         if (entry.has(KEY_PARAMETER_LIST_ALLOWED) && parameterListAllowed == null)
         {
-            return "Data-set link '" + where + "' member '" + KEY_PARAMETER_LIST_ALLOWED //$NON-NLS-1$ //$NON-NLS-2$
+            return DATA_SET_LINK + where + MEMBER + KEY_PARAMETER_LIST_ALLOWED
                 + "' must be true or false."; //$NON-NLS-1$
         }
         Boolean required = boolMember(entry, KEY_REQUIRED);
         if (entry.has(KEY_REQUIRED) && required == null)
         {
-            return "Data-set link '" + where + "' member '" + KEY_REQUIRED //$NON-NLS-1$ //$NON-NLS-2$
+            return DATA_SET_LINK + where + MEMBER + KEY_REQUIRED
                 + "' must be true or false."; //$NON-NLS-1$
         }
         String conditionError = validateLinkCondition(entry, where);
@@ -106,7 +109,7 @@ final class DcsDataSetLinkParser
         if (source == null || destination == null || sourceExpression == null
             || destinationExpression == null)
         {
-            return "Data-set link '" + where + "' needs non-empty sourceDataSet, " //$NON-NLS-1$ //$NON-NLS-2$
+            return DATA_SET_LINK + where + "' needs non-empty sourceDataSet, " //$NON-NLS-1$
                 + "destinationDataSet, sourceExpression, and destinationExpression. Add the " //$NON-NLS-1$
                 + "missing member and retry."; //$NON-NLS-1$
         }

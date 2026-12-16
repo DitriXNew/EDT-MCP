@@ -22,6 +22,8 @@ import com.google.gson.JsonObject;
 /** Restores omitted data set properties for partial updates. */
 final class DcsDataSetDefaults
 {
+    private static final String OBJECT = "object"; //$NON-NLS-1$
+
     private DcsDataSetDefaults() {}
 
     static String normalizeDataSet(JsonObject entry, DataSet existing, String name,
@@ -56,9 +58,9 @@ final class DcsDataSetDefaults
                 ? normalizeQuery(entry, query, name) : null;
         }
         String declaredType = DcsSchemaJson.stringMember(entry, KEY_TYPE);
-        if ("object".equalsIgnoreCase(declaredType)) //$NON-NLS-1$
+        if (OBJECT.equalsIgnoreCase(declaredType))
         {
-            entry.addProperty(KEY_TYPE, "object"); //$NON-NLS-1$
+            entry.addProperty(KEY_TYPE, OBJECT);
             return null;
         }
         if ("union".equalsIgnoreCase(declaredType)) //$NON-NLS-1$
@@ -71,7 +73,7 @@ final class DcsDataSetDefaults
     private static String normalizeObject(JsonObject entry, DataCompositionSchemaDataSetObject object,
         List<String> dataSetPath, DcsWriter.DataSetValidationContext dataSetValidation)
     {
-        entry.addProperty(KEY_TYPE, "object"); //$NON-NLS-1$
+        entry.addProperty(KEY_TYPE, OBJECT);
         if (!entry.has(KEY_OBJECT_NAME))
         {
             if (object.getObjectName() != null)

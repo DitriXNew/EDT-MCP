@@ -27,6 +27,10 @@ import com.google.gson.JsonObject;
 /** Applies typed appearance items and nested value arrays. */
 final class DcsAppearanceItems
 {
+    private static final String NESTED_PARAMETER_VALUES = "nestedParameterValues";
+    private static final String APPEARANCE_KEY = "Appearance key '";
+    private static final String VALUE = "value";
+
     private DcsAppearanceItems() {}
 
     static DataCompositionParameterValue newAppearanceItem(JsonObject body)
@@ -42,11 +46,11 @@ final class DcsAppearanceItems
     {
         JsonObject scalar = body.deepCopy();
         JsonArray nested = null;
-        if (scalar.has("nestedParameterValues"))
+        if (scalar.has(NESTED_PARAMETER_VALUES))
         {
-            nested = array(scalar, "nestedParameterValues", path);
+            nested = array(scalar, NESTED_PARAMETER_VALUES, path);
             if (nested == null) return parseScratch().arrayError;
-            scalar.remove("nestedParameterValues");
+            scalar.remove(NESTED_PARAMETER_VALUES);
         }
         ValueResult parameter = DcsSettingsValueWriter.value(scalar.get("parameter"), path + ".parameter");
         if (parameter.error != null) return parameter.error;
@@ -71,7 +75,7 @@ final class DcsAppearanceItems
             + "'. Copy a parameter name from dcs action='options'.";
         // EDT keeps a nested leaf under its parent; a flattened copy would duplicate it.
         String parent = DcsAppearanceKeys.nestedParentName(available, declared);
-        if (parent != null) return "Appearance key '" + name + "' at '" + path + "' is nested under '" + parent
+        if (parent != null) return APPEARANCE_KEY + name + "' at '" + path + "' is nested under '" + parent
             + "'. Put it in that item's nestedParameterValues, or use the dotted shorthand key.";
         return null;
     }
@@ -96,15 +100,15 @@ final class DcsAppearanceItems
     private static String normalizeAppearanceValue(JsonObject scalar, JsonArray nested,
         String name, String path)
     {
-        if (!scalar.has("value") && !scalar.has(KEY_VALUES) && (nested == null || nested.isEmpty()))
-            return "Appearance key '" + name + "' needs a value or nestedParameterValues. Pass a typed value or nested items.";
+        if (!scalar.has(VALUE) && !scalar.has(KEY_VALUES) && (nested == null || nested.isEmpty()))
+            return APPEARANCE_KEY + name + "' needs a value or nestedParameterValues. Pass a typed value or nested items.";
         if (scalar.has(KEY_VALUES))
         {
             JsonArray values = array(scalar, KEY_VALUES, path);
             if (values == null) return parseScratch().arrayError;
-            if (scalar.has("value") || values.size() != 1)
-                return "Appearance key '" + name + "' needs exactly one value. Use value or a one-element values array.";
-            scalar.add("value", values.get(0));
+            if (scalar.has(VALUE) || values.size() != 1)
+                return APPEARANCE_KEY + name + "' needs exactly one value. Use value or a one-element values array.";
+            scalar.add(VALUE, values.get(0));
             scalar.remove(KEY_VALUES);
         }
         return null;

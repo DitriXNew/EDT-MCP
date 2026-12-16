@@ -28,6 +28,8 @@ import com.ditrix.edt.mcp.server.utils.CommandInterfaceSection.Plan;
 /** Rejects a change when the computed section lags the stored interface. */
 final class CommandStaleness
 {
+    private static final String THE_GROUP_OF = "the group of "; //$NON-NLS-1$
+
     private CommandStaleness() { }
 
     /**
@@ -81,7 +83,7 @@ final class CommandStaleness
         {
             if (!placementAgrees(stored, item.derived))
             {
-                return staleView("the group of " + item.fqn()); //$NON-NLS-1$
+                return staleView(THE_GROUP_OF + item.fqn());
             }
         }
         for (Item item : plan.visibility().keySet())
@@ -111,7 +113,7 @@ final class CommandStaleness
             String reason = plan.order().containsKey(e.getValue()) ? null : staleOrder(stored, plan, e.getValue());
             if (reason == null && !placementAgrees(stored, e.getKey().derived))
             {
-                reason = staleView("the group of " + e.getKey().fqn()); //$NON-NLS-1$
+                reason = staleView(THE_GROUP_OF + e.getKey().fqn());
             }
             if (reason != null)
             {
@@ -138,7 +140,7 @@ final class CommandStaleness
         {
             if (!placementAgrees(stored, item.derived))
             {
-                return staleView("the group of " + item.fqn()); //$NON-NLS-1$
+                return staleView(THE_GROUP_OF + item.fqn());
             }
         }
         return stalePlacement(stored, plan, group, derived);
@@ -174,7 +176,7 @@ final class CommandStaleness
             Item elsewhere = itemOutside(plan.section, group, command);
             if (elsewhere != null)
             {
-                return staleView("the group of " + elsewhere.fqn()); //$NON-NLS-1$
+                return staleView(THE_GROUP_OF + elsewhere.fqn());
             }
         }
         return null;

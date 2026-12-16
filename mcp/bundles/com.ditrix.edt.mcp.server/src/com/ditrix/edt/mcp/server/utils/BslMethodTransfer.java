@@ -22,6 +22,8 @@ import java.util.regex.Pattern;
  */
 public final class BslMethodTransfer
 {
+    private static final String METHOD = "Method '"; //$NON-NLS-1$
+
     /** Upper bound of {@code methodNames}; a longer list is refused, never truncated. */
     public static final int MAX_METHOD_NAMES = 100;
 
@@ -162,7 +164,7 @@ public final class BslMethodTransfer
             int opened = conditionals[span.startLine] != 0 ? conditionals[span.startLine] : conditionals[span.endLine];
             if (opened != 0)
             {
-                return Result.refused("Method '" + span.name + "' in '" + sourceLabel //$NON-NLS-1$ //$NON-NLS-2$
+                return Result.refused(METHOD + span.name + "' in '" + sourceLabel //$NON-NLS-1$
                     + "' is inside or crosses a #If block (opened at line " + opened //$NON-NLS-1$
                     + "): copying it would drop the condition. Nothing was written. Copy it with " //$NON-NLS-1$
                     + "read_method_source and source, keeping the #If lines."); //$NON-NLS-1$
@@ -171,7 +173,7 @@ public final class BslMethodTransfer
             {
                 if (INTERCEPTION_ANNOTATION.matcher(masked.get(line)).find())
                 {
-                    return Result.refused("Method '" + span.name + "' in '" + sourceLabel //$NON-NLS-1$ //$NON-NLS-2$
+                    return Result.refused(METHOD + span.name + "' in '" + sourceLabel //$NON-NLS-1$
                         + "' carries an interception annotation (" + sourceLines.get(line).trim() //$NON-NLS-1$
                         + ") that binds it to its own module, so it is not copied. Nothing was written."); //$NON-NLS-1$
                 }
@@ -394,12 +396,12 @@ public final class BslMethodTransfer
             }
             if (matches.size() > 1)
             {
-                return new Lookup("Method '" + name + "' is declared " + matches.size() + " times in " + where //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return new Lookup(METHOD + name + "' is declared " + matches.size() + " times in " + where //$NON-NLS-1$ //$NON-NLS-2$
                     + " (preprocessor branches?): it is ambiguous, so nothing was written.", null); //$NON-NLS-1$
             }
             if (!matches.get(0).complete)
             {
-                return new Lookup("Method '" + name + "' in " + where //$NON-NLS-1$ //$NON-NLS-2$
+                return new Lookup(METHOD + name + "' in " + where //$NON-NLS-1$
                     + " has no matching terminator: its span is incomplete, so nothing was written.", null); //$NON-NLS-1$
             }
             found.add(matches.get(0));

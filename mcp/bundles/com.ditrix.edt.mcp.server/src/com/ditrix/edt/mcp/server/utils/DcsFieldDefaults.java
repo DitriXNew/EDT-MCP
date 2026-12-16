@@ -16,6 +16,8 @@ import com.google.gson.JsonObject;
 /** Merges declared field, role and use restriction defaults. */
 final class DcsFieldDefaults
 {
+    private static final String USE_RESTRICTION = "useRestriction"; //$NON-NLS-1$
+
     private DcsFieldDefaults() {}
 
     static void mergeDataSetFields(JsonObject entry, DataSet dataSet)
@@ -53,10 +55,10 @@ final class DcsFieldDefaults
         {
             mergeRole(body.getAsJsonObject("role"), current);
         }
-        if (body.has("useRestriction") && body.get("useRestriction").isJsonObject() //$NON-NLS-1$ //$NON-NLS-2$
+        if (body.has(USE_RESTRICTION) && body.get(USE_RESTRICTION).isJsonObject()
             && current.getUseRestriction() != null)
         {
-            JsonObject restriction = body.getAsJsonObject("useRestriction"); //$NON-NLS-1$
+            JsonObject restriction = body.getAsJsonObject(USE_RESTRICTION);
             addMissing(restriction, "field", current.getUseRestriction().isField()); //$NON-NLS-1$
             addMissing(restriction, "condition", current.getUseRestriction().isCondition()); //$NON-NLS-1$
             addMissing(restriction, "group", current.getUseRestriction().isGroup()); //$NON-NLS-1$

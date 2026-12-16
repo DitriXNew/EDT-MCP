@@ -139,6 +139,10 @@ import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
  */
 public final class AdoptedModuleState
 {
+    private static final String MODULE_STATE_OF = "Module state of '"; //$NON-NLS-1$
+    private static final String WITHIN = " within "; //$NON-NLS-1$
+    private static final String EXTENDED_2 = "Extended"; //$NON-NLS-1$
+
     /** The frontmatter key a write reports this step's outcome under. */
     public static final String FRONT_MATTER_KEY = "moduleExtensionState"; //$NON-NLS-1$
 
@@ -1104,7 +1108,7 @@ public final class AdoptedModuleState
             BmModelResolver.Resolution resolution = env.model(project);
             if (!resolution.isAvailable())
             {
-                Log.info("Module state of '" + address.ownerFqn + "' not checked: no BM model for " //$NON-NLS-1$ //$NON-NLS-2$
+                Log.info(MODULE_STATE_OF + address.ownerFqn + "' not checked: no BM model for " //$NON-NLS-1$
                     + context.projectName + " yet"); //$NON-NLS-1$
                 return Result.modelUnavailable(context, resolution.actionableError(RETRY_OPERATION, STANDS));
             }
@@ -1139,7 +1143,7 @@ public final class AdoptedModuleState
         }
         catch (BmBatchSessionException e)
         {
-            Log.info("Module state of '" + address.ownerFqn + "' not set: EDT is running a batch " //$NON-NLS-1$ //$NON-NLS-2$
+            Log.info(MODULE_STATE_OF + address.ownerFqn + "' not set: EDT is running a batch " //$NON-NLS-1$
                 + "operation on " + projectName(project) + " (" + PlatformFailures.describe(e) + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             return Result.batchSession(contextOf(address, projectRelativePath, project, probe),
                 PlatformFailures.describe(e));
@@ -1270,7 +1274,7 @@ public final class AdoptedModuleState
                 String queueNote = awaited ? "queue: " + queue //$NON-NLS-1$
                     : "queue not awaited: the export request left " + Math.max(left, 0L) + "ms of the budget"; //$NON-NLS-1$ //$NON-NLS-2$
                 Log.info("Module state line " + probe.line + " not seen in the .mdo of " + topFqn //$NON-NLS-1$ //$NON-NLS-2$
-                    + " within " + EXPORT_DEADLINE_MS + "ms of its export request (" + queueNote + "): " + export); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + WITHIN + EXPORT_DEADLINE_MS + "ms of its export request (" + queueNote + "): " + export); //$NON-NLS-1$ //$NON-NLS-2$
             }
             return export;
         }
@@ -1387,7 +1391,7 @@ public final class AdoptedModuleState
                 verdict.failure);
             return Result.unexpected(context, PlatformFailures.describe(verdict.failure));
         }
-        Log.warning("Module state of '" + context.address.ownerFqn + "' not checked: " + verdict.detail); //$NON-NLS-1$ //$NON-NLS-2$
+        Log.warning(MODULE_STATE_OF + context.address.ownerFqn + "' not checked: " + verdict.detail); //$NON-NLS-1$
         return Result.serviceUnavailable(context, verdict.detail);
     }
 
@@ -1600,7 +1604,7 @@ public final class AdoptedModuleState
         private String switchedParagraph()
         {
             String switched = "The module belongs to " + ownerWithRole() + ": its module state was switched from " //$NON-NLS-1$ //$NON-NLS-2$
-                + "None to Extended (" + stateLine("Extended") + ")" + exportClause() + " " + PARITY; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                + "None to Extended (" + stateLine(EXTENDED_2) + ")" + exportClause() + " " + PARITY; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             return ordinaryApplicationModule() && !confirmed() ? switched + " " + ORDINARY_NOTE : switched; //$NON-NLS-1$
         }
 
@@ -1660,7 +1664,7 @@ public final class AdoptedModuleState
         private String alreadyExtendedParagraph()
         {
             String already = "The module state of " + ownerName() + " is already Extended (" //$NON-NLS-1$ //$NON-NLS-2$
-                + stateLine("Extended") + "), but "; //$NON-NLS-1$ //$NON-NLS-2$
+                + stateLine(EXTENDED_2) + "), but "; //$NON-NLS-1$
             String why;
             switch (export)
             {
@@ -1723,17 +1727,17 @@ public final class AdoptedModuleState
          */
         private String unconfirmedExport()
         {
-            String line = element("Extended"); //$NON-NLS-1$
+            String line = element(EXTENDED_2);
             String requested = foundExtended ? "requested again to match the model" : "requested"; //$NON-NLS-1$ //$NON-NLS-2$
             switch (export)
             {
             case MISSING:
                 return "the export of its .mdo was " + requested + " and " + mdoName() + ", read back, did not carry " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + line + " within " + seconds() + "s; if EDT failed to write the file (a locked or read-only .mdo, " //$NON-NLS-1$ //$NON-NLS-2$
+                    + line + WITHIN + seconds() + "s; if EDT failed to write the file (a locked or read-only .mdo, " //$NON-NLS-1$
                     + "a full disk), its log says so"; //$NON-NLS-1$
             case UNREADABLE:
                 return "the export of its .mdo was " + requested + " and " + mdoName() //$NON-NLS-1$ //$NON-NLS-2$
-                    + " could not be read back to confirm " + line + " within " + seconds() + "s"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + " could not be read back to confirm " + line + WITHIN + seconds() + "s"; //$NON-NLS-1$ //$NON-NLS-2$
             case PENDING:
                 return "the export of its .mdo" + (foundExtended ? ", " + requested + "," : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                     + " was not confirmed within " + seconds() + "s, so " + mdoName() + " may still lack " + line; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

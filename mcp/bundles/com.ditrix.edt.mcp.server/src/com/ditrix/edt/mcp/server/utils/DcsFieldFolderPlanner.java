@@ -31,6 +31,13 @@ import com.google.gson.JsonObject;
 /** Extracts field folder plans while flattening regular fields in input order. */
 final class DcsFieldFolderPlanner
 {
+    private static final String AT = "' at '"; //$NON-NLS-1$
+    private static final String TITLE = "title"; //$NON-NLS-1$
+    private static final String FIELD = "field"; //$NON-NLS-1$
+    private static final String CONDITION = "condition"; //$NON-NLS-1$
+    private static final String GROUP = "group"; //$NON-NLS-1$
+    private static final String ORDER = "order"; //$NON-NLS-1$
+
     private DcsFieldFolderPlanner() {}
 
     static FolderPlanResult plan(DataCompositionSchema schema,
@@ -130,7 +137,7 @@ final class DcsFieldFolderPlanner
                 ? Collections.<DataSetField>emptyList() : dataSetFields(dataSet, key);
             if (matches.size() > 1)
             {
-                return "Field natural key '" + key + "' at '" + itemWhere //$NON-NLS-1$ //$NON-NLS-2$
+                return "Field natural key '" + key + AT + itemWhere //$NON-NLS-1$
                     + "' matches " + matches.size() //$NON-NLS-1$
                     + " existing nodes. Disambiguate the duplicate dataPath values first."; //$NON-NLS-1$
             }
@@ -151,7 +158,7 @@ final class DcsFieldFolderPlanner
             {
                 if (existing instanceof DataCompositionSchemaDataSetFieldFolder)
                 {
-                    return "Field '" + key + "' at '" + itemWhere //$NON-NLS-1$ //$NON-NLS-2$
+                    return "Field '" + key + AT + itemWhere //$NON-NLS-1$
                         + "' is an existing field folder. Keep kind='folder' or address it with " //$NON-NLS-1$
                         + "type='fieldFolder'."; //$NON-NLS-1$
                 }
@@ -168,7 +175,7 @@ final class DcsFieldFolderPlanner
         {
             if (kind != null && !folder && !KIND_FIELD.equalsIgnoreCase(kind))
             {
-                return "Field kind '" + kind + "' at '" + itemWhere //$NON-NLS-1$ //$NON-NLS-2$
+                return "Field kind '" + kind + AT + itemWhere //$NON-NLS-1$
                     + "' is invalid. Use kind='field' or kind='folder'."; //$NON-NLS-1$
             }
             String parentError = DcsFieldPayload.fieldParentError(folder, key, parentPath, itemWhere);
@@ -196,10 +203,10 @@ final class DcsFieldFolderPlanner
                     + ") needs a non-empty 'dataPath'."; //$NON-NLS-1$
             }
             DcsPresentationParser.Plan title = null;
-            if (field.has("title")) //$NON-NLS-1$
+            if (field.has(TITLE))
             {
                 DcsPresentationParser.ParseResult parsed = DcsPresentationParser.parse(
-                    field.get("title"), request.languages, itemWhere + ".title"); //$NON-NLS-1$ //$NON-NLS-2$
+                    field.get(TITLE), request.languages, itemWhere + ".title"); //$NON-NLS-1$
                 if (!parsed.isSuccess()) return parsed.error();
                 title = parsed.plan();
             }
@@ -210,7 +217,7 @@ final class DcsFieldFolderPlanner
             }
             RestrictionResult restriction = parseFolderRestriction(field, itemWhere);
             if (restriction.error != null) return restriction.error;
-            folders.add(new FolderSpec(dataSetPath, key, field.has("title"), title, //$NON-NLS-1$
+            folders.add(new FolderSpec(dataSetPath, key, field.has(TITLE), title,
                 field.has(KEY_USE_RESTRICTION), restriction.restriction));
             return extractChildren(field, key, itemWhere);
         }
@@ -240,17 +247,17 @@ final class DcsFieldFolderPlanner
             return;
         }
         JsonObject value = body.getAsJsonObject(KEY_USE_RESTRICTION);
-        if (!value.has("field")) value.addProperty("field", folder.getUseRestriction().isField()); //$NON-NLS-1$ //$NON-NLS-2$
-        if (!value.has("condition")) value.addProperty("condition", //$NON-NLS-1$ //$NON-NLS-2$
+        if (!value.has(FIELD)) value.addProperty(FIELD, folder.getUseRestriction().isField());
+        if (!value.has(CONDITION)) value.addProperty(CONDITION,
             folder.getUseRestriction().isCondition());
-        if (!value.has("group")) value.addProperty("group", folder.getUseRestriction().isGroup()); //$NON-NLS-1$ //$NON-NLS-2$
-        if (!value.has("order")) value.addProperty("order", folder.getUseRestriction().isOrder()); //$NON-NLS-1$ //$NON-NLS-2$
+        if (!value.has(GROUP)) value.addProperty(GROUP, folder.getUseRestriction().isGroup());
+        if (!value.has(ORDER)) value.addProperty(ORDER, folder.getUseRestriction().isOrder());
     }
 
     private static String folderMembersError(JsonObject body, String where)
     {
         Set<String> allowed = new LinkedHashSet<>(Arrays.asList(KEY_KIND, KEY_DATA_PATH,
-            "title", KEY_USE_RESTRICTION, KEY_FIELDS)); //$NON-NLS-1$
+            TITLE, KEY_USE_RESTRICTION, KEY_FIELDS));
         for (String member : body.keySet())
         {
             if (!allowed.contains(member))
@@ -273,14 +280,14 @@ final class DcsFieldFolderPlanner
                 + "' must be an object with boolean field, condition, group, and order flags."); //$NON-NLS-1$
         }
         JsonObject value = raw.getAsJsonObject();
-        Set<String> allowed = new LinkedHashSet<>(Arrays.asList("field", "condition", "group", "order")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        Set<String> allowed = new LinkedHashSet<>(Arrays.asList(FIELD, CONDITION, GROUP, ORDER));
         for (String member : value.keySet())
         {
             if (!allowed.contains(member) || !value.get(member).isJsonPrimitive()
                 || !value.get(member).getAsJsonPrimitive().isBoolean())
             {
                 return RestrictionResult.failure("Field-folder useRestriction member '" + member //$NON-NLS-1$
-                    + "' at '" + where + "' must be one of " + String.join(", ", allowed) //$NON-NLS-1$ //$NON-NLS-2$
+                    + AT + where + "' must be one of " + String.join(", ", allowed) //$NON-NLS-1$ //$NON-NLS-2$
                     + " with a boolean value."); //$NON-NLS-1$
             }
         }
@@ -291,10 +298,10 @@ final class DcsFieldFolderPlanner
     {
         DataCompositionSchemaFieldUseRestriction restriction = DcsFactory.eINSTANCE
             .createDataCompositionSchemaFieldUseRestriction();
-        if (value.has("field")) restriction.setField(value.get("field").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
-        if (value.has("condition")) restriction.setCondition(value.get("condition").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
-        if (value.has("group")) restriction.setGroup(value.get("group").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
-        if (value.has("order")) restriction.setOrder(value.get("order").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+        if (value.has(FIELD)) restriction.setField(value.get(FIELD).getAsBoolean());
+        if (value.has(CONDITION)) restriction.setCondition(value.get(CONDITION).getAsBoolean());
+        if (value.has(GROUP)) restriction.setGroup(value.get(GROUP).getAsBoolean());
+        if (value.has(ORDER)) restriction.setOrder(value.get(ORDER).getAsBoolean());
         return RestrictionResult.success(restriction);
     }
 

@@ -28,6 +28,8 @@ import com.google.gson.JsonObject;
 /** Resolves appearance shorthand and nested parameter names. */
 final class DcsAppearanceKeys
 {
+    private static final String NESTED_PARAMETER_VALUES = "nestedParameterValues"; //$NON-NLS-1$
+
     private DcsAppearanceKeys() {}
 
     static AppearanceResult applyAppearanceItems(DataCompositionAppearance result,
@@ -64,12 +66,12 @@ final class DcsAppearanceKeys
                 + DcsParameterWriter.parameterKeys(available) + ". Remove '" + key + "' or correct its spelling."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         JsonArray nested = null;
-        if (raw.isJsonObject() && raw.getAsJsonObject().has("nestedParameterValues"))
+        if (raw.isJsonObject() && raw.getAsJsonObject().has(NESTED_PARAMETER_VALUES))
         {
             JsonObject wrapper = raw.getAsJsonObject().deepCopy();
-            nested = array(wrapper, "nestedParameterValues", path + "." + key);
+            nested = array(wrapper, NESTED_PARAMETER_VALUES, path + "." + key);
             if (nested == null) return parseScratch().arrayError;
-            wrapper.remove("nestedParameterValues");
+            wrapper.remove(NESTED_PARAMETER_VALUES);
             raw = wrapper;
         }
         AppearanceParameterSpec spec = appearanceParameterSpec(raw,

@@ -39,6 +39,9 @@ import com.google.gson.JsonObject;
 /** Applies grouped settings and their child paths. */
 final class DcsGroupingWriter
 {
+    private static final String GROUP_FIELDS = "groupFields"; //$NON-NLS-1$
+    private static final String OUTPUT_PARAMETERS = "outputParameters"; //$NON-NLS-1$
+
     private DcsGroupingWriter() {}
 
     static String applyGrouping(DataCompositionGroup group, JsonObject body, String action,
@@ -50,8 +53,8 @@ final class DcsGroupingWriter
         {
             return kindError;
         }
-        String members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_NAME, KEY_USE, "groupFields", //$NON-NLS-1$
-            "selection", "filter", "order", "outputParameters", KEY_ITEMS, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_NAME, KEY_USE, GROUP_FIELDS,
+            "selection", "filter", "order", OUTPUT_PARAMETERS, KEY_ITEMS, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             KEY_VIEW_MODE, KEY_USER_SETTING_ID, KEY_USER_SETTING_PRESENTATION,
             "itemsViewMode", "itemsUserSettingID", "itemsUserSettingPresentation", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             KEY_ID, KEY_GROUP_STATE);
@@ -125,9 +128,9 @@ final class DcsGroupingWriter
     private static String applyGroupFieldsMember(DataCompositionGroup group, JsonObject body, String action,
         String path)
     {
-        if (body.has("groupFields")) //$NON-NLS-1$
+        if (body.has(GROUP_FIELDS))
         {
-            JsonObject value = object(body, "groupFields", path); //$NON-NLS-1$
+            JsonObject value = object(body, GROUP_FIELDS, path);
             if (value == null)
             {
                 return parseScratch().objectError;
@@ -153,9 +156,9 @@ final class DcsGroupingWriter
     private static String applyGroupOutputMember(DataCompositionGroup group, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, Version version, String path)
     {
-        if (body.has("outputParameters")) //$NON-NLS-1$
+        if (body.has(OUTPUT_PARAMETERS))
         {
-            JsonObject value = object(body, "outputParameters", path); //$NON-NLS-1$
+            JsonObject value = object(body, OUTPUT_PARAMETERS, path);
             if (value == null)
             {
                 return parseScratch().objectError;

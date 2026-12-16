@@ -32,13 +32,17 @@ import com.google.gson.JsonObject;
 /** Applies axis group properties, settings and nested groups. */
 final class DcsAxisGroupWriter
 {
+    private static final String GROUP_FIELDS = "groupFields"; //$NON-NLS-1$
+    private static final String FILTER = "filter"; //$NON-NLS-1$
+    private static final String ORDER = "order"; //$NON-NLS-1$
+
     private DcsAxisGroupWriter() {}
 
     static String applyAxisGroup(AxisItemKind kind, EObject group, JsonObject body,
         String action, DcsPresentationParser.LanguageContext languages, Version version, String path)
     {
-        String members = JsonUtils.unknownMemberError(body, path, KEY_NAME, KEY_USE, KEY_GROUP_STATE, "groupFields", "filter", //$NON-NLS-1$ //$NON-NLS-2$
-            "order", "selection", "conditionalAppearance", "outputParameters", KEY_ITEMS, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String members = JsonUtils.unknownMemberError(body, path, KEY_NAME, KEY_USE, KEY_GROUP_STATE, GROUP_FIELDS, FILTER,
+            ORDER, "selection", "conditionalAppearance", "outputParameters", KEY_ITEMS, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             KEY_VIEW_MODE, KEY_USER_SETTING_ID, KEY_USER_SETTING_PRESENTATION, "itemsViewMode", //$NON-NLS-1$
             "itemsUserSettingID", "itemsUserSettingPresentation"); //$NON-NLS-1$ //$NON-NLS-2$
         if (members != null) return members;
@@ -69,17 +73,17 @@ final class DcsAxisGroupWriter
     private static String applyAxisGroupFields(EObject group, JsonObject body, String action, String path,
         boolean fresh)
     {
-        if (body.has("groupFields")) //$NON-NLS-1$
+        if (body.has(GROUP_FIELDS))
         {
-            JsonObject value = object(body, "groupFields", path); //$NON-NLS-1$
+            JsonObject value = object(body, GROUP_FIELDS, path);
             if (value == null) return parseScratch().objectError;
-            String missing = missingHolderUpdate(action, (EObject)DcsStructureWriter.feature(group, "groupFields"), //$NON-NLS-1$
+            String missing = missingHolderUpdate(action, (EObject)DcsStructureWriter.feature(group, GROUP_FIELDS),
                 path + ".groupFields"); //$NON-NLS-1$
             if (missing != null) return missing;
-            DataCompositionGroupFields holder = DcsAxisHolders.workingHolder(group, "groupFields", fresh); //$NON-NLS-1$
+            DataCompositionGroupFields holder = DcsAxisHolders.workingHolder(group, GROUP_FIELDS, fresh);
             String error = DcsGroupFieldWriter.applyGroupFields(holder, value, action, path + ".groupFields"); //$NON-NLS-1$
             if (error != null) return error;
-            DcsStructureWriter.setFeature(group, "groupFields", holder); //$NON-NLS-1$
+            DcsStructureWriter.setFeature(group, GROUP_FIELDS, holder);
         }
         return null;
     }
@@ -87,17 +91,17 @@ final class DcsAxisGroupWriter
     private static String applyAxisGroupFilter(EObject group, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, String path, boolean fresh)
     {
-        if (body.has("filter")) //$NON-NLS-1$
+        if (body.has(FILTER))
         {
-            JsonObject value = object(body, "filter", path); //$NON-NLS-1$
+            JsonObject value = object(body, FILTER, path);
             if (value == null) return parseScratch().objectError;
-            String missing = missingHolderUpdate(action, (EObject)DcsStructureWriter.feature(group, "filter"), //$NON-NLS-1$
+            String missing = missingHolderUpdate(action, (EObject)DcsStructureWriter.feature(group, FILTER),
                 path + ".filter"); //$NON-NLS-1$
             if (missing != null) return missing;
-            DataCompositionFilter holder = DcsAxisHolders.workingHolder(group, "filter", fresh); //$NON-NLS-1$
+            DataCompositionFilter holder = DcsAxisHolders.workingHolder(group, FILTER, fresh);
             String error = DcsFilterWriter.applyFilter(holder, value, action, languages, path + ".filter"); //$NON-NLS-1$
             if (error != null) return error;
-            DcsStructureWriter.setFeature(group, "filter", holder); //$NON-NLS-1$
+            DcsStructureWriter.setFeature(group, FILTER, holder);
         }
         return null;
     }
@@ -105,17 +109,17 @@ final class DcsAxisGroupWriter
     private static String applyAxisGroupOrder(EObject group, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, String path, boolean fresh)
     {
-        if (body.has("order")) //$NON-NLS-1$
+        if (body.has(ORDER))
         {
-            JsonObject value = object(body, "order", path); //$NON-NLS-1$
+            JsonObject value = object(body, ORDER, path);
             if (value == null) return parseScratch().objectError;
-            String missing = missingHolderUpdate(action, (EObject)DcsStructureWriter.feature(group, "order"), //$NON-NLS-1$
+            String missing = missingHolderUpdate(action, (EObject)DcsStructureWriter.feature(group, ORDER),
                 path + ".order"); //$NON-NLS-1$
             if (missing != null) return missing;
-            DataCompositionOrder holder = DcsAxisHolders.workingHolder(group, "order", fresh); //$NON-NLS-1$
+            DataCompositionOrder holder = DcsAxisHolders.workingHolder(group, ORDER, fresh);
             String error = DcsOrderWriter.applyOrder(holder, value, action, languages, path + ".order"); //$NON-NLS-1$
             if (error != null) return error;
-            DcsStructureWriter.setFeature(group, "order", holder); //$NON-NLS-1$
+            DcsStructureWriter.setFeature(group, ORDER, holder);
         }
         return null;
     }

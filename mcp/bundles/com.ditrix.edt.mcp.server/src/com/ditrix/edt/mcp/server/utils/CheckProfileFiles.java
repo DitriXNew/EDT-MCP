@@ -16,6 +16,8 @@ import org.eclipse.core.resources.IProject;
 /** Validate the location and persistence of an EDT profile file. */
 final class CheckProfileFiles
 {
+    private static final String PROFILE = "Profile '";
+
     private CheckProfileFiles() { }
 
     /** Resolve physical paths immediately before calling EDT, including dangling links. */
@@ -36,7 +38,7 @@ final class CheckProfileFiles
         Path parent = validateProfileTarget(folderLocation.toFile().toPath(), profileTargetPath(project, profile), profile);
         if (requireFile && !profileTargetExists(project, profile))
         {
-            throw new IllegalArgumentException("Profile '" + profile + "' .cset is missing from .settings; "
+            throw new IllegalArgumentException(PROFILE + profile + "' .cset is missing from .settings; "
                 + "refresh project_checks profiles and re-run the preview before writing.");
         }
         return parent;
@@ -120,13 +122,13 @@ final class CheckProfileFiles
         catch (IllegalArgumentException e)
         {
             // Reuse the same physical-path checks, but report that EDT has already been called.
-            throw new IllegalArgumentException("Profile '" + profile + "' target was replaced during the write; "
+            throw new IllegalArgumentException(PROFILE + profile + "' target was replaced during the write; "
                 + "EDT may have written through the replacement. Inspect .settings and restore the local profile "
                 + "target before retrying.");
         }
         if (requireFile && !profileTargetExists(project, profile))
         {
-            throw new IllegalArgumentException("Profile '" + profile + "' .cset is missing after the write; "
+            throw new IllegalArgumentException(PROFILE + profile + "' .cset is missing after the write; "
                 + "EDT's persistence could not be verified. Inspect .settings and project_checks profiles before retrying.");
         }
     }

@@ -9,11 +9,13 @@ import java.util.Set;
 /** System Events controls only the process selected by its Unix PID. */
 public final class MacWindowController implements WindowController
 {
+    private static final String OSASCRIPT = "osascript";
+
     private final WindowCommands commands;
     public MacWindowController(WindowCommands commands)
     {
         this.commands = commands;
-        commands.require("osascript", "macOS osascript");
+        commands.require(OSASCRIPT, "macOS osascript");
     }
 
     private String script(String source) throws Exception
@@ -22,7 +24,7 @@ public final class MacWindowController implements WindowController
             + "if UI elements enabled is false then return \"EDT_MCP_OSERROR\" & tab & -25211 & tab & \"Accessibility disabled\"\n"
             + "end tell\n" + source + "\non error detail number code\n"
             + "return \"EDT_MCP_OSERROR\" & tab & code & tab & detail\nend try";
-        WindowCommands.Answer answer = commands.run(List.of("osascript", "-e", guarded));
+        WindowCommands.Answer answer = commands.run(List.of(OSASCRIPT, "-e", guarded));
         if (answer.code() != 0)
         {
             if (answer.code() == -1)
@@ -57,7 +59,7 @@ public final class MacWindowController implements WindowController
         String source = "ObjC.import('AppKit'); var ss=$.NSScreen.screens; var h=ss.objectAtIndex(0).frame.size.height;"
             + " var out=[]; for(var i=0;i<ss.count;i++){var f=ss.objectAtIndex(i).frame;"
             + "out.push([f.origin.x,h-f.origin.y-f.size.height,f.size.width,f.size.height,i===0].join('\\t'));} out.join('\\n');";
-        String output = commands.checked(List.of("osascript", "-l", "JavaScript", "-e", source));
+        String output = commands.checked(List.of(OSASCRIPT, "-l", "JavaScript", "-e", source));
         List<Screen> result = new ArrayList<>();
         for (String line : output.strip().split("\\R"))
         {

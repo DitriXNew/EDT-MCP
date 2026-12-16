@@ -40,6 +40,11 @@ import com.google.gson.JsonObject;
 /** Writes data and output parameter values on a detached settings tree. */
 final class DcsParameterWriter
 {
+    private static final String PARAMETER = "parameter"; //$NON-NLS-1$
+    private static final String VALUE = "value"; //$NON-NLS-1$
+    private static final String PARAMETER_2 = ".parameter"; //$NON-NLS-1$
+    private static final String VALUE_2 = ".value"; //$NON-NLS-1$
+
     private DcsParameterWriter() {}
 
     static String applyParameterPath(DataCompositionSettings settings, List<String> path,
@@ -110,7 +115,7 @@ final class DcsParameterWriter
         DcsPresentationParser.LanguageContext languages, Version version, OutputParameterCatalogue catalogue,
         String at, int selected, DataCompositionParameterValue item)
     {
-        boolean needsTypedDefinition = body.has("parameter") || body.has("value") //$NON-NLS-1$ //$NON-NLS-2$
+        boolean needsTypedDefinition = body.has(PARAMETER) || body.has(VALUE)
             || body.has(KEY_VALUES);
         AvailableParametersResult typed = needsTypedDefinition
             ? DcsParameterChecks.availableOutputParameters(catalogue, version, languages, at)
@@ -207,26 +212,26 @@ final class DcsParameterWriter
     {
         String apply(SettingsParameterValue item, JsonObject body)
         {
-            String members = JsonUtils.unknownMemberError(body, path, "parameter", "value", KEY_VALUES, KEY_USE, //$NON-NLS-1$ //$NON-NLS-2$
+            String members = JsonUtils.unknownMemberError(body, path, PARAMETER, VALUE, KEY_VALUES, KEY_USE,
                 KEY_VIEW_MODE, KEY_USER_SETTING_ID, KEY_USER_SETTING_PRESENTATION);
             if (members != null)
             {
                 return members;
             }
-            if (available == null && body.has("value") && body.has(KEY_VALUES)) //$NON-NLS-1$
+            if (available == null && body.has(VALUE) && body.has(KEY_VALUES))
             {
                 return "Parameter item at '" + path + "' takes 'value' or 'values', not both. Pass one " //$NON-NLS-1$ //$NON-NLS-2$
                     + "value in 'value', or every value of the item in 'values'."; //$NON-NLS-1$
             }
-            if (body.has("parameter")) return setParameter(item, body); //$NON-NLS-1$
-            boolean writesValues = body.has("value") || body.has(KEY_VALUES); //$NON-NLS-1$
+            if (body.has(PARAMETER)) return setParameter(item, body);
+            boolean writesValues = body.has(VALUE) || body.has(KEY_VALUES);
             if (available != null && writesValues) return useExistingParameter(item, body);
             return applyValues(item, body, null);
         }
 
         private String setParameter(SettingsParameterValue item, JsonObject body)
         {
-            ValueResult parameter = DcsSettingsValueWriter.value(body.get("parameter"), path + ".parameter"); //$NON-NLS-1$ //$NON-NLS-2$
+            ValueResult parameter = DcsSettingsValueWriter.value(body.get(PARAMETER), path + PARAMETER_2);
             if (parameter.error != null)
             {
                 return parameter.error;
@@ -241,7 +246,7 @@ final class DcsParameterWriter
             {
                 String name = identity.getValue();
                 declared = findDeclaration(name);
-                if (declared == null) return unknownOutputParameter(name, available, version, path + ".parameter"); //$NON-NLS-1$
+                if (declared == null) return unknownOutputParameter(name, available, version, path + PARAMETER_2);
                 identity.setValue(parameterName(declared, languages));
             }
             item.setParameter(identity);
@@ -260,7 +265,7 @@ final class DcsParameterWriter
             if (declared == null)
             {
                 return unknownOutputParameter(name, available, version,
-                    path + ".parameter"); //$NON-NLS-1$
+                    path + PARAMETER_2);
             }
             item.getParameter().setValue(parameterName(declared, languages));
             return applyValues(item, body, declared);
@@ -279,12 +284,12 @@ final class DcsParameterWriter
                     + ".values' accepts one typed 'value', not a 'values' array. Pass it in 'value'; " //$NON-NLS-1$
                     + "only data parameters accept 'values'."; //$NON-NLS-1$
             }
-            if (body.has("value")) //$NON-NLS-1$
+            if (body.has(VALUE))
             {
                 ValueResult mapped = available == null
-                    ? DcsSettingsValueWriter.value(body.get("value"), path + ".value") //$NON-NLS-1$ //$NON-NLS-2$
-                    : DcsParameterChecks.outputParameterValue(body.get("value"), declared, languages, //$NON-NLS-1$
-                        path + ".value"); //$NON-NLS-1$
+                    ? DcsSettingsValueWriter.value(body.get(VALUE), path + VALUE_2)
+                    : DcsParameterChecks.outputParameterValue(body.get(VALUE), declared, languages,
+                        path + VALUE_2);
                 if (mapped.error != null)
                 {
                     return mapped.error;
@@ -305,7 +310,7 @@ final class DcsParameterWriter
             else if (existingValueMismatch(item, declared))
             {
                 return DcsParameterChecks.typedValueMismatch(declared.defValue(), item.getValues().get(0),
-                    path + ".value").error; //$NON-NLS-1$
+                    path + VALUE_2).error;
             }
             return applyParameterUse(item, body, languages, path);
         }

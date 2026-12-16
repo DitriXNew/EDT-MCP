@@ -15,6 +15,8 @@ import com.ditrix.edt.mcp.server.utils.ProjectCheckSettingsSupport.SwitchPlan;
 /** Resolve and validate the source, target and active check profiles. */
 public final class CheckProfileValidation
 {
+    private static final String DEFAULT = "Default";
+
     private CheckProfileValidation() { }
 
     /** The public repository has no create method: start from Default unless a source is supplied. */
@@ -35,7 +37,7 @@ public final class CheckProfileValidation
         }
         CheckProfileNames.validateProfileFile(project, profile);
         CheckProfileFiles.requireAbsentProfileTarget(project, profile);
-        if (CheckProfileNames.sameProfile("Default", profile)
+        if (CheckProfileNames.sameProfile(DEFAULT, profile)
             || CheckProfileNames.listedProfile(repo.getAvailableSettingsProfiles(project), profile) != null)
         {
             throw new IllegalArgumentException("EDT: The profile with the name " + profile
@@ -47,7 +49,7 @@ public final class CheckProfileValidation
     private static String validateCopySource(ICheckRepository repo, IProject project, String profile,
         String from, boolean requireFrom)
     {
-        String source = from == null && !requireFrom ? "Default" : from;
+        String source = from == null && !requireFrom ? DEFAULT : from;
         if (source == null || source.isBlank())
         {
             throw new IllegalArgumentException("from is required for copyProfile; "
@@ -125,9 +127,9 @@ public final class CheckProfileValidation
         {
             return listed;
         }
-        if (CheckProfileNames.sameProfile("Default", profile))
+        if (CheckProfileNames.sameProfile(DEFAULT, profile))
         {
-            return "Default";
+            return DEFAULT;
         }
         throw new IllegalArgumentException("Unknown profile '" + profile
             + "'; use project_checks profiles and choose an existing name.");

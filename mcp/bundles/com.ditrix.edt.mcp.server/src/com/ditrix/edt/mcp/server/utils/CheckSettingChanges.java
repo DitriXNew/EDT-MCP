@@ -27,6 +27,9 @@ import com.ditrix.edt.mcp.server.utils.ProjectCheckSettingsSupport.State;
 /** Parse changes and prepare a reviewable snapshot of requested check settings. */
 public final class CheckSettingChanges
 {
+    private static final String ENABLED = "enabled";
+    private static final String SEVERITY = "severity";
+
     private CheckSettingChanges() { }
 
     /** Validate the whole batch before even obtaining settings copies. */
@@ -65,7 +68,7 @@ public final class CheckSettingChanges
         }
         JsonObject object = entry.getAsJsonObject();
         String id = stringValue(object.get("checkId"), "checkId");
-        if (!object.has("enabled") && !object.has("severity"))
+        if (!object.has(ENABLED) && !object.has(SEVERITY))
         {
             throw new IllegalArgumentException("Check '" + id + "' needs at least one of enabled/severity.");
         }
@@ -83,9 +86,9 @@ public final class CheckSettingChanges
     private static Boolean enabledValue(JsonObject object, String id)
     {
         Boolean enabled = null;
-        if (object.has("enabled"))
+        if (object.has(ENABLED))
         {
-            JsonElement value = object.get("enabled");
+            JsonElement value = object.get(ENABLED);
             if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
             {
                 throw new IllegalArgumentException("enabled for '" + id + "' must be a JSON boolean.");
@@ -98,9 +101,9 @@ public final class CheckSettingChanges
     private static IssueSeverity severityValue(JsonObject object)
     {
         IssueSeverity severity = null;
-        if (object.has("severity"))
+        if (object.has(SEVERITY))
         {
-            JsonElement raw = object.get("severity");
+            JsonElement raw = object.get(SEVERITY);
             String value = raw.isJsonPrimitive() && raw.getAsJsonPrimitive().isString()
                 ? raw.getAsString() : raw.toString();
             try

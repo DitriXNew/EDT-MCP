@@ -28,6 +28,9 @@ import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter.SourcePlan;
 /** Rechecks and writes the subscription source in the write transaction. */
 final class AdoptedSourceWrite
 {
+    private static final String SOURCE = "source"; //$NON-NLS-1$
+    private static final String SOURCE_OF = "'source' of "; //$NON-NLS-1$
+
     private AdoptedSourceWrite()
     {
     }
@@ -37,11 +40,11 @@ final class AdoptedSourceWrite
         IMdAdoptedPropertyAccess access = plan.access;
         if (!(target instanceof MdObject) || !(((MdObject)target).getExtension() instanceof EventSubscriptionExtension))
         {
-            throw Refusals.state(AdoptedWriteRefusals.noBlockRefusal("source", plan.fqn, null)); //$NON-NLS-1$
+            throw Refusals.state(AdoptedWriteRefusals.noBlockRefusal(SOURCE, plan.fqn, null));
         }
         if (access == null)
         {
-            throw Refusals.state(AdoptedWriteRefusals.serviceRefusal("source", plan.fqn, "IMdAdoptedPropertyAccess", null)); //$NON-NLS-1$ //$NON-NLS-2$
+            throw Refusals.state(AdoptedWriteRefusals.serviceRefusal(SOURCE, plan.fqn, "IMdAdoptedPropertyAccess", null)); //$NON-NLS-1$
         }
         return access;
     }
@@ -53,7 +56,7 @@ final class AdoptedSourceWrite
         MdPropertyState state = AdoptedStatePolicy.stateOf(target, plan.feature);
         if (!plan.readNames.equals(AdoptedExtensionValues.itemsByName(current).keySet()) || AdoptedExtensionValues.effective(state) != AdoptedExtensionValues.effective(plan.readState))
         {
-            throw Refusals.state(AdoptedWriteRefusals.changedRefusal("source", plan.fqn, "its source")); //$NON-NLS-1$ //$NON-NLS-2$
+            throw Refusals.state(AdoptedWriteRefusals.changedRefusal(SOURCE, plan.fqn, "its source")); //$NON-NLS-1$
         }
         Map<String, TypeItem> built = new LinkedHashMap<>();
         plan.built.forEach((name, item) -> built.put(name, AdoptedTypes.currentType(item, tx)));
@@ -72,7 +75,7 @@ final class AdoptedSourceWrite
         {
             if (state == MdPropertyState.EXTENDED && AdoptedExtensionValues.itemsByName(current).keySet().equals(AdoptedExtensionValues.itemsByName(value).keySet()))
             {
-                plan.recordOutcome(false, "'source' of " + plan.fqn + " unchanged: it is already Extended with " //$NON-NLS-1$ //$NON-NLS-2$
+                plan.recordOutcome(false, SOURCE_OF + plan.fqn + " unchanged: it is already Extended with " //$NON-NLS-1$
                     + "the base sources plus " + String.join(", ", plan.additionNames)); //$NON-NLS-1$ //$NON-NLS-2$
                 return;
             }
@@ -84,7 +87,7 @@ final class AdoptedSourceWrite
         }
         if (state == null || state == MdPropertyState.NONE)
         {
-            plan.recordOutcome(false, "'source' of " + plan.fqn + " unchanged: it already follows the base " //$NON-NLS-1$ //$NON-NLS-2$
+            plan.recordOutcome(false, SOURCE_OF + plan.fqn + " unchanged: it already follows the base " //$NON-NLS-1$
                 + "configuration (state None)"); //$NON-NLS-1$
             return;
         }
@@ -122,7 +125,7 @@ final class AdoptedSourceWrite
             TypeItem item = copy.containsKey(name) ? copy.get(name) : built.get(name);
             if (item == null)
             {
-                throw Refusals.state("'source' of " + fqn + " was not written: the base source '" + name //$NON-NLS-1$ //$NON-NLS-2$
+                throw Refusals.state(SOURCE_OF + fqn + " was not written: the base source '" + name //$NON-NLS-1$
                     + "' is no longer held by the extension; retry the call." + AdoptedWriteRefusals.NOTHING_CHANGED); //$NON-NLS-1$
             }
             if (names.add(name))

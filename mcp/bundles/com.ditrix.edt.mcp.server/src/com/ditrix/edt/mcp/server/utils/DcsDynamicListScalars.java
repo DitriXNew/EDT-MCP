@@ -18,6 +18,10 @@ import com.google.gson.JsonObject;
 /** Parses dynamic-list query options, boolean flags and key fields in request scope. */
 final class DcsDynamicListScalars
 {
+    private static final String DYNAMIC_LIST_BODY = "dynamic-list body"; //$NON-NLS-1$
+    private static final String KEY_TYPE = "keyType"; //$NON-NLS-1$
+    private static final String MEMBER = "Member '"; //$NON-NLS-1$
+
     private DcsDynamicListScalars() {}
 
     static final class ParseScratch
@@ -38,45 +42,45 @@ final class DcsDynamicListScalars
             valueError = null;
             if (body.has("queryText")) //$NON-NLS-1$
             {
-                result.queryText = stringValue(body, "queryText", "dynamic-list body"); //$NON-NLS-1$ //$NON-NLS-2$
+                result.queryText = stringValue(body, "queryText", DYNAMIC_LIST_BODY); //$NON-NLS-1$
                 if (valueError != null) return;
                 result.queryTextTouched = true;
             }
             if (body.has("customQuery")) //$NON-NLS-1$
             {
-                result.customQuery = bool(body, "customQuery", "dynamic-list body"); //$NON-NLS-1$ //$NON-NLS-2$
+                result.customQuery = bool(body, "customQuery", DYNAMIC_LIST_BODY); //$NON-NLS-1$
                 if (valueError != null) return;
             }
             if (body.has("mainTable")) //$NON-NLS-1$
             {
-                result.mainTable = requiredString(body, "mainTable", "dynamic-list body"); //$NON-NLS-1$ //$NON-NLS-2$
+                result.mainTable = requiredString(body, "mainTable", DYNAMIC_LIST_BODY); //$NON-NLS-1$
             }
         }
 
         private void parseFlags(JsonObject body, ScalarResult result)
         {
-            result.dynamicDataRead = optionalBool(body, "dynamicDataRead", "dynamic-list body"); //$NON-NLS-1$ //$NON-NLS-2$
+            result.dynamicDataRead = optionalBool(body, "dynamicDataRead", DYNAMIC_LIST_BODY); //$NON-NLS-1$
             if (valueError != null) return;
             result.autoFillAvailableFields = optionalBool(body, "autoFillAvailableFields", //$NON-NLS-1$
-                "dynamic-list body"); //$NON-NLS-1$
+                DYNAMIC_LIST_BODY);
             if (valueError != null) return;
             result.autoSaveUserSettings = optionalBool(body, "autoSaveUserSettings", //$NON-NLS-1$
-                "dynamic-list body"); //$NON-NLS-1$
+                DYNAMIC_LIST_BODY);
             if (valueError != null) return;
             result.getInvisibleFieldPresentations = optionalBool(body,
-                "getInvisibleFieldPresentations", "dynamic-list body"); //$NON-NLS-1$ //$NON-NLS-2$
+                "getInvisibleFieldPresentations", DYNAMIC_LIST_BODY); //$NON-NLS-1$
         }
 
         private ScalarResult parseKey(JsonObject body, ScalarResult result)
         {
-            if (body.has("keyType")) //$NON-NLS-1$
+            if (body.has(KEY_TYPE))
             {
-                String token = requiredString(body, "keyType", "dynamic-list body"); //$NON-NLS-1$ //$NON-NLS-2$
+                String token = requiredString(body, KEY_TYPE, DYNAMIC_LIST_BODY);
                 if (valueError != null) return ScalarResult.failure(valueError);
                 result.keyType = resolveEnum(token, DynamicListKeyType.values());
                 if (result.keyType == null)
                 {
-                    return ScalarResult.failure(enumError("keyType", token, DynamicListKeyType.values())); //$NON-NLS-1$
+                    return ScalarResult.failure(enumError(KEY_TYPE, token, DynamicListKeyType.values()));
                 }
             }
             if (!body.has("keyField")) return result; //$NON-NLS-1$
@@ -111,7 +115,7 @@ final class DcsDynamicListScalars
             if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()
                 || value.getAsString().trim().isEmpty())
             {
-                valueError = "Member '" + path + "." + member + "' must be a non-empty string."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                valueError = MEMBER + path + "." + member + "' must be a non-empty string."; //$NON-NLS-1$ //$NON-NLS-2$
                 return null;
             }
             valueError = null;
@@ -124,7 +128,7 @@ final class DcsDynamicListScalars
             if (value == null || !value.isJsonPrimitive()
                 || !value.getAsJsonPrimitive().isString())
             {
-                valueError = "Member '" + path + "." + member + "' must be a string."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                valueError = MEMBER + path + "." + member + "' must be a string."; //$NON-NLS-1$ //$NON-NLS-2$
                 return null;
             }
             valueError = null;
@@ -136,7 +140,7 @@ final class DcsDynamicListScalars
             JsonElement value = body.get(member);
             if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
             {
-                valueError = "Member '" + path + "." + member + "' must be true or false."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                valueError = MEMBER + path + "." + member + "' must be true or false."; //$NON-NLS-1$ //$NON-NLS-2$
                 return null;
             }
             valueError = null;

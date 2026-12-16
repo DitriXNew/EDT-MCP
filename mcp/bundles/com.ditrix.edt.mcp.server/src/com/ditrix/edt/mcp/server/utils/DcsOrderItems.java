@@ -31,6 +31,8 @@ import com.google.gson.JsonObject;
 /** Builds and edits individual sort fields and automatic order entries. */
 final class DcsOrderItems
 {
+    private static final String ORDER_TYPE = "orderType"; //$NON-NLS-1$
+
     private DcsOrderItems() {}
 
     static String applyAt(DataCompositionOrder holder, int selected, JsonObject body, String action, String at)
@@ -99,7 +101,7 @@ final class DcsOrderItems
         {
             return applyAutoOrder(item, body, path);
         }
-        String members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_FIELD, "orderType", KEY_USE, //$NON-NLS-1$
+        String members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_FIELD, ORDER_TYPE, KEY_USE,
             KEY_VIEW_MODE);
         if (members != null)
         {
@@ -170,9 +172,9 @@ final class DcsOrderItems
             }
             order.setField(field.value);
         }
-        if (body.has("orderType")) //$NON-NLS-1$
+        if (body.has(ORDER_TYPE))
         {
-            EnumResult<DataCompositionSortDirection> direction = enumValue(body, "orderType", //$NON-NLS-1$
+            EnumResult<DataCompositionSortDirection> direction = enumValue(body, ORDER_TYPE,
                 path, DataCompositionSortDirection.values());
             if (direction.error != null)
             {

@@ -35,6 +35,9 @@ import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter.SourcePlan;
 /** Plans changes to the source types of an adopted event subscription. */
 final class AdoptedSubscription
 {
+    private static final String SOURCE = "source"; //$NON-NLS-1$
+    private static final String SOURCE_OF = "'source' of "; //$NON-NLS-1$
+
     private AdoptedSubscription()
     {
     }
@@ -47,20 +50,20 @@ final class AdoptedSubscription
         String base = env.baseProjectName(request.project);
         if (version == null)
         {
-            return Routed.refuse(AdoptedWriteRefusals.unknownVersionRefusal("source", fqn, base)); //$NON-NLS-1$
+            return Routed.refuse(AdoptedWriteRefusals.unknownVersionRefusal(SOURCE, fqn, base));
         }
         if (!(target.getExtension() instanceof EventSubscriptionExtension))
         {
-            return Routed.refuse(AdoptedWriteRefusals.noBlockRefusal("source", fqn, base)); //$NON-NLS-1$
+            return Routed.refuse(AdoptedWriteRefusals.noBlockRefusal(SOURCE, fqn, base));
         }
         Collection<MdPropertyType> types = env.propertyTypes(target, change.feature, version);
         if (types == null)
         {
-            return Routed.refuse(AdoptedWriteRefusals.serviceRefusal("source", fqn, "IMdPropertyTypeProvider", base)); //$NON-NLS-1$ //$NON-NLS-2$
+            return Routed.refuse(AdoptedWriteRefusals.serviceRefusal(SOURCE, fqn, "IMdPropertyTypeProvider", base)); //$NON-NLS-1$
         }
         if (!types.contains(MdPropertyType.EXTENSIBLE))
         {
-            return Routed.refuse("'source' of " + fqn + " was not written: " + fqn + " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return Routed.refuse(SOURCE_OF + fqn + " was not written: " + fqn + " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$
                 + "configuration" + AdoptedWriteRefusals.named(base) + ", and an extension for platform " + version + " cannot change " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "an event subscription's source (EDT offers it from platform 8.3.17, the extension project's " //$NON-NLS-1$
                 + "platform version). Change it in the base configuration" + AdoptedWriteRefusals.named(base) + "." + AdoptedWriteRefusals.NOTHING_CHANGED); //$NON-NLS-1$ //$NON-NLS-2$
@@ -68,15 +71,15 @@ final class AdoptedSubscription
         IMdAdoptedPropertyAccess access = env.access();
         if (access == null)
         {
-            return Routed.refuse(AdoptedWriteRefusals.serviceRefusal("source", fqn, "IMdAdoptedPropertyAccess", base)); //$NON-NLS-1$ //$NON-NLS-2$
+            return Routed.refuse(AdoptedWriteRefusals.serviceRefusal(SOURCE, fqn, "IMdAdoptedPropertyAccess", base)); //$NON-NLS-1$
         }
         if (!(change.value instanceof TypeDescription source))
         {
-            return Routed.refuse("'source' of " + fqn + " was not written: the value is not a type." //$NON-NLS-1$ //$NON-NLS-2$
+            return Routed.refuse(SOURCE_OF + fqn + " was not written: the value is not a type." //$NON-NLS-1$
                 + AdoptedWriteRefusals.NOTHING_CHANGED);
         }
         BaseRead baseRead = env.readBase(request.project, target, change.feature);
-        String refusal = AdoptedWriteRefusals.baseRefusal(baseRead, "source", fqn, base); //$NON-NLS-1$
+        String refusal = AdoptedWriteRefusals.baseRefusal(baseRead, SOURCE, fqn, base);
         if (refusal != null)
         {
             return Routed.refuse(refusal);
@@ -99,7 +102,7 @@ final class AdoptedSubscription
                 String name = AdoptedTypes.typeName(item);
                 if (name == null)
                 {
-                    return Routed.refuse("'source' of " + request.fqn + " was not written: the name of source.types[" + i //$NON-NLS-1$ //$NON-NLS-2$
+                    return Routed.refuse(SOURCE_OF + request.fqn + " was not written: the name of source.types[" + i //$NON-NLS-1$
                         + "] cannot be read." + AdoptedWriteRefusals.NOTHING_CHANGED); //$NON-NLS-1$
                 }
                 if (!baseNames.contains(name))
@@ -156,7 +159,7 @@ final class AdoptedSubscription
         {
             if (additions.isEmpty() && AdoptedExtensionValues.effective(state) == MdPropertyState.NONE)
             {
-                return "'source' of " + request.fqn + " unchanged: the call adds no source beyond the base " //$NON-NLS-1$ //$NON-NLS-2$
+                return SOURCE_OF + request.fqn + " unchanged: the call adds no source beyond the base " //$NON-NLS-1$
                     + "configuration's, and the source already follows the base (state None)"; //$NON-NLS-1$
             }
             // EDT's type editor sorts every type description into platform runtime order.
@@ -164,7 +167,7 @@ final class AdoptedSubscription
             wanted.addAll(additions);
             if (!additions.isEmpty() && state == MdPropertyState.EXTENDED && current.equals(wanted))
             {
-                return "'source' of " + request.fqn + " unchanged: it is already Extended with the base " //$NON-NLS-1$ //$NON-NLS-2$
+                return SOURCE_OF + request.fqn + " unchanged: it is already Extended with the base " //$NON-NLS-1$
                     + "sources plus " + String.join(", ", additions); //$NON-NLS-1$ //$NON-NLS-2$
             }
             return null;
@@ -178,7 +181,7 @@ final class AdoptedSubscription
         {
             objects.add(sourceObject(name));
         }
-        return "'source' of " + fqn + " was not written: the base source " + AdoptedTypeNotes.quoted(missing) + " of the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return SOURCE_OF + fqn + " was not written: the base source " + AdoptedTypeNotes.quoted(missing) + " of the base " //$NON-NLS-1$ //$NON-NLS-2$
             + "configuration" + AdoptedWriteRefusals.named(base) + " names " + String.join(", ", objects) + ", which the extension has " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             + "not adopted, and no earlier extended write left it in the subscription's own source in the extension; " //$NON-NLS-1$
             + "written without it, the extended source would drop that base source. Adopt " //$NON-NLS-1$

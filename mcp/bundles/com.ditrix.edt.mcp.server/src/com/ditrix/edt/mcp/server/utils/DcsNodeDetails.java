@@ -36,6 +36,8 @@ import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionSettings;
 /** Renders node details, chart references, scalar values and query text. */
 final class DcsNodeDetails
 {
+    private static final String PRESENTATION = "presentation"; //$NON-NLS-1$
+
     private DcsNodeDetails() {}
 
     static String renderFullNode(NodeRef node, String language)
@@ -73,17 +75,17 @@ final class DcsNodeDetails
 
     private static void appendVariant(NodeRef node, String language, StringBuilder result, EObject object)
     {
-        EObject presentation = asEObject(featureValue(object, "presentation")); //$NON-NLS-1$
+        EObject presentation = asEObject(featureValue(object, PRESENTATION));
         if (presentation != null)
         {
             result.append("## Presentation\n\n"); //$NON-NLS-1$
-            String resolved = DcsReadPresentation.presentationFeature(object, "presentation", language); //$NON-NLS-1$
+            String resolved = DcsReadPresentation.presentationFeature(object, PRESENTATION, language);
             if (!resolved.isEmpty())
             {
                 result.append("**Resolved value:** ") //$NON-NLS-1$
                     .append(MarkdownUtils.escapeMarkdown(resolved)).append("\n\n"); //$NON-NLS-1$
             }
-            DcsSettingsOutline.appendObjectOutline(result, presentation, child(node.address, "presentation"), 0, //$NON-NLS-1$
+            DcsSettingsOutline.appendObjectOutline(result, presentation, child(node.address, PRESENTATION), 0,
                 language);
             result.append('\n');
         }

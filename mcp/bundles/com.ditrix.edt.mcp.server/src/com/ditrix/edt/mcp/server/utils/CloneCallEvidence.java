@@ -10,6 +10,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -153,9 +154,9 @@ public final class CloneCallEvidence extends BoundedJob.CallEvidence
         result.remove("resources");
         if (observed.single()) result.addProperty("fqn", observed.fqns().get(0));
         else result.add("fqns", GsonProvider.get().toJsonTree(observed.fqns()));
-        String reason = result.has("error") && result.get("error").isJsonPrimitive()
-            ? result.get("error").getAsString() : "Clone verification did not complete.";
-        result.addProperty("error", reason + " The model mutation committed; the resource manifest is pending "
+        String reason = result.has(McpKeys.ERROR) && result.get(McpKeys.ERROR).isJsonPrimitive()
+            ? result.get(McpKeys.ERROR).getAsString() : "Clone verification did not complete.";
+        result.addProperty(McpKeys.ERROR, reason + " The model mutation committed; the resource manifest is pending "
             + "publication. Inspect the planned FQN(s) with get_metadata_details. Do not repeat confirm; "
             + "wait for the running clone operation before recovery.");
         return GsonProvider.toJson(result);

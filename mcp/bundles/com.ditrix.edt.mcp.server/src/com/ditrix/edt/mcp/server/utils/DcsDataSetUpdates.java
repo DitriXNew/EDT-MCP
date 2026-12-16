@@ -27,6 +27,8 @@ import com.google.gson.JsonObject;
 /** Validates update-only keys and subtypes inside nested data sets. */
 final class DcsDataSetUpdates
 {
+    private static final String BELOW = "' below '"; //$NON-NLS-1$
+
     private DcsDataSetUpdates() {}
 
     static String nestedDataSetUpdateError(Request request, DataSet existing,
@@ -67,7 +69,7 @@ final class DcsDataSetUpdates
         }
         if (!(matching instanceof DataCompositionSchemaDataSetField))
         {
-            return "Field '" + key + "' below '" + address + "' has unsupported subtype '" //$NON-NLS-1$ //$NON-NLS-2$
+            return "Field '" + key + BELOW + address + "' has unsupported subtype '" //$NON-NLS-1$ //$NON-NLS-2$
                 + matching.eClass().getName() + "' for requested kind '" + kind + "'."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return null;
@@ -134,7 +136,7 @@ final class DcsDataSetUpdates
     private static String nestedUpdateMissing(Request request, String type, String key,
         String address, List<String> existing)
     {
-        return "action='update' cannot create nested " + type + " '" + key + "' below '" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return "action='update' cannot create nested " + type + " '" + key + BELOW //$NON-NLS-1$ //$NON-NLS-2$
             + address + "' while updating '" + request.address + "'. Existing keys at that level: " //$NON-NLS-1$ //$NON-NLS-2$
             + display(existing) + ". Copy an exact existing address from dcs action='get', or use " //$NON-NLS-1$
             + "action='upsert' to create '" + key + "'."; //$NON-NLS-1$ //$NON-NLS-2$
@@ -143,7 +145,7 @@ final class DcsDataSetUpdates
     private static String nestedUpdateAmbiguous(Request request, String type, String key,
         String address, int count)
     {
-        return "Cannot update nested " + type + " '" + key + "' below '" + address //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return "Cannot update nested " + type + " '" + key + BELOW + address //$NON-NLS-1$ //$NON-NLS-2$
             + "' while updating '" + request.address + "' because natural key '" + key //$NON-NLS-1$ //$NON-NLS-2$
             + "' matches " + count + " existing nodes. The address is ambiguous; disambiguate the " //$NON-NLS-1$
             + "duplicates in the DCS designer first, re-run get, and retry."; //$NON-NLS-1$

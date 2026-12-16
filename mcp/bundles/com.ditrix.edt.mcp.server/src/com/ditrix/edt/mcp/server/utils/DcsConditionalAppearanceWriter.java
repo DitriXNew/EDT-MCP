@@ -25,6 +25,9 @@ import com.google.gson.JsonObject;
 /** Writes conditional appearance rules on a detached settings tree. */
 final class DcsConditionalAppearanceWriter
 {
+    private static final String SELECTION = "selection"; //$NON-NLS-1$
+    private static final String FILTER = "filter"; //$NON-NLS-1$
+
     private DcsConditionalAppearanceWriter() {}
 
     static String applyConditionalAppearancePath(DataCompositionSettings settings,
@@ -77,11 +80,11 @@ final class DcsConditionalAppearanceWriter
                 return DcsConditionalRules.applyItem(item, body, action,
                     languages, version, where + "/items/" + path.get(1)); //$NON-NLS-1$
             }
-            else if ("selection".equals(path.get(2))) //$NON-NLS-1$
+            else if (SELECTION.equals(path.get(2)))
             {
                 return DcsConditionalFields.applyRuleSelection(path, body, action, where, item);
             }
-            else if ("filter".equals(path.get(2))) //$NON-NLS-1$
+            else if (FILTER.equals(path.get(2)))
             {
                 return DcsConditionalRules.applyRuleFilter(path, body, action, languages, where, item);
             }
@@ -140,15 +143,15 @@ final class DcsConditionalAppearanceWriter
         String childWhere = where + "/items/" + path.get(1) + "/" + child; //$NON-NLS-1$ //$NON-NLS-2$
         if (path.size() == 3)
         {
-            if ("selection".equals(child)) { item.setSelection(null); return null; } //$NON-NLS-1$
-            if ("filter".equals(child)) { item.setFilter(null); return null; } //$NON-NLS-1$
+            if (SELECTION.equals(child)) { item.setSelection(null); return null; }
+            if (FILTER.equals(child)) { item.setFilter(null); return null; }
             if ("appearance".equals(child)) { item.setAppearance(null); return null; } //$NON-NLS-1$
         }
         List<String> tail = path.subList(3, path.size());
-        if ("selection".equals(child)) //$NON-NLS-1$
+        if (SELECTION.equals(child))
             return removeIndexed(item.getSelection() == null ? null : item.getSelection().getItems(),
                 tail, childWhere);
-        if ("filter".equals(child)) //$NON-NLS-1$
+        if (FILTER.equals(child))
             return DcsFilterWriter.removeFilterPath(item.getFilter(), tail, childWhere);
         return "Conditional-appearance child address at '" + childWhere //$NON-NLS-1$
             + "' does not select exactly one removable node."; //$NON-NLS-1$
