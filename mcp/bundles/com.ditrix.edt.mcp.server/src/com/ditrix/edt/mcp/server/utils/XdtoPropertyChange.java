@@ -35,6 +35,12 @@ import com.google.gson.JsonObject;
 /** Stages a single property edit. The model is touched only after all checks succeed. */
 final class XdtoPropertyChange
 {
+    private static final String LOWER_BOUND = "lowerBound"; //$NON-NLS-1$
+    private static final String UPPER_BOUND = "upperBound"; //$NON-NLS-1$
+    private static final String NILLABLE = "nillable"; //$NON-NLS-1$
+    private static final String FIXED = "fixed"; //$NON-NLS-1$
+    private static final String DEFAULT = "default"; //$NON-NLS-1$
+
     /**
      * Property assignable property names. {@code ref} (a reference to a GLOBAL PROPERTY - a different
      * XDTO concept from a {@code type} reference to a type) is DELIBERATELY excluded for v1 (codex review
@@ -45,7 +51,7 @@ final class XdtoPropertyChange
      * even exists). A future increment can reintroduce it with real target-existence validation.
      */
     private static final Set<String> PROPERTY_PROPS =
-        setOf("type", "lowerBound", "upperBound", "nillable", "fixed", "default"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        setOf("type", LOWER_BOUND, UPPER_BOUND, NILLABLE, FIXED, DEFAULT); //$NON-NLS-1$
 
     private final Map<String, JsonElement> values;
     private QName typeQName;
@@ -112,18 +118,18 @@ final class XdtoPropertyChange
 
     private Result parseBounds()
     {
-        if (values.containsKey("lowerBound")) //$NON-NLS-1$
+        if (values.containsKey(LOWER_BOUND))
         {
-            lowerBound = intProp(values, "lowerBound"); //$NON-NLS-1$
+            lowerBound = intProp(values, LOWER_BOUND);
             if (lowerBound == null)
             {
                 return Result.failed(
                     ToolResult.error("Property 'lowerBound' must be a non-negative integer.").toJson()); //$NON-NLS-1$
             }
         }
-        if (values.containsKey("upperBound")) //$NON-NLS-1$
+        if (values.containsKey(UPPER_BOUND))
         {
-            upperBound = intProp(values, "upperBound"); //$NON-NLS-1$
+            upperBound = intProp(values, UPPER_BOUND);
             if (upperBound == null)
             {
                 return Result.failed(
@@ -135,27 +141,27 @@ final class XdtoPropertyChange
 
     private Result parseFlags()
     {
-        if (values.containsKey("nillable")) //$NON-NLS-1$
+        if (values.containsKey(NILLABLE))
         {
-            nillable = boolProp(values, "nillable"); //$NON-NLS-1$
+            nillable = boolProp(values, NILLABLE);
             if (nillable == null)
             {
                 return Result.failed(ToolResult.error("Property 'nillable' must be a boolean (true/false).") //$NON-NLS-1$
                     .toJson());
             }
         }
-        if (values.containsKey("fixed")) //$NON-NLS-1$
+        if (values.containsKey(FIXED))
         {
-            fixed = boolProp(values, "fixed"); //$NON-NLS-1$
+            fixed = boolProp(values, FIXED);
             if (fixed == null)
             {
                 return Result.failed(
                     ToolResult.error("Property 'fixed' must be a boolean (true/false).").toJson()); //$NON-NLS-1$
             }
         }
-        if (values.containsKey("default")) //$NON-NLS-1$
+        if (values.containsKey(DEFAULT))
         {
-            defaultValue = stringProp(values, "default"); //$NON-NLS-1$
+            defaultValue = stringProp(values, DEFAULT);
             if (defaultValue == null)
             {
                 // Present but not a string primitive (object/array/JSON null): reject like the sibling
@@ -203,27 +209,27 @@ final class XdtoPropertyChange
         if (lowerBound != null)
         {
             property.setLowerBound(lowerBound.intValue());
-            applied.add("lowerBound"); //$NON-NLS-1$
+            applied.add(LOWER_BOUND);
         }
         if (upperBound != null)
         {
             property.setUpperBound(upperBound.intValue());
-            applied.add("upperBound"); //$NON-NLS-1$
+            applied.add(UPPER_BOUND);
         }
         if (nillable != null)
         {
             property.setNillable(nillable.booleanValue());
-            applied.add("nillable"); //$NON-NLS-1$
+            applied.add(NILLABLE);
         }
         if (fixed != null)
         {
             property.setFixed(fixed.booleanValue());
-            applied.add("fixed"); //$NON-NLS-1$
+            applied.add(FIXED);
         }
-        if (values.containsKey("default")) //$NON-NLS-1$
+        if (values.containsKey(DEFAULT))
         {
             property.setDefault(defaultValue);
-            applied.add("default"); //$NON-NLS-1$
+            applied.add(DEFAULT);
         }
         return Result.ok(applied);
     }

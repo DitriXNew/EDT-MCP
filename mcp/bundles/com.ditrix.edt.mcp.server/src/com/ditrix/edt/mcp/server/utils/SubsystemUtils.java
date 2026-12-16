@@ -21,6 +21,8 @@ import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
  */
 public final class SubsystemUtils
 {
+    private static final String THE_ADDRESS = "The address '"; //$NON-NLS-1$
+
     /**
      * The CANONICAL English type token of a subsystem segment - the single spelling EDT itself
      * stores in a nested subsystem's FQN ({@code Subsystem.Sales.Subsystem.Orders}, as serialized
@@ -299,7 +301,7 @@ public final class SubsystemUtils
         {
             if (segment.isEmpty())
             {
-                return "The address '" + fqn + "' has an EMPTY segment - a stray or doubled '.'. " //$NON-NLS-1$ //$NON-NLS-2$
+                return THE_ADDRESS + fqn + "' has an EMPTY segment - a stray or doubled '.'. " //$NON-NLS-1$
                     + "It has no single reading (the node named here, or a deeper one whose name " //$NON-NLS-1$
                     + "was not typed), so it is refused rather than guessed: address the node as " //$NON-NLS-1$
                     + "'Subsystem.<Parent>.Subsystem.<Child>' with exactly one '.' between " //$NON-NLS-1$
@@ -307,7 +309,7 @@ public final class SubsystemUtils
             }
             if (!segment.equals(segment.trim()))
             {
-                return "The address '" + fqn + "' has a padded segment '" + segment + "'. A Name " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return THE_ADDRESS + fqn + "' has a padded segment '" + segment + "'. A Name " //$NON-NLS-1$ //$NON-NLS-2$
                     + "is stored and matched exactly as written, so the surrounding whitespace " //$NON-NLS-1$
                     + "would address or create a different node - remove it."; //$NON-NLS-1$
             }
@@ -367,7 +369,7 @@ public final class SubsystemUtils
         {
             return null; // NOSONAR null is a deliberate signal (omit/sentinel), not an empty collection
         }
-        return "The address '" + fqn + "' is not a subsystem address: below a subsystem only a nested " //$NON-NLS-1$ //$NON-NLS-2$
+        return THE_ADDRESS + fqn + "' is not a subsystem address: below a subsystem only a nested " //$NON-NLS-1$
             + "subsystem has an address, and every level carries its own type token and name. " //$NON-NLS-1$
             + addressingHint() + "."; //$NON-NLS-1$
     }

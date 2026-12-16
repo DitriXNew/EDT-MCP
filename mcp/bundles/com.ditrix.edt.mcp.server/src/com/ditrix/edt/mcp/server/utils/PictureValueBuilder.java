@@ -32,6 +32,8 @@ import com.google.gson.JsonObject;
  */
 public final class PictureValueBuilder
 {
+    private static final String PICTURE_VALUE = "Picture value '"; //$NON-NLS-1$
+
     /** Symbolic-name prefix used by EDT for a platform standard picture. */
     public static final String STANDARD_PREFIX = "StdPicture."; //$NON-NLS-1$
 
@@ -196,7 +198,7 @@ public final class PictureValueBuilder
                 if (node == null || !(node.object instanceof CommonPicture)
                     || !isPicture(node.object))
                 {
-                    return Result.error("Picture value '" + value + "' was not found. Use " //$NON-NLS-1$ //$NON-NLS-2$
+                    return Result.error(PICTURE_VALUE + value + "' was not found. Use " //$NON-NLS-1$
                         + "list_common_pictures to choose a valid 'CommonPicture.<Name>' value."); //$NON-NLS-1$
                 }
                 return Result.ok(node.object);
@@ -206,7 +208,7 @@ public final class PictureValueBuilder
         catch (RuntimeException e)
         {
             return isPlatformPictureName(value) ? unresolvedStandard(value)
-                : Result.error("Picture value '" + value + "' could not be built. Use " //$NON-NLS-1$ //$NON-NLS-2$
+                : Result.error(PICTURE_VALUE + value + "' could not be built. Use " //$NON-NLS-1$
                     + "list_common_pictures to choose a valid 'CommonPicture.<Name>' value, or use " //$NON-NLS-1$
                     + "the exact 'StdPicture.<Name>' or 'StdExtPicture.<Name>' spelling for a " //$NON-NLS-1$
                     + "platform picture."); //$NON-NLS-1$
@@ -234,7 +236,7 @@ public final class PictureValueBuilder
     private static Result unresolvedStandard(String value)
     {
         return Result.error(
-            "Picture value '" + value + "' could not be resolved for this platform " //$NON-NLS-1$ //$NON-NLS-2$
+            PICTURE_VALUE + value + "' could not be resolved for this platform " //$NON-NLS-1$
             + "version. Use list_common_pictures for configuration pictures, or use the exact " //$NON-NLS-1$
             + "'StdPicture.<Name>' or 'StdExtPicture.<Name>' spelling for a platform picture."); //$NON-NLS-1$
     }

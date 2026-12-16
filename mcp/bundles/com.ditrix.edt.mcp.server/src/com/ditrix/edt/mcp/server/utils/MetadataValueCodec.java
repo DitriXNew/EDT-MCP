@@ -43,6 +43,10 @@ import com.google.gson.JsonParser;
 /** Metadata ValueSpec parsing, transaction-safe reference plans and feedable read-back. */
 public final class MetadataValueCodec
 {
+    private static final String FIXED_ARRAY = "fixedArray";
+    private static final String VALUE = "value";
+    private static final String VALUES = "values";
+
     private MetadataValueCodec() { }
 
     /** Only immutable identities cross the read/write boundary, never a referenced EObject. */
@@ -63,13 +67,13 @@ public final class MetadataValueCodec
                 value.setValue(fresh);
                 return value;
             }
-            if ("fixedArray".equals(kind))
+            if (FIXED_ARRAY.equals(kind))
             {
                 FixedArrayValue array = McoreFactory.eINSTANCE.createFixedArrayValue();
                 for (Plan item : values) array.getValues().add(item.create(tx));
                 return array;
             }
-            return ScalarValueCodec.parse(JsonParser.parseString(scalarJson).getAsJsonObject(), "value");
+            return ScalarValueCodec.parse(JsonParser.parseString(scalarJson).getAsJsonObject(), VALUE);
         }
     }
 
@@ -85,7 +89,7 @@ public final class MetadataValueCodec
             return new Plan(kind, object.toString(), null, List.of());
         }
         String unknown = JsonUtils.unknownMemberError(object, path,
-            "ref".equals(kind) ? new String[] { "kind", "ref" } : new String[] { "kind", "values" });
+            "ref".equals(kind) ? new String[] { "kind", "ref" } : new String[] { "kind", VALUES });
         if (unknown != null) throw new IllegalArgumentException(unknown);
         return parseReferenceOrArray(path, resolver, object, kind);
     }
@@ -103,9 +107,9 @@ public final class MetadataValueCodec
                     + "TYPE/KIND tokens may be Russian. Use programmatic Names, not synonyms.");
             return new Plan(kind, null, reference, List.of());
         }
-        if ("fixedArray".equals(kind))
+        if (FIXED_ARRAY.equals(kind))
         {
-            JsonElement values = object.get("values");
+            JsonElement values = object.get(VALUES);
             if (values == null || !values.isJsonArray())
                 throw ScalarValueCodec.bad(path, String.valueOf(values), "Pass a JSON array in 'values'.");
             List<Plan> result = new ArrayList<>();
@@ -174,7 +178,7 @@ public final class MetadataValueCodec
     /** Undefined is the designer's reset value for any type. Unknown type sets remain EDT's decision. */
     public static String fillRefusal(Plan value, TypeDescription type)
     {
-        if ("fixedArray".equals(value.kind()))
+        if (FIXED_ARRAY.equals(value.kind()))
             return "fillValue cannot be a fixedArray. Use a scalar or ref; arrays belong in choiceParameters.";
         if ("undefined".equals(value.kind()) || type == null || type.getTypes().isEmpty()) return null;
         String expected = value.reference() == null ? value.kind() : value.reference().typeName();
@@ -236,20 +240,20 @@ public final class MetadataValueCodec
         }
         else if (value instanceof FixedArrayValue array)
         {
-            result.addProperty("kind", "fixedArray");
+            result.addProperty("kind", FIXED_ARRAY);
             JsonArray values = new JsonArray();
             for (Value item : array.getValues()) values.add(render(item, unwrap));
-            result.add("values", values);
+            result.add(VALUES, values);
         }
         else if (value instanceof StringValue string)
         {
             // EDT stores an empty string fill value as a null value; render what the writer accepts.
             result.addProperty("kind", "string");
-            result.addProperty("value", string.getValue() == null ? "" : string.getValue());
+            result.addProperty(VALUE, string.getValue() == null ? "" : string.getValue());
         }
-        else if (value instanceof NumberValue number) { result.addProperty("kind", "number"); result.addProperty("value", number.getValue()); }
-        else if (value instanceof BooleanValue bool) { result.addProperty("kind", "boolean"); result.addProperty("value", bool.isValue()); }
-        else if (value instanceof DateValue date) { result.addProperty("kind", "date"); result.addProperty("value", date.getValue().toString()); }
+        else if (value instanceof NumberValue number) { result.addProperty("kind", "number"); result.addProperty(VALUE, number.getValue()); }
+        else if (value instanceof BooleanValue bool) { result.addProperty("kind", "boolean"); result.addProperty(VALUE, bool.isValue()); }
+        else if (value instanceof DateValue date) { result.addProperty("kind", "date"); result.addProperty(VALUE, date.getValue().toString()); }
         else if (value instanceof UndefinedValue) result.addProperty("kind", "undefined");
         else if (value instanceof NullValue) result.addProperty("kind", "null");
         else throw new IllegalStateException("Cannot render stored Value kind " + value.eClass().getName());

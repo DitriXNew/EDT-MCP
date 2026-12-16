@@ -20,17 +20,21 @@ import com.google.gson.JsonObject;
 /** Validates the entire replacement before any project or BM access. */
 public record RouteMapRequest(List<PointPlan> points, List<ConnectionPlan> connections)
 {
+    private static final String TITLE = "title";
+    private static final String TASK_DESCRIPTION = "taskDescription";
+    private static final String GROUP = "group";
+
     public static final String ACCEPTED = "Start, Completion, Activity, Condition, Split, Join, Processing";
     public static final String DEFERRED = "Switch, SubBusinessProcess, Decoration, event handlers, "
         + "addressing-attribute values, line points/segments, colours and fonts are deferred to a follow-up. "
         + "Use the EDT route-map editor for these features.";
 
     /** The members a points entry writes. */
-    public static final List<String> POINT_KEYS = List.of("name", "type", "title", "x", "y", "width", "height",
-        "taskDescription", "group");
+    public static final List<String> POINT_KEYS = List.of("name", "type", TITLE, "x", "y", "width", "height",
+        TASK_DESCRIPTION, GROUP);
 
     /** The members a connections entry writes. */
-    public static final List<String> CONNECTION_KEYS = List.of("from", "to", "name", "title", "fromPort", "toPort",
+    public static final List<String> CONNECTION_KEYS = List.of("from", "to", "name", TITLE, "fromPort", "toPort",
         "branch");
 
     /** Read-only members of a get entry, ignored so a read entry can be sent back. */
@@ -90,14 +94,14 @@ public record RouteMapRequest(List<PointPlan> points, List<ConnectionPlan> conne
             throw Refusals.argument("Unsupported point type '" + kind + "'. Use: "
                 + ACCEPTED + ". " + DEFERRED);
         }
-        if (type != GraphicalSchemeItemType.ACTIVITY && (present(point, "taskDescription") || present(point, "group")))
+        if (type != GraphicalSchemeItemType.ACTIVITY && (present(point, TASK_DESCRIPTION) || present(point, GROUP)))
         {
             throw Refusals.argument("Point '" + name + "' is " + kind
                 + ". Use taskDescription and group only on Activity points.");
         }
-        return new PointPlan(name, type, text(point, "title", false),
+        return new PointPlan(name, type, text(point, TITLE, false),
             positive(point, "x"), positive(point, "y"), positive(point, "width"),
-            positive(point, "height"), text(point, "taskDescription", false), bool(point, "group"));
+            positive(point, "height"), text(point, TASK_DESCRIPTION, false), bool(point, GROUP));
     }
 
     private static ConnectionPlan parseConnection(JsonObject connection, int index,
@@ -123,7 +127,7 @@ public record RouteMapRequest(List<PointPlan> points, List<ConnectionPlan> conne
         String name = connectionName(connection, names);
         int fromPort = sourcePort(connection, label, branch, condition);
         // Fixed distinct branch ports plus the duplicate-branch check forbid sharing a port.
-        return new ConnectionPlan(from, to, name, text(connection, "title", false),
+        return new ConnectionPlan(from, to, name, text(connection, TITLE, false),
             fromPort, port(connection, "toPort", 2), branch);
     }
 

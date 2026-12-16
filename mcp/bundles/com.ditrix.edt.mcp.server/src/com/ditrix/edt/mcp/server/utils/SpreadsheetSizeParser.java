@@ -19,6 +19,8 @@ import com.google.gson.JsonObject;
 /** Checks row heights and version-dependent column sizing options. */
 final class SpreadsheetSizeParser
 {
+    private static final String A_COLUMN_WIDTH = "A column width ("; //$NON-NLS-1$
+
     private SpreadsheetSizeParser()
     {
     }
@@ -77,7 +79,7 @@ final class SpreadsheetSizeParser
             width = SpreadsheetJson.intMember(entry, SpreadsheetKeys.KEY_WIDTH);
             if (width == null || width.intValue() <= 0)
             {
-                return "A column width (" + where + ") needs a positive integer 'width'."; //$NON-NLS-1$ //$NON-NLS-2$
+                return A_COLUMN_WIDTH + where + ") needs a positive integer 'width'."; //$NON-NLS-1$
             }
         }
         BoolResult autoWidth = SpreadsheetOptionalMembers.optionalBool(entry, where,
@@ -107,7 +109,7 @@ final class SpreadsheetSizeParser
     {
         if (width == null && autoWidth == null && weightFactor == null)
         {
-            return "A column width (" + where + ") needs a positive integer 'width', an " //$NON-NLS-1$ //$NON-NLS-2$
+            return A_COLUMN_WIDTH + where + ") needs a positive integer 'width', an " //$NON-NLS-1$
                 + "'autoWidthCalculation' flag or a 'widthWeightFactor'."; //$NON-NLS-1$
         }
         String unsupported =
@@ -118,7 +120,7 @@ final class SpreadsheetSizeParser
         }
         if (weightFactor != null && !Boolean.TRUE.equals(autoWidth))
         {
-            return "A column width (" + where + ") sets 'widthWeightFactor' to " + weightFactor //$NON-NLS-1$ //$NON-NLS-2$
+            return A_COLUMN_WIDTH + where + ") sets 'widthWeightFactor' to " + weightFactor //$NON-NLS-1$
                 + " without 'autoWidthCalculation': the platform shares the free width out by this " //$NON-NLS-1$
                 + "factor ONLY across columns whose width is auto-calculated, and this call replaces " //$NON-NLS-1$
                 + "the column's format - add \"autoWidthCalculation\": true to the same entry, or drop " //$NON-NLS-1$
@@ -142,7 +144,7 @@ final class SpreadsheetSizeParser
             return null;
         }
         String key = autoWidth != null ? SpreadsheetKeys.KEY_AUTO_WIDTH_CALCULATION : SpreadsheetKeys.KEY_WIDTH_WEIGHT_FACTOR;
-        return "A column width (" + where + ") sets '" + key + "', which 1C:Enterprise only stores " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return A_COLUMN_WIDTH + where + ") sets '" + key + "', which 1C:Enterprise only stores " //$NON-NLS-1$ //$NON-NLS-2$
             + "from version 8.3.10; this project targets " + projectVersion //$NON-NLS-1$
             + ", where the export would silently drop it. Use a fixed 'width' instead, or raise the " //$NON-NLS-1$
             + "project's 1C:Enterprise version."; //$NON-NLS-1$

@@ -34,6 +34,20 @@ import com._1c.g5.v8.dt.profiling.core.compare.IUnmatchedCompareResult;
 /** Pure aggregation and Markdown rendering. EDT durability getters hold ticks, not durations. */
 public final class ProfilingReport
 {
+    private static final String TARGET = "Target";
+    private static final String CALLS = "Calls";
+    private static final String PURE_MS = "Pure ms";
+    private static final String SOURCE_SHORTENED = "Source (shortened)";
+    private static final String MODULE = "Module";
+    private static final String METHOD = "Method";
+    private static final String ALL_TARGETS = "All targets";
+    private static final String CLIENT = "Client";
+    private static final String SERVER = "Server";
+    private static final String OTHER = "Other";
+    private static final String CHANGE = "Change";
+    private static final String BASE_PURE_MS = "Base pure ms";
+    private static final String COMPARED_PURE_MS = "Compared pure ms";
+
     private static final String NA_NOTICE = "n/a identifies methods/source unavailable in this workspace "
         + "(platform modules or other projects); their records can aggregate under n/a. "
         + "This is not a defect of the measurement.\n\n";
@@ -258,8 +272,8 @@ public final class ProfilingReport
             .append(sites.size()).append(" call line(s): ").append(ms(sites.stream().mapToDouble(Row::time).sum()))
             .append(" inclusive, ").append(sites.stream().mapToLong(Row::calls).sum()).append(" calls.\n\n")
             .append(pageCount(offset, shown.size(), sites.size()))
-            .append(MarkdownUtils.tableHeader("Caller module", "Caller method", "Line", "Target", "Calls",
-                "Inclusive ms", "Pure ms", "Source (shortened)"));
+            .append(MarkdownUtils.tableHeader("Caller module", "Caller method", "Line", TARGET, CALLS,
+                "Inclusive ms", PURE_MS, SOURCE_SHORTENED));
         for (Row row : shown)
         {
             out.append(MarkdownUtils.tableRow(row.module(), row.method(), text(row.line()), row.target(),
@@ -306,9 +320,9 @@ public final class ProfilingReport
     public static String lineTable(List<Row> rows, boolean detailed)
     {
         StringBuilder out = new StringBuilder(detailed
-            ? MarkdownUtils.tableHeader("Module", "Method", "Line", "Target", "Calls", "Time ms", "Pure ms",
-                "Avg pure/call ms", "%", "Pure %", "Server call", "Source (shortened)")
-            : MarkdownUtils.tableHeader("Module", "Line", "Target", "Calls", "Time ms", "Pure ms", "Avg pure/call ms", "Server call"));
+            ? MarkdownUtils.tableHeader(MODULE, METHOD, "Line", TARGET, CALLS, "Time ms", PURE_MS,
+                "Avg pure/call ms", "%", "Pure %", "Server call", SOURCE_SHORTENED)
+            : MarkdownUtils.tableHeader(MODULE, "Line", TARGET, CALLS, "Time ms", PURE_MS, "Avg pure/call ms", "Server call"));
         for (Row row : rows)
         {
             String average = row.calls() == 0 ? "n/a" : number(row.pure() / row.calls());
@@ -347,9 +361,9 @@ public final class ProfilingReport
     public static String totals(List<Row> rows)
     {
         StringBuilder out = new StringBuilder(MarkdownUtils.tableHeader("Scope", "Total time ms (line sum)", "Pure time ms"));
-        out.append(MarkdownUtils.tableRow("All targets", number(rows.stream().mapToDouble(Row::time).sum()),
+        out.append(MarkdownUtils.tableRow(ALL_TARGETS, number(rows.stream().mapToDouble(Row::time).sum()),
             number(rows.stream().mapToDouble(Row::pure).sum())));
-        for (String side : List.of("Client", "Server", "Other"))
+        for (String side : List.of(CLIENT, SERVER, OTHER))
         {
             out.append(MarkdownUtils.tableRow(side, number(sideTime(rows, side, false)), number(sideTime(rows, side, true))));
         }
@@ -360,10 +374,10 @@ public final class ProfilingReport
     {
         return switch (target)
         {
-            case "Client", "ManagedClient", "WEBClient", "COMConnector", "MobileClient", "MobileManagedClient" -> "Client";
-            case "Server", "ServerEmulation", "WEBService", "HTTPService", "OData", "WebSocket",
-                "WebSocketFileMode", "JOB", "JobFileMode", "MobileServer", "MobileJobFileMode", "MobileManagedServer" -> "Server";
-            default -> "Other";
+            case CLIENT, "ManagedClient", "WEBClient", "COMConnector", "MobileClient", "MobileManagedClient" -> CLIENT;
+            case SERVER, "ServerEmulation", "WEBService", "HTTPService", "OData", "WebSocket",
+                "WebSocketFileMode", "JOB", "JobFileMode", "MobileServer", "MobileJobFileMode", "MobileManagedServer" -> SERVER;
+            default -> OTHER;
         };
     }
 
@@ -386,9 +400,9 @@ public final class ProfilingReport
         out.append("## ").append(title).append(count(Math.min(top, rows.size()), rows.size(),
             "Increase top (maximum 20), narrow moduleFilter/methodFilter, or export with manage_profiling_results."))
             .append(byMethod
-                ? MarkdownUtils.tableHeader("Module", "Method", "Pure ms", "Inclusive line sum ms (may double-count)",
+                ? MarkdownUtils.tableHeader(MODULE, METHOD, PURE_MS, "Inclusive line sum ms (may double-count)",
                     "Invocations (est.)", "Line calls (sum, not method invocations)")
-                : MarkdownUtils.tableHeader("Module", "Pure ms", "Inclusive line sum ms (may double-count)", "Line calls (sum, not method invocations)"));
+                : MarkdownUtils.tableHeader(MODULE, PURE_MS, "Inclusive line sum ms (may double-count)", "Line calls (sum, not method invocations)"));
         for (Rollup row : page(rows, 0, top))
         {
             out.append(byMethod
@@ -434,13 +448,13 @@ public final class ProfilingReport
         StringBuilder out = new StringBuilder("Base → compared\n\n").append(identity(base)).append(unresolvedNotice(baseRows))
             .append(identity(compared)).append(unresolvedNotice(comparedRows))
             .append("Total time sums inclusive line times; pure time is own time.\n\n")
-            .append(MarkdownUtils.tableHeader("Scope", "Base total ms", "Compared total ms", "Change", "Base pure ms", "Compared pure ms", "Pure change"));
-        for (String scope : List.of("All targets", "Client", "Server", "Other"))
+            .append(MarkdownUtils.tableHeader("Scope", "Base total ms", "Compared total ms", CHANGE, BASE_PURE_MS, COMPARED_PURE_MS, "Pure change"));
+        for (String scope : List.of(ALL_TARGETS, CLIENT, SERVER, OTHER))
         {
-            double bt = scope.equals("All targets") ? baseRows.stream().mapToDouble(Row::time).sum() : sideTime(baseRows, scope, false);
-            double ct = scope.equals("All targets") ? comparedRows.stream().mapToDouble(Row::time).sum() : sideTime(comparedRows, scope, false);
-            double bp = scope.equals("All targets") ? baseRows.stream().mapToDouble(Row::pure).sum() : sideTime(baseRows, scope, true);
-            double cp = scope.equals("All targets") ? comparedRows.stream().mapToDouble(Row::pure).sum() : sideTime(comparedRows, scope, true);
+            double bt = scope.equals(ALL_TARGETS) ? baseRows.stream().mapToDouble(Row::time).sum() : sideTime(baseRows, scope, false);
+            double ct = scope.equals(ALL_TARGETS) ? comparedRows.stream().mapToDouble(Row::time).sum() : sideTime(comparedRows, scope, false);
+            double bp = scope.equals(ALL_TARGETS) ? baseRows.stream().mapToDouble(Row::pure).sum() : sideTime(baseRows, scope, true);
+            double cp = scope.equals(ALL_TARGETS) ? comparedRows.stream().mapToDouble(Row::pure).sum() : sideTime(comparedRows, scope, true);
             out.append(MarkdownUtils.tableRow(scope, number(bt), number(ct), change(bt, ct), number(bp), number(cp), change(bp, cp)));
         }
         out.append('\n');
@@ -454,7 +468,7 @@ public final class ProfilingReport
                 .sorted(slowed ? Comparator.comparing(delta).reversed() : Comparator.comparing(delta)).toList();
             out.append("\n## Top ").append(slowed ? "slowed-down" : "sped-up").append(" methods by absolute own-time change")
                 .append(count(Math.min(top, ranked.size()), ranked.size(), "Increase top, narrow filters, or compare exported measurements."))
-                .append(MarkdownUtils.tableHeader("Module", "Method", "Base pure ms", "Compared pure ms", "Change"));
+                .append(MarkdownUtils.tableHeader(MODULE, METHOD, BASE_PURE_MS, COMPARED_PURE_MS, CHANGE));
             for (IMethodCompareResult item : page(ranked, 0, top))
             {
                 double b = item.getPureTime(CompareSide.BASE) / 1_000_000.0;
@@ -479,7 +493,7 @@ public final class ProfilingReport
                 .sorted(Comparator.comparingInt(ILineCompareResult::getLineNo).thenComparing(l -> text(l.getModuleName()))).toList();
             List<ILineCompareResult> shown = page(selected, offset, limit);
             out.append("## Compared lines\n\n").append(pageCount(offset, shown.size(), selected.size()))
-                .append(MarkdownUtils.tableHeader("Module", "Method", "Line", "Base calls", "Compared calls", "Base pure ms", "Compared pure ms", "Change", "Source (shortened)"));
+                .append(MarkdownUtils.tableHeader(MODULE, METHOD, "Line", "Base calls", "Compared calls", BASE_PURE_MS, COMPARED_PURE_MS, CHANGE, SOURCE_SHORTENED));
             for (ILineCompareResult line : shown)
             {
                 String moduleName = compareModule(line, line.getProject());

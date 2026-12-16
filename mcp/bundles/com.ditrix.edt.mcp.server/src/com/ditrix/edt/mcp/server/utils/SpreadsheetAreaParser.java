@@ -18,6 +18,8 @@ import com.google.gson.JsonObject;
 /** Validates named rectangles and complete row or column bands. */
 final class SpreadsheetAreaParser
 {
+    private static final String A_NAMED_AREA = "A named area ("; //$NON-NLS-1$
+
     private SpreadsheetAreaParser()
     {
     }
@@ -46,12 +48,12 @@ final class SpreadsheetAreaParser
         String name = SpreadsheetJson.nonEmptyString(entry, SpreadsheetKeys.KEY_NAME);
         if (name == null)
         {
-            return "A named area (" + where + ") needs a non-empty 'name'."; //$NON-NLS-1$ //$NON-NLS-2$
+            return A_NAMED_AREA + where + ") needs a non-empty 'name'."; //$NON-NLS-1$
         }
         AreaType type = areaType(entry.get(SpreadsheetKeys.KEY_TYPE));
         if (type == null)
         {
-            return "A named area (" + where + ") needs type Rows, Columns, or Rectangle."; //$NON-NLS-1$ //$NON-NLS-2$
+            return A_NAMED_AREA + where + ") needs type Rows, Columns, or Rectangle."; //$NON-NLS-1$
         }
         return type == AreaType.RECTANGLE
             ? parseRectangle(entry, where, name, plan)
@@ -102,7 +104,7 @@ final class SpreadsheetAreaParser
         }
         if (to.intValue() < from.intValue())
         {
-            return "A named area (" + where + ") must have " + toKey + " >= " + fromKey + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            return A_NAMED_AREA + where + ") must have " + toKey + " >= " + fromKey + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         if (to.intValue() == Integer.MAX_VALUE)
         {
@@ -121,7 +123,7 @@ final class SpreadsheetAreaParser
         String unusedTo = rows ? SpreadsheetKeys.KEY_TO_COL : SpreadsheetKeys.KEY_TO_ROW;
         if (SpreadsheetJson.has(entry, unusedFrom) || SpreadsheetJson.has(entry, unusedTo))
         {
-            return "A named area (" + where + ") of type " + type.token + " must omit '" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return A_NAMED_AREA + where + ") of type " + type.token + " must omit '" //$NON-NLS-1$ //$NON-NLS-2$
                 + unusedFrom + "' and '" + unusedTo + "'."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return null;
@@ -129,6 +131,6 @@ final class SpreadsheetAreaParser
 
     private static String areaExtentError(String where)
     {
-        return "A named area (" + where + ") has an index too large for the spreadsheet extent."; //$NON-NLS-1$ //$NON-NLS-2$
+        return A_NAMED_AREA + where + ") has an index too large for the spreadsheet extent."; //$NON-NLS-1$
     }
 }

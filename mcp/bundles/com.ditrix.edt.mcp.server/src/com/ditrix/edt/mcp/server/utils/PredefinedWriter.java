@@ -63,6 +63,8 @@ import com.google.gson.JsonElement;
  */
 public final class PredefinedWriter
 {
+    private static final String ON = "' on "; //$NON-NLS-1$
+
     // The Russian equivalent of the 'Predefined' FQN kind token - built from lowercase Unicode
     // code points so the string LITERAL stays ASCII (the same non-UTF-8 Tycho-build guard
     // FormKindTokens/MetadataNodeResolver use for their Russian kind tokens). Both accepted
@@ -350,7 +352,7 @@ public final class PredefinedWriter
                 ? "Precondition failed: you set expectedNotExists, but the predefined item '" + itemName //$NON-NLS-1$
                     + "' already exists on " + PredefinedOwnerRules.ownerLabel(owner) + " - your snapshot is stale. Re-read with " //$NON-NLS-1$ //$NON-NLS-2$
                     + "get_metadata_details, then modify the existing item instead of creating a duplicate." //$NON-NLS-1$
-                : "Predefined item already exists: '" + itemName + "' on " + PredefinedOwnerRules.ownerLabel(owner) + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                : "Predefined item already exists: '" + itemName + ON + PredefinedOwnerRules.ownerLabel(owner) + "."); //$NON-NLS-1$ //$NON-NLS-2$
         }
 
         // Owner gate for every owner-specific property, BEFORE any mutation (fail fast) - the same
@@ -401,7 +403,7 @@ public final class PredefinedWriter
         Located found = PredefinedLookup.locateYo(owner, itemName);
         if (found == null)
         {
-            return WriteResult.fail("Predefined item not found: '" + itemName + "' on " + PredefinedOwnerRules.ownerLabel(owner) //$NON-NLS-1$ //$NON-NLS-2$
+            return WriteResult.fail("Predefined item not found: '" + itemName + ON + PredefinedOwnerRules.ownerLabel(owner) //$NON-NLS-1$
                 + ". Use get_metadata_details to list the owner's predefined items."); //$NON-NLS-1$
         }
         String gateErr = PredefinedOwnerRules.rejectCrossOwnerProps(owner, props);
@@ -497,7 +499,7 @@ public final class PredefinedWriter
         Located found = PredefinedLookup.locateYo(owner, itemName);
         if (found == null)
         {
-            return WriteResult.fail("Predefined item not found: '" + itemName + "' on " + PredefinedOwnerRules.ownerLabel(owner) //$NON-NLS-1$ //$NON-NLS-2$
+            return WriteResult.fail("Predefined item not found: '" + itemName + ON + PredefinedOwnerRules.ownerLabel(owner) //$NON-NLS-1$
                 + "."); //$NON-NLS-1$
         }
         found.containerList.remove(found.item);

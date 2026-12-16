@@ -35,6 +35,8 @@ import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
  */
 public final class SearchResultFormatter
 {
+    private static final String MATCHES = "Matches"; //$NON-NLS-1$
+
     /** Output mode: matches with context. */
     public static final String MODE_FULL = "full"; //$NON-NLS-1$
 
@@ -198,12 +200,12 @@ public final class SearchResultFormatter
         if (addressOf == null)
         {
             sb.append(search.getTextTemplates() == null
-                ? MarkdownUtils.tableHeader("File", "Matches") //$NON-NLS-1$ //$NON-NLS-2$
-                : MarkdownUtils.tableHeader("File", "Matches", "Source")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                ? MarkdownUtils.tableHeader("File", MATCHES) //$NON-NLS-1$
+                : MarkdownUtils.tableHeader("File", MATCHES, "Source")); //$NON-NLS-1$ //$NON-NLS-2$
         }
         else
         {
-            sb.append(MarkdownUtils.tableHeader("File", addressLabel, "Matches")); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append(MarkdownUtils.tableHeader("File", addressLabel, MATCHES)); //$NON-NLS-1$
         }
 
         int shown = 0;

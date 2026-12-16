@@ -60,6 +60,12 @@ import com.google.gson.JsonPrimitive;
  */
 public final class StyleValueBuilder
 {
+    private static final String FACE_NAME = "faceName"; //$NON-NLS-1$
+    private static final String HEIGHT = "height"; //$NON-NLS-1$
+    private static final String ITALIC = "italic"; //$NON-NLS-1$
+    private static final String UNDERLINE = "underline"; //$NON-NLS-1$
+    private static final String STRIKEOUT = "strikeout"; //$NON-NLS-1$
+
     /** Minimum allowed RGB component value. */
     private static final int RGB_MIN = 0;
     /** Maximum allowed RGB component value. */
@@ -261,14 +267,14 @@ public final class StyleValueBuilder
     static JsonObject fontBody(FontDef definition)
     {
         JsonObject body = new JsonObject();
-        if (definition.getFaceName() != null) body.addProperty("faceName", definition.getFaceName()); //$NON-NLS-1$
+        if (definition.getFaceName() != null) body.addProperty(FACE_NAME, definition.getFaceName());
         // Zero means an omitted height to this writer; fontRefusal compares the stored float.
         float height = definition.getHeight();
-        if (height > 0) body.addProperty("height", (int)height); //$NON-NLS-1$
+        if (height > 0) body.addProperty(HEIGHT, (int)height);
         body.addProperty("bold", definition.isBold()); //$NON-NLS-1$
-        body.addProperty("italic", definition.isItalic()); //$NON-NLS-1$
-        body.addProperty("underline", definition.isUnderline()); //$NON-NLS-1$
-        body.addProperty("strikeout", definition.isStrikeout()); //$NON-NLS-1$
+        body.addProperty(ITALIC, definition.isItalic());
+        body.addProperty(UNDERLINE, definition.isUnderline());
+        body.addProperty(STRIKEOUT, definition.isStrikeout());
         return body;
     }
 
@@ -416,11 +422,11 @@ public final class StyleValueBuilder
 
     /** The font flags, in the order the model declares them. */
     private static final List<String> FONT_FLAGS =
-        List.of("bold", "italic", "underline", "strikeout"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        List.of("bold", ITALIC, UNDERLINE, STRIKEOUT); //$NON-NLS-1$
 
     /** Every font member, in the order the model declares them. */
-    public static final List<String> FONT_MEMBERS = List.of("faceName", "height", "bold", "italic", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        "underline", "strikeout", "scale"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    public static final List<String> FONT_MEMBERS = List.of(FACE_NAME, HEIGHT, "bold", ITALIC, //$NON-NLS-1$
+        UNDERLINE, STRIKEOUT, "scale"); //$NON-NLS-1$
 
     /**
      * Parses the font members of a value object under one of two policies. LENIENT is the StyleItem
@@ -443,14 +449,14 @@ public final class StyleValueBuilder
                 return FontMembers.error(refusal);
             }
         }
-        String faceName = stringMember(font, "faceName"); //$NON-NLS-1$
+        String faceName = stringMember(font, FACE_NAME);
         Boolean[] flags = new Boolean[FONT_FLAGS.size()];
         for (int i = 0; i < flags.length; i++)
         {
             flags[i] = boolMember(font, FONT_FLAGS.get(i));
         }
         return new FontMembers(null, faceName == null || faceName.isEmpty() ? null : faceName,
-            intMember(font, "height"), flags, strict ? intMember(font, "scale") : null); //$NON-NLS-1$ //$NON-NLS-2$
+            intMember(font, HEIGHT), flags, strict ? intMember(font, "scale") : null); //$NON-NLS-1$
     }
 
     /** The strict policy's refusal for the first member that does not hold its own type, or null. */
@@ -464,7 +470,7 @@ public final class StyleValueBuilder
             {
                 return "Unknown font member '" + key + "'."; //$NON-NLS-1$ //$NON-NLS-2$
             }
-            if ("faceName".equals(key)) //$NON-NLS-1$
+            if (FACE_NAME.equals(key))
             {
                 String face = strictStringMember(font, key);
                 if (face == null || face.trim().isEmpty())
@@ -682,9 +688,9 @@ public final class StyleValueBuilder
             sb.append("height=").append(formatHeight(def.getHeight())); //$NON-NLS-1$
         }
         appendFlag(sb, "bold", def.isBold()); //$NON-NLS-1$
-        appendFlag(sb, "italic", def.isItalic()); //$NON-NLS-1$
-        appendFlag(sb, "underline", def.isUnderline()); //$NON-NLS-1$
-        appendFlag(sb, "strikeout", def.isStrikeout()); //$NON-NLS-1$
+        appendFlag(sb, ITALIC, def.isItalic());
+        appendFlag(sb, UNDERLINE, def.isUnderline());
+        appendFlag(sb, STRIKEOUT, def.isStrikeout());
         return sb.length() > 0 ? sb.toString() : null;
     }
 

@@ -29,6 +29,8 @@ import com.ditrix.edt.mcp.server.utils.PredefinedWriter.ItemProps;
 /** Updates chart properties and resolves references against live chart objects. */
 final class PredefinedChartChanges
 {
+    private static final String THAT_DOES_NOT_EXIST_ON = "' that does not exist on "; //$NON-NLS-1$
+
     private PredefinedChartChanges()
     {
     }
@@ -128,7 +130,7 @@ final class PredefinedChartChanges
                 if (!(sibling instanceof ChartOfCalculationTypesPredefinedItem calcSibling))
                 {
                     return "'" + propName + "' references a predefined calculation type '" + name //$NON-NLS-1$ //$NON-NLS-2$
-                        + "' that does not exist on " + PredefinedOwnerRules.ownerLabel(chart) //$NON-NLS-1$
+                        + THAT_DOES_NOT_EXIST_ON + PredefinedOwnerRules.ownerLabel(chart)
                         + ". Create it first, or fix the name."; //$NON-NLS-1$
                 }
                 resolved.add(calcSibling);
@@ -156,7 +158,7 @@ final class PredefinedChartChanges
                 if (flag == null)
                 {
                     return "'accountingFlags' references an accounting flag '" + name //$NON-NLS-1$
-                        + "' that does not exist on " + PredefinedOwnerRules.ownerLabel(chart) //$NON-NLS-1$
+                        + THAT_DOES_NOT_EXIST_ON + PredefinedOwnerRules.ownerLabel(chart)
                         + ". Add it to the chart's AccountingFlags first, or fix the name."; //$NON-NLS-1$
                 }
                 resolved.add(flag);
@@ -232,7 +234,7 @@ final class PredefinedChartChanges
             if (flag == null)
             {
                 return "'extDimensionAccountingFlags' references '" + flagName //$NON-NLS-1$
-                    + "' that does not exist on " + PredefinedOwnerRules.ownerLabel(chart) //$NON-NLS-1$
+                    + THAT_DOES_NOT_EXIST_ON + PredefinedOwnerRules.ownerLabel(chart)
                     + ". Add it to the chart's ExtDimensionAccountingFlags first, or fix the name."; //$NON-NLS-1$
             }
             ext.getExtDimensionAccountingFlags().add(flag);

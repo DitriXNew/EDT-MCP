@@ -23,6 +23,8 @@ import com.google.gson.JsonObject;
 /** Read projection, including editor-authored kinds that v1 does not write. */
 public final class RouteMapReader
 {
+    private static final String BRANCH = "branch"; //$NON-NLS-1$
+
     private RouteMapReader() { }
 
     public static JsonObject read(GraphicalScheme scheme, String language)
@@ -127,11 +129,11 @@ public final class RouteMapReader
         {
             if (connection.getSourcePortIndex() == condition.getTruePortIndex())
             {
-                value.addProperty("branch", "true");
+                value.addProperty(BRANCH, "true");
             }
             else if (connection.getSourcePortIndex() == condition.getFalsePortIndex())
             {
-                value.addProperty("branch", "false");
+                value.addProperty(BRANCH, "false");
             }
         }
         if (source instanceof GraphicalSchemeSwitch selection)
@@ -141,7 +143,7 @@ public final class RouteMapReader
             value.addProperty("caseIndex", index);
             if (index < selection.getCases().size())
             {
-                value.addProperty("branch", selection.getCases().get(index).getName());
+                value.addProperty(BRANCH, selection.getCases().get(index).getName());
             }
         }
         return value;

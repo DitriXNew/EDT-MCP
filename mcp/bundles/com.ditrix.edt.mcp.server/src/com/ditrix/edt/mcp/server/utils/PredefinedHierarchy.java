@@ -24,6 +24,8 @@ import com.ditrix.edt.mcp.server.utils.PredefinedWriter.ItemProps;
 /** Validates parent changes and moves items within the owner hierarchy. */
 final class PredefinedHierarchy
 {
+    private static final String ON = "' on "; //$NON-NLS-1$
+
     private PredefinedHierarchy()
     {
     }
@@ -60,13 +62,13 @@ final class PredefinedHierarchy
             boolean account = owner instanceof ChartOfAccounts;
             return new WriteResultOrParent(null, "Parent predefined item (" //$NON-NLS-1$
                 + (account ? "account" : "folder") + ") not found: '" + props.parentName //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + "' on " + PredefinedOwnerRules.ownerLabel(owner) + ". Create it first, or omit 'parent' for a top-level item."); //$NON-NLS-1$ //$NON-NLS-2$
+                + ON + PredefinedOwnerRules.ownerLabel(owner) + ". Create it first, or omit 'parent' for a top-level item."); //$NON-NLS-1$
         }
         // A ChartOfAccounts nests accounts under a parent account (no folder flag); Catalog / CCT nest
         // only under a folder item.
         if (!(owner instanceof ChartOfAccounts) && !PredefinedContainers.isFolder(parentLoc.item))
         {
-            return new WriteResultOrParent(null, "Parent '" + props.parentName + "' on " //$NON-NLS-1$ //$NON-NLS-2$
+            return new WriteResultOrParent(null, "Parent '" + props.parentName + ON //$NON-NLS-1$
                 + PredefinedOwnerRules.ownerLabel(owner) + " is not a folder (isFolder=false); only a folder item can hold " //$NON-NLS-1$
                 + "children."); //$NON-NLS-1$
         }
@@ -107,7 +109,7 @@ final class PredefinedHierarchy
         Located parentLoc = PredefinedLookup.locateYo(owner, parentName);
         if (parentLoc == null)
         {
-            return new WriteResultOrParent(null, "Parent predefined item not found: '" + parentName + "' on " //$NON-NLS-1$ //$NON-NLS-2$
+            return new WriteResultOrParent(null, "Parent predefined item not found: '" + parentName + ON //$NON-NLS-1$
                 + PredefinedOwnerRules.ownerLabel(owner) + ". Use get_metadata_details on the owner to list its predefined items, " //$NON-NLS-1$
                 + "or omit the value to move the item to the top level." + nothing); //$NON-NLS-1$
         }
@@ -153,7 +155,7 @@ final class PredefinedHierarchy
             || owner instanceof Catalog catalog && catalog.getHierarchyType() == HierarchyType.HIERARCHY_OF_ITEMS;
         if (!itemsInItems && !PredefinedContainers.isFolder(parent))
         {
-            return new WriteResultOrParent(null, "Parent '" + parent.getName() + "' on " + PredefinedOwnerRules.ownerLabel(owner) //$NON-NLS-1$ //$NON-NLS-2$
+            return new WriteResultOrParent(null, "Parent '" + parent.getName() + ON + PredefinedOwnerRules.ownerLabel(owner) //$NON-NLS-1$
                 + " is not a folder (isFolder=false); in a hierarchy of folders and items only a folder can " //$NON-NLS-1$
                 + "hold items." + nothing); //$NON-NLS-1$
         }

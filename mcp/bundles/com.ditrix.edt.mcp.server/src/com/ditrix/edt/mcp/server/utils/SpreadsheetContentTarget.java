@@ -26,6 +26,8 @@ import com._1c.g5.wiring.ServiceAccess;
 /** Form-attribute spreadsheet identity, native BM loading and external-property attachment. */
 public final class SpreadsheetContentTarget
 {
+    private static final String ATTRIBUTE_2 = "Attribute '"; //$NON-NLS-1$
+
     private SpreadsheetContentTarget() { }
 
     /** Only this detached identity crosses preparation / read / write transaction boundaries. */
@@ -75,17 +77,17 @@ public final class SpreadsheetContentTarget
     {
         EObject found = FormMemberLookup.findFormAttribute(contentForm, target.member.name);
         if (!(found instanceof FormAttribute attribute) || found.eIsProxy())
-            throw Refusals.argument("Attribute '" + target.fqn //$NON-NLS-1$
+            throw Refusals.argument(ATTRIBUTE_2 + target.fqn
                 + "' was not found; use get_metadata_details to find its programmatic Name."); //$NON-NLS-1$
         var type = attribute.getValueType();
         if (type == null || type.getTypes().size() != 1
             || !"SpreadsheetDocument".equals(McoreUtil.getTypeName(type.getTypes().get(0))) //$NON-NLS-1$
             || !(attribute.getExtInfo() instanceof SpreadsheetDocumentExtInfo info) || info.eIsProxy())
-            throw Refusals.argument("Attribute '" + target.fqn //$NON-NLS-1$
+            throw Refusals.argument(ATTRIBUTE_2 + target.fqn
                 + "' must have the single SpreadsheetDocument type and its ext-info; " //$NON-NLS-1$
                 + "use modify_metadata with properties.valueType to select SpreadsheetDocument."); //$NON-NLS-1$
         if (write && attribute.getAdopted() != null)
-            throw Refusals.argument("Attribute '" + target.fqn //$NON-NLS-1$
+            throw Refusals.argument(ATTRIBUTE_2 + target.fqn
                 + "' is inherited from a base form; create a local SpreadsheetDocument attribute " //$NON-NLS-1$
                 + "in this extension before editing its content."); //$NON-NLS-1$
         return info;

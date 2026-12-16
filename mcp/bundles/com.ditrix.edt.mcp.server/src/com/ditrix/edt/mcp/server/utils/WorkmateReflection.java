@@ -16,6 +16,9 @@ import com.ditrix.edt.mcp.server.utils.WorkmateGateway.GatewayException;
 /** Looks up and invokes Workmate members with consistent compatibility errors. */
 final class WorkmateReflection
 {
+    private static final String WAS_NOT_FOUND_OR_IS = "' was not found or is not public"; //$NON-NLS-1$
+    private static final String FIELD = "field '"; //$NON-NLS-1$
+
     private WorkmateReflection()
     {
     }
@@ -30,7 +33,7 @@ final class WorkmateReflection
         catch (NoSuchMethodException | SecurityException e)
         {
             throw GatewayException.incompatible("method '" + type.getName() + "." + name //$NON-NLS-1$ //$NON-NLS-2$
-                + signature(parameterTypes) + "' was not found or is not public"); //$NON-NLS-1$
+                + signature(parameterTypes) + WAS_NOT_FOUND_OR_IS);
         }
     }
 
@@ -44,7 +47,7 @@ final class WorkmateReflection
         catch (NoSuchMethodException | SecurityException e)
         {
             throw GatewayException.incompatible("constructor '" + displayName //$NON-NLS-1$
-                + "' was not found or is not public"); //$NON-NLS-1$
+                + WAS_NOT_FOUND_OR_IS);
         }
     }
 
@@ -58,7 +61,7 @@ final class WorkmateReflection
         }
         catch (NoSuchFieldException | RuntimeException e)
         {
-            throw GatewayException.incompatible("field '" + type.getName() + "." + name //$NON-NLS-1$ //$NON-NLS-2$
+            throw GatewayException.incompatible(FIELD + type.getName() + "." + name //$NON-NLS-1$
                 + "' was not found or could not be accessed"); //$NON-NLS-1$
         }
     }
@@ -74,7 +77,7 @@ final class WorkmateReflection
         }
         catch (IllegalAccessException | IllegalArgumentException e)
         {
-            throw GatewayException.incompatible("field '" + type.getName() + '.' + name //$NON-NLS-1$
+            throw GatewayException.incompatible(FIELD + type.getName() + '.' + name
                 + "' could not be set: " + e.getMessage()); //$NON-NLS-1$
         }
     }
@@ -87,8 +90,8 @@ final class WorkmateReflection
         }
         catch (NoSuchFieldException | SecurityException e)
         {
-            throw GatewayException.incompatible("field '" + type.getName() + "." + name //$NON-NLS-1$ //$NON-NLS-2$
-                + "' was not found or is not public"); //$NON-NLS-1$
+            throw GatewayException.incompatible(FIELD + type.getName() + "." + name //$NON-NLS-1$
+                + WAS_NOT_FOUND_OR_IS);
         }
     }
 
@@ -136,7 +139,7 @@ final class WorkmateReflection
         }
         catch (IllegalAccessException e)
         {
-            throw GatewayException.incompatible("field '" + field.getDeclaringClass().getName() //$NON-NLS-1$
+            throw GatewayException.incompatible(FIELD + field.getDeclaringClass().getName()
                 + "." + field.getName() + "' could not be accessed"); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
