@@ -19,7 +19,6 @@ public final class CommittedCloneInventory
 {
     private static final String RESOURCES = "resources";
     private static final String WARNING = "warning";
-    private static final String SUCCESS = "success";
     private static final String VERIFIED = "verified";
 
     private final String fqn;
@@ -49,8 +48,8 @@ public final class CommittedCloneInventory
         try
         {
             result = JsonParser.parseString(answered).getAsJsonObject();
-            if (!result.has(SUCCESS) || !result.get(SUCCESS).isJsonPrimitive()
-                || !result.getAsJsonPrimitive(SUCCESS).isBoolean())
+            if (!result.has(ToolResult.KEY_SUCCESS) || !result.get(ToolResult.KEY_SUCCESS).isJsonPrimitive()
+                || !result.getAsJsonPrimitive(ToolResult.KEY_SUCCESS).isBoolean())
             {
                 throw new IllegalArgumentException("Missing result status");
             }
@@ -61,7 +60,7 @@ public final class CommittedCloneInventory
                 "Clone committed but its result is unreadable. Inspect the inventory before recovery.").toJson())
                 .getAsJsonObject();
         }
-        boolean error = !result.get(SUCCESS).getAsBoolean();
+        boolean error = !result.get(ToolResult.KEY_SUCCESS).getAsBoolean();
         result.remove("manifestPending");
         if (fqn != null)
         {
