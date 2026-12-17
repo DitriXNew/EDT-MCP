@@ -59,7 +59,7 @@ public abstract class AbstractObjectRenameRefactoringContributor implements IRen
     public Collection<Change> createNativePreChanges(EObject object, String newName,
             RefactoringSettings settings, RefactoringStatus status) {
         // We don't need pre-changes
-        return null;
+        return Collections.emptyList();
     }
 
     @Override
@@ -67,30 +67,30 @@ public abstract class AbstractObjectRenameRefactoringContributor implements IRen
             RefactoringSettings settings, RefactoringStatus status) {
         // Check if this object has any association of this kind
         if (object == null || !(object instanceof IBmObject bmObject)) {
-            return null;
+            return Collections.emptyList();
         }
 
         String oldFqn = NavigatorObjects.extractFqn(bmObject);
         if (oldFqn == null || oldFqn.isEmpty()) {
-            return null;
+            return Collections.emptyList();
         }
 
         // Get the project for this object
         IProject project = NavigatorObjects.extractProject(object);
         if (project == null) {
-            return null;
+            return Collections.emptyList();
         }
 
         // Subclass decides whether this object carries an association worth updating
         if (!hasAssociation(project, oldFqn)) {
-            return null;
+            return Collections.emptyList();
         }
 
         // Build the new FQN based on the new name
         String newFqn = NavigatorFqn.buildNewFqn(oldFqn, newName);
 
         if (newFqn == null || newFqn.equals(oldFqn)) {
-            return null;
+            return Collections.emptyList();
         }
 
         // Create a change to update the FQN in YAML after refactoring

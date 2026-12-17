@@ -123,7 +123,7 @@ final class XdtoValues
         JsonElement element = values.get(key);
         if (element == null || !element.isJsonPrimitive())
         {
-            return null;
+            return null; // NOSONAR tri-state: null = absent or not a boolean, callers reject/skip it
         }
         JsonPrimitive primitive = element.getAsJsonPrimitive();
         return primitive.isBoolean() ? Boolean.valueOf(primitive.getAsBoolean()) : null;

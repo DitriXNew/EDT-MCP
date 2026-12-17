@@ -116,7 +116,7 @@ final class DcsReadSelectors
 
     static List<DataSetField> fieldChildren(EObject owner, String featureName)
     {
-        if (!"fields".equals(featureName)) return null; //$NON-NLS-1$
+        if (!"fields".equals(featureName)) return null; //$NON-NLS-1$ // NOSONAR null = not a virtual field list, callers fall back to the model feature
         if (owner instanceof DataSet)
         {
             return DcsFieldFolders.children((DataSet)owner, null);
@@ -127,7 +127,7 @@ final class DcsReadSelectors
             return DcsFieldFolders.children((DataSet)owner.eContainer(),
                 (DataCompositionSchemaDataSetFieldFolder)owner);
         }
-        return null;
+        return null; // NOSONAR null = not a virtual field list, callers fall back to the model feature
     }
 
     static List<NodeRef> nodeRefs(String collectionAddress, EObject owner,

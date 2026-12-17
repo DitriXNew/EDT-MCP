@@ -56,8 +56,8 @@ public class FormAdditionalColumnsTest
         FormMemberRef nested = ref("Sub.Deep.Extra");
         assertEquals(List.of("Sub", "Deep"), nested.tablePathSegments);
         assertEquals(List.of("Object", "Sub", "Deep"), nested.additionalTablePath());
-        assertNull(AdditionalColumnFixture.ref("Catalog.Catalog.Form.ItemForm.Attribute.Rows.Column.Price")
-            .additionalTablePath());
+        assertTrue(AdditionalColumnFixture.ref("Catalog.Catalog.Form.ItemForm.Attribute.Rows.Column.Price")
+            .additionalTablePath().isEmpty());
         assertEquals(5, ref.tailSegments);
         assertTrue(ref.isAttributeColumn());
         assertTrue(ref.isAdditionalColumn());

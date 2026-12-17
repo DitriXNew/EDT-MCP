@@ -1384,7 +1384,7 @@ public final class ComparisonSessionRegistry
         {
             if (session == null || session.handle() == null)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = nothing was established
             }
             PlatformAnswer<Boolean> answer;
             try
@@ -1395,11 +1395,11 @@ public final class ComparisonSessionRegistry
             {
                 Log.error("Could not ask whether EDT has started comparison " //$NON-NLS-1$
                     + session.comparisonId(), e);
-                return null;
+                return null; // NOSONAR tri-state: null = nothing was established
             }
             if (answer == null || answer.isUnavailable())
             {
-                return null;
+                return null; // NOSONAR tri-state: null = nothing was established
             }
             return answer.orElse(null);
         }

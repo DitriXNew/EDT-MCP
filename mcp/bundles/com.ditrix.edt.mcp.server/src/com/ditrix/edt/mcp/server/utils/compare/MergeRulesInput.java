@@ -67,7 +67,7 @@ final class MergeRulesInput
             total += read;
             if (total > limit)
             {
-                return null;
+                return null; // NOSONAR null = over the limit, distinct from an empty stream
             }
             collected.write(buffer, 0, read);
         }

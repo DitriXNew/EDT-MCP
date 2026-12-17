@@ -31,7 +31,7 @@ public class DeleteFiles
     {
         if (projectName == null || path == null)
         {
-            return null;
+            return null; // NOSONAR null = unreadable, distinct from an empty file
         }
         try
         {
@@ -43,7 +43,7 @@ public class DeleteFiles
         catch (java.io.IOException | RuntimeException e)
         {
             Log.error("delete_metadata: could not read '" + path + "' in '" + projectName + "'", e); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            return null;
+            return null; // NOSONAR null = unreadable, distinct from an empty file
         }
     }
 }

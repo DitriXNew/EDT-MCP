@@ -346,7 +346,7 @@ public final class GitCloneStaging
         }
         catch (IOException | RuntimeException e)
         {
-            return null;
+            return null; // NOSONAR tri-state: null = presence cannot be determined
         }
     }
 

@@ -132,14 +132,14 @@ public final class FormElementWriter
 
         /**
          * The stored {@code tablePath} this additional-column address names: the owning attribute, then
-         * every table segment ({@code Object.Goods}, {@code Rows.Sub.Deep}); {@code null} for every other
+         * every table segment ({@code Object.Goods}, {@code Rows.Sub.Deep}); empty for every other
          * shape.
          */
         public List<String> additionalTablePath()
         {
             if (tablePathSegments == null)
             {
-                return null;
+                return Collections.emptyList();
             }
             List<String> path = new ArrayList<>();
             path.add(ownerAttributeName);

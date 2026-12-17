@@ -85,7 +85,7 @@ public final class JsonUtils
 
     private static Boolean parseBoolean(String value)
     {
-        if (value == null) { return null; }
+        if (value == null) { return null; } // NOSONAR null = absent or unrecognised token; callers apply the default or reject it
         return switch (value.trim().toLowerCase(Locale.ROOT)) {
             case "true", "1", "yes" -> Boolean.TRUE;
             case "false", "0", "no" -> Boolean.FALSE;

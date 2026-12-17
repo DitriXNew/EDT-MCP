@@ -105,13 +105,13 @@ public final class TextTemplateSearch
             if (channel.size() > MAX_FILE_BYTES)
             {
                 oversizedFiles++;
-                return null;
+                return null; // NOSONAR null = skipped by a size limit, distinct from an empty file
             }
             int remaining = MAX_TOTAL_BYTES - bytesRead;
             if (channel.size() > remaining)
             {
                 budgetSkippedFiles++;
-                return null;
+                return null; // NOSONAR null = skipped by a size limit, distinct from an empty file
             }
             ByteBuffer buffer = ByteBuffer.allocate(Math.min(MAX_FILE_BYTES, remaining));
             while (buffer.hasRemaining())
@@ -134,7 +134,7 @@ public final class TextTemplateSearch
                 {
                     budgetSkippedFiles++;
                 }
-                return null;
+                return null; // NOSONAR null = skipped by a size limit, distinct from an empty file
             }
             buffer.flip();
             Charset charset = bomCharset(buffer);

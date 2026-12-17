@@ -22,7 +22,7 @@ public final class FormModuleLocation
 
     /**
      * The edited form's address in the names the MODEL resolved: {@code {Type, Owner, Form}} for a
-     * form an object owns, {@code {CommonForm, Form}} for a common form - or {@code null} when the
+     * form an object owns, {@code {CommonForm, Form}} for a common form - or an empty array when the
      * model cannot give them.
      *
      * <p>The model lookup ignores case and the workspace path does not, so the caller's spelling of the
@@ -32,14 +32,14 @@ public final class FormModuleLocation
      *
      * @param formPath the parsed form path - {@code Type.Object.forms.Form} or {@code CommonForm.Form}
      * @param mdForm the form as the model resolved it; an owned form is contained by its owner
-     * @return the names, or {@code null}
+     * @return the names, or an empty array
      */
     private static String[] resolvedFormNames(String formPath, MdObject mdForm)
     {
         String formName = mdForm != null ? mdForm.getName() : null;
         if (formPath == null || formName == null || formName.isEmpty())
         {
-            return null;
+            return new String[0];
         }
         String[] parts = formPath.split("\\."); //$NON-NLS-1$
         if (parts.length == 2)
@@ -50,7 +50,7 @@ public final class FormModuleLocation
         String ownerName = formOwnerName(mdForm);
         if (parts.length != 4 || ownerName == null || ownerName.isEmpty())
         {
-            return null;
+            return new String[0];
         }
         return new String[] {parts[0], ownerName, formName};
     }
@@ -93,7 +93,7 @@ public final class FormModuleLocation
             return MetadataPathResolver.resolveFormModulePath(nested);
         }
         String[] names = resolvedFormNames(formPath, mdForm);
-        if (names == null)
+        if (names.length == 0)
         {
             return null;
         }
@@ -125,7 +125,7 @@ public final class FormModuleLocation
             return owner[0] + "." + owner[1]; //$NON-NLS-1$
         }
         String[] names = resolvedFormNames(formPath, mdForm);
-        String type = names != null ? MetadataTypeUtils.toEnglishSingular(names[0]) : null;
+        String type = names.length > 0 ? MetadataTypeUtils.toEnglishSingular(names[0]) : null;
         return type != null ? type + "." + names[1] : null; //$NON-NLS-1$
     }
 }
