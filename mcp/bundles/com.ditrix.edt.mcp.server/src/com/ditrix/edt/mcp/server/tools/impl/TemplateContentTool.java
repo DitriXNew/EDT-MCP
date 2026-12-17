@@ -53,6 +53,12 @@ import com.google.gson.JsonParser;
 /** Reads or edits spreadsheet content in templates and form attributes, or edits text templates. */
 public class TemplateContentTool extends AbstractMetadataWriteTool
 {
+    private static final String FROM_COL = ",\"fromCol\":"; //$NON-NLS-1$
+    private static final String TO_ROW = ",\"toRow\":"; //$NON-NLS-1$
+    private static final String TO_COL = ",\"toCol\":"; //$NON-NLS-1$
+    private static final String CHANGED = "changed"; //$NON-NLS-1$
+    private static final String TEMPLATE = "Template '"; //$NON-NLS-1$
+
     public static final String NAME = "template_content";
 
     private static final String KEY_METHOD = "method";
@@ -98,13 +104,13 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         + "\"borders\":{},\"borderColor\":{},\"backColor\":{},\"textColor\":{}}," //$NON-NLS-1$
         + "\"required\":[\"row\",\"col\"]}}," //$NON-NLS-1$
         + "\"merges\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{" //$NON-NLS-1$
-        + "\"fromRow\":" + INDEX_SCHEMA + ",\"fromCol\":" + INDEX_SCHEMA //$NON-NLS-1$ //$NON-NLS-2$
-        + ",\"toRow\":" + INDEX_SCHEMA + ",\"toCol\":" + INDEX_SCHEMA //$NON-NLS-1$ //$NON-NLS-2$
+        + "\"fromRow\":" + INDEX_SCHEMA + FROM_COL + INDEX_SCHEMA //$NON-NLS-1$
+        + TO_ROW + INDEX_SCHEMA + TO_COL + INDEX_SCHEMA
         + "},\"required\":[\"fromRow\",\"fromCol\",\"toRow\",\"toCol\"],\"additionalProperties\":false}}," //$NON-NLS-1$
         + "\"areas\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{" //$NON-NLS-1$
         + "\"name\":{\"type\":\"string\"},\"type\":{\"type\":\"string\",\"enum\":[\"Rows\",\"Columns\",\"Rectangle\"]}," //$NON-NLS-1$
-        + "\"fromRow\":" + INDEX_SCHEMA + ",\"fromCol\":" + INDEX_SCHEMA //$NON-NLS-1$ //$NON-NLS-2$
-        + ",\"toRow\":" + INDEX_SCHEMA + ",\"toCol\":" + INDEX_SCHEMA //$NON-NLS-1$ //$NON-NLS-2$
+        + "\"fromRow\":" + INDEX_SCHEMA + FROM_COL + INDEX_SCHEMA //$NON-NLS-1$
+        + TO_ROW + INDEX_SCHEMA + TO_COL + INDEX_SCHEMA
         + "},\"required\":[\"name\"],\"additionalProperties\":false}}," //$NON-NLS-1$
         + "\"columnWidths\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{" //$NON-NLS-1$
         + "\"col\":" + INDEX_SCHEMA + ",\"width\":{\"type\":\"integer\",\"minimum\":1},\"autoWidthCalculation\":{}," //$NON-NLS-1$ //$NON-NLS-2$
@@ -113,8 +119,8 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         + "\"row\":" + INDEX_SCHEMA + ",\"height\":{\"type\":\"integer\",\"minimum\":1}}," //$NON-NLS-1$ //$NON-NLS-2$
         + "\"required\":[\"row\",\"height\"]}}," //$NON-NLS-1$
         + "\"unmerges\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{" //$NON-NLS-1$
-        + "\"fromRow\":" + INDEX_SCHEMA + ",\"fromCol\":" + INDEX_SCHEMA //$NON-NLS-1$ //$NON-NLS-2$
-        + ",\"toRow\":" + INDEX_SCHEMA + ",\"toCol\":" + INDEX_SCHEMA //$NON-NLS-1$ //$NON-NLS-2$
+        + "\"fromRow\":" + INDEX_SCHEMA + FROM_COL + INDEX_SCHEMA //$NON-NLS-1$
+        + TO_ROW + INDEX_SCHEMA + TO_COL + INDEX_SCHEMA
         + "},\"required\":[\"fromRow\",\"fromCol\",\"toRow\",\"toCol\"],\"additionalProperties\":false}}," //$NON-NLS-1$
         + "\"removeAreas\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}," //$NON-NLS-1$
         + "\"renameAreas\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{" //$NON-NLS-1$
@@ -399,10 +405,10 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
             var applied = BmTransactions.write(model, "Modify form spreadsheet", (tx, monitor) -> { //$NON-NLS-1$
                 MdObject form = SpreadsheetContentTarget.formInTransaction(tx, target);
                 var scope = transactionScope(ctx, tx);
-                String refusal = vendorSupportRefusal(form, scope, target.member().formPath, fqn, "changed"); //$NON-NLS-1$
+                String refusal = vendorSupportRefusal(form, scope, target.member().formPath, fqn, CHANGED);
                 EObject owner = form.eContainer();
                 if (refusal == null && owner instanceof MdObject && !(owner instanceof Configuration))
-                    refusal = vendorSupportRefusal(owner, scope, target.member().formPath, fqn, "changed"); //$NON-NLS-1$
+                    refusal = vendorSupportRefusal(owner, scope, target.member().formPath, fqn, CHANGED);
                 if (refusal != null) throw new TemplateWriteException(refusal);
                 EObject content = SpreadsheetContentTarget.contentForm(form, fqn);
                 var info = SpreadsheetContentTarget.attribute(content, target, true);
@@ -472,7 +478,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         String fqn = MetadataTypeUtils.toCanonicalEnglishFqn(resolved.yoFallback ? resolved.fqn : normFqn);
         if (template.eIsProxy() || !(template instanceof IBmObject bm) || bm.bmGetId() == IBmObject.BM_NULL_ID)
         {
-            return TemplateReadTarget.failure("Template '" + fqn + "' is not loaded in EDT. "
+            return TemplateReadTarget.failure(TEMPLATE + fqn + "' is not loaded in EDT. "
                 + "Check that the template opens in the addressed project.");
         }
         return new TemplateReadTarget(model, bm.bmGetId(), fqn, null);
@@ -485,7 +491,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         return BmTransactions.executeAndRollback(model, "Inspect spreadsheet template", (tx, monitor) -> {
             if (!(tx.getObjectById(id) instanceof BasicTemplate template) || template.eIsProxy())
             {
-                return ToolResult.error("Template '" + fqn + "' disappeared before its content could be read. "
+                return ToolResult.error(TEMPLATE + fqn + "' disappeared before its content could be read. "
                     + "Check its FQN and retry template_content.").toJson();
             }
             return projectTemplateContent(template, fqn, params);
@@ -497,7 +503,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         if (template.getTemplateType() != TemplateType.SPREADSHEET_DOCUMENT)
         {
             var actual = template.getTemplateType();
-            return ToolResult.error("Template '" + fqn + "' is not a SpreadsheetDocument (its type is '"
+            return ToolResult.error(TEMPLATE + fqn + "' is not a SpreadsheetDocument (its type is '"
                 + (actual == null ? "unset" : actual.getName()) + "'). "
                 + "Use get_metadata_details to read TextDocument content.").toJson();
         }
@@ -559,11 +565,11 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         String normFqn, String exportFqn)
     {
         var scope = transactionScope(ctx, tx);
-        String locked = vendorSupportRefusal(template, scope, normFqn, normFqn, "changed");
+        String locked = vendorSupportRefusal(template, scope, normFqn, normFqn, CHANGED);
         EObject owner = template.eContainer();
         if (locked == null && owner instanceof MdObject && !(owner instanceof Configuration))
         {
-            locked = vendorSupportRefusal(owner, scope, exportFqn, normFqn, "changed");
+            locked = vendorSupportRefusal(owner, scope, exportFqn, normFqn, CHANGED);
         }
         if (locked != null)
         {
@@ -665,7 +671,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
                 Object object = tx.getObjectById(writeCtx.templateBmId);
                 if (!(object instanceof BasicTemplate))
                 {
-                    throw new TemplateWriteException(ToolResult.error("Template '" + normFqn
+                    throw new TemplateWriteException(ToolResult.error(TEMPLATE + normFqn
                         + "' no longer exists; re-read get_metadata_details.").toJson());
                 }
                 BasicTemplate current = (BasicTemplate)object;
@@ -679,7 +685,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
                 if (!(currentContent instanceof FileAwareTextDocument)
                     && !TemplateContentSupport.isPlaceholder(currentContent))
                 {
-                    throw new TemplateWriteException(ToolResult.error("Template '" + normFqn //$NON-NLS-1$
+                    throw new TemplateWriteException(ToolResult.error(TEMPLATE + normFqn
                         + "' has incompatible content. Create a separate TextDocument template with create_metadata.") //$NON-NLS-1$
                         .toJson());
                 }
@@ -920,7 +926,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         }
         String actual = template.getTemplateType() == null
             ? "unset" : template.getTemplateType().getName(); //$NON-NLS-1$
-        return ToolResult.error("Template '" + normFqn + "' is not a SpreadsheetDocument template " //$NON-NLS-1$ //$NON-NLS-2$
+        return ToolResult.error(TEMPLATE + normFqn + "' is not a SpreadsheetDocument template " //$NON-NLS-1$
             + "(its type is '" + actual + "'). Only a SpreadsheetDocument (print form) " //$NON-NLS-1$ //$NON-NLS-2$
             + "template can be authored with template_content.").toJson(); //$NON-NLS-1$
     }
@@ -939,7 +945,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         }
         if (!TemplateContentSupport.isPlaceholder(contentObj))
         {
-            throw new TemplateWriteException(ToolResult.error("Template '" + normFqn
+            throw new TemplateWriteException(ToolResult.error(TEMPLATE + normFqn
                 + "' has incompatible content. Create a separate SpreadsheetDocument template with create_metadata.")
                 .toJson());
         }

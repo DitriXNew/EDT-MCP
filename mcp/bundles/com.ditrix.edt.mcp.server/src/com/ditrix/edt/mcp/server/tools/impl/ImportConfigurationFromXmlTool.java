@@ -116,6 +116,10 @@ import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
  */
 public class ImportConfigurationFromXmlTool implements IMcpTool
 {
+    private static final String IMPORT_2 = "Import"; //$NON-NLS-1$
+    private static final String THE_XML_FILES_WERE_IMPORTED = "The XML files were imported into project '"; //$NON-NLS-1$
+    private static final String THE_POST_IMPORT_START_OF = ": the post-import start of project '"; //$NON-NLS-1$
+
     public static final String NAME = "import_configuration_from_xml"; //$NON-NLS-1$
 
     /** Input param: path of the source directory of XML files. */
@@ -441,11 +445,11 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             if (jobStarted)
             {
                 return ImportJobAnswers.unknownOutcome(
-                    CliReflectionErrors.toErrorMessage(e, "Import", "CLI") //$NON-NLS-1$ //$NON-NLS-2$
+                    CliReflectionErrors.toErrorMessage(e, IMPORT_2, "CLI") //$NON-NLS-1$
                         + " The import job was started and may have committed: check list_projects for project '" //$NON-NLS-1$
                         + projectName + "' before importing again.").toJson(); //$NON-NLS-1$
             }
-            return CliReflectionErrors.toErrorJson(e, "Import", "CLI"); //$NON-NLS-1$ //$NON-NLS-2$
+            return CliReflectionErrors.toErrorJson(e, IMPORT_2, "CLI"); //$NON-NLS-1$
         }
     }
 
@@ -519,7 +523,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             {
                 throw e;
             }
-            throw new MarkedFailure(CliReflectionErrors.toErrorMessage(e, "Import", "CLI"), marker.get()); //$NON-NLS-1$ //$NON-NLS-2$
+            throw new MarkedFailure(CliReflectionErrors.toErrorMessage(e, IMPORT_2, "CLI"), marker.get()); //$NON-NLS-1$
         }
         finally
         {
@@ -610,7 +614,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         }
         catch (Exception e) // NOSONAR the CLI API is reached by reflection
         {
-            String message = CliReflectionErrors.toErrorMessage(e, "Import", "CLI"); //$NON-NLS-1$ //$NON-NLS-2$
+            String message = CliReflectionErrors.toErrorMessage(e, IMPORT_2, "CLI"); //$NON-NLS-1$
             if (location != null)
             {
                 message += " Check the destination folder '" + location + "' before retrying."; //$NON-NLS-1$ //$NON-NLS-2$
@@ -948,7 +952,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             // recovery here - only the manual close/reopen is. The latch WAS released on this
             // path (see refresh()), so EDT's own watchdog may still start the project, and that is
             // stated as the secondary possibility it is, not as the thing to wait for.
-            return "The XML files were imported into project '" + projectName //$NON-NLS-1$
+            return THE_XML_FILES_WERE_IMPORTED + projectName
                 + "', but the workspace refresh failed before any start was requested: " //$NON-NLS-1$
                 + PlatformFailures.describe(outcome.failure)
                 + ". The project exists on disk and its name is taken, so do NOT re-import it; " //$NON-NLS-1$
@@ -956,7 +960,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         }
         if (outcome.phase == StartPhase.FAILED)
         {
-            return "The XML files were imported into project '" + projectName //$NON-NLS-1$
+            return THE_XML_FILES_WERE_IMPORTED + projectName
                 + "', but EDT could not be asked to start it: " //$NON-NLS-1$
                 + PlatformFailures.describe(outcome.failure)
                 + ". The project exists on disk and its name is taken, so do NOT re-run the " //$NON-NLS-1$
@@ -968,7 +972,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             // No start was ever requested here either, and the latch WAS released (see
             // abandonTheStep): the same shape as REFRESH_FAILED - the manual
             // recovery first, the watchdog as the secondary possibility.
-            return "The XML files were imported into project '" + projectName //$NON-NLS-1$
+            return THE_XML_FILES_WERE_IMPORTED + projectName
                 + "', but the start could not be scheduled: EDT's job scheduler never ran it, so " //$NON-NLS-1$
                 + "nothing has asked EDT to start the project. The project exists on disk and " //$NON-NLS-1$
                 + "its name is taken, so do NOT re-import it; close and reopen the project in " //$NON-NLS-1$
@@ -1179,7 +1183,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
                 // The body claimed the step after all: it is running and owns the latch.
                 throw e;
             }
-            Log.error(NAME + ": the post-import start of project '" + projectName //$NON-NLS-1$
+            Log.error(NAME + THE_POST_IMPORT_START_OF + projectName
                 + "' could not be scheduled; the step was abandoned and releasing the import " //$NON-NLS-1$
                 + "latch was attempted.", e); //$NON-NLS-1$
             return abandoned;
@@ -1399,7 +1403,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Log.error(NAME + ": the post-import start of project '" + projectName //$NON-NLS-1$
+            Log.error(NAME + THE_POST_IMPORT_START_OF + projectName
                 + "' was never scheduled, and releasing the import latch afterwards failed too; " //$NON-NLS-1$
                 + "the project stays unstarted - and EDT starts no other project either - until " //$NON-NLS-1$
                 + "it is closed and reopened in EDT.", e); //$NON-NLS-1$
@@ -1508,7 +1512,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         {
             step = "while asking EDT to start it"; //$NON-NLS-1$
         }
-        return NAME + ": the post-import start of project '" + projectName + "' failed " + step //$NON-NLS-1$ //$NON-NLS-2$
+        return NAME + THE_POST_IMPORT_START_OF + projectName + "' failed " + step //$NON-NLS-1$
             + ", AFTER the " + (budgetMs / 1000L) + "-second wait had already answered the caller " //$NON-NLS-1$ //$NON-NLS-2$
             + "with 'state: importing'. That answer told the caller to poll list_projects for a " //$NON-NLS-1$
             + "project that may now never start; if it does not, close and reopen the project in " //$NON-NLS-1$

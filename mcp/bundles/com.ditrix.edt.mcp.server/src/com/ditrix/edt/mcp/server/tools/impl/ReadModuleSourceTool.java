@@ -44,6 +44,8 @@ import com.ditrix.edt.mcp.server.utils.Refusals;
  */
 public class ReadModuleSourceTool implements IMcpTool
 {
+    private static final String READ_MODULE_SOURCE_INTERCEPTION_FOOTER = "read_module_source: interception footer unavailable: "; //$NON-NLS-1$
+
     public static final String NAME = "read_module_source"; //$NON-NLS-1$
 
     private static final String START_LINE = "startLine"; //$NON-NLS-1$
@@ -299,14 +301,14 @@ public class ReadModuleSourceTool implements IMcpTool
                         ? "waiting was interrupted" //$NON-NLS-1$
                         : "the UI thread did not respond within " //$NON-NLS-1$
                             + INTERCEPTION_FOOTER_TIMEOUT_SECONDS + " seconds"; //$NON-NLS-1$
-                    Log.warning("read_module_source: interception footer unavailable: " //$NON-NLS-1$
+                    Log.warning(READ_MODULE_SOURCE_INTERCEPTION_FOOTER
                         + reason + "; returning the source without it"); //$NON-NLS-1$
                     return null;
                 }
                 RuntimeException taskFailure = failure.get();
                 if (taskFailure != null)
                 {
-                    Log.warning("read_module_source: interception footer unavailable: " //$NON-NLS-1$
+                    Log.warning(READ_MODULE_SOURCE_INTERCEPTION_FOOTER
                         + taskFailure.getMessage());
                 }
                 return result;
@@ -314,12 +316,12 @@ public class ReadModuleSourceTool implements IMcpTool
         }
         catch (RuntimeException e)
         {
-            Log.warning("read_module_source: interception footer unavailable: " + e.getMessage()); //$NON-NLS-1$
+            Log.warning(READ_MODULE_SOURCE_INTERCEPTION_FOOTER + e.getMessage());
         }
         RuntimeException taskFailure = failure.get();
         if (taskFailure != null)
         {
-            Log.warning("read_module_source: interception footer unavailable: " //$NON-NLS-1$
+            Log.warning(READ_MODULE_SOURCE_INTERCEPTION_FOOTER
                 + taskFailure.getMessage());
         }
         return ref.get();

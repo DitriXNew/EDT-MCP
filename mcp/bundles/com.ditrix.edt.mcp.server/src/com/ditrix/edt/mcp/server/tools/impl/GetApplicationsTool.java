@@ -38,6 +38,10 @@ import com.google.gson.JsonObject;
  */
 public class GetApplicationsTool implements IMcpTool
 {
+    private static final String UPDATE_STATE = "updateState"; //$NON-NLS-1$
+    private static final String UPDATE_STATE_DESCRIPTION = "updateStateDescription"; //$NON-NLS-1$
+    private static final String UPDATE_STATE_ERROR = "updateStateError"; //$NON-NLS-1$
+
     public static final String NAME = "get_applications"; //$NON-NLS-1$
 
     /** Output key: array of applications (infobases) for the project. */
@@ -534,9 +538,9 @@ public class GetApplicationsTool implements IMcpTool
                 }
                 return;
             }
-            appObj.addProperty("updateState", "UNKNOWN"); //$NON-NLS-1$ //$NON-NLS-2$
-            appObj.addProperty("updateStateDescription", UNKNOWN_STATE_DESCRIPTION); //$NON-NLS-1$
-            appObj.addProperty("updateStateError", unknownReason != null //$NON-NLS-1$
+            appObj.addProperty(UPDATE_STATE, "UNKNOWN"); //$NON-NLS-1$
+            appObj.addProperty(UPDATE_STATE_DESCRIPTION, UNKNOWN_STATE_DESCRIPTION);
+            appObj.addProperty(UPDATE_STATE_ERROR, unknownReason != null
                 ? unknownReason : "the update-state read produced no answer for this application"); //$NON-NLS-1$
         }
     }
@@ -586,26 +590,26 @@ public class GetApplicationsTool implements IMcpTool
             ApplicationUpdateState updateState = appManager.getUpdateState(app);
             if (updateState != null)
             {
-                stateObj.addProperty("updateState", updateState.name()); //$NON-NLS-1$
+                stateObj.addProperty(UPDATE_STATE, updateState.name());
 
                 // Add human-readable description
                 String stateDescription = getUpdateStateDescription(updateState);
-                stateObj.addProperty("updateStateDescription", stateDescription); //$NON-NLS-1$
+                stateObj.addProperty(UPDATE_STATE_DESCRIPTION, stateDescription);
             }
             else
             {
-                stateObj.addProperty("updateState", "UNKNOWN"); //$NON-NLS-1$ //$NON-NLS-2$
-                stateObj.addProperty("updateStateDescription", //$NON-NLS-1$
+                stateObj.addProperty(UPDATE_STATE, "UNKNOWN"); //$NON-NLS-1$
+                stateObj.addProperty(UPDATE_STATE_DESCRIPTION,
                     UNKNOWN_STATE_DESCRIPTION);
-                stateObj.addProperty("updateStateError", //$NON-NLS-1$
+                stateObj.addProperty(UPDATE_STATE_ERROR,
                     "EDT reported no update state for this application"); //$NON-NLS-1$
             }
         }
         catch (ApplicationException e)
         {
             Log.error("Error getting update state for application: " + app.getId(), e); //$NON-NLS-1$
-            stateObj.addProperty("updateState", "ERROR"); //$NON-NLS-1$ //$NON-NLS-2$
-            stateObj.addProperty("updateStateError", e.getMessage()); //$NON-NLS-1$
+            stateObj.addProperty(UPDATE_STATE, "ERROR"); //$NON-NLS-1$
+            stateObj.addProperty(UPDATE_STATE_ERROR, e.getMessage());
         }
         return stateObj;
     }

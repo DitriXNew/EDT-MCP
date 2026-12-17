@@ -43,6 +43,9 @@ import com.ditrix.edt.mcp.server.utils.Refusals;
  */
 public class SetBreakpointTool implements IMcpTool
 {
+    private static final String CONDITION_APPLIED = "conditionApplied"; //$NON-NLS-1$
+    private static final String HIT_COUNT_APPLIED = "hitCountApplied"; //$NON-NLS-1$
+
     public static final String NAME = "set_breakpoint"; //$NON-NLS-1$
 
     private static final long PROJECT_READY_TIMEOUT_SECONDS = 45;
@@ -106,8 +109,8 @@ public class SetBreakpointTool implements IMcpTool
             .stringProperty(KEY_CONDITION, "Configured BSL condition; omitted when unset") //$NON-NLS-1$
             .integerProperty(KEY_HIT_COUNT, "Configured positive hit count; omitted when unset") //$NON-NLS-1$
             .stringProperty(KEY_HIT_CONDITION, "Configured hit-count comparison; omitted when hitCount is unset") //$NON-NLS-1$
-            .booleanProperty("conditionApplied", "Whether a requested condition was applied") //$NON-NLS-1$ //$NON-NLS-2$
-            .booleanProperty("hitCountApplied", "Whether a requested hit count was applied") //$NON-NLS-1$ //$NON-NLS-2$
+            .booleanProperty(CONDITION_APPLIED, "Whether a requested condition was applied") //$NON-NLS-1$
+            .booleanProperty(HIT_COUNT_APPLIED, "Whether a requested hit count was applied") //$NON-NLS-1$
             .stringProperty("configurationFallback", //$NON-NLS-1$
                 "Marker attributes written because native EDT setter methods were absent") //$NON-NLS-1$
             .integerArrayProperty("breakpointIds", //$NON-NLS-1$
@@ -740,7 +743,7 @@ public class SetBreakpointTool implements IMcpTool
                 {
                     res.put(KEY_CONDITION, condition);
                 }
-                res.put("conditionApplied", true); //$NON-NLS-1$
+                res.put(CONDITION_APPLIED, true);
             }
             if (hitCountProvided)
             {
@@ -749,7 +752,7 @@ public class SetBreakpointTool implements IMcpTool
                     res.put(KEY_HIT_COUNT, hitCount)
                         .put(KEY_HIT_CONDITION, hitCondition);
                 }
-                res.put("hitCountApplied", true); //$NON-NLS-1$
+                res.put(HIT_COUNT_APPLIED, true);
             }
         }
         // OUTSIDE the applied branch: a mixed set aggregates to "not applied", and the native
@@ -766,11 +769,11 @@ public class SetBreakpointTool implements IMcpTool
             res.put("degraded", true); //$NON-NLS-1$
             if (conditionProvided)
             {
-                res.put("conditionApplied", false); //$NON-NLS-1$
+                res.put(CONDITION_APPLIED, false);
             }
             if (hitCountProvided)
             {
-                res.put("hitCountApplied", false); //$NON-NLS-1$
+                res.put(HIT_COUNT_APPLIED, false);
             }
             res.put("warning", degradedWarning("created".equals(action), markerOnly, //$NON-NLS-1$ //$NON-NLS-2$
                 reconciled.size(), conditionProvided, hitCountProvided));

@@ -25,6 +25,11 @@ import com.ditrix.edt.mcp.server.utils.techlog.TechLogReader;
 /** Read-only technological-log reference, aggregate and occurrence navigation. */
 public class GetTechLogTool implements IMcpTool
 {
+    private static final String SUMMARY = "summary";
+    private static final String DETAILS = "details";
+    private static final String CHAIN = "chain";
+    private static final String EVENTS = "events";
+
     public static final String NAME = "get_tech_log";
     @Override public String getName() { return NAME; }
     @Override public String getDescription()
@@ -35,7 +40,7 @@ public class GetTechLogTool implements IMcpTool
     @Override public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .enumProperty("mode", "Default summary; describe needs no path.", "describe", "summary", "details", "chain", "events")
+            .enumProperty("mode", "Default summary; describe needs no path.", "describe", SUMMARY, DETAILS, CHAIN, EVENTS)
             .stringProperty("path", "Absolute JSON .log/.log.zip file or directory; required except describe.")
             .stringProperty("event", "Event reference in describe, exact event filter in events.")
             .stringProperty("property", "Property reference in describe; property name for contains in events.")
@@ -61,7 +66,7 @@ public class GetTechLogTool implements IMcpTool
         String warning = TechLogCapture.user().warning();
         try
         {
-            String mode = value(JsonUtils.extractStringArgument(params, "mode"), "summary");
+            String mode = value(JsonUtils.extractStringArgument(params, "mode"), SUMMARY);
             String path = JsonUtils.extractStringArgument(params, "path");
             String event = JsonUtils.extractStringArgument(params, "event");
             String property = JsonUtils.extractStringArgument(params, "property");
@@ -81,27 +86,27 @@ public class GetTechLogTool implements IMcpTool
             if (mode.equals("describe"))
             {
                 List<String> categories = new ArrayList<>(), ids = new ArrayList<>();
-                if (present(event)) { categories.add("events"); ids.add(event); }
+                if (present(event)) { categories.add(EVENTS); ids.add(event); }
                 if (present(property)) { categories.add("properties"); ids.add(property); }
                 if (present(profile)) { categories.add("profiles"); ids.add(profile); }
                 if (present(problem)) { categories.add("problems"); ids.add(problem); }
                 if (ids.size() > 1) throw new IllegalArgumentException("describe accepts one of event, property, profile, problem; call it separately for each entry.");
                 return warning + TechLogKnowledge.describe(ids.isEmpty() ? "" : categories.get(0), ids.isEmpty() ? "" : ids.get(0));
             }
-            if (!List.of("summary", "details", "chain", "events").contains(mode))
+            if (!List.of(SUMMARY, DETAILS, CHAIN, EVENTS).contains(mode))
                 throw new IllegalArgumentException("Unknown mode '" + mode + "'; use describe, summary, details, chain or events.");
             if (!present(path)) throw new IllegalArgumentException("path is required for " + mode + "; pass an absolute JSON log file/directory or use mode=describe.");
             var index = TechLogReader.read(WorkspacePaths.requireAllowed(Path.of(path), "path"), mb, seconds, from, to);
-            if (mode.equals("summary")) return warning + TechLogAnalysis.summary(index, limit, offset);
+            if (mode.equals(SUMMARY)) return warning + TechLogAnalysis.summary(index, limit, offset);
             String header = warning + TechLogAnalysis.header(index) + "\n";
             try (var reads = new TechLogReader.ReadSession(mb, seconds))
             {
-                if (mode.equals("details"))
+                if (mode.equals(DETAILS))
                 {
                     if (!present(groupId)) throw new IllegalArgumentException("groupId is required in details; get it from summary for the same path and filters.");
                     return header + TechLogEventTable.renderEvents(TechLogAnalysis.details(index, groupId), limit, offset, reads);
                 }
-                if (mode.equals("chain"))
+                if (mode.equals(CHAIN))
                 {
                     if (!present(occurrenceId)) throw new IllegalArgumentException("occurrenceId is required in chain; get it from details or events.");
                     var chain = TechLogAnalysis.chain(index, occurrenceId);

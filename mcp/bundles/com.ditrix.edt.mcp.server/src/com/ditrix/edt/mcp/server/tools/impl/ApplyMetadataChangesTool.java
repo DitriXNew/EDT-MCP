@@ -25,6 +25,10 @@ import com.google.gson.JsonParser;
  */
 public class ApplyMetadataChangesTool implements IMcpTool
 {
+    private static final String OPERATIONS = "operations"; //$NON-NLS-1$
+    private static final String CONFIRM = "confirm"; //$NON-NLS-1$
+    private static final String EXPECTED_HASH = "expectedHash"; //$NON-NLS-1$
+
     /** The tool name. */
     public static final String NAME = MetadataBatchRunner.NAME;
 
@@ -52,15 +56,15 @@ public class ApplyMetadataChangesTool implements IMcpTool
     {
         String schema = JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME, "EDT project name (required). One project per batch.", true) //$NON-NLS-1$
-            .objectArrayProperty("operations", //$NON-NLS-1$
+            .objectArrayProperty(OPERATIONS,
                 "Steps in run order, 1.." + MetadataChangeBatch.MAX_STEPS + " (required). Each: {action:'create'|" //$NON-NLS-1$ //$NON-NLS-2$
                     + "'modify'|'delete', ...}; the other keys are that tool's own arguments as in a direct call, " //$NON-NLS-1$
                     + "without projectName/confirm/expectedHash/waitForReadySeconds.", //$NON-NLS-1$
                 true)
-            .booleanProperty("confirm", //$NON-NLS-1$
+            .booleanProperty(CONFIRM,
                 "With a delete step: false/omitted = preview only, true = run (needs expectedHash). Without one the " //$NON-NLS-1$
                     + "batch runs at once; false asks for a dry check.") //$NON-NLS-1$
-            .stringProperty("expectedHash", //$NON-NLS-1$
+            .stringProperty(EXPECTED_HASH,
                 "The preview's contentHash; required with confirm=true when a delete step is present.") //$NON-NLS-1$
             .integerProperty(WriteReadinessWait.KEY,
                 "Per step: wait up to this many seconds (0.." + MetadataBatchRunner.MAX_READY_SECONDS //$NON-NLS-1$
@@ -72,7 +76,7 @@ public class ApplyMetadataChangesTool implements IMcpTool
                     + "batch, it returns the jobId.", 0, WriteReadinessWait.MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();
         JsonObject object = JsonParser.parseString(schema).getAsJsonObject();
-        JsonObject operations = object.getAsJsonObject("properties").getAsJsonObject("operations"); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject operations = object.getAsJsonObject("properties").getAsJsonObject(OPERATIONS); //$NON-NLS-1$
         operations.addProperty("minItems", 1); //$NON-NLS-1$
         operations.addProperty("maxItems", MetadataChangeBatch.MAX_STEPS); //$NON-NLS-1$
         JsonObject item = JsonParser.parseString(JsonSchemaBuilder.object()
@@ -135,9 +139,9 @@ public class ApplyMetadataChangesTool implements IMcpTool
         // Every declared parameter is read here by its own name; the runner takes the normalised request.
         Map<String, String> request = new LinkedHashMap<>();
         copy(request, McpKeys.PROJECT_NAME, params.get(McpKeys.PROJECT_NAME));
-        copy(request, "operations", params.get("operations")); //$NON-NLS-1$ //$NON-NLS-2$
-        copy(request, "confirm", params.get("confirm")); //$NON-NLS-1$ //$NON-NLS-2$
-        copy(request, "expectedHash", params.get("expectedHash")); //$NON-NLS-1$ //$NON-NLS-2$
+        copy(request, OPERATIONS, params.get(OPERATIONS));
+        copy(request, CONFIRM, params.get(CONFIRM));
+        copy(request, EXPECTED_HASH, params.get(EXPECTED_HASH));
         copy(request, "waitForReadySeconds", params.get("waitForReadySeconds")); //$NON-NLS-1$ //$NON-NLS-2$
         copy(request, "waitSeconds", params.get("waitSeconds")); //$NON-NLS-1$ //$NON-NLS-2$
         return MetadataBatchRunner.execute(request);
