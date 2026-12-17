@@ -143,8 +143,8 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         refreshBreaker();
         var startup = queryStartup.get();
         return "builtin; model " + descriptor.model() + "; revision " + descriptor.revision()
-            + "; file " + store.model()
-            + "; fingerprint " + hashes.get(store.model()) + (verified ? " (verified)" : " (expected)")
+            + "; file " + store.modelFile()
+            + "; fingerprint " + hashes.get(store.modelFile()) + (verified ? " (verified)" : " (expected)")
             + "; sidecar " + (breaker == null ? state : "breaker open: " + breaker)
             + "; bulk " + bulk.phase() + "; query " + (startup != null && !startup.isDone() ? "starting" : query.phase())
             + (bulkDevice.isEmpty() ? "" : "; bulk device " + bulkDevice)
@@ -604,14 +604,14 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         // Until validated, auto may be running DirectML: its crash or timeout is a fallback, not a strike.
         slot.autoConfiguring = slot == bulk && windows && "auto".equals(requested);
         var info = slot.process.get().call("configure", Map.ofEntries(
-            Map.entry("model_path", store.directory.toString()), Map.entry("model_file", store.model()),
+            Map.entry("model_path", store.directory.toString()), Map.entry("model_file", store.modelFile()),
             Map.entry("max_length", 512), Map.entry("truncate_dim", descriptor.truncateDim()),
             Map.entry("sessions", pool), Map.entry("intra_threads", threads), Map.entry("micro_batch", batch),
             Map.entry("query_prefix", ""), Map.entry("document_prefix", ""), Map.entry("device", requested)),
             Duration.ofMinutes(3), stop);
         try {
             if (!info.get("configured").getAsBoolean()
-                || !hashes.get(store.model()).equals(info.get("model_fingerprint").getAsString())
+                || !hashes.get(store.modelFile()).equals(info.get("model_fingerprint").getAsString())
                 || info.get("model_dim").getAsInt() != ProviderDescriptor.USER2.outputDim()
                 || info.get("dim").getAsInt() != descriptor.outputDim() || info.get("max_length").getAsInt() != 512
                 || !info.get("query_prefix").getAsString().isEmpty()

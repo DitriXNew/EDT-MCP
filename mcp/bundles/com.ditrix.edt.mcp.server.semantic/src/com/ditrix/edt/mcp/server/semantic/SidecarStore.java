@@ -56,9 +56,9 @@ final class SidecarStore {
         }
         if (asset.sha256().equals(verifiedArchiveHash)) { return expectedFiles; }
         var hashes = new TreeMap<String, String>();
-        walkArchive(archive, windows, (name, directory, input, size) -> {
+        walkArchive(archive, windows, (name, isDirectory, input, size) -> {
             entry(this.directory, name);
-            if (!directory && hashes.putIfAbsent(name, digest(input, size)) != null) {
+            if (!isDirectory && hashes.putIfAbsent(name, digest(input, size)) != null) {
                 throw new IOException("Duplicate sidecar archive entry: " + name);
             }
         });
@@ -312,7 +312,7 @@ final class SidecarStore {
         }
     }
 
-    private static final String SEMVER = "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)";
+    private static final String SEMVER = "(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)";
 
     private void cleanup(Consumer<String> progress) {
         Path version = directory.getParent(), root = version.getParent();

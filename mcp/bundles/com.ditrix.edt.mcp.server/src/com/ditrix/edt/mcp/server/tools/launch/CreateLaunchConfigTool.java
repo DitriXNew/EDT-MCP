@@ -11,9 +11,9 @@ import java.net.URI;
 import java.net.UnknownHostException;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
@@ -354,7 +354,7 @@ public class CreateLaunchConfigTool implements IMcpTool
             () -> createBoundAttach(projectName, applicationId, name, alias, url));
     }
 
-    static String withAttachCreationGuard(String projectName, Function<String, String> checkoutReloadCheck,
+    static String withAttachCreationGuard(String projectName, UnaryOperator<String> checkoutReloadCheck,
         Supplier<String> create)
     {
         if (!BranchBindingLock.tryLock())
@@ -521,7 +521,7 @@ public class CreateLaunchConfigTool implements IMcpTool
         }
         // URI accepts brackets only for IPv6 literals. Limit IPv4 to dotted decimal and
         // exclude IPv6 zone ids so only numeric addresses reach getByName, without DNS.
-        return host != null && (host.matches("[0-9]{1,3}(?:\\.[0-9]{1,3}){3}") //$NON-NLS-1$
+        return host != null && (host.matches("\\d{1,3}(?:\\.\\d{1,3}){3}") //$NON-NLS-1$
             || (host.startsWith("[") && host.indexOf('%') < 0)) //$NON-NLS-1$
             && InetAddress.getByName(host).isLoopbackAddress();
     }

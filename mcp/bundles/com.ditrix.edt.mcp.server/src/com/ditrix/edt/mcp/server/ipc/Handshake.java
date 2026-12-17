@@ -26,7 +26,7 @@ public final class Handshake
      */
     public record Admission(boolean passes, String answer)
     {
-        private static final Admission PASSES = new Admission(true, null);
+        private static final Admission ADMITTED = new Admission(true, null);
         private static final Admission UNANSWERED = new Admission(false, null);
 
         private static Admission refused(JsonRpcRequest message, String refusal)
@@ -54,7 +54,7 @@ public final class Handshake
                 return Admission.refused(message, McpConstants.REFUSAL_ALREADY_INITIALIZED);
             }
             initializeReceived = true;
-            return Admission.PASSES;
+            return Admission.ADMITTED;
         }
         if (McpConstants.METHOD_INITIALIZED.equals(method))
         {
@@ -63,7 +63,7 @@ public final class Handshake
         }
         if (initialized || McpConstants.METHOD_PING.equals(method))
         {
-            return Admission.PASSES;
+            return Admission.ADMITTED;
         }
         return message.isNotification() ? Admission.UNANSWERED
             : Admission.refused(message, McpConstants.REFUSAL_NOT_INITIALIZED);

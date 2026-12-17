@@ -90,9 +90,9 @@ final class TagMenuSelection
         private void addProject(int tagIndex, TagService tagService, IProject project, List<String> fqns, String tagName) {
             // Track the minimum storage index (for hotkey display)
             // Use 1-based index (1-10), convert 10 to 0 for display
-            int hotkeyIndex = tagIndex + 1;
-            if (hotkeyIndex <= 10 && (this.hotkeyIndex == -1 || hotkeyIndex < this.hotkeyIndex)) {
-                this.hotkeyIndex = hotkeyIndex;
+            int storageIndex = tagIndex + 1;
+            if (storageIndex <= 10 && (hotkeyIndex == -1 || storageIndex < hotkeyIndex)) {
+                hotkeyIndex = storageIndex;
             }
 
             for (String fqn : fqns) {

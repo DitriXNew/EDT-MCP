@@ -121,7 +121,7 @@ public final class WriteScope
     private final Map<String, Set<String>> exportedTopObjects = new LinkedHashMap<>();
 
     /** A mutation boundary returned successfully, even if its project is not known here. */
-    // Volatile because a bounded UI-thread call can return while SWT is still finishing the work;
+    // Volatile because a bounded UI-thread call can return while SWT is still finishing the work,
     // the caller must observe a commit that the UI thread recorded before the timeout response.
     private volatile boolean mutationCommitted;
 
@@ -526,7 +526,7 @@ public final class WriteScope
         {
             return MutationMarkers.markErrorWithUnknownMutationOutcome(result);
         }
-        // An opaque platform extension point may throw without saying whether it rolled back;
+        // An opaque platform extension point may throw without saying whether it rolled back,
         // preserve that distinction on the wire while still forcing callers to reset before
         // trusting the model.
         return undeterminableFallback.get() != null

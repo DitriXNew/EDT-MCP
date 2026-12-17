@@ -767,7 +767,7 @@ public class WriteModuleSourceTool implements IMcpTool
 
         // The refusals have passed, so the marker observation - listening since the call began - takes its
         // baseline now. Everything that can wait is done here, before any rule is taken: a build or validation an
-        // earlier save left behind is waited for (bounded; the build needs the workspace lock) and the markers
+        // earlier save left behind is waited for - bounded, the build needs the workspace lock - and the markers
         // before the write, the base of newMarkers, are read (bounded, on a job of its own). Under the modify rule
         // the baseline is only CONFIRMED, without waiting: when the module or the workspace moved since the read
         // it is unknown and newMarkers is not offered. On the SWT thread, and with awaitMarkers=false, nothing is

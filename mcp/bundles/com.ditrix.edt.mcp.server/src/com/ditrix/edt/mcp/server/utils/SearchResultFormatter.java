@@ -9,7 +9,7 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 
@@ -65,11 +65,11 @@ public final class SearchResultFormatter
 
     private final String fenceLanguage;
     private final String addressLabel;
-    private final Function<String, String> addressOf;
+    private final UnaryOperator<String> addressOf;
     private final boolean failClosedWhenIncomplete;
 
     private SearchResultFormatter(String fenceLanguage, String addressLabel,
-        Function<String, String> addressOf, boolean failClosedWhenIncomplete)
+        UnaryOperator<String> addressOf, boolean failClosedWhenIncomplete)
     {
         this.fenceLanguage = fenceLanguage;
         this.addressLabel = addressLabel;
@@ -97,7 +97,7 @@ public final class SearchResultFormatter
      * @return the formatter
      */
     public static SearchResultFormatter withAddress(String fenceLanguage, String addressLabel,
-        Function<String, String> addressOf)
+        UnaryOperator<String> addressOf)
     {
         return new SearchResultFormatter(fenceLanguage, addressLabel, addressOf, true);
     }

@@ -84,7 +84,7 @@ final class ScalarArguments
     static String checkNumber(String path, String type, JsonObject schema, JsonElement value,
         List<String> problems)
     {
-        boolean integral = ArgumentSchema.INTEGER.equals(type);
+        boolean integral = ArgumentSchema.INTEGER_TYPE.equals(type);
         Number number = topLevelNumber(value, integral);
         if (number == null)
         {

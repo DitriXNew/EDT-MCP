@@ -33,7 +33,7 @@ public final class XdtoModification
     //
     // An XDTOPackage member (an ObjectType or a Property, package-global or nested in an ObjectType) is
     // modified through the SAME 'properties' surface as an ordinary mdclass member, but with an XDTO-
-    // specific vocabulary applied by XdtoWriter (open/abstract/mixed/ordered/sequenced for an ObjectType;
+    // specific vocabulary applied by XdtoWriter (open/abstract/mixed/ordered/sequenced for an ObjectType,
     // type/ref/lowerBound/upperBound/nillable/fixed/default for a Property) - not the generic
     // MetadataPropertyIntrospector reflection path (an XDTO Property/ObjectType is not an MdObject).
     // The Package is a transient @ExternalProperty, materialized and attached via

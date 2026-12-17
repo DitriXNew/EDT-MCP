@@ -1201,7 +1201,7 @@ public class GetComparisonNodeTool implements IMcpTool
         {
             ComparisonEngine engine = ComparisonEngine.attached().orElse(null);
             // LEASED for the whole read. The registry's idle sweep measures idleness from the last
-            // LOOKUP, and a node expansion is one lookup followed by an arbitrarily long BM read;
+            // LOOKUP, and a node expansion is one lookup followed by an arbitrarily long BM read,
             // without the lease a comparison whose read outlasts the idle TTL would be ended
             // underneath the transaction walking it. The lease also carries the handle, so
             // liveness is asked once instead of twice with two answers that can disagree.

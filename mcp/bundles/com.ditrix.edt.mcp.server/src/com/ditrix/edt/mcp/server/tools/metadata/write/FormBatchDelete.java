@@ -57,13 +57,13 @@ public final class FormBatchDelete
         try
         {
             String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
-            DeleteProject ctx = service.resolveDeleteProject(projectName, batch.operations.get(0).fqn);
+            DeleteProject ctx = service.resolveDeleteProject(projectName, batch.deletions.get(0).fqn);
             if (ctx.hasError())
             {
                 return unchangedBatchError(ctx.error);
             }
             FormElementWriter.FormEditContext fctx = FormElementWriter.resolveForEdit(ctx.project,
-                ctx.scope, batch.operations.get(0).ref.formPath,
+                ctx.scope, batch.deletions.get(0).ref.formPath,
                 "Form not found. Use get_metadata_details to find the form before previewing operations.");
             Version version = platformVersionOf(ctx);
             List<Map<String, Object>> preview = FormElementWriter.readEditableForm(fctx, "DeleteFormBatchPreflight",
@@ -83,10 +83,10 @@ public final class FormBatchDelete
                     .toJson();
             }
             ConsentPreview consent = new ConsentPreview("Delete form members",
-                "Removes the listed members and their contained descendants from " + batch.operations.get(0).ref.formPath
+                "Removes the listed members and their contained descendants from " + batch.deletions.get(0).ref.formPath
                     + ". External references are not rewritten.", preview.stream().mapToInt(item ->
                         1 + ((List<?>)item.get("descendants")).size()).sum(),
-                batch.operations.stream().map(op -> op.fqn).toList());
+                batch.deletions.stream().map(op -> op.fqn).toList());
             String result = service.deleteWithConsent(consent, () -> performFormBatch(fctx, batch, version, preview));
             return classifyBatchOutcome(result);
         }
@@ -116,7 +116,7 @@ public final class FormBatchDelete
     {
         List<Map<String, Object>> items = new ArrayList<>();
         List<EObject> targets = new ArrayList<>();
-        for (MetadataDeleteBatch.Operation op : batch.operations)
+        for (MetadataDeleteBatch.Operation op : batch.deletions)
         {
             boolean handler = FormKindTokens.isHandlerToken(op.ref.kindToken);
             EObject target = FormMemberTarget.resolveFormTarget(formModel, op.ref, handler);
@@ -164,8 +164,8 @@ public final class FormBatchDelete
                 if (left != null && right != null && (left == right
                     || EcoreUtil.isAncestor(left, right) || EcoreUtil.isAncestor(right, left)))
                 {
-                    batch.error(batch.operations.get(j).index, "dependsOnPriorOperation",
-                        "Targets overlap with operation " + batch.operations.get(i).index
+                    batch.error(batch.deletions.get(j).index, "dependsOnPriorOperation",
+                        "Targets overlap with operation " + batch.deletions.get(i).index
                             + ". Keep only the containing target (or remove the duplicate) and preview again.");
                 }
             }
@@ -245,7 +245,7 @@ public final class FormBatchDelete
     /** Uses the same member writer as the single-item delete, inside the caller's one transaction. */
     public static void removeFormBatchTargets(EObject formModel, MetadataDeleteBatch batch)
     {
-        for (MetadataDeleteBatch.Operation op : batch.operations)
+        for (MetadataDeleteBatch.Operation op : batch.deletions)
         {
             try
             {

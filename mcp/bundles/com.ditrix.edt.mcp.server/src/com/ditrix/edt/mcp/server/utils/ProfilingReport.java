@@ -14,7 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.function.Function;
+import java.util.function.ToDoubleFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -447,11 +447,11 @@ public final class ProfilingReport
         List<IMethodCompareResult> methods = comparison.getMethodsCompareResults();
         List<IMethodCompareResult> matched = methods.stream().filter(m -> !(m instanceof IUnmatchedCompareResult))
             .filter(m -> matches(compareModule(m, m.getProject()), module) && matches(resolvedText(m.getMethodName()), method)).toList();
-        Function<IMethodCompareResult, Double> delta = m -> (m.getPureTime(CompareSide.COMPARED) - (double)m.getPureTime(CompareSide.BASE)) / 1_000_000;
+        ToDoubleFunction<IMethodCompareResult> delta = m -> (m.getPureTime(CompareSide.COMPARED) - (double)m.getPureTime(CompareSide.BASE)) / 1_000_000;
         for (boolean slowed : List.of(true, false))
         {
-            List<IMethodCompareResult> ranked = matched.stream().filter(m -> slowed ? delta.apply(m) > 0 : delta.apply(m) < 0)
-                .sorted(slowed ? Comparator.comparing(delta).reversed() : Comparator.comparing(delta)).toList();
+            List<IMethodCompareResult> ranked = matched.stream().filter(m -> slowed ? delta.applyAsDouble(m) > 0 : delta.applyAsDouble(m) < 0)
+                .sorted(slowed ? Comparator.comparingDouble(delta).reversed() : Comparator.comparingDouble(delta)).toList();
             out.append("\n## Top ").append(slowed ? "slowed-down" : "sped-up").append(" methods by absolute own-time change")
                 .append(count(Math.min(top, ranked.size()), ranked.size(), "Increase top, narrow filters, or compare exported measurements."))
                 .append(MarkdownUtils.tableHeader("Module", "Method", "Base pure ms", "Compared pure ms", "Change"));

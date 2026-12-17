@@ -321,8 +321,8 @@ public class SidecarStoreTest {
         assertTrue(ModelStore.GPU_MIRROR.endsWith("/" + ModelStore.GPU_MODEL_RELEASE_TAG));
         assertNotEquals(ModelStore.MIRROR, ModelStore.GPU_MIRROR);
         Path models = temp.newFolder().toPath();
-        assertEquals(ModelStore.MODEL, new ModelStore(models, false, "x", HttpClient.newHttpClient(), ModelStore.ASSETS).model());
-        assertEquals(ModelStore.GPU_MODEL, new ModelStore(models, false, "x", HttpClient.newHttpClient(), ModelStore.GPU_ASSETS).model());
+        assertEquals(ModelStore.MODEL, new ModelStore(models, false, "x", HttpClient.newHttpClient(), ModelStore.ASSETS).modelFile());
+        assertEquals(ModelStore.GPU_MODEL, new ModelStore(models, false, "x", HttpClient.newHttpClient(), ModelStore.GPU_ASSETS).modelFile());
         // Over an installed CPU bundle, the GPU bundle downloads only its graph.
         var cpu = new ArrayList<ModelStore.Asset>();
         for (String name : List.of("model-int8.onnx", "tokenizer.json")) {

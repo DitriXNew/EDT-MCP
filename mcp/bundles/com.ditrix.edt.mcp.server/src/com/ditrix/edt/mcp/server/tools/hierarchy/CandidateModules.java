@@ -160,7 +160,7 @@ public final class CandidateModules
             srcFolder.accept(res -> {
                 if (expired.getAsBoolean())
                 {
-                    // Returning false only prunes this subtree, so the visitor keeps being called;
+                    // Returning false only prunes this subtree, so the visitor keeps being called, and
                     // the flag is what makes the shortfall visible to the caller.
                     scan.cutShort = true;
                     return false;

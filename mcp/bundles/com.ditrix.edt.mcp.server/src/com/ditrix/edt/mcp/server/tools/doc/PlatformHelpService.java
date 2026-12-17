@@ -296,7 +296,7 @@ public final class PlatformHelpService
         // the readable tail (the referenced name), drop the bookkeeping. ONLY that shape: braces
         // also carry real content the documentation means literally, such as the XDTO namespace
         // {http://v8.1c.ru/8.1/xdto} or a quantifier like {3,5}, which must survive verbatim.
-        text = text.replaceAll("\\{[\\p{L}]+:[^{}]*;\\s*([^{};]+)\\}", "$1"); //$NON-NLS-1$ //$NON-NLS-2$
+        text = text.replaceAll("\\{\\p{L}++:(?:[^{};]*+;)++(?:\\s++(?=[^\\s{};])|(?:\\s(?=\\s))*+)([^{};]++)\\}", "$1"); //$NON-NLS-1$ //$NON-NLS-2$
         text = text.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
             .replace("&quot;", "\"").replace("&amp;", "&"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         text = text.replaceAll("\\s+", " ").trim(); //$NON-NLS-1$ //$NON-NLS-2$

@@ -29,7 +29,7 @@ public final class MetadataDeleteBatch
     private static final Set<String> KEYS = Set.of("projectName", OPERATIONS, ATOMIC, "confirm", "force", WriteReadinessWait.KEY,
         WriteReadinessWait.KEY_WAIT_SECONDS);
 
-    public final List<Operation> operations = new ArrayList<>();
+    public final List<Operation> deletions = new ArrayList<>();
     public final List<Map<String, Object>> errors = new ArrayList<>();
     /** The fqn each operation index carried, as sent: kept for the failure fact when it could not be parsed. */
     private final Map<Integer, String> rawFqns = new LinkedHashMap<>();
@@ -156,11 +156,11 @@ public final class MetadataDeleteBatch
                     + "'. Use items, commands, parameters or handlers of ONE form; delete attributes/columns separately.");
                 return;
             }
-            if (!operations.isEmpty() && !operations.get(0).ref.formPath.equalsIgnoreCase(ref.formPath))
+            if (!deletions.isEmpty() && !deletions.get(0).ref.formPath.equalsIgnoreCase(ref.formPath))
             {
                 error(index, "unsupportedBatch", "Target '" + fqn + "' belongs to another form. Split the batch by form.");
             }
-            operations.add(new Operation(index, normalized, ref));
+            deletions.add(new Operation(index, normalized, ref));
         }
         catch (RuntimeException e)
         {
@@ -214,7 +214,7 @@ public final class MetadataDeleteBatch
     /** The target of an operation index: canonical when parsed, the raw value when parsing failed, else null. */
     private String fqnOf(int index)
     {
-        return operations.stream().filter(op -> op.index == index).map(op -> canonicalFqn(op.fqn)).findFirst()
+        return deletions.stream().filter(op -> op.index == index).map(op -> canonicalFqn(op.fqn)).findFirst()
             .orElse(rawFqns.get(index));
     }
 
@@ -338,6 +338,6 @@ public final class MetadataDeleteBatch
 
     public List<Integer> indexes()
     {
-        return operations.stream().map(op -> op.index).toList();
+        return deletions.stream().map(op -> op.index).toList();
     }
 }

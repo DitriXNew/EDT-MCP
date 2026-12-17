@@ -70,11 +70,11 @@ final class ArgumentChecks
         {
             case "null" -> ScalarArguments.checkNull(path, value, topLevel);
             case ArgumentSchema.STRING -> ScalarArguments.checkString(path, schema, value, problems);
-            case ArgumentSchema.INTEGER, ArgumentSchema.NUMBER ->
+            case ArgumentSchema.INTEGER_TYPE, ArgumentSchema.NUMBER ->
                 ScalarArguments.checkNumber(path, type, schema, value, problems);
             case ArgumentSchema.BOOLEAN -> ScalarArguments.checkBoolean(path, value, topLevel);
             case ArgumentSchema.ARRAY -> arrayProblem(path, schema, value, problems, topLevel);
-            case ArgumentSchema.OBJECT -> objectProblem(path, schema, value, problems, topLevel);
+            case ArgumentSchema.OBJECT_TYPE -> objectProblem(path, schema, value, problems, topLevel);
             default -> null;
         };
     }
@@ -106,7 +106,7 @@ final class ArgumentChecks
         }
         JsonObject items = ArgumentSchema.object(schema, ArgumentSchema.ITEMS);
         List<String> types = items == null ? List.of() : ArgumentSchema.types(items);
-        boolean scalarItems = !types.contains(ArgumentSchema.OBJECT) && !types.contains(ArgumentSchema.ARRAY);
+        boolean scalarItems = !types.contains(ArgumentSchema.OBJECT_TYPE) && !types.contains(ArgumentSchema.ARRAY);
         if (value.isJsonPrimitive() && scalarItems)
         {
             return null;

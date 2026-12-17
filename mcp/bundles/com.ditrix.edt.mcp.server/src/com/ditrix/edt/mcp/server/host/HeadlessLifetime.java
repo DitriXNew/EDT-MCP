@@ -338,9 +338,9 @@ public final class HeadlessLifetime implements AutoCloseable
 
     private void awaitCallbacks(List<FutureTask<Void>> tasks)
     {
-        long deadline = System.nanoTime() + callbackNanos;
+        long until = System.nanoTime() + callbackNanos;
         for (var task : tasks) {
-            try { task.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS); }
+            try { task.get(Math.max(0, until - System.nanoTime()), TimeUnit.NANOSECONDS); }
             catch (TimeoutException e) {
                 try { Log.warning("Lifetime callback timed out; leaving it running."); }
                 catch (RuntimeException | Error ignored) { /* Continue draining. */ }

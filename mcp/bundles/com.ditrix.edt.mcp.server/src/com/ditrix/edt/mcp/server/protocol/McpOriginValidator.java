@@ -129,6 +129,6 @@ public final class McpOriginValidator
     private static boolean isLoopbackHost(String origin, String prefix)
     {
         return origin.equals(prefix) || (origin.startsWith(prefix + ":")
-            && origin.substring(prefix.length() + 1).matches("[0-9]{1,5}")); //$NON-NLS-1$
+            && origin.substring(prefix.length() + 1).matches("\\d{1,5}")); //$NON-NLS-1$
     }
 }

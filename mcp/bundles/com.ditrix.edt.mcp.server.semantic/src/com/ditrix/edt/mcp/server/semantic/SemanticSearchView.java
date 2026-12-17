@@ -404,21 +404,21 @@ public final class SemanticSearchView extends ViewPart {
         Double best = all.stream().map(SemanticUi::knnScore).filter(Objects::nonNull).max(Double::compare).orElse(null);
         int percent = denseRoute ? cutoff.getAsInt() : 0;
         long weak = all.stream().filter(h -> SemanticUi.weak(h, best, percent)).count();
-        var found = showAll.getSelection() ? all : all.stream().filter(h -> !SemanticUi.weak(h, best, percent)).toList();
+        var shown = showAll.getSelection() ? all : all.stream().filter(h -> !SemanticUi.weak(h, best, percent)).toList();
         showAll.setEnabled(weak > 0);
         showAll.setText(weak > 0 ? text("showAllCount", weak) : text("showAllLabel"));
         showAll.setToolTipText(weak > 0 ? text(showAll.getSelection() ? "showAllPressed" : "showAll", weak, percent) : null);
         showAll.getParent().getParent().layout(true);
-        results = found;
+        results = shown;
         searchOutput = false;
         hits.removeAll();
         preview.setText("");
         var nodes = new HashMap<java.util.List<String>, TreeItem>();
-        var shared = SemanticUi.sharedFileNames(found);
+        var shared = SemanticUi.sharedFileNames(shown);
         TreeItem first = null;
-        for (int i = 0; i < found.size(); i++) {
-            var path = SemanticUi.workspaceTreePath(found.get(i));
-            var identity = SemanticUi.workspaceTreeKey(found.get(i));
+        for (int i = 0; i < shown.size(); i++) {
+            var path = SemanticUi.workspaceTreePath(shown.get(i));
+            var identity = SemanticUi.workspaceTreeKey(shown.get(i));
             TreeItem parent = null;
             for (int level = 0; level < path.size() - 1; level++) {
                 var key = identity.subList(0, level + 1);
@@ -426,8 +426,8 @@ public final class SemanticSearchView extends ViewPart {
                 if (node == null) {
                     node = parent == null ? new TreeItem(hits, SWT.NONE) : new TreeItem(parent, SWT.NONE);
                     node.setText(level == 0 && path.get(level).isEmpty() ? text("workspaceFolders")
-                        : level == 2 && shared.contains(path.get(level)) ? SemanticUi.fileWithFolder(found.get(i)) : path.get(level));
-                    var keys = SemanticUi.groupIcons(found.get(i));
+                        : level == 2 && shared.contains(path.get(level)) ? SemanticUi.fileWithFolder(shown.get(i)) : path.get(level));
+                    var keys = SemanticUi.groupIcons(shown.get(i));
                     Image projectIcon = sharedImage(org.eclipse.ui.ide.IDE.SharedImages.IMG_OBJ_PROJECT);
                     node.setImage(level == 0 ? (projectIcon == null ? image("icons/project.png") : projectIcon)
                         : image(keys.get(Math.min(level - 1, keys.size() - 1))));
@@ -438,9 +438,9 @@ public final class SemanticSearchView extends ViewPart {
             var leaf = parent == null ? new TreeItem(hits, SWT.NONE) : new TreeItem(parent, SWT.NONE);
             leaf.setText(path.get(path.size() - 1));
             leaf.setData(i);
-            leaf.setText(1, SemanticUi.confidence(found.get(i), best));
-            leaf.setImage(found.get(i) instanceof MethodHit method ? methodImage(method) : icons.get(found.get(i).source()));
-            if (SemanticUi.weak(found.get(i), best, percent)) {
+            leaf.setText(1, SemanticUi.confidence(shown.get(i), best));
+            leaf.setImage(shown.get(i) instanceof MethodHit method ? methodImage(method) : icons.get(shown.get(i).source()));
+            if (SemanticUi.weak(shown.get(i), best, percent)) {
                 leaf.setForeground(new Color(hits.getDisplay(), SemanticUi.muted(hits.getForeground().getRGB(), hits.getBackground().getRGB())));
             }
             if (first == null) { first = leaf; }
@@ -448,9 +448,9 @@ public final class SemanticSearchView extends ViewPart {
         nodes.values().forEach(node -> node.setExpanded(true));
         if (first != null) { hits.setSelection(first); }
         updateCopyActions();
-        var counts = SemanticUi.counts(found);
-        sources.forEach((source, button) -> button.setText(counted(source.name(), counts.get(source.name()), found)));
-        kinds.forEach((kind, button) -> button.setText(counted(kind.name(), counts.get(kind.name()), found)));
+        var counts = SemanticUi.counts(shown);
+        sources.forEach((source, button) -> button.setText(counted(source.name(), counts.get(source.name()), shown)));
+        kinds.forEach((kind, button) -> button.setText(counted(kind.name(), counts.get(kind.name()), shown)));
         sources.values().iterator().next().getParent().layout();
     }
     private static String counted(String key, Integer count, java.util.List<Hit> found) {

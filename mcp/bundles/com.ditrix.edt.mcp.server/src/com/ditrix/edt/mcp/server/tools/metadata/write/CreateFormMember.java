@@ -200,7 +200,7 @@ public final class CreateFormMember
         if (writtenTitleLanguage != null)
         {
             // The element is NEW, so its title map carries exactly the locale just written; the rest
-            // of the declared locales are what the caller still owes a translation for (#298).
+            // of the declared locales are the ones the caller still has to translate (#298).
             formResult.put(KEY_LANGUAGE, writtenTitleLanguage).put(KEY_LOCALES_MISSING,
                 Session.read(project, () -> ctx.freshScope().localesMissing(Collections.singletonList(writtenTitleLanguage))));
             if (Session.read(project, () -> ctx.freshScope().isDeclaredButUnused(writtenTitleLanguage)))

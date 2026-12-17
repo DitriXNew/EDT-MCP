@@ -53,7 +53,7 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
     private static final int PAGE_SIZE = 30;
     private static final int MAX_PAGES = 3;
     // Accept the historical v.1.24.7 spelling as well as canonical product tags.
-    private static final Pattern VERSION = Pattern.compile("(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)"); //$NON-NLS-1$
+    private static final Pattern VERSION = Pattern.compile("(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)"); //$NON-NLS-1$
     private static final Pattern PRODUCT_TAG = Pattern.compile("v\\.?(" + VERSION.pattern() + ")"); //$NON-NLS-1$
 
     /** Initial delay before the very first check (ms). */

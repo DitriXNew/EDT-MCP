@@ -184,7 +184,7 @@ public final class BslWholeWordReplace
                 {
                     if (incoming < source.length())
                     {
-                        return source.charAt(incoming++) | SUPPLIED;
+                        return source.charAt(incoming++) | SUPPLIED_BIT;
                     }
                     index += pattern.length;
                     incoming = 0;

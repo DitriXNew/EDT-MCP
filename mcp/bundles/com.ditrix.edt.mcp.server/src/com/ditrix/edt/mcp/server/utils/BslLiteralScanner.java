@@ -22,12 +22,12 @@ public final class BslLiteralScanner
     /** A replayable character stream needs only two units of lookahead, even for a huge raw expansion. */
     static abstract class Cursor
     {
-        static final int SUPPLIED = 1 << 16;
+        static final int SUPPLIED_BIT = 1 << 16;
         private int current = -2;
         private int next;
         private long position;
 
-        /** @return the next UTF-16 unit, ORed with SUPPLIED for incoming source, or -1 at EOF */
+        /** @return the next UTF-16 unit, ORed with SUPPLIED_BIT for incoming source, or -1 at EOF */
         protected abstract int read();
 
         int peek()
@@ -49,7 +49,7 @@ public final class BslLiteralScanner
         boolean supplied()
         {
             peek();
-            return current >= 0 && (current & SUPPLIED) != 0;
+            return current >= 0 && (current & SUPPLIED_BIT) != 0;
         }
 
         void advance()
@@ -104,7 +104,7 @@ public final class BslLiteralScanner
                 int value = text.charAt(index);
                 if (supplied != null && supplied.get(index))
                 {
-                    value |= SUPPLIED;
+                    value |= SUPPLIED_BIT;
                 }
                 index++;
                 return value;

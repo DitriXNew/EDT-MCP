@@ -10,7 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
 import org.eclipse.core.runtime.CoreException;
@@ -30,7 +30,7 @@ public class SearchResultFormatterTest
 {
     private static final String ALPHA = "CommonModules/Alpha/Module.bsl"; //$NON-NLS-1$
     private static final String BETA = "CommonModules/Beta/Module.bsl"; //$NON-NLS-1$
-    private static final Function<String, String> ADDRESS = path -> ALPHA.equals(path) ? "Addr.Alpha" : null; //$NON-NLS-1$
+    private static final UnaryOperator<String> ADDRESS = path -> ALPHA.equals(path) ? "Addr.Alpha" : null; //$NON-NLS-1$
 
     private SearchFixtureProject fixture;
 
