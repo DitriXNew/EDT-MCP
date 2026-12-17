@@ -19,8 +19,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.ui.IEditorInput;
 import org.eclipse.ui.IEditorReference;
@@ -110,7 +112,7 @@ public class EmptyModuleRemovalTest
     @Test
     public void callerInterruptionPreventsLateAdmission() throws Exception
     {
-        var gate = new EmptyModuleRemoval.CommitGate();
+        var gate = openGate();
         var job = Job.create("Test deferred deletion admission", monitor -> Status.OK_STATUS);
         job.setSystem(true);
         job.schedule(TimeUnit.MINUTES.toMillis(1));
@@ -132,7 +134,7 @@ public class EmptyModuleRemovalTest
     @Test
     public void suspendedJobManagerCannotLeaveADeferredMutationAfterReturning() throws Exception
     {
-        var gate = new EmptyModuleRemoval.CommitGate();
+        var gate = openGate();
         var entered = new AtomicBoolean();
         var job = Job.create("Test suspended deletion admission", monitor -> {
             entered.set(gate.enter());
@@ -159,7 +161,7 @@ public class EmptyModuleRemovalTest
     @Test
     public void interruptedCallerWaitsForTheActualResultAfterAdmission() throws Exception
     {
-        var gate = new EmptyModuleRemoval.CommitGate();
+        var gate = openGate();
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var result = new AtomicReference<IStatus>();
@@ -207,6 +209,117 @@ public class EmptyModuleRemovalTest
             job.join();
             caller.join(5000);
         }
+    }
+
+    private static void awaitQuietly(CountDownLatch latch)
+    {
+        try
+        {
+            latch.await(30, TimeUnit.SECONDS);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** A gate these tests do not expire; its deadline only keeps a wrong wait from hanging the suite. */
+    private static WriteStartGate openGate()
+    {
+        return WriteStartGate.within(30_000L);
+    }
+
+    private static ISchedulingRule selfConflictingRule()
+    {
+        return new ISchedulingRule()
+        {
+            @Override
+            public boolean contains(ISchedulingRule other)
+            {
+                return other == this;
+            }
+
+            @Override
+            public boolean isConflicting(ISchedulingRule other)
+            {
+                return other == this;
+            }
+        };
+    }
+
+    @Test
+    public void aDeletionWaitingForItsRulePastTheDeadlineIsCancelledAndNeverRuns() throws Exception
+    {
+        // #1341: another job holds the rule; the deletion job waits for it, the deadline passes, the caller gets
+        // its answer, and once the holder releases the rule the deletion still never runs.
+        ISchedulingRule rule = selfConflictingRule();
+        var holding = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var holder = Job.create("Test rule holder", monitor -> {
+            holding.countDown();
+            awaitQuietly(release);
+            return Status.OK_STATUS;
+        });
+        holder.setRule(rule);
+        holder.setSystem(true);
+        holder.schedule();
+        var expired = new AtomicBoolean();
+        var gate = WriteStartGate.of(expired::get, () -> true, 30_000L);
+        var ran = new AtomicBoolean();
+        var deletion = Job.create("Test deletion waiting for its rule", monitor -> {
+            ran.set(true);
+            return gate.enter() ? Status.OK_STATUS : Status.CANCEL_STATUS;
+        });
+        deletion.setRule(rule);
+        deletion.setSystem(true);
+        try
+        {
+            assertTrue(holding.await(30, TimeUnit.SECONDS));
+            deletion.schedule();
+            expired.set(true);
+            assertSame(Status.CANCEL_STATUS, EmptyModuleRemoval.Windowed.await(deletion, gate));
+            assertTrue(gate.expiredBeforeEntry());
+        }
+        finally
+        {
+            release.countDown();
+            holder.join(30_000L, new NullProgressMonitor());
+            deletion.join(30_000L, new NullProgressMonitor());
+        }
+        assertFalse("the cancelled deletion job never runs after the rule is released", ran.get());
+        assertFalse(gate.enter());
+    }
+
+    @Test
+    public void aDeletionQueuedOnTheUiThreadPastTheDeadlineDoesNotDeleteWhenItRuns() throws Exception
+    {
+        // The UIJob holds its rule and waits for SWT to run it: the job is running but has not entered. The deadline
+        // passes; when SWT runs it afterwards, the gate refuses the deletion.
+        var expired = new AtomicBoolean();
+        var gate = WriteStartGate.of(expired::get, () -> true, 30_000L);
+        var queued = new CountDownLatch(1);
+        var swtRuns = new CountDownLatch(1);
+        var deleted = new AtomicBoolean();
+        var deletion = Job.create("Test deletion queued on SWT", monitor -> {
+            queued.countDown();
+            awaitQuietly(swtRuns);
+            deleted.set(gate.enter());
+            return Status.OK_STATUS;
+        });
+        deletion.setSystem(true);
+        deletion.schedule();
+        try
+        {
+            assertTrue(queued.await(30, TimeUnit.SECONDS));
+            expired.set(true);
+            assertSame(Status.CANCEL_STATUS, EmptyModuleRemoval.Windowed.await(deletion, gate));
+        }
+        finally
+        {
+            swtRuns.countDown();
+            deletion.join(30_000L, new NullProgressMonitor());
+        }
+        assertFalse("a deletion that runs after the deadline won must not delete", deleted.get());
     }
 
     private static IEditorReference editor(IEditorInput input) throws Exception

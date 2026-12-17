@@ -286,8 +286,8 @@ The write runs as a background job. Finished within `waitSeconds`, it answers as
 answer is Markdown with `status: running` and a `jobId`: poll `get_job_status` for the same final answer, do not
 repeat the write; `cancel_job` stops it only before the write starts. The write waits at most about 2 minutes for the
 module's workspace lock (e.g. held by a build); then nothing is written and the error (`reason: workspaceBusy`,
-`busyWith`) names what EDT is busy with. `deleteModule` and calls on EDT's UI thread are not jobs; on the UI thread
-the wait is 30 s.
+`busyWith`) names what EDT is busy with. `deleteModule` and calls on EDT's UI thread are not jobs; they wait at most
+30 s for the lock (`deleteModule` counted from its consent).
 
 ## Addressing the module
 

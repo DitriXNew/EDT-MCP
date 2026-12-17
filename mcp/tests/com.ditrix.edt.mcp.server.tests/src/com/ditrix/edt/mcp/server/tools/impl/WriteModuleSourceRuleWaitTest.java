@@ -41,6 +41,7 @@ import com.ditrix.edt.mcp.server.tools.impl.WriteModuleSourceTool.WritePlan;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.DedicatedJobRegistry;
 import com.ditrix.edt.mcp.server.utils.ResourceFakes.DiskFile;
 import com.ditrix.edt.mcp.server.utils.ResourceFakes.DiskFolder;
 import com.ditrix.edt.mcp.server.utils.ResourceFakes.DiskWorkspace;
@@ -421,6 +422,113 @@ public class WriteModuleSourceRuleWaitTest
         proceed.countDown();
         assertTrue(ended.await(30, TimeUnit.SECONDS));
         assertFalse("a cancelled job must not start the write", wrote.get()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aClientCancellingTheWaitLeavesTheJobFindable() throws Exception
+    {
+        // notifications/cancelled interrupts the thread that waits: the call answers with the jobId at once, and
+        // the job stays in the registry for get_job_status and cancel_job.
+        BackgroundJobs jobs = jobs();
+        CountDownLatch finish = new CountDownLatch(1);
+        Thread.currentThread().interrupt();
+        String pending;
+        try
+        {
+            pending = WriteModuleSourceTool.runAsJob(jobs, 30, gate -> {
+                awaitUninterruptibly(finish);
+                return "answer"; //$NON-NLS-1$
+            });
+        }
+        finally
+        {
+            assertTrue("the interrupt is kept for the caller", Thread.interrupted()); //$NON-NLS-1$
+        }
+        Matcher id = JOB_ID.matcher(pending);
+        assertTrue(pending, id.find());
+        assertNotNull(jobs.get(id.group(1)));
+        finish.countDown();
+        assertEquals("answer", BackgroundJobPolling.await(jobs, id.group(1), 30).getResult()); //$NON-NLS-1$
+    }
+
+    // === the write pool is its own (#1341) ===
+
+    /** Occupies every worker of {@code jobs} until {@code release} opens; returns once all are running. */
+    private static void fill(BackgroundJobs jobs, int workers, CountDownLatch release) throws Exception
+    {
+        CountDownLatch running = new CountDownLatch(workers);
+        for (int i = 0; i < workers; i++)
+        {
+            jobs.start("pool_filler", 120_000L, "filler", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                running.countDown();
+                awaitUninterruptibly(release);
+                return null;
+            });
+        }
+        assertTrue("every worker is taken", running.await(30, TimeUnit.SECONDS)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aWriteStillAnswersInlineWhileTheSharedPoolIsFull() throws Exception
+    {
+        BackgroundJobs shared = BackgroundJobs.shared();
+        CountDownLatch release = new CountDownLatch(1);
+        try
+        {
+            fill(shared, shared.getWorkerThreads(), release);
+            // A refused request is answered by the job, so it proves the write ran on a pool of its own.
+            String answer = new WriteModuleSourceTool().execute(Map.of("waitSeconds", "10")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(answer, answer.contains("projectName")); //$NON-NLS-1$
+            assertFalse(answer, answer.contains("jobId")); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+        }
+    }
+
+    @Test
+    public void aSharedJobStillRunsWhileTheWritePoolIsFull() throws Exception
+    {
+        BackgroundJobs writes = DedicatedJobRegistry.MODULE_WRITES.shared();
+        CountDownLatch release = new CountDownLatch(1);
+        try
+        {
+            fill(writes, writes.getWorkerThreads(), release);
+            BackgroundJobs shared = BackgroundJobs.shared();
+            JobSnapshot other = shared.start("other_tool", 60_000L, "other", progress -> "ran"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            JobSnapshot done = BackgroundJobPolling.await(shared, other.getId(), 30);
+            assertEquals(BackgroundJobs.Status.DONE, done.getStatus());
+            assertEquals("ran", done.getResult()); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+        }
+    }
+
+    @Test
+    public void getJobStatusAndCancelJobFindAWriteJob() throws Exception
+    {
+        BackgroundJobs writes = DedicatedJobRegistry.MODULE_WRITES.shared();
+        CountDownLatch finish = new CountDownLatch(1);
+        try
+        {
+            String pending = WriteModuleSourceTool.runAsJob(writes, 0, gate -> {
+                awaitUninterruptibly(finish);
+                return "answer"; //$NON-NLS-1$
+            });
+            Matcher id = JOB_ID.matcher(pending);
+            assertTrue(pending, id.find());
+            String status = new GetJobStatusTool().execute(Map.of("jobId", id.group(1), "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertTrue(status, status.contains("write_module_source")); //$NON-NLS-1$
+            String preview = new CancelJobTool().execute(Map.of("jobId", id.group(1))); //$NON-NLS-1$
+            assertTrue(preview, preview.contains("cancellation: preview")); //$NON-NLS-1$
+        }
+        finally
+        {
+            finish.countDown();
+        }
     }
 
     @Test

@@ -72,6 +72,7 @@ import com.ditrix.edt.mcp.server.utils.BslSyntaxDiagnostics;
 import com.ditrix.edt.mcp.server.utils.BslWholeWordReplace;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
+import com.ditrix.edt.mcp.server.utils.DedicatedJobRegistry;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.EmptyModuleRemoval;
 import com.ditrix.edt.mcp.server.utils.FormAddress;
@@ -159,8 +160,8 @@ public class WriteModuleSourceTool implements IMcpTool
     /** The part of {@link #JOB_BUDGET_MS} kept for the job's own "nothing was written" answer. */
     static final long ANSWER_RESERVE_MS = 5_000L;
 
-    /** The bound of the rule wait of a write on the SWT thread, which does not run as a job. */
-    static final long UI_RULE_WAIT_MS = 30_000L;
+    /** The bound of the rule wait of a call that does not run as a job: a write on the SWT thread, deleteModule. */
+    static final long SYNC_RULE_WAIT_MS = 30_000L;
 
     /** The registry's own deadline answers, should it fire before the write's own refusal. */
     private static final TimeoutMessages JOB_TIMEOUT = new TimeoutMessages(
@@ -205,7 +206,7 @@ public class WriteModuleSourceTool implements IMcpTool
      */
     WriteModuleSourceTool(ModuleMarkers.Environment markerEnvironment, Supplier<RejectLevel> preferenceLevel)
     {
-        this(markerEnvironment, preferenceLevel, BackgroundJobs::shared);
+        this(markerEnvironment, preferenceLevel, DedicatedJobRegistry.MODULE_WRITES::shared);
     }
 
     /**
@@ -343,11 +344,11 @@ public class WriteModuleSourceTool implements IMcpTool
                 WriteReadinessWait.DEFAULT_WAIT_SECONDS, WriteReadinessWait.MAX_WAIT_SECONDS);
         }
         // The SWT thread never waits for a job, and deleteModule asks for consent on the caller's thread: both run
-        // here and observe no markers. The gate bounds a write's rule wait; deleteModule keeps its own removal.
+        // here and observe no markers. A write is bounded by this gate; deleteModule bounds its removal after consent.
         if (onUiThread() || MODE_DELETE_MODULE.equals(JsonUtils.extractStringArgument(params, "mode"))) //$NON-NLS-1$
         {
             return executeObserved(params, WriteRequest.from(params), ModuleMarkers.Observation.unobserved(),
-                WriteStartGate.within(UI_RULE_WAIT_MS));
+                WriteStartGate.within(SYNC_RULE_WAIT_MS));
         }
         // The worker reads its own copy: the caller's map is not shared with a job that outlives the call.
         Map<String, String> copy = new LinkedHashMap<>(params);
@@ -1701,8 +1702,10 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return locked;
         }
+        // Bounded only from here, after the consent: the user may take any time to answer it.
         EmptyModuleRemoval.remove(file, owner, req.expectedHash,
-            () -> mutationEntered.set(true), () -> mutationCommitted.set(true));
+            () -> mutationEntered.set(true), () -> mutationCommitted.set(true),
+            WriteStartGate.within(SYNC_RULE_WAIT_MS));
         return FrontMatter.create()
             .put("tool", NAME) //$NON-NLS-1$
             .put(PROJECT_NAME, req.projectName)

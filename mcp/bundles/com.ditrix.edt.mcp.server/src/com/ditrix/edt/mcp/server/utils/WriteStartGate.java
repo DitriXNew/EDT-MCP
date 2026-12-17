@@ -115,6 +115,27 @@ public final class WriteStartGate
         return entered;
     }
 
+    /**
+     * Closes the gate unless the write has already entered: the caller stops waiting (interrupted, or its job left
+     * the scheduler without a result) and the write must not start later.
+     *
+     * @return {@code true} when the write had not entered and now never will
+     */
+    public synchronized boolean giveUp()
+    {
+        if (!entered)
+        {
+            refused = true;
+        }
+        return !entered;
+    }
+
+    /** @return whether the gate refused because its deadline passed (not an interrupt or a give-up) */
+    public synchronized boolean expiredBeforeEntry()
+    {
+        return refused && !entered && expired.getAsBoolean();
+    }
+
     private synchronized boolean closed()
     {
         if (!entered && !refused && (expired.getAsBoolean() || Thread.currentThread().isInterrupted()))
@@ -135,18 +156,29 @@ public final class WriteStartGate
     public String refusal(String tool, String what, ISchedulingRule rule)
     {
         List<String> holders = holders(rule, runningJobs());
-        String held = holders.isEmpty() ? "the operation holding it is not known" //$NON-NLS-1$
-            : "EDT is busy with: " + String.join(", ", holders); //$NON-NLS-1$ //$NON-NLS-2$
-        ToolResult result = ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, tool,
-            "the workspace lock on " + what + " was not free within " + Math.max(1L, budgetMs / 1000L) + " s; " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + held)
-            + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE + " Repeat the call once EDT has finished."); //$NON-NLS-1$ //$NON-NLS-2$
+        ToolResult result = ToolResult.error(refusalMessage(tool, what, holders));
         result.put("reason", "workspaceBusy"); //$NON-NLS-1$ //$NON-NLS-2$
         if (!holders.isEmpty())
         {
             result.put("busyWith", holders); //$NON-NLS-1$
         }
         return result.toJson();
+    }
+
+    /** {@link #refusal} as a sentence, for a caller that reports it through an exception. */
+    public String refusalMessage(String tool, String what, ISchedulingRule rule)
+    {
+        return refusalMessage(tool, what, holders(rule, runningJobs()));
+    }
+
+    private String refusalMessage(String tool, String what, List<String> holders)
+    {
+        String held = holders.isEmpty() ? "the operation holding it is not known" //$NON-NLS-1$
+            : "EDT is busy with: " + String.join(", ", holders); //$NON-NLS-1$ //$NON-NLS-2$
+        return String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, tool,
+            "the workspace lock on " + what + " was not free within " + Math.max(1L, budgetMs / 1000L) + " s; " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + held)
+            + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE + " Repeat the call once EDT has finished."; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
