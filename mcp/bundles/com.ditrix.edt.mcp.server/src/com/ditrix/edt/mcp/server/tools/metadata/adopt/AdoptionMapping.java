@@ -213,7 +213,7 @@ public final class AdoptionMapping
     {
         if (model == null)
         {
-            return null;
+            return null; // NOSONAR tri-state: null means "could not be read"
         }
         try
         {

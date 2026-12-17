@@ -125,7 +125,7 @@ public final class XdtoMemberRemoval
     {
         if (content == null)
         {
-            return null;
+            return null; // NOSONAR null = member not found; preview callers and tests rely on it
         }
         if (ref.kind == XdtoWriter.Kind.OBJECT_TYPE)
         {
@@ -138,7 +138,7 @@ public final class XdtoMemberRemoval
             ObjectType type = XdtoMembers.findObjectType(content, ref.objectTypeName);
             if (type == null)
             {
-                return null;
+                return null; // NOSONAR null = member not found; preview callers and tests rely on it
             }
             owner = type.getProperties();
         }

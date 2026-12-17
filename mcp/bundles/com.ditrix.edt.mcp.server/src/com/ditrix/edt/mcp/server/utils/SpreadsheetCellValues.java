@@ -77,7 +77,7 @@ public final class SpreadsheetCellValues
     private static Boolean bool(JsonObject entry, String key, String where)
     {
         JsonElement raw = value(entry, key);
-        if (raw == null) return null;
+        if (raw == null) return null; // NOSONAR tri-state: null = flag not given, leave the cell unchanged
         if (!raw.isJsonPrimitive() || !raw.getAsJsonPrimitive().isBoolean())
             throw Refusals.argument(where + "." + key + " '" + raw + "' must be a boolean; use true or false."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         return raw.getAsBoolean();

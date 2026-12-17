@@ -223,7 +223,7 @@ public final class BslRegisterRecordReferences
         Environmental environment = EcoreUtil2.getContainerOfType(access, Environmental.class);
         if (environment == null)
         {
-            return null;
+            return null; // NOSONAR null = unresolved (scan marked incomplete), empty = resolved to nothing
         }
         List<EObject> parts = new ArrayList<>(computer.dividedIntoParts(access));
         Collections.reverse(parts);

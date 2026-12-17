@@ -114,7 +114,7 @@ public final class ProblemFormScope
             }
             // The BM services behind the form are unavailable: nothing was decided.
             Log.error(memberResolveFailure(ref), e);
-            return null;
+            return null; // NOSONAR null = undecided (BM failure), empty = decided absence
         }
         try
         {
@@ -131,7 +131,7 @@ public final class ProblemFormScope
                 return Collections.emptyList();
             }
             Log.error(memberResolveFailure(ref), e);
-            return null;
+            return null; // NOSONAR null = undecided (BM failure), empty = decided absence
         }
     }
 

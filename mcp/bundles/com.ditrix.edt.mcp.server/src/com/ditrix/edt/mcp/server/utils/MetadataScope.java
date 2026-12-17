@@ -213,7 +213,7 @@ public final class MetadataScope
     {
         if (typeToken == null || typeToken.isEmpty())
         {
-            return null;
+            return null; // NOSONAR null = type unknown to this root, distinct from no objects of a known type
         }
         if (!externalObjectsNature)
         {
@@ -222,7 +222,7 @@ public final class MetadataScope
         if (externalObjectProject == null)
         {
             // Unknown, not empty - see externalRootUnavailable().
-            return null;
+            return null; // NOSONAR null = type unknown to this root, distinct from no objects of a known type
         }
         String eClassName = externalEClassName(typeToken);
         return findObjectsByClass(eClassName);
@@ -235,7 +235,7 @@ public final class MetadataScope
             // A configuration type token addressed inside an external-objects project: this root
             // holds no such collection at all. Not an empty list - "unknown here", which is what
             // lets the caller say so instead of reporting a plausible "no objects found".
-            return null;
+            return null; // NOSONAR null = type unknown to this root, distinct from no objects of a known type
         }
         List<MdObject> result = new ArrayList<>();
         for (MdObject candidate : externalObjects())
@@ -447,16 +447,16 @@ public final class MetadataScope
      * otherwise the external-objects project's own (manifest) languages.
      *
      * <p>Returned as an OVERRIDE for {@code MetadataLanguageUtils}' {@code declaredOverride}
-     * parameter: {@code null} whenever a {@link Configuration} is present, so the configuration
+     * parameter: empty whenever a {@link Configuration} is present, so the configuration
      * path stays byte-identical to what it was before this class existed.</p>
      *
-     * @return the declared codes, or {@code null} when the configuration already answers
+     * @return the declared codes, or an empty list when the configuration already answers
      */
     public List<String> declaredLanguageOverride()
     {
         if (configuration != null || v8Project == null)
         {
-            return null;
+            return Collections.emptyList();
         }
         List<String> codes = new ArrayList<>();
         try
@@ -509,8 +509,7 @@ public final class MetadataScope
         {
             return MetadataLanguageUtils.declaredLanguageCodes(configuration);
         }
-        List<String> own = declaredLanguageOverride();
-        return own == null ? Collections.<String> emptyList() : own;
+        return declaredLanguageOverride();
     }
 
     /**
@@ -540,7 +539,7 @@ public final class MetadataScope
             Log.error("Could not read the project's default language", e); //$NON-NLS-1$
         }
         List<String> declared = declaredLanguageOverride();
-        return declared == null || declared.isEmpty() ? null : declared.get(0);
+        return declared.isEmpty() ? null : declared.get(0);
     }
 
     /**

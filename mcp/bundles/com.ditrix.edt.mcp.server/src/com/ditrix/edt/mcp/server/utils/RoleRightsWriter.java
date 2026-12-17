@@ -1258,7 +1258,7 @@ public final class RoleRightsWriter
             DbViewFieldDef match = matchField(pool, wanted);
             if (match == null)
             {
-                return null;
+                return null; // NOSONAR null = an unknown field was requested (caller errors), empty = whole-object RLS
             }
             resolved.add(match);
         }

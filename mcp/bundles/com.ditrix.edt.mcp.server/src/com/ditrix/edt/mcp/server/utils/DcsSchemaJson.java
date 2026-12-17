@@ -27,7 +27,7 @@ final class DcsSchemaJson
         JsonElement element = spec.get(key);
         if (!element.isJsonArray())
         {
-            return null;
+            return null; // NOSONAR null = not a JSON array of objects (caller refuses), absent = empty list
         }
         JsonArray array = element.getAsJsonArray();
         List<JsonObject> result = new ArrayList<>();
@@ -35,7 +35,7 @@ final class DcsSchemaJson
         {
             if (item == null || !item.isJsonObject())
             {
-                return null;
+                return null; // NOSONAR null = not a JSON array of objects (caller refuses), absent = empty list
             }
             result.add(item.getAsJsonObject());
         }
@@ -46,12 +46,12 @@ final class DcsSchemaJson
     {
         if (!object.has(key) || object.get(key).isJsonNull())
         {
-            return null;
+            return null; // NOSONAR null = groups not given, distinct from an empty list
         }
         JsonElement element = object.get(key);
         if (!element.isJsonArray())
         {
-            return null;
+            return null; // NOSONAR null = malformed (caller refuses), distinct from a valid empty list
         }
         List<String> result = new ArrayList<>();
         for (JsonElement item : element.getAsJsonArray())
@@ -59,7 +59,7 @@ final class DcsSchemaJson
             if (item == null || !item.isJsonPrimitive()
                 || !item.getAsJsonPrimitive().isString())
             {
-                return null;
+                return null; // NOSONAR null = malformed (caller refuses), distinct from a valid empty list
             }
             result.add(item.getAsString());
         }

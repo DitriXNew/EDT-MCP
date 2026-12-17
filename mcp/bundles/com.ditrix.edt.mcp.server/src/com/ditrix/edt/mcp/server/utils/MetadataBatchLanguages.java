@@ -22,12 +22,12 @@ final class MetadataBatchLanguages
     {
         if (config == null || !(target instanceof Language) || properties == null)
         {
-            return null;
+            return List.of();
         }
         String newCode = lastLanguageCode(properties);
         if (newCode == null)
         {
-            return null;
+            return List.of();
         }
         return codesAfterRename(config, (Language)target, newCode);
     }

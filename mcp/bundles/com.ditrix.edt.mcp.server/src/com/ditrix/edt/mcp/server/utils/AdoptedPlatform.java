@@ -47,7 +47,7 @@ final class AdoptedPlatform
             IMdPropertyTypeProvider provider = ExtensionServices.propertyTypeProvider();
             if (provider == null)
             {
-                return null;
+                return null; // NOSONAR null = platform could not answer (refused, never guessed), distinct from no types
             }
             try
             {
@@ -56,7 +56,7 @@ final class AdoptedPlatform
             catch (RuntimeException e) // NOSONAR an unanswered question is refused, never guessed
             {
                 Log.error("Error reading the extension property types of " + feature.getName(), e); //$NON-NLS-1$
-                return null;
+                return null; // NOSONAR null = platform could not answer (refused, never guessed), distinct from no types
             }
         }
 

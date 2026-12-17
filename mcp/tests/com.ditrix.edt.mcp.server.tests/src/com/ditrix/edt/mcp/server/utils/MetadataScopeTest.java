@@ -166,9 +166,9 @@ public class MetadataScopeTest
         assertEquals("en", scope.resolveLanguageCode(null)); //$NON-NLS-1$
         assertEquals(1, scope.declaredLanguageCodes().size());
         assertEquals("en", scope.declaredLanguageCodes().get(0)); //$NON-NLS-1$
-        // With a configuration present the override must stay null, so the shared language helper
+        // With a configuration present the override must stay empty, so the shared language helper
         // keeps deciding exactly as it did before this class existed.
-        assertNull(scope.declaredLanguageOverride());
+        assertTrue(scope.declaredLanguageOverride().isEmpty());
     }
 
     @Test
