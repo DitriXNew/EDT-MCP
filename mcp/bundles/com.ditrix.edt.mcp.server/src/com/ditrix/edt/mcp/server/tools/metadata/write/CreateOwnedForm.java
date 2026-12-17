@@ -255,7 +255,7 @@ final class CreateOwnedForm
             EObject txOwner = (EObject)tx.getObjectById(ownerBmId);
             if (!(txOwner instanceof MdObject))
             {
-                throw new RuntimeException("Owner object not found in transaction"); //$NON-NLS-1$
+                throw new IllegalStateException("Owner object not found in transaction"); //$NON-NLS-1$
             }
             FormType formType = validatedType((MdObject)txOwner);
             // The designer wizard generates every kind of a nested owner, the object form included.

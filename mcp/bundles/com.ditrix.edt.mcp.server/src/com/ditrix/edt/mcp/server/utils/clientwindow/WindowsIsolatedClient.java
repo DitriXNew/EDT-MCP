@@ -241,7 +241,7 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
         return onDesktop(windows -> WindowsDiagnostics.inspect(windows, windowId), true);
     }
 
-    private <T> T onDesktop(Function<List<WindowController.Window>, T> action, boolean diagnostics) throws Exception
+    private <T> T onDesktop(Function<List<WindowController.Window>, T> action, boolean diagnostics) throws Exception // NOSONAR wraps calls that throw unrelated checked exceptions and passes them on unchanged
     {
         HANDLE ownedDesktop = desktop;
         Set<Long> pids = new java.util.HashSet<>();

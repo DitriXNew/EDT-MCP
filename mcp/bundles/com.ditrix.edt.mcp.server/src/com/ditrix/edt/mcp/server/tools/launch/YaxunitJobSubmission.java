@@ -121,7 +121,7 @@ final class YaxunitJobSubmission
     @FunctionalInterface
     interface NamedJobWork
     {
-        Object run(String jobId, ProgressReporter progress) throws Exception;
+        Object run(String jobId, ProgressReporter progress) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /** Runs the whole resolve -> prepare -> launch -> report pipeline inside one registry job. */

@@ -718,7 +718,7 @@ public class ReadMethodSourceTool implements IMcpTool
         IFile resolve(IProject project, String modulePath);
 
         /** @return the module's lines */
-        List<String> readLines(IFile file) throws Exception;
+        List<String> readLines(IFile file) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
 
         /** @return the whole-module {@code contentHash}, or {@code null} when unreadable */
         String moduleHash(IFile file);

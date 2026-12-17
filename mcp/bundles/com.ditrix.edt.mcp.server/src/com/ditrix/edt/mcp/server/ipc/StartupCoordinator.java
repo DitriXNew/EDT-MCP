@@ -58,12 +58,12 @@ public final class StartupCoordinator
     private record Claim(String requested, Started process) { }
     @FunctionalInterface public interface Starter
     {
-        Started start() throws Exception;
+        Started start() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
         default boolean supportsStartup() { return true; }
         default String notReadyMessage()
         { return IPC_NOT_READY + " " + AgentTexts.askUserThenRetry(INSPECT_WINDOW + " for a blocking dialog"); }
         /** An EDT launched for this workspace before it locks it; null only for a successful listing with no match. */
-        default Long runningFor() throws Exception { return null; }
+        default Long runningFor() throws Exception { return null; } // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
     private enum RunningState { ABSENT, PRESENT, UNKNOWN }
     private record Running(RunningState state, Long pid, String reason) { }

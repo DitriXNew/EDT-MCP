@@ -212,7 +212,7 @@ public final class ModuleRollback
     public interface Step
     {
         /** @throws Exception when the step fails */
-        void run() throws Exception;
+        void run() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /** Decodes the raw bytes of the module the way {@code read_module_source} does. */
@@ -224,7 +224,7 @@ public final class ModuleRollback
          * @return the text
          * @throws Exception when they cannot be decoded
          */
-        String decode(byte[] raw) throws Exception;
+        String decode(byte[] raw) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /**
@@ -243,7 +243,7 @@ public final class ModuleRollback
          * @param body the body
          * @throws Exception what the body or the operation threw
          */
-        void runUnder(Step body) throws Exception;
+        void runUnder(Step body) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
 
         /** @return whether the file exists */
         boolean exists();
@@ -256,7 +256,7 @@ public final class ModuleRollback
          *
          * @throws Exception when the refresh fails
          */
-        void refresh() throws Exception;
+        void refresh() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
 
         /**
          * The file's raw bytes as the workspace holds them, read without force: the platform refuses a file that
@@ -265,7 +265,7 @@ public final class ModuleRollback
          * @return the bytes
          * @throws Exception when they cannot be read
          */
-        byte[] readBytes() throws Exception;
+        byte[] readBytes() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
 
         /**
          * Writes the bytes into the existing file without {@code FORCE}, keeping the local history.
@@ -273,14 +273,14 @@ public final class ModuleRollback
          * @param bytes the bytes
          * @throws Exception when the write fails
          */
-        void writeBytes(byte[] bytes) throws Exception;
+        void writeBytes(byte[] bytes) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
 
         /**
          * Deletes the file without {@code FORCE}, keeping the local history.
          *
          * @throws Exception when the deletion fails
          */
-        void deleteFile() throws Exception;
+        void deleteFile() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
 
         /**
          * @param failure what a read, a write or a deletion threw

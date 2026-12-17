@@ -28,7 +28,7 @@ public final class BoundedUiCall
     @FunctionalInterface
     public interface Operation<T>
     {
-        T run(BooleanSupplier active) throws Exception;
+        T run(BooleanSupplier active) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     enum UiThreadPolicy

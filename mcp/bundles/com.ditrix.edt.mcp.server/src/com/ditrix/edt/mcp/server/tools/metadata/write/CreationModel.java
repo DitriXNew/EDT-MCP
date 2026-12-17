@@ -37,7 +37,7 @@ public final class CreationModel
         Configuration cfg = (Configuration)tx.getObjectById(configBmId);
         if (cfg == null)
         {
-            throw new RuntimeException("Configuration not found in transaction"); //$NON-NLS-1$
+            throw new IllegalStateException("Configuration not found in transaction"); //$NON-NLS-1$
         }
         return cfg;
     }

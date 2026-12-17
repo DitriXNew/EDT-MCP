@@ -185,7 +185,7 @@ final class ExportAttempt
 
     /** One CLI call; EDT reports failures by exception, an interrupt flag is left untouched. */
     private static void invokeExport(Method method, Object api, String projectName, Path outputPath)
-        throws Exception
+        throws Exception // NOSONAR wraps calls that throw unrelated checked exceptions and passes them on unchanged
     {
         try
         {

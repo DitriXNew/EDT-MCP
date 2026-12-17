@@ -311,7 +311,7 @@ public class WaitForBreakTool implements IMcpTool
      */
     static String buildSnapshotResponse(DebugSessionRegistry.SuspendSnapshot snapshot,
             DebugSessionRegistry registry, String applicationId, boolean autoResolved,
-            boolean serverTarget) throws Exception
+            boolean serverTarget) throws Exception // NOSONAR wraps calls that throw unrelated checked exceptions and passes them on unchanged
     {
         return DebugSnapshotResponse.appendSnapshot(ToolResult.success().put("hit", true), //$NON-NLS-1$
             snapshot, registry, applicationId, autoResolved, serverTarget).toJson();

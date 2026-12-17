@@ -428,7 +428,7 @@ public class DeleteProjectTool implements IMcpTool
     interface IProjectDeleter
     {
         /** @return an ordinary pre-mutation refusal, or null after deletion */
-        String delete() throws Exception;
+        String delete() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     interface IReleaseWait

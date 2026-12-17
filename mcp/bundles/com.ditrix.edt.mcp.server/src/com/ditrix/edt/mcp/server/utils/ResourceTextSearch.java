@@ -487,7 +487,7 @@ public final class ResourceTextSearch implements IResourceVisitor
         }
     }
 
-    private void searchTemplate(IFile file, String displayPath) throws Exception
+    private void searchTemplate(IFile file, String displayPath) throws Exception // NOSONAR wraps calls that throw unrelated checked exceptions and passes them on unchanged
     {
         List<String> lines = textTemplates.read(file);
         if (lines == null)

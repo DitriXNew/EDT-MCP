@@ -985,7 +985,7 @@ public final class BreakpointUtils
         return null;
     }
 
-    private static Object invoke(Method method, Object target, Object... arguments) throws Exception
+    private static Object invoke(Method method, Object target, Object... arguments) throws Exception // NOSONAR rethrows the invoked method's own checked exception unchanged
     {
         try
         {

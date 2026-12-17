@@ -165,7 +165,7 @@ final class StandaloneCreationApi
     }
 
     static void invokeCreate(Method create, Object delegate, Object infobase,
-        IProgressMonitor monitor) throws Exception
+        IProgressMonitor monitor) throws Exception // NOSONAR wraps calls that throw unrelated checked exceptions and passes them on unchanged
     {
         try
         {

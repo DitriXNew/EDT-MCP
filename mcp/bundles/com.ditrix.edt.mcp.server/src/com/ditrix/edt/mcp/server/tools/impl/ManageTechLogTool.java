@@ -135,7 +135,7 @@ public class ManageTechLogTool implements IMcpTool
             : ToolResult.error(DestructiveConsentGate.consentDeniedMessage(decision, NAME)).toJson();
     }
 
-    private String export(String path, String outputPath, String kind, String from, String to) throws Exception
+    private String export(String path, String outputPath, String kind, String from, String to) throws Exception // NOSONAR wraps calls that throw unrelated checked exceptions and passes them on unchanged
     {
         if (path == null || outputPath == null) throw new IllegalArgumentException("export requires path and outputPath; use a new absolute CSV destination");
         Path output = WorkspacePaths.requireAllowed(Path.of(outputPath), "outputPath");

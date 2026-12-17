@@ -525,7 +525,7 @@ public final class StandaloneServerSupport
     }
 
     /** Invokes a public no-argument accessor and unwraps the platform's real failure. */
-    private static Object invokeNoArg(Object target, String methodName) throws Exception
+    private static Object invokeNoArg(Object target, String methodName) throws Exception // NOSONAR rethrows the invoked method's own checked exception unchanged
     {
         try
         {
@@ -545,7 +545,7 @@ public final class StandaloneServerSupport
     }
 
     /** Rethrows a reflective failure as itself. */
-    private static void throwUnwrapped(Throwable failure) throws Exception
+    private static void throwUnwrapped(Throwable failure) throws Exception // NOSONAR rethrows the invoked method's own checked exception unchanged
     {
         if (failure instanceof Exception)
         {

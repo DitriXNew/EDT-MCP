@@ -5,9 +5,11 @@
  */
 package com.ditrix.edt.mcp.server.utils;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -61,17 +63,17 @@ public final class InfobaseExtensionLifecycle
 
     public interface Backend
     {
-        List<Extension> read() throws Exception;
-        void load(Path file, String name) throws Exception;
-        void update(String name) throws Exception;
-        void flags(String name, boolean safe, boolean protectedActions, Boolean active) throws Exception;
-        void delete(String name) throws Exception;
+        List<Extension> read() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
+        void load(Path file, String name) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
+        void update(String name) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
+        void flags(String name, boolean safe, boolean protectedActions, Boolean active) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
+        void delete(String name) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     @FunctionalInterface
     public interface WriteGuard
     {
-        void check() throws Exception;
+        void check() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     @FunctionalInterface
@@ -460,7 +462,7 @@ public final class InfobaseExtensionLifecycle
         }
     }
 
-    private static String sha256(Path file) throws Exception
+    private static String sha256(Path file) throws IOException, NoSuchAlgorithmException
     {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (var input = Files.newInputStream(file))

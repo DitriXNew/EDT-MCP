@@ -187,7 +187,7 @@ public final class InfobaseAccessSupport
          * @throws Exception any operation failure captured by {@link BoundedJob}
          */
         void run(Consumer<T> publish, Runnable writeCommitted, CredentialWriteControl writeAllowed)
-            throws Exception;
+            throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /** Bounded Job outcome plus the result and write-boundary snapshots visible at its deadline. */
@@ -768,14 +768,14 @@ public final class InfobaseAccessSupport
     @FunctionalInterface
     public interface CredentialWrite
     {
-        void run(InfobaseReference reference) throws Exception;
+        void run(InfobaseReference reference) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /** Validate state and execute the mutation in the same caller-owned critical section. */
     @FunctionalInterface
     public interface CredentialWriteGuard
     {
-        void run(CredentialWrite write) throws Exception;
+        void run(CredentialWrite write) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /** Clears this reference's settings, after any in-flight bounded store write. */

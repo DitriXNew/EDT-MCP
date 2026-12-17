@@ -60,7 +60,7 @@ public final class ExternalProcess
         }
     }
 
-    public static Result await(Process process, long timeoutMs, InputWriter input) throws Exception
+    public static Result await(Process process, long timeoutMs, InputWriter input) throws Exception // NOSONAR wraps calls that throw unrelated checked exceptions and passes them on unchanged
     {
         FutureTask<byte[]> stdout = drain(process.getInputStream());
         FutureTask<byte[]> stderr = drain(process.getErrorStream());

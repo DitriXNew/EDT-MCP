@@ -80,7 +80,7 @@ final class FileExportSync
     }
 
     static SyncReading checkSync(Request request, InfobaseReference infobase,
-        ProgressReporter progress, String applicationId) throws Exception
+        ProgressReporter progress, String applicationId) throws Exception // NOSONAR wraps calls that throw unrelated checked exceptions and passes them on unchanged
     {
         SyncReading sync = readSyncBounded(request, infobase, progress);
         progress.add("Infobase vs project: " + sync.state().wire() + " - " + sync.detail() + '.'); //$NON-NLS-1$ //$NON-NLS-2$
