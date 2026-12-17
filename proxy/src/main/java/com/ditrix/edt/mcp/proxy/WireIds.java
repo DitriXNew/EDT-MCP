@@ -58,7 +58,7 @@ public final class WireIds
     public static final int LONGEST_READABLE_NUMBER = 1023;
 
     /** The grammar of a JSON number; possessive, so a long input is matched in one pass. */
-    private static final Pattern JSON_NUMBER = Pattern.compile("-?+(?:0|[1-9][0-9]*+)(?:\\.[0-9]++)?+(?:[eE][+-]?+[0-9]++)?+"); //$NON-NLS-1$
+    private static final Pattern JSON_NUMBER = Pattern.compile("-?+(?:0|[1-9]\\d*+)(?:\\.\\d++)?+(?:[eE][+-]?+\\d++)?+"); //$NON-NLS-1$
 
     private WireIds()
     {
