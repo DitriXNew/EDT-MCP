@@ -26,11 +26,16 @@ import com.google.gson.JsonObject;
 
 final class XdtoObjectFlags
 {
+    private static final String ABSTRACT = "abstract"; //$NON-NLS-1$
+    private static final String MIXED = "mixed"; //$NON-NLS-1$
+    private static final String ORDERED = "ordered"; //$NON-NLS-1$
+    private static final String SEQUENCED = "sequenced"; //$NON-NLS-1$
+
     private XdtoObjectFlags() { }
 
     /** ObjectType assignable property names (the boolean content-model flags). */
     private static final Set<String> OBJECT_TYPE_PROPS =
-        setOf("open", "abstract", "mixed", "ordered", "sequenced"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        setOf("open", ABSTRACT, MIXED, ORDERED, SEQUENCED); //$NON-NLS-1$
 
     static Result applyObjectTypeProperties(ObjectType type, List<JsonObject> properties)
     {
@@ -65,29 +70,29 @@ final class XdtoObjectFlags
             type.setOpen(open.booleanValue());
             applied.add("open"); //$NON-NLS-1$
         }
-        Boolean isAbstract = boolProp(values, "abstract"); //$NON-NLS-1$
+        Boolean isAbstract = boolProp(values, ABSTRACT);
         if (isAbstract != null)
         {
             type.setAbstract(isAbstract.booleanValue());
-            applied.add("abstract"); //$NON-NLS-1$
+            applied.add(ABSTRACT);
         }
-        Boolean mixed = boolProp(values, "mixed"); //$NON-NLS-1$
+        Boolean mixed = boolProp(values, MIXED);
         if (mixed != null)
         {
             type.setMixed(mixed.booleanValue());
-            applied.add("mixed"); //$NON-NLS-1$
+            applied.add(MIXED);
         }
-        Boolean ordered = boolProp(values, "ordered"); //$NON-NLS-1$
+        Boolean ordered = boolProp(values, ORDERED);
         if (ordered != null)
         {
             type.setOrdered(ordered.booleanValue());
-            applied.add("ordered"); //$NON-NLS-1$
+            applied.add(ORDERED);
         }
-        Boolean sequenced = boolProp(values, "sequenced"); //$NON-NLS-1$
+        Boolean sequenced = boolProp(values, SEQUENCED);
         if (sequenced != null)
         {
             type.setSequenced(sequenced.booleanValue());
-            applied.add("sequenced"); //$NON-NLS-1$
+            applied.add(SEQUENCED);
         }
         return Result.ok(applied);
     }

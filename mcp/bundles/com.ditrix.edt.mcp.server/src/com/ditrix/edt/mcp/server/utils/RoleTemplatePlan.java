@@ -17,6 +17,11 @@ import com.google.gson.JsonObject;
 /** Detached RLS template snapshots and preflight; never carries model objects across projects. */
 final class RoleTemplatePlan
 {
+    private static final String CONDITION = "condition"; //$NON-NLS-1$
+    private static final String FROM_ROLE = "fromRole"; //$NON-NLS-1$
+    private static final String FROM_PROJECT = "fromProject"; //$NON-NLS-1$
+    private static final String FROM_NAME = "fromName"; //$NON-NLS-1$
+
     record Source(String projectName, String roleFqn, String name) { }
     record Entry(String op, String name, String condition, boolean unchanged) { }
 
@@ -30,7 +35,7 @@ final class RoleTemplatePlan
 
     static String validate(JsonObject entry)
     {
-        for (String key : List.of("name", "condition", "fromRole", "fromProject", "fromName")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        for (String key : List.of("name", CONDITION, FROM_ROLE, FROM_PROJECT, FROM_NAME)) //$NON-NLS-1$
         {
             if (entry.has(key) && (text(entry, key) == null || text(entry, key).isBlank()))
             {
@@ -38,7 +43,7 @@ final class RoleTemplatePlan
                     + entry.get(key) + ". Supply a string or omit the optional field.").toJson(); //$NON-NLS-1$
             }
         }
-        if (entry.has("fromRole") && entry.has("condition")) //$NON-NLS-1$ //$NON-NLS-2$
+        if (entry.has(FROM_ROLE) && entry.has(CONDITION))
         {
             return ToolResult.error("Template 'fromRole' and 'condition' are mutually exclusive; " //$NON-NLS-1$
                 + "supply only one.").toJson(); //$NON-NLS-1$
@@ -48,7 +53,7 @@ final class RoleTemplatePlan
 
     private static String validateCopyOrigin(JsonObject entry)
     {
-        if ((entry.has("fromProject") || entry.has("fromName")) && !entry.has("fromRole")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if ((entry.has(FROM_PROJECT) || entry.has(FROM_NAME)) && !entry.has(FROM_ROLE))
         {
             return ToolResult.error("Template 'fromProject' / 'fromName' requires 'fromRole'; " //$NON-NLS-1$
                 + "supply the source Role FQN or omit the source fields.").toJson(); //$NON-NLS-1$
@@ -56,10 +61,10 @@ final class RoleTemplatePlan
         String op = RoleRightsWriter.templateOp(entry);
         if ("delete".equals(op)) //$NON-NLS-1$
         {
-            return entry.has("fromRole") ? ToolResult.error("Template op 'delete' cannot copy fromRole; " //$NON-NLS-1$ //$NON-NLS-2$
+            return entry.has(FROM_ROLE) ? ToolResult.error("Template op 'delete' cannot copy fromRole; " //$NON-NLS-1$
                 + "omit the source fields or use add / edit.").toJson() : null; //$NON-NLS-1$
         }
-        if (!entry.has("condition") && !entry.has("fromRole")) //$NON-NLS-1$ //$NON-NLS-2$
+        if (!entry.has(CONDITION) && !entry.has(FROM_ROLE))
         {
             return ToolResult.error("Template " + op + " needs 'condition' or 'fromRole'; supply exactly one.") //$NON-NLS-1$ //$NON-NLS-2$
                 .toJson();
@@ -74,11 +79,11 @@ final class RoleTemplatePlan
         for (JsonObject entry : templates)
         {
             String name = text(entry, "name"); //$NON-NLS-1$
-            String condition = text(entry, "condition"); //$NON-NLS-1$
-            if (entry.has("fromRole")) //$NON-NLS-1$
+            String condition = text(entry, CONDITION);
+            if (entry.has(FROM_ROLE))
             {
-                Source source = new Source(entry.has("fromProject") ? text(entry, "fromProject") : projectName, //$NON-NLS-1$ //$NON-NLS-2$
-                    text(entry, "fromRole"), entry.has("fromName") ? text(entry, "fromName") : name); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                Source source = new Source(entry.has(FROM_PROJECT) ? text(entry, FROM_PROJECT) : projectName,
+                    text(entry, FROM_ROLE), entry.has(FROM_NAME) ? text(entry, FROM_NAME) : name);
                 condition = reader.read(source);
             }
             result.add(new Entry(RoleRightsWriter.templateOp(entry), name, condition, false));

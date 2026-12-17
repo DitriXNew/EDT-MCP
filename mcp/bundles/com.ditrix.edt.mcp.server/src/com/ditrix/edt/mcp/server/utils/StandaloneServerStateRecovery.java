@@ -86,6 +86,10 @@ import com.e1c.g5.dt.applications.IApplicationManager;
  */
 public final class StandaloneServerStateRecovery
 {
+    private static final String THE_EDT_APPLICATION_MANAGER_IS = "the EDT application manager is not available"; //$NON-NLS-1$
+    private static final String ANOTHER_STANDALONE_START_CURRENTLY_CLAIM = "another standalone start currently claims the server"; //$NON-NLS-1$
+    private static final String THE_STANDALONE_SERVER = "The standalone server '"; //$NON-NLS-1$
+
     private static final int ABANDONED_LAUNCH_STATUS_CODE = 0x4C4143;
     private static final int ABANDONED_LAUNCH_WITH_RECOVERY_STATUS_CODE = 0x4C4152;
 
@@ -967,7 +971,7 @@ public final class StandaloneServerStateRecovery
         }
         if (manager == null)
         {
-            return Recovery.failed("the EDT application manager is not available"); //$NON-NLS-1$
+            return Recovery.failed(THE_EDT_APPLICATION_MANAGER_IS);
         }
         long deadline = recoveryDeadline(timeoutMs);
         RecoveryGuard guard = stopLockFor(project, applicationId);
@@ -993,7 +997,7 @@ public final class StandaloneServerStateRecovery
     {
         if (guard.startClaim.get() != null)
         {
-            return Recovery.failed("another standalone start currently claims the server"); //$NON-NLS-1$
+            return Recovery.failed(ANOTHER_STANDALONE_START_CURRENTLY_CLAIM);
         }
         StopInFlight running = guard.stopInFlight.get();
         if (running != null)
@@ -1519,7 +1523,7 @@ public final class StandaloneServerStateRecovery
     {
         if (guard.startClaim.get() != null)
         {
-            return StartOutcome.refused("another standalone start currently claims the server"); //$NON-NLS-1$
+            return StartOutcome.refused(ANOTHER_STANDALONE_START_CURRENTLY_CLAIM);
         }
         StopInFlight running = guard.stopInFlight.get();
         if (running != null)
@@ -1735,7 +1739,7 @@ public final class StandaloneServerStateRecovery
         {
             if (guard.startClaim.get() != null)
             {
-                return Recovery.failed("another standalone start currently claims the server"); //$NON-NLS-1$
+                return Recovery.failed(ANOTHER_STANDALONE_START_CURRENTLY_CLAIM);
             }
             StopInFlight running = guard.stopInFlight.get();
             if (running != null)
@@ -1959,7 +1963,7 @@ public final class StandaloneServerStateRecovery
         Acquisition acquisition = guard.lock.tryAcquire(lockTimeoutMs, monitor);
         if (!acquisition.acquired())
         {
-            throw new ApplicationException("The standalone server '" + applicationId //$NON-NLS-1$
+            throw new ApplicationException(THE_STANDALONE_SERVER + applicationId
                 + "' could not be claimed: " + recoveryLockFailure(acquisition) //$NON-NLS-1$
                 + ". Check debug_status before retrying launch."); //$NON-NLS-1$
         }
@@ -2032,7 +2036,7 @@ public final class StandaloneServerStateRecovery
         IApplicationManager manager = applicationManager();
         if (manager == null)
         {
-            return Recovery.failed("the EDT application manager is not available"); //$NON-NLS-1$
+            return Recovery.failed(THE_EDT_APPLICATION_MANAGER_IS);
         }
         StandaloneServerSupport.ApplicationLookup lookup =
             StandaloneServerSupport.lookupApplicationBounded(manager, project, applicationId,
@@ -2302,7 +2306,7 @@ public final class StandaloneServerStateRecovery
         }
         String separator = original.endsWith(".") || original.endsWith("!") //$NON-NLS-1$ //$NON-NLS-2$
             || original.endsWith("?") ? " " : ". "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        return original + separator + "The standalone server '" + stopped.applicationId //$NON-NLS-1$
+        return original + separator + THE_STANDALONE_SERVER + stopped.applicationId
             + "' was stopped for this operation and was left stopped instead of scheduling a " //$NON-NLS-1$
             + "second start because the original start may still be running."; //$NON-NLS-1$
     }
@@ -2340,12 +2344,12 @@ public final class StandaloneServerStateRecovery
         String separator = sentenceSeparator(original);
         if (restoration.skippedMessage != null)
         {
-            return original + separator + "The standalone server '" + applicationId + "' " //$NON-NLS-1$ //$NON-NLS-2$
+            return original + separator + THE_STANDALONE_SERVER + applicationId + "' " //$NON-NLS-1$
                 + restoration.skippedMessage;
         }
         if (restoreFailure == null)
         {
-            return original + separator + "The standalone server '" + applicationId //$NON-NLS-1$
+            return original + separator + THE_STANDALONE_SERVER + applicationId
                 + "' was stopped for this operation and has been started again."; //$NON-NLS-1$
         }
         String reason = restoreFailure.trim();
@@ -2357,11 +2361,11 @@ public final class StandaloneServerStateRecovery
             ? applicationId : launchConfigurationName;
         if (!restoration.conclusive)
         {
-            return original + separator + "The standalone server '" + applicationId //$NON-NLS-1$
+            return original + separator + THE_STANDALONE_SERVER + applicationId
                 + "' was stopped for this operation, but its restoration start did not finish " //$NON-NLS-1$
                 + "conclusively: " + reason + ". " + inconclusiveStartGuidance(name); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        return original + separator + "The standalone server '" + applicationId //$NON-NLS-1$
+        return original + separator + THE_STANDALONE_SERVER + applicationId
             + "' was stopped for this operation and could NOT be started again: " //$NON-NLS-1$
             + reason + ". Start it with launch(launchConfigurationName='" + name + "')."; //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -2491,7 +2495,7 @@ public final class StandaloneServerStateRecovery
         if (manager == null)
         {
             prepared.set(RestorationPreparation.failed(
-                "the EDT application manager is not available")); //$NON-NLS-1$
+                THE_EDT_APPLICATION_MANAGER_IS));
             return;
         }
         stage.set(RestorationPreparationStage.APPLICATION);

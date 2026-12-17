@@ -11,6 +11,8 @@ import com.google.gson.JsonObject;
 
 final class TechLogKnowledgeMarkdown
 {
+    private static final String SOURCES = "sources";
+
     private TechLogKnowledgeMarkdown() { }
 
     static String link(JsonObject ref)
@@ -80,10 +82,10 @@ final class TechLogKnowledgeMarkdown
 
     private static void appendSources(StringBuilder out, JsonObject object)
     {
-        if (object.has("sources") && !object.getAsJsonArray("sources").isEmpty())
+        if (object.has(SOURCES) && !object.getAsJsonArray(SOURCES).isEmpty())
         {
             out.append("**Sources:**\n\n");
-            for (JsonElement source : object.getAsJsonArray("sources"))
+            for (JsonElement source : object.getAsJsonArray(SOURCES))
                 out.append("- ").append(link(source.getAsJsonObject())).append('\n');
             out.append('\n');
         }

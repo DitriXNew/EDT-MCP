@@ -40,6 +40,8 @@ import com.ditrix.edt.mcp.server.host.HostKind;
 /** Protects an owned spreadsheet when EDT's editor has blanked its in-memory language description. */
 public final class SpreadsheetRenameGuard
 {
+    private static final String IN_PROJECT = "' in project '"; //$NON-NLS-1$
+
     private static final String MOXEL = "http://v8.1c.ru/8.2/data/spreadsheet"; //$NON-NLS-1$
     private static final int MAX_HEADER_BYTES = 128 * 1024;
 
@@ -143,7 +145,7 @@ public final class SpreadsheetRenameGuard
     private static String unavailableNames(String projectName, String ownerFqn)
     {
         return "Cannot verify the spreadsheet language descriptions for '" //$NON-NLS-1$
-            + MetadataTypeUtils.toCanonicalEnglishFqn(ownerFqn) + "' in project '" + projectName //$NON-NLS-1$
+            + MetadataTypeUtils.toCanonicalEnglishFqn(ownerFqn) + IN_PROJECT + projectName
             + "' because EDT's template naming service is unavailable. Nothing was renamed. " //$NON-NLS-1$
             + "Wait for EDT to finish loading and retry."; //$NON-NLS-1$
     }
@@ -256,7 +258,7 @@ public final class SpreadsheetRenameGuard
             if (evidence.availability() != ProjectSpreadsheetReader.Availability.SECURE)
             {
                 return "EDT has a blank language description in spreadsheet template '" //$NON-NLS-1$
-                    + candidate.templateName() + (extension ? "' in extension project '" : "' in project '") //$NON-NLS-1$ //$NON-NLS-2$
+                    + candidate.templateName() + (extension ? "' in extension project '" : IN_PROJECT) //$NON-NLS-1$
                     + projectName
                     + "', and its saved description cannot be verified safely. Nothing was renamed. " //$NON-NLS-1$
                     + "Preserve unsaved work. Close the spreadsheet editors before retrying. If the error " //$NON-NLS-1$
@@ -282,7 +284,7 @@ public final class SpreadsheetRenameGuard
                 return "Renaming '" + MetadataTypeUtils.toCanonicalEnglishFqn(ownerFqn) //$NON-NLS-1$
                     + "' would erase the saved language description for '" + lost.id() //$NON-NLS-1$
                     + "' in spreadsheet template '" + candidate.templateName() //$NON-NLS-1$
-                    + "' in project '" + projectName + "'. Nothing was renamed. Preserve any unsaved work, " //$NON-NLS-1$ //$NON-NLS-2$
+                    + IN_PROJECT + projectName + "'. Nothing was renamed. Preserve any unsaved work, " //$NON-NLS-1$
                     + "close the spreadsheet editors and retry. If the error persists, use clean_project " //$NON-NLS-1$
                     + "to reload the saved files without reopening the template, or provide a synonym for the language " //$NON-NLS-1$
                     + "in EDT's active editing language before reopening."; //$NON-NLS-1$

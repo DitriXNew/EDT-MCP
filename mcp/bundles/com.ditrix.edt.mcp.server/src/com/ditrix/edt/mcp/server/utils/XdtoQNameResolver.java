@@ -24,6 +24,8 @@ import com.google.gson.JsonObject;
 
 final class XdtoQNameResolver
 {
+    private static final String NS_URI = "nsUri"; //$NON-NLS-1$
+
     private XdtoQNameResolver() { }
 
     /** The standard XML Schema namespace, used for the primitive-type-name QName shorthand. */
@@ -109,8 +111,8 @@ final class XdtoQNameResolver
             return QNameResult.failed(ToolResult.error(fieldLabel + " object form needs a non-empty " //$NON-NLS-1$
                 + "'name', e.g. {nsUri:'http://www.w3.org/2001/XMLSchema', name:'string'}.").toJson()); //$NON-NLS-1$
         }
-        String nsUri = stringMember(obj, "nsUri"); //$NON-NLS-1$
-        if (nsUri == null && obj.has("nsUri") && !obj.get("nsUri").isJsonNull()) //$NON-NLS-1$ //$NON-NLS-2$
+        String nsUri = stringMember(obj, NS_URI);
+        if (nsUri == null && obj.has(NS_URI) && !obj.get(NS_URI).isJsonNull())
         {
             // A PRESENT but non-string nsUri is malformed input - treating it like an omitted one
             // would silently default to the XSD namespace and persist a different reference than

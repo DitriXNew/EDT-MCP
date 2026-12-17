@@ -15,6 +15,7 @@ import java.util.Set;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -23,10 +24,17 @@ import com.google.gson.JsonParser;
 /** Strict, model-free preflight for the single-form delete subset. Indexes are zero-based. */
 public final class MetadataDeleteBatch
 {
+    private static final String FORCE = "force";
+    private static final String UNSUPPORTED_BATCH = "unsupportedBatch";
+    private static final String OPERATION_INDEX = "operationIndex";
+    private static final String REASON = "reason";
+    private static final String FAILED_OPERATION = "failedOperation";
+    private static final String ROLLBACK_PERFORMED = "rollbackPerformed";
+
     public static final String OPERATIONS = "operations";
     public static final String ATOMIC = "atomic";
     public static final int MAX_OPERATIONS = 100;
-    private static final Set<String> KEYS = Set.of("projectName", OPERATIONS, ATOMIC, "confirm", "force", WriteReadinessWait.KEY,
+    private static final Set<String> KEYS = Set.of("projectName", OPERATIONS, ATOMIC, "confirm", FORCE, WriteReadinessWait.KEY,
         WriteReadinessWait.KEY_WAIT_SECONDS);
 
     public final List<Operation> operations = new ArrayList<>();
@@ -59,36 +67,36 @@ public final class MetadataDeleteBatch
         {
             if (!KEYS.contains(key))
             {
-                batch.error(-1, "invalidNow", "Parameter '" + key
+                batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "Parameter '" + key
                     + "' is not supported in a batch. Pass operations instead of fqn; omit timeout.");
             }
         }
         String project = JsonUtils.extractStringArgument(params, "projectName");
         if (project == null || project.isBlank())
         {
-            batch.error(-1, "invalidNow", "Provide a non-empty projectName.");
+            batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "Provide a non-empty projectName.");
         }
-        for (String key : List.of(ATOMIC, "confirm", "force"))
+        for (String key : List.of(ATOMIC, "confirm", FORCE))
         {
             if (params.containsKey(key) && !"true".equals(params.get(key)) && !"false".equals(params.get(key)))
             {
-                batch.error(-1, "invalidNow", "Parameter '" + key + "' must be a boolean; pass true or false.");
+                batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "Parameter '" + key + "' must be a boolean; pass true or false.");
             }
         }
         String waitError = WriteReadinessWait.invalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
         if (waitError != null)
         {
-            batch.error(-1, "invalidNow", waitError);
+            batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, waitError);
         }
         String waitSecondsError = WriteReadinessWait.waitSecondsInvalidMessage(params,
             MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
         if (waitError == null && waitSecondsError != null)
         {
-            batch.error(-1, "invalidNow", waitSecondsError);
+            batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, waitSecondsError);
         }
-        if ("false".equals(params.get(ATOMIC)) || "true".equals(params.get("force")))
+        if ("false".equals(params.get(ATOMIC)) || "true".equals(params.get(FORCE)))
         {
-            batch.error(-1, "unsupportedBatch", "Only atomic=true and force=false are supported. "
+            batch.error(-1, UNSUPPORTED_BATCH, "Only atomic=true and force=false are supported. "
                 + "Omit these parameters to use the safe defaults.");
         }
         try
@@ -97,7 +105,7 @@ public final class MetadataDeleteBatch
             if (!input.isJsonArray() || input.getAsJsonArray().isEmpty()
                 || input.getAsJsonArray().size() > MAX_OPERATIONS)
             {
-                batch.error(-1, "invalidNow", "operations must be an array of 1..100 {action:'delete', fqn:'...'} objects.");
+                batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "operations must be an array of 1..100 {action:'delete', fqn:'...'} objects.");
                 return batch;
             }
             int index = 0;
@@ -105,7 +113,7 @@ public final class MetadataDeleteBatch
             {
                 if (!item.isJsonObject())
                 {
-                    batch.error(index, "invalidNow", "operations[" + index + "] must be an object with action and fqn.");
+                    batch.error(index, MetadataBatchVirtualState.INVALID_NOW, "operations[" + index + "] must be an object with action and fqn.");
                 }
                 else
                 {
@@ -116,7 +124,7 @@ public final class MetadataDeleteBatch
         }
         catch (RuntimeException e)
         {
-            batch.error(-1, "invalidNow", "Cannot parse operations. Pass a JSON array of {action:'delete', fqn:'...'} objects.");
+            batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "Cannot parse operations. Pass a JSON array of {action:'delete', fqn:'...'} objects.");
         }
         return batch;
     }
@@ -125,14 +133,14 @@ public final class MetadataDeleteBatch
     {
         for (String key : item.keySet())
         {
-            if (!Set.of("action", "fqn").contains(key))
+            if (!Set.of(McpKeys.ACTION, "fqn").contains(key))
             {
-                error(index, "invalidNow", "Unknown operation parameter '" + key + "'. Use only action and fqn.");
+                error(index, MetadataBatchVirtualState.INVALID_NOW, "Unknown operation parameter '" + key + "'. Use only action and fqn.");
             }
         }
-        if (!"delete".equals(string(item.get("action"))))
+        if (!"delete".equals(string(item.get(McpKeys.ACTION))))
         {
-            error(index, "unsupportedBatch", "Unsupported action '" + item.get("action")
+            error(index, UNSUPPORTED_BATCH, "Unsupported action '" + item.get(McpKeys.ACTION)
                 + "'. This batch supports only action='delete'; use create_metadata or modify_metadata separately.");
         }
         String fqn = string(item.get("fqn"));
@@ -142,7 +150,7 @@ public final class MetadataDeleteBatch
         }
         if (fqn == null || fqn.isBlank())
         {
-            error(index, "invalidNow", "Provide a non-empty string fqn for operations[" + index + "].");
+            error(index, MetadataBatchVirtualState.INVALID_NOW, "Provide a non-empty string fqn for operations[" + index + "].");
             return;
         }
         try
@@ -152,19 +160,19 @@ public final class MetadataDeleteBatch
             if (ref == null || ref.ownerAttributeName != null
                 || FormKindTokens.kindForToken(ref.kindToken) == FormElementWriter.Kind.ATTRIBUTE)
             {
-                error(index, "unsupportedBatch", "Unsupported batch target '" + fqn
+                error(index, UNSUPPORTED_BATCH, "Unsupported batch target '" + fqn
                     + "'. Use items, commands, parameters or handlers of ONE form; delete attributes/columns separately.");
                 return;
             }
             if (!operations.isEmpty() && !operations.get(0).ref.formPath.equalsIgnoreCase(ref.formPath))
             {
-                error(index, "unsupportedBatch", "Target '" + fqn + "' belongs to another form. Split the batch by form.");
+                error(index, UNSUPPORTED_BATCH, "Target '" + fqn + "' belongs to another form. Split the batch by form.");
             }
             operations.add(new Operation(index, normalized, ref));
         }
         catch (RuntimeException e)
         {
-            error(index, "invalidNow", "Invalid fqn '" + fqn + "'. Use get_metadata_details to find a form member address.");
+            error(index, MetadataBatchVirtualState.INVALID_NOW, "Invalid fqn '" + fqn + "'. Use get_metadata_details to find a form member address.");
         }
     }
 
@@ -177,9 +185,9 @@ public final class MetadataDeleteBatch
     public void error(int index, String reason, String message)
     {
         Map<String, Object> entry = new LinkedHashMap<>();
-        entry.put("operationIndex", index);
-        entry.put("reason", reason);
-        entry.put("error", message);
+        entry.put(OPERATION_INDEX, index);
+        entry.put(REASON, reason);
+        entry.put(McpKeys.ERROR, message);
         errors.add(entry);
     }
 
@@ -191,9 +199,9 @@ public final class MetadataDeleteBatch
     {
         Map<String, Object> failed = new LinkedHashMap<>();
         failed.put("index", index);
-        failed.put("action", "delete");
+        failed.put(McpKeys.ACTION, "delete");
         failed.put("fqn", fqn);
-        failed.put("reason", reason);
+        failed.put(REASON, reason);
         failed.put("message", message);
         return failed;
     }
@@ -224,8 +232,8 @@ public final class MetadataDeleteBatch
         Map<String, Object> first = null;
         for (Map<String, Object> entry : errors)
         {
-            int index = (Integer)entry.get("operationIndex");
-            if (index >= 0 && (first == null || index < (Integer)first.get("operationIndex")))
+            int index = (Integer)entry.get(OPERATION_INDEX);
+            if (index >= 0 && (first == null || index < (Integer)first.get(OPERATION_INDEX)))
             {
                 first = entry;
             }
@@ -234,17 +242,17 @@ public final class MetadataDeleteBatch
         {
             first = errors.get(0);
         }
-        int index = (Integer)first.get("operationIndex");
-        return failedOperation(index, index >= 0 ? fqnOf(index) : null, (String)first.get("reason"),
-            (String)first.get("error"));
+        int index = (Integer)first.get(OPERATION_INDEX);
+        return failedOperation(index, index >= 0 ? fqnOf(index) : null, (String)first.get(REASON),
+            (String)first.get(McpKeys.ERROR));
     }
 
     public String refusal()
     {
         return ToolResult.error("Batch preflight failed. Correct all listed errors and preview again; nothing was changed.")
-            .put("reason", "invalidBatch").put("errors", errors).put("failedOperation", firstFailure())
+            .put(REASON, "invalidBatch").put("errors", errors).put(FAILED_OPERATION, firstFailure())
             .put("applied", Collections.emptyList())
-            .put("committed", false).put("rollbackPerformed", false).put("persistenceState", "unchanged")
+            .put("committed", false).put(ROLLBACK_PERFORMED, false).put("persistenceState", "unchanged")
             .put("remainingState", "Project unchanged by this request.")
             .put("safeRetry", "Correct the listed errors, then preview the complete batch again.").toJson();
     }
@@ -276,15 +284,15 @@ public final class MetadataDeleteBatch
         }
         boolean committed = WriteOutcome.committed(result);
         boolean unknown = WriteOutcome.unknown(result);
-        if (!result.has("failedOperation") || !result.get("failedOperation").isJsonObject())
+        if (!result.has(FAILED_OPERATION) || !result.get(FAILED_OPERATION).isJsonObject())
         {
-            String reason = string(result.get("reason"));
+            String reason = string(result.get(REASON));
             if (reason == null)
             {
                 reason = committed ? "failedAfterCommit" : unknown ? "batchOutcomeUnknown" : "batchRefused";
             }
-            String message = string(result.get("error"));
-            result.add("failedOperation", GsonProvider.get().toJsonTree(
+            String message = string(result.get(McpKeys.ERROR));
+            result.add(FAILED_OPERATION, GsonProvider.get().toJsonTree(
                 failedOperation(-1, null, reason, message == null ? "" : message)));
         }
         String instruction;
@@ -298,7 +306,7 @@ public final class MetadataDeleteBatch
             instruction = "Do not resend the batch blindly: operations may be applied. Read back every target "
                 + "with get_metadata_details and inspect Form.form first.";
         }
-        else if (WriteReadinessWait.REASON_BUSY.equals(string(result.get("reason"))))
+        else if (WriteReadinessWait.REASON_BUSY.equals(string(result.get(REASON))))
         {
             instruction = McpConstants.NOTHING_RAN + " Another job holds the project: repeat this call after that job ends.";
         }
@@ -311,17 +319,17 @@ public final class MetadataDeleteBatch
         {
             // An admitted mutation that failed is of unknown outcome: the descriptive fields written for a
             // clean rollback must not claim the project is unchanged next to retry.safe:false.
-            boolean claimedRollback = result.has("rollbackPerformed");
-            result.remove("rollbackPerformed");
+            boolean claimedRollback = result.has(ROLLBACK_PERFORMED);
+            result.remove(ROLLBACK_PERFORMED);
             result.addProperty("rollbackState", "unknown");
             result.addProperty("persistenceState", "unknown");
             result.addProperty("remainingState",
                 McpConstants.OUTCOME_IS_UNKNOWN + ": inspect every target with get_metadata_details and Form.form before any retry.");
             result.addProperty("safeRetry", instruction);
-            String error = string(result.get("error"));
+            String error = string(result.get(McpKeys.ERROR));
             if (claimedRollback && error != null)
             {
-                result.addProperty("error", error + " " + McpConstants.OUTCOME_IS_UNKNOWN + ": read back every target first.");
+                result.addProperty(McpKeys.ERROR, error + " " + McpConstants.OUTCOME_IS_UNKNOWN + ": read back every target first.");
             }
         }
         return GsonProvider.toJson(result);

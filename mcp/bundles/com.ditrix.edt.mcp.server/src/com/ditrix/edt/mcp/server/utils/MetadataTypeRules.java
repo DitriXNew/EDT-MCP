@@ -12,6 +12,10 @@ import static com.ditrix.edt.mcp.server.utils.MetadataTypeBuilder.TypeTarget;
 /** Explains vocabulary restrictions for each destination of a type description. */
 final class MetadataTypeRules
 {
+    private static final String UNKNOWN_TYPE_KIND = "Unknown type kind '"; //$NON-NLS-1$
+    /** Opens a diagnostic about a type kind; the caller appends the kind and the closing quote. */
+    static final String TYPE_KIND = "Type kind '"; //$NON-NLS-1$
+
     private MetadataTypeRules()
     {
     }
@@ -43,7 +47,7 @@ final class MetadataTypeRules
     {
         if (typeTarget == TypeTarget.DEFINED_TYPE)
         {
-            return "Unknown type kind '" + kind + "'. A defined type takes what EDT's DefinedType type " //$NON-NLS-1$ //$NON-NLS-2$
+            return UNKNOWN_TYPE_KIND + kind + "'. A defined type takes what EDT's DefinedType type " //$NON-NLS-1$
                 + "editor offers: String / Number / Boolean / Date / ValueStorage / UUID, a reference " //$NON-NLS-1$
                 + "({kind:'Ref', ref:'Type.Name'}), a produced type with its ref such as " //$NON-NLS-1$
                 + "{kind:'DocumentObject', ref:'Invoice'}, or a platform value such as ValueTable / " //$NON-NLS-1$
@@ -54,14 +58,14 @@ final class MetadataTypeRules
         {
             // Produced types and the form-only platform values are not built here, so the general
             // inventory would advertise kinds this target refuses (issue #920).
-            return "Unknown type kind '" + kind + "'. A data-composition parameter or field takes String / " //$NON-NLS-1$ //$NON-NLS-2$
+            return UNKNOWN_TYPE_KIND + kind + "'. A data-composition parameter or field takes String / " //$NON-NLS-1$
                 + "Number / Boolean / Date / ValueStorage / UUID, " + MetadataTypeNames.STANDARD_PERIOD + " (" + MetadataTypeNames.RU_STANDARD_PERIOD //$NON-NLS-1$ //$NON-NLS-2$
                 + "), a DefinedType ({kind:'DefinedType', ref:'Name'}), a characteristic value " //$NON-NLS-1$
                 + "({kind:'Characteristic', ref:'Name'}), or a reference " //$NON-NLS-1$
                 + "({kind:'Ref', ref:'Catalog.Name'}, {kind:'Ref', ref:'CatalogRef.Name'} or " //$NON-NLS-1$
                 + "{kind:'CatalogRef', ref:'Name'}) - this one names no type this platform version knows."; //$NON-NLS-1$
         }
-        return "Unknown type kind '" + kind //$NON-NLS-1$
+        return UNKNOWN_TYPE_KIND + kind
             + "'. Use String / Number / Boolean / Date / ValueStorage / " //$NON-NLS-1$
             + "UUID, ValueTable / ValueTree (in-memory collections - a FORM attribute or a " //$NON-NLS-1$
             + "DefinedType's own type only), a " //$NON-NLS-1$
@@ -86,7 +90,7 @@ final class MetadataTypeRules
 
     static String unknownProducedTypePrefix(String kind, ProducedTypeKind producedKind)
     {
-        return "Type kind '" + kind + "' uses produced-type suffix '" //$NON-NLS-1$ //$NON-NLS-2$
+        return TYPE_KIND + kind + "' uses produced-type suffix '" //$NON-NLS-1$
             + producedKind.producedSuffix + "', but prefix '" + producedKind.prefix //$NON-NLS-1$
             + "' is not a known metadata type token. Replace it with a supported English or Russian " //$NON-NLS-1$
             + "metadata type token, for example {kind:'Document" + producedKind.producedSuffix //$NON-NLS-1$
@@ -105,7 +109,7 @@ final class MetadataTypeRules
     /** The refusal of a bare {@code DynamicList} type spec, naming the property that builds one. */
     static String dynamicListKindRefusal(String kind)
     {
-        return "Type kind '" + kind + "' is the dynamic-list pseudo-type, which a bare type spec " //$NON-NLS-1$ //$NON-NLS-2$
+        return TYPE_KIND + kind + "' is the dynamic-list pseudo-type, which a bare type spec " //$NON-NLS-1$
             + "cannot build: a dynamic list also needs its query. Convert the form attribute with the " //$NON-NLS-1$
             + "'queryText' property instead (optionally with 'customQuery' / 'mainTable'), e.g. " //$NON-NLS-1$
             + "{name:'queryText', value:'SELECT Ref FROM Catalog.Products'}."; //$NON-NLS-1$
@@ -132,17 +136,17 @@ final class MetadataTypeRules
     {
         if (typeTarget == TypeTarget.DCS_PARAMETER)
         {
-            return "Type kind '" + kind + "' is a platform value this tool does not build for a " //$NON-NLS-1$ //$NON-NLS-2$
+            return TYPE_KIND + kind + "' is a platform value this tool does not build for a " //$NON-NLS-1$
                 + "data-composition parameter: it belongs on a FORM attribute (fqn " //$NON-NLS-1$
                 + "'Type.Object.Form.FormName.Attribute.Name'). Give " //$NON-NLS-1$
                 + "the parameter a primitive, " + MetadataTypeNames.STANDARD_PERIOD + " or a reference type instead."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (typeTarget == TypeTarget.SESSION_PARAMETER)
         {
-            return "Type kind '" + kind + "' is a platform value this tool does not build for a " //$NON-NLS-1$ //$NON-NLS-2$
+            return TYPE_KIND + kind + "' is a platform value this tool does not build for a " //$NON-NLS-1$
                 + "session parameter. " + SESSION_PARAMETER_VOCABULARY; //$NON-NLS-1$
         }
-        return "Type kind '" + kind + "' is a platform value this tool does not build for a stored " //$NON-NLS-1$ //$NON-NLS-2$
+        return TYPE_KIND + kind + "' is a platform value this tool does not build for a stored " //$NON-NLS-1$
             + "metadata feature: it belongs on a FORM attribute (fqn " //$NON-NLS-1$
             + "'Type.Object.Form.FormName.Attribute.Name'). Set " //$NON-NLS-1$
             + "it on a form attribute; a stored feature takes String / Number / Boolean / Date / " //$NON-NLS-1$
@@ -152,7 +156,7 @@ final class MetadataTypeRules
     /** The refusal of a runtime produced type on an ordinary persisted metadata feature. */
     static String producedTypeRefusal(String kind)
     {
-        return "Type kind '" + kind + "' is a runtime object type: it belongs on an event " //$NON-NLS-1$ //$NON-NLS-2$
+        return TYPE_KIND + kind + "' is a runtime object type: it belongs on an event " //$NON-NLS-1$
             + "subscription's 'source' or on a FORM attribute (fqn " //$NON-NLS-1$
             + "'Type.Object.Form.FormName.Attribute.Name'). A stored metadata feature takes a " //$NON-NLS-1$
             + "reference ({kind:'Ref', ref:'Type.Name'}) or a primitive " //$NON-NLS-1$
@@ -174,17 +178,17 @@ final class MetadataTypeRules
     {
         if (typeTarget == TypeTarget.DCS_PARAMETER)
         {
-            return "Type kind '" + kind + "' is an IN-MEMORY collection, and this tool does not build " //$NON-NLS-1$ //$NON-NLS-2$
+            return TYPE_KIND + kind + "' is an IN-MEMORY collection, and this tool does not build " //$NON-NLS-1$
                 + "one for a data-composition parameter: the collection kinds belong on a FORM " //$NON-NLS-1$
                 + "attribute (fqn 'Type.Object.Form.FormName.Attribute.Name'). Give the parameter a " //$NON-NLS-1$
                 + "primitive or a reference type instead."; //$NON-NLS-1$
         }
         if (typeTarget == TypeTarget.SESSION_PARAMETER)
         {
-            return "Type kind '" + kind + "' is a collection this tool does not build for a session " //$NON-NLS-1$ //$NON-NLS-2$
+            return TYPE_KIND + kind + "' is a collection this tool does not build for a session " //$NON-NLS-1$
                 + "parameter. " + SESSION_PARAMETER_VOCABULARY; //$NON-NLS-1$
         }
-        return "Type kind '" + kind + "' is an IN-MEMORY collection: the platform holds it " //$NON-NLS-1$ //$NON-NLS-2$
+        return TYPE_KIND + kind + "' is an IN-MEMORY collection: the platform holds it " //$NON-NLS-1$
             + "only in a FORM attribute (fqn 'Type.Object.Form.FormName.Attribute.Name'), " //$NON-NLS-1$
             + "never in a stored metadata feature. Set it on a form attribute, or use " //$NON-NLS-1$
             + "{kind:'ValueStorage'} to persist arbitrary data here."; //$NON-NLS-1$

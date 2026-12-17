@@ -60,6 +60,9 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesRes
  */
 public class MetadataReferenceService
 {
+    private static final String SRC = "/src/"; //$NON-NLS-1$
+    private static final String UNKNOWN = "<unknown>"; //$NON-NLS-1$
+
     /**
      * Finds the references to the metadata object identified by {@code objectFqn}, within {@code
      * bound}: the search stops one reference past {@link ReferenceSearchBound#limit()} or when the time
@@ -616,7 +619,6 @@ public class MetadataReferenceService
          */
         public String identityPath;
 
-
         /** Constructor for metadata references. */
         public ReferenceInfo(String category, String sourcePath, String feature, IBmObject sourceObject)
         {
@@ -685,7 +687,7 @@ public class MetadataReferenceService
         {
             return null;
         }
-        int srcIdx = path.indexOf("/src/"); //$NON-NLS-1$
+        int srcIdx = path.indexOf(SRC);
         if (srcIdx <= 0)
         {
             return null;
@@ -1318,16 +1320,16 @@ public class MetadataReferenceService
         {
             if (project == null)
             {
-                return "<unknown>"; //$NON-NLS-1$
+                return UNKNOWN;
             }
             try
             {
                 String name = project.getName();
-                return name != null ? name : "<unknown>"; //$NON-NLS-1$
+                return name != null ? name : UNKNOWN;
             }
             catch (RuntimeException e)
             {
-                return "<unknown>"; //$NON-NLS-1$
+                return UNKNOWN;
             }
         }
 
@@ -1378,7 +1380,7 @@ public class MetadataReferenceService
 
             // Try to extract meaningful path from URI
             // Example: /project/src/CommonModules/MyModule/Module.bsl
-            int srcIdx = path.indexOf("/src/"); //$NON-NLS-1$
+            int srcIdx = path.indexOf(SRC);
             if (srcIdx >= 0)
             {
                 return path.substring(srcIdx + 5);
@@ -1915,7 +1917,7 @@ public class MetadataReferenceService
                     if (path != null)
                     {
                         // Extract meaningful part
-                        int srcIdx = path.indexOf("/src/"); //$NON-NLS-1$
+                        int srcIdx = path.indexOf(SRC);
                         if (srcIdx >= 0)
                         {
                             return path.substring(srcIdx + 5);

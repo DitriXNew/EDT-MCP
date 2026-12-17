@@ -29,6 +29,8 @@ import com.google.gson.JsonObject;
 /** Adds a concrete runtime type produced by a metadata object. */
 final class MetadataTypeProduced
 {
+    private static final String OBJECT = "Object '"; //$NON-NLS-1$
+
     private MetadataTypeProduced()
     {
     }
@@ -49,7 +51,7 @@ final class MetadataTypeProduced
         String rawRef = MetadataTypeJson.jsonString(item.get("ref")); //$NON-NLS-1$
         if (rawRef == null || rawRef.trim().isEmpty())
         {
-            return error("Type kind '" + kind + "' requires a non-empty 'ref'. Pass the object's bare " //$NON-NLS-1$ //$NON-NLS-2$
+            return error(MetadataTypeRules.TYPE_KIND + kind + "' requires a non-empty 'ref'. Pass the object's bare " //$NON-NLS-1$
                 + "Name or a qualified metadata FQN such as '" + producedKind.englishMetadataType //$NON-NLS-1$
                 + ".Name'."); //$NON-NLS-1$
         }
@@ -87,11 +89,11 @@ final class MetadataTypeProduced
             : " Pass {kind:'" + canonical + "'} without ref to use its abstract form."; //$NON-NLS-1$ //$NON-NLS-2$
         if ("Recalculation".equals(producedKind.englishMetadataType)) //$NON-NLS-1$
         {
-            return error("Type kind '" + kind + "' is a produced type of a NESTED object (" //$NON-NLS-1$ //$NON-NLS-2$
+            return error(MetadataTypeRules.TYPE_KIND + kind + "' is a produced type of a NESTED object (" //$NON-NLS-1$
                 + producedKind.englishMetadataType + " lives inside its owning register" //$NON-NLS-1$
                 + "), which cannot be addressed by ref." + retry); //$NON-NLS-1$
         }
-        return error("Type kind '" + kind + "' is a produced type of a NESTED object; a nested " //$NON-NLS-1$ //$NON-NLS-2$
+        return error(MetadataTypeRules.TYPE_KIND + kind + "' is a produced type of a NESTED object; a nested " //$NON-NLS-1$
             + "object is addressed through its owner, not by ref." + retry); //$NON-NLS-1$
     }
 
@@ -105,7 +107,7 @@ final class MetadataTypeProduced
             if (refEnglishType != null
                 && !producedKind.englishMetadataType.equalsIgnoreCase(refEnglishType))
             {
-                return error("Type kind '" + kind + "' selects metadata type '" //$NON-NLS-1$ //$NON-NLS-2$
+                return error(MetadataTypeRules.TYPE_KIND + kind + "' selects metadata type '" //$NON-NLS-1$
                     + producedKind.englishMetadataType + "', but qualified ref '" + ref //$NON-NLS-1$ //$NON-NLS-2$
                     + "' selects metadata type '" + refEnglishType + "'. Make the kind and ref type " //$NON-NLS-1$ //$NON-NLS-2$
                     + "tokens match, or pass the bare object Name as ref."); //$NON-NLS-1$
@@ -133,7 +135,7 @@ final class MetadataTypeProduced
         }
         if (modelType == null)
         {
-            return platformError("Object '" + objectFqn + "' offers produced type '" //$NON-NLS-1$ //$NON-NLS-2$
+            return platformError(OBJECT + objectFqn + "' offers produced type '" //$NON-NLS-1$
                 + producedKind.englishMetadataType + producedKind.producedSuffix + "', but its " //$NON-NLS-1$
                 + "producedTypes/" + producedKind.featureName + MetadataTypePlatform.PRODUCED_TYPE_CHAIN_UNAVAILABLE + " " //$NON-NLS-1$ //$NON-NLS-2$
                 + "Wait for project indexing to finish, run revalidate_objects for the object if " //$NON-NLS-1$
@@ -164,7 +166,7 @@ final class MetadataTypeProduced
         String objectFqn = producedKind.englishMetadataType + "." + target.getName(); //$NON-NLS-1$
         if (producedTypes == null || producedTypes.eClass() == null)
         {
-            return platformError("Object '" + objectFqn + "' " + MetadataTypePlatform.PRODUCED_TYPES_UNAVAILABLE //$NON-NLS-1$ //$NON-NLS-2$
+            return platformError(OBJECT + objectFqn + "' " + MetadataTypePlatform.PRODUCED_TYPES_UNAVAILABLE //$NON-NLS-1$
                 + " Wait for project indexing to finish, run revalidate_objects for the object " //$NON-NLS-1$
                 + "if needed, and retry.", readFailure); //$NON-NLS-1$
         }
@@ -208,7 +210,7 @@ final class MetadataTypeProduced
     private static String unsupportedProducedType(String objectFqn, String kind,
         ProducedTypeKind producedKind, MdTypes producedTypes)
     {
-        return "Object '" + objectFqn + "' does not offer produced type '" //$NON-NLS-1$ //$NON-NLS-2$
+        return OBJECT + objectFqn + "' does not offer produced type '" //$NON-NLS-1$
             + producedKind.producedSuffix + "' requested by kind '" + kind + "'. It offers: " //$NON-NLS-1$ //$NON-NLS-2$
             + availableProducedTypeKinds(producedTypes, producedKind.englishMetadataType)
             + ". Use one of those kinds, or choose an object whose produced types include '" //$NON-NLS-1$

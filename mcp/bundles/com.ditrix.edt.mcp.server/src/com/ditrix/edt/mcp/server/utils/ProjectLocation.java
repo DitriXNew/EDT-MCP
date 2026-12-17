@@ -23,6 +23,8 @@ import org.eclipse.core.runtime.IStatus;
 /** Shared destination validation for new projects and CLI imports. */
 public final class ProjectLocation
 {
+    private static final String LOCATION = "location '"; //$NON-NLS-1$
+
     public static final String PARAM_DESCRIPTION =
         "Absolute project folder. Default: <workspace>/<projectName>."; //$NON-NLS-1$
     public static final String IMPORT_PARAM_DESCRIPTION =
@@ -50,7 +52,7 @@ public final class ProjectLocation
         }
         if (!folder.isAbsolute())
         {
-            throw new IllegalArgumentException("location '" + value + "' must be an absolute folder path."); //$NON-NLS-1$ //$NON-NLS-2$
+            throw new IllegalArgumentException(LOCATION + value + "' must be an absolute folder path."); //$NON-NLS-1$
         }
         return WorkspacePaths.requireAllowed(folder.normalize(), "location"); //$NON-NLS-1$
     }
@@ -65,7 +67,7 @@ public final class ProjectLocation
         Path last = location.getFileName();
         if (last == null)
         {
-            throw new IllegalArgumentException("location '" + location //$NON-NLS-1$
+            throw new IllegalArgumentException(LOCATION + location
                 + "' needs a last folder matching projectName. Pass a folder below the filesystem root."); //$NON-NLS-1$
         }
         String name = last.toString();
@@ -99,7 +101,7 @@ public final class ProjectLocation
         // Eclipse can accept deeply nested locations. Keep project folders disjoint.
         if (root != null && WorkspacePaths.contains(root, location) && !root.resolve(projectName).equals(location))
         {
-            return "location '" + location + "' is nested in the workspace. Use the default project folder " //$NON-NLS-1$ //$NON-NLS-2$
+            return LOCATION + location + "' is nested in the workspace. Use the default project folder " //$NON-NLS-1$
                 + "or choose a folder outside the workspace."; //$NON-NLS-1$
         }
         for (IProject existing : workspace.getRoot().getProjects(IContainer.INCLUDE_HIDDEN))
@@ -107,7 +109,7 @@ public final class ProjectLocation
             Path folder = WorkspacePaths.localPath(existing.getLocation());
             if (folder != null && WorkspacePaths.realOverlap(folder, location))
             {
-                return "location '" + location + "' overlaps project '" + existing.getName() + "' at " + folder //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return LOCATION + location + "' overlaps project '" + existing.getName() + "' at " + folder //$NON-NLS-1$ //$NON-NLS-2$
                     + ". Choose another location."; //$NON-NLS-1$
             }
         }
@@ -126,12 +128,12 @@ public final class ProjectLocation
             }
             if (!Files.isDirectory(location, LinkOption.NOFOLLOW_LINKS))
             {
-                return "location '" + location + "' exists or cannot be verified as a directory." + alternative; //$NON-NLS-1$ //$NON-NLS-2$
+                return LOCATION + location + "' exists or cannot be verified as a directory." + alternative; //$NON-NLS-1$
             }
             try (var entries = Files.newDirectoryStream(location))
             {
                 return entries.iterator().hasNext()
-                    ? "location '" + location + "' is a non-empty directory." + alternative : null; //$NON-NLS-1$ //$NON-NLS-2$
+                    ? LOCATION + location + "' is a non-empty directory." + alternative : null; //$NON-NLS-1$
             }
         }
         catch (IOException | RuntimeException e)

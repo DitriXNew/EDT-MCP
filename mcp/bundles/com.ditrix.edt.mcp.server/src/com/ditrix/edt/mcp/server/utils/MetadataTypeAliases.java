@@ -13,6 +13,10 @@ import java.util.Map;
 /** Maps English and Russian aliases to canonical primitive and platform names. */
 public final class MetadataTypeAliases
 {
+    private static final String BOOLEAN = "Boolean"; //$NON-NLS-1$
+    private static final String VALUE_TABLE = "ValueTable"; //$NON-NLS-1$
+    private static final String VALUE_TREE = "ValueTree"; //$NON-NLS-1$
+
     private MetadataTypeAliases()
     {
     }
@@ -26,15 +30,15 @@ public final class MetadataTypeAliases
     private static final Map<String, String> PRIMITIVES = Map.of(
         "строка", "String", "string", "String", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         "число", "Number", "number", "Number", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        "булево", "Boolean", "boolean", "Boolean", "bool", "Boolean", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        "булево", BOOLEAN, "boolean", BOOLEAN, "bool", BOOLEAN, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         "дата", "Date", "date", "Date"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
     private static final List<String> UUID_NAMES = List.of("UUID", "UniqueIdentifier"); //$NON-NLS-1$ //$NON-NLS-2$
     private static final Map<String, List<String>> SIMPLE_TYPES = Map.of(
         "valuestorage", List.of("ValueStorage"), "хранилищезначения", List.of("ValueStorage"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         "uuid", UUID_NAMES, "uniqueidentifier", UUID_NAMES, "уникальныйидентификатор", UUID_NAMES, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        "valuetable", List.of("ValueTable"), "таблицазначений", List.of("ValueTable"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        "valuetree", List.of("ValueTree"), "деревозначений", List.of("ValueTree")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        "valuetable", List.of(VALUE_TABLE), "таблицазначений", List.of(VALUE_TABLE), //$NON-NLS-1$ //$NON-NLS-2$
+        "valuetree", List.of(VALUE_TREE), "деревозначений", List.of(VALUE_TREE)); //$NON-NLS-1$ //$NON-NLS-2$
 
     /**
      * Maps a NO-QUALIFIER platform type kind (ValueStorage / UUID / ValueTable / ValueTree, bilingual,
@@ -69,6 +73,6 @@ public final class MetadataTypeAliases
     {
         String[] candidates = platformSimpleTypeCandidates(kind);
         return candidates.length > 0
-            && ("ValueTable".equals(candidates[0]) || "ValueTree".equals(candidates[0])); //$NON-NLS-1$ //$NON-NLS-2$
+            && (VALUE_TABLE.equals(candidates[0]) || VALUE_TREE.equals(candidates[0]));
     }
 }

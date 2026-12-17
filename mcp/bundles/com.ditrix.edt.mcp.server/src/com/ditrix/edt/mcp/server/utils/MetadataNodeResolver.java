@@ -52,6 +52,8 @@ import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
  */
 public final class MetadataNodeResolver
 {
+    private static final String TABLE_FIELDS = "tableFields"; //$NON-NLS-1$
+
     /** A lookup result that can be carried to a later transaction without retaining a live object. */
     public record ObjectIdentity(long bmId, String fqn, String kind) { }
 
@@ -88,9 +90,9 @@ public final class MetadataNodeResolver
      */
     private static final Map<String, String> CHILD_FEATURE_BY_TOKEN;
     /** The one collection whose EMF name differs from its metamodel code (the FQN token). */
-    private static final Map<String, String> KIND_TOKEN_BY_FEATURE = Map.of("tableFields", "Field"); //$NON-NLS-1$ //$NON-NLS-2$
+    private static final Map<String, String> KIND_TOKEN_BY_FEATURE = Map.of(TABLE_FIELDS, "Field"); //$NON-NLS-1$
     /** Table and DimensionTable expose the same Field kind under different EMF names. */
-    private static final Map<String, String> ALTERNATE_CHILD_FEATURE = Map.of("tableFields", "fields"); //$NON-NLS-1$ //$NON-NLS-2$
+    private static final Map<String, String> ALTERNATE_CHILD_FEATURE = Map.of(TABLE_FIELDS, "fields"); //$NON-NLS-1$
     static
     {
         Map<String, String> m = new LinkedHashMap<>();
@@ -178,7 +180,7 @@ public final class MetadataNodeResolver
             cp(0x043a, 0x0443, 0x0431), cp(0x043a, 0x0443, 0x0431, 0x044b));
         putTokens(m, "functions", "function", "functions", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             cp(0x0444, 0x0443, 0x043d, 0x043a, 0x0446, 0x0438, 0x044f), cp(0x0444, 0x0443, 0x043d, 0x043a, 0x0446, 0x0438, 0x0438));
-        putTokens(m, "tableFields", "field", "fields", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        putTokens(m, TABLE_FIELDS, "field", "fields", //$NON-NLS-1$ //$NON-NLS-2$
             cp(0x043f, 0x043e, 0x043b, 0x0435), cp(0x043f, 0x043e, 0x043b, 0x044f));
         putTokens(m, "dimensionTables", "dimensiontable", "dimensiontables", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             cp(0x0442, 0x0430, 0x0431, 0x043b, 0x0438, 0x0446, 0x0430, 0x0438, 0x0437, 0x043c, 0x0435,
