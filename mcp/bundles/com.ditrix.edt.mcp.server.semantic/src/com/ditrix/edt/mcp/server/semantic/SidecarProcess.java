@@ -69,10 +69,7 @@ final class SidecarProcess implements AutoCloseable {
                 try (var in = new BufferedInputStream(process.getErrorStream())) {
                     var filter = new StderrFilter();
                     for (String line; (line = stderrLine(in)) != null;) {
-                        if (filter.accept(line, System.nanoTime())) {
-                            try { log.accept(line); }
-                            catch (RuntimeException e) { /* Continue draining during host teardown. */ }
-                        }
+                        if (filter.accept(line, System.nanoTime())) { logIgnoringFailure(log, line); }
                     }
                 } catch (IOException e) { /* Process ended. */ }
             }, "EDT sidecar stderr").start();
@@ -83,6 +80,11 @@ final class SidecarProcess implements AutoCloseable {
             closeStreams();
             throw e;
         }
+    }
+
+    private static void logIgnoringFailure(java.util.function.Consumer<String> log, String line) {
+        try { log.accept(line); }
+        catch (RuntimeException e) { /* Continue draining during host teardown. */ }
     }
 
     /** An error line always reaches the log, up to 100 per process; any other line at most once per 5 s. */
@@ -167,25 +169,30 @@ final class SidecarProcess implements AutoCloseable {
 
         JsonObject await(long deadline, BooleanSupplier cancelled) throws IOException {
             try {
-                while (true) {
-                    ModelStore.checkCancelled(cancelled);
-                    if (stalled()) { throw new RequestTimeout(); }
-                    long remaining = deadline - nanoClock.getAsLong();
-                    if (remaining <= 0) { throw new EmbeddingProvider.QueryNotReady("Embedding query budget exhausted; retry later"); }
-                    try {
-                        var result = reply.get(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS);
-                        if (stalled()) { throw new RequestTimeout(); }
-                        if (completedAt - deadline > 0) {
-                            throw new EmbeddingProvider.QueryNotReady("Embedding query budget exhausted; retry later");
-                        }
-                        return result;
-                    } catch (TimeoutException e) { /* Recheck caller and send-time deadlines. */ }
-                }
+                return awaitReply(deadline, cancelled);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt(); throw new EmbeddingProvider.QueryNotReady("Embedding stopped");
             } catch (ExecutionException e) {
                 if (e.getCause() instanceof IOException io) { throw io; }
                 throw new IOException("Sidecar request failed", e.getCause());
+            }
+        }
+
+        private JsonObject awaitReply(long deadline, BooleanSupplier cancelled)
+            throws IOException, InterruptedException, ExecutionException {
+            while (true) {
+                ModelStore.checkCancelled(cancelled);
+                if (stalled()) { throw new RequestTimeout(); }
+                long remaining = deadline - nanoClock.getAsLong();
+                if (remaining <= 0) { throw new EmbeddingProvider.QueryNotReady("Embedding query budget exhausted; retry later"); }
+                try {
+                    var result = reply.get(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS);
+                    if (stalled()) { throw new RequestTimeout(); }
+                    if (completedAt - deadline > 0) {
+                        throw new EmbeddingProvider.QueryNotReady("Embedding query budget exhausted; retry later");
+                    }
+                    return result;
+                } catch (TimeoutException e) { /* Recheck caller and send-time deadlines. */ }
             }
         }
     }
@@ -198,10 +205,7 @@ final class SidecarProcess implements AutoCloseable {
             try {
                 var out = process.getOutputStream();
                 request.sentAt = nanoClock.getAsLong();
-                try { out.write(bytes); out.write('\n'); out.flush(); }
-                catch (IOException e) {
-                    throw new ProcessExited(exitReason(), e);
-                }
+                writeRequestLine(out, bytes);
                 Object response = replies.take();
                 if (response == EOF) { throw new ProcessExited(exitReason(), null); }
                 var result = SidecarProtocol.response((String)response, request.id);
@@ -216,6 +220,13 @@ final class SidecarProcess implements AutoCloseable {
             }
         });
         return request;
+    }
+
+    private void writeRequestLine(OutputStream out, byte[] bytes) throws IOException, InterruptedException {
+        try { out.write(bytes); out.write('\n'); out.flush(); }
+        catch (IOException e) {
+            throw new ProcessExited(exitReason(), e);
+        }
     }
 
     JsonObject call(String method, Map<String, ?> params, Duration timeout, BooleanSupplier cancelled) throws IOException {

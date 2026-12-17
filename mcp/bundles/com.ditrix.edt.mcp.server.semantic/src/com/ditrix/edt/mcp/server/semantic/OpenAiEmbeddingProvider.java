@@ -125,23 +125,7 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
                 }
                 if (status == 429) { throw new RateLimited(); }
                 if (status != 200) { throw new IOException("Embedding endpoint HTTP " + status); }
-                try {
-                    var data = JsonParser.parseString(response.body()).getAsJsonObject().getAsJsonArray("data");
-                    if (data.size() != texts.size()) { throw new IOException("Embedding count mismatch"); }
-                    float[][] vectors = new float[texts.size()][];
-                    for (var item : data) {
-                        var object = item.getAsJsonObject();
-                        int index = object.get("index").getAsInt();
-                        if (index < 0 || index >= vectors.length || vectors[index] != null) {
-                            throw new IOException("Embedding response index mismatch");
-                        }
-                        var values = object.getAsJsonArray("embedding");
-                        var vector = new float[values.size()];
-                        for (int j = 0; j < vector.length; j++) { vector[j] = values.get(j).getAsFloat(); }
-                        vectors[index] = vector;
-                    }
-                    return java.util.Arrays.asList(vectors);
-                } catch (RuntimeException e) { throw new IOException("Invalid embedding response"); }
+                return parseEmbeddings(response, texts.size());
             } catch (java.net.http.HttpTimeoutException e) {
                 if (attempt >= retries) { throw new IOException("Embedding endpoint timed out"); }
                 try { waitDelay(250L << attempt); }
@@ -166,21 +150,30 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         }
     }
 
+    private static List<float[]> parseEmbeddings(HttpResponse<String> response, int count) throws IOException {
+        try {
+            var data = JsonParser.parseString(response.body()).getAsJsonObject().getAsJsonArray("data");
+            if (data.size() != count) { throw new IOException("Embedding count mismatch"); }
+            float[][] vectors = new float[count][];
+            for (var item : data) {
+                var object = item.getAsJsonObject();
+                int index = object.get("index").getAsInt();
+                if (index < 0 || index >= vectors.length || vectors[index] != null) {
+                    throw new IOException("Embedding response index mismatch");
+                }
+                var values = object.getAsJsonArray("embedding");
+                var vector = new float[values.size()];
+                for (int j = 0; j < vector.length; j++) { vector[j] = values.get(j).getAsFloat(); }
+                vectors[index] = vector;
+            }
+            return java.util.Arrays.asList(vectors);
+        } catch (RuntimeException e) { throw new IOException("Invalid embedding response"); }
+    }
+
     private HttpResponse<String> send(HttpRequest request, Duration requestTimeout) throws IOException, InterruptedException {
         var future = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         try {
-            long deadline = System.nanoTime() + requestTimeout.toNanos();
-            while (true) {
-                checkCancelled();
-                long remaining = deadline - System.nanoTime();
-                if (remaining <= 0) { throw new java.util.concurrent.TimeoutException(); }
-                try {
-                    return future.get(Math.min(remaining, java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(100)),
-                        java.util.concurrent.TimeUnit.NANOSECONDS);
-                } catch (java.util.concurrent.TimeoutException e) {
-                    if (System.nanoTime() >= deadline) { throw e; }
-                }
-            }
+            return awaitResponse(future, requestTimeout);
         } catch (java.util.concurrent.TimeoutException e) {
             future.cancel(true);
             throw new java.net.http.HttpTimeoutException("Embedding endpoint timed out");
@@ -191,6 +184,23 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         } catch (InterruptedException e) {
             future.cancel(true);
             throw e;
+        }
+    }
+
+    private HttpResponse<String> awaitResponse(java.util.concurrent.CompletableFuture<HttpResponse<String>> future,
+        Duration requestTimeout) throws InterruptedException, java.util.concurrent.ExecutionException,
+        java.util.concurrent.TimeoutException {
+        long deadline = System.nanoTime() + requestTimeout.toNanos();
+        while (true) {
+            checkCancelled();
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) { throw new java.util.concurrent.TimeoutException(); }
+            try {
+                return future.get(Math.min(remaining, java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(100)),
+                    java.util.concurrent.TimeUnit.NANOSECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
+                if (System.nanoTime() >= deadline) { throw e; }
+            }
         }
     }
 

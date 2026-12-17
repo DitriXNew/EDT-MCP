@@ -173,24 +173,6 @@ final class YaxunitJobSubmission
         return snapshot != null && snapshot.isClaimed() ? snapshot : null;
     }
 
-    /**
-     * Claims the final run key for this job, or returns the running job that claimed it first.
-     */
-    private String claimRunKey(String runKey, String jobId)
-    {
-        synchronized (RUN_JOBS_LOCK)
-        {
-            purgeTerminalJobMappings();
-            JobSnapshot existing = findRunningJob(RUN_JOBS.get(runKey));
-            if (existing != null && !existing.getId().equals(jobId))
-            {
-                return existing.getId();
-            }
-            RUN_JOBS.put(runKey, jobId);
-            return null;
-        }
-    }
-
     /** Mirrors an equivalent live job instead of launching the same run a second time. */
     String awaitExistingRun(String existingJobId, ProgressReporter progress)
     {
@@ -261,6 +243,24 @@ final class YaxunitJobSubmission
         String claimOrExisting(String runKey)
         {
             return claimRunKey(runKey, jobId);
+        }
+
+        /**
+         * Claims the final run key for this job, or returns the running job that claimed it first.
+         */
+        private String claimRunKey(String runKey, String jobId)
+        {
+            synchronized (RUN_JOBS_LOCK)
+            {
+                purgeTerminalJobMappings();
+                JobSnapshot existing = findRunningJob(RUN_JOBS.get(runKey));
+                if (existing != null && !existing.getId().equals(jobId))
+                {
+                    return existing.getId();
+                }
+                RUN_JOBS.put(runKey, jobId);
+                return null;
+            }
         }
 
         boolean tryCommit()

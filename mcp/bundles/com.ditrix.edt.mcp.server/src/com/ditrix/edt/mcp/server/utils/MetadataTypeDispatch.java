@@ -252,26 +252,26 @@ final class MetadataTypeDispatch
                 || (typeTarget == TypeTarget.DCS_PARAMETER && MetadataTypeNames.isStandardPeriodKind(kind))
                 || (typeTarget == TypeTarget.SESSION_PARAMETER && MetadataTypeNames.isFixedCollectionKind(kind));
         }
-    }
 
-    private static boolean isEventSourceProducedType(ProducedTypeKind producedKind)
-    {
-        for (String suffix : MetadataTypeRules.EVENT_SOURCE_PRODUCED_TYPE_SUFFIXES)
+        private static boolean isEventSourceProducedType(ProducedTypeKind producedKind)
         {
-            if (suffix.equals(producedKind.producedSuffix))
+            for (String suffix : MetadataTypeRules.EVENT_SOURCE_PRODUCED_TYPE_SUFFIXES)
             {
-                return true;
+                if (suffix.equals(producedKind.producedSuffix))
+                {
+                    return true;
+                }
             }
+            return false;
         }
-        return false;
-    }
 
-    private static String eventSourceProducedTypeRefusal(String kind)
-    {
-        return "Type kind '" + kind + "' cannot be used as an event subscription's source: an " //$NON-NLS-1$ //$NON-NLS-2$
-            + "event subscription's source is an object that publishes write events. Accepted " //$NON-NLS-1$
-            + "produced-type suffixes: " + String.join(", ", MetadataTypeRules.EVENT_SOURCE_PRODUCED_TYPE_SUFFIXES) //$NON-NLS-1$ //$NON-NLS-2$
-            + "."; //$NON-NLS-1$
+        private static String eventSourceProducedTypeRefusal(String kind)
+        {
+            return "Type kind '" + kind + "' cannot be used as an event subscription's source: an " //$NON-NLS-1$ //$NON-NLS-2$
+                + "event subscription's source is an object that publishes write events. Accepted " //$NON-NLS-1$
+                + "produced-type suffixes: " + String.join(", ", MetadataTypeRules.EVENT_SOURCE_PRODUCED_TYPE_SUFFIXES) //$NON-NLS-1$ //$NON-NLS-2$
+                + "."; //$NON-NLS-1$
+        }
     }
 
     // Package-visible (not private) so MetadataTypeBuilderTest can exercise the Ref-not-found branch -

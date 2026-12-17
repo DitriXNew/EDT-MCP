@@ -205,6 +205,20 @@ public final class ModuleRollback
         {
             return beforeHash;
         }
+
+        /** The SHA-256 of the bytes: the identity of a file's exact content. */
+        private static byte[] digest(byte[] bytes)
+        {
+            try
+            {
+                return MessageDigest.getInstance("SHA-256").digest(bytes); //$NON-NLS-1$
+            }
+            catch (NoSuchAlgorithmException e)
+            {
+                // SHA-256 is mandated on every conformant JRE, so this cannot happen.
+                throw new IllegalStateException("SHA-256 algorithm not available", e); //$NON-NLS-1$
+            }
+        }
     }
 
     /** A step that may fail. */
@@ -475,20 +489,6 @@ public final class ModuleRollback
     {
         String message = failure.getMessage();
         return message == null || message.isBlank() ? failure.getClass().getSimpleName() : message;
-    }
-
-    /** The SHA-256 of the bytes: the identity of a file's exact content. */
-    private static byte[] digest(byte[] bytes)
-    {
-        try
-        {
-            return MessageDigest.getInstance("SHA-256").digest(bytes); //$NON-NLS-1$
-        }
-        catch (NoSuchAlgorithmException e)
-        {
-            // SHA-256 is mandated on every conformant JRE, so this cannot happen.
-            throw new IllegalStateException("SHA-256 algorithm not available", e); //$NON-NLS-1$
-        }
     }
 
     /**

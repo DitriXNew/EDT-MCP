@@ -92,22 +92,22 @@ final class DcsValueSlots
         {
             return this == REQUIRED_UNTYPED || this == REQUIRED_DECLARED;
         }
+
+        private static TypeDescription schemaValueType(EObject owner)
+        {
+            if (owner instanceof AvailableValue) owner = owner.eContainer();
+            if (owner instanceof DataCompositionSchemaParameter)
+                return ((DataCompositionSchemaParameter)owner).getValueType();
+            if (owner instanceof DataCompositionSchemaDataSetField)
+                return ((DataCompositionSchemaDataSetField)owner).getValueType();
+            if (owner instanceof DataCompositionSchemaCalculatedField)
+                return ((DataCompositionSchemaCalculatedField)owner).getValueType();
+            return null;
+        }
     }
 
     static String valueSlotRefusal(Value stored, DcsWriterCatalogues catalogues)
     {
         return DcsReadProjection.valueSlot(stored.eContainmentFeature()).refusal.apply(stored, catalogues);
-    }
-
-    private static TypeDescription schemaValueType(EObject owner)
-    {
-        if (owner instanceof AvailableValue) owner = owner.eContainer();
-        if (owner instanceof DataCompositionSchemaParameter)
-            return ((DataCompositionSchemaParameter)owner).getValueType();
-        if (owner instanceof DataCompositionSchemaDataSetField)
-            return ((DataCompositionSchemaDataSetField)owner).getValueType();
-        if (owner instanceof DataCompositionSchemaCalculatedField)
-            return ((DataCompositionSchemaCalculatedField)owner).getValueType();
-        return null;
     }
 }

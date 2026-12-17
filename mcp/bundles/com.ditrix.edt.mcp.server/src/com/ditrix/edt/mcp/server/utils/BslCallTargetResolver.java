@@ -120,7 +120,8 @@ public final class BslCallTargetResolver
         // By CODE POINT, not by char: folding the halves of a surrogate pair separately leaves a
         // supplementary letter unfolded, and the map lookup would then miss a target that
         // equalsIgnoreCase considers equal - losing a caller with nothing to show it was skipped.
-        for (int i = 0; i < name.length();)
+        int i = 0;
+        while (i < name.length())
         {
             int cp = name.codePointAt(i);
             sb.appendCodePoint(Character.toLowerCase(Character.toUpperCase(cp)));
@@ -321,6 +322,128 @@ public final class BslCallTargetResolver
         {
             return resourceSet == null || uri == null ? uri : resourceSet.getURIConverter().normalize(uri);
         }
+
+        /**
+         * Classifies only receiver shapes whose module kind is known without type inference.
+         * A variable may hold either an object or a manager, so its spelling never proves absence
+         * of a caller. Semantic identities are compared before this bounded shape fallback.
+         */
+        private static Match fallback(DynamicFeatureAccess access, Target target)
+        {
+            String[] path = target.modulePath().split("/"); //$NON-NLS-1$
+            if (access.getSource() instanceof DynamicFeatureAccess owner
+                && owner.getSource() instanceof StaticFeatureAccess collection)
+            {
+                MetadataTypeInfo type = managerCollection(collection.getName());
+                if (type != null && !isShadowed(collection))
+                {
+                    return matchManagerShape(type, owner.getName(), path, target.exported());
+                }
+            }
+            if (path.length == 3 && "CommonModules".equalsIgnoreCase(path[0]) //$NON-NLS-1$
+                && "Module.bsl".equalsIgnoreCase(path[2]) && target.exported() //$NON-NLS-1$
+                && access.getSource() instanceof StaticFeatureAccess qualifier
+                && path[1].equalsIgnoreCase(qualifier.getName()) && !isShadowed(qualifier))
+            {
+                return Match.MATCH;
+            }
+            return Match.UNRESOLVED;
+        }
+
+        private static Match matchManagerShape(MetadataTypeInfo type, String owner, String[] path, boolean exported)
+        {
+            if (path.length != 3)
+            {
+                return Match.UNRESOLVED;
+            }
+            boolean manager = "ManagerModule.bsl".equalsIgnoreCase(path[2]); //$NON-NLS-1$
+            boolean valueManager = "ValueManagerModule.bsl".equalsIgnoreCase(path[2]); //$NON-NLS-1$
+            boolean object = "ObjectModule.bsl".equalsIgnoreCase(path[2]); //$NON-NLS-1$
+            if (!manager && !valueManager && !object)
+            {
+                return Match.UNRESOLVED;
+            }
+            if (!type.getDirectoryName().equalsIgnoreCase(path[0]) || !path[1].equalsIgnoreCase(owner)
+                || !exported || object)
+            {
+                return Match.NO_MATCH;
+            }
+            // EDT exposes both Constant.managerModule and Constant.valueManagerModule. Without
+            // semantics only the per-value receiver has a known mapping; do not reject the other.
+            if (type == MetadataTypeInfo.CONSTANT)
+            {
+                return valueManager ? Match.MATCH : Match.UNRESOLVED;
+            }
+            return manager ? Match.MATCH : Match.UNRESOLVED;
+        }
+
+        private static MetadataTypeInfo managerCollection(String token)
+        {
+            if (token == null)
+            {
+                return null;
+            }
+            MetadataTypeInfo type = MetadataTypeUtils.resolve(token);
+            if (type != null && MANAGERS.contains(type))
+            {
+                if (type.getEnglishPlural().equalsIgnoreCase(token))
+                {
+                    return type;
+                }
+                String[] russian = type.getRussianNames();
+                if (russian.length > 1 && russian[1].equalsIgnoreCase(token))
+                {
+                    return type;
+                }
+            }
+            for (var entry : EXTRA_COLLECTIONS.entrySet())
+            {
+                if (entry.getKey().equalsIgnoreCase(token))
+                {
+                    return entry.getValue();
+                }
+            }
+            return null;
+        }
+
+        private static boolean isShadowed(StaticFeatureAccess qualifier)
+        {
+            for (FeatureEntry entry : qualifier.getFeatureEntries())
+            {
+                if (entry.getFeature() instanceof Variable)
+                {
+                    return true;
+                }
+            }
+            EObject scope = qualifier.eContainer();
+            while (scope != null)
+            {
+                if ((scope instanceof Method || scope instanceof Module) && declaresVariable(scope, qualifier.getName()))
+                {
+                    return true;
+                }
+                scope = scope.eContainer();
+            }
+            return false;
+        }
+
+        private static boolean declaresVariable(EObject scope, String name)
+        {
+            var contents = scope.eAllContents();
+            while (contents.hasNext())
+            {
+                EObject next = contents.next();
+                if (next instanceof Method)
+                {
+                    contents.prune();
+                }
+                else if (next instanceof Variable variable && name.equalsIgnoreCase(variable.getName()))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     /** Immutable semantic evidence; contains no EObject or ResourceSet. */
@@ -330,127 +453,5 @@ public final class BslCallTargetResolver
         {
             identities = Set.copyOf(identities);
         }
-    }
-
-    /**
-     * Classifies only receiver shapes whose module kind is known without type inference.
-     * A variable may hold either an object or a manager, so its spelling never proves absence
-     * of a caller. Semantic identities are compared before this bounded shape fallback.
-     */
-    private static Match fallback(DynamicFeatureAccess access, Target target)
-    {
-        String[] path = target.modulePath().split("/"); //$NON-NLS-1$
-        if (access.getSource() instanceof DynamicFeatureAccess owner
-            && owner.getSource() instanceof StaticFeatureAccess collection)
-        {
-            MetadataTypeInfo type = managerCollection(collection.getName());
-            if (type != null && !isShadowed(collection))
-            {
-                return matchManagerShape(type, owner.getName(), path, target.exported());
-            }
-        }
-        if (path.length == 3 && "CommonModules".equalsIgnoreCase(path[0]) //$NON-NLS-1$
-            && "Module.bsl".equalsIgnoreCase(path[2]) && target.exported() //$NON-NLS-1$
-            && access.getSource() instanceof StaticFeatureAccess qualifier
-            && path[1].equalsIgnoreCase(qualifier.getName()) && !isShadowed(qualifier))
-        {
-            return Match.MATCH;
-        }
-        return Match.UNRESOLVED;
-    }
-
-    private static Match matchManagerShape(MetadataTypeInfo type, String owner, String[] path, boolean exported)
-    {
-        if (path.length != 3)
-        {
-            return Match.UNRESOLVED;
-        }
-        boolean manager = "ManagerModule.bsl".equalsIgnoreCase(path[2]); //$NON-NLS-1$
-        boolean valueManager = "ValueManagerModule.bsl".equalsIgnoreCase(path[2]); //$NON-NLS-1$
-        boolean object = "ObjectModule.bsl".equalsIgnoreCase(path[2]); //$NON-NLS-1$
-        if (!manager && !valueManager && !object)
-        {
-            return Match.UNRESOLVED;
-        }
-        if (!type.getDirectoryName().equalsIgnoreCase(path[0]) || !path[1].equalsIgnoreCase(owner)
-            || !exported || object)
-        {
-            return Match.NO_MATCH;
-        }
-        // EDT exposes both Constant.managerModule and Constant.valueManagerModule. Without
-        // semantics only the per-value receiver has a known mapping; do not reject the other.
-        if (type == MetadataTypeInfo.CONSTANT)
-        {
-            return valueManager ? Match.MATCH : Match.UNRESOLVED;
-        }
-        return manager ? Match.MATCH : Match.UNRESOLVED;
-    }
-
-    private static MetadataTypeInfo managerCollection(String token)
-    {
-        if (token == null)
-        {
-            return null;
-        }
-        MetadataTypeInfo type = MetadataTypeUtils.resolve(token);
-        if (type != null && MANAGERS.contains(type))
-        {
-            if (type.getEnglishPlural().equalsIgnoreCase(token))
-            {
-                return type;
-            }
-            String[] russian = type.getRussianNames();
-            if (russian.length > 1 && russian[1].equalsIgnoreCase(token))
-            {
-                return type;
-            }
-        }
-        for (var entry : EXTRA_COLLECTIONS.entrySet())
-        {
-            if (entry.getKey().equalsIgnoreCase(token))
-            {
-                return entry.getValue();
-            }
-        }
-        return null;
-    }
-
-    private static boolean isShadowed(StaticFeatureAccess qualifier)
-    {
-        for (FeatureEntry entry : qualifier.getFeatureEntries())
-        {
-            if (entry.getFeature() instanceof Variable)
-            {
-                return true;
-            }
-        }
-        EObject scope = qualifier.eContainer();
-        while (scope != null)
-        {
-            if ((scope instanceof Method || scope instanceof Module) && declaresVariable(scope, qualifier.getName()))
-            {
-                return true;
-            }
-            scope = scope.eContainer();
-        }
-        return false;
-    }
-
-    private static boolean declaresVariable(EObject scope, String name)
-    {
-        var contents = scope.eAllContents();
-        while (contents.hasNext())
-        {
-            EObject next = contents.next();
-            if (next instanceof Method)
-            {
-                contents.prune();
-            }
-            else if (next instanceof Variable variable && name.equalsIgnoreCase(variable.getName()))
-            {
-                return true;
-            }
-        }
-        return false;
     }
 }

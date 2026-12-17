@@ -144,34 +144,34 @@ final class WorkmateConversation
             return new WorkmateResponse(reported, reasoning, assistantMessages, continuations,
                 declaredFinal, wentQuiet, answer != null);
         }
-    }
 
-    /**
-     * First line (or first 160 characters) of a message, for quoting inside an error.
-     *
-     * @param text the message (never {@code null})
-     * @return a single-line excerpt
-     */
-    private static String summarize(String text)
-    {
-        String oneLine = text.trim().replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
-        return oneLine.length() <= 160 ? oneLine : oneLine.substring(0, 157) + "..."; //$NON-NLS-1$
-    }
-
-    /**
-     * Adds one turn's assistant-message count to the running total, keeping "unknown" unknown.
-     *
-     * @param total the total so far, or {@code null} once any turn failed to report one
-     * @param turnCount this turn's count, or {@code null} when the platform did not report it
-     * @return the new total, or {@code null}
-     */
-    private static Integer addMessages(Integer total, Integer turnCount)
-    {
-        if (total == null || turnCount == null)
+        /**
+         * First line (or first 160 characters) of a message, for quoting inside an error.
+         *
+         * @param text the message (never {@code null})
+         * @return a single-line excerpt
+         */
+        private static String summarize(String text)
         {
-            return null;
+            String oneLine = text.trim().replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
+            return oneLine.length() <= 160 ? oneLine : oneLine.substring(0, 157) + "..."; //$NON-NLS-1$
         }
-        return Integer.valueOf(total.intValue() + turnCount.intValue());
+
+        /**
+         * Adds one turn's assistant-message count to the running total, keeping "unknown" unknown.
+         *
+         * @param total the total so far, or {@code null} once any turn failed to report one
+         * @param turnCount this turn's count, or {@code null} when the platform did not report it
+         * @return the new total, or {@code null}
+         */
+        private static Integer addMessages(Integer total, Integer turnCount)
+        {
+            if (total == null || turnCount == null)
+            {
+                return null;
+            }
+            return Integer.valueOf(total.intValue() + turnCount.intValue());
+        }
     }
 
     /** One assistant turn: what it said, how many messages it took, and how to continue it. */

@@ -254,16 +254,7 @@ public class ImportExistingProjectTool implements IMcpTool
         boolean ready;
         try
         {
-            try
-            {
-                ready = ImportConfigurationFromXmlTool.pollUntilReady(imported, lifecycle,
-                    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startBudgetMs), () -> false);
-            }
-            catch (InterruptedException e)
-            {
-                Thread.currentThread().interrupt();
-                ready = false;
-            }
+            ready = waitForStart(imported, lifecycle, startBudgetMs);
             // The project may have become ready in the last instant of the wait.
             ready |= lifecycle.isStarted(imported) && lifecycle.hasDtProject(imported);
         }
@@ -277,6 +268,26 @@ public class ImportExistingProjectTool implements IMcpTool
                 + "and do not repeat the import.").toJson()); //$NON-NLS-1$
         }
         return renderAnswer(folder, ready, startBudgetMs, outsideWorkspace, reopened);
+    }
+
+    /**
+     * Waits up to the start budget for the imported project to start.
+     *
+     * @return whether it started in time; {@code false} when the wait was interrupted, with the
+     *         thread's interrupt flag restored
+     */
+    private static boolean waitForStart(IProject imported, IImportLifecycle lifecycle, long startBudgetMs)
+    {
+        try
+        {
+            return ImportConfigurationFromXmlTool.pollUntilReady(imported, lifecycle,
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startBudgetMs), () -> false);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     /**

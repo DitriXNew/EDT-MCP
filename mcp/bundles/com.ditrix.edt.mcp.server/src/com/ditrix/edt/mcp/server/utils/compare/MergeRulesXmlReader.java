@@ -221,6 +221,31 @@ final class MergeRulesXmlReader
             }
             spent++;
         }
+
+        /**
+         * The refusal for a document that builds more nodes than {@link MergeRulesCodec#MAX_DOCUMENT_NODES}.
+         * <p>
+         * Worded so it cannot be mistaken for either of its two neighbours: the byte refusal says the
+         * SOURCE is too large and the depth refusal says it NESTS too far, while this one says the
+         * source is within both and still asks for more objects than the workbench can hold. A caller
+         * that read "too large" here would go looking for a big file and find a small one.
+         *
+         * @param what names the node the count ran out on
+         * @return the message
+         */
+        private static String tooManyNodes(String what)
+        {
+            return "The merge-settings document builds more than " + MAX_DOCUMENT_NODES //$NON-NLS-1$
+                + " nodes (the count ran out at " + what + ") and was not read. This is NOT the size " //$NON-NLS-1$ //$NON-NLS-2$
+                + "bound and NOT the nesting bound - the source is inside both. Every element, text " //$NON-NLS-1$
+                + "run, comment and processing instruction becomes an object holding a map and a " //$NON-NLS-1$
+                + "list, so a document made of very many very small tags costs hundreds of times its " //$NON-NLS-1$
+                + "own bytes in the workbench's memory, and reading it would spend EDT's heap rather " //$NON-NLS-1$
+                + "than this call's. A merge-settings file EDT saves is nowhere near this: its nodes " //$NON-NLS-1$
+                + "carry keys and rules and average some twenty source bytes each. Check what the " //$NON-NLS-1$
+                + "file actually holds - a generated or concatenated document is the usual answer - " //$NON-NLS-1$
+                + "and point this at the merge-settings document itself."; //$NON-NLS-1$
+        }
     }
 
     /**
@@ -349,31 +374,6 @@ final class MergeRulesXmlReader
         {
             element.children().removeIf(Element::isText);
         }
-    }
-
-    /**
-     * The refusal for a document that builds more nodes than {@link MergeRulesCodec#MAX_DOCUMENT_NODES}.
-     * <p>
-     * Worded so it cannot be mistaken for either of its two neighbours: the byte refusal says the
-     * SOURCE is too large and the depth refusal says it NESTS too far, while this one says the
-     * source is within both and still asks for more objects than the workbench can hold. A caller
-     * that read "too large" here would go looking for a big file and find a small one.
-     *
-     * @param what names the node the count ran out on
-     * @return the message
-     */
-    private static String tooManyNodes(String what)
-    {
-        return "The merge-settings document builds more than " + MAX_DOCUMENT_NODES //$NON-NLS-1$
-            + " nodes (the count ran out at " + what + ") and was not read. This is NOT the size " //$NON-NLS-1$ //$NON-NLS-2$
-            + "bound and NOT the nesting bound - the source is inside both. Every element, text " //$NON-NLS-1$
-            + "run, comment and processing instruction becomes an object holding a map and a " //$NON-NLS-1$
-            + "list, so a document made of very many very small tags costs hundreds of times its " //$NON-NLS-1$
-            + "own bytes in the workbench's memory, and reading it would spend EDT's heap rather " //$NON-NLS-1$
-            + "than this call's. A merge-settings file EDT saves is nowhere near this: its nodes " //$NON-NLS-1$
-            + "carry keys and rules and average some twenty source bytes each. Check what the " //$NON-NLS-1$
-            + "file actually holds - a generated or concatenated document is the usual answer - " //$NON-NLS-1$
-            + "and point this at the merge-settings document itself."; //$NON-NLS-1$
     }
 
     private static String tooDeep(String tag)
