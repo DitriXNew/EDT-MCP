@@ -52,6 +52,12 @@ public interface SemanticHost
     /** Load a fresh module AST for a project-relative module path, or null if unavailable. */
     Module loadModule(String projectName, String modulePath);
 
+    /**
+     * Why automatic indexing should wait now (a project loading or building, a model-changing tool running),
+     * or null when EDT is idle. Cheap and non-blocking; never called on the UI thread.
+     */
+    default String busyReason() { return null; }
+
     /** Return the current host kind. */
     Kind kind();
 

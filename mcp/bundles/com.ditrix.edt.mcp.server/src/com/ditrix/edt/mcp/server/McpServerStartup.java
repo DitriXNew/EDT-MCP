@@ -42,7 +42,8 @@ public class McpServerStartup implements IStartup
 
             try
             {
-                Activator.getDefault().getMcpServer().start(port);
+                Activator.getDefault().getMcpServer().start(port,
+                    com.ditrix.edt.mcp.server.execution.ServerLifecycleReason.AUTO_START);
                 Activator.logInfo("MCP Server auto-started on port " + port); //$NON-NLS-1$
             }
             catch (Exception e)

@@ -50,7 +50,8 @@ public final class Refusals
      * Implemented only by exceptions built at a validation site that knows, by construction, that
      * the message came from our own checks - never by a site that merely relays a message some
      * writer handed back, because such a string may describe a PLATFORM failure instead, except a
-     * LanguageTool refusal recognised by {@link CliReflectionErrors#isLanguageToolRefusal}.
+     * LanguageTool refusal recognised by {@link CliReflectionErrors#isLanguageToolRefusal} and a rolled-back BM
+     * lock-wait timeout recognised by type ({@link BmLockWaitRefusal}).
      */
     public interface Marker
     {

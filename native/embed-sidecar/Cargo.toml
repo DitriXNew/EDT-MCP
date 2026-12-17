@@ -14,6 +14,7 @@ base64 = "=0.22.1"
 hmac-sha256 = "=1.1.14"
 fastembed = { version = "=5.16.0", default-features = false, optional = true }
 ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "tracing", "api-24"], optional = true }
+tracing = { version = "=0.1.44", default-features = false, features = ["std"], optional = true }
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
@@ -29,7 +30,7 @@ path = "src/sidecar.rs"
 
 [features]
 default = ["sidecar-model"]
-sidecar-model = ["dep:fastembed", "dep:ort", "dep:tracing-subscriber"]
+sidecar-model = ["dep:fastembed", "dep:ort", "dep:tracing", "dep:tracing-subscriber"]
 
 [profile.release]
 opt-level = 3

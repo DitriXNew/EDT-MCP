@@ -296,6 +296,55 @@ def test_missing_projectname_errors_clearly_and_no_write():
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
+def _job_id(text):
+    ids = [line[len("jobId: "):].strip().strip('"') for line in (text or "").splitlines()
+           if line.startswith("jobId: ")]
+    return ids[0] if len(ids) == 1 else None
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_wait_seconds_zero_hands_the_full_answer_to_get_job_status():
+    """#1341: a write that outlives waitSeconds answers with a jobId; get_job_status delivers the full answer."""
+    for attempt in range(1, 4):
+        probe = "// e2e_probe_job_%d" % attempt
+        r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "append",
+                                         "source": probe + "\n", "waitSeconds": 0})
+        assert_ok(r, "a write in job mode is accepted")
+        job_id = _job_id(r.text)
+        if job_id is None:
+            # Finished before the first look: the inline answer is the normal one; try again for the hand-off.
+            assert_contains(r.text, "status: success", "an inline answer is the normal success")
+            continue
+        assert_contains(r.text, "status: running", "pending answer carries the running state")
+        assert_contains(r.text, "get_job_status", "pending answer says how to get the result")
+        for _ in range(10):
+            polled = call("get_job_status", {"jobId": job_id, "waitSeconds": 20})
+            assert_ok(polled, "poll the write job")
+            if polled.text.startswith("# Background job: done"):
+                break
+            assert_contains(polled.text, "# Background job: running", "no failed or cancelled write job")
+        else:
+            raise E2EAssertion("write_module_source job did not finish: " + polled.text)
+        assert_contains(polled.text, "## Result", "the finished job keeps the write's answer")
+        assert_contains(polled.text, "tool: write_module_source", "the answer is the tool's own")
+        assert_contains(polled.text, "status: success", "the polled answer is the success")
+        assert_contains(polled.text, "contentHash: ", "the polled answer carries the written revision")
+        assert_contains(polled.text, "markerCount: ", "the polled answer carries the module's markers")
+        assert_diff_contains(probe, "the write the job reported landed on disk")
+        return
+    raise E2EAssertion("every attempt finished inline: the jobId hand-off was not observed")
+
+
+@e2e_test(tool="write_module_source", kind="write")
+def test_invalid_wait_seconds_is_refused_and_nothing_is_written():
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "append",
+                                     "source": "// e2e_probe_wait\n", "waitSeconds": 46})
+    err = assert_error(r, "waitSeconds out of range")
+    assert_error_quality(err, names=["waitSeconds"], ctx="the refusal names the parameter and its range")
+    assert_contains(r.text, "0 to 45", "the refusal states the range")
+    assert_no_diff("a refused waitSeconds writes nothing")
+
+
 @e2e_test(tool="write_module_source", kind="write")
 def test_searchreplace_stale_oldsource_errors_and_no_write():
     # Default-ish mode that requires oldSource; against an empty module the marker

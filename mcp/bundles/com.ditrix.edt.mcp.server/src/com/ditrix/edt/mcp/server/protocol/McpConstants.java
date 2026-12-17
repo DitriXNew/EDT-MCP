@@ -249,6 +249,13 @@ public final class McpConstants
     /** {@link #NOTHING_RAN}, where repeating the same call can succeed. */
     public static final String NOTHING_RAN_RETRY_IS_SAFE = NOTHING_RAN + " Retrying is safe, even for a tool that writes."; //$NON-NLS-1$
 
+    /** The write began and was rolled back, and nothing else of the call committed. */
+    public static final String NOTHING_WRITTEN = "Nothing was written."; //$NON-NLS-1$
+
+    /** {@link #NOTHING_WRITTEN} where repeating the same call can succeed; ends as {@link #NOTHING_RAN_RETRY_IS_SAFE}. */
+    public static final String NOTHING_WRITTEN_RETRY_IS_SAFE = NOTHING_WRITTEN
+        + " Retrying is safe, even for a tool that writes."; //$NON-NLS-1$
+
     /** That the outcome of a request that was sent is not known: the head every variant of it opens with. */
     public static final String OUTCOME_IS_UNKNOWN = "Its outcome is unknown"; //$NON-NLS-1$
 

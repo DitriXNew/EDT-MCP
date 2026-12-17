@@ -31,6 +31,7 @@ import com.ditrix.edt.mcp.server.utils.ConsentSettingsService;
 import com.ditrix.edt.mcp.server.utils.ToolPreferences;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.McpServer;
+import com.ditrix.edt.mcp.server.execution.ServerLifecycleReason;
 import com.ditrix.edt.mcp.server.ipc.EndpointRegistry;
 import com.ditrix.edt.mcp.server.ipc.PrivatePaths;
 import com.ditrix.edt.mcp.server.transport.TestIpcListeners;
@@ -68,8 +69,8 @@ public class GeneralTabTest
             running.set(true);
             when(server.getPort()).thenReturn(call.getArgument(0));
             return null;
-        }).when(server).start(anyInt());
-        doAnswer(call -> { running.set(false); return null; }).when(server).stop();
+        }).when(server).start(anyInt(), any());
+        doAnswer(call -> { running.set(false); return null; }).when(server).stop(any());
         Activator activator = mock(Activator.class);
         when(activator.getPreferenceStore()).thenReturn(store);
         when(activator.getMcpServer()).thenReturn(server);
@@ -161,19 +162,19 @@ public class GeneralTabTest
         running.set(true);
         selectHttp(false);
         tab.performOk();
-        verify(server).stop();
+        verify(server).stop(ServerLifecycleReason.PREFERENCES_HTTP_DISABLED);
         assertFalse(store.getBoolean(PreferenceConstants.PREF_HTTP_ENABLED));
         selectHttp(true);
         tab.performOk();
-        verify(server, never()).start(anyInt());
+        verify(server, never()).start(anyInt(), any());
         selectHttp(false);
         tab.performOk();
         selectHttp(true);
         field("autoStartCheck", Button.class).setSelection(true);
         tab.performOk();
-        verify(server).start(PreferenceConstants.DEFAULT_PORT);
+        verify(server).start(PreferenceConstants.DEFAULT_PORT, ServerLifecycleReason.PREFERENCES_HTTP_ENABLED);
         tab.performOk();
-        verify(server, times(1)).start(anyInt());
+        verify(server, times(1)).start(anyInt(), any());
     }
 
     @Test
@@ -192,14 +193,14 @@ public class GeneralTabTest
             field("portSpinner", Spinner.class).setSelection(9922);
             applyPage();
             assertTrue(running.get());
-            verify(server).start(9922);
+            verify(server).start(9922, ServerLifecycleReason.PREFERENCES_HTTP_ENABLED);
             assertEquals(1, dialogs.count);
             assertTrue(field("statusLabel", Label.class).getText().contains("9922"));
 
             click("stopButton");
             applyPage();
             assertStopped();
-            verify(server, times(2)).start(anyInt());
+            verify(server, times(2)).start(anyInt(), any());
         }
     }
 
@@ -217,8 +218,21 @@ public class GeneralTabTest
             tab.performOk();
             assertTrue(running.get());
             assertEquals(2, dialogs.count);
-            verify(server, times(3)).start(anyInt());
+            verify(server, times(3)).start(anyInt(), any());
         }
+    }
+
+    @Test
+    public void lifecycleButtonsNameTheirInitiator() throws Exception
+    {
+        running.set(true);
+        tab.refreshServerState();
+        click("restartButton");
+        verify(server).restart(anyInt(), eq(ServerLifecycleReason.PREFERENCES_RESTART_BUTTON));
+        click("stopButton");
+        verify(server).stop(ServerLifecycleReason.PREFERENCES_STOP_BUTTON);
+        click("startButton");
+        verify(server).start(anyInt(), eq(ServerLifecycleReason.PREFERENCES_START_BUTTON));
     }
 
     @Test
@@ -230,8 +244,8 @@ public class GeneralTabTest
         click("stopButton");
         applyPage();
         tab.performOk();
-        verify(server).stop();
-        verify(server, never()).start(anyInt());
+        verify(server).stop(ServerLifecycleReason.PREFERENCES_STOP_BUTTON);
+        verify(server, never()).start(anyInt(), any());
         assertStopped();
     }
 
@@ -251,7 +265,7 @@ public class GeneralTabTest
             field("autoStartCheck", Button.class).setSelection(true);
             applyPage();
             assertStopped();
-            verify(server, times(1)).start(anyInt());
+            verify(server, times(1)).start(anyInt(), any());
             assertEquals(1, dialogs.count);
         }
     }
@@ -263,7 +277,7 @@ public class GeneralTabTest
         tab.refreshServerState();
         selectHttp(false);
         applyPage();
-        verify(server).stop();
+        verify(server).stop(ServerLifecycleReason.PREFERENCES_HTTP_DISABLED);
         assertFalse(store.getBoolean(PreferenceConstants.PREF_HTTP_ENABLED));
         assertStopped();
     }
@@ -276,7 +290,7 @@ public class GeneralTabTest
         doAnswer(call -> {
             running.set(false);
             throw new IllegalStateException("executor cleanup failed");
-        }).when(server).stop();
+        }).when(server).stop(any());
         selectHttp(false);
         assertThrows(IllegalStateException.class, () -> applyPage());
         assertStopped();
@@ -290,14 +304,14 @@ public class GeneralTabTest
         doThrow(new IllegalStateException("stop failed")).doAnswer(call -> {
             running.set(false);
             return null;
-        }).when(server).stop();
+        }).when(server).stop(any());
         selectHttp(false);
         assertThrows(IllegalStateException.class, () -> applyPage());
         assertTrue(field("stopButton", Button.class).getEnabled());
         assertFalse(field("startButton", Button.class).getEnabled());
         assertNotEquals(Messages.GeneralTab_Stopped, field("statusLabel", Label.class).getText());
         applyPage();
-        verify(server, times(2)).stop();
+        verify(server, times(2)).stop(any());
         assertStopped();
     }
 
@@ -366,7 +380,7 @@ public class GeneralTabTest
             running.set(true);
             when(server.getPort()).thenReturn(call.getArgument(0));
             return null;
-        }).when(server).start(anyInt());
+        }).when(server).start(anyInt(), any());
     }
 
     private void click(String name) throws Exception

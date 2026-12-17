@@ -93,6 +93,7 @@ public class WriteModuleSourceDuplicateMethodsTest
         // The method-targeted modes compare and write inside ONE workspace operation: run it in place.
         IResourceRuleFactory rules = mock(IResourceRuleFactory.class);
         when(rules.modifyRule(any(IResource.class))).thenReturn(mock(ISchedulingRule.class));
+        when(rules.createRule(any(IResource.class))).thenReturn(mock(ISchedulingRule.class));
         when(workspace.getRuleFactory()).thenReturn(rules);
         doAnswer(call -> {
             Runnable foreign = beforeLockedWrite;
@@ -104,7 +105,7 @@ public class WriteModuleSourceDuplicateMethodsTest
             ((ICoreRunnable) call.getArgument(0)).run(null);
             return null;
         }).when(workspace).run(any(ICoreRunnable.class), any(ISchedulingRule.class), anyInt(),
-            (IProgressMonitor) isNull());
+            any(IProgressMonitor.class));
         Field customizerField = ResourcesPlugin.class.getDeclaredField("workspaceInitCustomizer"); //$NON-NLS-1$
         customizerField.setAccessible(true);
         Object customizer = customizerField.get(ResourcesPlugin.getPlugin());

@@ -19,7 +19,10 @@ import java.io.IOException;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.execution.ServerLifecycleReason;
 import com.ditrix.edt.mcp.server.execution.UserSignal;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
+import org.eclipse.core.runtime.IStatus;
 import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
 import com.ditrix.edt.mcp.server.transport.HttpAuthorization;
 
@@ -149,7 +152,7 @@ public class McpServerTest
 
         try
         {
-            server.restart(PORT);
+            server.restart(PORT, ServerLifecycleReason.PREFERENCES_RESTART_BUTTON);
             fail("a restart into an unauthenticated remote bind must be refused");
         }
         catch (IOException refused)
@@ -165,9 +168,53 @@ public class McpServerTest
     {
         RecordingServer server = new RecordingServer(new McpServer.BindConfig(true, "s3cret"));
 
-        server.restart(PORT);
+        server.restart(PORT, ServerLifecycleReason.PREFERENCES_RESTART_BUTTON);
 
         assertEquals("stop start ", server.calls());
+    }
+
+    @Test
+    public void testARestartNamesItsInitiatorBeforeItStops() throws IOException
+    {
+        try (PluginLog log = PluginLog.of(status -> status.getMessage().startsWith("MCP Server restart"))) //$NON-NLS-1$
+        {
+            RecordingServer server = new RecordingServer(new McpServer.BindConfig(false, null));
+            server.onStop = () -> server.loggedAtStop = log.records().stream().map(IStatus::getMessage).toList();
+
+            server.restart(PORT, ServerLifecycleReason.TOOL_SET_CHANGED);
+
+            assertEquals(java.util.List.of("MCP Server restart requested: tool set changed in preferences"), //$NON-NLS-1$
+                server.loggedAtStop);
+        }
+    }
+
+    @Test
+    public void testEveryStartAndStopNamesItsInitiatorFirst() throws IOException
+    {
+        McpServer server = new McpServer();
+        try (PluginLog log = PluginLog.of(status -> status.getMessage().startsWith("MCP Server ") //$NON-NLS-1$
+            && !status.getMessage().startsWith("MCP Server binding"))) //$NON-NLS-1$
+        {
+            server.start(0, ServerLifecycleReason.STATUS_MENU_START);
+            // A start on a running listener stops it first, under the same initiator.
+            server.start(0, ServerLifecycleReason.PREFERENCES_HTTP_ENABLED);
+            server.stop(ServerLifecycleReason.EDT_SHUTDOWN);
+            server.stop(ServerLifecycleReason.EDT_SHUTDOWN);
+
+            assertEquals(java.util.List.of(
+                "MCP Server start requested: Start in the status bar menu", //$NON-NLS-1$
+                "MCP Server started on port 0", //$NON-NLS-1$
+                "MCP Server start requested: HTTP enabled in preferences", //$NON-NLS-1$
+                "MCP Server stopped", //$NON-NLS-1$
+                "MCP Server started on port 0", //$NON-NLS-1$
+                "MCP Server stop requested: EDT shutdown", //$NON-NLS-1$
+                "MCP Server stopped"), //$NON-NLS-1$
+                log.records().stream().map(IStatus::getMessage).toList());
+        }
+        finally
+        {
+            server.stop(ServerLifecycleReason.EDT_SHUTDOWN);
+        }
     }
 
     /**
@@ -186,7 +233,7 @@ public class McpServerTest
         assertFalse("and it is not running either", neverStarted.isRunning()); //$NON-NLS-1$
 
         // stop() on a server that never bound must not invent a bind to forget.
-        neverStarted.stop();
+        neverStarted.stop(ServerLifecycleReason.STATUS_MENU_STOP);
         assertFalse("stopping what never started leaves it bound to nothing", //$NON-NLS-1$
             neverStarted.isBoundRemotely());
     }
@@ -200,6 +247,8 @@ public class McpServerTest
     {
         private final BindConfig config;
         private final StringBuilder calls = new StringBuilder();
+        Runnable onStop = () -> { };
+        java.util.List<String> loggedAtStop;
 
         RecordingServer(BindConfig config)
         {
@@ -218,13 +267,14 @@ public class McpServerTest
         }
 
         @Override
-        public synchronized void stop()
+        synchronized void stopListener()
         {
+            onStop.run();
             calls.append("stop ");
         }
 
         @Override
-        public synchronized void start(int port)
+        synchronized void start(int port, McpProtocolHandler dispatcher)
         {
             calls.append("start ");
         }

@@ -10,12 +10,18 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /** Shared validation and bounded-wait helpers for background-job polling tools. */
 public final class BackgroundJobPolling
 {
+    /** Output key: the background job's id. */
+    public static final String KEY_JOB_ID = "jobId"; //$NON-NLS-1$
+
     private BackgroundJobPolling()
     {
         // Utility class
@@ -77,5 +83,34 @@ public final class BackgroundJobPolling
     {
         return waitSeconds == 0 ? jobs.get(jobId)
             : jobs.await(jobId, TimeUnit.SECONDS.toMillis(waitSeconds));
+    }
+
+    /**
+     * The error answer of a FAILED job: its error JSON (or its message as one) with the {@code jobId}, marked
+     * {@code mutationOutcomeUnknown} when the job's failure carries a marker.
+     *
+     * @param failed the snapshot of the failed job
+     * @return error result JSON
+     */
+    public static String failedAnswer(JobSnapshot failed)
+    {
+        String error = failed.getErrorMessage();
+        String answer = ToolResult.isErrorPayload(error) ? withJobId(error, failed.getId())
+            : ToolResult.error(error).put(KEY_JOB_ID, failed.getId()).toJson();
+        return failed.getErrorMarker() == null ? answer : MutationMarkers.markErrorWithUnknownMutationOutcome(answer);
+    }
+
+    private static String withJobId(String errorJson, String jobId)
+    {
+        try
+        {
+            JsonObject json = JsonParser.parseString(errorJson).getAsJsonObject();
+            json.addProperty(KEY_JOB_ID, jobId);
+            return json.toString();
+        }
+        catch (RuntimeException e)
+        {
+            return errorJson;
+        }
     }
 }

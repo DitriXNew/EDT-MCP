@@ -193,6 +193,10 @@ fn load_device<T>(
     }
 }
 
+#[cfg(feature = "sidecar-model")]
+#[path = "ort_log.rs"]
+mod ort_log;
+
 #[cfg(all(windows, feature = "sidecar-model"))]
 #[path = "dxgi.rs"]
 mod dxgi;
@@ -861,6 +865,11 @@ fn main() -> io::Result<()> {
         .with_ansi(false)
         .with_max_level(tracing_subscriber::filter::LevelFilter::WARN)
         .init();
+    // Before any other ort call: keeps ORT messages that are not UTF-8.
+    #[cfg(feature = "sidecar-model")]
+    if !ort_log::install() {
+        tracing::warn!(target: ort_log::TARGET, "raw ONNX Runtime log bridge not installed");
+    }
     serve(io::stdin().lock(), io::stdout().lock())
 }
 

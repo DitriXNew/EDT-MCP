@@ -40,6 +40,7 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.execution.ServerLifecycleReason;
 import com.ditrix.edt.mcp.server.execution.UserSignal;
 import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
 import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
@@ -117,7 +118,7 @@ public class McpServerAsyncToolCallTest
     public void tearDown() throws Exception
     {
         probes.forEach(GatedDispatcher::releaseAll);
-        servers.forEach(McpServer::stop);
+        servers.forEach(server -> server.stop(ServerLifecycleReason.EDT_SHUTDOWN));
         for (GatedDispatcher p : probes)
         {
             p.awaitWorkersGone();
@@ -658,7 +659,7 @@ public class McpServerAsyncToolCallTest
         String second = initialize(server);
         CompletableFuture<HttpResponse<String>> stopped = post(server, callOf(tool, "lane-stopped"), second, false);
         waitUntil("it waits in the lane", () -> lane.queued() == 1);
-        server.stop();
+        server.stop(ServerLifecycleReason.EDT_SHUTDOWN);
         assertStoppedBeforeItStarted(stopped, "lane-stopped");
         assertEquals(0, lane.queued());
 
@@ -780,7 +781,7 @@ public class McpServerAsyncToolCallTest
         assertEquals(1, server.laneFor(PROBE_TOOL).queued());
 
         // Stopping the listener ends the rest.
-        server.stop();
+        server.stop(ServerLifecycleReason.EDT_SHUTDOWN);
         assertStoppedBeforeItStarted(ofThis, "d-this");
         waitUntil("the queue is empty", () -> server.laneFor(PROBE_TOOL).queued() == 0);
 
@@ -1104,7 +1105,7 @@ public class McpServerAsyncToolCallTest
         Hooked hooked = hookedServer();
         CompletableFuture<HttpResponse<String>> call = post(hooked, toolCall("g-stop-race"), hooked.session, false);
         assertTrue(hooked.atRegistration.await(5, TimeUnit.SECONDS));
-        Thread stopper = new Thread(hooked::stop);
+        Thread stopper = new Thread(() -> hooked.stop(ServerLifecycleReason.EDT_SHUTDOWN));
         stopper.start();
         waitUntil("the stop closed the listener's calls", () -> !hooked.getDeferredHttpCalls().mayStart());
         hooked.proceed.countDown();
@@ -1122,7 +1123,7 @@ public class McpServerAsyncToolCallTest
         Semaphore oldGate = probe.gate("g-3-");
         Semaphore newGate = probe.gate("g-new-");
         List<CompletableFuture<HttpResponse<String>>> old = fillSlots(server, session, PROBE_TOOL, 3, "g-3-");
-        server.stop();
+        server.stop(ServerLifecycleReason.EDT_SHUTDOWN);
         for (int i = 0; i < old.size(); i++)
         {
             assertStoppedWhileItRan(old.get(i), "g-3-" + (i + 1));

@@ -15,14 +15,19 @@ import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceRegistration;
 import org.osgi.util.tracker.ServiceTracker;
 
+import com.ditrix.edt.mcp.server.execution.InFlightToolCalls;
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
+import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
+import com.ditrix.edt.mcp.server.tools.UnknownArguments;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
@@ -31,6 +36,8 @@ import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
 import com.ditrix.edt.mcp.server.utils.SemanticJobs;
 
 /** Owns the optional service connection and its registrations for one core lifetime. */
@@ -213,6 +220,49 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
     {
         ensureOpen();
         return BslModuleModels.loadModuleForIndex(project(projectName), modulePath);
+    }
+
+    @Override public String busyReason()
+    {
+        synchronized (this) { if (closing || closed) { return null; } }
+        return busyReason(InFlightToolCalls.report(null).calls(), CoreSemanticHost::readOnlyTool,
+            org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot().getProjects(),
+            ProjectStateChecker::hasBmModelProjectNature, ProjectStateChecker::checkProjectState);
+    }
+
+    /** A running model-changing tool first, then the first EDT project that is loading or building. */
+    static String busyReason(List<InFlightToolCalls.Snapshot> calls, java.util.function.Predicate<String> readOnly,
+        IProject[] projects, java.util.function.Function<IProject, Boolean> nature,
+        java.util.function.Function<IProject, ProjectStateResult> state)
+    {
+        for (var call : calls) {
+            if (!readOnly.test(call.tool())) { return "tool " + call.tool() + " is running"; }
+        }
+        for (IProject project : projects) {
+            if (!project.isOpen() || !Boolean.TRUE.equals(nature.apply(project))) { continue; }
+            var verdict = state.apply(project);
+            if (loadingOrBuilding(verdict)) {
+                return "project " + project.getName() + " is " + (verdict.getState() == ProjectState.BUILDING ? "building" : "loading");
+            }
+        }
+        return null;
+    }
+
+    static boolean loadingOrBuilding(ProjectStateResult verdict)
+    {
+        if (verdict.getState() == ProjectState.BUILDING) { return true; }
+        var reason = verdict.getReason();
+        return reason != null && switch (reason) {
+            case CONTEXT_NOT_STARTED, CONTEXT_STARTING, CONTEXT_RESTARTING, MODEL_NOT_REGISTERED -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean readOnlyTool(String name)
+    {
+        IMcpTool tool = McpToolRegistry.getInstance().getTool(name);
+        return tool != null ? UnknownArguments.isReadOnly(tool)
+            : Boolean.TRUE.equals(ToolAnnotationClassifier.classify(name).getReadOnlyHint());
     }
 
     @Override public Kind kind() { ensureOpen(); return HostKind.current() == HostKind.HEADLESS ? Kind.HEADLESS : Kind.GUI; }

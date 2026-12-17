@@ -994,4 +994,15 @@ public class PlatformFailuresTest
         };
         assertFalse(PlatformFailures.isContextRestartArtifact(cyclic));
     }
+
+    @Test
+    public void lockWaitTimeoutIsFoundByTypeDirectlyOrAsACause()
+    {
+        com._1c.g5.v8.bm.core.BmLockWaitTimeoutException timeout =
+            new com._1c.g5.v8.bm.core.BmLockWaitTimeoutException("locked");
+        assertSame(timeout, PlatformFailures.lockWaitTimeout(timeout));
+        assertSame(timeout, PlatformFailures.lockWaitTimeout(new IllegalStateException("wrapper with text", timeout)));
+        assertNull(PlatformFailures.lockWaitTimeout(new IllegalStateException("failed to lock resource")));
+        assertNull(PlatformFailures.lockWaitTimeout(null));
+    }
 }

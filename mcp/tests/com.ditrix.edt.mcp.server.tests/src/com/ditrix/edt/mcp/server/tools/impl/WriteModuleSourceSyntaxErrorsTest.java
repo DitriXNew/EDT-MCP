@@ -24,11 +24,15 @@ import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.ResourceFakes;
 import com.ditrix.edt.mcp.server.utils.ResourceFakes.DiskFile;
 import com.ditrix.edt.mcp.server.utils.ResourceFakes.DiskWorkspace;
+import com.ditrix.edt.mcp.server.utils.WriteStartGate;
 import com.google.gson.JsonParser;
 
 /** Tests the tool's input contract and actual success renderer, not an imitation response. */
 public class WriteModuleSourceSyntaxErrorsTest
 {
+    /** A gate that never expires: these tests are about the write, not its wait. */
+    private static final WriteStartGate OPEN = WriteStartGate.of(() -> false, () -> true, 1L);
+
     /** Use the diagnostics' existing parser seam without introducing a production parser setting. */
     private static Check attachCheck(WriteModuleSourceTool.WritePlan plan, Mode mode, String before,
         Function<String, List<Error>> parser) throws Exception
@@ -64,7 +68,7 @@ public class WriteModuleSourceSyntaxErrorsTest
                 workspace.journal.add("externalSave"); //$NON-NLS-1$
                 module.savedOutside(WriteModuleSourceTool.moduleBytes(List.of("// fixed"), //$NON-NLS-1$
                     true, "\n")); //$NON-NLS-1$
-            }, new AtomicBoolean(), committed, hash);
+            }, OPEN, new AtomicBoolean(), committed, hash);
 
             assertSame(plan, landed.plan);
             assertNull(landed.plan.error);
@@ -94,7 +98,7 @@ public class WriteModuleSourceSyntaxErrorsTest
             ? List.of(new Error(1, 12, "Unexpected ';'", badLine)) : List.of()); //$NON-NLS-1$
         AtomicBoolean committed = new AtomicBoolean();
         WriteModuleSourceTool.writeExisting(module.file(), false, () -> plan, () -> module.savedOutside(output),
-            new AtomicBoolean(), committed, new AtomicReference<>());
+            OPEN, new AtomicBoolean(), committed, new AtomicReference<>());
         assertTrue(committed.get());
         assertArrayEquals(output, module.disk);
         assertTrue(check.finish(BslModuleText.decodeWrittenText(module.file(), module.disk)).errors().isEmpty());
@@ -122,7 +126,7 @@ public class WriteModuleSourceSyntaxErrorsTest
             throw new AssertionError("Unknown baseline must not be parsed"); //$NON-NLS-1$
         });
         AtomicBoolean committed = new AtomicBoolean();
-        var landed = WriteModuleSourceTool.writeExisting(file, false, () -> plan, () -> { }, new AtomicBoolean(),
+        var landed = WriteModuleSourceTool.writeExisting(file, false, () -> plan, () -> { }, OPEN, new AtomicBoolean(),
             committed, new AtomicReference<>());
         assertNull(landed.plan.error);
         assertTrue(committed.get());

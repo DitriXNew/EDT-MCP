@@ -55,7 +55,8 @@ final class MetadataBatchSteps
             {
                 BatchConsentGrant grant = deferred.contains(step.index()) ? null : MetadataBatchConsent.grantFor(batch, step, batchId, hash);
                 AbstractMetadataWriteTool.WriteRun run = new AbstractMetadataWriteTool.WriteRun(readyMs,
-                    () -> beforeHandOff(progress, committed, stop, cancelled), cancelled, progress::retainSlot, grant);
+                    () -> beforeHandOff(progress, committed, stop, cancelled), cancelled, progress::retainSlot, grant,
+                    !completed.isEmpty());
                 String answer = executeStep(env, batch, step, scopeHashes, run);
                 WriteOutcome.Kind kind = WriteOutcome.classify(answer);
                 entries.add(MetadataBatchAnswers.entry(step, statusOf(kind), answer));

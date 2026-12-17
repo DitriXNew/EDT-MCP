@@ -181,7 +181,15 @@ public final class BmTransactions
             @Override
             public T execute(IBmTransaction tx, IProgressMonitor monitor)
             {
-                return operation.execute(tx, monitor);
+                try
+                {
+                    return operation.execute(tx, monitor);
+                }
+                catch (RuntimeException e)
+                {
+                    // Thrown from the task body, so the reactor rolls this transaction back before rethrowing.
+                    throw BmLockWaitRefusal.classify(e);
+                }
             }
         };
     }

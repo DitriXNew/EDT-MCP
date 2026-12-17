@@ -52,6 +52,7 @@ import com.ditrix.edt.mcp.server.utils.ResourceFakes;
 import com.ditrix.edt.mcp.server.utils.ResourceFakes.DiskFile;
 import com.ditrix.edt.mcp.server.utils.ResourceFakes.DiskFolder;
 import com.ditrix.edt.mcp.server.utils.ResourceFakes.DiskWorkspace;
+import com.ditrix.edt.mcp.server.utils.WriteStartGate;
 
 /**
  * Tests the platform calls of a guarded {@code write_module_source} (issue #1067, {@code rejectOnNewMarkers}) over
@@ -65,6 +66,9 @@ import com.ditrix.edt.mcp.server.utils.ResourceFakes.DiskWorkspace;
 public class WriteModuleSourceGuardedWriteTest
 {
     private static final byte[] BYTES = { 1, 2, 3 };
+
+    /** A gate that never expires: these tests are about the write, not its wait. */
+    private static final WriteStartGate OPEN = WriteStartGate.of(() -> false, () -> true, 1L);
 
     private static CoreException failure(int code)
     {
@@ -382,6 +386,9 @@ public class WriteModuleSourceGuardedWriteTest
     private static final String SYNC = MODULE + ".isSynchronized"; //$NON-NLS-1$
     private static final String REFRESH = MODULE + ".refreshLocal"; //$NON-NLS-1$
     private static final String PLAN = "plan"; //$NON-NLS-1$
+    /** The workspace operation the write runs in, begun and ended. */
+    private static final String RUN = "run"; //$NON-NLS-1$
+    private static final String RAN = "ran"; //$NON-NLS-1$
     /** The raw bytes a rollback would restore, read without force. */
     private static final String READ_BEFORE = MODULE + ".getContents(false)"; //$NON-NLS-1$
     private static final String BASELINE = "confirmBaseline"; //$NON-NLS-1$
@@ -436,7 +443,7 @@ public class WriteModuleSourceGuardedWriteTest
         Callable<WritePlan> planner, Facts facts) throws Exception
     {
         return WriteModuleSourceTool.writeExisting(module.file(), guarded, planner,
-            () -> workspace.journal.add(BASELINE), facts.entered, facts.committed, facts.hash);
+            () -> workspace.journal.add(BASELINE), OPEN, facts.entered, facts.committed, facts.hash);
     }
 
     @Test
@@ -619,7 +626,7 @@ public class WriteModuleSourceGuardedWriteTest
     private static Landed writeNew(DiskFile module, boolean guarded, List<IFolder> created, Facts facts)
         throws Exception
     {
-        return WriteModuleSourceTool.writeNew(module.file(), newModulePlan(), guarded, created, facts.entered,
+        return WriteModuleSourceTool.writeNew(module.file(), newModulePlan(), guarded, created, OPEN, facts.entered,
             facts.committed, facts.hash);
     }
 
@@ -654,7 +661,7 @@ public class WriteModuleSourceGuardedWriteTest
         {
             assertEquals(IResourceStatus.FAILED_WRITE_LOCAL, expected.getStatus().getCode());
         }
-        assertEquals(Arrays.asList(SYNC, made(upper), removed(upper)), workspace.journal);
+        assertEquals(Arrays.asList(RUN, SYNC, made(upper), removed(upper), RAN), workspace.journal);
         assertEquals(Collections.singletonList(upper.folder()), created);
         assertFalse(upper.exists);
         assertFalse(lower.exists);
@@ -682,7 +689,7 @@ public class WriteModuleSourceGuardedWriteTest
         {
             assertEquals(IResourceStatus.FAILED_WRITE_LOCAL, expected.getStatus().getCode());
         }
-        assertEquals(Arrays.asList(SYNC, made(upper), made(lower), CREATE_NO_FORCE, removed(lower), removed(upper)),
+        assertEquals(Arrays.asList(RUN, SYNC, made(upper), made(lower), CREATE_NO_FORCE, removed(lower), removed(upper), RAN),
             workspace.journal);
         assertFalse(upper.exists);
         assertFalse(lower.exists);
@@ -701,7 +708,7 @@ public class WriteModuleSourceGuardedWriteTest
         Landed landed = writeNew(module, true, created, facts);
         assertEquals(WriteModuleSourceTool.staleModuleError(), landed.plan.error);
         assertNull(landed.rollback);
-        assertEquals(Arrays.asList(SYNC, made(folder), CREATE_NO_FORCE, removed(folder)), workspace.journal);
+        assertEquals(Arrays.asList(RUN, SYNC, made(folder), CREATE_NO_FORCE, removed(folder), RAN), workspace.journal);
         assertFalse(folder.exists);
         assertFalse(facts.committed.get());
     }
@@ -724,7 +731,7 @@ public class WriteModuleSourceGuardedWriteTest
         {
             assertEquals(Collections.singletonList(ours.folder()), created);
         }
-        assertEquals(Arrays.asList(SYNC, made(ours), CREATE_NO_FORCE, removed(ours)), workspace.journal);
+        assertEquals(Arrays.asList(RUN, SYNC, made(ours), CREATE_NO_FORCE, removed(ours), RAN), workspace.journal);
         assertTrue("a folder that was there before the call is never removed", theirs.exists); //$NON-NLS-1$
         assertFalse(ours.exists);
     }
@@ -747,7 +754,7 @@ public class WriteModuleSourceGuardedWriteTest
         {
             assertEquals(IResourceStatus.FAILED_WRITE_LOCAL, expected.getStatus().getCode());
         }
-        assertEquals(Arrays.asList(SYNC, made(folder), CREATE_NO_FORCE), workspace.journal);
+        assertEquals(Arrays.asList(RUN, SYNC, made(folder), CREATE_NO_FORCE, RAN), workspace.journal);
         assertTrue(folder.exists);
         assertTrue(theirs.known);
     }
@@ -767,7 +774,7 @@ public class WriteModuleSourceGuardedWriteTest
         Landed landed = writeNew(module, true, created, facts);
         assertEquals(WriteModuleSourceTool.staleModuleError(), landed.plan.error);
         assertNull(landed.rollback);
-        assertEquals(Arrays.asList(SYNC, REFRESH), workspace.journal);
+        assertEquals(Arrays.asList(RUN, SYNC, REFRESH, RAN), workspace.journal);
         assertArrayEquals(theirs, module.disk);
         assertTrue("the next call sees the module", module.known); //$NON-NLS-1$
         assertTrue(created.isEmpty());
@@ -789,7 +796,7 @@ public class WriteModuleSourceGuardedWriteTest
         assertNull(landed.plan.error);
         assertNull(landed.rollback);
         assertTrue(created.isEmpty());
-        assertEquals(Arrays.asList(made(folder), CREATE_FORCED), workspace.journal);
+        assertEquals(Arrays.asList(RUN, made(folder), CREATE_FORCED, RAN), workspace.journal);
         assertArrayEquals(WriteModuleSourceTool.moduleBytes(NEW_LINES, true, "\n"), module.disk); //$NON-NLS-1$
         assertTrue(facts.committed.get());
 
@@ -807,7 +814,7 @@ public class WriteModuleSourceGuardedWriteTest
         {
             assertEquals(IResourceStatus.RESOURCE_EXISTS, expected.getStatus().getCode());
         }
-        assertEquals(Arrays.asList(made(kept), CREATE_FORCED), failing.journal);
+        assertEquals(Arrays.asList(RUN, made(kept), CREATE_FORCED, RAN), failing.journal);
         assertTrue(kept.exists);
     }
 
@@ -825,7 +832,7 @@ public class WriteModuleSourceGuardedWriteTest
         Landed landed = writeNew(module, true, created, facts);
 
         assertNull(landed.plan.error);
-        assertEquals(Arrays.asList(SYNC, made(upper), made(lower), CREATE_NO_FORCE), workspace.journal);
+        assertEquals(Arrays.asList(RUN, SYNC, made(upper), made(lower), CREATE_NO_FORCE, RAN), workspace.journal);
         assertEquals(Arrays.asList(lower.folder(), upper.folder()), created);
         byte[] written = WriteModuleSourceTool.moduleBytes(NEW_LINES, true, "\n"); //$NON-NLS-1$
         assertArrayEquals(written, module.disk);

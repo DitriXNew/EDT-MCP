@@ -82,10 +82,10 @@ public class GetServerStatusTool implements IMcpTool
         // make every answer report one call more than the server was busy with.
         this(httpServer, ipcRunning, () -> InFlightToolCalls.report(InFlightToolCalls.current()),
             () -> {
-                var searches = com.ditrix.edt.mcp.server.utils.SearchInCodeJobs.shared();
-                return java.util.stream.Stream.of(BackgroundJobs.shared().running(),
-                    searches == null ? List.<JobSnapshot>of() : searches.running(),
-                    QueryValidationJobs.shared().running()).flatMap(List::stream)
+                var dedicated = com.ditrix.edt.mcp.server.utils.DedicatedJobRegistry.openRegistries().stream()
+                    .map(BackgroundJobs::running);
+                return java.util.stream.Stream.concat(java.util.stream.Stream.of(BackgroundJobs.shared().running(),
+                    QueryValidationJobs.shared().running()), dedicated).flatMap(List::stream)
                     .sorted(java.util.Comparator.comparingLong(JobSnapshot::getStartedAtMs)).toList();
             });
     }

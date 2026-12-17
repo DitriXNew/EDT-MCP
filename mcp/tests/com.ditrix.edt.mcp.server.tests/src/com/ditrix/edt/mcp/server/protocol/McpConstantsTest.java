@@ -91,6 +91,11 @@ public class McpConstantsTest
     {
         assertEquals("Nothing ran.", McpConstants.NOTHING_RAN);
         assertEquals("Nothing ran. Retrying is safe, even for a tool that writes.", McpConstants.NOTHING_RAN_RETRY_IS_SAFE);
+        assertEquals("Nothing was written. Retrying is safe, even for a tool that writes.",
+            McpConstants.NOTHING_WRITTEN_RETRY_IS_SAFE);
+        assertEquals("the retry clause has one wording",
+            McpConstants.NOTHING_RAN_RETRY_IS_SAFE.substring(McpConstants.NOTHING_RAN.length()),
+            McpConstants.NOTHING_WRITTEN_RETRY_IS_SAFE.substring(McpConstants.NOTHING_WRITTEN.length()));
         assertEquals("Its outcome is unknown.", McpConstants.OUTCOME_UNKNOWN_NO_TOOL);
         assertEquals("Its outcome is unknown: it may still be running, may have finished or may have failed, and a write "
             + "may already have committed. Before repeating a tool that writes, verify the state of the project it works on.",

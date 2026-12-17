@@ -47,6 +47,7 @@ public class MetadataBatchRunnerTest
     private final List<String> grantlessTools = new ArrayList<>();
     private com.ditrix.edt.mcp.server.utils.ConsentPreview lastConsent;
     private String notReady;
+    private final List<Boolean> precededByCommit = new ArrayList<>();
 
     @After
     public void closeJobs()
@@ -69,6 +70,7 @@ public class MetadataBatchRunnerTest
                 return "{\"success\":false,\"error\":\"cancelled. Nothing ran.\"}";
             }
             executed.add(tool.getName() + " " + fqn + ("false".equals(params.get("confirm")) ? " preview" : ""));
+            precededByCommit.add(run.precededByCommit());
             if (!"false".equals(params.get("confirm")))
             {
                 paramsByFqn.put(fqn, new java.util.HashMap<>(params));
@@ -146,6 +148,16 @@ public class MetadataBatchRunnerTest
         assertEquals(List.of("create_metadata Catalog.A", "create_metadata Catalog.A.Attribute.W",
             "modify_metadata Catalog.A.Attribute.W", "create_metadata Catalog.B"), executed);
         assertEquals("persisted", out.get("persistenceState").getAsString());
+    }
+
+    @Test
+    public void onlyTheFirstStepRunsWithNoCommittedStepBeforeIt()
+    {
+        answers = fqn -> fqn.endsWith("W") ? "{\"success\":false,\"error\":\"bad property\"}"
+            : "{\"success\":true}";
+        run(CHAIN);
+        assertEquals("a lock refusal of step 1 must not say the batch wrote nothing", List.of(false, true),
+            precededByCommit);
     }
 
     @Test

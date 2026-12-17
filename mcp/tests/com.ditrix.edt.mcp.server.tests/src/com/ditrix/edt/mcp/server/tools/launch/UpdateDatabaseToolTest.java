@@ -142,6 +142,52 @@ public class UpdateDatabaseToolTest
     }
 
     @Test
+    public void strayBslFilesAreWarnedInThePreviewAndInTheJobResultGetJobStatusRenders() throws Exception
+    {
+        IProject project = org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot()
+            .getProject("stray-bsl-1344-" + java.util.UUID.randomUUID());
+        CountDownLatch occupied = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (BackgroundJobs jobs = new BackgroundJobs(8, 1))
+        {
+            // The only worker is busy, so the confirmed call answers with a jobId to poll.
+            jobs.start("occupied", 30_000, "Occupying the worker", progress -> {
+                occupied.countDown();
+                awaitJobRelease(release);
+                return "done";
+            });
+            assertTrue(occupied.await(5, TimeUnit.SECONDS));
+            project.create(null);
+            project.open(null);
+            org.eclipse.core.resources.IFolder tmp = project.getFolder(".qwen");
+            tmp.create(true, true, null);
+            tmp.getFile("draft.bsl").create(new java.io.ByteArrayInputStream(new byte[0]), true, null);
+            UpdateDatabaseTool tool = new UpdateDatabaseTool(jobs, new ApplicationUpdateJobs(jobs));
+            Map<String, String> args = new HashMap<>(Map.of("projectName", project.getName(),
+                "applicationId", "app", "waitSeconds", "0"));
+            String preview = tool.execute(args);
+            assertTrue(preview, preview.contains("\"strayModuleFiles\""));
+            assertTrue(preview, preview.contains(".qwen/draft.bsl"));
+            args.put("confirm", "true");
+            String pending = tool.execute(args);
+            String id = JsonParser.parseString(pending).getAsJsonObject().get("jobId").getAsString();
+            release.countDown();
+            var snapshot = jobs.await(id, 5_000);
+            assertTrue(String.valueOf(snapshot.getResult()), String.valueOf(snapshot.getResult())
+                .contains(".qwen/draft.bsl"));
+            assertTrue(BackgroundJobRenderer.render(snapshot).contains("\"strayModuleFiles\""));
+        }
+        finally
+        {
+            release.countDown();
+            if (project.exists())
+            {
+                project.delete(true, true, null);
+            }
+        }
+    }
+
+    @Test
     public void backgroundUpdateReturnsUnchangedInlineResult() throws Exception
     {
         try (BackgroundJobs jobs = new BackgroundJobs(8, 2))

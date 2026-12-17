@@ -159,19 +159,32 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     private java.util.concurrent.ScheduledFuture<?> refresh;
     private java.util.concurrent.ScheduledFuture<?> folderRefresh;
 
+    // Guarded by this: automatic refreshes wait, bounded, while EDT is busy.
+    private final RefreshDeferral changeDeferral = new RefreshDeferral();
+    private final RefreshDeferral folderDeferral = new RefreshDeferral();
+
     void changed(Set<String> projects) { changed(projects, Set.of()); }
 
     synchronized void changed(Set<String> projects, Set<Path> files) {
         if (draining || !settings.enabled()) { return; }
         changedProjects.addAll(projects);
         files.forEach(file -> changedFolderFiles.add(file.toAbsolutePath().normalize()));
+        // A refresh already waiting for EDT picks this change up; restarting its debounce would extend the bound.
+        if (changeDeferral.deferring() && refresh != null && !refresh.isDone()) { return; }
         if (refresh != null) { refresh.cancel(false); }
         refresh = executor.schedule(this::refreshChanged, 2, TimeUnit.SECONDS);
     }
 
-    private void refreshChanged() {
+    void refreshChanged() {
+        synchronized (this) { if (changedProjects.isEmpty()) { return; } }
+        String busy = busyReason();
         Set<String> projects;
         synchronized (this) {
+            long wait = changeDeferral.next(clock.getAsLong(), busy != null);
+            if (wait > 0) {
+                if (!draining) { refresh = executor.schedule(this::refreshChanged, wait, TimeUnit.MILLISECONDS); }
+                return;
+            }
             projects = Set.copyOf(changedProjects);
             changedProjects.clear();
         }
@@ -187,6 +200,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             }
             catch (IOException e) { /* A later change or explicit start can retry. */ }
         }
+    }
+
+    private String busyReason() {
+        try { return host.busyReason(); }
+        catch (RuntimeException e) { return null; } // An unreadable signal must not stall indexing.
     }
 
     String autoRefresh() throws IOException {
@@ -1386,6 +1404,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             synchronized (this) {
                 if (draining || !active.isEmpty()) { return; }
                 if (paused.contains(base)) { return; }
+            }
+            String busy = busyReason();
+            synchronized (this) {
+                // Skips at most one tick: the next one is past the deferral bound.
+                if (folderDeferral.next(clock.getAsLong(), busy != null) > 0) { return; }
             }
             var projectNames = host.workspaceProjects();
             var manifest = index(base).summary();

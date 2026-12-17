@@ -12,6 +12,8 @@ It is guarded by a two-phase workflow (mirroring delete_metadata):
 
 After changing metadata/configuration, to push those changes into the running infobase so a launched client sees them. Typically: edit metadata -> `update_database` -> launch/restart the client.
 
+If a project keeps `.bsl` files outside `src/`, results carry `warning` and `strayModuleFiles`: EDT takes such files for modules and its export logs errors. Move them out of the project; the update still runs.
+
 ## Targeting
 
 1. **`launchConfigurationName`** (preferred) — exact runtime-client config name from `list_configurations`. The project and the applicationId are read off the configuration, so a configuration that is bound to an application cannot be mismatched. Must be a runtime-client config (not an Attach config).
@@ -47,10 +49,10 @@ For a call redirected to the base project (`inheritedFromProject` present):
 ## Parameter details
 
 - **launchConfigurationName** (string) — preferred target; see above.
-- **projectName** (string) — required if launchConfigurationName is omitted. An extension project without applications of its own targets its base project's application (the whole infobase is updated); an external-objects project is refused.
+- **projectName** (string) — required if launchConfigurationName is omitted; for an extension or external-objects project see above.
 - **applicationId** (string) — from `get_applications`; required if launchConfigurationName is omitted.
-- **fullUpdate** (boolean, default false) — true performs a FULL reload (complete rebuild), false performs an INCREMENTAL update (changed objects only). Incremental is faster; use full when the structure changed substantially or an incremental update fails.
-- **confirm** (boolean, default false) — false previews the resolved update without touching the infobase; true applies it.
+- **fullUpdate** (boolean, default false) — true performs a FULL reload, false an INCREMENTAL update (changed objects only). Use full when the structure changed substantially or an incremental update fails.
+- **confirm** (boolean, default false) — see the two-phase workflow above.
 - `externalInfobaseChanges` — how to answer EDT's blocking "Infobase configuration changes" modal when the infobase was changed OUTSIDE EDT (Designer, `ibcmd`, a CLI pipeline) since the last EDT interaction: `override` (default) keeps the project configuration and overwrites the infobase, `import` pulls the external changes into the PROJECT sources, `cancel` aborts the update with an error. See ## Infobase changed outside EDT.
 - **terminateRunningClients** (boolean, default true) — before applying, terminate any 1C client THIS EDT launched on the target infobase to free the exclusive lock and stop it running stale modules. Set false to leave a running client in place (the update then fails if that client holds the infobase exclusively). Only affects the apply phase (confirm=true); the preview reports `willTerminateRunningClients` but terminates nothing.
 - **checkInfobaseSessions** (boolean, default true) — after the EDT-launched-client sweep and before entering the update API, list standalone-server sessions and refuse while any non-agent session remains. Set false only when you intentionally accept that risk. The preview reports `willCheckInfobaseSessions`.

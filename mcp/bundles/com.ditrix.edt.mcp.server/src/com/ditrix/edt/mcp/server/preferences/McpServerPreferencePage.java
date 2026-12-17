@@ -21,6 +21,7 @@ import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 
 import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.execution.ServerLifecycleReason;
 import com.ditrix.edt.mcp.server.execution.ServerRuntime;
 import com.ditrix.edt.mcp.server.host.PluginState;
 import com.ditrix.edt.mcp.server.host.Log;
@@ -118,7 +119,7 @@ public class McpServerPreferencePage extends PreferencePage implements IWorkbenc
             {
                 try
                 {
-                    server.restart(generalTab.getPort());
+                    server.restart(generalTab.getPort(), ServerLifecycleReason.TOOL_SET_CHANGED);
                     Log.info("MCP Server restarted after tool configuration change"); //$NON-NLS-1$
                 }
                 catch (IOException e)

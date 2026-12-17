@@ -31,6 +31,7 @@ import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.MultiStatus;
+import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
@@ -178,6 +179,13 @@ public final class ResourceFakes
         public ISchedulingRule ranUnder;
         /** The flags of the last operation; {@code -1} before any. */
         public int ranWithFlags = -1;
+        /**
+         * How many polls of the operation's monitor another holder keeps the rule for; the next operation waits that
+         * long, like the platform's rule wait, and gives up when the monitor is cancelled first.
+         */
+        public int heldPolls;
+        /** Runs on every poll of a held rule, e.g. to advance a fake clock; {@code null}: nothing. */
+        public Runnable onPoll;
         private final Map<String, ISchedulingRule> rules = new HashMap<>();
         private final IWorkspace workspace;
         private final IProject project = script().as(IProject.class);
@@ -189,12 +197,26 @@ public final class ResourceFakes
                 .on("modifyRule", args -> rule("modify", args[0])) //$NON-NLS-1$ //$NON-NLS-2$
                 .on("deleteRule", args -> rule("delete", args[0])) //$NON-NLS-1$ //$NON-NLS-2$
                 .on("refreshRule", args -> rule("refresh", args[0])) //$NON-NLS-1$ //$NON-NLS-2$
+                .on("createRule", args -> rule("create", args[0])) //$NON-NLS-1$ //$NON-NLS-2$
                 .as(IResourceRuleFactory.class);
             workspace = script()
                 .on("getRuleFactory", args -> factory) //$NON-NLS-1$
                 .onChecked("run", args -> { //$NON-NLS-1$
                     ranUnder = (ISchedulingRule) args[1];
                     ranWithFlags = ((Integer) args[2]).intValue();
+                    IProgressMonitor monitor = (IProgressMonitor) args[3];
+                    for (; heldPolls > 0; heldPolls--)
+                    {
+                        if (onPoll != null)
+                        {
+                            onPoll.run();
+                        }
+                        if (monitor != null && monitor.isCanceled())
+                        {
+                            journal.add("gaveUp"); //$NON-NLS-1$
+                            throw new OperationCanceledException();
+                        }
+                    }
                     journal.add("run"); //$NON-NLS-1$
                     try
                     {
@@ -349,6 +371,7 @@ public final class ResourceFakes
         {
             return script()
                 .on("getWorkspace", args -> owner.workspace()) //$NON-NLS-1$
+                .on("getFullPath", args -> new Path("/P/" + name)) //$NON-NLS-1$
                 .on("getParent", args -> parent) //$NON-NLS-1$
                 .on("exists", args -> Boolean.valueOf(known)) //$NON-NLS-1$
                 .on("getCharset", args -> "UTF-8") //$NON-NLS-1$ //$NON-NLS-2$

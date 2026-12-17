@@ -17,7 +17,6 @@ import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EEnum;
 import org.eclipse.emf.ecore.EEnumLiteral;
 
-import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
@@ -211,7 +210,7 @@ public final class ExchangePlanContentWriter
             }
             catch (RuntimeException e)
             {
-                Log.error("Failed to modify exchange plan content for " //$NON-NLS-1$
+                Refusals.log("Failed to modify exchange plan content for " //$NON-NLS-1$
                     + planName, e);
                 return Result.failed(ToolResult.error("Failed to modify exchange plan content: " //$NON-NLS-1$
                     + e.getMessage()).toJson());

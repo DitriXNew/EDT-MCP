@@ -75,6 +75,18 @@ public class AbstractMetadataWriteToolStepTest
     }
 
     @Test
+    public void aStepAfterACommittedStepIsNotACallThatChangedNothing()
+    {
+        WriteScope.Progress[] seen = new WriteScope.Progress[2];
+        WriteScope.runWithScope(AbstractMetadataWriteTool.scopeFor(new AbstractMetadataWriteTool.WriteRun(0L,
+            () -> true, () -> false, () -> null, GRANT, true)), () -> seen[0] = WriteScope.currentProgress());
+        WriteScope.runWithScope(AbstractMetadataWriteTool.scopeFor(run(true, GRANT)),
+            () -> seen[1] = WriteScope.currentProgress());
+        assertEquals(WriteScope.Progress.SOMETHING, seen[0]);
+        assertEquals(WriteScope.Progress.NOTHING, seen[1]);
+    }
+
+    @Test
     public void anAllowedHandOffGoesOn()
     {
         assertNull(AbstractMetadataWriteTool.handOffRefusalOrNull("delete_metadata", run(true, GRANT)));

@@ -13,8 +13,10 @@ import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.runtime.Adapters;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.ICoreRunnable;
+import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
@@ -137,15 +139,17 @@ public final class EmptyModuleRemoval
         }
     }
 
-    /** The resource rule excludes a concurrent EDT save between the final hash check and deletion. */
-    public static void remove(IFile file, Owner owner, String expectedHash, Runnable entered, Runnable committed)
-        throws Exception
+    /**
+     * The resource rule excludes a concurrent EDT save between the final hash check and deletion. The gate bounds
+     * the wait for that rule (#1341) and admits the deletion once: given up first, nothing is deleted, ever.
+     */
+    public static void remove(IFile file, Owner owner, String expectedHash, Runnable entered, Runnable committed,
+        WriteStartGate gate) throws Exception
     {
         IWorkspace workspace = file.getWorkspace();
         var rules = workspace.getRuleFactory();
         var rule = MultiRule.combine(rules.deleteRule(file), rules.modifyRule(owner.file()));
         boolean windowed = HostKind.current() != HostKind.HEADLESS;
-        var gate = new CommitGate();
         AtomicReference<Exception> failure = new AtomicReference<>();
         AtomicBoolean deleted = new AtomicBoolean();
         ICoreRunnable op = monitor -> {
@@ -184,7 +188,15 @@ public final class EmptyModuleRemoval
         }
         else
         {
-            workspace.run(op, rule, IWorkspace.AVOID_UPDATE, new NullProgressMonitor());
+            try
+            {
+                workspace.run(op, rule, IWorkspace.AVOID_UPDATE, gate.monitor());
+            }
+            catch (OperationCanceledException e)
+            {
+                // Given up while waiting for the rule: workspace.run is synchronous, so the operation never runs.
+                status = Status.CANCEL_STATUS;
+            }
         }
         if (failure.get() != null)
         {
@@ -195,6 +207,11 @@ public final class EmptyModuleRemoval
             if (status != null && !status.isOK() && status.getSeverity() != IStatus.CANCEL)
             {
                 throw new CoreException(status);
+            }
+            if (gate.expiredBeforeEntry())
+            {
+                throw Refusals.state(gate.refusalMessage("write_module_source", //$NON-NLS-1$
+                    file.getFullPath().toString(), rule) + " Nothing was deleted."); //$NON-NLS-1$
             }
             throw cancelled();
         }
@@ -212,25 +229,12 @@ public final class EmptyModuleRemoval
         return Refusals.state("Blank module removal was cancelled before deletion. Nothing was deleted.");
     }
 
-    /** Exactly one of cancellation and entering the mutation may win. */
-    static final class CommitGate
-    {
-        private final AtomicBoolean claimed = new AtomicBoolean();
-
-        boolean enter()
-        {
-            return claimed.compareAndSet(false, true);
-        }
-
-        boolean cancelBeforeEntry()
-        {
-            return claimed.compareAndSet(false, true);
-        }
-    }
-
     static final class Windowed
     {
-        private static IStatus run(IWorkspace workspace, ICoreRunnable op, ISchedulingRule rule, CommitGate gate)
+        /** How often the caller looks at the gate while it waits for the job. */
+        private static final long POLL_MS = 100L;
+
+        private static IStatus run(IWorkspace workspace, ICoreRunnable op, ISchedulingRule rule, WriteStartGate gate)
             throws Exception
         {
             // UIJob acquires its rule before queuing work on SWT and associates the rule with
@@ -258,8 +262,14 @@ public final class EmptyModuleRemoval
             return await(job, gate);
         }
 
-        static IStatus await(Job job, CommitGate gate)
+        /**
+         * Waits for the job until it ends or the gate closes before the deletion entered: then the job is cancelled
+         * - waiting for its rule, or already queued on SWT - and the gate keeps a late run from deleting. A deletion
+         * that entered is waited for to its actual result.
+         */
+        static IStatus await(Job job, WriteStartGate gate)
         {
+            IProgressMonitor expiry = gate.monitor();
             boolean interrupted = false;
             try
             {
@@ -267,29 +277,36 @@ public final class EmptyModuleRemoval
                 {
                     try
                     {
-                        job.join();
-                        var result = job.getResult();
-                        if (result != null)
+                        if (job.join(POLL_MS, new NullProgressMonitor()))
                         {
-                            return result;
-                        }
-                        // A suspended Job manager can let join return while still holding the job.
-                        // Do not report a refusal unless we also prevent a later commit.
-                        if (gate.cancelBeforeEntry())
-                        {
-                            job.cancel();
-                            return Status.CANCEL_STATUS;
+                            var result = job.getResult();
+                            if (result != null)
+                            {
+                                return result;
+                            }
+                            // A suspended Job manager can let join return while still holding the job.
+                            // Do not report a refusal unless we also prevent a later commit.
+                            if (gate.giveUp())
+                            {
+                                job.cancel();
+                                return Status.CANCEL_STATUS;
+                            }
                         }
                     }
                     catch (InterruptedException e)
                     {
                         interrupted = true;
-                        if (gate.cancelBeforeEntry())
+                        if (gate.giveUp())
                         {
                             job.cancel();
                             return Status.CANCEL_STATUS;
                         }
                         // A deletion already admitted must report its actual result.
+                    }
+                    if (expiry.isCanceled())
+                    {
+                        job.cancel();
+                        return Status.CANCEL_STATUS;
                     }
                 }
             }

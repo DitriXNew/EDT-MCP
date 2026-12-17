@@ -99,7 +99,9 @@ sidecar is installed.
 UTF-8 JSON lines on stdin/stdout: one request per line, one response per line,
 flushed immediately; requests execute serially in arrival order. The optional
 `id` (any JSON value, default null) is echoed. There is no startup banner.
-ORT/tracing warnings and errors go to stderr; drain it separately. EOF exits normally; `shutdown`
+ORT/tracing warnings and errors go to stderr; drain it separately. An ONNX Runtime
+message that is not UTF-8 is decoded with the Windows ANSI code page, otherwise
+its invalid bytes are written as `\xNN`. EOF exits normally; `shutdown`
 acknowledges then exits. On Linux the process registers
 `PR_SET_PDEATHSIG(SIGKILL)`. Java must supply its own process ID via
 `RCORE_SIDECAR_PARENT_PID` or `--parent-pid <pid>` (the flag wins);
