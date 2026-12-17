@@ -7875,6 +7875,12 @@
         "status": {
           "type": "string"
         },
+        "strayModuleFiles": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
         "success": {
           "type": "boolean"
         },
@@ -7882,6 +7888,9 @@
           "type": "boolean"
         },
         "updateType": {
+          "type": "string"
+        },
+        "warning": {
           "type": "string"
         },
         "willCheckInfobaseSessions": {

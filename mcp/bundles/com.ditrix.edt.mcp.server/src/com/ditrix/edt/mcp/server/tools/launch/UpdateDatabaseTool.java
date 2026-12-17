@@ -59,6 +59,7 @@ import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerPortConflictPolicy;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery;
+import com.ditrix.edt.mcp.server.utils.StrayModuleFiles;
 import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.ApplicationUpdateState;
 import com.e1c.g5.dt.applications.ApplicationUpdateType;
@@ -239,6 +240,10 @@ public class UpdateDatabaseTool implements IMcpTool
                 "Present and true ONLY when standaloneServerPortConflict=reassign was applied: " //$NON-NLS-1$
                 + "EDT moved the standalone server to free ports and REWROTE its configuration, " //$NON-NLS-1$
                 + "so the address its clients connect to has changed.") //$NON-NLS-1$
+            .stringProperty(StrayModuleFiles.KEY_WARNING,
+                "Present when a project holds .bsl files outside its source folder; never blocks the update.") //$NON-NLS-1$
+            .objectArrayProperty(StrayModuleFiles.KEY_STRAY_MODULE_FILES,
+                "Per project: total, scanComplete and up to 10 project-relative paths of those files.") //$NON-NLS-1$
             .build();
     }
 
@@ -859,19 +864,21 @@ public class UpdateDatabaseTool implements IMcpTool
         }
 
         redirect.application(applicationId, derivedSelection);
+        java.util.Set<String> involved = redirect.involvedProjects(projectName);
         if (confirm)
         {
             String targetProject = projectName;
             String targetApplication = applicationId;
-            // The job stores its own result, so the redirect is stated inside it too.
+            // The job stores its own result, so the redirect and the stray-file warning are stated inside it too;
+            // the scan runs after the update, so it never delays it.
             return startUpdateJob(projectName, applicationId, waitSeconds,
-                () -> redirect.annotate(updateDatabase(targetProject, targetApplication, fullUpdate, true,
-                    terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding,
-                    externalChanges, portPolicy, redirect)), redirect.involvedProjects(projectName));
+                () -> StrayModuleFiles.annotate(redirect.annotate(updateDatabase(targetProject, targetApplication,
+                    fullUpdate, true, terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding,
+                    externalChanges, portPolicy, redirect)), involved), involved);
         }
-        return updateDatabase(projectName, applicationId, fullUpdate, false,
+        return StrayModuleFiles.annotate(updateDatabase(projectName, applicationId, fullUpdate, false,
             terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding, externalChanges,
-            portPolicy, redirect);
+            portPolicy, redirect), involved);
     }
 
     String startUpdateJob(String projectName, String applicationId, int waitSeconds,

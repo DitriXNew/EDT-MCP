@@ -266,6 +266,8 @@ def test_preview_of_a_real_application_passes_when_the_branch_binds_nothing():
     assert_ok(r, "preview of a real application with no branch binding")
     assert r.structured.get("action") == "preview",         "an unbound branch must not refuse the preview: %r" % (r.structured,)
     assert r.structured.get("applicationId") == app_id, r.structured
+    # The fixture keeps every .bsl under src/, so no stray-file warning may appear (#1344).
+    assert "strayModuleFiles" not in r.structured and "warning" not in r.structured, r.structured
     assert_no_diff("a preview must not touch project sources")
 
 
