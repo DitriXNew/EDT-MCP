@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -20,7 +21,7 @@ import com.ditrix.edt.mcp.server.utils.SemanticJobs;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
-import com.ditrix.edt.mcp.server.utils.SearchInCodeJobs;
+import com.ditrix.edt.mcp.server.utils.DedicatedJobRegistry;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 
 /** Read-only polling surface shared by every {@link BackgroundJobs} owner. */
@@ -33,35 +34,36 @@ public class GetJobStatusTool implements IMcpTool
 
     private final BackgroundJobs jobs;
     private final Supplier<QueryValidationJobs> queryJobs;
-    private final Supplier<BackgroundJobs> searchJobs;
+    /** The registries kept apart from the shared one (search_in_code, write_module_source). */
+    private final Supplier<List<BackgroundJobs>> dedicatedJobs;
 
     public GetJobStatusTool()
     {
-        this(BackgroundJobs.shared(), QueryValidationJobs::shared, SearchInCodeJobs::shared);
+        this(BackgroundJobs.shared(), QueryValidationJobs::shared, DedicatedJobRegistry::openRegistries);
     }
 
     GetJobStatusTool(BackgroundJobs jobs)
     {
-        this(jobs, () -> null, () -> null);
+        this(jobs, () -> null, List::of);
     }
 
     GetJobStatusTool(BackgroundJobs jobs, QueryValidationJobs queryJobs)
     {
-        this(jobs, () -> queryJobs, () -> null);
+        this(jobs, () -> queryJobs, List::of);
     }
 
     /** search_in_code keeps its jobs in a registry of its own; polling must find them too. */
     GetJobStatusTool(BackgroundJobs jobs, QueryValidationJobs queryJobs, BackgroundJobs searchJobs)
     {
-        this(jobs, () -> queryJobs, () -> searchJobs);
+        this(jobs, () -> queryJobs, () -> searchJobs == null ? List.<BackgroundJobs>of() : List.of(searchJobs));
     }
 
     private GetJobStatusTool(BackgroundJobs jobs, Supplier<QueryValidationJobs> queryJobs,
-        Supplier<BackgroundJobs> searchJobs)
+        Supplier<List<BackgroundJobs>> dedicatedJobs)
     {
         this.jobs = jobs;
         this.queryJobs = queryJobs;
-        this.searchJobs = searchJobs;
+        this.dedicatedJobs = dedicatedJobs;
     }
 
     @Override
@@ -136,10 +138,12 @@ public class GetJobStatusTool implements IMcpTool
 
     private String renderSearchStatus(String jobId, Integer waitSeconds, JobSnapshot snapshot)
     {
-        BackgroundJobs searches = searchJobs.get();
-        if (snapshot == null && searches != null)
+        for (BackgroundJobs dedicated : dedicatedJobs.get())
         {
-            snapshot = BackgroundJobPolling.await(searches, jobId, waitSeconds.intValue());
+            if (snapshot == null)
+            {
+                snapshot = BackgroundJobPolling.await(dedicated, jobId, waitSeconds.intValue());
+            }
         }
         if (snapshot == null)
         {

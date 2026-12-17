@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -19,7 +20,7 @@ import com.ditrix.edt.mcp.server.utils.SemanticJobs;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
-import com.ditrix.edt.mcp.server.utils.SearchInCodeJobs;
+import com.ditrix.edt.mcp.server.utils.DedicatedJobRegistry;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -34,35 +35,36 @@ public class CancelJobTool implements IMcpTool
 
     private final BackgroundJobs jobs;
     private final Supplier<QueryValidationJobs> queryJobs;
-    private final Supplier<BackgroundJobs> searchJobs;
+    /** The registries kept apart from the shared one (search_in_code, write_module_source). */
+    private final Supplier<List<BackgroundJobs>> dedicatedJobs;
 
     public CancelJobTool()
     {
-        this(BackgroundJobs.shared(), QueryValidationJobs::shared, SearchInCodeJobs::shared);
+        this(BackgroundJobs.shared(), QueryValidationJobs::shared, DedicatedJobRegistry::openRegistries);
     }
 
     CancelJobTool(BackgroundJobs jobs)
     {
-        this(jobs, () -> null, () -> null);
+        this(jobs, () -> null, List::of);
     }
 
     CancelJobTool(BackgroundJobs jobs, QueryValidationJobs queryJobs)
     {
-        this(jobs, () -> queryJobs, () -> null);
+        this(jobs, () -> queryJobs, List::of);
     }
 
     /** search_in_code keeps its jobs in a registry of its own; cancellation must find them too. */
     CancelJobTool(BackgroundJobs jobs, QueryValidationJobs queryJobs, BackgroundJobs searchJobs)
     {
-        this(jobs, () -> queryJobs, () -> searchJobs);
+        this(jobs, () -> queryJobs, () -> searchJobs == null ? List.<BackgroundJobs>of() : List.of(searchJobs));
     }
 
     private CancelJobTool(BackgroundJobs jobs, Supplier<QueryValidationJobs> queryJobs,
-        Supplier<BackgroundJobs> searchJobs)
+        Supplier<List<BackgroundJobs>> dedicatedJobs)
     {
         this.jobs = jobs;
         this.queryJobs = queryJobs;
-        this.searchJobs = searchJobs;
+        this.dedicatedJobs = dedicatedJobs;
     }
 
     @Override
@@ -119,7 +121,7 @@ public class CancelJobTool implements IMcpTool
         }
 
         var validations = queryJobs.get();
-        BackgroundJobs searches = searchJobs.get();
+        List<BackgroundJobs> dedicated = dedicatedJobs.get();
         boolean confirm = JsonUtils.extractBooleanArgument(params, KEY_CONFIRM, false);
         if (!confirm)
         {
@@ -128,9 +130,9 @@ public class CancelJobTool implements IMcpTool
             {
                 snapshot = validations.await(jobId, 0);
             }
-            if (snapshot == null && searches != null)
+            for (int i = 0; snapshot == null && i < dedicated.size(); i++)
             {
-                snapshot = searches.get(jobId);
+                snapshot = dedicated.get(i).get(jobId);
             }
             if (snapshot == null)
             {
@@ -160,9 +162,9 @@ public class CancelJobTool implements IMcpTool
         {
             cancellation = validations.cancel(jobId);
         }
-        if (cancellation == null && searches != null)
+        for (int i = 0; cancellation == null && i < dedicated.size(); i++)
         {
-            cancellation = searches.cancel(jobId);
+            cancellation = dedicated.get(i).cancel(jobId);
         }
         boolean semantic = cancellation == null;
         if (semantic)
