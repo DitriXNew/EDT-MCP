@@ -214,7 +214,6 @@ public class AgentTextOwnersTest
         excluded(NOT_AN_ANSWER, "the command is NOT run through a shell", "tools/impl/GitTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, "so the deletion was deliberately not attempted", //$NON-NLS-1$
             "tools/impl/DeleteInfobaseTool.java"), //$NON-NLS-1$
-        excluded(NOT_AN_ANSWER, "Pre-launch: recompute did not run for ", "utils/LaunchBuildPreparation.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, ": stopping it did not run (", "utils/StandaloneServerStateRecovery.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(INPUT, " and retry callTool.", "bridge/EdtMcpBridge.java")); //$NON-NLS-1$ //$NON-NLS-2$
 
