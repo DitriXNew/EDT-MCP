@@ -805,6 +805,7 @@ dependencies = [
  "ort",
  "serde",
  "serde_json",
+ "tracing",
  "tracing-subscriber",
 ]
 
