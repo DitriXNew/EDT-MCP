@@ -30,7 +30,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.IWorkspaceRoot;
-import org.eclipse.core.resources.IWorkspaceRunnable;
+import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IPath;
 import org.junit.Rule;
 import org.junit.Test;
@@ -256,9 +256,9 @@ public class WorkspaceProjectImportTest
     {
         wire();
         doAnswer(invocation -> {
-            ((IWorkspaceRunnable)invocation.getArgument(0)).run(null);
+            ((ICoreRunnable)invocation.getArgument(0)).run(null);
             return null;
-        }).when(workspace).run(any(IWorkspaceRunnable.class), any(), anyInt(), any());
+        }).when(workspace).run(any(ICoreRunnable.class), any(), anyInt(), any());
         Path dir = temporary.newFolder().toPath();
         Files.createDirectories(dir.resolve("DT-INF"));
         Files.writeString(dir.resolve(".project"),

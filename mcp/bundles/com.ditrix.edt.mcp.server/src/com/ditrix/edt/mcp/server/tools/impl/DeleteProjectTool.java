@@ -19,7 +19,6 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IPath;
-import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 
 import com.ditrix.edt.mcp.server.host.Log;
@@ -31,6 +30,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
+import com.ditrix.edt.mcp.server.utils.BoundedRule;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter;
@@ -363,18 +363,7 @@ public class DeleteProjectTool implements IMcpTool
                 project.delete(deleteContent, true, monitor);
             }
         };
-        try
-        {
-            workspace.run(deletion, rule, IWorkspace.AVOID_UPDATE, gate.monitor());
-        }
-        catch (OperationCanceledException e)
-        {
-            if (gate.entered())
-            {
-                throw e;
-            }
-            // Given up while waiting for the rule: workspace.run is synchronous, so the deletion never runs.
-        }
+        BoundedRule.run(workspace, rule, gate, deletion);
         if (refusal[0] != null || gate.entered())
         {
             return refusal[0];

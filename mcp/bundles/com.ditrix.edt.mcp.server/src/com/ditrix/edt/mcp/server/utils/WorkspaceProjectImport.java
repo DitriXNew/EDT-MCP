@@ -16,13 +16,12 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.IWorkspaceRoot;
-import org.eclipse.core.resources.IWorkspaceRunnable;
+import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 
@@ -361,7 +360,7 @@ public final class WorkspaceProjectImport
     {
         Path folder = inspected.path();
         AtomicReference<Result> imported = new AtomicReference<>();
-        IWorkspaceRunnable operation = monitor -> {
+        ICoreRunnable operation = monitor -> {
             ExistingProjectFolder.Inspection fresh = ExistingProjectFolder.inspect(folder);
             if (fresh.error() != null || !inspected.sameInputs(fresh.folder()))
             {
@@ -382,18 +381,7 @@ public final class WorkspaceProjectImport
             }
         };
         ISchedulingRule rule = workspace.getRoot();
-        try
-        {
-            workspace.run(operation, rule, IWorkspace.AVOID_UPDATE, gate.monitor());
-        }
-        catch (OperationCanceledException e)
-        {
-            if (gate.entered())
-            {
-                throw e;
-            }
-            // Given up while waiting for the rule: workspace.run is synchronous, so nothing runs later.
-        }
+        BoundedRule.run(workspace, rule, gate, operation);
         if (gate.entered())
         {
             return imported.get();

@@ -35,12 +35,7 @@ public class UnboundedRuleWaitRatchetTest
     /** Every unbounded rule wait left in production, per source. */
     private static final Map<String, Allowed> ALLOWED = Map.of(
         "McpCoreStartup.java", new Allowed(1, //$NON-NLS-1$
-            "plug-in startup, no tool call waits on it; it runs before the server answers anything"), //$NON-NLS-1$
-        // TODO(#1352, integrator): the sibling change bounds the next two; remove them when it lands.
-        "tools/impl/DeleteProjectTool.java", new Allowed(1, //$NON-NLS-1$
-            "sibling of #1352: delete_project, bounded in the other half of the issue"), //$NON-NLS-1$
-        "utils/WorkspaceProjectImport.java", new Allowed(1, //$NON-NLS-1$
-            "sibling of #1352: import_existing_project, bounded in the other half of the issue")); //$NON-NLS-1$
+            "plug-in startup, no tool call waits on it; it runs before the server answers anything")); //$NON-NLS-1$
 
     /** A call that waits for a workspace rule: a workspace operation or a job manager's beginRule. */
     private static final Pattern RULE_WAIT = Pattern.compile(

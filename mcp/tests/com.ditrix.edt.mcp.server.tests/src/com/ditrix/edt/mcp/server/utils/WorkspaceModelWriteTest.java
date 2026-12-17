@@ -157,4 +157,32 @@ public class WorkspaceModelWriteTest
         }
         assertFalse(wrote.get());
     }
+
+    @Test
+    public void aLaterWriteThatGivesUpDoesNotClaimNothingRan()
+    {
+        // adopt_metadata_object writes a form and its dependencies one by one (#1352).
+        var scope = new WriteScope();
+        scope.setPrecededByCommit();
+        String[] message = new String[1];
+        WriteScope.runWithScope(scope, () -> {
+            try
+            {
+                WorkspaceModelWrite.run(ResourcesPlugin.getWorkspace(), mock(IDerivedDataManager.class),
+                    "adopt_metadata_object", () -> null, committed -> { }, //$NON-NLS-1$
+                    WriteStartGate.of(() -> true, () -> true, 5_000L));
+            }
+            catch (IllegalStateException refusal)
+            {
+                message[0] = refusal.getMessage();
+            }
+            catch (Exception e)
+            {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertTrue(message[0], message[0].contains("An earlier write of this call had already committed")); //$NON-NLS-1$
+        assertFalse(message[0], message[0].contains("Nothing ran")); //$NON-NLS-1$
+        assertFalse(message[0], message[0].contains("Retrying is safe")); //$NON-NLS-1$
+    }
 }

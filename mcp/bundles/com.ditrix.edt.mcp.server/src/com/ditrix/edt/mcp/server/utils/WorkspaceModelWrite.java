@@ -108,7 +108,7 @@ public final class WorkspaceModelWrite
             if (!gate.entered())
             {
                 // Given up before the write: it never runs, and the operation is still finished below.
-                throw Refusals.state(gate.refusalMessage(name, "the workspace", workspace.getRoot())); //$NON-NLS-1$
+                throw Refusals.state(refusal(gate, name, workspace));
             }
             return result.get();
         });
@@ -127,6 +127,17 @@ public final class WorkspaceModelWrite
             throw unavailable(name);
         }
         return inOperation(manager, name, write::get);
+    }
+
+    /** A call of several writes (a form with its dependencies) may have committed before the one that gave up. */
+    private static String refusal(WriteStartGate gate, String name, IWorkspace workspace)
+    {
+        String what = "the workspace"; //$NON-NLS-1$
+        return WriteScope.currentProgress() != WriteScope.Progress.SOMETHING
+            ? gate.refusalMessage(name, what, workspace.getRoot())
+            : name + " stopped before its next write: " + gate.lockNotFree(what, workspace.getRoot()) //$NON-NLS-1$
+                + ". An earlier write of this call had already committed, so the project may be partly changed: " //$NON-NLS-1$
+                + "inspect it before repeating the call."; //$NON-NLS-1$
     }
 
     /** Work that may throw. */

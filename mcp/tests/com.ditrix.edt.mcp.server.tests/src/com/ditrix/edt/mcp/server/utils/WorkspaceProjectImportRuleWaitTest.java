@@ -22,7 +22,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.IWorkspaceRoot;
-import org.eclipse.core.resources.IWorkspaceRunnable;
+import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
@@ -84,9 +84,9 @@ public class WorkspaceProjectImportRuleWaitTest
                 now[0] += 10_000L;
             }
             afterGrant.run();
-            ((IWorkspaceRunnable)call.getArgument(0)).run(monitor);
+            ((ICoreRunnable)call.getArgument(0)).run(monitor);
             return null;
-        }).when(workspace).run(any(IWorkspaceRunnable.class), any(), anyInt(), any());
+        }).when(workspace).run(any(ICoreRunnable.class), any(), anyInt(), any());
     }
 
     private static void assertNothingImported(WorkspaceProjectImport.WorkspaceBusyException e)
