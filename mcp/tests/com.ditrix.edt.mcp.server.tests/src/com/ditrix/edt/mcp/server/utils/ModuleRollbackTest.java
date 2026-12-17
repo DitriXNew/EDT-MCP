@@ -683,6 +683,54 @@ public class ModuleRollbackTest
         return ModuleRollback.restore(snapshot, ModuleRollback.platform(module.file(), Arrays.asList(created)));
     }
 
+    // === the bounded wait for the rollback's rule (#1352) ===
+
+    @Test
+    public void aRollbackWhoseRuleStaysHeldPastTheBoundIsNotAttemptedAndNeverRunsLater()
+    {
+        DiskWorkspace workspace = new DiskWorkspace();
+        DiskFile module = new DiskFile(workspace, MODULE, WRITTEN.clone());
+        long[] now = new long[1];
+        WriteStartGate gate = WriteStartGate.of(() -> now[0] >= 30_000L, () -> true, 30_000L);
+        // Another operation holds the rule for 100 s, longer than the 30 s the rollback waits.
+        workspace.heldPolls = 10;
+        workspace.onPoll = () -> now[0] += 10_000L;
+
+        Outcome outcome = ModuleRollback.restore(existing(),
+            ModuleRollback.platform(module.file(), Collections.<IFolder> emptyList(), gate));
+
+        assertEquals(Kind.REFUSED, outcome.kind());
+        assertSame(Reason.WORKSPACE_BUSY, outcome.reason());
+        assertEquals("workspaceBusy", outcome.reason().wire()); //$NON-NLS-1$
+        assertTrue(outcome.detail(), outcome.detail().startsWith("the workspace lock on /P/" + MODULE //$NON-NLS-1$
+            + " was not free within 30 s; ")); //$NON-NLS-1$
+        assertEquals(Collections.singletonList("gaveUp"), workspace.journal); //$NON-NLS-1$
+        assertArrayEquals(WRITTEN, module.disk);
+        // The holder releases the rule: the rollback that gave up stays out.
+        workspace.heldPolls = 0;
+        assertFalse(gate.enter());
+        assertArrayEquals(WRITTEN, module.disk);
+        // A new rollback goes through: the rule was the only obstacle.
+        assertEquals(Kind.DONE, restoreOnPlatform(existing(), module).kind());
+        assertArrayEquals(BEFORE, module.disk);
+    }
+
+    @Test
+    public void aRollbackWhoseBoundPassesAsTheRuleIsGrantedDoesNotRun()
+    {
+        DiskWorkspace workspace = new DiskWorkspace();
+        DiskFile module = new DiskFile(workspace, MODULE, WRITTEN.clone());
+        WriteStartGate expired = WriteStartGate.of(() -> true, () -> true, 30_000L);
+
+        Outcome outcome = ModuleRollback.restore(existing(),
+            ModuleRollback.platform(module.file(), Collections.<IFolder> emptyList(), expired));
+
+        assertSame(Reason.WORKSPACE_BUSY, outcome.reason());
+        // The operation was granted at once and checked nothing: the admission refused before the first read.
+        assertEquals(Arrays.asList("run", "ran"), workspace.journal); //$NON-NLS-1$ //$NON-NLS-2$
+        assertArrayEquals(WRITTEN, module.disk);
+    }
+
     @Test
     public void thePlatformRollbackRestoresTheBytesUnderTheFilesRulesWithoutForce()
     {

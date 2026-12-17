@@ -24,6 +24,7 @@ import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.impl.WriteModuleSourceTool.GuardedResponses;
 import com.ditrix.edt.mcp.server.tools.impl.WriteModuleSourceTool.RejectSetting;
 import com.ditrix.edt.mcp.server.utils.AdoptedModuleState;
@@ -328,6 +329,25 @@ public class WriteModuleSourceRejectTest
         String message = json.get("error").getAsString(); //$NON-NLS-1$
         assertTrue(message, message.contains("disk full")); //$NON-NLS-1$
         assertTrue(message, message.contains("read_module_source")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aRollbackThatNeverGotItsRuleSaysItWasNotAttemptedAndKeepsTheMutationMarker()
+    {
+        ModuleMarkers.Report markers = report(entry(MarkerSeverity.BLOCKER, "bad", 3)); //$NON-NLS-1$
+        NewMarkerGate.Decision decision = NewMarkerGate.decide(RejectLevel.ERRORS, markers, true);
+        String busy = "the workspace lock on /P/Module.bsl was not free within 30 s; EDT is busy with: Build"; //$NON-NLS-1$
+        JsonObject json = JsonParser.parseString(WriteModuleSourceTool.rejectedResponse(PROJECT, MODULE, "append", //$NON-NLS-1$
+            false, new RejectSetting(RejectLevel.ERRORS, false, null), markers, decision,
+            ModuleRollback.Outcome.busy(busy), BEFORE_HASH)).getAsJsonObject();
+        assertTrue(json.get(ToolResult.KEY_MUTATION_COMMITTED).getAsBoolean());
+        assertEquals("refused", json.get("rollback").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("workspaceBusy", json.get("rollbackReason").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        String message = json.get("error").getAsString(); //$NON-NLS-1$
+        assertTrue(message, message.contains("NOT rolled back: " + busy + ". The rollback was not attempted and " //$NON-NLS-1$ //$NON-NLS-2$
+            + "will not run later. The module holds the rejected text")); //$NON-NLS-1$
+        assertTrue(message, message.contains("read_module_source")); //$NON-NLS-1$
+        assertFalse(message, message.contains("saved again")); //$NON-NLS-1$
     }
 
     @Test

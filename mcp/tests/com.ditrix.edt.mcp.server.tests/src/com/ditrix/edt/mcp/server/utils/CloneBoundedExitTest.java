@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import org.eclipse.core.resources.IWorkspace;
-import org.eclipse.core.resources.IWorkspaceRunnable;
+import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.junit.Test;
@@ -100,9 +100,9 @@ public class CloneBoundedExitTest
             return value;
         });
         doAnswer(call -> {
-            ((IWorkspaceRunnable)call.getArgument(0)).run(null);
+            ((ICoreRunnable)call.getArgument(0)).run(null);
             return null;
-        }).when(workspace).run(any(IWorkspaceRunnable.class), nullable(ISchedulingRule.class), anyInt(),
+        }).when(workspace).run(any(ICoreRunnable.class), nullable(ISchedulingRule.class), anyInt(),
             nullable(IProgressMonitor.class));
         // BEFORE_ON_COMMITTED is inside the supplier, after evidence.write returned, before the wrapper callback.
         return WorkspaceModelWrite.run(workspace, manager, "clone", () -> {

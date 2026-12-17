@@ -173,12 +173,22 @@ public final class WriteStartGate
 
     private String refusalMessage(String tool, String what, List<String> holders)
     {
+        return String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, tool, lockNotFree(what, holders))
+            + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE + " Repeat the call once EDT has finished."; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** Why the wait ended, without the refusal's "nothing ran": for a step that is not the call's mutation. */
+    public String lockNotFree(String what, ISchedulingRule rule)
+    {
+        return lockNotFree(what, holders(rule, runningJobs()));
+    }
+
+    private String lockNotFree(String what, List<String> holders)
+    {
         String held = holders.isEmpty() ? "the operation holding it is not known" //$NON-NLS-1$
             : "EDT is busy with: " + String.join(", ", holders); //$NON-NLS-1$ //$NON-NLS-2$
-        return String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, tool,
-            "the workspace lock on " + what + " was not free within " + Math.max(1L, budgetMs / 1000L) + " s; " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + held)
-            + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE + " Repeat the call once EDT has finished."; //$NON-NLS-1$ //$NON-NLS-2$
+        return "the workspace lock on " + what + " was not free within " + Math.max(1L, budgetMs / 1000L) + " s; " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + held;
     }
 
     /**

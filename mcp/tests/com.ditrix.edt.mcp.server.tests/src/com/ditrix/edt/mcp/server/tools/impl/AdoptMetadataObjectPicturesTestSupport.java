@@ -31,7 +31,7 @@ import java.util.LinkedHashMap;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IWorkspace;
-import org.eclipse.core.resources.IWorkspaceRunnable;
+import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.Plugin;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.common.util.BasicEList;
@@ -266,14 +266,14 @@ public abstract class AdoptMetadataObjectPicturesTestSupport
             workspaceRule = true;
             try
             {
-                ((IWorkspaceRunnable)inv.getArgument(0)).run(null);
+                ((ICoreRunnable)inv.getArgument(0)).run(null);
             }
             finally
             {
                 workspaceRule = false;
             }
             return null;
-        }).when(workspace).run(any(IWorkspaceRunnable.class), any(), eq(IWorkspace.AVOID_UPDATE), any());
+        }).when(workspace).run(any(ICoreRunnable.class), any(), eq(IWorkspace.AVOID_UPDATE), any());
         IConfigurationProvider configurations = mock(IConfigurationProvider.class);
         when(configurations.getConfiguration(extensionProject)).thenReturn(extConfig);
         when(activator.getConfigurationProvider()).thenReturn(configurations);

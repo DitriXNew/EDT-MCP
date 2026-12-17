@@ -5,8 +5,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.emf.ecore.EObject;
 
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
@@ -45,6 +49,7 @@ import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.SpreadsheetTemplateWriter;
 import com.ditrix.edt.mcp.server.utils.TemplateContentSupport;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
+import com.ditrix.edt.mcp.server.utils.WorkspaceModelWrite;
 import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -226,6 +231,46 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
             return result;
         }
         return super.awaitDiskExport(params, result, scope);
+    }
+
+    /**
+     * A text template's write takes its content file's rule before its transaction, off the UI thread (#1352).
+     * Another call, or a template that does not resolve here, takes none: its file change then waits, bounded, in
+     * place, and the UI-thread work reports what it finds.
+     */
+    @Override
+    protected ISchedulingRule uiWorkRule(Map<String, String> params)
+    {
+        String normFqn = MetadataTypeUtils.normalizeFqn(JsonUtils.extractStringArgument(params, KEY_FQN));
+        if (!MODIFY.equals(JsonUtils.extractStringArgument(params, KEY_METHOD)) || normFqn == null
+            || FormMemberAddress.parse(normFqn) != null)
+        {
+            return null;
+        }
+        var context = com.ditrix.edt.mcp.server.utils.ProjectContext.of(
+            JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME));
+        if (!context.exists())
+        {
+            return null;
+        }
+        IProject project = context.project();
+        try
+        {
+            IFile file = ReadToolExecution.readModel(project, "Resolve template content file", () -> { //$NON-NLS-1$
+                var scope = com.ditrix.edt.mcp.server.utils.ProjectContext.of(project.getName())
+                    .resolveMetadataRootInTransaction().scope();
+                var resolved = MetadataNodeResolver.resolveExistingWithYoFallback(scope, normFqn);
+                return resolved.node != null && resolved.node.object instanceof BasicTemplate template
+                    && template.getTemplateType() == TemplateType.TEXT_DOCUMENT
+                        ? TemplateContentSupport.contentFile(project, template) : null;
+            });
+            return file == null ? null : TemplateContentSupport.fileRule(file);
+        }
+        catch (RuntimeException e)
+        {
+            // Not resolvable yet: the UI-thread work answers with the precise error.
+            return null;
+        }
     }
 
     private static final Set<String> PARAMETERS = Set.of(KEY_METHOD, McpKeys.PROJECT_NAME, KEY_FQN, KEY_TEMPLATE);
@@ -669,7 +714,8 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         final String hash;
         try (TemplateContentSupport.Context files = new TemplateContentSupport.Context(ctx.project))
         {
-            hash = BmTransactions.write(writeCtx.bmModel, "ModifyTextTemplateContent", (tx, monitor) ->
+            Supplier<String> write = () -> BmTransactions.write(writeCtx.bmModel, "ModifyTextTemplateContent",
+                (tx, monitor) ->
             {
                 Object object = tx.getObjectById(writeCtx.templateBmId);
                 if (!(object instanceof BasicTemplate))
@@ -703,6 +749,9 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
                     writeCtx.dtProject, writeCtx.fqnGenerator, file);
                 return written.contentHash();
             });
+            // Under the rule taken before the hand-off (#1352) the commit must not wait for an exporter needing it.
+            hash = Job.getJobManager().currentRule() == null ? write.get()
+                : WorkspaceModelWrite.withoutImplicitWait(writeCtx.bmModel, NAME, write);
             files.commit();
         }
         catch (TemplateWriteException error)

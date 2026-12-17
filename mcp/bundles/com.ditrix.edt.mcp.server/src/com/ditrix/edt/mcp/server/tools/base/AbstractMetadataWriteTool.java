@@ -19,12 +19,14 @@ import java.util.function.Supplier;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.utils.ServerTiming;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.WriteExportBarrier;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
+import com.ditrix.edt.mcp.server.utils.WriteStartGate;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
@@ -38,6 +40,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BatchConsentGrant;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.BoundedRule;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
@@ -474,8 +477,48 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         {
             return null;
         }
+        return handOffRefusal(toolName);
+    }
+
+    private static String handOffRefusal(String toolName)
+    {
         return ToolResult.error(toolName + " was cancelled or ran out of its job budget before the write. " //$NON-NLS-1$
             + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson();
+    }
+
+    /**
+     * The workspace rule this call's UI-thread work holds from before its BM transaction to its end (#1352), or
+     * {@code null} (the default) for none. Asked off the UI thread, before the hand-off; the rule is taken there,
+     * bounded, so the UI thread never waits for it and the order is rule then model, as a build's. Work under it
+     * must commit through {@code WorkspaceModelWrite.withoutImplicitWait}; the export barrier runs after release.
+     * Not combined with {@link #uiThreadBoundMs}.
+     *
+     * @param params the raw tool arguments
+     * @return the rule, or {@code null}
+     */
+    protected ISchedulingRule uiWorkRule(Map<String, String> params)
+    {
+        return null;
+    }
+
+    /**
+     * Hands the UI-thread work off while holding {@code rule}: the gate bounds the wait and asks the run's
+     * {@code beforeHandOff} once, under the rule.
+     *
+     * @return the refusal when the work never ran, else {@code null}
+     */
+    static String handOffUnderRule(String toolName, ISchedulingRule rule, WriteRun run, long waitMs, Runnable work)
+    {
+        BoundedJob.Deadline deadline = new BoundedJob.Deadline(waitMs);
+        WriteStartGate gate = WriteStartGate.of(
+            () -> deadline.remainingMs() == 0L || run.cancelled().getAsBoolean(),
+            () -> deadline.admit() && run.beforeHandOff().getAsBoolean(), waitMs);
+        if (BoundedRule.handOff(toolName + ": UI-thread work", rule, gate, work)) //$NON-NLS-1$
+        {
+            return null;
+        }
+        return gate.expiredBeforeEntry() && !run.cancelled().getAsBoolean()
+            ? gate.refusal(toolName, BoundedRule.describe(rule), rule) : handOffRefusal(toolName);
     }
 
     /** The derived-data build gate of the project the call names (#922): a refusal text, or {@code null} when open; a test seam. */
@@ -570,6 +613,20 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 }
             });
 
+            long boundMs = uiThreadBoundMs(params);
+            ISchedulingRule rule = boundMs > 0L ? null : uiWorkRule(params);
+            if (rule != null)
+            {
+                // #1352: the rule is taken here, off the UI thread and bounded; the run's tryCommit is asked under it.
+                String refused = handOffUnderRule(getName(), rule, run, BoundedRule.waitMsForThisThread(),
+                    () -> display.accept(uiThreadWork));
+                if (refused != null)
+                {
+                    return preMutationRefusal(refused);
+                }
+                return ConsentOperationBudget.markAfterAdmission(budget,
+                    invocation.afterExport(params, awaitDiskExport(params, resultRef.get(), scope)));
+            }
             // #582: the irreversible step of a background job. Its tryCommit is asked HERE, immediately before the
             // hand-off, and its answer decides whether the hand-off happens at all (the direct call always may).
             String handOffRefusal = handOffRefusalOrNull(getName(), run);
@@ -577,7 +634,6 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             {
                 return preMutationRefusal(handOffRefusal);
             }
-            long boundMs = uiThreadBoundMs(params);
             if (boundMs > 0L)
             {
                 // A job keeps its project reserved until the UI work really ends: the bounded wait below may end

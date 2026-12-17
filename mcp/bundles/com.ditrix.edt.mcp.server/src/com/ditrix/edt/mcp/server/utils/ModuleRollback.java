@@ -45,7 +45,7 @@ import org.eclipse.swt.widgets.Display;
  * {@code KEEP_HISTORY}), then the folders this call created, bottom up, only when empty.
  * <p>
  * Whatever goes wrong with the attribution of markers can therefore cost at most the write's own bytes - never
- * anything somebody else saved. Never waits for anything but the rule, and never runs on the SWT thread.
+ * anything somebody else saved. Waits only for the rule, bounded (#1352), and never runs on the SWT thread.
  */
 public final class ModuleRollback
 {
@@ -58,6 +58,8 @@ public final class ModuleRollback
         OUT_OF_SYNC("outOfSync"), //$NON-NLS-1$
         /** The file is gone. */
         MODULE_MISSING("moduleMissing"), //$NON-NLS-1$
+        /** The workspace lock on the module was not free in time: the rollback was not attempted and never runs. */
+        WORKSPACE_BUSY("workspaceBusy"), //$NON-NLS-1$
         /** The rollback was attempted and failed: the content is unknown. */
         FAILED("failed"); //$NON-NLS-1$
 
@@ -114,6 +116,17 @@ public final class ModuleRollback
             return new Outcome(Kind.REFUSED, reason, null, Collections.<String> emptyList());
         }
 
+        /**
+         * The rollback never started: its rule was not free in time (#1352).
+         *
+         * @param detail who held the rule, for the answer
+         * @return the outcome
+         */
+        public static Outcome busy(String detail)
+        {
+            return new Outcome(Kind.REFUSED, Reason.WORKSPACE_BUSY, detail, Collections.<String> emptyList());
+        }
+
         /** @return the outcome, for the callers and tests that need to script one */
         public static Outcome failed(String detail)
         {
@@ -132,7 +145,7 @@ public final class ModuleRollback
             return reason;
         }
 
-        /** @return what went wrong when it failed; {@code null} otherwise */
+        /** @return what went wrong when it failed, or why it never started; {@code null} otherwise */
         public String detail()
         {
             return detail;
@@ -221,6 +234,18 @@ public final class ModuleRollback
         }
     }
 
+    /** The rule wait gave up before the rollback started; it never runs later (#1352). */
+    public static final class RuleBusy extends Exception
+    {
+        private static final long serialVersionUID = 1L;
+
+        /** @param message who held the rule */
+        public RuleBusy(String message)
+        {
+            super(message);
+        }
+    }
+
     /** A step that may fail. */
     @FunctionalInterface
     public interface Step
@@ -255,6 +280,7 @@ public final class ModuleRollback
          * new file, its created folders). Every check and every write of the rollback happens in it.
          *
          * @param body the body
+         * @throws RuleBusy when the wait for the rule gave up: the body never runs
          * @throws Exception what the body or the operation threw
          */
         void runUnder(Step body) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
@@ -364,6 +390,10 @@ public final class ModuleRollback
             Outcome[] result = new Outcome[1];
             target.runUnder(() -> result[0] = restoreLocked(snapshot, target));
             return result[0] == null ? Outcome.failed("the rollback did not run") : result[0]; //$NON-NLS-1$
+        }
+        catch (RuleBusy e)
+        {
+            return Outcome.busy(e.getMessage());
         }
         catch (Exception e)
         {
@@ -500,7 +530,18 @@ public final class ModuleRollback
      */
     public static Target platform(IFile file, List<IFolder> createdFolders)
     {
-        return new PlatformTarget(file, createdFolders);
+        return platform(file, createdFolders, WriteStartGate.within(BoundedRule.RULE_WAIT_MS));
+    }
+
+    /**
+     * {@link #platform(IFile, List)} with the gate that bounds the wait for the rollback's rule (#1352).
+     *
+     * @param gate bounds the wait and admits the rollback once; given up first, it never runs
+     * @return the target
+     */
+    public static Target platform(IFile file, List<IFolder> createdFolders, WriteStartGate gate)
+    {
+        return new PlatformTarget(file, createdFolders, gate);
     }
 
     /**
@@ -530,11 +571,13 @@ public final class ModuleRollback
     {
         private final IFile file;
         private final List<IFolder> folders;
+        private final WriteStartGate gate;
 
-        PlatformTarget(IFile file, List<IFolder> folders)
+        PlatformTarget(IFile file, List<IFolder> folders, WriteStartGate gate)
         {
             this.file = file;
             this.folders = new ArrayList<>(folders);
+            this.gate = gate;
         }
 
         @Override
@@ -550,7 +593,13 @@ public final class ModuleRollback
             // The refresh of an out-of-sync file runs under the same rule.
             ISchedulingRule rule = MultiRule.combine(rollbackRules(workspace.getRuleFactory(), file, folders));
             Exception[] failure = new Exception[1];
+            boolean[] ran = new boolean[1];
             ICoreRunnable operation = monitor -> {
+                if (!gate.enter())
+                {
+                    return;
+                }
+                ran[0] = true;
                 try
                 {
                     body.run();
@@ -560,7 +609,11 @@ public final class ModuleRollback
                     failure[0] = e;
                 }
             };
-            workspace.run(operation, rule, IWorkspace.AVOID_UPDATE, new NullProgressMonitor());
+            BoundedRule.run(workspace, rule, gate, operation);
+            if (!ran[0])
+            {
+                throw new RuleBusy(gate.lockNotFree(String.valueOf(file.getFullPath()), rule));
+            }
             if (failure[0] != null)
             {
                 throw failure[0];

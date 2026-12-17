@@ -119,7 +119,7 @@ public class EmptyModuleRemovalTest
         Thread.currentThread().interrupt();
         try
         {
-            assertSame(Status.CANCEL_STATUS, EmptyModuleRemoval.Windowed.await(job, gate));
+            assertSame(Status.CANCEL_STATUS, BoundedRule.await(job, gate));
             assertTrue("the interrupted flag remains set", Thread.currentThread().isInterrupted());
             assertFalse("a late callback must not enter the mutation", gate.enter());
         }
@@ -147,7 +147,7 @@ public class EmptyModuleRemovalTest
         {
             job.schedule();
             assertNull("the suspended manager holds a job that has not completed", job.getResult());
-            assertSame(Status.CANCEL_STATUS, EmptyModuleRemoval.Windowed.await(job, gate));
+            assertSame(Status.CANCEL_STATUS, BoundedRule.await(job, gate));
         }
         finally
         {
@@ -186,7 +186,7 @@ public class EmptyModuleRemovalTest
         job.schedule();
         Thread caller = new Thread(() -> {
             Thread.currentThread().interrupt();
-            result.set(EmptyModuleRemoval.Windowed.await(job, gate));
+            result.set(BoundedRule.await(job, gate));
             interrupted.set(Thread.currentThread().isInterrupted());
         });
         try
@@ -277,7 +277,7 @@ public class EmptyModuleRemovalTest
             assertTrue(holding.await(30, TimeUnit.SECONDS));
             deletion.schedule();
             expired.set(true);
-            assertSame(Status.CANCEL_STATUS, EmptyModuleRemoval.Windowed.await(deletion, gate));
+            assertSame(Status.CANCEL_STATUS, BoundedRule.await(deletion, gate));
             assertTrue(gate.expiredBeforeEntry());
         }
         finally
@@ -312,7 +312,7 @@ public class EmptyModuleRemovalTest
         {
             assertTrue(queued.await(30, TimeUnit.SECONDS));
             expired.set(true);
-            assertSame(Status.CANCEL_STATUS, EmptyModuleRemoval.Windowed.await(deletion, gate));
+            assertSame(Status.CANCEL_STATUS, BoundedRule.await(deletion, gate));
         }
         finally
         {

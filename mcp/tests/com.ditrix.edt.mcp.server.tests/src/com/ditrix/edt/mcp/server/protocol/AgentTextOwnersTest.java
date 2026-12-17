@@ -170,6 +170,8 @@ public class AgentTextOwnersTest
         // What became of a step taken after the tool's operation had changed something: what the call changed is
         // told beside it.
         excluded(TOOL_STEP, "Recovery was not attempted", "tools/impl/CleanProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(TOOL_STEP, "The rollback was not attempted and will not run later", //$NON-NLS-1$
+            "tools/impl/WriteModuleSourceTool.java"), //$NON-NLS-1$
         excluded(TOOL_STEP, "' did not run: ", "tools/impl/CreateGitBranchTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         // Per-object steps of one build: earlier objects may already be stamped and built.
         excluded(TOOL_STEP, "Requested objects not attempted", "tools/impl/BuildExternalObjectsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$

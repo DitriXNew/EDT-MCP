@@ -13,10 +13,7 @@ import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.runtime.Adapters;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.ICoreRunnable;
-import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.NullProgressMonitor;
-import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
@@ -186,17 +183,9 @@ public final class EmptyModuleRemoval
         {
             status = Windowed.run(workspace, op, rule, gate);
         }
-        else
+        else if (!BoundedRule.run(workspace, rule, gate, op))
         {
-            try
-            {
-                workspace.run(op, rule, IWorkspace.AVOID_UPDATE, gate.monitor());
-            }
-            catch (OperationCanceledException e)
-            {
-                // Given up while waiting for the rule: workspace.run is synchronous, so the operation never runs.
-                status = Status.CANCEL_STATUS;
-            }
+            status = Status.CANCEL_STATUS;
         }
         if (failure.get() != null)
         {
@@ -231,9 +220,6 @@ public final class EmptyModuleRemoval
 
     static final class Windowed
     {
-        /** How often the caller looks at the gate while it waits for the job. */
-        private static final long POLL_MS = 100L;
-
         private static IStatus run(IWorkspace workspace, ICoreRunnable op, ISchedulingRule rule, WriteStartGate gate)
             throws Exception
         {
@@ -259,64 +245,7 @@ public final class EmptyModuleRemoval
             job.setRule(rule);
             job.setSystem(true);
             McpJobs.schedule(job);
-            return await(job, gate);
-        }
-
-        /**
-         * Waits for the job until it ends or the gate closes before the deletion entered: then the job is cancelled
-         * - waiting for its rule, or already queued on SWT - and the gate keeps a late run from deleting. A deletion
-         * that entered is waited for to its actual result.
-         */
-        static IStatus await(Job job, WriteStartGate gate)
-        {
-            IProgressMonitor expiry = gate.monitor();
-            boolean interrupted = false;
-            try
-            {
-                for (;;)
-                {
-                    try
-                    {
-                        if (job.join(POLL_MS, new NullProgressMonitor()))
-                        {
-                            var result = job.getResult();
-                            if (result != null)
-                            {
-                                return result;
-                            }
-                            // A suspended Job manager can let join return while still holding the job.
-                            // Do not report a refusal unless we also prevent a later commit.
-                            if (gate.giveUp())
-                            {
-                                job.cancel();
-                                return Status.CANCEL_STATUS;
-                            }
-                        }
-                    }
-                    catch (InterruptedException e)
-                    {
-                        interrupted = true;
-                        if (gate.giveUp())
-                        {
-                            job.cancel();
-                            return Status.CANCEL_STATUS;
-                        }
-                        // A deletion already admitted must report its actual result.
-                    }
-                    if (expiry.isCanceled())
-                    {
-                        job.cancel();
-                        return Status.CANCEL_STATUS;
-                    }
-                }
-            }
-            finally
-            {
-                if (interrupted)
-                {
-                    Thread.currentThread().interrupt();
-                }
-            }
+            return BoundedRule.await(job, gate);
         }
 
         private static void requireClosed(IFile file, IFile owner) throws PartInitException

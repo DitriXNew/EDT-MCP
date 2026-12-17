@@ -927,6 +927,67 @@ public class TemplateContentSupportTest
         verify(file.file, never()).create(any(InputStream.class), anyBoolean(), any(IProgressMonitor.class));
     }
 
+    // === the bounded wait for a template file's rule (#1352) ===
+
+    @Test public void testFileChangeWhoseRuleStaysHeldPastTheBoundChangesNothing() throws Exception
+    {
+        ResourceFakes.DiskWorkspace workspace = new ResourceFakes.DiskWorkspace();
+        ResourceFakes.DiskFile text = new ResourceFakes.DiskFile(workspace, "Template.txt",
+            "old".getBytes(StandardCharsets.UTF_8));
+        long[] now = new long[1];
+        WriteStartGate gate = WriteStartGate.of(() -> now[0] >= 5_000L, () -> true, 5_000L);
+        workspace.heldPolls = 10;
+        workspace.onPoll = () -> now[0] += 1_000L;
+        ISchedulingRule rule = workspace.rule("modify", text.file());
+        ICoreRunnable change = monitor -> text.file().setContents(
+            new ByteArrayInputStream("new".getBytes(StandardCharsets.UTF_8)), 0, monitor);
+
+        IllegalStateException refusal = assertThrows(IllegalStateException.class,
+            () -> TemplateContentSupport.underRule(text.file(), rule, change, gate));
+
+        assertTrue(refusal.getMessage(), refusal.getMessage().startsWith("EDT did not start the template content "
+            + "file change: the workspace lock on /P/Template.txt was not free within 5 s; "));
+        assertTrue(refusal.getMessage(), refusal.getMessage().contains(
+            com.ditrix.edt.mcp.server.protocol.McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+        assertEquals(java.util.List.of("gaveUp"), workspace.journal);
+        // The holder releases the rule: the change that gave up never runs.
+        workspace.heldPolls = 0;
+        assertFalse(gate.enter());
+        assertArrayEquals("old".getBytes(StandardCharsets.UTF_8), text.disk);
+        // With the rule free, the same change goes through.
+        TemplateContentSupport.underRule(text.file(), rule, change, WriteStartGate.within(30_000L));
+        assertArrayEquals("new".getBytes(StandardCharsets.UTF_8), text.disk);
+    }
+
+    @Test public void testTextWriteUnderAnotherHeldRuleIsRefusedWithoutWaitingOrWriting() throws Exception
+    {
+        // The call holds a rule taken before its transaction that does not cover this file (it moved since): nesting
+        // would be an illegal rule push, so nothing waits and nothing is written.
+        MemoryFile file = new MemoryFile("old");
+        ISchedulingRule other = new ISchedulingRule()
+        {
+            @Override public boolean contains(ISchedulingRule rule) { return rule == this; }
+            @Override public boolean isConflicting(ISchedulingRule rule) { return rule == this; }
+        };
+        org.eclipse.core.runtime.jobs.Job.getJobManager().beginRule(other, null);
+        try
+        {
+            IllegalStateException refusal = assertThrows(IllegalStateException.class,
+                () -> write(template(TemplateType.TEXT_DOCUMENT), file, "new", ContentHash.of("old")));
+            assertTrue(refusal.getMessage(), refusal.getMessage().contains("the workspace lock this call holds does "
+                + "not cover /Test/src/DataProcessors/Owner/Templates/Contract/Template.txt"));
+            assertTrue(refusal.getMessage(), refusal.getMessage().contains(
+                com.ditrix.edt.mcp.server.protocol.McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+        }
+        finally
+        {
+            org.eclipse.core.runtime.jobs.Job.getJobManager().endRule(other);
+        }
+        assertArrayEquals("old".getBytes(StandardCharsets.UTF_8), file.bytes.get());
+        verify(file.workspace, never()).run(any(ICoreRunnable.class), any(ISchedulingRule.class), anyInt(), any());
+        verify(file.file, never()).setContents(any(InputStream.class), anyInt(), any());
+    }
+
     @Test public void testFinalTextHashReadAndWriteHoldTheSameModifyRule() throws Exception
     {
         MemoryFile file = new MemoryFile("original");

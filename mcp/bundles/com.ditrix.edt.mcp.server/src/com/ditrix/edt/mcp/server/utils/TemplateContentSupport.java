@@ -17,20 +17,25 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.Map;
 import java.util.Properties;
 
+import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
-import org.eclipse.core.resources.IWorkspace;
+import org.eclipse.core.resources.IResourceRuleFactory;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.MultiRule;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EEnumLiteral;
@@ -40,6 +45,7 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
@@ -81,6 +87,8 @@ public final class TemplateContentSupport
     private static final String APPEND = "append"; //$NON-NLS-1$
     private static final Set<String> TEXT_KEYS = Set.of(TEXT, EXPECTED_HASH, EXPECTED_SOURCE, MODE, OLD_TEXT, OVERWRITE);
     private static final String RETYPE_TARGETS = "TextDocument, SpreadsheetDocument, DataCompositionSchema"; //$NON-NLS-1$
+    /** What a refused file change names as the operation that did not start. */
+    private static final String FILE_CHANGE = "the template content file change"; //$NON-NLS-1$
 
     private TemplateContentSupport()
     {
@@ -249,7 +257,10 @@ public final class TemplateContentSupport
         }
         try
         {
-            FileUtil.createEmptyFileIfNotExist(file);
+            if (!file.exists())
+            {
+                underRule(file, fileRule(file), monitor -> FileUtil.createEmptyFileIfNotExist(file));
+            }
         }
         catch (CoreException error)
         {
@@ -476,9 +487,8 @@ public final class TemplateContentSupport
         TextWriteResult[] result = new TextWriteResult[1];
         try
         {
-            IWorkspace workspace = file.getWorkspace();
-            // Already inside the BM write lambda: setContents acquires this same file rule there,
-            // so holding it across the final check and write adds no new lock class.
+            // The final check and the write hold one rule; template_content holds it already (#1352), so this
+            // nested operation does not wait.
             ICoreRunnable operation = monitor -> {
                 String current = readText(file);
                 String error = textEditError(current, file.exists(), spec);
@@ -491,12 +501,75 @@ public final class TemplateContentSupport
                 error = writeTextContents(file, text, context);
                 result[0] = new TextWriteResult(error, error == null ? ContentHash.of(text) : null);
             };
-            workspace.run(operation, workspace.getRuleFactory().modifyRule(file), IWorkspace.AVOID_UPDATE, null);
+            underRule(file, fileRule(file), operation);
             return result[0];
         }
         catch (CoreException error)
         {
             throw textWriteFailure(error);
+        }
+    }
+
+    /**
+     * The rule that covers every change a template file write makes: modify, delete, and create with its missing
+     * folders (#1352).
+     *
+     * @param file the content file
+     * @return the rule
+     */
+    public static ISchedulingRule fileRule(IFile file)
+    {
+        IResourceRuleFactory rules = file.getWorkspace().getRuleFactory();
+        IResource top = file;
+        for (IContainer parent = file.getParent(); parent != null && parent.getType() == IResource.FOLDER
+            && !parent.exists(); parent = parent.getParent())
+        {
+            top = parent;
+        }
+        List<ISchedulingRule> parts = new ArrayList<>();
+        for (ISchedulingRule rule : new ISchedulingRule[] { rules.modifyRule(file), rules.deleteRule(file),
+            rules.createRule(top) })
+        {
+            if (rule != null)
+            {
+                parts.add(rule);
+            }
+        }
+        return MultiRule.combine(parts.toArray(new ISchedulingRule[0]));
+    }
+
+    /**
+     * Runs a file change of a template under {@code rule} (#1352). Nested in a rule the thread holds (template_content
+     * takes it before its transaction) it does not wait; otherwise the wait is bounded, and on EDT's UI thread
+     * short. Given up first, nothing changes and the refusal escapes the caller's BM transaction, which rolls back.
+     */
+    private static void underRule(IFile file, ISchedulingRule rule, ICoreRunnable operation) throws CoreException
+    {
+        underRule(file, rule, operation, WriteStartGate.within(BoundedRule.waitMsForThisThread()));
+    }
+
+    /** {@link #underRule(IFile, ISchedulingRule, ICoreRunnable)} with its gate; package-visible for tests. */
+    static void underRule(IFile file, ISchedulingRule rule, ICoreRunnable operation, WriteStartGate gate)
+        throws CoreException
+    {
+        String what = String.valueOf(file.getFullPath());
+        ISchedulingRule held = Job.getJobManager().currentRule();
+        if (held != null && !held.contains(rule))
+        {
+            // Nesting would be an illegal rule push; the file is not the one whose rule the call took.
+            throw Refusals.state(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, FILE_CHANGE,
+                "the workspace lock this call holds does not cover " + what + ", which changed since the call began") //$NON-NLS-1$ //$NON-NLS-2$
+                + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE); //$NON-NLS-1$
+        }
+        BoundedRule.run(file.getWorkspace(), rule, gate, monitor -> {
+            if (gate.enter())
+            {
+                operation.run(monitor);
+            }
+        });
+        if (!gate.entered())
+        {
+            throw Refusals.state(gate.refusalMessage(FILE_CHANGE, what, rule));
         }
     }
 
@@ -828,8 +901,6 @@ public final class TemplateContentSupport
             {
                 if (oldFile.exists() && !oldFile.equals(newFile))
                 {
-                    IWorkspace workspace = oldFile.getWorkspace();
-                    var rules = workspace.getRuleFactory();
                     ICoreRunnable operation = monitor -> {
                         // An editor may have saved text since the early guard. The final check and the
                         // delete hold both file rules; a refusal here escapes the BM write lambda, so the
@@ -841,8 +912,7 @@ public final class TemplateContentSupport
                         beforeWrite(oldFile);
                         oldFile.delete(IResource.KEEP_HISTORY, null);
                     };
-                    workspace.run(operation, MultiRule.combine(rules.modifyRule(oldFile), rules.deleteRule(oldFile)),
-                        IWorkspace.AVOID_UPDATE, null);
+                    underRule(oldFile, fileRule(oldFile), operation);
                 }
             }
             catch (CoreException error)
@@ -873,27 +943,33 @@ public final class TemplateContentSupport
                 }
                 try
                 {
-                    if (original.getValue() == null)
-                    {
-                        if (file.exists())
-                        {
-                            file.delete(IResource.KEEP_HISTORY, null);
-                        }
-                    }
-                    else if (file.exists())
-                    {
-                        file.setContents(new ByteArrayInputStream(original.getValue()), IResource.KEEP_HISTORY, null);
-                    }
-                    else
-                    {
-                        file.create(new ByteArrayInputStream(original.getValue()), true, null);
-                    }
+                    // Bounded like the change it undoes (#1352); given up, the file keeps this call's text.
+                    underRule(file, fileRule(file), monitor -> restore(file, original.getValue()));
                 }
-                catch (CoreException error)
+                catch (CoreException | RuntimeException error)
                 {
-                    throw new IllegalStateException("Cannot restore template content after a failed transaction.", //$NON-NLS-1$
-                        error);
+                    throw new IllegalStateException("Cannot restore template content after a failed transaction; " //$NON-NLS-1$
+                        + file.getFullPath() + " keeps the content this call wrote: " + error.getMessage(), error); //$NON-NLS-1$
                 }
+            }
+        }
+
+        private static void restore(IFile file, byte[] bytes) throws CoreException
+        {
+            if (bytes == null)
+            {
+                if (file.exists())
+                {
+                    file.delete(IResource.KEEP_HISTORY, null);
+                }
+            }
+            else if (file.exists())
+            {
+                file.setContents(new ByteArrayInputStream(bytes), IResource.KEEP_HISTORY, null);
+            }
+            else
+            {
+                file.create(new ByteArrayInputStream(bytes), true, null);
             }
         }
     }

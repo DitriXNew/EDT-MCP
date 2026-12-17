@@ -8,7 +8,6 @@ import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.runtime.CoreException;
-import org.eclipse.core.runtime.NullProgressMonitor;
 
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.derived.IDerivedDataManager;
@@ -16,7 +15,11 @@ import com._1c.g5.v8.derived.operations.OperationType;
 import com._1c.g5.v8.derived.operations.WrappingOperation;
 import com._1c.g5.v8.derived.pipeline.DerivedDataSegmentBucket;
 
-/** Root-rule isolation for native BM writes; callers must drain exports after leaving SWT. */
+/**
+ * Root-rule isolation for native BM writes; callers must drain exports after leaving SWT. The wait for the root rule
+ * is bounded (#1352): these writes run on the UI thread, so EDT freezes at most
+ * {@link BoundedRule#UI_THREAD_RULE_WAIT_MS} instead of until a build ends.
+ */
 public final class WorkspaceModelWrite
 {
     private WorkspaceModelWrite() { }
@@ -83,22 +86,68 @@ public final class WorkspaceModelWrite
     static <T> T run(IWorkspace workspace, IDerivedDataManager manager, String name, Supplier<T> write,
         Consumer<T> onCommitted) throws CoreException
     {
-        // Own the commit's DD context without an implicit wait under the root rule or on SWT.
-        // The metadata writer's export barrier drains submitted exports after both have been released.
+        return run(workspace, manager, name, write, onCommitted,
+            WriteStartGate.within(BoundedRule.waitMsForThisThread()));
+    }
+
+    /** {@link #run(IWorkspace, IDerivedDataManager, String, Supplier, Consumer)} with the gate of the root wait. */
+    static <T> T run(IWorkspace workspace, IDerivedDataManager manager, String name, Supplier<T> write,
+        Consumer<T> onCommitted, WriteStartGate gate) throws CoreException
+    {
+        return inOperation(manager, name, () -> {
+            AtomicReference<T> result = new AtomicReference<>();
+            BoundedRule.run(workspace, workspace.getRoot(), gate, monitor -> {
+                if (!gate.enter())
+                {
+                    return;
+                }
+                T committed = write.get();
+                result.set(committed);
+                onCommitted.accept(committed);
+            });
+            if (!gate.entered())
+            {
+                // Given up before the write: it never runs, and the operation is still finished below.
+                throw Refusals.state(gate.refusalMessage(name, "the workspace", workspace.getRoot())); //$NON-NLS-1$
+            }
+            return result.get();
+        });
+    }
+
+    /**
+     * Runs a BM write while the caller already holds a workspace rule (#1352): the commit binds to a derived-data
+     * operation that never waits, so it cannot wait for an exporter that needs that rule. The export barrier drains
+     * the exports after the rule is released. Finishing the operation only enqueues BM's async events.
+     */
+    public static <T> T withoutImplicitWait(IBmModel model, String name, Supplier<T> write)
+    {
+        IDerivedDataManager manager = managerFor(EdtAccess.projects(), model);
+        if (manager == null)
+        {
+            throw unavailable(name);
+        }
+        return inOperation(manager, name, write::get);
+    }
+
+    /** Work that may throw. */
+    @FunctionalInterface
+    private interface Work<T, E extends Exception>
+    {
+        T get() throws E;
+    }
+
+    private static <T, E extends Exception> T inOperation(IDerivedDataManager manager, String name, Work<T, E> work)
+        throws E
+    {
+        // Own the commit's DD context without an implicit wait under a rule or on SWT. The metadata writer's export
+        // barrier drains submitted exports after both have been released.
         WrappingOperation operation = new WrappingOperation(handle -> { }, OperationType.BACKGROUND,
             name, false, manager);
         try
         {
             operation.setHandle(manager.scheduleOperation(operation, OperationType.BACKGROUND, true,
                 DerivedDataSegmentBucket.AFTER_SYNC));
-            AtomicReference<T> result = new AtomicReference<>();
-            workspace.run(monitor -> {
-                T committed = write.get();
-                result.set(committed);
-                onCommitted.accept(committed);
-            }, workspace.getRoot(), IWorkspace.AVOID_UPDATE,
-                new NullProgressMonitor());
-            return result.get();
+            return work.get();
         }
         finally
         {
