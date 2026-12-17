@@ -20,6 +20,9 @@ import com.ditrix.edt.mcp.server.host.LifetimeFixture;
 import com.ditrix.edt.mcp.server.bridge.IEdtMcpBridge;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.NotReadyReason;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
 
 public class CoreSemanticHostTest
 {
@@ -384,5 +387,57 @@ public class CoreSemanticHostTest
             () -> CoreSemanticHost.workspaceProjects(projects, com.ditrix.edt.mcp.server.utils.ProjectStateChecker::hasBmModelProjectNature, p -> !p.getName().equals("external")));
         assertTrue(failure.getMessage().contains("external"));
         assertTrue(failure.getMessage().contains(com.ditrix.edt.mcp.server.protocol.McpConstants.RETRY_SAME_CALL_LATER));
+    }
+
+    private static org.eclipse.core.resources.IProject project(String name, boolean open)
+    {
+        var project = mock(org.eclipse.core.resources.IProject.class);
+        org.mockito.Mockito.when(project.getName()).thenReturn(name);
+        org.mockito.Mockito.when(project.isOpen()).thenReturn(open);
+        return project;
+    }
+
+    private static com.ditrix.edt.mcp.server.execution.InFlightToolCalls.Snapshot call(String tool)
+    {
+        return new com.ditrix.edt.mcp.server.execution.InFlightToolCalls.Snapshot(tool, null, 0, 0, false, null);
+    }
+
+    @Test public void busyReasonNamesARunningModelChangingToolButIgnoresReadOnlyOnes()
+    {
+        var none = new org.eclipse.core.resources.IProject[0];
+        java.util.function.Predicate<String> readOnly = name -> name.startsWith("get_");
+        java.util.function.Function<org.eclipse.core.resources.IProject, Boolean> nature = p -> true;
+        java.util.function.Function<org.eclipse.core.resources.IProject, ProjectStateResult> ready =
+            p -> new ProjectStateResult(ProjectState.READY, "ready");
+        assertNull(CoreSemanticHost.busyReason(java.util.List.of(call("get_markers")), readOnly, none, nature, ready));
+        assertEquals("tool modify_metadata is running", CoreSemanticHost.busyReason(
+            java.util.List.of(call("get_markers"), call("modify_metadata")), readOnly, none, nature, ready));
+    }
+
+    @Test public void busyReasonNamesALoadingOrBuildingEdtProjectOnly()
+    {
+        var closed = project("Closed", false);
+        var plain = project("Plain", true);
+        var idle = project("Idle", true);
+        var building = project("Erp", true);
+        var starting = project("Ext", true);
+        var states = java.util.Map.of(
+            idle, new ProjectStateResult(ProjectState.READY, "ready"),
+            building, new ProjectStateResult(ProjectState.BUILDING, "building"),
+            starting, new ProjectStateResult(ProjectState.NOT_AVAILABLE, NotReadyReason.CONTEXT_STARTING, "starting"),
+            closed, new ProjectStateResult(ProjectState.BUILDING, "building"),
+            plain, new ProjectStateResult(ProjectState.BUILDING, "building"));
+        java.util.function.Function<org.eclipse.core.resources.IProject, Boolean> nature = p -> p != plain;
+        java.util.List<com.ditrix.edt.mcp.server.execution.InFlightToolCalls.Snapshot> calls = java.util.List.of();
+        assertNull(CoreSemanticHost.busyReason(calls, t -> true,
+            new org.eclipse.core.resources.IProject[] { closed, plain, idle }, nature, states::get));
+        assertEquals("project Erp is building", CoreSemanticHost.busyReason(calls, t -> true,
+            new org.eclipse.core.resources.IProject[] { idle, building }, nature, states::get));
+        assertEquals("project Ext is loading", CoreSemanticHost.busyReason(calls, t -> true,
+            new org.eclipse.core.resources.IProject[] { idle, starting }, nature, states::get));
+        assertFalse(CoreSemanticHost.loadingOrBuilding(
+            new ProjectStateResult(ProjectState.UNKNOWN, "state unknown")));
+        assertFalse(CoreSemanticHost.loadingOrBuilding(
+            new ProjectStateResult(ProjectState.NOT_AVAILABLE, NotReadyReason.NOT_EDT_PROJECT, "plain")));
     }
 }

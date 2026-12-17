@@ -318,7 +318,8 @@ checkpoint. Keyword and vector coverage may be partial while work runs.
 
 After an index exists, saved project changes trigger incremental refresh. Configured documentation/test folders are also checked periodically
 (the normal walk interval is ten minutes, with a per-workspace automatic
-folder-job limit of one per 30 minutes). Explicit start reconciles changes without waiting.
+folder-job limit of one per 30 minutes). Automatic refreshes wait while a project is loading or building
+or a model-changing tool runs, for at most three minutes. Explicit start reconciles changes without waiting.
 
 Use `reindex` (Full reindex) to rebuild rather than resume a checkpoint.
 Use `clearIndex` to remove the workspace index and manifest, not the

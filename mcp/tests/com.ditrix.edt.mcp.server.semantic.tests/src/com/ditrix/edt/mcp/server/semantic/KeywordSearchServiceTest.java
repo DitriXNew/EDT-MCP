@@ -75,7 +75,10 @@ public class KeywordSearchServiceTest
             throw new UnsupportedOperationException();
         }
         volatile boolean loading, blockResolution;
+        final Set<Thread> projectCallers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        final AtomicInteger leased = new AtomicInteger();
         public List<String> workspaceProjects() {
+            projectCallers.add(Thread.currentThread());
             if (loading) { throw new IllegalStateException("retry later"); }
             if (blockResolution) {
                 resolving.countDown();
@@ -124,10 +127,13 @@ public class KeywordSearchServiceTest
             String hash = MethodExtractor.hash(source);
             return new ModuleFingerprint(hash, hash, "");
         }
+        volatile String busy;
+        @Override public String busyReason() { return busy; }
         public Kind kind() { return Kind.HEADLESS; }
         public Registration registerJobSource(SemanticJobSource s) { source = s; return () -> source = null; }
         public Registration acquireLease(Duration d, Runnable r) {
             expiry = r;
+            leased.incrementAndGet();
             leaseOwner = Thread.currentThread();
             leases.incrementAndGet();
             return () -> {
@@ -155,6 +161,61 @@ public class KeywordSearchServiceTest
         if (id != null) {
             var done = service.await(id, 30000);
             assertEquals(done.errorMessage(), State.DONE, done.state());
+        }
+    }
+
+    private static void awaitPasses(Host host, int passes) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (host.leased.get() < passes && System.nanoTime() < deadline) { Thread.sleep(20); }
+    }
+
+    @Test public void automaticRefreshWaitsForABusyHostOnlyUpToTheBound() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 1;
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings, clock::get)) {
+            host.busy = "project base is building";
+            String first = service.start();
+            assertEquals("An explicit start is never deferred", State.DONE, service.await(first, 30000).state());
+            assertEquals(1, host.leased.get());
+            service.changed(Set.of("base"));
+            host.projectCallers.clear();
+            service.refreshChanged();
+            // An automatic pass resolves the projects first; a deferred one must not reach that.
+            assertFalse(host.projectCallers.contains(Thread.currentThread()));
+            assertNull(service.status().jobId());
+            clock.addAndGet(RefreshDeferral.MAX_MS);
+            service.refreshChanged();
+            awaitPasses(host, 2);
+            assertEquals("The bound is reached: the refresh runs although EDT is still busy", 2, host.leased.get());
+        }
+    }
+
+    @Test public void folderRefreshSkipsABusyTickOnlyUpToTheBound() throws Exception {
+        var host = new Host(false);
+        host.family = List.of("base");
+        host.methodModules = 0;
+        host.projectRoot = temp.newFolder().toPath();
+        var docs = java.nio.file.Files.createDirectories(host.projectRoot.resolve("base/docs"));
+        var doc = java.nio.file.Files.writeString(docs.resolve("a.md"), "firstneedle");
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_DOC_DIRS", "docs", "EDT_MCP_SEMANTIC_PROVIDER", "none"));
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings, clock::get)) {
+            String first = service.start();
+            assertEquals(State.DONE, service.await(first, 30000).state());
+            var stamp = java.nio.file.Files.getLastModifiedTime(doc).toMillis();
+            java.nio.file.Files.writeString(doc, "secondneedle");
+            java.nio.file.Files.setLastModifiedTime(doc, java.nio.file.attribute.FileTime.fromMillis(stamp + 60_000));
+            host.busy = "tool modify_metadata is running";
+            host.projectCallers.clear();
+            service.refreshFolders();
+            assertFalse(host.projectCallers.contains(Thread.currentThread()));
+            assertNull(service.status().jobId());
+            clock.addAndGet(RefreshDeferral.MAX_MS);
+            awaitFolderRefresh(service);
+            assertEquals(1, service.search(folderRequest("secondneedle")).total());
         }
     }
 
