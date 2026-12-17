@@ -133,28 +133,23 @@ final class KeywordIndex
                 .map(n -> n.replace(".pending", "")).distinct().toList();
             for (String name : names) {
                 if (name.equals(keep)) { continue; }
-                cleanLegacyIndex(root, name);
+                var index = new KeywordIndex(root.resolve(name));
+                var staged = index.staging();
+                try {
+                    if (!directChild(root, index.path) || !directChild(root, staged.path)) { continue; }
+                    // Only a directory proven to hold one of our indexes (a manifest with "base") is ever cleared.
+                    if (!legacyIndex(index.path) && !legacyIndex(staged.path)) { continue; }
+                    boolean publishedAbsent = !Files.exists(index.path, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                    boolean clearedPublished, clearedPending;
+                    try (var lock = index.new ProjectLock()) {
+                        clearedPublished = clearLegacy(index.path, false);
+                        clearedPending = clearLegacy(staged.path, true);
+                    }
+                    if (clearedPending || clearedPublished && emptyPending(staged.path)) { removeEmptyIndexDirectory(staged.path); }
+                    if (clearedPublished || publishedAbsent) { removeEmptyIndexDirectory(index.path); }
+                } catch (IOException | RuntimeException ignored) { /* Best effort: this index is left for the next pass. */ }
             }
         } catch (IOException ignored) { /* Best effort. */ }
-    }
-
-    /** Clears one legacy index directory and its pending sibling, best effort. */
-    private static void cleanLegacyIndex(Path root, String name) {
-        var index = new KeywordIndex(root.resolve(name));
-        var staged = index.staging();
-        try {
-            if (!directChild(root, index.path) || !directChild(root, staged.path)) { return; }
-            // Only a directory proven to hold one of our indexes (a manifest with "base") is ever cleared.
-            if (!legacyIndex(index.path) && !legacyIndex(staged.path)) { return; }
-            boolean publishedAbsent = !Files.exists(index.path, java.nio.file.LinkOption.NOFOLLOW_LINKS);
-            boolean clearedPublished, clearedPending;
-            try (var lock = index.new ProjectLock()) {
-                clearedPublished = clearLegacy(index.path, false);
-                clearedPending = clearLegacy(staged.path, true);
-            }
-            if (clearedPending || clearedPublished && emptyPending(staged.path)) { removeEmptyIndexDirectory(staged.path); }
-            if (clearedPublished || publishedAbsent) { removeEmptyIndexDirectory(index.path); }
-        } catch (IOException | RuntimeException ignored) { /* Best effort: this index is left for the next pass. */ }
     }
 
     private static boolean clearLegacy(Path path, boolean staging) throws IOException {
