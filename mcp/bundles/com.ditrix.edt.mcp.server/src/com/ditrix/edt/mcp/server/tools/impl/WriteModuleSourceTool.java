@@ -14,14 +14,17 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
@@ -33,6 +36,7 @@ import org.eclipse.core.resources.ProjectScope;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.MultiRule;
@@ -43,13 +47,20 @@ import org.eclipse.emf.ecore.EReference;
 import org.eclipse.swt.widgets.Display;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.AdoptedModuleState;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.BslDuplicateMethods;
 import com.ditrix.edt.mcp.server.utils.BslMethodTransfer;
 import com.ditrix.edt.mcp.server.utils.BslMethodInsertion;
@@ -72,11 +83,14 @@ import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
 import com.ditrix.edt.mcp.server.utils.ModuleRollback;
 import com.ditrix.edt.mcp.server.utils.NewMarkerGate;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.RejectLevel;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
+import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
+import com.ditrix.edt.mcp.server.utils.WriteStartGate;
 import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
 
 /**
@@ -136,11 +150,34 @@ public class WriteModuleSourceTool implements IMcpTool
     /** UTF-8 BOM bytes */
     private static final byte[] UTF8_BOM = { (byte)0xEF, (byte)0xBB, (byte)0xBF };
 
+    /** The per-call wait of the job mode (#1341); its default and range are create_metadata's. */
+    private static final String WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
+    /** The write job's budget before the write starts; it bounds the wait for the module's rule (#1341). */
+    static final long JOB_BUDGET_MS = 120_000L;
+
+    /** The part of {@link #JOB_BUDGET_MS} kept for the job's own "nothing was written" answer. */
+    static final long ANSWER_RESERVE_MS = 5_000L;
+
+    /** The bound of the rule wait of a write on the SWT thread, which does not run as a job. */
+    static final long UI_RULE_WAIT_MS = 30_000L;
+
+    /** The registry's own deadline answers, should it fire before the write's own refusal. */
+    private static final TimeoutMessages JOB_TIMEOUT = new TimeoutMessages(
+        ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, NAME,
+            "the job budget of " + JOB_BUDGET_MS / 1000L + " s expired before the write") //$NON-NLS-1$ //$NON-NLS-2$
+            + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(), //$NON-NLS-1$
+        "The job budget of " + JOB_BUDGET_MS / 1000L + " s expired after the write started; the job reports its " //$NON-NLS-1$ //$NON-NLS-2$
+            + "outcome when the write ends. Poll get_job_status; do not repeat the call."); //$NON-NLS-1$
+
     /** The platform calls of the marker observation (#1067); only a test replaces them. */
     private final ModuleMarkers.Environment markerEnvironment;
 
     /** The default of {@code rejectOnNewMarkers} when a call does not pass it (#1067): the Preferences, else none. */
     private final Supplier<RejectLevel> preferenceLevel;
+
+    /** The registry the write jobs run in (#1341); only a test replaces it. */
+    private final Supplier<BackgroundJobs> jobs;
 
     /** The tool over the live EDT. */
     public WriteModuleSourceTool()
@@ -168,8 +205,20 @@ public class WriteModuleSourceTool implements IMcpTool
      */
     WriteModuleSourceTool(ModuleMarkers.Environment markerEnvironment, Supplier<RejectLevel> preferenceLevel)
     {
+        this(markerEnvironment, preferenceLevel, BackgroundJobs::shared);
+    }
+
+    /**
+     * The tool over a given job registry too; package-visible for tests.
+     *
+     * @param jobs the registry the write jobs run in
+     */
+    WriteModuleSourceTool(ModuleMarkers.Environment markerEnvironment, Supplier<RejectLevel> preferenceLevel,
+        Supplier<BackgroundJobs> jobs)
+    {
         this.markerEnvironment = markerEnvironment;
         this.preferenceLevel = preferenceLevel;
+        this.jobs = jobs;
     }
 
     private static RejectLevel levelFromPreferences()
@@ -191,6 +240,7 @@ public class WriteModuleSourceTool implements IMcpTool
         return "Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT " //$NON-NLS-1$
             + "markers and newMarkers. " //$NON-NLS-1$
             + "If semantic_search is available, search for an existing implementation before writing a new method. " //$NON-NLS-1$
+            + "Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. " //$NON-NLS-1$
             + "Parameters and examples: get_tool_guide('write_module_source')."; //$NON-NLS-1$
     }
 
@@ -258,6 +308,9 @@ public class WriteModuleSourceTool implements IMcpTool
                     + "(ERRORS/BLOCKER/CRITICAL), major (+MAJOR), all. Default none, or the Preferences " //$NON-NLS-1$
                     + "setting. Needs awaitMarkers.", //$NON-NLS-1$
                 RejectLevel.wires().toArray(new String[0]))
+            .integerProperty(WAIT_SECONDS,
+                "Per-call wait before a jobId is returned, default " + WriteReadinessWait.DEFAULT_WAIT_SECONDS //$NON-NLS-1$
+                    + ", 0 to " + WriteReadinessWait.MAX_WAIT_SECONDS + ".", 0, WriteReadinessWait.MAX_WAIT_SECONDS) //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
 
@@ -282,6 +335,28 @@ public class WriteModuleSourceTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, WAIT_SECONDS,
+            WriteReadinessWait.DEFAULT_WAIT_SECONDS, WriteReadinessWait.MAX_WAIT_SECONDS);
+        if (waitSeconds == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(WAIT_SECONDS, params.get(WAIT_SECONDS),
+                WriteReadinessWait.DEFAULT_WAIT_SECONDS, WriteReadinessWait.MAX_WAIT_SECONDS);
+        }
+        // The SWT thread never waits for a job, and deleteModule asks for consent on the caller's thread: both run
+        // here and observe no markers. The gate bounds a write's rule wait; deleteModule keeps its own removal.
+        if (onUiThread() || MODE_DELETE_MODULE.equals(JsonUtils.extractStringArgument(params, "mode"))) //$NON-NLS-1$
+        {
+            return executeObserved(params, WriteRequest.from(params), ModuleMarkers.Observation.unobserved(),
+                WriteStartGate.within(UI_RULE_WAIT_MS));
+        }
+        // The worker reads its own copy: the caller's map is not shared with a job that outlives the call.
+        Map<String, String> copy = new LinkedHashMap<>(params);
+        return runAsJob(jobs.get(), waitSeconds.intValue(), gate -> observeAndExecute(copy, gate));
+    }
+
+    /** The write inside its job: the marker watch opens first, then every step to the response. */
+    private String observeAndExecute(Map<String, String> params, WriteStartGate gate)
+    {
         // The module's markers (#1067) come from ONE observation of the workspace build, and its build watch is
         // opened HERE - before the request is even parsed (a large methodNames array takes time), the arguments
         // checked, the project resolved, the module read or the write planned. A save whose build is scheduled and
@@ -296,21 +371,105 @@ public class WriteModuleSourceTool implements IMcpTool
             : ModuleMarkers.Observation.unobserved();
         try
         {
-            // 1. Extract and default the request parameters.
-            WriteRequest req = WriteRequest.from(params);
-            if (req.isDeleteModule())
-            {
-                // deleteModule reports no markers: stop listening at once.
-                markers.close();
-                markers = ModuleMarkers.Observation.unobserved();
-            }
-            return executeObserved(params, req, markers);
+            return executeObserved(params, WriteRequest.from(params), markers, gate);
         }
         finally
         {
             // The report closes the observation itself; a refusal at any step, a failed write and a failed
             // adopted-module step never reach it and end here.
             markers.close();
+        }
+    }
+
+    /**
+     * Runs the write as a background job and waits up to {@code waitSeconds} for it (#1341). A write that ends in
+     * time answers exactly as before; otherwise the answer is the {@code jobId}, and {@code get_job_status} later
+     * delivers the same answer. The job's budget bounds the wait for the module's rule: before the write starts,
+     * its expiry or {@code cancel_job} wins and nothing is written; after it, the write's real outcome is reported.
+     * Package-visible for tests.
+     *
+     * @param jobs the job registry
+     * @param waitSeconds the validated per-call wait
+     * @param write the write, given the gate its job admits it through; returns the tool's answer
+     * @return the answer, or the pending Markdown with the {@code jobId}
+     */
+    static String runAsJob(BackgroundJobs jobs, int waitSeconds, Function<WriteStartGate, String> write)
+    {
+        if (jobs == null || jobs.isClosed())
+        {
+            return ToolResult.error(McpConstants.HOST_SHUTTING_DOWN + ' ' + McpConstants.NOTHING_RAN).toJson();
+        }
+        JobSnapshot started;
+        try
+        {
+            started = jobs.startWithTimeoutMessages(NAME, JOB_BUDGET_MS, "Writing the module", JOB_TIMEOUT, //$NON-NLS-1$
+                progress -> writeInJob(write, WriteStartGate.forJob(progress, JOB_BUDGET_MS, ANSWER_RESERVE_MS)));
+        }
+        catch (RejectedExecutionException e)
+        {
+            return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, NAME,
+                PlatformFailures.describe(e)) + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(); //$NON-NLS-1$
+        }
+        String jobId = started.getId();
+        JobSnapshot latest = BackgroundJobPolling.await(jobs, jobId, waitSeconds);
+        if (latest == null)
+        {
+            return ToolResult.errorWithUnknownMutationOutcome(NAME + " job " + jobId + " is no longer available. " //$NON-NLS-1$ //$NON-NLS-2$
+                + McpConstants.OUTCOME_UNKNOWN_NO_TOOL + " Read the module with read_module_source before retrying.") //$NON-NLS-1$
+                .put(BackgroundJobPolling.KEY_JOB_ID, jobId).toJson();
+        }
+        String answer;
+        switch (latest.getStatus())
+        {
+        case RUNNING:
+            return FrontMatter.create().put("tool", NAME).put(STATUS, "running") //$NON-NLS-1$ //$NON-NLS-2$
+                .put(BackgroundJobPolling.KEY_JOB_ID, jobId)
+                .wrapContent("Not finished yet; the outcome is known when the job ends. Poll get_job_status with " //$NON-NLS-1$
+                    + "this jobId for the final answer; do not repeat the call while it runs. cancel_job stops it " //$NON-NLS-1$
+                    + "only before the write starts.\n\n" + BackgroundJobRenderer.render(latest)); //$NON-NLS-1$
+        case DONE:
+            answer = String.valueOf(latest.getResult());
+            break;
+        case FAILED:
+            answer = BackgroundJobPolling.failedAnswer(latest);
+            break;
+        default:
+            answer = ToolResult.error(NAME + " job was cancelled before the write. " //$NON-NLS-1$
+                + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).put(BackgroundJobPolling.KEY_JOB_ID, jobId).toJson();
+            break;
+        }
+        // Answered inline: the record is not left behind to evict another owner's unread result.
+        jobs.discard(jobId);
+        return answer;
+    }
+
+    /**
+     * The job's work. A failure that escapes the write is published as an error answer: before the write as one
+     * that changed nothing, after it as one of unknown outcome.
+     */
+    private static Object writeInJob(Function<WriteStartGate, String> write, WriteStartGate gate)
+        throws BackgroundJobs.MarkedFailure
+    {
+        try
+        {
+            return write.apply(gate);
+        }
+        catch (RuntimeException | Error e) // NOSONAR a VirtualMachineError before the write is rethrown; any failure after it is an unknown-outcome answer
+        {
+            if (!gate.entered())
+            {
+                if (e instanceof VirtualMachineError)
+                {
+                    throw (VirtualMachineError)e;
+                }
+                throw new BackgroundJobs.MarkedFailure(ToolResult.error(NAME + " failed before the write: " //$NON-NLS-1$
+                    + PlatformFailures.describe(e) + ". " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(), null); //$NON-NLS-1$
+            }
+            Log.error(NAME + " job failed after the write started", e); //$NON-NLS-1$
+            throw new BackgroundJobs.MarkedFailure(ToolResult.errorWithUnknownMutationOutcome(NAME
+                + " failed after the write started: " + PlatformFailures.describe(e) + ". " //$NON-NLS-1$ //$NON-NLS-2$
+                + McpConstants.OUTCOME_UNKNOWN_NO_TOOL + " Read the module with read_module_source before retrying.") //$NON-NLS-1$
+                .toJson(), ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN);
         }
     }
 
@@ -326,10 +485,13 @@ public class WriteModuleSourceTool implements IMcpTool
     /**
      * {@link #execute} once the marker observation is open: every step from the argument checks to the response.
      *
-     * @param markers the open marker observation, or the unobserved one; {@link #execute} closes it
+     * @param markers the open marker observation, or the unobserved one; the caller closes it
+     * @param gate bounds the wait for the module's rule and admits the write (#1341)
      */
-    private String executeObserved(Map<String, String> params, WriteRequest req, ModuleMarkers.Observation markers)
+    private String executeObserved(Map<String, String> params, WriteRequest req, ModuleMarkers.Observation markers,
+        WriteStartGate gate)
     {
+        req.startGate = gate;
         // 2. Validate required parameters
         String argError = validateWriteArguments(params, req);
         if (argError != null)
@@ -658,6 +820,8 @@ public class WriteModuleSourceTool implements IMcpTool
         RejectLevel rejectLevel = RejectLevel.NONE;
         /** Whether {@link #rejectLevel} comes from the Preferences and not from the call. */
         boolean rejectFromPreferences;
+        /** Bounds the wait for the module's rule and admits the write (#1341); set by {@link #executeObserved}. */
+        WriteStartGate startGate;
         /** The module the methods are copied from, or {@code null} (#978). */
         final String fromModulePath;
         /** The names sent in {@code methodNames}, trimmed (blank entries kept, to be refused), or {@code null}. */
@@ -832,9 +996,9 @@ public class WriteModuleSourceTool implements IMcpTool
         // from the plan above. Either way the write is over when this returns.
         Landed landed = fileExists
             ? writeExisting(file, guarded, () -> planWrite(req, file, true).withSyntaxCheck(req.syntaxErrors),
-                markers::confirmBaseline,
+                markers::confirmBaseline, req.startGate,
                 mutationEntered, mutationCommitted, writtenHash)
-            : writeNew(file, firstPlan.withSyntaxCheck(req.syntaxErrors), guarded, createdFolders,
+            : writeNew(file, firstPlan.withSyntaxCheck(req.syntaxErrors), guarded, createdFolders, req.startGate,
                 mutationEntered, mutationCommitted, writtenHash);
         if (landed.plan.error != null)
         {
@@ -949,10 +1113,27 @@ public class WriteModuleSourceTool implements IMcpTool
      * @param guarded whether the call asks for a marker check ({@code rejectOnNewMarkers} above {@code none})
      * @param planner computes the plan from the text the module holds at the moment it is called
      * @param confirmBaseline confirms the marker baseline right before the write
+     * @param gate bounds the wait for the rule and admits the write right before it (#1341)
      * @return the plan the write ran on with its rollback snapshot, or the refusal of a write that did not happen
      */
     static Landed writeExisting(IFile file, boolean guarded, Callable<WritePlan> planner, Runnable confirmBaseline,
-        AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash)
+        WriteStartGate gate, AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted,
+        AtomicReference<String> writtenHash) throws Exception
+    {
+        // The workspace comes from the resource itself - tools/impl must not add another
+        // ResourcesPlugin.getWorkspace() copy (rule #4, enforced by ProjectContextAdoptionRatchetTest).
+        IWorkspace workspace = file.getWorkspace();
+        return runUnderRule(file, guardedWriteRule(workspace.getRuleFactory(), file, guarded), gate,
+            () -> writeUnderRule(file, guarded, planner, confirmBaseline, gate, mutationEntered, mutationCommitted,
+                writtenHash));
+    }
+
+    /**
+     * Runs {@code body} inside ONE workspace operation holding {@code rule}. The wait for the rule is bounded by the
+     * gate (#1341): when it gives up before the operation runs, the operation never runs and the answer is the
+     * gate's refusal - nothing was written.
+     */
+    private static Landed runUnderRule(IFile file, ISchedulingRule rule, WriteStartGate gate, Callable<Landed> body)
         throws Exception
     {
         Landed[] landed = new Landed[1];
@@ -960,19 +1141,25 @@ public class WriteModuleSourceTool implements IMcpTool
         ICoreRunnable operation = monitor -> {
             try
             {
-                landed[0] = writeUnderRule(file, guarded, planner, confirmBaseline, mutationEntered,
-                    mutationCommitted, writtenHash);
+                landed[0] = body.call();
             }
             catch (Exception e)
             {
                 failure[0] = e;
             }
         };
-        // The workspace comes from the resource itself - tools/impl must not add another
-        // ResourcesPlugin.getWorkspace() copy (rule #4, enforced by ProjectContextAdoptionRatchetTest).
-        IWorkspace workspace = file.getWorkspace();
-        workspace.run(operation, guardedWriteRule(workspace.getRuleFactory(), file, guarded),
-            IWorkspace.AVOID_UPDATE, null);
+        try
+        {
+            file.getWorkspace().run(operation, rule, IWorkspace.AVOID_UPDATE, gate.monitor());
+        }
+        catch (OperationCanceledException e)
+        {
+            // Given up while waiting for the rule: workspace.run is synchronous, so the operation never runs now.
+            if (landed[0] == null && failure[0] == null && !gate.entered())
+            {
+                return Landed.refused(gate.refusal(NAME, String.valueOf(file.getFullPath()), rule));
+            }
+        }
         if (failure[0] != null)
         {
             throw failure[0];
@@ -986,8 +1173,8 @@ public class WriteModuleSourceTool implements IMcpTool
 
     /** The body of {@link #writeExisting}: runs inside the workspace operation, under the rule. */
     private static Landed writeUnderRule(IFile file, boolean guarded, Callable<WritePlan> planner,
-        Runnable confirmBaseline, AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted,
-        AtomicReference<String> writtenHash) throws Exception
+        Runnable confirmBaseline, WriteStartGate gate, AtomicBoolean mutationEntered,
+        AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash) throws Exception
     {
         // Take the disk state first, under this very rule; the plan below is then built from the text the file
         // holds, and only a save landing after this point is refused.
@@ -1013,6 +1200,11 @@ public class WriteModuleSourceTool implements IMcpTool
         // The rule excludes workspace writers, but saves outside Eclipse can still land before setContents.
         byte[] before = guarded ? readBeforeBytes(file, current.readHash) : null;
         confirmBaseline.run();
+        // The one decision between the deadline and the write (#1341): refused here, the write never happens.
+        if (!gate.enter())
+        {
+            return Landed.refused(gate.refusal(NAME, String.valueOf(file.getFullPath()), null));
+        }
         mutationEntered.set(true);
         Written written;
         try
@@ -1051,21 +1243,63 @@ public class WriteModuleSourceTool implements IMcpTool
      * stale module (nothing was written), anything else as the failure it is;</li>
      * <li>the rollback snapshot, holding the digest of the exact bytes written.</li>
      * </ol>
-     * Unguarded, the file is created with force and nothing is collected or removed, as ever.
+     * Unguarded, the file is created with force and nothing is collected or removed, as ever. Either way every step
+     * runs inside ONE workspace operation holding {@link #creationRule}, whose wait the gate bounds (#1341).
      *
      * @param plan the plan of the write, computed for a module that does not exist
      * @param guarded whether the call asks for a marker check
      * @param createdFolders receives the folders a guarded creation makes, deepest first
+     * @param gate bounds the wait for the rule and admits the write right before it
      * @return the plan with its rollback snapshot, or the refusal of a write that did not happen
      */
     static Landed writeNew(IFile file, WritePlan plan, boolean guarded, List<IFolder> createdFolders,
-        AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash)
-        throws Exception
+        WriteStartGate gate, AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted,
+        AtomicReference<String> writtenHash) throws Exception
+    {
+        return runUnderRule(file, creationRule(file.getWorkspace().getRuleFactory(), file, guarded), gate,
+            () -> createUnderRule(file, plan, guarded, createdFolders, gate, mutationEntered, mutationCommitted,
+                writtenHash));
+    }
+
+    /**
+     * The rule of the creation of a new module: the create rule of the file and of every folder it lacks, plus,
+     * guarded, the file's refresh rule and the folders' delete rules (an out-of-sync file is refreshed, and the
+     * folders of a creation that failed are removed). Package-visible for tests.
+     */
+    static ISchedulingRule creationRule(IResourceRuleFactory rules, IFile file, boolean guarded)
+    {
+        List<ISchedulingRule> parts = new ArrayList<>();
+        parts.add(rules.createRule(file));
+        if (guarded)
+        {
+            parts.add(rules.refreshRule(file));
+        }
+        for (IContainer folder = file.getParent(); folder instanceof IFolder && !folder.exists();
+            folder = folder.getParent())
+        {
+            parts.add(rules.createRule(folder));
+            if (guarded)
+            {
+                parts.add(rules.deleteRule(folder));
+            }
+        }
+        parts.removeIf(java.util.Objects::isNull);
+        return MultiRule.combine(parts.toArray(new ISchedulingRule[0]));
+    }
+
+    /** The body of {@link #writeNew}: runs inside the workspace operation, under the rule. */
+    private static Landed createUnderRule(IFile file, WritePlan plan, boolean guarded, List<IFolder> createdFolders,
+        WriteStartGate gate, AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted,
+        AtomicReference<String> writtenHash) throws Exception
     {
         if (guarded && !file.isSynchronized(IResource.DEPTH_ZERO))
         {
             file.refreshLocal(IResource.DEPTH_ZERO, null);
             return Landed.refused(staleModuleError());
+        }
+        if (!gate.enter())
+        {
+            return Landed.refused(gate.refusal(NAME, String.valueOf(file.getFullPath()), null));
         }
         mutationEntered.set(true);
         Written written;

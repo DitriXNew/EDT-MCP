@@ -16,7 +16,6 @@ import java.util.function.BooleanSupplier;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
-import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
@@ -25,8 +24,6 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 /**
  * The background-job mode of a metadata writer (#582): a call that asks to wait for the project to become ready
@@ -219,11 +216,7 @@ final class MetadataWriteJobs
         case DONE:
             return String.valueOf(latest.getResult());
         case FAILED:
-            String error = latest.getErrorMessage();
-            String failed = ToolResult.isErrorPayload(error) ? withJobId(error, jobId)
-                : ToolResult.error(error).put(KEY_JOB_ID, jobId).toJson();
-            return tool.finishAnswer(params, latest.getErrorMarker() == null ? failed
-                : MutationMarkers.markErrorWithUnknownMutationOutcome(failed));
+            return tool.finishAnswer(params, BackgroundJobPolling.failedAnswer(latest));
         case CANCELLED:
             return tool.finishAnswer(params, ToolResult.error(tool.getName()
                 + " job was cancelled before the write. " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE) //$NON-NLS-1$
@@ -236,20 +229,6 @@ final class MetadataWriteJobs
                     + "jobId for the final answer; do not repeat the call while it runs. cancel_job stops it " //$NON-NLS-1$
                     + "before the write.") //$NON-NLS-1$
                 .toJson();
-        }
-    }
-
-    private static String withJobId(String errorJson, String jobId)
-    {
-        try
-        {
-            JsonObject json = JsonParser.parseString(errorJson).getAsJsonObject();
-            json.addProperty(KEY_JOB_ID, jobId);
-            return json.toString();
-        }
-        catch (RuntimeException e)
-        {
-            return errorJson;
         }
     }
 

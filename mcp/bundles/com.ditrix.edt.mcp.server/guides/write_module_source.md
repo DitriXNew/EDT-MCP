@@ -44,6 +44,7 @@ Passing both is rejected; passing neither is rejected. `moduleType` is meaningfu
 | `expectedHash` | any mode | cheap lost-update guard; REQUIRED for all method-targeted modes, deleteMethods and deleteModule. |
 | `awaitMarkers` | optional | default true: wait for EDT's validation and return the module's markers (see EDT markers of the written module); false returns at once without reading them. |
 | `rejectOnNewMarkers` | optional | `none`, `errors`, `major`, `all`: undo the write when it adds markers of that severity or higher (see Rejecting writes that add markers). Default `none`, or the Preferences setting. Needs `awaitMarkers`. |
+| `waitSeconds` | optional | default 20, 0..45: how long the call waits before it answers with a `jobId` (see Long writes). |
 
 ## Forbidden characters
 
@@ -250,15 +251,12 @@ Insert a new method before an existing anchor:
 
 After a successful write (every mode except `deleteModule`) the call waits for EDT to validate the written module
 and reports its markers. The wait is bounded: about 10 s in total for the workspace build and for all of the
-project's derived data (BSL checks are keyed by the module's file, not by a metadata object, so the wait covers the
-whole project's computations), plus at most one more bounded marker read. Before writing an existing module the
+project's derived data, plus at most one more bounded marker read. Before writing an existing module the
 call also reads its markers (one bounded read) and first lets a build or validation that an earlier save left
 behind finish (at most about 5 s more); none of it is done while the module file is locked for the write. The build
-wait covers the whole workspace's automatic build - Eclipse has no per-project build wait - so on a busy workspace
-it can run out the budget. Pass `awaitMarkers=false` to skip all of it: the call returns as soon as the write is
-done, nothing is read, and the frontmatter carries `markersSkipped: true` instead of the keys below.
-`rejectOnNewMarkers=none` still waits for this bounded report; use `awaitMarkers=false` to skip it. The marker-wait
-budget does not grow with module size; reading, planning and writing the module take additional time.
+wait covers the whole workspace's automatic build, so on a busy workspace it can run out the budget. Pass
+`awaitMarkers=false` to skip all of it: the call returns as soon as the write is done, nothing is read, and the
+frontmatter carries `markersSkipped: true` instead of the keys below.
 
 - Frontmatter: `markerCount` (all markers of the module after the write), `newMarkerCount` (markers the write added), `markersIncomplete` (`true` when EDT's validation was not confirmed finished) and, when incomplete, `markersIncompleteReason`: `validationPending` (not finished within the budget, the model was busy, or builds of other saves kept arriving while the markers were read), `validationUnobservable` (a build ended canceled or failed during the call, the module was saved again after the write, or the state could not be asked), `autoBuildDisabled` (Eclipse automatic build is off, so EDT has not seen the write yet), `checksDisabled`, `readFailed`, `uiThread` (the call came in on EDT's UI thread through the in-process bridge, so nothing was awaited or read).
 - Body: the sentence `EDT validation of the written module finished: N markers (M new).`, then a `New markers`
@@ -272,7 +270,7 @@ budget does not grow with module size; reading, planning and writing the module 
 
 ## Rejecting writes that add markers
 
-`rejectOnNewMarkers` makes the write conditional on the markers it adds. After the write the call reads the module's markers as above; if the write added a marker at the chosen level or higher, the module is restored to the text it had before the call and the answer is an error. Levels: `errors` (ERRORS, BLOCKER, CRITICAL - what the metadata writes call errors), `major` (those and MAJOR), `all` (any severity, including none); `none` never undoes. An explicit value of the call wins over the Preferences setting (Preferences, Tools, write_module_source), which is only a default; an explicit `none` turns a Preferences default off for one call (use it for deliberately intermediate states of a multi-step edit). An explicit level other than `none` with `awaitMarkers=false` is refused before anything is written; a Preferences level with `awaitMarkers=false` writes and reports `newMarkerCheck: skipped`. `deleteModule` ignores the parameter. With `none` nothing changes: same order, same answers.
+`rejectOnNewMarkers` makes the write conditional on the markers it adds. After the write the call reads the module's markers as above; if the write added a marker at the chosen level or higher, the module is restored to the text it had before the call and the answer is an error. Levels: `errors` (ERRORS, BLOCKER, CRITICAL), `major` (those and MAJOR), `all` (any severity, including none); `none` never undoes. An explicit value of the call wins over the Preferences setting (Preferences, Tools, write_module_source), which is only a default; an explicit `none` turns a Preferences default off for one call. An explicit level other than `none` with `awaitMarkers=false` is refused before anything is written; a Preferences level with `awaitMarkers=false` writes and reports `newMarkerCheck: skipped`. `deleteModule` ignores the parameter.
 
 - Kept: `status: success` as above, plus `rejectOnNewMarkers`, `rejectOnNewMarkersSource` (`parameter` or `preferences`) and `newMarkerCheck: passed` (no new marker at the level or above).
 - Undecided: the write is KEPT, with `newMarkerCheck: undecided`, `newMarkerCheckReason` and a `warning` that says to check `get_project_errors` `modulePaths` and fix or revert it yourself. It is never undone on a guess. Reasons: `markersIncomplete` (validation not confirmed finished - see `markersIncompleteReason`), `baselineUnknown` (the markers before the write are not known, so the new ones are not either), `rollbackUnavailable` (the text before the write could not be captured safely).
@@ -282,9 +280,18 @@ budget does not grow with module size; reading, planning and writing the module 
 - Only the module's own markers count. A marker that another save put on this module in the same build can reject your write: if a rejection names a marker unrelated to your edit, look at its check and line and, if it is not yours, repeat the write with `rejectOnNewMarkers=none`. For the module of an adopted object a rejected write does not export the owner's `.mdo`; EDT may still switch the extension state in its model, and the tool never switches it back.
 - Between the write and the rollback (up to the wait for validation) the rejected text is visible to readers and the file on disk; do not write the module from another call meanwhile.
 
+## Long writes
+
+The write runs as a background job. Finished within `waitSeconds`, it answers as described here; otherwise the
+answer is Markdown with `status: running` and a `jobId`: poll `get_job_status` for the same final answer, do not
+repeat the write; `cancel_job` stops it only before the write starts. The write waits at most about 2 minutes for the
+module's workspace lock (e.g. held by a build); then nothing is written and the error (`reason: workspaceBusy`,
+`busyWith`) names what EDT is busy with. `deleteModule` and calls on EDT's UI thread are not jobs; on the UI thread
+the wait is 30 s.
+
 ## Addressing the module
 
 `modulePath` and the `objectName` + `moduleType` pair are mutually exclusive - give one shape or the other, never both.
 
 ## Vendor support
-A configuration on vendor support can lock objects. Writing a module is refused when the object that owns it (a common module, a catalog for its object module, a form for its form module; the configuration for its own modules) or the module itself is locked by its support rule. The file is not touched. The module must belong to `projectName`: an absolute `modulePath` that resolves into another project is refused. The error names the object and says nothing was changed. The way out is a configuration extension (adopt the object with adopt_metadata_object and change the adopted copy) or the user allowing changes in EDT's support settings; this server never changes support settings. If EDT's support check cannot be answered, the write is refused too. A configuration extension and an external data processor/report project are never under vendor support: EDT applies support only to a configuration's own (native) root, never inside an extension, which is why an extension is the way to change a supported configuration.
+A configuration on vendor support can lock objects. Writing a module is refused when the object that owns it (a common module, a catalog for its object module, a form for its form module; the configuration for its own modules) or the module itself is locked by its support rule. The file is not touched. The module must belong to `projectName`: an absolute `modulePath` that resolves into another project is refused. The error names the object and says nothing was changed. The way out is a configuration extension (adopt the object with adopt_metadata_object and change the adopted copy) or the user allowing changes in EDT's support settings; this server never changes support settings. If EDT's support check cannot be answered, the write is refused too. A configuration extension and an external data processor/report project are never under vendor support (EDT applies it only to a configuration's own root).

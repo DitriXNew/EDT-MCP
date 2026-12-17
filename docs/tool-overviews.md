@@ -89,7 +89,8 @@ Extension main sections accept only own commands; their order and base commands 
 `mode=searchReplace` requires one `oldSource` match. Whole-file replace needs a lost-update guard or
 explicit overwrite for existing content; method modes require `methodName` and `expectedHash`.
 Syntax checking and forbidden-character normalization are enabled by default. Normalization affects
-supplied code/comments; string data is preserved and reported with retained-character lines.
+supplied code/comments; string data is preserved and reported with retained-character lines. A write
+not finished within `waitSeconds=20` (0..45) returns a jobId to poll with `get_job_status`.
 
 ## Debug
 
