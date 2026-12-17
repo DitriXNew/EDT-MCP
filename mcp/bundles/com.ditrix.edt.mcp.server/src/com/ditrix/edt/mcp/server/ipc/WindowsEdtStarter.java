@@ -367,7 +367,7 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
     { return createDetached(command, workingDirectory, false, new WmiProbe()); }
 
     private static StartupCoordinator.Started createDetached(List<String> command, Path workingDirectory,
-        boolean headless, WmiProbe wmi) throws Exception // NOSONAR wraps calls that throw unrelated checked exceptions and passes them on unchanged
+        boolean headless, WmiProbe wmi) throws IOException
     {
         if (!wmi.supported)
         { throw new StartupCoordinator.AdvisedFailure(StartupCoordinator.STARTUP_UNSUPPORTED); }

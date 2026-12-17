@@ -245,7 +245,7 @@ final class YaxunitRun
 
     private static String runClient(RunRequest req, CallState state, long deadlineMs, JobExecution execution,
         ILaunchManager launchManager, LaunchContext context, String runKey, Path reportDir, ILaunch launch)
-        throws Exception // NOSONAR wraps calls that throw unrelated checked exceptions and passes them on unchanged
+        throws Exception // NOSONAR passes on CoreException, IOException and InterruptedException unchanged
     {
         String projectName = context.projectName;
         String applicationId = context.applicationId;

@@ -3,6 +3,7 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.io.BufferedWriter;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -135,7 +136,7 @@ public class ManageTechLogTool implements IMcpTool
             : ToolResult.error(DestructiveConsentGate.consentDeniedMessage(decision, NAME)).toJson();
     }
 
-    private String export(String path, String outputPath, String kind, String from, String to) throws Exception // NOSONAR wraps calls that throw unrelated checked exceptions and passes them on unchanged
+    private String export(String path, String outputPath, String kind, String from, String to) throws IOException
     {
         if (path == null || outputPath == null) throw new IllegalArgumentException("export requires path and outputPath; use a new absolute CSV destination");
         Path output = WorkspacePaths.requireAllowed(Path.of(outputPath), "outputPath");

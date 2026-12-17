@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -487,7 +488,7 @@ public final class ResourceTextSearch implements IResourceVisitor
         }
     }
 
-    private void searchTemplate(IFile file, String displayPath) throws Exception // NOSONAR wraps calls that throw unrelated checked exceptions and passes them on unchanged
+    private void searchTemplate(IFile file, String displayPath) throws IOException
     {
         List<String> lines = textTemplates.read(file);
         if (lines == null)
