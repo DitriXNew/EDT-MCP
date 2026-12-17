@@ -385,31 +385,31 @@ public final class InfobaseExtensionLifecycle
                     && actual.version() != null && !previous.version().equals(actual.version());
                 String flagsOnlyReason = observedTransition
                     ? FLAGS_ONLY_REASON_OBSERVED.formatted(previous.version(), actual.version()) : FLAGS_ONLY_REASON;
-                ToolResult result = flagsOnly ? ToolResult.success().put(VERIFICATION_REASON, hashChanged
-                        ? flagsOnlyReason + " " + HASH_CHANGED_NOTE : flagsOnlyReason)
-                    : verified ? ToolResult.success()
-                    : matches && othersUnchanged && versionUnreported ? ToolResult.error("The Designer operation returned, "
-                        + "but expectedVersion cannot be checked: the infobase's Designer agent did not report extension "
-                        + "versions (versionReported:false). Check the version in the infobase " //$NON-NLS-1$
-                        + "before relying on this operation.") //$NON-NLS-1$
-                        .put(VERIFICATION_REASON, VERSION_UNREPORTED)
-                    : matches && othersUnchanged && transitionUnreported ? ToolResult.error("The Designer operation returned "
-                        + "and the extension reports expectedVersion, but the update cannot be verified: the version before the "
-                        + "update was not reported (versionReported:false), so the transition to expectedVersion was not observed. "
-                        + "Check the infobase before relying on this operation.") //$NON-NLS-1$
-                        .put(VERIFICATION_REASON, TRANSITION_UNREPORTED)
-                    : matches && othersUnchanged ? ToolResult.error("The Designer operation returned, but the update cannot be verified "
-                        + "without an expectedVersion different from the installed version. " //$NON-NLS-1$
-                        + "Inspect action=list before retrying.") //$NON-NLS-1$
-                    : ToolResult.error("The Designer operation returned, but extension read-back mismatched the request"
+                ToolResult result;
+                if (flagsOnly)
+                {
+                    result = ToolResult.success().put(VERIFICATION_REASON,
+                        hashChanged ? flagsOnlyReason + " " + HASH_CHANGED_NOTE : flagsOnlyReason); //$NON-NLS-1$
+                }
+                else if (verified)
+                {
+                    result = ToolResult.success();
+                }
+                else if (matches && othersUnchanged)
+                {
+                    result = unprovenUpdate(versionUnreported, transitionUnreported);
+                }
+                else
+                {
+                    result = ToolResult.error("The Designer operation returned, but extension read-back mismatched the request" //$NON-NLS-1$
                         + mismatchDetail(request, previous, actual, safe, protection, afterUnknown, othersUnchanged, uninstall)
                         + ". Inspect action=list and the EDT Error Log before retrying."); //$NON-NLS-1$
-                return result.put("verification", verified ? "verified" : flagsOnly ? "verifiedFlagsOnly"
-                        : matches && othersUnchanged ? "notVerified" : "mismatched")
-                    .put("extensionInstalled", actual != null).put("actualState", actual == null ? null : actual.details())
-                    .put("stateBefore", previous == null ? null : previous.details())
-                    .put("verificationScope", uninstall ? SCOPE_UNINSTALL : flagsOnly ? (observedTransition ? SCOPE_FLAGS_ONLY_OBSERVED : SCOPE_FLAGS_ONLY) : afterUnknown ? SCOPE_WITHOUT_VERSION
-                        : beforeUnknown ? SCOPE_WITHOUT_TRANSITION : SCOPE);
+                }
+                return result.put("verification", verificationOf(verified, flagsOnly, matches && othersUnchanged)) //$NON-NLS-1$
+                    .put("extensionInstalled", actual != null).put("actualState", actual == null ? null : actual.details()) //$NON-NLS-1$ //$NON-NLS-2$
+                    .put("stateBefore", previous == null ? null : previous.details()) //$NON-NLS-1$
+                    .put("verificationScope", //$NON-NLS-1$
+                        verificationScopeOf(uninstall, flagsOnly, observedTransition, afterUnknown, beforeUnknown));
             }
             catch (Exception failure)
             {
@@ -453,6 +453,63 @@ public final class InfobaseExtensionLifecycle
                 }
             }
         }
+    }
+
+    /** The error for a read-back that matched the request but could not prove that the update happened. */
+    private static ToolResult unprovenUpdate(boolean versionUnreported, boolean transitionUnreported)
+    {
+        if (versionUnreported)
+        {
+            return ToolResult.error("The Designer operation returned, " //$NON-NLS-1$
+                + "but expectedVersion cannot be checked: the infobase's Designer agent did not report extension " //$NON-NLS-1$
+                + "versions (versionReported:false). Check the version in the infobase " //$NON-NLS-1$
+                + "before relying on this operation.") //$NON-NLS-1$
+                .put(VERIFICATION_REASON, VERSION_UNREPORTED);
+        }
+        if (transitionUnreported)
+        {
+            return ToolResult.error("The Designer operation returned " //$NON-NLS-1$
+                + "and the extension reports expectedVersion, but the update cannot be verified: the version before the " //$NON-NLS-1$
+                + "update was not reported (versionReported:false), so the transition to expectedVersion was not observed. " //$NON-NLS-1$
+                + "Check the infobase before relying on this operation.") //$NON-NLS-1$
+                .put(VERIFICATION_REASON, TRANSITION_UNREPORTED);
+        }
+        return ToolResult.error("The Designer operation returned, but the update cannot be verified " //$NON-NLS-1$
+            + "without an expectedVersion different from the installed version. " //$NON-NLS-1$
+            + "Inspect action=list before retrying."); //$NON-NLS-1$
+    }
+
+    /** The {@code verification} value of a completed write. */
+    private static String verificationOf(boolean verified, boolean flagsOnly, boolean consistent)
+    {
+        if (verified)
+        {
+            return "verified"; //$NON-NLS-1$
+        }
+        if (flagsOnly)
+        {
+            return "verifiedFlagsOnly"; //$NON-NLS-1$
+        }
+        return consistent ? "notVerified" : "mismatched"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** The {@code verificationScope} of a completed write: what its read-back could prove. */
+    private static String verificationScopeOf(boolean uninstall, boolean flagsOnly, boolean observedTransition,
+        boolean afterUnknown, boolean beforeUnknown)
+    {
+        if (uninstall)
+        {
+            return SCOPE_UNINSTALL;
+        }
+        if (flagsOnly)
+        {
+            return observedTransition ? SCOPE_FLAGS_ONLY_OBSERVED : SCOPE_FLAGS_ONLY;
+        }
+        if (afterUnknown)
+        {
+            return SCOPE_WITHOUT_VERSION;
+        }
+        return beforeUnknown ? SCOPE_WITHOUT_TRANSITION : SCOPE;
     }
 
     static void stageCfe(Path source, Path staged) throws java.io.IOException

@@ -141,15 +141,16 @@ public final class MetadataAutoSort
             {
                 return null;
             }
-            String scope = preferenceKey.equals(TOP_OBJECTS) ? "all top-level lists"
-                : preferenceKey.equals(SUBORDINATE_OBJECTS) ? "all subordinate lists" : "this list";
+            String scope = "this list"; //$NON-NLS-1$
             String path = UI_PATH;
             if (preferenceKey.equals(TOP_OBJECTS))
             {
+                scope = "all top-level lists"; //$NON-NLS-1$
                 path += " > All top metadata objects";
             }
             else if (preferenceKey.equals(SUBORDINATE_OBJECTS))
             {
+                scope = "all subordinate lists"; //$NON-NLS-1$
                 path += " > All subordinate objects";
             }
             else if (preferenceKey.startsWith("top/"))
