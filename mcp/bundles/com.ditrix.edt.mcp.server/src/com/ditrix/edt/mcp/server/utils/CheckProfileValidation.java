@@ -43,10 +43,10 @@ public final class CheckProfileValidation
             throw new IllegalArgumentException("EDT: The profile with the name " + profile
                 + " already exists. Please enter another name");
         }
-        return validateCopySource(repo, project, profile, from, requireFrom);
+        return validateCopySource(repo, project, from, requireFrom);
     }
 
-    private static String validateCopySource(ICheckRepository repo, IProject project, String profile,
+    private static String validateCopySource(ICheckRepository repo, IProject project,
         String from, boolean requireFrom)
     {
         String source = from == null && !requireFrom ? DEFAULT : from;

@@ -278,7 +278,7 @@ final class MetadataDetailsView
             ctx.isExtensionProject ? ctx.project : null));
         // Type-specific properties the universal reflective formatter's default view omits
         // (issue #288): ScheduledJob / CommonModule / an InformationRegister's dimension Indexing.
-        sb.append(TypeSpecificProperties.formatTypeSpecificProperties(mdObject, ctx.full));
+        sb.append(TypeSpecificProperties.formatTypeSpecificProperties(mdObject));
         // An XDTOPackage FQN additionally renders its CONTENT (object types with their properties,
         // package-global properties, value types, dependencies - issue #183 stream 1) via the
         // cross-model hop (XdtoStructureReader), APPENDED after the standard property block (unlike

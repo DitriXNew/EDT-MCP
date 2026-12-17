@@ -1154,7 +1154,7 @@ public class InfobaseSessionsToolTest
         return resolved;
     }
 
-    private static String recheckError(ResolvedApplication resolved, java.util.function.Function<String, String> state)
+    private static String recheckError(ResolvedApplication resolved, java.util.function.UnaryOperator<String> state)
     {
         String json = InfobaseSessionsTool.recheckJson("Trade.Helper", resolved, state); //$NON-NLS-1$
         assertNotNull("the re-check must have refused", json); //$NON-NLS-1$

@@ -185,10 +185,10 @@ public final class MetadataLanguageUtils
             return canonical;
         }
         String code = resolveLanguageCode(config, explicitLanguage);
-        return requireDeclaredLanguage(config, value, subject, declaredOverride, code);
+        return requireDeclaredLanguage(config, subject, declaredOverride, code);
     }
 
-    private static String requireDeclaredLanguage(Configuration config, String value, String subject,
+    private static String requireDeclaredLanguage(Configuration config, String subject,
         Collection<String> declaredOverride, String code)
     {
         if (code == null)

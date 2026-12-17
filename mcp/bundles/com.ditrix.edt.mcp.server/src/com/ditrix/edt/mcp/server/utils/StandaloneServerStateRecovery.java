@@ -2297,7 +2297,7 @@ public final class StandaloneServerStateRecovery
     }
 
     /** Explains why an operation-local stop is not restored while the original start is in flight. */
-    public static String appendInconclusiveStartNotice(String original, String launchConfigurationName)
+    public static String appendInconclusiveStartNotice(String original)
     {
         OperationStop stopped = OPERATION_STOP.get();
         if (stopped == null || stopped.applicationId == null)

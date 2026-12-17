@@ -307,7 +307,7 @@ public final class ProjectStateChecker
         }
         if (!dtProjectPresent)
         {
-            return classifyProjectNature(managerAvailable, dtProjectPresent, bmNature, started, restartJobPending);
+            return classifyProjectNature(managerAvailable, dtProjectPresent, bmNature, restartJobPending);
         }
         ProjectStateResult verdict = derivedData.get();
         if (verdict.isReady() || !Boolean.FALSE.equals(started.get()))
@@ -319,7 +319,7 @@ public final class ProjectStateChecker
     }
 
     private static ProjectStateResult classifyProjectNature(boolean managerAvailable, boolean dtProjectPresent, Supplier<Boolean> bmNature,
-        Supplier<Boolean> started, BooleanSupplier restartJobPending)
+        BooleanSupplier restartJobPending)
     {
         Boolean nature = bmNature.get();
         if (isUnstartedEdtProject(managerAvailable, dtProjectPresent, nature))

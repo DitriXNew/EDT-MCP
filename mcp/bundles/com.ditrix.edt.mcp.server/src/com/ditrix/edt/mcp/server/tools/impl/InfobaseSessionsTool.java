@@ -13,7 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import org.eclipse.core.resources.IProject;
 
@@ -240,7 +240,7 @@ public class InfobaseSessionsTool implements IMcpTool
                 // The lock can wait: the one shared re-check of the routed target (owner, base, kind,
                 // application, readiness) runs before anything is read, and again after the consent.
                 java.util.function.Supplier<String> recheck = () -> recheckJson(projectName, resolved,
-                    name -> ProjectStateChecker.buildingErrorOrNull(name));
+                    ProjectStateChecker::buildingErrorOrNull);
                 String stale = recheck.get();
                 if (stale != null)
                 {
@@ -271,7 +271,7 @@ public class InfobaseSessionsTool implements IMcpTool
      * @param resolved the application resolved before the wait
      * @param state the readiness check of a project name ({@code null} = ready)
      */
-    static String recheckJson(String projectName, ResolvedApplication resolved, Function<String, String> state)
+    static String recheckJson(String projectName, ResolvedApplication resolved, UnaryOperator<String> state)
     {
         String stale = resolved.target == null ? "The target of '" + projectName //$NON-NLS-1$
             + "' was not routed, so it cannot be confirmed." : resolved.target.recheck(state); //$NON-NLS-1$
@@ -309,10 +309,10 @@ public class InfobaseSessionsTool implements IMcpTool
             }
             return null;
         }
-        return validateTermination(action, sessionId, all, confirm, message);
+        return validateTermination(sessionId, all, confirm, message);
     }
 
-    private static String validateTermination(String action, String sessionId, boolean all,
+    private static String validateTermination(String sessionId, boolean all,
         boolean confirm, String message)
     {
         if (!confirm)
@@ -380,7 +380,7 @@ public class InfobaseSessionsTool implements IMcpTool
      */
     static ResolvedApplication resolveApplication(IApplicationManager manager, IProject project,
         String projectName, String applicationId, long timeoutMs,
-        ApplicationSupport.DependentProjects dependents, Function<String, String> state)
+        ApplicationSupport.DependentProjects dependents, UnaryOperator<String> state)
     {
         // Pinned before the owner is read: every later wait is followed by the re-check against it.
         ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture(projectName, project,

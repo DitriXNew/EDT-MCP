@@ -2390,12 +2390,11 @@ public class KeywordSearchServiceTest
     }
 
     @Test public void denseNotesSayScoresAreNotRelevanceAndWhyHybridWasDropped() {
-        String plain = KeywordSearchService.denseNotes("Dense (KNN)", null);
+        String plain = KeywordSearchService.denseNotes(null);
         assertTrue(plain, plain.contains("scores only order this query's hits, they do not mean relevant"));
         assertFalse("A low score is not declared unrelated: " + plain, plain.contains("unrelated"));
         assertFalse(plain, plain.contains("hybrid"));
-        assertEquals(plain, KeywordSearchService.denseNotes("Hybrid (RRF)", null));
-        assertTrue(KeywordSearchService.denseNotes("Dense (KNN)", "why").endsWith("; hybrid requested but not applied: why"));
+        assertTrue(KeywordSearchService.denseNotes("why").endsWith("; hybrid requested but not applied: why"));
     }
 
     @Test public void startAppliesAChangedScopeWithoutReindex() throws Exception

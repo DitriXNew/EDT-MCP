@@ -55,7 +55,7 @@ public final class RenamePreflight
      * @param next the settle to run otherwise
      * @return the composed settler
      */
-    public static CascadeSettler lifecycleFirst(java.util.function.Function<String, String> lifecycle, CascadeSettler next)
+    public static CascadeSettler lifecycleFirst(java.util.function.UnaryOperator<String> lifecycle, CascadeSettler next)
     {
         return (projectName, timeoutMs) -> {
             String refusal = lifecycle.apply(projectName);

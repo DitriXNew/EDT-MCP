@@ -84,7 +84,7 @@ public final class SecretScrubber
         }
         // The longest first: a secret that contains another is replaced whole.
         variants.stream().sorted(Comparator.comparingInt(String::length).reversed())
-            .forEach(variant -> variantTexts.add(variant));
+            .forEach(variantTexts::add);
         variantTexts.forEach(variant -> patterns.add(Pattern.compile(Pattern.quote(variant),
                 Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)));
     }

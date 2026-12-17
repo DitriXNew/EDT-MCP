@@ -1567,7 +1567,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         route = page.vectorRoute() + "; query script " + queryScript + ", code script " + codeScripts(manifest, request);
                         boolean folders = request.sources().stream().anyMatch(source -> source != Source.methods);
                         if (folders) { route += "; folder query language " + FolderChunker.language(request.query()); }
-                        route += denseNotes(page.vectorRoute(), page.hybridDropped());
+                        route += denseNotes(page.hybridDropped());
                     }
                 } else { page = new KeywordIndex.Page(0, List.of()); }
             }
@@ -1633,7 +1633,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     }
 
     // A vector route returns the nearest documents whatever their distance; say so, and why hybrid was not applied.
-    static String denseNotes(String vectorRoute, String hybridDropped) {
+    static String denseNotes(String hybridDropped) {
         return "; scores only order this query's hits, they do not mean relevant: read a candidate before reusing it or concluding none exists"
             + (hybridDropped == null ? "" : "; hybrid requested but not applied: " + hybridDropped);
     }

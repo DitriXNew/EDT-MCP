@@ -40,13 +40,13 @@ public final class RenameOperation
     }
 
     private final RenameReports reports;
-    private final java.util.function.Function<String, String> lifecycle;
+    private final java.util.function.UnaryOperator<String> lifecycle;
     private final java.util.function.Function<String, Boolean> registered;
     private final java.util.function.BiFunction<String, Boolean, String> uiLifecycle;
     private final Preview preview;
 
     public RenameOperation(CascadeSettler cascadeSettler, ModuleMarkers.Environment markerEnvironment,
-        RenameReports reports, java.util.function.Function<String, String> lifecycle,
+        RenameReports reports, java.util.function.UnaryOperator<String> lifecycle,
         java.util.function.Function<String, Boolean> registered,
         java.util.function.BiFunction<String, Boolean, String> uiLifecycle, Preview preview)
     {

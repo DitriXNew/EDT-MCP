@@ -72,7 +72,7 @@ public final class CloneVerification
     /** Verifies model hashes, copied bytes, root identities and Configuration.mdo registration after export. */
     public static String verifyCommittedClone(JsonObject response, Map<String, String> cloneHashes,
         String configurationFile, String sourceFqn, JsonArray references,
-        java.util.function.Function<String, String> partial, Verification verification)
+        java.util.function.UnaryOperator<String> partial, Verification verification)
     {
         try
         {

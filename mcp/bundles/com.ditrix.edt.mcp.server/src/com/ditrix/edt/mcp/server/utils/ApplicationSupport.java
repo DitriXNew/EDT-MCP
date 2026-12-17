@@ -10,8 +10,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.preferences.InstanceScope;
@@ -158,7 +158,7 @@ public final class ApplicationSupport
 
     /** Resolves an explicit id while preserving the caller's deadline and absence refusals. */
     public static ApplicationResolution resolveApplication(IApplicationManager manager, IProject project,
-        String applicationId, long timeoutMs, java.util.function.Function<String, String> incompleteError,
+        String applicationId, long timeoutMs, UnaryOperator<String> incompleteError,
         String absentError)
     {
         BoundedRead<Optional<IApplication>> read = getApplicationBounded(manager, project, applicationId, timeoutMs);
@@ -992,10 +992,10 @@ public final class ApplicationSupport
                         + "base configuration project name."; //$NON-NLS-1$
             }
         }
-        return explainBaseAvailability(project, name, base);
+        return explainBaseAvailability(name, base);
     }
 
-    private static String explainBaseAvailability(IProject project, String name, IProject base)
+    private static String explainBaseAvailability(String name, IProject base)
     {
         if (!base.exists() || !base.isOpen())
         {
@@ -1032,7 +1032,7 @@ public final class ApplicationSupport
      * @param state the readiness check of a project name ({@code null} = ready)
      * @return the refusal text, or {@code null} when both are ready
      */
-    public static String notReadyRefusal(String projectName, String baseProject, Function<String, String> state)
+    public static String notReadyRefusal(String projectName, String baseProject, UnaryOperator<String> state)
     {
         boolean related = baseProject != null && !baseProject.equals(projectName);
         String own = state.apply(projectName);
@@ -1070,7 +1070,7 @@ public final class ApplicationSupport
      * </ul>
      *
      * <h2>The invariant</h2>
-     * A tool calls {@link #recheck(Function)} after its LAST wait - a consent prompt, the update job
+     * A tool calls {@link #recheck(UnaryOperator)} after its LAST wait - a consent prompt, the update job
      * queue, a lock, a bounded application read, a session listing, a server stop - and immediately before
      * its FIRST side effect, and again before every later effect that a wait separates from the previous
      * check. Nothing the routing saw is trusted across a wait: the requested project must still be open and
@@ -1221,7 +1221,7 @@ public final class ApplicationSupport
          * @return the refusal sentence (the caller appends what it did not do), or {@code null} when the
          *     target is unchanged and ready
          */
-        public String recheck(Function<String, String> state)
+        public String recheck(UnaryOperator<String> state)
         {
             return run(state, true);
         }
@@ -1237,12 +1237,12 @@ public final class ApplicationSupport
          * @param state the readiness check of a project name ({@code null} = ready), or {@code null}
          * @return the refusal sentence, or {@code null} when the target is unchanged and ready
          */
-        public String recheckWithoutRead(Function<String, String> state)
+        public String recheckWithoutRead(UnaryOperator<String> state)
         {
             return run(state, false);
         }
 
-        private String run(Function<String, String> state, boolean readAgain)
+        private String run(UnaryOperator<String> state, boolean readAgain)
         {
             try
             {
@@ -1256,7 +1256,7 @@ public final class ApplicationSupport
             }
         }
 
-        private String check(Function<String, String> state, boolean readAgain)
+        private String check(UnaryOperator<String> state, boolean readAgain)
         {
             // The waits of the check run first: everything after them is non-blocking.
             if (readAgain)

@@ -76,7 +76,7 @@ final class MetadataBatchResult
         }
         out.put(MetadataBatchRunner.KEY_REASON, failure.reason);
         out.put(ToolResult.KEY_ERROR, summary(completed, failedStep, failure, notExecuted, notPersisted));
-        out.put("retry", MetadataBatchAnswers.retry(!uncertain, retryInstruction(completed, failedStep, uncertain, failure), remaining)); //$NON-NLS-1$
+        out.put("retry", MetadataBatchAnswers.retry(!uncertain, retryInstruction(completed, failedStep, uncertain), remaining)); //$NON-NLS-1$
         String json = com.ditrix.edt.mcp.server.protocol.GsonProvider.toJson(out);
         return markFailure(json, completed, notPersisted, failure);
     }
@@ -139,7 +139,7 @@ final class MetadataBatchResult
     }
 
     private static String retryInstruction(List<Integer> completed, MetadataChangeBatch.Step failedStep,
-        boolean uncertain, BatchStop failure)
+        boolean uncertain)
     {
         String applied = completed.isEmpty() ? "No step is applied." : "Steps " + completed //$NON-NLS-1$ //$NON-NLS-2$
             + " are applied: never resend them."; //$NON-NLS-1$

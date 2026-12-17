@@ -9,9 +9,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import com._1c.g5.v8.dt.core.lifecycle.ProjectContext;
 import com._1c.g5.v8.dt.lifecycle.ILifecycleContext;
@@ -34,7 +34,7 @@ public final class ProjectRestartEvidence implements AutoCloseable
     /** Inclusive event age limit; measured with a monotonic clock in production. */
     static final long RECENT_EVENT_MS = 15_000L;
 
-    private static final ThreadLocal<Function<String, String>> READ_EVIDENCE = new ThreadLocal<>();
+    private static final ThreadLocal<UnaryOperator<String>> READ_EVIDENCE = new ThreadLocal<>();
 
     private final LongSupplier clock;
     private final AtomicReference<Map<String, Event>> events =
@@ -108,8 +108,8 @@ public final class ProjectRestartEvidence implements AutoCloseable
     }
 
     /** Captures the only eligible names; an inner module's owner cannot widen the dispatch scope. */
-    static Function<String, String> forRead(String requestedProject, String settleProject,
-        Function<String, String> source)
+    static UnaryOperator<String> forRead(String requestedProject, String settleProject,
+        UnaryOperator<String> source)
     {
         return project -> {
             String reason = requestedProject == null || requestedProject.isEmpty()
@@ -137,14 +137,14 @@ public final class ProjectRestartEvidence implements AutoCloseable
      */
     public static Consumer<Runnable> propagateReadScope(Consumer<Runnable> host)
     {
-        Function<String, String> evidence = READ_EVIDENCE.get();
+        UnaryOperator<String> evidence = READ_EVIDENCE.get();
         return work -> host.accept(() -> withReadEvidence(evidence, () -> { work.run(); return null; }));
     }
 
     /** Binds captured evidence on the actual host thread, restoring any enclosing read on exit. */
-    static <T> T withReadEvidence(Function<String, String> evidence, Supplier<T> read)
+    static <T> T withReadEvidence(UnaryOperator<String> evidence, Supplier<T> read)
     {
-        Function<String, String> previous = READ_EVIDENCE.get();
+        UnaryOperator<String> previous = READ_EVIDENCE.get();
         READ_EVIDENCE.set(evidence);
         try
         {
@@ -158,9 +158,9 @@ public final class ProjectRestartEvidence implements AutoCloseable
     }
 
     /** The common classifier uses the dispatcher scope in inner catches, or the named project alone. */
-    static String inReadScope(String project, Function<String, String> fallback)
+    static String inReadScope(String project, UnaryOperator<String> fallback)
     {
-        Function<String, String> evidence = READ_EVIDENCE.get();
+        UnaryOperator<String> evidence = READ_EVIDENCE.get();
         return (evidence == null ? fallback : evidence).apply(project);
     }
 

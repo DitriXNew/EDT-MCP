@@ -11,8 +11,8 @@ import java.net.URI;
 import java.net.UnknownHostException;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.Optional;
 
 import org.eclipse.core.resources.IProject;
@@ -358,7 +358,7 @@ public class CreateLaunchConfigTool implements IMcpTool
             () -> createBoundAttach(projectName, applicationId, name, alias, url));
     }
 
-    static String withAttachCreationGuard(String projectName, Function<String, String> checkoutReloadCheck,
+    static String withAttachCreationGuard(String projectName, UnaryOperator<String> checkoutReloadCheck,
         Supplier<String> create)
     {
         if (!BranchBindingLock.tryLock())

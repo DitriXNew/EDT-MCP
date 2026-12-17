@@ -299,7 +299,7 @@ public class UseAlwaysSupportTest
         List<Plan> plans = new ArrayList<>();
         String err = UseAlwaysSupport.plan(form, attribute, requests, plans);
         assertNull(err, err);
-        UseAlwaysSupport.apply(form, attribute, plans);
+        UseAlwaysSupport.apply(form, plans);
     }
 
     private static String planError(Form form, FormAttribute attribute, String payload)

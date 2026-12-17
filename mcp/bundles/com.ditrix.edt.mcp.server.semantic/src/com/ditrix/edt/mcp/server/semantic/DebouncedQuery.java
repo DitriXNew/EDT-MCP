@@ -2,7 +2,7 @@
 package com.ditrix.edt.mcp.server.semantic;
 
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 
 /** Scheduler returns a cancellation handle; generations also guard stale completions. */
 final class DebouncedQuery {
@@ -14,7 +14,7 @@ final class DebouncedQuery {
     DebouncedQuery(Scheduler scheduler) { this.scheduler = scheduler; }
     long generation() { return generation.get(); }
     void reset() { cancel.run(); last = ""; generation.incrementAndGet(); }
-    void submit(String value, boolean selection, Consumer<Long> execute) {
+    void submit(String value, boolean selection, LongConsumer execute) {
         String query = value.strip();
         if (selection && (query.length() < 3 || query.equals(last))) { return; }
         cancel.run();

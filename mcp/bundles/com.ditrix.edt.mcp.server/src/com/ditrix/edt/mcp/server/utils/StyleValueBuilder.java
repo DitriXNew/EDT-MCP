@@ -294,10 +294,10 @@ public final class StyleValueBuilder
             return fontRebuildRefusal("font height " + Float.toString(height) //$NON-NLS-1$
                 + " is not a whole number in the supported range; the font writer takes an integer height"); //$NON-NLS-1$
         }
-        return validateFontScale(font, definition);
+        return validateFontScale(definition);
     }
 
-    private static String validateFontScale(Font font, FontDef definition)
+    private static String validateFontScale(FontDef definition)
     {
         if (definition.getScale() != 100)
         {

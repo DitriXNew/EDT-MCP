@@ -95,7 +95,7 @@ final class ChangedBaseReport
             applications.put("before", appsJson(before)); //$NON-NLS-1$
             applications.put("after", appsJson(after)); //$NON-NLS-1$
             result.put("applications", applications); //$NON-NLS-1$
-            warnings.addAll(adoptedWarnings(adopted, request, false));
+            warnings.addAll(adoptedWarnings(adopted, request));
             warnings.addAll(applicationWarnings(extension, before, after, true));
             result.put("next", nextSteps(request, adopted)); //$NON-NLS-1$
             result.put(McpKeys.MESSAGE, THE_BASE_PROJECT_OF + extension + "' is now '" + base + "'."); //$NON-NLS-1$ //$NON-NLS-2$

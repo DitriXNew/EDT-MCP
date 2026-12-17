@@ -49,12 +49,12 @@ final class DcsXmlMutation
                 + "could not re-serialize the imported schema for its loss check: " //$NON-NLS-1$
                 + serialized.error());
         }
-        verifyXmlRoundTrip(request, xml.submitted(), serialized);
+        verifyXmlRoundTrip(xml.submitted(), serialized);
         return new WriteOutcome(DcsHash.compute(attachedSchema), content.contentFqn(),
             null, false, DcsReadProjection.schemaCounts(attachedSchema));
     }
 
-    private static void verifyXmlRoundTrip(WriteOperation request, String detachedSubmittedXml, DcsXmlCodec.XmlResult serialized)
+    private static void verifyXmlRoundTrip(String detachedSubmittedXml, DcsXmlCodec.XmlResult serialized)
     {
         String missing;
         try
