@@ -21,6 +21,9 @@ import com.ditrix.edt.mcp.server.utils.PrefixRename;
 
 public final class CloneSetProblems
 {
+    private static final String CHOOSE_ANOTHER_TO_PREFIX_OR = "Choose another toPrefix, or leave this object out of fqns.";
+    private static final String CANNOT_CLONE_THE_SET = "Cannot clone the set: ";
+
     private CloneSetProblems() { }
 
     /** The refusal for references the destination lacks, with the source objects that would close the gap. */
@@ -62,10 +65,10 @@ public final class CloneSetProblems
         {
             return null;
         }
-        return message.replace("Choose another newName.", "Choose another toPrefix, or leave this object out of fqns.")
-            .replace("Pass a newName that is unused there.", "Choose another toPrefix, or leave this object out of fqns.")
+        return message.replace("Choose another newName.", CHOOSE_ANOTHER_TO_PREFIX_OR)
+            .replace("Pass a newName that is unused there.", CHOOSE_ANOTHER_TO_PREFIX_OR)
             .replace("Pass a newName that is not a session parameter name.",
-                "Choose another toPrefix, or leave this object out of fqns.");
+                CHOOSE_ANOTHER_TO_PREFIX_OR);
     }
 
     static MetadataClonePlan.Refusal missingRefusal(Captured captured, List<String> missing,
@@ -103,16 +106,16 @@ public final class CloneSetProblems
         MetadataClonePlan.Refusal refusal = MetadataClonePlan.Refusal.in(e);
         if (refusal instanceof SetMissingReferences missing)
         {
-            return ToolResult.error("Cannot clone the set: " + missing.getMessage())
+            return ToolResult.error(CANNOT_CLONE_THE_SET + missing.getMessage())
                 .put("missingReferences", missing.references).put("addToSet", missing.addToSet).toJson();
         }
         if (refusal != null)
         {
-            return ToolResult.error("Cannot clone the set: " + refusal.getMessage()).toJson();
+            return ToolResult.error(CANNOT_CLONE_THE_SET + refusal.getMessage()).toJson();
         }
         if (e instanceof IllegalArgumentException)
         {
-            return ToolResult.error("Cannot clone the set: " + e.getMessage()).toJson();
+            return ToolResult.error(CANNOT_CLONE_THE_SET + e.getMessage()).toJson();
         }
         return ToolResult.error("Cannot preview the set: "
             + CloneProblems.withoutTrailingPunctuation(unwrapCauseMessage(e))

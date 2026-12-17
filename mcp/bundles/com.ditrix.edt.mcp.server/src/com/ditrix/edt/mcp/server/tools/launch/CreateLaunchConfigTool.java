@@ -62,6 +62,10 @@ import com.e1c.g5.dt.applications.IApplicationManager;
  */
 public class CreateLaunchConfigTool implements IMcpTool
 {
+    private static final String ATTACH = "attach"; //$NON-NLS-1$
+    private static final String DEBUG_SERVER_URL = "debugServerUrl"; //$NON-NLS-1$
+    private static final String INFOBASE_ALIAS = "infobaseAlias"; //$NON-NLS-1$
+
     public static final String NAME = "create_launch_config"; //$NON-NLS-1$
 
     /** Param/output key: client kind selector (thin/thick/web). */
@@ -152,9 +156,9 @@ public class CreateLaunchConfigTool implements IMcpTool
                 true)
             .enumProperty(KEY_CLIENT_TYPE,
                 "Client kind: thin (default), thick, web, or attach.", //$NON-NLS-1$
-                "thin", KEY_THICK, "web", "attach") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("debugServerUrl", "Explicit local HTTP debug server URL for attach.")
-            .stringProperty("infobaseAlias", "Exact debug alias of the selected infobase for attach.")
+                "thin", KEY_THICK, "web", ATTACH) //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty(DEBUG_SERVER_URL, "Explicit local HTTP debug server URL for attach.")
+            .stringProperty(INFOBASE_ALIAS, "Exact debug alias of the selected infobase for attach.")
             .stringProperty("name", //$NON-NLS-1$
                 "Config name; default '<Project> Thin|Thick|Web Client', uniquified. " //$NON-NLS-1$
                 + "If a config with this name already exists the call is rejected.") //$NON-NLS-1$
@@ -176,12 +180,12 @@ public class CreateLaunchConfigTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("action", "Always 'created' on success.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty(McpKeys.ACTION, "Always 'created' on success.") //$NON-NLS-1$
             .stringProperty("name", "Exact name of the created launch configuration.") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("project", "Project the configuration targets.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty(McpKeys.PROJECT, "Project the configuration targets.") //$NON-NLS-1$
             .stringProperty(KEY_CLIENT_TYPE, "Client kind: thin, thick, web, or attach.")
-            .stringProperty("debugServerUrl", "Saved debug server URL for attach.")
-            .stringProperty("infobaseAlias", "Saved infobase debug alias for attach.") //$NON-NLS-1$
+            .stringProperty(DEBUG_SERVER_URL, "Saved debug server URL for attach.")
+            .stringProperty(INFOBASE_ALIAS, "Saved infobase debug alias for attach.") //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
                 "Application ID stored in the config (real IApplicationManager id).") //$NON-NLS-1$
             .stringProperty("type", "Launch configuration type id.") //$NON-NLS-1$ //$NON-NLS-2$
@@ -216,11 +220,11 @@ public class CreateLaunchConfigTool implements IMcpTool
         String clientTypeParam = JsonUtils.extractStringArgument(params, KEY_CLIENT_TYPE);
         String nameParam = JsonUtils.extractStringArgument(params, "name"); //$NON-NLS-1$
         String applicationIdParam = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
-        if ("attach".equalsIgnoreCase(clientTypeParam))
+        if (ATTACH.equalsIgnoreCase(clientTypeParam))
         {
             return createAttach(params, projectName, applicationIdParam, nameParam);
         }
-        if (params.containsKey("debugServerUrl") || params.containsKey("infobaseAlias"))
+        if (params.containsKey(DEBUG_SERVER_URL) || params.containsKey(INFOBASE_ALIAS))
         {
             return ToolResult.error("debugServerUrl and infobaseAlias require clientType=attach.").toJson();
         }
@@ -301,9 +305,9 @@ public class CreateLaunchConfigTool implements IMcpTool
             ILaunchConfiguration saved = wc.doSave();
 
             ToolResult result = ToolResult.success()
-                .put("action", "created") //$NON-NLS-1$ //$NON-NLS-2$
+                .put(McpKeys.ACTION, "created") //$NON-NLS-1$
                 .put("name", saved.getName()) //$NON-NLS-1$
-                .put("project", projectName) //$NON-NLS-1$
+                .put(McpKeys.PROJECT, projectName)
                 .put(KEY_CLIENT_TYPE, clientType)
                 .put(McpKeys.APPLICATION_ID, effectiveApplicationId)
                 .put("type", LaunchConfigUtils.LAUNCH_CONFIG_TYPE_ID) //$NON-NLS-1$
@@ -344,8 +348,8 @@ public class CreateLaunchConfigTool implements IMcpTool
         {
             return ToolResult.error("Attach requires explicit name and applicationId and accepts no testing options.").toJson();
         }
-        String alias = JsonUtils.extractStringArgument(params, "infobaseAlias");
-        String url = JsonUtils.extractStringArgument(params, "debugServerUrl");
+        String alias = JsonUtils.extractStringArgument(params, INFOBASE_ALIAS);
+        String url = JsonUtils.extractStringArgument(params, DEBUG_SERVER_URL);
         if (alias == null || alias.isBlank() || !validLocalDebugUrl(url))
         {
             return ToolResult.error("Attach requires infobaseAlias and a loopback HTTP debug server URL with an explicit port.").toJson();
@@ -413,10 +417,10 @@ public class CreateLaunchConfigTool implements IMcpTool
                 wc.setAttribute(LaunchConfigUtils.ATTR_MCP_MANAGED_ATTACH, true);
                 wc.setMappedResources(new IProject[] {resolved.project});
                 ILaunchConfiguration saved = wc.doSave();
-                return ToolResult.success().put("action", "created").put("name", saved.getName())
-                    .put("project", projectName).put(McpKeys.APPLICATION_ID, applicationId)
-                    .put(KEY_CLIENT_TYPE, "attach").put("type", LaunchConfigUtils.TYPE_REMOTE_RUNTIME)
-                    .put("infobaseAlias", alias).put("debugServerUrl", url).toJson();
+                return ToolResult.success().put(McpKeys.ACTION, "created").put("name", saved.getName())
+                    .put(McpKeys.PROJECT, projectName).put(McpKeys.APPLICATION_ID, applicationId)
+                    .put(KEY_CLIENT_TYPE, ATTACH).put("type", LaunchConfigUtils.TYPE_REMOTE_RUNTIME)
+                    .put(INFOBASE_ALIAS, alias).put(DEBUG_SERVER_URL, url).toJson();
             }
             catch (CoreException e)
             {

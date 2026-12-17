@@ -31,6 +31,18 @@ import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
  */
 public final class ToolSettingsService implements ToolPolicy // NOSONAR intentional singleton (Eclipse service / getInstance); a single instance is by design
 {
+    private static final String STOP_PROFILING = "stop_profiling"; //$NON-NLS-1$
+    private static final String DEBUG_STATUS = "debug_status"; //$NON-NLS-1$
+    private static final String EVALUATE_EXPRESSION = "evaluate_expression"; //$NON-NLS-1$
+    private static final String GET_PROFILING_RESULTS = "get_profiling_results"; //$NON-NLS-1$
+    private static final String GET_VARIABLES = "get_variables"; //$NON-NLS-1$
+    private static final String LIST_BREAKPOINTS = "list_breakpoints"; //$NON-NLS-1$
+    private static final String REMOVE_BREAKPOINT = "remove_breakpoint"; //$NON-NLS-1$
+    private static final String RESUME = "resume"; //$NON-NLS-1$
+    private static final String SET_BREAKPOINT = "set_breakpoint"; //$NON-NLS-1$
+    private static final String START_PROFILING = "start_profiling"; //$NON-NLS-1$
+    private static final String WAIT_FOR_BREAK = "wait_for_break"; //$NON-NLS-1$
+
     private static final Set<String> STORED_PROFILE_V1_ADDITIONS = Set.of(
         "git"); //$NON-NLS-1$
 
@@ -44,17 +56,17 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
         "adopt_metadata_object", //$NON-NLS-1$
         "build_external_objects", //$NON-NLS-1$
         "set_infobase_credentials", //$NON-NLS-1$
-        "stop_profiling", //$NON-NLS-1$
+        STOP_PROFILING,
         "get_outgoing_structures"); //$NON-NLS-1$
 
     private static final Set<String> CODE_REVIEW_V4_ADDITIONS = Set.of(
         "adopt_metadata_object", //$NON-NLS-1$
         "build_external_objects", //$NON-NLS-1$
         "set_infobase_credentials", //$NON-NLS-1$
-        "stop_profiling"); //$NON-NLS-1$
+        STOP_PROFILING);
 
     private static final Set<String> DEVELOPMENT_V4_ADDITIONS = Set.of(
-        "stop_profiling"); //$NON-NLS-1$
+        STOP_PROFILING);
 
     private static final Set<String> NO_DEBUG_V6_ADDITIONS = Set.of(
         "set_error_breakpoint"); //$NON-NLS-1$
@@ -210,63 +222,63 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
      * {@code launch}, and retired tools are irrelevant to the current selection.
      */
     static final Set<String> ANALYSIS_ONLY_RECOGNITION_SHAPE = Set.of(
-        "debug_status", //$NON-NLS-1$
-        "evaluate_expression", //$NON-NLS-1$
+        DEBUG_STATUS,
+        EVALUATE_EXPRESSION,
         "get_applications", //$NON-NLS-1$
         "get_form_screenshot", //$NON-NLS-1$
         "get_method_call_hierarchy", //$NON-NLS-1$
         "get_module_structure", //$NON-NLS-1$
-        "get_profiling_results", //$NON-NLS-1$
+        GET_PROFILING_RESULTS,
         "get_symbol_info", //$NON-NLS-1$
-        "get_variables", //$NON-NLS-1$
+        GET_VARIABLES,
         "go_to_definition", //$NON-NLS-1$
-        "list_breakpoints", //$NON-NLS-1$
+        LIST_BREAKPOINTS,
         "list_modules", //$NON-NLS-1$
         "read_method_source", //$NON-NLS-1$
         "read_module_source", //$NON-NLS-1$
-        "remove_breakpoint", //$NON-NLS-1$
+        REMOVE_BREAKPOINT,
         "rename_metadata_object", //$NON-NLS-1$
-        "resume", //$NON-NLS-1$
+        RESUME,
         "run_yaxunit_tests", //$NON-NLS-1$
         "search_in_code", //$NON-NLS-1$
-        "set_breakpoint", //$NON-NLS-1$
-        "start_profiling", //$NON-NLS-1$
+        SET_BREAKPOINT,
+        START_PROFILING,
         "step", //$NON-NLS-1$
         "update_database", //$NON-NLS-1$
         "validate_query", //$NON-NLS-1$
-        "wait_for_break", //$NON-NLS-1$
+        WAIT_FOR_BREAK,
         "write_module_source"); //$NON-NLS-1$
 
     static final Set<String> CODE_REVIEW_RECOGNITION_SHAPE = Set.of(
-        "debug_status", //$NON-NLS-1$
-        "evaluate_expression", //$NON-NLS-1$
+        DEBUG_STATUS,
+        EVALUATE_EXPRESSION,
         "get_applications", //$NON-NLS-1$
-        "get_profiling_results", //$NON-NLS-1$
-        "get_variables", //$NON-NLS-1$
-        "list_breakpoints", //$NON-NLS-1$
-        "remove_breakpoint", //$NON-NLS-1$
+        GET_PROFILING_RESULTS,
+        GET_VARIABLES,
+        LIST_BREAKPOINTS,
+        REMOVE_BREAKPOINT,
         "rename_metadata_object", //$NON-NLS-1$
-        "resume", //$NON-NLS-1$
+        RESUME,
         "run_yaxunit_tests", //$NON-NLS-1$
-        "set_breakpoint", //$NON-NLS-1$
-        "start_profiling", //$NON-NLS-1$
+        SET_BREAKPOINT,
+        START_PROFILING,
         "step", //$NON-NLS-1$
         "update_database", //$NON-NLS-1$
-        "wait_for_break", //$NON-NLS-1$
+        WAIT_FOR_BREAK,
         "write_module_source"); //$NON-NLS-1$
 
     static final Set<String> DEVELOPMENT_RECOGNITION_SHAPE = Set.of(
-        "debug_status", //$NON-NLS-1$
-        "evaluate_expression", //$NON-NLS-1$
-        "get_profiling_results", //$NON-NLS-1$
-        "get_variables", //$NON-NLS-1$
-        "list_breakpoints", //$NON-NLS-1$
-        "remove_breakpoint", //$NON-NLS-1$
-        "resume", //$NON-NLS-1$
-        "set_breakpoint", //$NON-NLS-1$
-        "start_profiling", //$NON-NLS-1$
+        DEBUG_STATUS,
+        EVALUATE_EXPRESSION,
+        GET_PROFILING_RESULTS,
+        GET_VARIABLES,
+        LIST_BREAKPOINTS,
+        REMOVE_BREAKPOINT,
+        RESUME,
+        SET_BREAKPOINT,
+        START_PROFILING,
         "step", //$NON-NLS-1$
-        "wait_for_break"); //$NON-NLS-1$
+        WAIT_FOR_BREAK);
 
     private static final ToolSettingsService INSTANCE = new ToolSettingsService();
 

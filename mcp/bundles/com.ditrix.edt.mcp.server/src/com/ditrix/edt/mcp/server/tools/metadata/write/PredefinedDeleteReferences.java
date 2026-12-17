@@ -29,6 +29,8 @@ import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
 /** Read-only incoming-reference scan for a predefined item and the descendants it would remove. */
 public final class PredefinedDeleteReferences
 {
+    private static final String REFERENCE = "reference"; //$NON-NLS-1$
+
 
     private PredefinedDeleteReferences() {}
 
@@ -170,7 +172,7 @@ public final class PredefinedDeleteReferences
                 continue;
             }
             Map<String, Object> row = describePredefinedReferenceInfo(item, info);
-            String key = row.get("referencingObject") + ":" + row.get("reference") + ":" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String key = row.get("referencingObject") + ":" + row.get(REFERENCE) + ":" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + row.get("line"); //$NON-NLS-1$
             if (seen.add(key))
             {
@@ -259,12 +261,12 @@ public final class PredefinedDeleteReferences
         }
         if (info.isBslReference)
         {
-            map.put("reference", "BSL code"); //$NON-NLS-1$ //$NON-NLS-2$
+            map.put(REFERENCE, "BSL code"); //$NON-NLS-1$
             map.put("line", info.line); //$NON-NLS-1$
         }
         else if (info.feature != null && !info.feature.isEmpty())
         {
-            map.put("reference", info.feature); //$NON-NLS-1$
+            map.put(REFERENCE, info.feature);
         }
         map.put("targetObject", item.getName()); //$NON-NLS-1$
         return map;

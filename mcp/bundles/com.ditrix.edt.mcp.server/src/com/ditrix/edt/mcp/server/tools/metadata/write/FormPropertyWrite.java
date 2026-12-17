@@ -28,6 +28,8 @@ import com.google.gson.JsonObject;
 
 final class FormPropertyWrite
 {
+    private static final String EXT_INFO = "extInfo"; //$NON-NLS-1$
+
     private final ModifyMetadataService service;
 
     FormPropertyWrite(ModifyMetadataService service)
@@ -123,7 +125,7 @@ final class FormPropertyWrite
                 applied.add(hc.change.featureName());
                 if (FormItemPairing.syncExtInfoAfter(hc, formModel, target, removedHandlers, initializedDefaults))
                 {
-                    applied.add("extInfo"); //$NON-NLS-1$
+                    applied.add(EXT_INFO);
                 }
                 mainFlagWritten = mainFlagWritten || FormItemPairing.decidesFormExtInfo(hc);
                 itemKindWritten = itemKindWritten || FormItemPairing.writesItemKind(hc);
@@ -164,9 +166,9 @@ final class FormPropertyWrite
                     FormRootExtInfo.demoteOtherMainAttributes(formModel, target));
             }
             if (FormRootExtInfo.syncFormExtInfo(formModel) != null
-                && !applied.contains("extInfo")) //$NON-NLS-1$
+                && !applied.contains(EXT_INFO))
             {
-                applied.add("extInfo"); //$NON-NLS-1$
+                applied.add(EXT_INFO);
             }
         }
 

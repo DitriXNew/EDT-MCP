@@ -23,6 +23,8 @@ import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
  */
 public class PlatformDocumentationService
 {
+    private static final String TYPES = "types"; //$NON-NLS-1$
+
     /**
      * Whether a rendered doc is the soft "not found" banner (it begins
      * {@code "Error: <kind> not found: <name>"} followed by an available-items
@@ -137,19 +139,19 @@ public class PlatformDocumentationService
         switch (index.missReason())
         {
         case DOCUMENTS_NOTHING:
-            return index.buildNotFoundBanner("No documentation for type set: ", typeName, "types", //$NON-NLS-1$ //$NON-NLS-2$
+            return index.buildNotFoundBanner("No documentation for type set: ", typeName, TYPES, //$NON-NLS-1$
                 "A TYPE SET unions other types and declares no members of its own, so the platform " //$NON-NLS-1$
                     + "documents nothing for it. Ask for one of the type sets it unions " //$NON-NLS-1$
                     + "(CatalogRef, DocumentRef, EnumRef, ...) or for the concrete platform type."); //$NON-NLS-1$
         case TARGET_UNRESOLVED:
             return index.buildNotFoundBanner("Documentation unavailable for type set: ", typeName, //$NON-NLS-1$
-                "types", //$NON-NLS-1$
+                TYPES,
                 "The platform publishes this type set and names the generic type that documents it, " //$NON-NLS-1$
                     + "but that type could not be resolved in this platform version's model - which " //$NON-NLS-1$
                     + "usually means the model is not fully loaded yet. Retry; if it persists, ask " //$NON-NLS-1$
                     + "for the concrete platform type instead."); //$NON-NLS-1$
         default:
-            return index.buildNotFoundBanner("Type not found: ", typeName, "types", //$NON-NLS-1$ //$NON-NLS-2$
+            return index.buildNotFoundBanner("Type not found: ", typeName, TYPES, //$NON-NLS-1$
                 "Names are matched exactly (case-insensitive) against the platform type names, in " //$NON-NLS-1$
                     + "English or Russian. An object of your own configuration is not a platform " //$NON-NLS-1$
                     + "type - use get_metadata_details for that; for a global built-in function " //$NON-NLS-1$

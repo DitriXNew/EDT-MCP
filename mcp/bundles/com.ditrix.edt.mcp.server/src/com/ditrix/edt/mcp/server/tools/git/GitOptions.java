@@ -12,6 +12,8 @@ import java.util.Set;
 /** Blocked options, short option clusters and file-taking flags shared by the parser and operand checks. */
 final class GitOptions
 {
+    private static final String COMMIT = "commit"; //$NON-NLS-1$
+
     private GitOptions()
     {
     }
@@ -76,7 +78,7 @@ final class GitOptions
         throws GitCommand.CommandRejectedException
     {
         if (clusterCarries(token, 'F', subcommand)
-            || ("commit".equals(subcommand) && clusterCarries(token, 't', subcommand)))
+            || (COMMIT.equals(subcommand) && clusterCarries(token, 't', subcommand)))
         {
             throw new GitCommand.CommandRejectedException("This command carries '-F' (or 'commit -t'), " //$NON-NLS-1$
                 + "which reads the message or its template from a FILE and would copy a file " //$NON-NLS-1$
@@ -126,7 +128,7 @@ final class GitOptions
         "log", "O", //$NON-NLS-1$ //$NON-NLS-2$
         "show", "O", //$NON-NLS-1$ //$NON-NLS-2$
         "blame", "S", //$NON-NLS-1$ //$NON-NLS-2$
-        "commit", "Ft", //$NON-NLS-1$ //$NON-NLS-2$
+        COMMIT, "Ft", //$NON-NLS-1$
         "tag", "F", //$NON-NLS-1$ //$NON-NLS-2$
         "merge", "F", //$NON-NLS-1$ //$NON-NLS-2$
         "ls-files", "X"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -145,7 +147,7 @@ final class GitOptions
         "diff", "SGlU", //$NON-NLS-1$ //$NON-NLS-2$
         "log", "SGLnU", //$NON-NLS-1$ //$NON-NLS-2$
         "show", "SGU", //$NON-NLS-1$ //$NON-NLS-2$
-        "commit", "mcCuSt", //$NON-NLS-1$ //$NON-NLS-2$
+        COMMIT, "mcCuSt", //$NON-NLS-1$
         "tag", "mnu", //$NON-NLS-1$ //$NON-NLS-2$
         "merge", "mXS", //$NON-NLS-1$ //$NON-NLS-2$
         "pull", "XSjor", //$NON-NLS-1$ //$NON-NLS-2$

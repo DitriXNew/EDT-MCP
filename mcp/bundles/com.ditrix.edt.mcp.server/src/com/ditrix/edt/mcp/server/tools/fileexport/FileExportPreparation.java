@@ -29,6 +29,8 @@ import com.e1c.g5.dt.applications.IApplicationManager;
 /** Prepares the application under a bounded wait with port conflict attribution. */
 final class FileExportPreparation
 {
+    private static final String PREPARING_APPLICATION = "Preparing application '"; //$NON-NLS-1$
+
     private FileExportPreparation()
     {
     }
@@ -49,7 +51,7 @@ final class FileExportPreparation
     static void prepare(IProject project, IApplication application, String applicationId,
         IApplicationManager manager, ProgressReporter progress) throws InterruptedException
     {
-        progress.add("Preparing application '" + applicationId //$NON-NLS-1$
+        progress.add(PREPARING_APPLICATION + applicationId
             + "' (starting its server if needed, connecting the project)."); //$NON-NLS-1$
         // No shell and so no UI-thread wait under the lock: prepare never reads one, and EDT's
         // own export command passes an empty context too.
@@ -120,11 +122,11 @@ final class FileExportPreparation
             case INTERRUPTED:
                 throw new InterruptedException("cancelled while preparing the application"); //$NON-NLS-1$
             case TIMED_OUT:
-                throw new IllegalStateException("Preparing application '" + applicationId //$NON-NLS-1$
+                throw new IllegalStateException(PREPARING_APPLICATION + applicationId
                     + "' did not finish within " + seconds(timeout) + " and may still be running in " //$NON-NLS-1$ //$NON-NLS-2$
                     + "EDT. Nothing was exported. Check the server in EDT's Servers view, then retry."); //$NON-NLS-1$
             default:
-                throw new IllegalStateException("Preparing application '" + applicationId //$NON-NLS-1$
+                throw new IllegalStateException(PREPARING_APPLICATION + applicationId
                     + "' never started (EDT's job queue did not run it). Nothing was exported; " //$NON-NLS-1$
                     + "retrying is safe."); //$NON-NLS-1$
         }

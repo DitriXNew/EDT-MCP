@@ -29,6 +29,8 @@ import com.ditrix.edt.mcp.server.tools.extension.RestartChecks.Settled;
 
 final class ChangedBaseReport
 {
+    private static final String THE_BASE_PROJECT_OF = "The base project of '"; //$NON-NLS-1$
+
     private ChangedBaseReport() { }
 
     private static final String PENDING = "pending"; //$NON-NLS-1$
@@ -51,7 +53,7 @@ final class ChangedBaseReport
         keepUnlessOver(seen, platform, extension, wait);
         if (restart.hasFailed())
         {
-            return ToolResult.errorAfterMutation("The base project of '" + extension + "' was changed to '" + base //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.errorAfterMutation(THE_BASE_PROJECT_OF + extension + "' was changed to '" + base //$NON-NLS-1$
                 + "', but EDT's restart of the project failed: " + restart.failure() + ". Run clean_project on '" //$NON-NLS-1$ //$NON-NLS-2$
                 + extension + "' and check list_projects.").toJson(); //$NON-NLS-1$
         }
@@ -96,7 +98,7 @@ final class ChangedBaseReport
             warnings.addAll(adoptedWarnings(adopted, request, false));
             warnings.addAll(applicationWarnings(extension, before, after, true));
             result.put("next", nextSteps(request, adopted)); //$NON-NLS-1$
-            result.put(McpKeys.MESSAGE, "The base project of '" + extension + "' is now '" + base + "'."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            result.put(McpKeys.MESSAGE, THE_BASE_PROJECT_OF + extension + "' is now '" + base + "'."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         else
         {
@@ -104,7 +106,7 @@ final class ChangedBaseReport
             result.put("applications", Map.of("before", appsJson(before))); //$NON-NLS-1$ //$NON-NLS-2$
             result.put("next", List.of("list_projects until '" + extension + "' is ready, then get_project_errors " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "for it. Do not call " + NAME + " again.")); //$NON-NLS-1$ //$NON-NLS-2$
-            result.put(McpKeys.MESSAGE, "The base project of '" + extension + "' is changed to '" + base //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            result.put(McpKeys.MESSAGE, THE_BASE_PROJECT_OF + extension + "' is changed to '" + base //$NON-NLS-1$
                 + "' but EDT is still restarting it: do not call again; wait until list_projects shows '" //$NON-NLS-1$
                 + extension + "' ready."); //$NON-NLS-1$
         }

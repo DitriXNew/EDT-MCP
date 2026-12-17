@@ -37,6 +37,9 @@ import com.ditrix.edt.mcp.server.utils.compare.SlotHandback;
 /** Owns the handover, cancellation and final report of one background comparison. */
 final class ComparisonJob
 {
+    private static final String AGAIN = " again."; //$NON-NLS-1$
+    private static final String COMPARISON = "Comparison '"; //$NON-NLS-1$
+
     private final Backend backend;
     private final BackgroundJobs jobs;
     private final long pollIntervalMs;
@@ -211,7 +214,7 @@ final class ComparisonJob
         if (!progress.tryCommit())
         {
             throw new ComparisonException("The comparison job ended before it reached EDT, so " //$NON-NLS-1$
-                + "nothing was started. Call " + NAME + " again."); //$NON-NLS-1$ //$NON-NLS-2$
+                + "nothing was started. Call " + NAME + AGAIN); //$NON-NLS-1$
         }
 
         if (launch.claimPendingStop())
@@ -310,7 +313,7 @@ final class ComparisonJob
                 ? "it had just finished when the cancellation was honoured, so its report was " //$NON-NLS-1$
                     + "not returned." //$NON-NLS-1$
                 : conclusion.detail();
-            throw new ComparisonException("Comparison '" + id + "' was cancelled: " + because //$NON-NLS-1$ //$NON-NLS-2$
+            throw new ComparisonException(COMPARISON + id + "' was cancelled: " + because //$NON-NLS-1$
                 + ' ' + handback.sentence() + " Start " + NAME + " again when you want one."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return describeEnding(id, launch, conclusion, handback);
@@ -332,19 +335,19 @@ final class ComparisonJob
                     return "**Cancelled:** comparison `" + id + "` was stopped before it " //$NON-NLS-1$ //$NON-NLS-2$
                         + "finished. " + conclusion.detail() + ' ' + handback.sentence(); //$NON-NLS-1$
                 }
-                throw new ComparisonException("Comparison '" + id + "' can no longer be read: " //$NON-NLS-1$ //$NON-NLS-2$
+                throw new ComparisonException(COMPARISON + id + "' can no longer be read: " //$NON-NLS-1$
                     + conclusion.detail() + " Nobody asked this job to stop, so the comparison " //$NON-NLS-1$
                     + "was ended outside it - in the workbench, through releaseComparisonId, or " //$NON-NLS-1$
                     + "by the idle sweep. " + handback.sentence() + " Start " + NAME //$NON-NLS-1$ //$NON-NLS-2$
-                    + " again."); //$NON-NLS-1$
+                    + AGAIN);
             case CANCELLED:
                 return "**Cancelled:** comparison `" + id + "` was stopped before it finished. " //$NON-NLS-1$ //$NON-NLS-2$
                     + conclusion.detail() + ' ' + handback.sentence();
             case FAILED:
-                throw new ComparisonException("Comparison '" + id + "' failed: " //$NON-NLS-1$ //$NON-NLS-2$
+                throw new ComparisonException(COMPARISON + id + "' failed: " //$NON-NLS-1$
                     + conclusion.detail() + ". " + handback.sentence() //$NON-NLS-1$
                     + " Check the revisions with list_git_branches and the project state with " //$NON-NLS-1$
-                    + "get_project_errors, then start " + NAME + " again."); //$NON-NLS-1$ //$NON-NLS-2$
+                    + "get_project_errors, then start " + NAME + AGAIN); //$NON-NLS-1$
             case NEVER_STARTED:
                 // NOT a failure, and this is the one ending where saying "it did not happen"
                 // would be the same defect the rest of this class is about, only mirrored. What
@@ -380,17 +383,17 @@ final class ComparisonJob
     {
         if (conclusion.kind() == Conclusion.Kind.UNREADABLE)
         {
-            return new ComparisonException("Comparison '" + id + "' could not be read: EDT " //$NON-NLS-1$ //$NON-NLS-2$
+            return new ComparisonException(COMPARISON + id + "' could not be read: EDT " //$NON-NLS-1$
                 + "gave no status for " + MAX_UNREADABLE_TICKS + " polls in a row (" //$NON-NLS-1$ //$NON-NLS-2$
                 + conclusion.detail() + "). " + handback.sentence() //$NON-NLS-1$
                 + " Check the EDT error log for the failure that was logged, then start " //$NON-NLS-1$
-                + NAME + " again."); //$NON-NLS-1$
+                + NAME + AGAIN);
         }
-        return new ComparisonException("Comparison '" + id + "' did not finish within " //$NON-NLS-1$ //$NON-NLS-2$
+        return new ComparisonException(COMPARISON + id + "' did not finish within " //$NON-NLS-1$
             + TimeUnit.MILLISECONDS.toMinutes(JOB_TIMEOUT_MS) + " minutes. " //$NON-NLS-1$
             + handback.sentence()
             + " Narrow the comparison with scope, or check EDT for a stuck background " //$NON-NLS-1$
-            + "task, and start " + NAME + " again."); //$NON-NLS-1$ //$NON-NLS-2$
+            + "task, and start " + NAME + AGAIN); //$NON-NLS-1$
     }
 
     /**
@@ -491,7 +494,7 @@ final class ComparisonJob
         }
         if (!launch.claimPendingStop())
         {
-            return CommittedCancellation.stopInitiated("Comparison '" + id + "' was started " //$NON-NLS-1$ //$NON-NLS-2$
+            return CommittedCancellation.stopInitiated(COMPARISON + id + "' was started " //$NON-NLS-1$
                 + "just as this cancellation arrived, and the stop was already taken. Confirm " //$NON-NLS-1$
                 + "with get_job_status.", null); //$NON-NLS-1$
         }
