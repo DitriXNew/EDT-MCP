@@ -117,18 +117,17 @@ public final class CloneSetRewrites
             String outputHash = MetadataClonePlan.bytesHash(rewritten);
             filePlans.put(path, new NativeMetadataClone.FilePlan(planned, outputHash));
             List<PrefixRename.Occurrence> found = rename.scan(new String(bytes, StandardCharsets.UTF_8));
-            if (found.isEmpty())
+            if (!found.isEmpty())
             {
-                continue;
+                captured.moduleFiles++;
+                captured.moduleTokens += found.size();
+                JsonObject entry = new JsonObject();
+                entry.addProperty("file", path);
+                entry.addProperty("tokens", found.size());
+                captured.moduleRewrites.add(entry);
+                captured.fingerprint.append("rewrite:").append(path).append('=').append(outputHash).append('\n');
+                addUnmatched(captured, found, knownNames, path, 1);
             }
-            captured.moduleFiles++;
-            captured.moduleTokens += found.size();
-            JsonObject entry = new JsonObject();
-            entry.addProperty("file", path);
-            entry.addProperty("tokens", found.size());
-            captured.moduleRewrites.add(entry);
-            captured.fingerprint.append("rewrite:").append(path).append('=').append(outputHash).append('\n');
-            addUnmatched(captured, found, knownNames, path, 1);
         }
     }
 

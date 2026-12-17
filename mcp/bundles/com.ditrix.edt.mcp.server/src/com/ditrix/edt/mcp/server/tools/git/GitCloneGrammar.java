@@ -90,14 +90,15 @@ final class GitCloneGrammar
             if (endOfOptions || !token.startsWith("-") || "-".equals(token)) //$NON-NLS-1$ //$NON-NLS-2$
             {
                 operands.add(Integer.valueOf(i));
-                continue;
             }
-            if ("--".equals(token)) //$NON-NLS-1$
+            else if ("--".equals(token)) //$NON-NLS-1$
             {
                 endOfOptions = true;
-                continue;
             }
-            i = token.startsWith("--") ? checkLongOption(token, args, i) : checkCloneCluster(token, args, i); //$NON-NLS-1$
+            else
+            {
+                i = token.startsWith("--") ? checkLongOption(token, args, i) : checkCloneCluster(token, args, i); //$NON-NLS-1$
+            }
         }
         if (operands.size() != 2)
         {

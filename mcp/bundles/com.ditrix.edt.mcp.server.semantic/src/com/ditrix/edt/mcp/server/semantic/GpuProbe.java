@@ -108,14 +108,15 @@ final class GpuProbe {
                     // DXGI_ADAPTER_DESC1: WCHAR[128], four UINTs, three SIZE_Ts, LUID, Flags.
                     var desc = new Memory(512);
                     desc.clear();
-                    if (method(adapter, 10).invokeInt(new Object[] { adapter, desc }) < 0) { continue; }
-                    int sizes = 256 + 16;
-                    long vram = Native.POINTER_SIZE == 8 ? desc.getLong(sizes) : desc.getInt(sizes) & 0xffffffffL;
-                    int flags = desc.getInt(sizes + 3L * Native.POINTER_SIZE + 8);
-                    boolean software = (flags & 2) != 0;
-                    boolean supported = !software && d3d12 != null
-                        && d3d12.invokeInt(new Object[] { adapter, 0xb000, device, null }) >= 0;
-                    result.add(new Adapter(desc.getWideString(0), vram, software, supported));
+                    if (method(adapter, 10).invokeInt(new Object[] { adapter, desc }) >= 0) {
+                        int sizes = 256 + 16;
+                        long vram = Native.POINTER_SIZE == 8 ? desc.getLong(sizes) : desc.getInt(sizes) & 0xffffffffL;
+                        int flags = desc.getInt(sizes + 3L * Native.POINTER_SIZE + 8);
+                        boolean software = (flags & 2) != 0;
+                        boolean supported = !software && d3d12 != null
+                            && d3d12.invokeInt(new Object[] { adapter, 0xb000, device, null }) >= 0;
+                        result.add(new Adapter(desc.getWideString(0), vram, software, supported));
+                    }
                 } finally { release(adapter); }
             }
         } finally { release(factory); }

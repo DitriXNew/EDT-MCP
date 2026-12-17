@@ -148,22 +148,19 @@ final class GitInit
         for (int i = 0; i < args.size(); i++)
         {
             String token = args.get(i);
-            if ("-q".equals(token) || "--quiet".equals(token)) //$NON-NLS-1$ //$NON-NLS-2$
-            {
-                continue;
-            }
             if (INITIAL_BRANCH_OPTION.equals(token))
             {
                 i++;
                 checkInitialBranch(i < args.size() ? args.get(i) : null);
-                continue;
             }
-            if (token.startsWith(INITIAL_BRANCH_OPTION + '='))
+            else if (token.startsWith(INITIAL_BRANCH_OPTION + '='))
             {
                 checkInitialBranch(token.substring(INITIAL_BRANCH_OPTION.length() + 1));
-                continue;
             }
-            i = checkShortOption(token, args, i);
+            else if (!"-q".equals(token) && !"--quiet".equals(token)) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                i = checkShortOption(token, args, i);
+            }
         }
     }
 

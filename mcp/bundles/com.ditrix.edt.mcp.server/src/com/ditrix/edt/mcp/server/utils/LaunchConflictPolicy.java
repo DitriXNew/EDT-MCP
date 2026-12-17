@@ -87,17 +87,16 @@ final class LaunchConflictPolicy
                 continue;
             }
             anyNamed = true;
-            if (body == null || !LaunchDialogText.mentionsQuoted(body, arm.infobaseName))
+            if (body != null && LaunchDialogText.mentionsQuoted(body, arm.infobaseName))
             {
-                continue;
+                if (matched != null && matched != arm.policy)
+                {
+                    // The SAME dialog is claimed by two callers wanting different answers.
+                    return new ConflictDecision(ExternalInfobaseChangesPolicy.CANCEL, arm.infobaseName);
+                }
+                matched = arm.policy;
+                matchedName = arm.infobaseName;
             }
-            if (matched != null && matched != arm.policy)
-            {
-                // The SAME dialog is claimed by two callers wanting different answers.
-                return new ConflictDecision(ExternalInfobaseChangesPolicy.CANCEL, arm.infobaseName);
-            }
-            matched = arm.policy;
-            matchedName = arm.infobaseName;
         }
         if (matched != null)
         {

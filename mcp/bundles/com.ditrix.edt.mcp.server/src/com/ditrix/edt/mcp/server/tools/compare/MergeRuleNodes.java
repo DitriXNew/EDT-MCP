@@ -142,33 +142,28 @@ final class MergeRuleNodes
         Set<String> taken = new HashSet<>();
         for (ComparisonNode child : childrenOf(node))
         {
-            if (child == null)
-            {
-                // The list is the PLATFORM's now, and its elements may be null. The filtering the
-                // copy used to do has to happen HERE instead, and it is not cosmetic: this loop
-                // does not test its element with instanceof and walk away, it keys it - and
-                // serializedKey hands anything it does not recognise to featureNameOf, which asks
-                // the live comparison view for the model feature of the node. There is no such
-                // question about nothing.
-                continue;
-            }
-            String key = serializedKey(child, featureNameOf);
+            // The list is the PLATFORM's now, and its elements may be null. The filtering the
+            // copy used to do has to happen HERE instead, and it is not cosmetic: this loop
+            // does not test its element with instanceof and walk away, it keys it - and
+            // serializedKey hands anything it does not recognise to featureNameOf, which asks
+            // the live comparison view for the model feature of the node. There is no such
+            // question about nothing.
+            String key = child == null ? null : serializedKey(child, featureNameOf);
             PathNode next = key == null ? null : wanted.children.get(key);
-            if (next == null || !taken.add(key))
+            if (next != null && taken.add(key))
             {
-                continue;
-            }
-            walk(child, next, featureNameOf, found);
-            if (taken.size() == wanted.children.size())
-            {
-                // Every key this level was asked for has now been matched, and 'taken' only ever
-                // receives keys that are in 'wanted', so the two sizes meeting means exactly that.
-                // Matching is first-wins per key, so a later sibling can carry only a key nobody
-                // asked for or one already taken - neither of which can add an answer. WHICH nodes
-                // resolve is therefore unchanged; only how many siblings are read to find them.
-                // Without this, addressing one common module read every common module in the
-                // configuration, and each of those reads goes to the BM store.
-                break;
+                walk(child, next, featureNameOf, found);
+                if (taken.size() == wanted.children.size())
+                {
+                    // Every key this level was asked for has now been matched, and 'taken' only ever
+                    // receives keys that are in 'wanted', so the two sizes meeting means exactly that.
+                    // Matching is first-wins per key, so a later sibling can carry only a key nobody
+                    // asked for or one already taken - neither of which can add an answer. WHICH nodes
+                    // resolve is therefore unchanged; only how many siblings are read to find them.
+                    // Without this, addressing one common module read every common module in the
+                    // configuration, and each of those reads goes to the BM store.
+                    break;
+                }
             }
         }
     }

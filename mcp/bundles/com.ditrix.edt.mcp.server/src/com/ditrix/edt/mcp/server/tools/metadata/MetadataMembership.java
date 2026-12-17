@@ -87,10 +87,12 @@ final class MetadataMembership
                 {
                     omittedDeny++;
                 }
-                continue;
             }
-            MetadataTable.addTableRow(sb, exchangePlanContentObject(contentItem.getMdObject()), MetadataScalarValues.formatEnum(autoRecord));
-            rendered++;
+            else
+            {
+                MetadataTable.addTableRow(sb, exchangePlanContentObject(contentItem.getMdObject()), MetadataScalarValues.formatEnum(autoRecord));
+                rendered++;
+            }
         }
         int omitted = omittedAllow + omittedDeny;
         if (omitted > 0)

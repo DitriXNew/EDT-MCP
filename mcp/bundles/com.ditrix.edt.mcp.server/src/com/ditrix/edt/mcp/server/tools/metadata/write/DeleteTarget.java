@@ -132,14 +132,13 @@ public final class DeleteTarget
                     continue;
                 }
                 String name = child.getName();
-                if (name == null || name.isEmpty() || !seen.add(child))
+                if (name != null && !name.isEmpty() && seen.add(child))
                 {
-                    continue;
+                    String childFqn = entry.getValue() + "." //$NON-NLS-1$
+                        + SubsystemUtils.chainFqn(new String[] {name}, 1);
+                    descendants.add(childFqn);
+                    pending.add(Map.entry(child, childFqn));
                 }
-                String childFqn = entry.getValue() + "." //$NON-NLS-1$
-                    + SubsystemUtils.chainFqn(new String[] {name}, 1);
-                descendants.add(childFqn);
-                pending.add(Map.entry(child, childFqn));
             }
         }
         return descendants;

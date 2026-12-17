@@ -539,27 +539,28 @@ public final class CallGraphTraversal
         int level = 1;
         for (; level <= maxDepth && !frontier.isEmpty(); level++)
         {
+            // An emptied frontier ends the walk: the loop condition reads it before the next level.
             if (nodes.size() >= nodeBudget)
             {
                 walk.budgetExhausted = true;
                 flagAll(frontier, NodeFlag.NODE_BUDGET);
                 frontier = Collections.emptyList();
-                break;
             }
-            if (expired.getAsBoolean())
+            else if (expired.getAsBoolean())
             {
                 walk.timedOut = true;
                 flagAll(frontier, NodeFlag.TIME_LIMIT);
                 frontier = Collections.emptyList();
-                break;
             }
+            else
+            {
+                Expansion expansion =
+                    expander.expand(Collections.unmodifiableList(frontier), nodeBudget - nodes.size(), expired);
+                diagnostics.add(expansion.diagnostics);
+                walk.searchCutShort |= expansion.cutShort;
 
-            Expansion expansion =
-                expander.expand(Collections.unmodifiableList(frontier), nodeBudget - nodes.size(), expired);
-            diagnostics.add(expansion.diagnostics);
-            walk.searchCutShort |= expansion.cutShort;
-
-            frontier = absorb(expansion, level, nodeBudget, nodes, emitted, root.key, walk);
+                frontier = absorb(expansion, level, nodeBudget, nodes, emitted, root.key, walk);
+            }
         }
 
         // Anything still queued when the depth bound ran out is the boundary of the answer, not a
@@ -611,40 +612,58 @@ public final class CallGraphTraversal
                 // one row on a cyclic or re-converging graph (the depth bound is what ends the
                 // walk); it is counted, never silently dropped.
                 walk.repeatEdges++;
-                continue;
             }
-            if (nodes.size() >= nodeBudget)
+            else if (nodes.size() >= nodeBudget)
             {
                 // The budget cuts the SEARCH, not just the rendering: whatever is behind these
                 // dropped edges is now unknowable, which isComplete() reports.
                 walk.budgetExhausted = true;
                 break;
             }
-
-            Node node = new Node(edge.key, edge.payload, edge.expandable);
-            node.level = level;
-            node.index = nodes.size();
-            node.parentIndex = edge.parent.index;
-            nodes.add(node);
-            emitted.add(node.key);
-
-            if (rootKey.equals(node.key))
-            {
-                // The graph led back to the very method being asked about. It is reported (a
-                // single-hop search would show it too) but never expanded: the root's own callers
-                // are what this whole traversal is already computing.
-                node.flag = NodeFlag.RECURSIVE;
-            }
-            else if (!node.expandable)
-            {
-                node.flag = NodeFlag.NOT_EXPANDABLE;
-            }
             else
             {
-                next.add(node);
+                emitNode(edge, level, nodes, emitted, rootKey, next);
             }
         }
         return next;
+    }
+
+    /**
+     * Reports the node an edge leads to and queues it for expansion unless it is the root or not
+     * expandable.
+     *
+     * @param edge the edge whose node is new
+     * @param level the level being absorbed
+     * @param nodes the emission-ordered accumulator (appended to)
+     * @param emitted keys already reported (updated)
+     * @param rootKey the traversal root's key
+     * @param next the next frontier (appended to)
+     */
+    private static void emitNode(Edge edge, int level, List<Node> nodes, Set<String> emitted, String rootKey,
+        List<Node> next)
+    {
+        Node node = new Node(edge.key, edge.payload, edge.expandable);
+        node.level = level;
+        node.index = nodes.size();
+        node.parentIndex = edge.parent.index;
+        nodes.add(node);
+        emitted.add(node.key);
+
+        if (rootKey.equals(node.key))
+        {
+            // The graph led back to the very method being asked about. It is reported (a
+            // single-hop search would show it too) but never expanded: the root's own callers
+            // are what this whole traversal is already computing.
+            node.flag = NodeFlag.RECURSIVE;
+        }
+        else if (!node.expandable)
+        {
+            node.flag = NodeFlag.NOT_EXPANDABLE;
+        }
+        else
+        {
+            next.add(node);
+        }
     }
 
     /**

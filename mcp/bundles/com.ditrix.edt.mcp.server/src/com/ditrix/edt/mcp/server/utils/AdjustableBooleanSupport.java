@@ -219,10 +219,12 @@ public final class AdjustableBooleanSupport
                 {
                     // A drop, or a second stored entry for the same role: keep at most one.
                     it.remove();
-                    continue;
                 }
-                existing.setValue(edit.getValue().booleanValue());
-                found = true;
+                else
+                {
+                    existing.setValue(edit.getValue().booleanValue());
+                    found = true;
+                }
             }
             if (!found && edit.getValue() != null)
             {

@@ -149,11 +149,8 @@ public final class AdoptedBasePairs
                 continue;
             }
             int dot = fqn.indexOf('.');
-            if (dot <= 0 || dot == fqn.length() - 1)
-            {
-                continue;
-            }
-            MdObject found = MetadataTypeUtils.findObject(base, fqn.substring(0, dot), fqn.substring(dot + 1));
+            MdObject found = dot <= 0 || dot == fqn.length() - 1 ? null
+                : MetadataTypeUtils.findObject(base, fqn.substring(0, dot), fqn.substring(dot + 1));
             if (found != null)
             {
                 index.put(fqn, found.getUuid());

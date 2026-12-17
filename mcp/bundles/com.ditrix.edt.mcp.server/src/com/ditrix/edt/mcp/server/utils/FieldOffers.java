@@ -60,16 +60,14 @@ final class FieldOffers
             }
             Field match = find(fields, target.kind, target.name);
             Availability rule = availability(owner, source, match != null ? match.getName() : target.name);
-            if (rule == null)
+            if (rule != null)
             {
-                continue;
+                boolean offeredNow = rule.offered.test(now);
+                if (offeredNow != rule.offered.test(after))
+                {
+                    return describeChange(rule, now, after, ownerAddress, offeredNow);
+                }
             }
-            boolean offeredNow = rule.offered.test(now);
-            if (offeredNow == rule.offered.test(after))
-            {
-                continue;
-            }
-            return describeChange(rule, now, after, ownerAddress, offeredNow);
         }
         return null;
     }

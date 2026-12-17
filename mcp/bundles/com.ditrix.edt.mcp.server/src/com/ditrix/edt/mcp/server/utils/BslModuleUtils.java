@@ -191,15 +191,11 @@ public final class BslModuleUtils
         for (int declarationLine = 0; declarationLine < scan.size(); declarationLine++)
         {
             Matcher startMatcher = METHOD_START_PATTERN.matcher(scan.get(declarationLine));
-            if (!startMatcher.find())
-            {
-                continue;
-            }
             // Not a declaration at all when the line above left a dangling member dot: newlines
             // are hidden, so "X = Object." and "Function And (Condition);" is the single
             // expression Object.Function - and reading it as a declaration bounds the enclosing
             // method before its real terminator, which refuses every edit of a valid module.
-            if (previousMeaningfulLineEndsWithMemberDot(scan, declarationLine))
+            if (!startMatcher.find() || previousMeaningfulLineEndsWithMemberDot(scan, declarationLine))
             {
                 continue;
             }

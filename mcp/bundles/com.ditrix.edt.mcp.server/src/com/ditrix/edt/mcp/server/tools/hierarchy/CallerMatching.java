@@ -166,16 +166,12 @@ final class CallerMatching
                 return true;
             }
             EObject obj = iter.next();
-            if (!(obj instanceof Invocation))
-            {
-                continue;
-            }
-            Invocation inv = (Invocation)obj;
-            List<Target> targets = invocationTargets(inv, byName);
+            List<Target> targets = obj instanceof Invocation ? invocationTargets((Invocation)obj, byName) : null;
             if (targets == null)
             {
                 continue;
             }
+            Invocation inv = (Invocation)obj;
             if (expired.getAsBoolean())
             {
                 return true;

@@ -115,12 +115,8 @@ public final class StatsAggregator
         {
             for (McpCallRecord record : snapshot)
             {
-                if (record == null)
-                {
-                    continue;
-                }
-                long ts = record.getTimestampMs();
-                if (ts < fromMillisInclusive || ts >= toMillisExclusive)
+                if (record == null || record.getTimestampMs() < fromMillisInclusive
+                    || record.getTimestampMs() >= toMillisExclusive)
                 {
                     continue;
                 }

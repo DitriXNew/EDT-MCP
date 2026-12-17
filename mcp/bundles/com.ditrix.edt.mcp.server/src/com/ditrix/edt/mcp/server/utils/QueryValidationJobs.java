@@ -247,7 +247,8 @@ public final class QueryValidationJobs implements AutoCloseable
         {
             synchronized (this)
             {
-                while (!task.finished() && !task.cancellationRequested && !responseDelivered.getAsBoolean())
+                while (!interrupted && !task.finished() && !task.cancellationRequested
+                    && !responseDelivered.getAsBoolean())
                 {
                     long remaining = task.remaining();
                     if (remaining <= 0)
@@ -261,7 +262,6 @@ public final class QueryValidationJobs implements AutoCloseable
                     catch (InterruptedException e)
                     {
                         interrupted = true;
-                        break;
                     }
                 }
                 if (!interrupted && !task.cancellationRequested && task.finished() && task.finishedInTime)
@@ -326,7 +326,7 @@ public final class QueryValidationJobs implements AutoCloseable
             catch (InterruptedException e)
             {
                 Thread.currentThread().interrupt();
-                break;
+                return task.snapshot();
             }
         }
         return task.snapshot();

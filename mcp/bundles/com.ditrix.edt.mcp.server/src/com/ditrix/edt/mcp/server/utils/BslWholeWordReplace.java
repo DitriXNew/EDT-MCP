@@ -228,12 +228,11 @@ public final class BslWholeWordReplace
             {
                 nextExact = exact.next();
             }
-            if (nextExact >= 0 && nextExact < end)
+            if (nextExact < 0 || nextExact >= end)
             {
-                continue;
+                variants.add(index, end);
+                acceptedEnd = end;
             }
-            variants.add(index, end);
-            acceptedEnd = end;
         }
         variants.release();
         return variants;

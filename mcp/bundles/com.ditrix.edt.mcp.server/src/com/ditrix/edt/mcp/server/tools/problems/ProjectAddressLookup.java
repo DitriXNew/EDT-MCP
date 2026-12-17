@@ -182,13 +182,11 @@ final class ProjectAddressLookup
                     // whole input exists to prevent. Undecided wins, and the call is refused.
                     asTypedUndecided.add(member.requestFqn);
                 }
-                continue;
             }
-            if (spellings.isEmpty() || asTypedUndecided.contains(member.requestFqn))
+            else if (!spellings.isEmpty() && !asTypedUndecided.contains(member.requestFqn))
             {
-                continue;
+                recordMemberResolution(member, decided, spellings, asTypedResolved);
             }
-            recordMemberResolution(member, decided, spellings, asTypedResolved);
         }
     }
 

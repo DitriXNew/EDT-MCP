@@ -115,13 +115,12 @@ final class FormEventHandlerBinding
             {
                 // Coexistence works in BOTH orders: an extension handler intercepts the base one,
                 // so finding it says nothing about whether the base handler is already there.
-                if (existingIsExtension)
+                if (!existingIsExtension)
                 {
-                    continue;
+                    return FormHandlerRefusals.eventHandlerExistsRefusal(container, existing, eventName, handlerFqn);
                 }
-                return FormHandlerRefusals.eventHandlerExistsRefusal(container, existing, eventName, handlerFqn);
             }
-            if (existingIsExtension && callTypeLiteral.getName().equals(FormEventCallType.callTypeNameOf(existing)))
+            else if (existingIsExtension && callTypeLiteral.getName().equals(FormEventCallType.callTypeNameOf(existing)))
             {
                 return "An extension event handler for '" + eventName + "' with call type '" //$NON-NLS-1$ //$NON-NLS-2$
                     + callType + "' already exists on this element."; //$NON-NLS-1$

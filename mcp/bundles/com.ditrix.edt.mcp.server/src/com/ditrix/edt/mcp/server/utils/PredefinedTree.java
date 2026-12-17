@@ -67,15 +67,14 @@ public final class PredefinedTree
                 continue;
             }
             PredefinedItem next = frame.list.get(frame.index++);
-            if (!seen.add(next))
+            if (seen.add(next))
             {
-                continue;
-            }
-            out.add(new String[] { next.getName(), next.eClass().getName() });
-            List<? extends PredefinedItem> children = PredefinedContainers.childrenOf(next);
-            if (!children.isEmpty())
-            {
-                stack.push(new WalkFrame(children, next.getName(), frame.depth + 1));
+                out.add(new String[] { next.getName(), next.eClass().getName() });
+                List<? extends PredefinedItem> children = PredefinedContainers.childrenOf(next);
+                if (!children.isEmpty())
+                {
+                    stack.push(new WalkFrame(children, next.getName(), frame.depth + 1));
+                }
             }
         }
         return out;
@@ -205,15 +204,14 @@ public final class PredefinedTree
                 continue;
             }
             PredefinedItem item = frame.list.get(frame.index++);
-            if (!seen.add(item))
+            if (seen.add(item))
             {
-                continue;
-            }
-            rows.add(new ItemRow(item, frame.parentName, frame.depth));
-            List<? extends PredefinedItem> children = PredefinedContainers.childrenOf(item);
-            if (!children.isEmpty())
-            {
-                stack.push(new WalkFrame(children, item.getName(), frame.depth + 1));
+                rows.add(new ItemRow(item, frame.parentName, frame.depth));
+                List<? extends PredefinedItem> children = PredefinedContainers.childrenOf(item);
+                if (!children.isEmpty())
+                {
+                    stack.push(new WalkFrame(children, item.getName(), frame.depth + 1));
+                }
             }
         }
         return rows;

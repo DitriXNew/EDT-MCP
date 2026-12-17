@@ -55,11 +55,10 @@ public final class DcsSettingsCommit
             }
             EStructuralFeature sourceFeature = copy.eClass()
                 .getEStructuralFeature(targetFeature.getName());
-            if (sourceFeature == null)
+            if (sourceFeature != null)
             {
-                continue;
+                commitFeature(target, targetFeature, copy, sourceFeature);
             }
-            commitFeature(target, targetFeature, copy, sourceFeature);
         }
     }
 

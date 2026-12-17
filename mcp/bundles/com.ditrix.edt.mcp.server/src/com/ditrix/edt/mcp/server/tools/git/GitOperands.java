@@ -65,19 +65,13 @@ final class GitOperands
                 continue;
             }
             String candidate = afterPathspecSeparator ? token : escapingCandidate(token, subcommand, root);
-            if (candidate == null)
+            if (candidate != null && (!afterPathspecSeparator || escapesRepository(candidate, root, true, true)))
             {
-                continue;
+                return "'" + GitRedaction.redactCredentialUrls(candidate) + "' points outside the repository '" + root //$NON-NLS-1$ //$NON-NLS-2$
+                    + "'. git would read that file - 'diff' compares it on disk, and options such as " //$NON-NLS-1$
+                    + "'blame --contents' or 'commit -F' take it as their value - and this tool governs " //$NON-NLS-1$
+                    + "only the project. Pass a path inside the project."; //$NON-NLS-1$
             }
-            if (afterPathspecSeparator && !escapesRepository(candidate, root, true, true))
-            {
-                continue;
-            }
-            token = candidate;
-            return "'" + GitRedaction.redactCredentialUrls(token) + "' points outside the repository '" + root //$NON-NLS-1$ //$NON-NLS-2$
-                + "'. git would read that file - 'diff' compares it on disk, and options such as " //$NON-NLS-1$
-                + "'blame --contents' or 'commit -F' take it as their value - and this tool governs " //$NON-NLS-1$
-                + "only the project. Pass a path inside the project."; //$NON-NLS-1$
         }
         return null;
     }

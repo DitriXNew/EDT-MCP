@@ -79,16 +79,18 @@ final class DcsTemplateRestatement
             {
                 rows.add(placeholder(row, "tableID '" + row.getTableID() //$NON-NLS-1$
                     + "' is a runtime value Template.dcs does not store", unsupported)); //$NON-NLS-1$
-                continue;
             }
-            JsonObject rowBody = new JsonObject();
-            JsonArray cells = new JsonArray();
-            for (DataCompositionAreaTemplateTableCell cell : row.getCells())
+            else
             {
-                cells.add(restateCell(cell, unsupported));
+                JsonObject rowBody = new JsonObject();
+                JsonArray cells = new JsonArray();
+                for (DataCompositionAreaTemplateTableCell cell : row.getCells())
+                {
+                    cells.add(restateCell(cell, unsupported));
+                }
+                rowBody.add(KEY_CELLS, cells);
+                rows.add(rowBody);
             }
-            rowBody.add(KEY_CELLS, cells);
-            rows.add(rowBody);
         }
         body.add(KEY_ROWS, rows);
     }
