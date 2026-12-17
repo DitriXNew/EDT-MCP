@@ -21,6 +21,7 @@ import org.eclipse.swt.widgets.MenuItem;
 
 import com.ditrix.edt.mcp.server.preferences.ReleaseNotesDialog;
 import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.execution.ServerLifecycleReason;
 import com.ditrix.edt.mcp.server.execution.ServerRuntime;
 import com.ditrix.edt.mcp.server.host.PluginState;
 import com.ditrix.edt.mcp.server.host.Log;
@@ -276,7 +277,7 @@ final class StatusMenu
         {
             int port = PluginState.current().getPreferenceStore()
                 .getInt(PreferenceConstants.PREF_PORT);
-            server.start(port);
+            server.start(port, ServerLifecycleReason.STATUS_MENU_START);
             updateStatus.run();
         }
         catch (IOException e)
@@ -298,7 +299,7 @@ final class StatusMenu
         {
             int port = PluginState.current().getPreferenceStore()
                 .getInt(PreferenceConstants.PREF_PORT);
-            server.restart(port);
+            server.restart(port, ServerLifecycleReason.STATUS_MENU_RESTART);
             updateStatus.run();
         }
         catch (IOException e)
@@ -316,7 +317,7 @@ final class StatusMenu
             return;
         }
 
-        server.stop();
+        server.stop(ServerLifecycleReason.STATUS_MENU_STOP);
         updateStatus.run();
     }
 

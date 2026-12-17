@@ -36,6 +36,7 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 
 import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.execution.ServerLifecycleReason;
 import com.ditrix.edt.mcp.server.execution.ServerRuntime;
 import com.ditrix.edt.mcp.server.host.PluginState;
 import com.ditrix.edt.mcp.server.host.PluginContext;
@@ -540,7 +541,7 @@ public class GeneralTab
             @Override
             public void widgetSelected(SelectionEvent e)
             {
-                startServer();
+                startServer(ServerLifecycleReason.PREFERENCES_START_BUTTON);
             }
         });
 
@@ -552,7 +553,7 @@ public class GeneralTab
             @Override
             public void widgetSelected(SelectionEvent e)
             {
-                stopServer();
+                stopServer(ServerLifecycleReason.PREFERENCES_STOP_BUTTON);
             }
         });
 
@@ -564,7 +565,7 @@ public class GeneralTab
             @Override
             public void widgetSelected(SelectionEvent e)
             {
-                restartServer();
+                restartServer(ServerLifecycleReason.PREFERENCES_RESTART_BUTTON);
             }
         });
 
@@ -791,12 +792,12 @@ public class GeneralTab
             httpEnablePending = false;
             if (server != null && server.isRunning())
             {
-                stopServer();
+                stopServer(ServerLifecycleReason.PREFERENCES_HTTP_DISABLED);
             }
         }
         else if (httpEnablePending && autoStartCheck.getSelection() && server != null && !server.isRunning())
         {
-            startServer();
+            startServer(ServerLifecycleReason.PREFERENCES_HTTP_ENABLED);
         }
         refreshServerState();
     }
@@ -968,7 +969,7 @@ public class GeneralTab
         updateEndpointLabel();
     }
 
-    private void startServer()
+    private void startServer(ServerLifecycleReason reason)
     {
         ServerRuntime server = ServerAccess.current();
         if (server == null)
@@ -978,7 +979,7 @@ public class GeneralTab
         try
         {
             savePreferences();
-            server.start(portSpinner.getSelection());
+            server.start(portSpinner.getSelection(), reason);
             updateStatusLabel();
             updateButtons();
         }
@@ -991,7 +992,7 @@ public class GeneralTab
         }
     }
 
-    private void stopServer()
+    private void stopServer(ServerLifecycleReason reason)
     {
         ServerRuntime server = ServerAccess.current();
         if (server == null)
@@ -1000,7 +1001,7 @@ public class GeneralTab
         }
         try
         {
-            server.stop();
+            server.stop(reason);
         }
         finally
         {
@@ -1008,7 +1009,7 @@ public class GeneralTab
         }
     }
 
-    private void restartServer()
+    private void restartServer(ServerLifecycleReason reason)
     {
         ServerRuntime server = ServerAccess.current();
         if (server == null)
@@ -1018,7 +1019,7 @@ public class GeneralTab
         try
         {
             savePreferences();
-            server.restart(portSpinner.getSelection());
+            server.restart(portSpinner.getSelection(), reason);
             updateStatusLabel();
             updateButtons();
         }

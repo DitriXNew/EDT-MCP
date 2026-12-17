@@ -30,6 +30,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Consumer;
 
 import com.ditrix.edt.mcp.server.utils.ServerTiming;
+import com.ditrix.edt.mcp.server.execution.ServerLifecycleReason;
 import com.ditrix.edt.mcp.server.execution.ServerRuntime;
 import com.ditrix.edt.mcp.server.execution.UserSignal;
 import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
@@ -324,15 +325,18 @@ public class McpServer implements ServerRuntime
     private ExecutorService sseExecutor;
 
     /**
-     * Starts the MCP server on the specified port.
+     * Starts the MCP server on the specified port; a running listener is stopped first.
      * 
      * @param port the port number
+     * @param reason the initiator, logged before anything is stopped or bound
      * @throws IOException if startup fails, or if the configuration would expose an
      *             unauthenticated server to the network (see {@link #remoteBindRefusal})
      */
-    public synchronized void start(int port) throws IOException
+    @Override
+    public synchronized void start(int port, ServerLifecycleReason reason) throws IOException
     {
-        start(port, null);
+        Activator.logInfo("MCP Server start requested: " + reason.initiator()); //$NON-NLS-1$
+        start(port, (McpProtocolHandler) null);
     }
 
     /**
@@ -360,7 +364,7 @@ public class McpServer implements ServerRuntime
 
         if (running)
         {
-            stop();
+            stopListener();
         }
 
         // Register tools
@@ -530,8 +534,21 @@ public class McpServer implements ServerRuntime
 
     /**
      * Stops the MCP server.
+     *
+     * @param reason the initiator, logged before the listener goes
      */
-    public synchronized void stop()
+    @Override
+    public synchronized void stop(ServerLifecycleReason reason)
+    {
+        if (server != null)
+        {
+            Activator.logInfo("MCP Server stop requested: " + reason.initiator()); //$NON-NLS-1$
+        }
+        stopListener();
+    }
+
+    /** Stops the listener without naming an initiator; callers log theirs first. */
+    synchronized void stopListener()
     {
         if (server != null)
         {
@@ -638,11 +655,14 @@ public class McpServer implements ServerRuntime
      * here, with the running server untouched.
      *
      * @param port the port number
+     * @param reason the initiator, logged before anything is stopped
      * @throws IOException if restart fails, or if the new configuration would expose an
      *             unauthenticated server to the network - in which case nothing was stopped
      */
-    public void restart(int port) throws IOException
+    @Override
+    public void restart(int port, ServerLifecycleReason reason) throws IOException
     {
+        Activator.logInfo("MCP Server restart requested: " + reason.initiator()); //$NON-NLS-1$
         // Decided BEFORE stop(), not inside start(): the preferences page persists the new
         // settings and then restarts, so a reconfiguration that cannot be started would
         // otherwise take a healthy loopback listener offline and report the refusal afterwards.
@@ -654,8 +674,8 @@ public class McpServer implements ServerRuntime
             throw new IOException(refusal);
         }
 
-        stop();
-        start(port);
+        stopListener();
+        start(port, (McpProtocolHandler) null);
     }
 
     /**

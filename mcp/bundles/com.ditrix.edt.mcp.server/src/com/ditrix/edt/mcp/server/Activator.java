@@ -158,7 +158,7 @@ public class Activator extends AbstractUIPlugin implements PluginContext, EdtAcc
             this::unregisterBridge,
             com.ditrix.edt.mcp.server.utils.SearchInCodeJobs::shutdownShared,
             BackgroundJobs::shutdownShared,
-            () -> { if (mcpServer != null && mcpServer.isRunning()) { mcpServer.stop(); } },
+            () -> { if (mcpServer != null && mcpServer.isRunning()) { mcpServer.stop(com.ditrix.edt.mcp.server.execution.ServerLifecycleReason.EDT_SHUTDOWN); } },
             McpCallHistoryFileLog::shutdown,
             com.ditrix.edt.mcp.server.utils.ListenerDisposables::disposeAll,
             restartEvidence::close,

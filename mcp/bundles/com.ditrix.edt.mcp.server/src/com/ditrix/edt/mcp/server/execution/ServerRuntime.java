@@ -12,15 +12,18 @@ import java.util.function.Consumer;
 /** Operations shared by the HTTP and IPC front ends. The host owns startup and shutdown. */
 public interface ServerRuntime
 {
-    void start(int port) throws IOException;
+    /** Starts the listener; {@code reason} names the initiator and is logged first. */
+    void start(int port, ServerLifecycleReason reason) throws IOException;
 
-    void stop();
+    /** Stops the listener; {@code reason} names the initiator and is logged first. */
+    void stop(ServerLifecycleReason reason);
 
     boolean hostShutdownArmed();
 
     boolean requestHostShutdown(Consumer<Boolean> completion);
 
-    void restart(int port) throws IOException;
+    /** Restarts the listener; {@code reason} names the initiator and is logged before the stop. */
+    void restart(int port, ServerLifecycleReason reason) throws IOException;
 
     boolean isRunning();
 
