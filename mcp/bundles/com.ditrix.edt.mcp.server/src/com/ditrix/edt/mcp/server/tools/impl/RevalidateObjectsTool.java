@@ -221,17 +221,12 @@ public class RevalidateObjectsTool implements IMcpTool
         try
         {
             progress.add("Resolving project '" + projectName + "'."); //$NON-NLS-1$ //$NON-NLS-2$
-            IProject project;
-            try
+            ProjectResolution resolution = projectOrRefusal(projectName);
+            if (resolution.refusal() != null)
             {
-                project = support.resolveProject(projectName);
+                return resolution.refusal();
             }
-            catch (IllegalArgumentException refusal)
-            {
-                // A domain refusal names its own recovery; nothing reached EDT.
-                return ToolResult.error(refusal.getMessage() + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE) //$NON-NLS-1$
-                    .toJson();
-            }
+            IProject project = resolution.project();
             if (!progress.tryCommit())
             {
                 return state.finish(projectName, null, progress.remainingMillis() <= 0);
@@ -278,10 +273,28 @@ public class RevalidateObjectsTool implements IMcpTool
         }
     }
 
+    /** The resolved project, or the domain refusal as an error result. */
+    private record ProjectResolution(IProject project, String refusal) { }
+
+    /** Resolves the project; a domain refusal becomes a retry-safe error result. */
+    private ProjectResolution projectOrRefusal(String projectName)
+    {
+        try
+        {
+            return new ProjectResolution(support.resolveProject(projectName), null);
+        }
+        catch (IllegalArgumentException refusal)
+        {
+            // A domain refusal names its own recovery; nothing reached EDT.
+            return new ProjectResolution(null,
+                ToolResult.error(refusal.getMessage() + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE) //$NON-NLS-1$
+                    .toJson());
+        }
+    }
+
     private void runCommitted(String projectName, IProject project, List<String> objectFqns,
         ProgressReporter progress, IProgressMonitor monitor, PlatformState state)
     {
-        String result = null;
         try
         {
             // Open inside the bounded job, before refresh: neither watch acquisition nor close can
@@ -294,36 +307,8 @@ public class RevalidateObjectsTool implements IMcpTool
                     // Only observation happened: the owner has already reported a retry-safe no-run.
                     return;
                 }
-                try
-                {
-                    project.refreshLocal(IResource.DEPTH_INFINITE, monitor);
-                    checkBudget(monitor);
-                    if (objectFqns.isEmpty())
-                    {
-                        progress.add("Running the incremental project build."); //$NON-NLS-1$
-                        project.build(IncrementalProjectBuilder.INCREMENTAL_BUILD, monitor);
-                        checkBudget(monitor);
-                        result = FrontMatter.create()
-                            .put("tool", NAME) //$NON-NLS-1$
-                            .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
-                            .put("project", projectName) //$NON-NLS-1$
-                            .put("mode", "full") //$NON-NLS-1$ //$NON-NLS-2$
-                            .wrapContent("# Full project revalidation completed\n\n" //$NON-NLS-1$
-                                + "- Project: " + projectName + "\n"); //$NON-NLS-1$ //$NON-NLS-2$
-                    }
-                    else
-                    {
-                        progress.add("Resolving and scheduling targeted validation."); //$NON-NLS-1$
-                        result = revalidateSpecificObjects(project, objectFqns, monitor);
-                    }
-                }
-                catch (Exception e)
-                {
-                    PlatformFailures.restoreInterrupt(e);
-                    result = revalidationFailure(projectName, e);
-                }
                 // A refusal after refresh still needs settlement; never discard either error.
-                state.operation = result;
+                state.operation = refreshAndRevalidate(projectName, project, objectFqns, progress, monitor);
                 awaitValidation(projectName, project, progress, monitor, watch, state);
             }
         }
@@ -332,6 +317,37 @@ public class RevalidateObjectsTool implements IMcpTool
             PlatformFailures.restoreInterrupt(e);
             // A close failure cannot erase settlement already observed inside the watch.
             state.failure.set(e);
+        }
+    }
+
+    /** Refreshes the project, then builds it or validates the objects; the summary or the failure result. */
+    private String refreshAndRevalidate(String projectName, IProject project, List<String> objectFqns,
+        ProgressReporter progress, IProgressMonitor monitor)
+    {
+        try
+        {
+            project.refreshLocal(IResource.DEPTH_INFINITE, monitor);
+            checkBudget(monitor);
+            if (objectFqns.isEmpty())
+            {
+                progress.add("Running the incremental project build."); //$NON-NLS-1$
+                project.build(IncrementalProjectBuilder.INCREMENTAL_BUILD, monitor);
+                checkBudget(monitor);
+                return FrontMatter.create()
+                    .put("tool", NAME) //$NON-NLS-1$
+                    .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
+                    .put("project", projectName) //$NON-NLS-1$
+                    .put("mode", "full") //$NON-NLS-1$ //$NON-NLS-2$
+                    .wrapContent("# Full project revalidation completed\n\n" //$NON-NLS-1$
+                        + "- Project: " + projectName + "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            progress.add("Resolving and scheduling targeted validation."); //$NON-NLS-1$
+            return revalidateSpecificObjects(project, objectFqns, monitor);
+        }
+        catch (Exception e)
+        {
+            PlatformFailures.restoreInterrupt(e);
+            return revalidationFailure(projectName, e);
         }
     }
 

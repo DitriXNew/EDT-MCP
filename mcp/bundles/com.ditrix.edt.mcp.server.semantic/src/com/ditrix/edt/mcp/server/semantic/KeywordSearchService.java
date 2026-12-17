@@ -361,31 +361,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                                     job.vectorError = SIDECAR_MODEL_PREPARATION_PENDING;
                                     rebuild(job);
                                     job.allowCancellation();
-                                    if (!job.stopping()) {
-                                        try {
-                                            long preparationStart = System.nanoTime();
-                                            var stage = new java.util.concurrent.atomic.AtomicReference<String>();
-                                            sidecar.prepareModel(s -> {
-                                                job.vectorError = "Model preparation: " + s;
-                                                // History keeps each stage (asset, extraction), not every byte update.
-                                                String key = s.indexOf(':') < 0 ? s : s.substring(0, s.indexOf(':'));
-                                                if (!key.equals(stage.getAndSet(key))) { job.progress("Model preparation: " + s); }
-                                            });
-                                            job.progress(String.format(java.util.Locale.ROOT, "Model preparation done in %.1f s",
-                                                (System.nanoTime() - preparationStart) / 1e9));
-                                            job.closePrior();
-                                            job.vectorError = null;
-                                            job.vectorCount.set(0);
-                                            job.cacheHits.set(0);
-                                            job.embedded.set(0);
-                                            job.tokenizerRejected.set(0);
-                                            job.vectorModules = 0;
-                                            rebuild(job);
-                                        } catch (ModelStore.ModelUnavailable e) {
-                                            job.failVector(e);
-                                            job.progress("Sidecar/model preparation failed: " + job.vectorError);
-                                        }
-                                    }
+                                    if (!job.stopping()) { prepareModelAndRebuild(job, sidecar); }
                                 } else { rebuild(job); }
                             } finally { release.run(); }
                         }
@@ -429,6 +405,59 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (!job.clear && !job.stopping() && vectors != null) {
             try { cache.automaticPrune(); }
             catch (IOException e) { job.progress("Cache maintenance deferred: " + reason(e)); }
+        }
+    }
+
+    /** Prepares the sidecar model, then rebuilds with vectors; a preparation failure is recorded on the job. */
+    private void prepareModelAndRebuild(Job job, SidecarEmbeddingProvider sidecar) throws IOException {
+        try {
+            long preparationStart = System.nanoTime();
+            var stage = new java.util.concurrent.atomic.AtomicReference<String>();
+            sidecar.prepareModel(s -> {
+                job.vectorError = "Model preparation: " + s;
+                // History keeps each stage (asset, extraction), not every byte update.
+                String key = s.indexOf(':') < 0 ? s : s.substring(0, s.indexOf(':'));
+                if (!key.equals(stage.getAndSet(key))) { job.progress("Model preparation: " + s); }
+            });
+            job.progress(String.format(java.util.Locale.ROOT, "Model preparation done in %.1f s",
+                (System.nanoTime() - preparationStart) / 1e9));
+            job.closePrior();
+            job.vectorError = null;
+            job.vectorCount.set(0);
+            job.cacheHits.set(0);
+            job.embedded.set(0);
+            job.tokenizerRejected.set(0);
+            job.vectorModules = 0;
+            rebuild(job);
+        } catch (ModelStore.ModelUnavailable e) {
+            job.failVector(e);
+            job.progress("Sidecar/model preparation failed: " + job.vectorError);
+        }
+    }
+
+    /** Checks the vector provider; on failure records whether the provider was already known to be unavailable. */
+    private void checkVectors(Job job) throws IOException {
+        String unavailableBeforeCheck = vectors.provider.unavailableReason();
+        try {
+            checkVectorsRetryingFallback(job);
+        }
+        catch (IOException e) {
+            // Do not classify a failure that occurred during the
+            // check (e.g. HTTP 401 or a crashing sidecar) as a
+            // previously unavailable provider, even if it opened
+            // the breaker.
+            job.vectorUnavailable = unavailableBeforeCheck != null
+                && (e instanceof ModelStore.ModelUnavailable || unavailableBeforeCheck.equals(reason(e)));
+            throw e;
+        }
+    }
+
+    /** Checks the vector provider once more after it armed its fallback, unless the job is stopping. */
+    private void checkVectorsRetryingFallback(Job job) throws IOException {
+        try { vectors.check(); }
+        catch (EmbeddingProvider.FallbackArmed first) {
+            if (job.stopping()) { throw first; }
+            vectors.check();
         }
     }
 
@@ -513,23 +542,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 cacheRun = cache.beginRun();
                 cache.register(root);
                 if (job.vectorError == null) {
-                    String unavailableBeforeCheck = vectors.provider.unavailableReason();
-                    try {
-                        try { vectors.check(); }
-                        catch (EmbeddingProvider.FallbackArmed first) {
-                            if (job.stopping()) { throw first; }
-                            vectors.check();
-                        }
-                    }
-                    catch (IOException e) {
-                        // Do not classify a failure that occurred during the
-                        // check (e.g. HTTP 401 or a crashing sidecar) as a
-                        // previously unavailable provider, even if it opened
-                        // the breaker.
-                        job.vectorUnavailable = unavailableBeforeCheck != null
-                            && (e instanceof ModelStore.ModelUnavailable || unavailableBeforeCheck.equals(reason(e)));
-                        throw e;
-                    }
+                    checkVectors(job);
                     manifest.put(VECTOR_IDENTITY, vectors.generationIdentity());
                     manifest.put(VECTOR_STORAGE, HALF_16);
                     manifest.put(CANARY_TEXTS, String.join("\n", VectorSession.CANARIES));
@@ -1170,6 +1183,31 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         pending.clear();
     }
 
+    /** Embeds the texts, retrying as the provider allows; null when the job stopped after a failure. */
+    private VectorSession.Batch embedWithRetries(List<String> texts, Map<String, String> manifest, Job job) throws IOException {
+        VectorSession.Batch result = null;
+        for (int retries = 0; result == null; retries++) {
+            try { result = vectors.documents(texts); }
+            catch (IOException failure) {
+                if (job.stopping()) { return null; }
+                if (failure instanceof OpenAiEmbeddingProvider.RateLimited) { throw failure; }
+                // Any failure is retried once; each further armed fallback (a halved GPU batch, then CPU) again.
+                if (retries > 0 && !(failure instanceof EmbeddingProvider.FallbackArmed && retries < ARMED_RETRIES)) {
+                    throw failure;
+                }
+                // Do not immediately recheck a canary mismatch. Only the next scheduled check confirms it.
+                requireCurrentEpochOrRethrow(manifest, failure);
+            }
+        }
+        return result;
+    }
+
+    /** Throws the given failure when the vector cache no longer matches the manifest's generation. */
+    private void requireCurrentEpochOrRethrow(Map<String, String> manifest, IOException failure) throws IOException {
+        try { vectors.requireCurrentEpoch(manifest.get(VECTOR_IDENTITY)); }
+        catch (IOException invalid) { throw failure; }
+    }
+
     private boolean flush(KeywordIndex.Build build, List<IndexedDocument> pending, Map<String, String> manifest, Job job, int processed)
         throws IOException
     {
@@ -1194,20 +1232,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 if (job.stopping()) { return false; }
                 try {
                     var texts = missing.stream().map(IndexedDocument::embedText).toList();
-                    for (int retries = 0; result == null; retries++) {
-                        try { result = vectors.documents(texts); }
-                        catch (IOException failure) {
-                            if (job.stopping()) { return false; }
-                            if (failure instanceof OpenAiEmbeddingProvider.RateLimited) { throw failure; }
-                            // Any failure is retried once; each further armed fallback (a halved GPU batch, then CPU) again.
-                            if (retries > 0 && !(failure instanceof EmbeddingProvider.FallbackArmed && retries < ARMED_RETRIES)) {
-                                throw failure;
-                            }
-                            // Do not immediately recheck a canary mismatch. Only the next scheduled check confirms it.
-                            try { vectors.requireCurrentEpoch(manifest.get(VECTOR_IDENTITY)); }
-                            catch (IOException invalid) { throw failure; }
-                        }
-                    }
+                    result = embedWithRetries(texts, manifest, job);
+                    if (result == null) { return false; }
                     job.cacheHits.addAndGet(result.hits());
                     job.embedded.addAndGet(result.embedded());
                     job.vectorCount.addAndGet(result.vectors().stream().filter(java.util.Objects::nonNull).count());
@@ -1318,17 +1344,19 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 Path path = Path.of(folder);
                 if (path.isAbsolute()) { resolved.add(path.normalize().toString()); }
                 else {
-                    for (String project : projectNames) {
-                        try {
-                            Path location = host.projectRoot(project);
-                            resolved.add(project + ":" + (location == null ? "unavailable:" + folder
-                                : location.resolve(path).toAbsolutePath().normalize()));
-                        } catch (RuntimeException e) { resolved.add(project + ":unavailable:" + folder); }
-                    }
+                    for (String project : projectNames) { resolved.add(projectFolder(project, path, folder)); }
                 }
             } catch (RuntimeException e) { resolved.add("unavailable:" + folder); }
         }
         return SemanticHash.text(new com.google.gson.Gson().toJson(List.of(version, configuredFolders(source), resolved)));
+    }
+    /** A relative folder resolved against one project's root, or an unavailable marker for that project. */
+    private String projectFolder(String project, Path path, String folder) {
+        try {
+            Path location = host.projectRoot(project);
+            return project + ":" + (location == null ? "unavailable:" + folder
+                : location.resolve(path).toAbsolutePath().normalize());
+        } catch (RuntimeException e) { return project + ":unavailable:" + folder; }
     }
     private String indexingSettings() {
         return effectiveSettings().scope().name() + "|" + folderSettings(Source.documentation) + "|" + folderSettings(Source.tests);
@@ -1555,7 +1583,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 String script = KeywordIndex.queryScript(request.query());
                 String codeScript = codeScripts(manifest, request);
                 hybrid = request.hybrid() && java.util.Arrays.asList(codeScript.split(",")).contains(script);
-                try {
+                try { // NOSONAR the fallback reads the partial queryVector/hybrid state; extracting needs a mutable holder
                     cache.register(root);
                     // A superseded UI search must not compete with the fresh one for the single query slot.
                     checkSuperseded(superseded);

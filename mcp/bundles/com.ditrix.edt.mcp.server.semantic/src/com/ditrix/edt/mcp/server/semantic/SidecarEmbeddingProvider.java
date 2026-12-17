@@ -483,11 +483,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                     var params = Map.of("texts", chunk, "role", role.name().toLowerCase(Locale.ROOT));
                     if (slot.pending != null) {
                         // Never send a second request before validating/discarding the old id.
-                        try { drain(slot, deadline == null ? nanoClock.getAsLong() + MIN_QUERY_STALL.toNanos() : deadline, stop); }
-                        catch (SidecarProtocol.RemoteError e) {
-                            if (!TOKENIZE_FAILED.equals(e.code())) { throw e; }
-                            // This rejected text belonged to a previous caller.
-                        }
+                        drainLeftover(slot, deadline, stop);
                     }
                     com.google.gson.JsonObject reply;
                     if (lease == null) {
@@ -518,6 +514,15 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                 throw e;
             } finally { slot.last = clock.getAsLong(); }
         } finally { slot.lock.unlock(); }
+    }
+
+    /** Drains a previous caller's pending reply; a tokenizer rejection of that caller's text is not this request's failure. */
+    private void drainLeftover(Slot slot, Long deadline, BooleanSupplier stop) throws IOException {
+        try { drain(slot, deadline == null ? nanoClock.getAsLong() + MIN_QUERY_STALL.toNanos() : deadline, stop); }
+        catch (SidecarProtocol.RemoteError e) {
+            if (!TOKENIZE_FAILED.equals(e.code())) { throw e; }
+            // This rejected text belonged to a previous caller.
+        }
     }
 
     private static com.google.gson.JsonObject drain(Slot slot, long deadline, BooleanSupplier stop) throws IOException {
@@ -598,10 +603,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             else { failure("Sidecar crashed"); }
             if (breaker != null) { throw new BreakerOpen(breaker); }
         }
-        if (sidecarStore != null) {
-            try { sidecarStore.ensure(false, stop, s -> state = s); }
-            catch (IOException e) { throw new ModelStore.ModelUnavailable(e.getMessage(), e); }
-        }
+        if (sidecarStore != null) { ensureSidecarInstalled(stop); }
         store.ensure(false, stop, s -> state = s);
         if (!hashes.equals(store.hashes())) { throw new ModelStore.ModelUnavailable("Local model files changed; restart EDT and rebuild"); }
         state = "starting " + (forQuery ? QUERY_2 : "bulk");
@@ -712,11 +714,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                         }
                     } finally { query.lock.unlock(); }
                 }
-                while (true) {
-                    ModelStore.checkCancelled(stop);
-                    try { startup.get(100, TimeUnit.MILLISECONDS); break; }
-                    catch (TimeoutException e) { /* Wait without holding the query lock. */ }
-                }
+                do { ModelStore.checkCancelled(stop); } while (!startupDone(startup));
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -725,6 +723,12 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             if (e.getCause() instanceof IOException io) { throw io; }
             throw new IOException("CPU canary startup failed", e.getCause());
         }
+    }
+
+    /** Waits up to 100 ms for the query startup; true once it has completed. */
+    private static boolean startupDone(Future<?> startup) throws InterruptedException, ExecutionException {
+        try { startup.get(100, TimeUnit.MILLISECONDS); return true; }
+        catch (TimeoutException e) { return false; /* Wait without holding the query lock. */ }
     }
 
     static String validateDevice(com.google.gson.JsonObject info, String requested, int pool, int threads, int batch) throws IOException {
@@ -767,14 +771,9 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                     // Acquire before checking the installed executable and
                     // keep the lease until the actual process exits (also on
                     // cancelled/late spawn, close or idle eviction).
-                    Runnable release;
-                    try { release = sidecarStore == null ? () -> {} : sidecarStore.acquireUse(); }
-                    catch (IOException e) { throw new ModelStore.ModelUnavailable(e.getMessage(), e); }
+                    Runnable release = acquireSidecarUse();
                     try {
-                        if (sidecarStore != null) {
-                            try { sidecarStore.ensure(false, stop, s -> state = s); }
-                            catch (IOException e) { throw new ModelStore.ModelUnavailable(e.getMessage(), e); }
-                        }
+                        if (sidecarStore != null) { ensureSidecarInstalled(stop); }
                         var executable = sidecarStore == null ? command : List.of(sidecarStore.executable().toString());
                         Runnable processLease = release;
                         release = null; // The constructor owns this lease, including launch failure.
@@ -790,12 +789,11 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             while (true) {
                 ModelStore.checkCancelled(stop);
                 if (System.nanoTime() >= deadline) { throw new TimeoutException(); }
-                try {
-                    SidecarProcess result = future.get(100, TimeUnit.MILLISECONDS);
+                SidecarProcess result = pollSpawn(future);
+                if (result != null) {
                     handedOff = true;
                     return result;
                 }
-                catch (TimeoutException e) { /* Check stop and the deadline. */ }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt(); throw new Stopped(EMBEDDING_STOPPED, e);
@@ -809,6 +807,24 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                 future.cancel(false);
             }
         }
+    }
+
+    /** Takes a use lease on the installed sidecar; an install problem makes the model unavailable. */
+    private Runnable acquireSidecarUse() throws ModelStore.ModelUnavailable {
+        try { return sidecarStore == null ? () -> {} : sidecarStore.acquireUse(); }
+        catch (IOException e) { throw new ModelStore.ModelUnavailable(e.getMessage(), e); }
+    }
+
+    /** Ensures the sidecar executable is installed; an install problem makes the model unavailable. */
+    private void ensureSidecarInstalled(BooleanSupplier stop) throws ModelStore.ModelUnavailable {
+        try { sidecarStore.ensure(false, stop, s -> state = s); }
+        catch (IOException e) { throw new ModelStore.ModelUnavailable(e.getMessage(), e); }
+    }
+
+    /** Waits up to 100 ms for the spawned process; null while it is not ready. */
+    private static SidecarProcess pollSpawn(Future<SidecarProcess> future) throws InterruptedException, ExecutionException {
+        try { return future.get(100, TimeUnit.MILLISECONDS); }
+        catch (TimeoutException e) { return null; /* Check stop and the deadline. */ }
     }
 
     private synchronized void refreshBreaker() {

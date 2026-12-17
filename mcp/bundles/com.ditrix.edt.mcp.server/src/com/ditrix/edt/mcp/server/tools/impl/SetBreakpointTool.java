@@ -230,7 +230,7 @@ public class SetBreakpointTool implements IMcpTool
             // that goes stale in between would report the whole call as failed for a change
             // that took effect - and invite a retry that mutates it a second time.
             long representativeId = -1L;
-            try
+            try // NOSONAR configuring the duplicates needs over a dozen of this call's locals; a helper would exceed 7 parameters
             {
                 // AGGREGATED across the duplicates, not "whichever came last": with a native
                 // breakpoint beside a marker-only one, keeping the final result would report

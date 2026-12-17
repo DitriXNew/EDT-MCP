@@ -290,6 +290,11 @@ final class VectorCache {
         EmbeddingProvider.validate(result, dim);
         return result;
     }
+    /** Reads one entry; null when it is corrupt or was replaced, which counts as a cache miss. */
+    private static float[] readEntryOrMiss(RandomAccessFile file, String key, Entry entry) {
+        try { return readEntry(file, key, entry); }
+        catch (IOException e) { return null; /* Corrupt or replaced entry is a cache miss. */ }
+    }
     private static void append(DataOutput file, String key, long timestamp, float[] vector) throws IOException {
         byte[] keyBytes = key.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         byte[] bytes = HalfVector.encode(vector);
@@ -309,8 +314,8 @@ final class VectorCache {
             for (String key : keys) {
                 var entry = state.entries.get(key);
                 if (entry == null || entry.dim() != dim) { continue; }
-                try { result.put(key, readEntry(file, key, entry)); }
-                catch (IOException e) { /* Corrupt or replaced entry is a cache miss. */ }
+                float[] vector = readEntryOrMiss(file, key, entry);
+                if (vector != null) { result.put(key, vector); }
             }
         } catch (FileNotFoundException | NoSuchFileException e) {
             indexes.remove(p); // Pruned between opening the path and acquiring the handle.
@@ -699,11 +704,11 @@ final class VectorCache {
                         var ordered = state.entries.entrySet().stream().sorted(Comparator.comparingLong(e -> e.getValue().offset())).toList();
                         for (var e : ordered) {
                             if (referenced.contains(e.getKey()) || e.getValue().timestamp() > cutoff) {
-                                float[] vector;
-                                try { vector = readEntry(file, e.getKey(), e.getValue()); }
-                                catch (IOException corrupt) { continue; }
-                                append(output, e.getKey(), e.getValue().timestamp(), vector);
-                                after++;
+                                float[] vector = readEntryOrMiss(file, e.getKey(), e.getValue());
+                                if (vector != null) {
+                                    append(output, e.getKey(), e.getValue().timestamp(), vector);
+                                    after++;
+                                }
                             }
                         }
                     }

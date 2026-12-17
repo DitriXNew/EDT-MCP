@@ -68,52 +68,64 @@ public final class InfobaseRegistration
     {
         try (var coordination = InfobaseMutationCoordinator.acquire())
         {
-            try
-            {
-                reload(manager);
-            }
-            catch (Exception failure)
-            {
-                return "Could not read the current EDT launcher list (" + failure.getClass().getSimpleName() //$NON-NLS-1$
-                    + "). Check launcher-list access and retry; no registration was added."; //$NON-NLS-1$
-            }
-            if (containsAddress(manager.getAll(), reference))
-            {
-                return "This infobase address is already registered in the EDT launcher list. " //$NON-NLS-1$
-                    + "Use its existing application from get_applications, or bind the existing " //$NON-NLS-1$
-                    + "launcher entry in EDT; no duplicate registration was added."; //$NON-NLS-1$
-            }
-            try
-            {
-                manager.add(reference, null);
-                reload(manager);
-                if (manager.findInfobaseByUuid(reference.getUuid()).isEmpty())
-                {
-                    throw new IllegalStateException("EDT did not persist the new launcher entry."); //$NON-NLS-1$
-                }
-                return null;
-            }
-            catch (Exception failure)
-            {
-                boolean removed = false;
-                try
-                {
-                    remove(manager, reference);
-                    removed = true;
-                }
-                catch (Exception cleanupFailure)
-                {
-                    Log.warning("create_infobase: failed-add rollback could not be verified: " //$NON-NLS-1$
-                        + cleanupFailure.getClass().getSimpleName());
-                }
-                return "Could not persist the new infobase registration (" + failure.getClass().getSimpleName() //$NON-NLS-1$
-                    + "). Check EDT launcher-list write permissions. Rollback: new launcher entry " //$NON-NLS-1$
-                    + (removed ? "removed." : "could NOT be removed; inspect EDT settings before retrying."); //$NON-NLS-1$ //$NON-NLS-2$
-            }
+            return addCoordinated(manager, reference);
         }
         catch (InfobaseMutationCoordinator.Unavailable unavailable)
         {
             return unavailable.getMessage() + " No registration was added."; //$NON-NLS-1$
+        }
+    }
+
+    /** Checks the launcher list and adds the registration; null when added, otherwise why not. */
+    private static String addCoordinated(IInfobaseManager manager, InfobaseReference reference)
+    {
+        try
+        {
+            reload(manager);
+        }
+        catch (Exception failure)
+        {
+            return "Could not read the current EDT launcher list (" + failure.getClass().getSimpleName() //$NON-NLS-1$
+                + "). Check launcher-list access and retry; no registration was added."; //$NON-NLS-1$
+        }
+        if (containsAddress(manager.getAll(), reference))
+        {
+            return "This infobase address is already registered in the EDT launcher list. " //$NON-NLS-1$
+                + "Use its existing application from get_applications, or bind the existing " //$NON-NLS-1$
+                + "launcher entry in EDT; no duplicate registration was added."; //$NON-NLS-1$
+        }
+        try
+        {
+            manager.add(reference, null);
+            reload(manager);
+            if (manager.findInfobaseByUuid(reference.getUuid()).isEmpty())
+            {
+                throw new IllegalStateException("EDT did not persist the new launcher entry."); //$NON-NLS-1$
+            }
+            return null;
+        }
+        catch (Exception failure)
+        {
+            boolean removed = removeAfterFailedAdd(manager, reference);
+            return "Could not persist the new infobase registration (" + failure.getClass().getSimpleName() //$NON-NLS-1$
+                + "). Check EDT launcher-list write permissions. Rollback: new launcher entry " //$NON-NLS-1$
+                + (removed ? "removed." : "could NOT be removed; inspect EDT settings before retrying."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /** Rolls back a failed add; true when the new launcher entry was removed. */
+    private static boolean removeAfterFailedAdd(IInfobaseManager manager, InfobaseReference reference)
+    {
+        try
+        {
+            remove(manager, reference);
+            return true;
+        }
+        catch (Exception cleanupFailure)
+        {
+            Log.warning("create_infobase: failed-add rollback could not be verified: " //$NON-NLS-1$
+                + cleanupFailure.getClass().getSimpleName());
+            return false;
         }
     }
 
