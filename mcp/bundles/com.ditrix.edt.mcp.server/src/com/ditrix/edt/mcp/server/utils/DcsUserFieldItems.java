@@ -131,7 +131,7 @@ final class DcsUserFieldItems
     }
 
     static String apply(UserField field, JsonObject body, String action,
-        DcsPresentationParser.LanguageContext languages, String path)
+        DcsPresentationParser.LanguageContext languages, Version version, String path) // NOSONAR DCS callers thread the version through; dropping it cascades
     {
         String expectedKind = field instanceof DataCompositionUserFieldExpression ? KIND_EXPRESSION : "case"; //$NON-NLS-1$
         String kindError = kindMustBe(body, path, expectedKind);
