@@ -87,8 +87,11 @@ public final class DeleteMetadataPolicy implements MetadataWritePolicy
     {
         String what = params.containsKey(MetadataDeleteBatch.OPERATIONS) ? "an operations batch" //$NON-NLS-1$
             : params.get("fqn"); //$NON-NLS-1$
-        return what == null ? null
-            : what + (mutatingCall(params) ? ", confirm" : ", preview"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (what == null)
+        {
+            return null;
+        }
+        return what + (mutatingCall(params) ? ", confirm" : ", preview"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** The validated {@code waitForReadySeconds}, {@code 0} when omitted (or invalid, which validation refused). */

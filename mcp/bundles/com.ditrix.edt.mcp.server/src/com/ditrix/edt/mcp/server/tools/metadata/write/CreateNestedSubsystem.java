@@ -251,8 +251,16 @@ final class CreateNestedSubsystem
             // No Configuration.mdo here - a nested subsystem is not listed at configuration level.
             boolean persisted = BmTransactions.forceExportToDisk(req.project,
                 Arrays.asList(createdFqnHolder[0], parentFqnHolder[0]));
-            List<String> localesMissing = headless ? missingSnapshot : synonymLanguage == null ? null
-                : MetadataLanguageUtils.localesMissing(req.config, Collections.singletonList(synonymLanguage));
+            List<String> localesMissing;
+            if (headless)
+            {
+                localesMissing = missingSnapshot;
+            }
+            else
+            {
+                localesMissing = synonymLanguage == null ? null
+                    : MetadataLanguageUtils.localesMissing(req.config, Collections.singletonList(synonymLanguage));
+            }
             boolean localeUnused = headless ? unusedSnapshot
                 : MetadataLanguageUtils.isDeclaredButUnused(req.config, synonymLanguage);
             return session.created(new SuccessInfo(createdFqnHolder[0], eClass, name, persisted, props,

@@ -128,9 +128,10 @@ final class PredefinedItemDelete
         // Cascade wording follows the real containment-descendant count, not isFolder: a
         // ChartOfAccounts parent account (isFolder=false) still cascades its childItems, so the
         // subtitle must report the count. The "(a folder)" label stays gated on isFolder.
+        String folderLabel = preview.isFolder ? " (a folder)" : ""; //$NON-NLS-1$ //$NON-NLS-2$
         StringBuilder consentSubtitle = new StringBuilder(preview.descendantCount > 0
             ? "This deletes predefined item '" + ref.itemName + "'" //$NON-NLS-1$ //$NON-NLS-2$
-                + (preview.isFolder ? " (a folder)" : "") + " and its " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + folderLabel + " and its " //$NON-NLS-1$
                 + preview.descendantCount + " nested item(s) from " + ref.ownerFqn() + "." //$NON-NLS-1$ //$NON-NLS-2$
             : "This deletes predefined item '" + ref.itemName + FROM + ref.ownerFqn() + "."); //$NON-NLS-1$ //$NON-NLS-2$
         if (!refScan.completed)
@@ -183,9 +184,10 @@ final class PredefinedItemDelete
         // contradicts what a subsequent confirm actually does.
         boolean wouldBlock = predefinedDeleteWouldBlock(refScan, false);
         boolean hasBlocking = refScan.completed && !refScan.refs.isEmpty();
+        String folderLabel = preview.isFolder ? " (a FOLDER)" : ""; //$NON-NLS-1$ //$NON-NLS-2$
         StringBuilder message = new StringBuilder(cascades
             ? "Preview: deleting predefined item '" + ref.itemName + "'" //$NON-NLS-1$ //$NON-NLS-2$
-                + (preview.isFolder ? " (a FOLDER)" : "") + " from " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + folderLabel + " from " //$NON-NLS-1$
                 + ref.ownerFqn() + " would remove it AND its " + preview.descendantCount //$NON-NLS-1$
                 + " nested item(s)." //$NON-NLS-1$
             : "Preview: deleting predefined item '" + ref.itemName + FROM + ref.ownerFqn() //$NON-NLS-1$

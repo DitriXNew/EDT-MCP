@@ -512,15 +512,21 @@ public class GetProblemSummaryTool implements IMcpTool
             return md.toString();
         }
 
-        md.append(groupBy == GroupBy.CHECK
-            ? MarkdownUtils.tableHeader("Check code", "Severity", "Count", "Fix registered", "Modules") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-            : MarkdownUtils.tableHeader(groupBy == GroupBy.MODULE ? "Module path" : "Object", "Count", "Checks")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        if (groupBy == GroupBy.CHECK)
+        {
+            md.append(MarkdownUtils.tableHeader("Check code", "Severity", "Count", "Fix registered", "Modules")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        }
+        else
+        {
+            md.append(MarkdownUtils.tableHeader(groupBy == GroupBy.MODULE ? "Module path" : "Object", "Count", "Checks")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
         for (Group group : sorted.subList(0, shown))
         {
             String count = String.valueOf(group.count);
+            String fixRegistered = group.fixRegistered ? "yes" : ""; //$NON-NLS-1$ //$NON-NLS-2$
             md.append(groupBy == GroupBy.CHECK
                 ? MarkdownUtils.tableRow("`" + group.key + "`", group.severity.name(), count, //$NON-NLS-1$ //$NON-NLS-2$
-                    group.fixRegistered ? "yes" : "", String.valueOf(group.modules.size())) //$NON-NLS-1$ //$NON-NLS-2$
+                    fixRegistered, String.valueOf(group.modules.size()))
                 : MarkdownUtils.tableRow(group.key, count, checksCell(group)));
         }
         int foldedGroups = sorted.size() - shown;

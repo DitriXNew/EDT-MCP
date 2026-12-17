@@ -57,8 +57,15 @@ final class DcsHashChecks
     static String readFirstError(String current, String action, DcsAddress address, String rootFqn,
         TargetKind kind)
     {
-        String readType = kind == TargetKind.DYNAMIC_LIST ? "dynamicList" //$NON-NLS-1$
-            : kind == TargetKind.FORM ? "conditionalAppearance" : "schema"; //$NON-NLS-1$ //$NON-NLS-2$
+        String readType;
+        if (kind == TargetKind.DYNAMIC_LIST)
+        {
+            readType = "dynamicList"; //$NON-NLS-1$
+        }
+        else
+        {
+            readType = kind == TargetKind.FORM ? "conditionalAppearance" : "schema"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
         return "Read the schema first: '" + rootFqn + "' already holds a DCS schema, so action='" //$NON-NLS-1$ //$NON-NLS-2$
             + action + "' at '" + address + "' requires expectedHash. Run dcs action='get' fqn='" //$NON-NLS-1$ //$NON-NLS-2$
             + rootFqn + "' type='" + readType + "' (current hash '" + current //$NON-NLS-1$ //$NON-NLS-2$

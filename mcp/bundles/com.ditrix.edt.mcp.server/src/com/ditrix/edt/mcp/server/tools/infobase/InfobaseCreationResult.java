@@ -82,11 +82,13 @@ final class InfobaseCreationResult
             app -> isMatchingNewInfobaseApp(app, ibRef));
 
         contextGuard.run();
-        String setDefaultNote = setDefault
-            ? defaultChange != null && readBack.app != null
+        String setDefaultNote = null;
+        if (setDefault)
+        {
+            setDefaultNote = defaultChange != null && readBack.app != null
                 ? defaultChange.applyAfterInfobaseWrite(readBack.app, contextGuard)
-                : applySetDefault(rc.appManager, rc.project, readBack)
-            : null;
+                : applySetDefault(rc.appManager, rc.project, readBack);
+        }
         contextGuard.run();
         String note = concatNotes(setDefaultNote,
             credentialStore == null ? null : credentialStore.note);

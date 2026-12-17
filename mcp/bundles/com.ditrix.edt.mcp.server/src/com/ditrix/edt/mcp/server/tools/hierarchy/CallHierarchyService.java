@@ -176,8 +176,15 @@ public final class CallHierarchyService
             // Capture the base before host dispatch/BM reads; inner catches must not discover it.
             ProjectContext ctx = ProjectContext.of(projectName);
             IProject base = ctx.exists() ? ExtensionOriginUtils.resolveBaseProject(ctx.project()) : null;
-            String baseName = base != null ? base.getName()
-                : ctx.exists() ? ExtensionOriginUtils.declaredBaseProjectName(ctx.project()) : null;
+            String baseName;
+            if (base != null)
+            {
+                baseName = base.getName();
+            }
+            else
+            {
+                baseName = ctx.exists() ? ExtensionOriginUtils.declaredBaseProjectName(ctx.project()) : null;
+            }
             String settleProject = baseName == null || baseName.isEmpty() ? projectName : baseName;
             return ProjectRestartEvidence.withReadScope(projectName, settleProject,
                 () -> runScopedCallerSearch(projectName, settleProject, modulePath, request, callStartedNanos));

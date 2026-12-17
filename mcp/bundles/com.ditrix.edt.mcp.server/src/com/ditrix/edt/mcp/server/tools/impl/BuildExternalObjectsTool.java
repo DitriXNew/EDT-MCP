@@ -1184,11 +1184,16 @@ public class BuildExternalObjectsTool implements IMcpTool
     {
         if (!notBuilt.isEmpty())
         {
-            message += bc.fatal.get() != null
-                ? " Not attempted after the failure: " + notBuilt + "." //$NON-NLS-1$ //$NON-NLS-2$
-                : " A stop was requested between objects (" //$NON-NLS-1$
+            if (bc.fatal.get() != null)
+            {
+                message += " Not attempted after the failure: " + notBuilt + "."; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            else
+            {
+                message += " A stop was requested between objects (" //$NON-NLS-1$
                     + (bc.stopReason != null ? bc.stopReason : "the build was stopped") //$NON-NLS-1$
                     + "); skipped: " + notBuilt + "."; //$NON-NLS-1$ //$NON-NLS-2$
+            }
         }
         message += stampExportNote(bc, results);
         ToolResult tr = bc.mutationCommitted.get() ? ToolResult.errorAfterMutation(message)

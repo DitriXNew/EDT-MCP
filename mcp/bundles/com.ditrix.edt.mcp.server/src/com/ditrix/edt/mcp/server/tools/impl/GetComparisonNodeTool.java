@@ -513,8 +513,15 @@ public class GetComparisonNodeTool implements IMcpTool
         // in a boundary that has since closed. See below.
         awaitNode(comparisonId, located.statusNodeId, budget);
 
-        String address = located.address != null ? located.address
-            : (objectFqn != null ? objectFqn : "nodeId " + located.nodeId); //$NON-NLS-1$
+        String address;
+        if (located.address != null)
+        {
+            address = located.address;
+        }
+        else
+        {
+            address = objectFqn != null ? objectFqn : "nodeId " + located.nodeId; //$NON-NLS-1$
+        }
 
         // Second read: the status is re-read HERE, inside the same boundary that renders, and the
         // document is built from THAT reading. Rendering from the wait's snapshot let a comparison

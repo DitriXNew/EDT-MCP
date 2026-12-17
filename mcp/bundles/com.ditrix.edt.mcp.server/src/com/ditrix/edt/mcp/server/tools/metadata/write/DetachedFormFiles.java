@@ -93,8 +93,15 @@ final class DetachedFormFiles
             return false;
         }
         Boolean present = service.fileOnDisk(projectName, path);
-        DetachedFileState state = present == null ? DetachedFileState.UNVERIFIED
-            : present ? DetachedFileState.STILL_PRESENT : DetachedFileState.REMOVED;
+        DetachedFileState state;
+        if (present == null)
+        {
+            state = DetachedFileState.UNVERIFIED;
+        }
+        else
+        {
+            state = Boolean.TRUE.equals(present) ? DetachedFileState.STILL_PRESENT : DetachedFileState.REMOVED;
+        }
         item.addProperty(KEY_FILE_REMOVAL, state.name());
         notes.append(' ').append(detachedFileMessage(state, path, drainEstablished));
         // An absent file proves EDT deleted it, not that the form write finished too.

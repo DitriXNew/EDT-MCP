@@ -137,7 +137,11 @@ final class FormPicturePlan
                 "adopt_metadata_object: resolve form picture", //$NON-NLS-1$
                 (tx, monitor) -> {
                     var foundNode = MetadataNodeResolver.resolveExisting(preparationScope.get(), pictureFqn);
-                    return foundNode == null ? null : HostKind.current() == HostKind.HEADLESS
+                    if (foundNode == null)
+                    {
+                        return null;
+                    }
+                    return HostKind.current() == HostKind.HEADLESS
                         ? MetadataNodeResolver.detachedIdentity(foundNode.object) : foundNode.object;
                 });
             if (picture == null)
@@ -182,14 +186,24 @@ final class FormPicturePlan
         {
             WriteScope.recordNothingQueued();
             boolean unreadableContent = unresolved.stream().anyMatch(value -> value.startsWith("Form content:")); //$NON-NLS-1$
-            String message = unreadableContent
-                ? "Cannot read form content for '" + source.fqn + "': " + unresolved //$NON-NLS-1$ //$NON-NLS-2$
+            String message;
+            if (unreadableContent)
+            {
+                message = "Cannot read form content for '" + source.fqn + "': " + unresolved //$NON-NLS-1$ //$NON-NLS-2$
                     + ". Inspect the form with get_metadata_details or reload the project with clean_project, " //$NON-NLS-1$
-                    + "then retry adopt_metadata_object. No objects were adopted." //$NON-NLS-1$
-                : refusal != null ? refusal : "Cannot adopt '" + source.fqn //$NON-NLS-1$
+                    + "then retry adopt_metadata_object. No objects were adopted."; //$NON-NLS-1$
+            }
+            else if (refusal != null)
+            {
+                message = refusal;
+            }
+            else
+            {
+                message = "Cannot adopt '" + source.fqn //$NON-NLS-1$
                     + "': unresolved form picture references " + unresolved //$NON-NLS-1$
                     + ". Fix the form references using list_common_pictures and modify_metadata, then retry. " //$NON-NLS-1$
                     + "No objects were adopted."; //$NON-NLS-1$
+            }
             return withPictures(ToolResult.error(message), found, List.of(), alreadyPresent, unresolved);
         }
 

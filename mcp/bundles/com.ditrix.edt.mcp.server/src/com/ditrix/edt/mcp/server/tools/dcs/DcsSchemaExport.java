@@ -50,13 +50,22 @@ final class DcsSchemaExport
     private static String schemaResponse(WriteOperation request, WriteOutcome outcome, QueryWriteValidation.Batch queryValidation)
     {
         DcsWriter.Result counts = outcome.applied;
-        String countsText = outcome.storedCounts != null
-            ? (counts == null ? "xml=wholesale, " : "autoFill=completed, ") + outcome.storedCounts //$NON-NLS-1$ //$NON-NLS-2$
-            : counts == null ? "none" //$NON-NLS-1$
-            : "dataSources=" + counts.dataSources + ", dataSets=" + counts.dataSets //$NON-NLS-1$ //$NON-NLS-2$
+        String countsText;
+        if (outcome.storedCounts != null)
+        {
+            countsText = (counts == null ? "xml=wholesale, " : "autoFill=completed, ") + outcome.storedCounts; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        else if (counts == null)
+        {
+            countsText = "none"; //$NON-NLS-1$
+        }
+        else
+        {
+            countsText = "dataSources=" + counts.dataSources + ", dataSets=" + counts.dataSets //$NON-NLS-1$ //$NON-NLS-2$
                 + ", fields=" + counts.fields + ", parameters=" + counts.parameters //$NON-NLS-1$ //$NON-NLS-2$
                 + ", calculatedFields=" + counts.calculatedFields + ", totalFields=" //$NON-NLS-1$ //$NON-NLS-2$
                 + counts.totalFields;
+        }
         return "**Action:** `" + request.action() + "`\n\n**Target:** `" + request.address() //$NON-NLS-1$ //$NON-NLS-2$
             + "`\n\n**Hash:** `" + outcome.hash + "`\n\n**Export scheduled:** `true`" //$NON-NLS-1$ //$NON-NLS-2$
             + "\n\n**Settings applied:** `" + outcome.settingsApplied + "`" //$NON-NLS-1$ //$NON-NLS-2$

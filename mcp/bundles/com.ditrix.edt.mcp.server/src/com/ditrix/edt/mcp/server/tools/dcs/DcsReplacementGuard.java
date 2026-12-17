@@ -44,13 +44,25 @@ final class DcsReplacementGuard
         DcsPresentationParser.LanguageContext languages, DcsWriterCatalogues.Source source,
         StyleValueBuilder.NamedColorResolver namedColors)
     {
-        DcsSettingsWriter.AppearanceCatalogue appearance = kind == TargetKind.FORM
-            ? DcsSettingsWriter.AppearanceCatalogue.FORM : kind == TargetKind.DYNAMIC_LIST
-                ? DcsSettingsWriter.AppearanceCatalogue.DYNAMIC_LIST
-                : DcsSettingsWriter.AppearanceCatalogue.SCHEMA;
-        return source == null ? DcsPlatformParameters.catalogues(version, languages, appearance, namedColors)
-            : new DcsWriterCatalogues(version, appearance,
-                languages == null ? "en" : languages.resolvedCode(), languages, namedColors, source); //$NON-NLS-1$
+        DcsSettingsWriter.AppearanceCatalogue appearance;
+        if (kind == TargetKind.FORM)
+        {
+            appearance = DcsSettingsWriter.AppearanceCatalogue.FORM;
+        }
+        else if (kind == TargetKind.DYNAMIC_LIST)
+        {
+            appearance = DcsSettingsWriter.AppearanceCatalogue.DYNAMIC_LIST;
+        }
+        else
+        {
+            appearance = DcsSettingsWriter.AppearanceCatalogue.SCHEMA;
+        }
+        if (source == null)
+        {
+            return DcsPlatformParameters.catalogues(version, languages, appearance, namedColors);
+        }
+        return new DcsWriterCatalogues(version, appearance,
+            languages == null ? "en" : languages.resolvedCode(), languages, namedColors, source); //$NON-NLS-1$
     }
 
     /** Body-aware scope for natural-key variants and concrete types at explicit settings roots. */

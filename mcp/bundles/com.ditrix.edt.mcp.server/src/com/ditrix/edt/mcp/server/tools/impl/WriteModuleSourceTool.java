@@ -437,17 +437,42 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         catch (Exception e)
         {
-            String refusal = Refusals.messageOf(e);
-            String message = refusal != null && !mutationEntered.get() ? refusal
-                : (mutationEntered.get() ? "Failed to write file: " : "Failed to prepare module write: ") //$NON-NLS-1$ //$NON-NLS-2$
-                    + e.getMessage();
-            ToolResult error = mutationCommitted.get()
-                ? withWrittenHash(ToolResult.errorAfterMutation(message), writtenHash.get())
-                : mutationEntered.get()
-                    ? ToolResult.errorWithUnknownMutationOutcome(message)
-                    : ToolResult.error(message);
-            return error.toJson();
+            return writeFailure(e, mutationEntered, mutationCommitted, writtenHash);
         }
+    }
+
+    /**
+     * The error JSON of a write that failed with {@code e}: a refusal before the mutation as it is, any other
+     * failure as a write or preparation failure, marked by how far the mutation got.
+     */
+    private static String writeFailure(Exception e, AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted,
+        AtomicReference<String> writtenHash)
+    {
+        String refusal = Refusals.messageOf(e);
+        String message;
+        if (refusal != null && !mutationEntered.get())
+        {
+            message = refusal;
+        }
+        else
+        {
+            message = (mutationEntered.get() ? "Failed to write file: " : "Failed to prepare module write: ") //$NON-NLS-1$ //$NON-NLS-2$
+                + e.getMessage();
+        }
+        ToolResult error;
+        if (mutationCommitted.get())
+        {
+            error = withWrittenHash(ToolResult.errorAfterMutation(message), writtenHash.get());
+        }
+        else if (mutationEntered.get())
+        {
+            error = ToolResult.errorWithUnknownMutationOutcome(message);
+        }
+        else
+        {
+            error = ToolResult.error(message);
+        }
+        return error.toJson();
     }
 
     /**
@@ -1846,10 +1871,12 @@ public class WriteModuleSourceTool implements IMcpTool
     {
         // The text the plan already read, when given (replaceAll, local review of #999): the guard then vouches for the
         // very text that is edited, not for a later read another writer could have changed in between.
-        String currentTextForHash =
-            (req.expectedHash != null && !req.expectedHash.isEmpty() && fileExists)
-                ? (currentText != null ? currentText : BslModuleText.readFileText(file)).replace("\r\n", "\n") //$NON-NLS-1$ //$NON-NLS-2$
-                : null;
+        String currentTextForHash = null;
+        if (req.expectedHash != null && !req.expectedHash.isEmpty() && fileExists)
+        {
+            String text = currentText != null ? currentText : BslModuleText.readFileText(file);
+            currentTextForHash = text.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         return evaluateExpectedHash(currentTextForHash, req.expectedHash, fileExists);
     }
 

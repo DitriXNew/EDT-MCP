@@ -178,6 +178,23 @@ public class CancelJobTool implements IMcpTool
         return renderOutcome(cancellation, semantic);
     }
 
+    /** The message of a {@link CancellationOutcome#CANCELLED} outcome: still running, a semantic job, or any other job. */
+    private static String cancelledMessage(JobSnapshot snapshot, boolean semantic)
+    {
+        if (snapshot.getStatus() == BackgroundJobs.Status.RUNNING)
+        {
+            return "Cancellation was requested, but the worker has not exited. Keep polling " //$NON-NLS-1$
+                + "get_job_status; interruption alone does not prove the work has stopped."; //$NON-NLS-1$
+        }
+        if (semantic)
+        {
+            return "The semantic job stopped. Read the cancellation section below."; //$NON-NLS-1$
+        }
+        return "The job was cancelled before `" + snapshot.getOwningTool() //$NON-NLS-1$
+            + "` handed its work over. No external request from this job remains to be " //$NON-NLS-1$
+            + "recalled."; //$NON-NLS-1$
+    }
+
     private static String renderOutcome(CancellationResult cancellation, boolean semantic)
     {
         JobSnapshot snapshot = cancellation.getSnapshot();
@@ -185,13 +202,7 @@ public class CancelJobTool implements IMcpTool
         String message;
         if (outcome == CancellationOutcome.CANCELLED)
         {
-            message = snapshot.getStatus() == BackgroundJobs.Status.RUNNING
-                ? "Cancellation was requested, but the worker has not exited. Keep polling " //$NON-NLS-1$
-                    + "get_job_status; interruption alone does not prove the work has stopped." //$NON-NLS-1$
-                : semantic ? "The semantic job stopped. Read the cancellation section below." //$NON-NLS-1$
-                : "The job was cancelled before `" + snapshot.getOwningTool() //$NON-NLS-1$
-                    + "` handed its work over. No external request from this job remains to be " //$NON-NLS-1$
-                    + "recalled."; //$NON-NLS-1$
+            message = cancelledMessage(snapshot, semantic);
         }
         else if (outcome == CancellationOutcome.TERMINATED)
         {
