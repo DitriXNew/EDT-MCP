@@ -116,15 +116,24 @@ public final class QueryWriteValidation
             int count = 0;
             for (Object item : listed)
             {
-                if (!(item instanceof Map<?, ?> issue)) continue;
-                if (count++ == 10)
+                if (item instanceof Map<?, ?> issue)
                 {
-                    message.append("\nFurther issues omitted; see structuredContent.queryValidation.");
-                    break;
+                    if (count++ == 10)
+                    {
+                        message.append("\nFurther issues omitted; see structuredContent.queryValidation."); //$NON-NLS-1$
+                        break;
+                    }
+                    message.append('\n').append(issue.get("severity")).append(": ") //$NON-NLS-1$ //$NON-NLS-2$
+                        .append(issue.get("message")); //$NON-NLS-1$
+                    if (issue.containsKey("line")) //$NON-NLS-1$
+                    {
+                        message.append("; line ").append(issue.get("line")); //$NON-NLS-1$ //$NON-NLS-2$
+                    }
+                    if (issue.containsKey("column")) //$NON-NLS-1$
+                    {
+                        message.append(", column ").append(issue.get("column")); //$NON-NLS-1$ //$NON-NLS-2$
+                    }
                 }
-                message.append('\n').append(issue.get("severity")).append(": ").append(issue.get("message"));
-                if (issue.containsKey("line")) message.append("; line ").append(issue.get("line"));
-                if (issue.containsKey("column")) message.append(", column ").append(issue.get("column"));
             }
         }
         if (!result.complete()) message.append("\nRun validate_query with the same query and dcsMode=")

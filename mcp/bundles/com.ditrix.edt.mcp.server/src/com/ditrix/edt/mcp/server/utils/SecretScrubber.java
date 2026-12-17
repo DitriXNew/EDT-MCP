@@ -68,19 +68,17 @@ public final class SecretScrubber
         }
         for (String secret : candidates)
         {
-            if (secret.isEmpty())
-            {
-                continue;
-            }
             if (secret.length() == 1)
             {
                 singleCharacters.add(secret);
-                continue;
             }
-            variants.add(secret);
-            variants.add(secret.replace("\"", "\"\"")); //$NON-NLS-1$ //$NON-NLS-2$
-            variants.add(secret.replace('\\', '/'));
-            variants.add(secret.replace('/', '\\'));
+            else if (!secret.isEmpty())
+            {
+                variants.add(secret);
+                variants.add(secret.replace("\"", "\"\"")); //$NON-NLS-1$ //$NON-NLS-2$
+                variants.add(secret.replace('\\', '/'));
+                variants.add(secret.replace('/', '\\'));
+            }
         }
         // The longest first: a secret that contains another is replaced whole.
         variants.stream().sorted(Comparator.comparingInt(String::length).reversed())
@@ -176,17 +174,19 @@ public final class SecretScrubber
                 end = start + 1;
                 while (end < text.length())
                 {
-                    if (text.charAt(end) == '"')
+                    if (text.charAt(end) != '"')
                     {
-                        if (end + 1 < text.length() && text.charAt(end + 1) == '"')
-                        {
-                            end += 2;
-                            continue;
-                        }
+                        end++;
+                    }
+                    else if (end + 1 < text.length() && text.charAt(end + 1) == '"')
+                    {
+                        end += 2;
+                    }
+                    else
+                    {
                         end++;
                         break;
                     }
-                    end++;
                 }
             }
             else

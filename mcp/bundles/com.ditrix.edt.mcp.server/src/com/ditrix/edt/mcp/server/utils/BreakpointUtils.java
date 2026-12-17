@@ -229,21 +229,17 @@ public final class BreakpointUtils
         IBreakpointManager bpManager = DebugPlugin.getDefault().getBreakpointManager();
         for (IBreakpoint bp : bpManager.getBreakpoints())
         {
-            if (!(bp instanceof ILineBreakpoint))
-            {
-                continue;
-            }
-            // Only a BSL breakpoint may be reused. Another Eclipse debug model can hold a line
+            // Only a BSL line breakpoint may be reused. Another Eclipse debug model can hold a line
             // breakpoint on the very same file and line; writing BSL condition attributes into it
             // would hijack a foreign breakpoint and leave the BSL session with none at that line,
             // while the answer said "updated".
-            if (!isBslLineBreakpoint(bp))
+            if (!(bp instanceof ILineBreakpoint lineBreakpoint) || !isBslLineBreakpoint(bp))
             {
                 continue;
             }
             IMarker marker = bp.getMarker();
             if (marker != null && file.equals(marker.getResource())
-                && ((ILineBreakpoint)bp).getLineNumber() == lineNumber)
+                && lineBreakpoint.getLineNumber() == lineNumber)
             {
                 found.add(bp);
             }

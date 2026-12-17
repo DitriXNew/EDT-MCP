@@ -225,10 +225,12 @@ public final class SpreadsheetCellValues
                 if (cost > budget)
                 {
                     data.addProperty("formatTruncated", true); //$NON-NLS-1$
-                    continue;
                 }
-                budget -= cost;
-                formats.addProperty(key, value);
+                else
+                {
+                    budget -= cost;
+                    formats.addProperty(key, value);
+                }
             }
         }
         data.add(FORMAT, formats);

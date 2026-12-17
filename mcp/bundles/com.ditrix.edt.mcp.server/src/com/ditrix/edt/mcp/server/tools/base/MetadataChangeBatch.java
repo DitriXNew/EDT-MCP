@@ -170,9 +170,11 @@ public final class MetadataChangeBatch
                 errors.add(error(index, FORBIDDEN_STEP_KEY, OPERATIONS + index + "] carries '" + entry.getKey() //$NON-NLS-1$
                     + "', which belongs to the whole batch: pass it once at the top level of " //$NON-NLS-1$
                     + "apply_metadata_changes, not in a step.")); //$NON-NLS-1$
-                continue;
             }
-            arguments.add(entry.getKey(), entry.getValue());
+            else
+            {
+                arguments.add(entry.getKey(), entry.getValue());
+            }
         }
         IMcpTool tool = lookup.apply(toolName);
         if (!(tool instanceof AbstractMetadataWriteTool writer) || !enabled.test(toolName))

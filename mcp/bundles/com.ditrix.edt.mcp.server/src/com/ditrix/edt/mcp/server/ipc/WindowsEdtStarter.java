@@ -153,20 +153,22 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
         int slashes = 0;
         for (char c : commandLine.toCharArray())
         {
-            if (c == '\\') { slashes++; any = true; continue; }
-            if (c == '"')
+            if (c == '\\') { slashes++; any = true; }
+            else if (c == '"')
             {
                 current.append("\\".repeat(slashes / 2)); any = true;
                 if (slashes % 2 == 1) { current.append('"'); } else { quoted = !quoted; }
-                slashes = 0; continue;
+                slashes = 0;
             }
-            current.append("\\".repeat(slashes)); slashes = 0;
-            if (!quoted && (c == ' ' || c == '\t'))
+            else
             {
-                if (any) { args.add(current.toString()); current.setLength(0); any = false; }
-                continue;
+                current.append("\\".repeat(slashes)); slashes = 0; //$NON-NLS-1$
+                if (!quoted && (c == ' ' || c == '\t'))
+                {
+                    if (any) { args.add(current.toString()); current.setLength(0); any = false; }
+                }
+                else { current.append(c); any = true; }
             }
-            current.append(c); any = true;
         }
         current.append("\\".repeat(slashes));
         if (any) { args.add(current.toString()); }

@@ -244,24 +244,21 @@ public final class BslSyntaxChecker
                 stringState.insideString = false;
             }
 
+            // A blank, comment-only or string-continuation line (null code) does not interrupt a member
+            // access split across lines, so danglingDot is deliberately left as it was.
             String code = preprocessLine(lines.get(i), stringState);
-            if (code == null)
-            {
-                // A blank, comment-only or string-continuation line does not interrupt a member
-                // access split across lines, so danglingDot is deliberately left as it was.
-                continue;
-            }
-            if (isPreprocessorDirective(code))
+            if (code != null && isPreprocessorDirective(code))
             {
                 // A directive DOES interrupt it: an expression cannot legally continue across a
                 // branch boundary, and carrying the dot over would let a dot left dangling in one
                 // branch silence a real block keyword that follows in another.
                 danglingDot = false;
-                continue;
             }
-
-            scanLine(code, lineNum, stack, errors, danglingDot);
-            danglingDot = endsWithMemberDot(code);
+            else if (code != null)
+            {
+                scanLine(code, lineNum, stack, errors, danglingDot);
+                danglingDot = endsWithMemberDot(code);
+            }
         }
 
         reportUnclosedBlocks(stack, errors);
@@ -288,11 +285,8 @@ public final class BslSyntaxChecker
         Matcher matcher = BLOCK_KEYWORD.matcher(code);
         while (matcher.find())
         {
-            if (isMemberName(code, matcher.start(), danglingDot))
-            {
-                continue;
-            }
-            BlockKeyword keyword = KEYWORDS.get(matcher.group(1).toLowerCase(Locale.ROOT));
+            BlockKeyword keyword = isMemberName(code, matcher.start(), danglingDot) ? null
+                : KEYWORDS.get(matcher.group(1).toLowerCase(Locale.ROOT));
             if (keyword == null)
             {
                 continue;
@@ -338,12 +332,8 @@ public final class BslSyntaxChecker
         for (int i = 0; i < masked.size(); i++)
         {
             String code = masked.get(i);
-            if (!isPreprocessorDirective(code))
-            {
-                continue;
-            }
-            String word = directiveWord(code);
-            String kind = DIRECTIVE_KINDS.get(word.toLowerCase(Locale.ROOT));
+            String word = isPreprocessorDirective(code) ? directiveWord(code) : null;
+            String kind = word == null ? null : DIRECTIVE_KINDS.get(word.toLowerCase(Locale.ROOT));
             if (kind == null)
             {
                 continue;
@@ -353,17 +343,19 @@ public final class BslSyntaxChecker
             if (kind.startsWith("open:")) //$NON-NLS-1$
             {
                 open.push(new String[] {block, "#" + word, line}); //$NON-NLS-1$
-                continue;
             }
-            String[] top = open.peek();
-            if (top != null && !top[0].equals(block))
+            else
             {
-                return "#" + word + AT_LINE + line + " is not in the innermost block: " //$NON-NLS-1$ //$NON-NLS-2$
-                    + top[1] + " opened at line " + top[2] + " is still open"; //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            if (top != null && kind.startsWith("close:")) //$NON-NLS-1$
-            {
-                open.pop();
+                String[] top = open.peek();
+                if (top != null && !top[0].equals(block))
+                {
+                    return "#" + word + AT_LINE + line + " is not in the innermost block: " //$NON-NLS-1$ //$NON-NLS-2$
+                        + top[1] + " opened at line " + top[2] + " is still open"; //$NON-NLS-1$ //$NON-NLS-2$
+                }
+                if (top != null && kind.startsWith("close:")) //$NON-NLS-1$
+                {
+                    open.pop();
+                }
             }
         }
         return null;

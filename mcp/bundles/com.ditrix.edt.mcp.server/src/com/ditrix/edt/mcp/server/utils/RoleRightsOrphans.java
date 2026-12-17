@@ -334,19 +334,13 @@ public final class RoleRightsOrphans
         while (roles.hasNext())
         {
             IBmObject object = roles.next();
-            if (!(object instanceof Role))
+            if (object instanceof Role role && role.getRights() instanceof RoleDescription)
             {
-                continue;
+                scan.rolesScanned++;
+                String notReady = modelReady ? null : NOT_READY_REASON;
+                String blocker = blockerOf(notReady, baseConfiguration, role);
+                scanRole(tx, role, (RoleDescription)role.getRights(), blocker, notReady, remove, removable, scan);
             }
-            Role role = (Role)object;
-            if (!(role.getRights() instanceof RoleDescription))
-            {
-                continue;
-            }
-            scan.rolesScanned++;
-            String notReady = modelReady ? null : NOT_READY_REASON;
-            String blocker = blockerOf(notReady, baseConfiguration, role);
-            scanRole(tx, role, (RoleDescription)role.getRights(), blocker, notReady, remove, removable, scan);
         }
         return scan;
     }
@@ -378,15 +372,12 @@ public final class RoleRightsOrphans
             // The resolving getter: a live BM target comes back resolved, a deleted one stays a proxy.
             EObject target = objectRights.getObject();
             String targetLabel = target != null && target.eIsProxy() ? addressOrUri(target) : fqnOf(target);
-            if (target != null && !target.eIsProxy())
-            {
-                collectRlsFields(roleFqn, targetLabel, objectRights, scan);
-                continue;
-            }
-            // An entry with no target secures nothing, so it is removable wherever it sits - only an
-            // incomplete model (which may not have linked it yet) holds the verdict back.
-            Judgement judgement = judgementOf(tx, target, blocker, notReady);
-            if (judgement.verdict == Verdict.PRESENT)
+            // A live target needs no judgement (null). An entry with no target secures nothing, so it is
+            // removable wherever it sits - only an incomplete model (which may not have linked it yet) holds the
+            // verdict back.
+            Judgement judgement = target != null && !target.eIsProxy() ? null
+                : judgementOf(tx, target, blocker, notReady);
+            if (judgement == null || judgement.verdict == Verdict.PRESENT)
             {
                 collectRlsFields(roleFqn, targetLabel, objectRights, scan);
                 continue;
@@ -551,14 +542,13 @@ public final class RoleRightsOrphans
                 if (element instanceof EObject && ((EObject)element).eIsProxy())
                 {
                     unresolved = true;
-                    continue;
                 }
-                if (element instanceof MdObject)
+                else if (element instanceof MdObject md)
                 {
-                    String name = ((MdObject)element).getName();
+                    String name = md.getName();
                     if (parts[i + 1].equals(name))
                     {
-                        child = (MdObject)element;
+                        child = md;
                         break;
                     }
                     caseOnly |= parts[i + 1].equalsIgnoreCase(name);

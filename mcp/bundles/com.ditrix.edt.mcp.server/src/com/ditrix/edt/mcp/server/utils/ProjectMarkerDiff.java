@@ -350,7 +350,8 @@ public final class ProjectMarkerDiff
             }
             List<Entry> after = null;
             int passes = 0;
-            while (passes < MAX_PASSES)
+            boolean closed = false;
+            while (!closed && passes < MAX_PASSES)
             {
                 passes++;
                 // The same closing pass as ModuleMarkers.closingPass: wait, mark, probe, read, probe, one snapshot.
@@ -358,29 +359,27 @@ public final class ProjectMarkerDiff
                 BuildUtils.BuildWatch.Snapshot mark =
                     autoBuildOff || unobservable || stopped != null ? null : watchNow();
                 BuildUtils.Validation before = mark == null ? BuildUtils.Validation.UNKNOWN : probe();
+                // A read that failed closes the passes, and so does a pass with nothing to wait for.
                 try
                 {
                     after = env.readProject(projectName, true, readTimeoutMs(deadlineAtMs));
+                    closed = autoBuildOff || unobservable;
                 }
                 catch (WrittenObjectMarkers.ReadTimedOut e)
                 {
                     pending = true;
                     after = null;
                     Log.info(MARKERS_OF + projectName + " not read in time: " + e.getMessage()); //$NON-NLS-1$
-                    break;
+                    closed = true;
                 }
                 catch (RuntimeException e)
                 {
                     readFailed = true;
                     after = null;
                     Log.warning("Could not read the markers of " + projectName + " after the change: " + e); //$NON-NLS-1$ //$NON-NLS-2$
-                    break;
+                    closed = true;
                 }
-                if (autoBuildOff || unobservable)
-                {
-                    break;
-                }
-                if (stopped != null)
+                if (!closed && stopped != null)
                 {
                     // A wait that ended early: true = the budget ran out, false = it could not be made. A failed
                     // build on record (or no watch to say) turns the budget exit into "unobservable": more time
@@ -392,28 +391,14 @@ public final class ProjectMarkerDiff
                     {
                         unobservable = true;
                     }
-                    break;
+                    closed = true;
                 }
-                BuildUtils.Validation state = before == BuildUtils.Validation.VALIDATED ? probe() : before;
-                BuildUtils.BuildWatch.Snapshot now = watchNow();
-                if (mark == null || now == null || before == BuildUtils.Validation.UNKNOWN
-                    || state == BuildUtils.Validation.UNKNOWN || mark.failed() || now.failed())
+                else if (!closed)
                 {
-                    // No watch, an unreadable probe, or a build that ended canceled or with an error since the
-                    // rename began (what it should have validated was not): the markers cannot be proven current.
-                    unobservable = true;
-                    break;
-                }
-                if (before == BuildUtils.Validation.VALIDATED && state == BuildUtils.Validation.VALIDATED
-                    && !now.unfinished() && now.events() == mark.events())
-                {
-                    break;
-                }
-                // PENDING or a build moved around the read: another pass while the budget lasts.
-                if (passes == MAX_PASSES || deadlineAtMs - nowMs() < MIN_USEFUL_WAIT_MS)
-                {
-                    pending = true;
-                    break;
+                    PassEnd end = passEnd(mark, before, passes, deadlineAtMs);
+                    unobservable |= end == PassEnd.UNOBSERVABLE;
+                    pending |= end == PassEnd.PENDING;
+                    closed = end != PassEnd.AGAIN;
                 }
             }
             boolean checksDisabled = false;
@@ -439,6 +424,41 @@ public final class ProjectMarkerDiff
                 + (added == null ? ", new markers unknown" : ", " + added.size() + " new marker(s)") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + " (budget " + budgetMs + "ms, " + remainingMs + "ms of it for this report)"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             return new Report(projectName, reason, added, budgetMs, false, false);
+        }
+
+        /** How a closing pass whose waits both ended is judged after its read. */
+        private enum PassEnd
+        {
+            /** Validated around the read: the markers read are current. */
+            PROVEN,
+            /** EDT was not validated, or a build moved, around the read: another pass may prove it. */
+            AGAIN,
+            /** As {@link #AGAIN}, but the passes or the budget ran out. */
+            PENDING,
+            /** The markers cannot be proven current. */
+            UNOBSERVABLE
+        }
+
+        /** The probe and the snapshot that close a pass whose waits both ended, and what they prove. */
+        private PassEnd passEnd(BuildUtils.BuildWatch.Snapshot mark, BuildUtils.Validation before, int passes,
+            long deadlineAtMs)
+        {
+            BuildUtils.Validation state = before == BuildUtils.Validation.VALIDATED ? probe() : before;
+            BuildUtils.BuildWatch.Snapshot now = watchNow();
+            if (mark == null || now == null || before == BuildUtils.Validation.UNKNOWN
+                || state == BuildUtils.Validation.UNKNOWN || mark.failed() || now.failed())
+            {
+                // No watch, an unreadable probe, or a build that ended canceled or with an error since the
+                // rename began (what it should have validated was not): the markers cannot be proven current.
+                return PassEnd.UNOBSERVABLE;
+            }
+            if (before == BuildUtils.Validation.VALIDATED && state == BuildUtils.Validation.VALIDATED
+                && !now.unfinished() && now.events() == mark.events())
+            {
+                return PassEnd.PROVEN;
+            }
+            // PENDING or a build moved around the read: another pass while the budget lasts.
+            return passes == MAX_PASSES || deadlineAtMs - nowMs() < MIN_USEFUL_WAIT_MS ? PassEnd.PENDING : PassEnd.AGAIN;
         }
 
         /** The deadline of one bounded read: what is left of the budget, but at least the floor of a read. */

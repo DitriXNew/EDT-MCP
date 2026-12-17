@@ -162,47 +162,70 @@ final class DirectCallers
         int rows = callers.size();
         for (IFile file : chunk)
         {
-            if (search.expired.getAsBoolean())
+            Candidate candidate = matchCandidate(ctx, file, search, callers, diag, results, deferred);
+            if (candidate == Candidate.COUNTED)
             {
-                search.cutShort = true;
-                break;
+                rows += results.get(file).callers().size();
             }
-            String path = file.getProjectRelativePath().removeFirstSegments(1).toString();
-            Module module = CandidateModules.loadCandidate(ctx, path, diag);
-            if (module == null)
-            {
-                continue;
-            }
-            var local = new CallerSearch(search.target, Math.max(0, search.limit - callers.size()), search.expired);
-            local.preparation = ctx.preparation;
-            List<CallerInfo> matches = new ArrayList<>();
-            int count = scanCandidateInvocations(module, local,
-                path.equalsIgnoreCase(search.target.modulePath()), path, matches);
-            results.put(file, new CandidateCallers(count, local.unresolved, List.copyOf(matches)));
-            boolean provisional = !local.cutShort && deferred != null && ctx.preparation.hasPending(module);
-            if (provisional)
-            {
-                deferred.add(file);
-            }
-            if (local.cutShort)
-            {
-                search.cutShort = true;
-                break;
-            }
-            // A module queued for preparation is provisional: its revisit may turn a shape match into
-            // a semantic negative, so only final module results count towards the row limit.
-            if (provisional)
-            {
-                continue;
-            }
-            rows += matches.size();
             // Only the first pass stops: a deferred revisit re-reads modules already counted here.
-            if (deferred != null && !search.exactTotal && rows >= search.limit)
+            boolean full = candidate == Candidate.COUNTED && deferred != null && !search.exactTotal
+                && rows >= search.limit;
+            if (full)
             {
                 search.limitReachedAt = file;
+            }
+            if (full || candidate == Candidate.CUT_SHORT)
+            {
                 break;
             }
         }
+    }
+
+    /** How {@link #matchCandidate} left one candidate module. */
+    private enum Candidate
+    {
+        /** Not loaded, or queued for preparation: none of its rows count towards the limit yet. */
+        UNCOUNTED,
+        /** The deadline cut the walk short: the chunk ends here. */
+        CUT_SHORT,
+        /** A final result: its rows count towards the limit. */
+        COUNTED
+    }
+
+    /** Matches one candidate of a chunk and keeps its result; a revisit passes {@code deferred == null}. */
+    private Candidate matchCandidate(TransitiveContext ctx, IFile file, CallerSearch search, List<CallerInfo> callers,
+        CallGraphTraversal.Diagnostics diag, Map<IFile, CandidateCallers> results, List<IFile> deferred)
+    {
+        if (search.expired.getAsBoolean())
+        {
+            search.cutShort = true;
+            return Candidate.CUT_SHORT;
+        }
+        String path = file.getProjectRelativePath().removeFirstSegments(1).toString();
+        Module module = CandidateModules.loadCandidate(ctx, path, diag);
+        if (module == null)
+        {
+            return Candidate.UNCOUNTED;
+        }
+        var local = new CallerSearch(search.target, Math.max(0, search.limit - callers.size()), search.expired);
+        local.preparation = ctx.preparation;
+        List<CallerInfo> matches = new ArrayList<>();
+        int count = scanCandidateInvocations(module, local,
+            path.equalsIgnoreCase(search.target.modulePath()), path, matches);
+        results.put(file, new CandidateCallers(count, local.unresolved, List.copyOf(matches)));
+        boolean provisional = !local.cutShort && deferred != null && ctx.preparation.hasPending(module);
+        if (provisional)
+        {
+            deferred.add(file);
+        }
+        if (local.cutShort)
+        {
+            search.cutShort = true;
+            return Candidate.CUT_SHORT;
+        }
+        // A module queued for preparation is provisional: its revisit may turn a shape match into
+        // a semantic negative, so only final module results count towards the row limit.
+        return provisional ? Candidate.UNCOUNTED : Candidate.COUNTED;
     }
 
     private record CandidateCallers(int total, int unresolved, List<CallerInfo> callers) { }

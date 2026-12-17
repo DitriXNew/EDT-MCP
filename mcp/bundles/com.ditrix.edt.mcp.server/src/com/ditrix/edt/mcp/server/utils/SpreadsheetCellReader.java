@@ -47,9 +47,14 @@ final class SpreadsheetCellReader
             int colIndex = col.getKey();
             if (selection != null && !selection.range().containsCol(colIndex)) continue;
             Cell cell = col.getValue();
-            if (!hasCellContent(document, merges, rowIndex, colIndex, cell)) continue;
-            page.add(() -> projectCell(document, merges, rowIndex, colIndex, cell));
-            if (page.more) return;
+            if (hasCellContent(document, merges, rowIndex, colIndex, cell))
+            {
+                page.add(() -> projectCell(document, merges, rowIndex, colIndex, cell));
+                if (page.more)
+                {
+                    return;
+                }
+            }
         }
     }
 

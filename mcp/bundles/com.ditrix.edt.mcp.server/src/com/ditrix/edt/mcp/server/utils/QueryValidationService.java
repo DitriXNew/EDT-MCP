@@ -329,34 +329,47 @@ public class QueryValidationService
         if (!("Table not found".equals(code) || "Field not found".equals(code))) return false;
         for (Source source : sources)
         {
-            if (source.reason == null || source.dbView != null) continue;
-            if (object instanceof AbstractQuerySchemaTable
-                && EcoreUtil2.isAncestor(source.semantic, object)) return true;
-            if (!(object instanceof CommonExpression)) continue;
-            QuerySchemaOperator operator = EcoreUtil2.getContainerOfType(object, QuerySchemaOperator.class);
-            if (operator == null || operator != EcoreUtil2.getContainerOfType(source.semantic, QuerySchemaOperator.class))
-                continue;
-            CommonExpression expression = (CommonExpression)object;
-            if (expression instanceof MultiPartCommonExpression)
+            if (source.reason != null && source.dbView == null && dependsOn(object, source))
             {
-                CommonExpression root = expression;
-                while (root instanceof MultiPartCommonExpression)
-                    root = ((MultiPartCommonExpression)root).getSourceTable();
-                String qualifier = root.getContent();
-                String tableName = source.semantic instanceof QuerySchemaTable table
-                    && table.getTable() != null ? table.getTable().getTableName() : null;
-                if (qualifier != null && (qualifier.equalsIgnoreCase(source.semantic.getAlias())
-                    || qualifier.equalsIgnoreCase(tableName)
-                    || expression.getFullContent().regionMatches(true, 0, source.name + ".", 0,
-                        source.name.length() + 1))) return true;
-            }
-            else
-            {
-                // An unqualified field may belong to the unresolved source, even in a join.
                 return true;
             }
         }
         return false;
+    }
+
+    /** Whether a native lookup diagnostic on {@code object} may be caused by one unresolved source. */
+    private static boolean dependsOn(EObject object, Source source)
+    {
+        if (object instanceof AbstractQuerySchemaTable && EcoreUtil2.isAncestor(source.semantic, object))
+        {
+            return true;
+        }
+        if (!(object instanceof CommonExpression expression))
+        {
+            return false;
+        }
+        QuerySchemaOperator operator = EcoreUtil2.getContainerOfType(object, QuerySchemaOperator.class);
+        if (operator == null || operator != EcoreUtil2.getContainerOfType(source.semantic, QuerySchemaOperator.class))
+        {
+            return false;
+        }
+        if (expression instanceof MultiPartCommonExpression)
+        {
+            CommonExpression root = expression;
+            while (root instanceof MultiPartCommonExpression part)
+            {
+                root = part.getSourceTable();
+            }
+            String qualifier = root.getContent();
+            String tableName = source.semantic instanceof QuerySchemaTable table
+                && table.getTable() != null ? table.getTable().getTableName() : null;
+            return qualifier != null && (qualifier.equalsIgnoreCase(source.semantic.getAlias())
+                || qualifier.equalsIgnoreCase(tableName)
+                || expression.getFullContent().regionMatches(true, 0, source.name + ".", 0, //$NON-NLS-1$
+                    source.name.length() + 1));
+        }
+        // An unqualified field may belong to the unresolved source, even in a join.
+        return true;
     }
 
     public record Problem(String severity, String message, int line, int column, int offset,

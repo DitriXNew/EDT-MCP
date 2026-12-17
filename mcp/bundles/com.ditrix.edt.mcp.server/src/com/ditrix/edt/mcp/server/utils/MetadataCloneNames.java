@@ -89,28 +89,10 @@ public final class MetadataCloneNames
         for (EObject node : MetadataClonePlan.graph(root).values())
         {
             EObject owner = node.eContainer();
-            if (owner == null || node == root || node.eContainmentFeature() == null)
-            {
-                continue;
-            }
-            EStructuralFeature identity = node.eClass().getEStructuralFeature("name");
-            if (!(identity instanceof EAttribute))
-            {
-                identity = MetadataCloneIdentity.feature(node.eContainmentFeature());
-            }
-            if (identity == null || identity.isMany() || identity.isTransient() || identity.isDerived()
-                || node.eGet(identity) == null)
-            {
-                continue;
-            }
-            if (identity instanceof EAttribute attribute && identity != MdClassPackage.Literals.MD_OBJECT__NAME
-                && !NativeMetadataClone.renamesStrings(attribute))
-            {
-                // Excluded map keys (language codes, property keys) never change and cannot acquire a collision.
-                continue;
-            }
-            String name = node.eGet(identity).toString();
-            if (name.isEmpty())
+            EStructuralFeature identity = owner == null || node == root || node.eContainmentFeature() == null ? null
+                : renamedIdentity(node);
+            String name = identity == null ? null : node.eGet(identity).toString();
+            if (name == null || name.isEmpty())
             {
                 continue;
             }
@@ -158,6 +140,28 @@ public final class MetadataCloneNames
                 throw collision(sourceFqn, scope, previous, name, renamed, rename);
             }
         }
+    }
+
+    /** The feature that names a contained node and changes with the rename, or {@code null} when none does. */
+    private static EStructuralFeature renamedIdentity(EObject node)
+    {
+        EStructuralFeature identity = node.eClass().getEStructuralFeature("name"); //$NON-NLS-1$
+        if (!(identity instanceof EAttribute))
+        {
+            identity = MetadataCloneIdentity.feature(node.eContainmentFeature());
+        }
+        if (identity == null || identity.isMany() || identity.isTransient() || identity.isDerived()
+            || node.eGet(identity) == null)
+        {
+            return null;
+        }
+        if (identity instanceof EAttribute attribute && identity != MdClassPackage.Literals.MD_OBJECT__NAME
+            && !NativeMetadataClone.renamesStrings(attribute))
+        {
+            // Excluded map keys (language codes, property keys) never change and cannot acquire a collision.
+            return null;
+        }
+        return identity;
     }
 
     private static Set<String> fixedNames(MdObject owner, CompatibilityMode mode)

@@ -13,6 +13,7 @@ import static com.ditrix.edt.mcp.server.utils.compare.ComparisonNodeWalk.childre
 import static com.ditrix.edt.mcp.server.utils.compare.ComparisonNodeWalk.flatten;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 
 import com._1c.g5.v8.dt.compare.core.PotentialMergeProblemDescription;
@@ -158,8 +159,10 @@ final class ComparisonNodeProblems
         // real row has to be refused, and `scope` is itself bounded by the same limit, so this
         // cannot walk more than one capped page further.
         boolean truncated = false;
-        for (ComparisonNode candidate : scope)
+        Iterator<ComparisonNode> candidates = scope.iterator();
+        while (!truncated && candidates.hasNext())
         {
+            ComparisonNode candidate = candidates.next();
             List<PotentialMergeProblemDescription> problems =
                 access.potentialProblems(nodeId(candidate));
             if (problems == null)
@@ -168,22 +171,17 @@ final class ComparisonNodeProblems
             }
             for (PotentialMergeProblemDescription problem : problems)
             {
-                if (problem == null)
+                if (problem != null)
                 {
-                    continue;
+                    if (count >= limit)
+                    {
+                        truncated = true;
+                        break;
+                    }
+                    rows.append(MarkdownUtils.tableRow(Long.toString(nodeId(candidate)),
+                        problem.getShortDescription(), problem.getFullDescription()));
+                    count++;
                 }
-                if (count >= limit)
-                {
-                    truncated = true;
-                    break;
-                }
-                rows.append(MarkdownUtils.tableRow(Long.toString(nodeId(candidate)),
-                    problem.getShortDescription(), problem.getFullDescription()));
-                count++;
-            }
-            if (truncated)
-            {
-                break;
             }
         }
         return new ProblemRows(rows, count, truncated);

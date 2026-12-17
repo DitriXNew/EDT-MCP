@@ -150,31 +150,9 @@ public final class BslRegisterRecordReferences
                         break;
                     }
                 }
-                if (!relevant)
+                if (relevant)
                 {
-                    continue;
-                }
-                if (filesystem == null)
-                {
-                    complete = false;
-                    continue;
-                }
-                // Do not dereference getObjectModule(): an adopted document may expose the base module.
-                IFile file = filesystem.getFile(document, MdClassPackage.Literals.BASIC_DB_OBJECT__OBJECT_MODULE);
-                if (file == null || !project.equals(file.getProject()))
-                {
-                    complete = false;
-                    continue;
-                }
-                if (!file.exists())
-                {
-                    continue;
-                }
-                URI uri = BslModuleModels.moduleUri(file);
-                if (modules.add(uri))
-                {
-                    checkCanceled(monitor);
-                    complete &= scan.test(uri);
+                    complete &= scanObjectModule(project, document, filesystem, modules, monitor, scan);
                 }
             }
             catch (OperationCanceledException e)
@@ -189,6 +167,33 @@ public final class BslRegisterRecordReferences
             }
         }
         return complete;
+    }
+
+    /** Scans the object module of a document that records into a target register; false when it cannot be read. */
+    private static boolean scanObjectModule(IProject project, Document document, IProjectFileSystemSupport filesystem,
+        Set<URI> modules, IProgressMonitor monitor, Predicate<URI> scan)
+    {
+        if (filesystem == null)
+        {
+            return false;
+        }
+        // Do not dereference getObjectModule(): an adopted document may expose the base module.
+        IFile file = filesystem.getFile(document, MdClassPackage.Literals.BASIC_DB_OBJECT__OBJECT_MODULE);
+        if (file == null || !project.equals(file.getProject()))
+        {
+            return false;
+        }
+        if (!file.exists())
+        {
+            return true;
+        }
+        URI uri = BslModuleModels.moduleUri(file);
+        if (modules.add(uri))
+        {
+            checkCanceled(monitor);
+            return scan.test(uri);
+        }
+        return true;
     }
 
     private static boolean readProject(IProject project,
@@ -254,26 +259,35 @@ public final class BslRegisterRecordReferences
             if (entries == null)
             {
                 complete = false;
-                continue;
             }
-            Set<URI> matched = new LinkedHashSet<>();
-            for (FeatureEntry entry : entries)
+            else
             {
-                checkCanceled(monitor);
-                if (entry == null || !(entry.getFeature() instanceof DerivedProperty property)
-                    || property.getSource() == null)
-                {
-                    continue;
-                }
-                URI target = EcoreUtil.getURI(property.getSource());
-                if (targets.contains(target) && matched.add(target))
-                {
-                    acceptor.accept(new DefaultReferenceDescription(EcoreUtil.getURI(access), target,
-                        null, -1, EcoreUtil.getURI(module).trimFragment()));
-                }
+                acceptTargets(module, access, entries, targets, acceptor, monitor);
             }
         }
         return complete;
+    }
+
+    /** Accepts one reference for each target register the resolved register-record access names. */
+    private static void acceptTargets(Module module, DynamicFeatureAccess access, List<FeatureEntry> entries,
+        Set<URI> targets, IAcceptor<IReferenceDescription> acceptor, IProgressMonitor monitor)
+    {
+        Set<URI> matched = new LinkedHashSet<>();
+        for (FeatureEntry entry : entries)
+        {
+            checkCanceled(monitor);
+            if (entry == null || !(entry.getFeature() instanceof DerivedProperty property)
+                || property.getSource() == null)
+            {
+                continue;
+            }
+            URI target = EcoreUtil.getURI(property.getSource());
+            if (targets.contains(target) && matched.add(target))
+            {
+                acceptor.accept(new DefaultReferenceDescription(EcoreUtil.getURI(access), target,
+                    null, -1, EcoreUtil.getURI(module).trimFragment()));
+            }
+        }
     }
 
     private static boolean isRegisterRecordAccess(DynamicFeatureAccess access)
