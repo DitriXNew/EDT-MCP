@@ -22,6 +22,9 @@ import com.google.gson.JsonObject;
 /** Literal source mentions in the copied object's RLS conditions, excluding the role's other rows. */
 public final class MetadataCloneRlsReferences
 {
+    private static final String RIGHTS = "Rights";
+    private static final String OBJECT = "object";
+
     private MetadataCloneRlsReferences()
     {
     }
@@ -49,12 +52,12 @@ public final class MetadataCloneRlsReferences
                 if (event == XMLStreamConstants.START_ELEMENT)
                 {
                     path.add(reader.getLocalName());
-                    if (path.equals(List.of("Rights", "object")))
+                    if (path.equals(List.of(RIGHTS, OBJECT)))
                     {
                         owner = null;
                         pending = new JsonArray();
                     }
-                    else if (path.equals(List.of("Rights", "object", "name")))
+                    else if (path.equals(List.of(RIGHTS, OBJECT, "name")))
                     {
                         owner = reader.getElementText();
                         path.remove(path.size() - 1);
@@ -82,7 +85,7 @@ public final class MetadataCloneRlsReferences
                             pending.add(row);
                         }
                     }
-                    if (path.equals(List.of("Rights", "object")) && cloneFqn.equals(owner))
+                    if (path.equals(List.of(RIGHTS, OBJECT)) && cloneFqn.equals(owner))
                     {
                         found = true;
                         for (JsonElement hit : pending)
@@ -116,6 +119,6 @@ public final class MetadataCloneRlsReferences
 
     private static boolean condition(List<String> path)
     {
-        return path.equals(List.of("Rights", "object", "right", "restrictionByCondition", "condition"));
+        return path.equals(List.of(RIGHTS, OBJECT, "right", "restrictionByCondition", "condition"));
     }
 }

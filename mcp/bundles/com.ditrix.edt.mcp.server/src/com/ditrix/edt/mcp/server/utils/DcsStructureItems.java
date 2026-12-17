@@ -68,7 +68,7 @@ final class DcsStructureItems
         }
         if (kind == null)
         {
-            kind = selectedAxisKind != null ? selectedAxisKind.token : "grouping"; //$NON-NLS-1$
+            kind = selectedAxisKind != null ? selectedAxisKind.token : DcsSettingsWriter.TYPE_GROUPING;
         }
         AxisItemKind axisKind = AxisItemKind.ofToken(kind);
         if (axisKind != null)
@@ -78,7 +78,7 @@ final class DcsStructureItems
             return DcsAxisWriter.applyAxisItem(axisKind, item, body, action, languages, version,
                 where + "/" + selector, items); //$NON-NLS-1$
         }
-        if ("grouping".equalsIgnoreCase(kind)) //$NON-NLS-1$
+        if (DcsSettingsWriter.TYPE_GROUPING.equalsIgnoreCase(kind))
         {
             DataCompositionGroup group = DcsFactory.eINSTANCE.createDataCompositionGroup();
             items.set(index, group);
@@ -118,7 +118,7 @@ final class DcsStructureItems
 
     private static String groupingKindError(String kind, JsonObject body, String where)
     {
-        if (kind != null && !"grouping".equalsIgnoreCase(kind)) //$NON-NLS-1$
+        if (kind != null && !DcsSettingsWriter.TYPE_GROUPING.equalsIgnoreCase(kind))
         {
             return "Structure item kind '" + kind + "' at '" + where //$NON-NLS-1$ //$NON-NLS-2$
                 + "' is invalid. Use kind='grouping', kind='table', or kind='chart'."; //$NON-NLS-1$

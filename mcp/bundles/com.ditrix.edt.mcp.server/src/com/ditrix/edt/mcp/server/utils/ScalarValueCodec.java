@@ -19,6 +19,11 @@ import com.google.gson.JsonObject;
 /** The scalar ValueSpec grammar shared by DCS and metadata member values. */
 public final class ScalarValueCodec
 {
+    /** The ValueSpec member that names the value's kind. */
+    public static final String KEY_KIND = "kind";
+    /** The ValueSpec member that holds the value itself. */
+    public static final String KEY_VALUE = "value";
+
     private ScalarValueCodec() { }
 
     public static boolean supports(String kind)
@@ -29,10 +34,10 @@ public final class ScalarValueCodec
     /** Builds a fresh detached scalar; callers attach it only inside their write transaction. */
     public static Value parse(JsonObject object, String path)
     {
-        String unknown = JsonUtils.unknownMemberError(object, path, "kind", "value");
+        String unknown = JsonUtils.unknownMemberError(object, path, KEY_KIND, KEY_VALUE);
         if (unknown != null) throw new IllegalArgumentException(unknown);
-        String kind = string(object.get("kind"), path + ".kind");
-        JsonElement raw = object.get("value");
+        String kind = string(object.get(KEY_KIND), path + ".kind");
+        JsonElement raw = object.get(KEY_VALUE);
         switch (kind)
         {
             case "string":

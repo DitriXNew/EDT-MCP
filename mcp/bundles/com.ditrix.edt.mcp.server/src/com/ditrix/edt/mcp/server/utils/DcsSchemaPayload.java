@@ -44,7 +44,7 @@ final class DcsSchemaPayload
             case TYPE_SCHEMA:
                 return normalizeSchemaBody(schema, request, dataSetValidation);
             case TYPE_DATA_SOURCE:
-                return namedPayload(schema, request, "dataSources", KEY_NAME); //$NON-NLS-1$
+                return namedPayload(schema, request, DcsWriter.KEY_DATA_SOURCES, KEY_NAME);
             case TYPE_DATA_SET:
                 return DcsDataSetPayload.dataSetPayload(schema, request, dataSetValidation);
             case TYPE_FIELD:
@@ -72,9 +72,9 @@ final class DcsSchemaPayload
         }
         JsonObject body = request.body.deepCopy();
         mergeDataSourceDefaults(schema, body);
-        if (body.has("dataSets") && body.get("dataSets").isJsonArray()) //$NON-NLS-1$ //$NON-NLS-2$
+        if (body.has(DcsWriter.KEY_DATA_SETS) && body.get(DcsWriter.KEY_DATA_SETS).isJsonArray())
         {
-            for (JsonObject entry : objects(body.getAsJsonArray("dataSets"))) //$NON-NLS-1$
+            for (JsonObject entry : objects(body.getAsJsonArray(DcsWriter.KEY_DATA_SETS)))
             {
                 String name = DcsSchemaJson.stringMember(entry, KEY_NAME);
                 DataSet existing = findDataSet(schema, name);
@@ -97,9 +97,9 @@ final class DcsSchemaPayload
 
     private static void mergeDataSourceDefaults(DataCompositionSchema schema, JsonObject body)
     {
-        if (body.has("dataSources") && body.get("dataSources").isJsonArray()) //$NON-NLS-1$ //$NON-NLS-2$
+        if (body.has(DcsWriter.KEY_DATA_SOURCES) && body.get(DcsWriter.KEY_DATA_SOURCES).isJsonArray())
         {
-            for (JsonObject entry : objects(body.getAsJsonArray("dataSources"))) //$NON-NLS-1$
+            for (JsonObject entry : objects(body.getAsJsonArray(DcsWriter.KEY_DATA_SOURCES)))
             {
                 mergeDataSourceType(schema, entry, DcsSchemaJson.stringMember(entry, KEY_NAME));
             }
@@ -121,7 +121,7 @@ final class DcsSchemaPayload
         }
         JsonObject entry = request.body.deepCopy();
         entry.addProperty(keyMember, keyed.key);
-        if ("dataSources".equals(collection)) //$NON-NLS-1$
+        if (DcsWriter.KEY_DATA_SOURCES.equals(collection))
         {
             mergeDataSourceType(schema, entry, keyed.key);
         }

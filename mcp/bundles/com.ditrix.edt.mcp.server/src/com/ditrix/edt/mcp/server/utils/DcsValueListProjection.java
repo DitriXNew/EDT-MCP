@@ -20,6 +20,8 @@ import com.google.gson.JsonObject;
 /** Projects list items and preserves their identifiers for round trips. */
 final class DcsValueListProjection
 {
+    private static final String VALUE_LIST_ITEM = "value-list item #"; //$NON-NLS-1$
+
     private DcsValueListProjection() {}
 
     /**
@@ -58,12 +60,12 @@ final class DcsValueListProjection
         TypedValueListItem item = list.getItems().get(i);
         if (item.getPicture() != null)
         {
-            return UntypedProjection.refused("value-list item #" + i //$NON-NLS-1$
+            return UntypedProjection.refused(VALUE_LIST_ITEM + i
                 + " has a picture; a valueList body does not carry item pictures"); //$NON-NLS-1$
         }
         if (item.isFormatPresentationSpecified() || item.getFormatPresentation() != null)
         {
-            return UntypedProjection.refused("value-list item #" + i //$NON-NLS-1$
+            return UntypedProjection.refused(VALUE_LIST_ITEM + i
                 + " has a format presentation; a valueList body does not carry it"); //$NON-NLS-1$
         }
         JsonObject entry = new JsonObject();
@@ -73,7 +75,7 @@ final class DcsValueListProjection
             UntypedProjection nested = DcsSettingsProjection.untypedProjection(item.getValue());
             if (nested.body() == null)
             {
-                return UntypedProjection.refused("value-list item #" + i + ": " + nested.refusal()); //$NON-NLS-1$ //$NON-NLS-2$
+                return UntypedProjection.refused(VALUE_LIST_ITEM + i + ": " + nested.refusal()); //$NON-NLS-1$
             }
             entry.add("value", nested.body()); //$NON-NLS-1$
         }

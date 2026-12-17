@@ -18,6 +18,9 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 /** Checks upload identity and progress and builds responses for staged chunks. */
 final class DcsXmlChunkProtocol
 {
+    private static final String DIFFERS_FROM = "' differs from '"; //$NON-NLS-1$
+    private static final String WHICH_STARTED_UPLOAD = "', which started upload '"; //$NON-NLS-1$
+
     private DcsXmlChunkProtocol() { }
 
     static Step unknownUpload(Chunk chunk)
@@ -37,13 +40,13 @@ final class DcsXmlChunkProtocol
     {
         if (!staging.projectName.equals(request.projectName()))
         {
-            return "projectName '" + request.projectName() + "' differs from '" + staging.projectName //$NON-NLS-1$ //$NON-NLS-2$
-                + "', which started upload '" + uploadId + "'."; //$NON-NLS-1$ //$NON-NLS-2$
+            return "projectName '" + request.projectName() + DIFFERS_FROM + staging.projectName //$NON-NLS-1$
+                + WHICH_STARTED_UPLOAD + uploadId + "'."; //$NON-NLS-1$
         }
         if (!staging.target.equals(request.target()))
         {
-            return "fqn '" + request.target() + "' differs from '" + staging.target //$NON-NLS-1$ //$NON-NLS-2$
-                + "', which started upload '" + uploadId + "'."; //$NON-NLS-1$ //$NON-NLS-2$
+            return "fqn '" + request.target() + DIFFERS_FROM + staging.target //$NON-NLS-1$
+                + WHICH_STARTED_UPLOAD + uploadId + "'."; //$NON-NLS-1$
         }
         return null;
     }
@@ -57,8 +60,8 @@ final class DcsXmlChunkProtocol
         }
         if (!staging.expectedHash.equals(request.expectedHash()))
         {
-            return "expectedHash '" + request.expectedHash() + "' differs from '" + staging.expectedHash //$NON-NLS-1$ //$NON-NLS-2$
-                + "', which started upload '" + chunk.uploadId() + "'."; //$NON-NLS-1$ //$NON-NLS-2$
+            return "expectedHash '" + request.expectedHash() + DIFFERS_FROM + staging.expectedHash //$NON-NLS-1$
+                + WHICH_STARTED_UPLOAD + chunk.uploadId() + "'."; //$NON-NLS-1$
         }
         if (staging.totalChars != chunk.totalChars())
         {

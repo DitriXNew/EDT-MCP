@@ -15,6 +15,8 @@ import com.google.gson.JsonObject;
 /** Reads typed settings members with errors scoped to the current parse. */
 final class DcsSettingsMembers
 {
+    private static final String MEMBER = "Member '"; //$NON-NLS-1$
+
     private DcsSettingsMembers() {}
 
     static JsonObject object(JsonObject body, String member, String path)
@@ -22,7 +24,7 @@ final class DcsSettingsMembers
         JsonElement value = body.get(member);
         if (value == null || !value.isJsonObject())
         {
-            parseScratch().objectError = "Member '" + path + "." + member + "' must be a JSON object."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            parseScratch().objectError = MEMBER + path + "." + member + "' must be a JSON object."; //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
         parseScratch().objectError = null;
@@ -34,7 +36,7 @@ final class DcsSettingsMembers
         JsonElement value = body.get(member);
         if (value == null || !value.isJsonArray())
         {
-            parseScratch().arrayError = "Member '" + path + "." + member + "' must be a JSON array."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            parseScratch().arrayError = MEMBER + path + "." + member + "' must be a JSON array."; //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
         parseScratch().arrayError = null;
@@ -63,7 +65,7 @@ final class DcsSettingsMembers
         JsonElement value = body.get(member);
         if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())
         {
-            parseScratch().stringError = "Member '" + path + "." + member + "' must be a string."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            parseScratch().stringError = MEMBER + path + "." + member + "' must be a string."; //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
         parseScratch().stringError = null;
@@ -75,7 +77,7 @@ final class DcsSettingsMembers
         String result = optionalString(body, member, path);
         if (parseScratch().stringError == null && (result == null || result.isEmpty()))
         {
-            parseScratch().stringError = "Member '" + path + "." + member + "' must be a non-empty string."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            parseScratch().stringError = MEMBER + path + "." + member + "' must be a non-empty string."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return result;
     }
@@ -104,7 +106,7 @@ final class DcsSettingsMembers
         JsonElement value = body.get(member);
         if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
         {
-            parseScratch().booleanError = "Member '" + path + "." + member + "' must be true or false."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            parseScratch().booleanError = MEMBER + path + "." + member + "' must be true or false."; //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
         parseScratch().booleanError = null;

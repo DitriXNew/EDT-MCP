@@ -17,6 +17,9 @@ import org.eclipse.emf.ecore.EObject;
 /** Writes direct collection columns and additional columns under canonical table paths. */
 public final class FormColumnWriter
 {
+    private static final String FORM_ATTRIBUTE_NOT_FOUND = "Form attribute not found: "; //$NON-NLS-1$
+    private static final String FORM_ATTRIBUTE = "Form attribute '"; //$NON-NLS-1$
+
     private FormColumnWriter()
     {
     }
@@ -48,12 +51,12 @@ public final class FormColumnWriter
         EObject owner = FormMemberLookup.findFormAttribute(formModel, ownerAttributeName);
         if (owner == null)
         {
-            return "Form attribute not found: " + ownerAttributeName //$NON-NLS-1$
+            return FORM_ATTRIBUTE_NOT_FOUND + ownerAttributeName
                 + ". Create it first, then add its columns."; //$NON-NLS-1$
         }
         if (!FormTableBindingRules.hasCollectionValueType(owner))
         {
-            return "Form attribute '" + ownerAttributeName + "' is not a collection, so it cannot " //$NON-NLS-1$ //$NON-NLS-2$
+            return FORM_ATTRIBUTE + ownerAttributeName + "' is not a collection, so it cannot " //$NON-NLS-1$
                 + "hold columns. Set its type first: modify_metadata with " //$NON-NLS-1$
                 + "{name:'type', value:{types:[{kind:'ValueTable'}]}} (or ValueTree)."; //$NON-NLS-1$
         }
@@ -88,7 +91,7 @@ public final class FormColumnWriter
         EObject owner = FormMemberLookup.findFormAttribute(formModel, ownerName);
         if (owner == null)
         {
-            return "Form attribute not found: " + ownerName + ". Create it first, then add its columns."; //$NON-NLS-1$ //$NON-NLS-2$
+            return FORM_ATTRIBUTE_NOT_FOUND + ownerName + ". Create it first, then add its columns."; //$NON-NLS-1$
         }
         String invalid = additionalColumnOwnerError(owner, ownerName);
         if (invalid != null)
@@ -137,13 +140,13 @@ public final class FormColumnWriter
     {
         if (FormTableBindingRules.hasCollectionValueType(owner))
         {
-            return "Form attribute '" + ownerName + "' is an in-memory collection (" //$NON-NLS-1$ //$NON-NLS-2$
+            return FORM_ATTRIBUTE + ownerName + "' is an in-memory collection (" //$NON-NLS-1$
                 + String.join(", ", FormTableBindingRules.valueTypeNames(owner)) + "); its columns are addressed as '...Attribute." //$NON-NLS-1$ //$NON-NLS-2$
                 + ownerName + ".Column.<Name>'."; //$NON-NLS-1$
         }
         if (FormDynamicListWriter.isDynamicListAttribute(owner))
         {
-            return "Form attribute '" + ownerName + "' is a dynamic list; its columns come from the query."; //$NON-NLS-1$ //$NON-NLS-2$
+            return FORM_ATTRIBUTE + ownerName + "' is a dynamic list; its columns come from the query."; //$NON-NLS-1$
         }
         return null;
     }
@@ -184,7 +187,7 @@ public final class FormColumnWriter
         EObject owner = FormMemberLookup.findFormAttribute(formModel, ref.ownerAttributeName);
         if (owner == null)
         {
-            return "Form attribute not found: " + ref.ownerAttributeName; //$NON-NLS-1$
+            return FORM_ATTRIBUTE_NOT_FOUND + ref.ownerAttributeName;
         }
         AdditionalColumnTable table = FormColumnSource.resolveAdditionalColumnTable(formModel, FormModelValues.stringFeature(owner, FEATURE_NAME),
             ref.tablePathSegments);

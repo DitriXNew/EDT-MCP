@@ -73,31 +73,31 @@ final class FieldAvailability
         List<Availability> rules = new ArrayList<>();
         rules.add(aboveZero(MdClassPackage.Literals.CATALOG, "Code", both, false, //$NON-NLS-1$
             MdClassPackage.Literals.CATALOG__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.CATALOG, "Description", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.CATALOG, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.CATALOG__DESCRIPTION_LENGTH));
         rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES, "Code", both, false, //$NON-NLS-1$
             MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES, "Description", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES__DESCRIPTION_LENGTH));
         rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_ACCOUNTS, "Code", both, false, //$NON-NLS-1$
             MdClassPackage.Literals.CHART_OF_ACCOUNTS__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_ACCOUNTS, "Description", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_ACCOUNTS, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.CHART_OF_ACCOUNTS__DESCRIPTION_LENGTH));
         rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES, "Code", both, false, //$NON-NLS-1$
             MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES, "Description", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES__DESCRIPTION_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.TASK, "Description", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.TASK, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.TASK__DESCRIPTION_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.DOCUMENT, "Number", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.DOCUMENT, FormModelNames.EN_DOCUMENT_NUMBER, both, false,
             MdClassPackage.Literals.DOCUMENT__NUMBER_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.BUSINESS_PROCESS, "Number", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.BUSINESS_PROCESS, FormModelNames.EN_DOCUMENT_NUMBER, both, false,
             MdClassPackage.Literals.BUSINESS_PROCESS__NUMBER_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.TASK, "Number", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.TASK, FormModelNames.EN_DOCUMENT_NUMBER, both, false,
             MdClassPackage.Literals.TASK__NUMBER_LENGTH));
         rules.add(aboveZero(MdClassPackage.Literals.EXCHANGE_PLAN, "Code", dataLock, true, //$NON-NLS-1$
             MdClassPackage.Literals.EXCHANGE_PLAN__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.EXCHANGE_PLAN, "Description", dataLock, true, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.EXCHANGE_PLAN, FormModelNames.EN_CATALOG_DESCRIPTION, dataLock, true,
             MdClassPackage.Literals.EXCHANGE_PLAN__DESCRIPTION_LENGTH));
         rules.add(whileSet(MdClassPackage.Literals.CATALOG, "Parent", dataLock, //$NON-NLS-1$
             MdClassPackage.Literals.CATALOG__HIERARCHICAL));

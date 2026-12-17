@@ -72,27 +72,27 @@ final class DcsSchemaLinks
         addMissingFeature(body, "destinationDataSet", link, "destinationDataSet"); //$NON-NLS-1$ //$NON-NLS-2$
         addMissingFeature(body, "sourceExpression", link, "sourceExpression"); //$NON-NLS-1$ //$NON-NLS-2$
         addMissingFeature(body, "destinationExpression", link, "destinationExpression"); //$NON-NLS-1$ //$NON-NLS-2$
-        addMissingFeature(body, "parameter", link, "parameter"); //$NON-NLS-1$ //$NON-NLS-2$
-        addMissingFeature(body, "parameterListAllowed", link, "parameterListAllowed"); //$NON-NLS-1$ //$NON-NLS-2$
+        addMissingFeature(body, DcsWriter.KEY_PARAMETER, link, DcsWriter.KEY_PARAMETER);
+        addMissingFeature(body, DcsWriter.KEY_PARAMETER_LIST_ALLOWED, link, DcsWriter.KEY_PARAMETER_LIST_ALLOWED);
         if (!body.has(KEY_LEGACY_LINK_CONDITION))
             addMissingFeature(body, KEY_LINK_CONDITION_EXPRESSION, link,
                 KEY_LINK_CONDITION_EXPRESSION);
-        addMissingFeature(body, "startExpression", link, "startExpression"); //$NON-NLS-1$ //$NON-NLS-2$
-        addMissingFeature(body, "required", link, "required"); //$NON-NLS-1$ //$NON-NLS-2$
+        addMissingFeature(body, DcsWriter.KEY_START_EXPRESSION, link, DcsWriter.KEY_START_EXPRESSION);
+        addMissingFeature(body, DcsWriter.KEY_REQUIRED, link, DcsWriter.KEY_REQUIRED);
     }
 
     private static void restoreUnsetDataSetLinkFeatures(JsonObject requested,
         DataCompositionSchemaDataSetLink existing, DataCompositionSchemaDataSetLink replacement)
     {
-        restoreUnsetFeature(requested, "parameter", existing, replacement, "parameter"); //$NON-NLS-1$ //$NON-NLS-2$
-        restoreUnsetFeature(requested, "parameterListAllowed", existing, replacement, //$NON-NLS-1$
-            "parameterListAllowed"); //$NON-NLS-1$
+        restoreUnsetFeature(requested, DcsWriter.KEY_PARAMETER, existing, replacement, DcsWriter.KEY_PARAMETER);
+        restoreUnsetFeature(requested, DcsWriter.KEY_PARAMETER_LIST_ALLOWED, existing, replacement,
+            DcsWriter.KEY_PARAMETER_LIST_ALLOWED);
         if (!requested.has(KEY_LEGACY_LINK_CONDITION))
             restoreUnsetFeature(requested, KEY_LINK_CONDITION_EXPRESSION, existing, replacement,
                 KEY_LINK_CONDITION_EXPRESSION);
-        restoreUnsetFeature(requested, "startExpression", existing, replacement, //$NON-NLS-1$
-            "startExpression"); //$NON-NLS-1$
-        restoreUnsetFeature(requested, "required", existing, replacement, "required"); //$NON-NLS-1$ //$NON-NLS-2$
+        restoreUnsetFeature(requested, DcsWriter.KEY_START_EXPRESSION, existing, replacement,
+            DcsWriter.KEY_START_EXPRESSION);
+        restoreUnsetFeature(requested, DcsWriter.KEY_REQUIRED, existing, replacement, DcsWriter.KEY_REQUIRED);
     }
 
     private static void restoreUnsetFeature(JsonObject requested, String member, EObject existing,

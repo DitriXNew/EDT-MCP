@@ -31,6 +31,9 @@ import com._1c.g5.v8.dt.dcs.model.schema.DataSetField;
 /** Checks links, sources and hierarchy references against the assembled schema. */
 final class DcsSchemaReferences
 {
+    private static final String IN_THE_ASSEMBLED_SCHEMA_INCLUDE = "' in the assembled schema (include it in the replacement body when replacing), " //$NON-NLS-1$
+                + "or update/remove the referring nodes first and retry."; //$NON-NLS-1$
+
     private DcsSchemaReferences() {}
 
     static String assembledReferenceError(DataCompositionSchema schema, String rootFqn)
@@ -97,8 +100,7 @@ final class DcsSchemaReferences
             return "Data set at '" + address //$NON-NLS-1$
                 + "' has dangling dataSource '" + dataSource //$NON-NLS-1$
                 + "' after assembling the schema. Add or keep a data source named '" + dataSource //$NON-NLS-1$
-                + "' in the assembled schema (include it in the replacement body when replacing), " //$NON-NLS-1$
-                + "or update/remove the referring nodes first and retry."; //$NON-NLS-1$
+                + IN_THE_ASSEMBLED_SCHEMA_INCLUDE;
         }
         return null;
     }
@@ -173,8 +175,7 @@ final class DcsSchemaReferences
         return "Data-set link at '" + address + "' has dangling " + member + " '" //$NON-NLS-1$ //$NON-NLS-2$
             + identity
             + "' after assembling the schema. Add or keep a data set named '" + identity //$NON-NLS-1$
-            + "' in the assembled schema (include it in the replacement body when replacing), " //$NON-NLS-1$
-            + "or update/remove the referring nodes first and retry."; //$NON-NLS-1$
+            + IN_THE_ASSEMBLED_SCHEMA_INCLUDE;
     }
 
     private static String dataSetLinkParameterReferenceError(String identity, String address,
@@ -187,8 +188,7 @@ final class DcsSchemaReferences
         }
         return "Data-set link at '" + address + "' has dangling parameter '" + identity //$NON-NLS-1$ //$NON-NLS-2$
             + "' after assembling the schema. Add or keep a parameter named '" + identity //$NON-NLS-1$
-            + "' in the assembled schema (include it in the replacement body when replacing), " //$NON-NLS-1$
-            + "or update/remove the referring nodes first and retry."; //$NON-NLS-1$
+            + IN_THE_ASSEMBLED_SCHEMA_INCLUDE;
     }
 
     /**

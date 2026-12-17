@@ -54,6 +54,8 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
  */
 public final class GitRevisionResolver
 {
+    private static final String GIT_REVISION = "Git revision '"; //$NON-NLS-1$
+
     private GitRevisionResolver()
     {
         // Utility class
@@ -218,14 +220,14 @@ public final class GitRevisionResolver
             // Named, not folded into the generic IO branch: "the id is known but the object is not in
             // this clone" is what a SHALLOW or partial clone looks like, and telling that operator to
             // go repair their git configuration would send them after the wrong thing entirely.
-            return failed(wanted, "Git revision '" + wanted + "' names an object this clone does not " //$NON-NLS-1$ //$NON-NLS-2$
+            return failed(wanted, GIT_REVISION + wanted + "' names an object this clone does not " //$NON-NLS-1$
                 + "contain. That is what a shallow or partial clone looks like: the id is known, the " //$NON-NLS-1$
                 + "object itself was never fetched. Deepen the clone ('git fetch --unshallow') or pick a " //$NON-NLS-1$
                 + "revision it does contain."); //$NON-NLS-1$
         }
         catch (RevisionSyntaxException e)
         {
-            return failed(wanted, "Git revision '" + wanted + "' is not a revision expression git " //$NON-NLS-1$ //$NON-NLS-2$
+            return failed(wanted, GIT_REVISION + wanted + "' is not a revision expression git " //$NON-NLS-1$
                 + "understands. Use a branch name, a tag, a commit hash, or an expression such as " //$NON-NLS-1$
                 + "'HEAD' or 'HEAD~1'."); //$NON-NLS-1$
         }
@@ -236,7 +238,7 @@ public final class GitRevisionResolver
             // the offending line - credentials included. Only the exception types are logged.
             Log.error(GitFailureLog.typesOnly(
                 "git revision resolution failed for '" + wanted + "'", e), null); //$NON-NLS-1$ //$NON-NLS-2$
-            return failed(wanted, "Git revision '" + wanted + "' could not be read from the repository. " //$NON-NLS-1$ //$NON-NLS-2$
+            return failed(wanted, GIT_REVISION + wanted + "' could not be read from the repository. " //$NON-NLS-1$
                 + "Check the repository in a terminal ('git rev-parse " + wanted + "'); this plug-in logs " //$NON-NLS-1$ //$NON-NLS-2$
                 + "only the failure's exception types, because the message itself can quote the git " //$NON-NLS-1$
                 + "configuration, credentials included."); //$NON-NLS-1$
@@ -251,7 +253,7 @@ public final class GitRevisionResolver
             RevObject peeled = walk.peel(walk.parseAny(resolved));
             if (!(peeled instanceof RevCommit))
             {
-                return failed(wanted, "Git revision '" + wanted + "' names a " //$NON-NLS-1$ //$NON-NLS-2$
+                return failed(wanted, GIT_REVISION + wanted + "' names a " //$NON-NLS-1$
                     + Constants.typeString(peeled.getType())
                     + ", not a commit. A comparison side has to be a commit: use a branch, a tag or a " //$NON-NLS-1$
                     + "commit hash."); //$NON-NLS-1$
@@ -304,7 +306,7 @@ public final class GitRevisionResolver
         }
         String tail = names.length() == 0 ? "" //$NON-NLS-1$
             : " It matches: " + names + '.'; //$NON-NLS-1$
-        return "Git revision '" + wanted + "' is ambiguous - more than one object starts with that " //$NON-NLS-1$ //$NON-NLS-2$
+        return GIT_REVISION + wanted + "' is ambiguous - more than one object starts with that " //$NON-NLS-1$
             + "prefix." + tail + " Use a longer prefix or the full 40-character hash."; //$NON-NLS-1$ //$NON-NLS-2$
     }
 

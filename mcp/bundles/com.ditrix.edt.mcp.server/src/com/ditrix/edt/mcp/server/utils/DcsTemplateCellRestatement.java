@@ -37,6 +37,8 @@ import com.google.gson.JsonObject;
 /** Restates stored cells, field items and their appearance in canonical JSON. */
 final class DcsTemplateCellRestatement
 {
+    private static final String APPEARANCE_ITEM = "appearance item '"; //$NON-NLS-1$
+
     private DcsTemplateCellRestatement() { }
 
     static JsonElement restateCell(DataCompositionAreaTemplateTableCell cell, List<String> unsupported)
@@ -145,7 +147,7 @@ final class DcsTemplateCellRestatement
         String name = item.getParameter() == null ? null : item.getParameter().getValue();
         if (item instanceof SettingsParameterValue)
         {
-            return placeholder(item, "appearance item '" + name //$NON-NLS-1$
+            return placeholder(item, APPEARANCE_ITEM + name
                 + "' is a settings parameter value; EDT writes core parameter values into a template", //$NON-NLS-1$
                 unsupported);
         }
@@ -154,13 +156,13 @@ final class DcsTemplateCellRestatement
         {
             if (item.getValues().size() != 1 || !item.getNestedParameterValues().isEmpty())
             {
-                return placeholder(item, "appearance item '" + name + "' does not hold exactly one value", //$NON-NLS-1$ //$NON-NLS-2$
+                return placeholder(item, APPEARANCE_ITEM + name + "' does not hold exactly one value", //$NON-NLS-1$
                     unsupported);
             }
             JsonElement value = DcsSettingsValues.valueSpec(item.getValues().get(0));
             if (value == null)
             {
-                return placeholder(item, "appearance item '" + name + "': " //$NON-NLS-1$ //$NON-NLS-2$
+                return placeholder(item, APPEARANCE_ITEM + name + "': " //$NON-NLS-1$
                     + DcsSettingsValues.untypedValueRefusal(item.getValues().get(0)), unsupported);
             }
             JsonObject body = new JsonObject();
@@ -176,6 +178,6 @@ final class DcsTemplateCellRestatement
         }
         JsonObject body = DcsAppearanceBody.appearanceItemBody(item);
         return body != null ? body
-            : placeholder(item, "appearance item '" + name + "' has a value with no body form", unsupported); //$NON-NLS-1$ //$NON-NLS-2$
+            : placeholder(item, APPEARANCE_ITEM + name + "' has a value with no body form", unsupported); //$NON-NLS-1$
     }
 }

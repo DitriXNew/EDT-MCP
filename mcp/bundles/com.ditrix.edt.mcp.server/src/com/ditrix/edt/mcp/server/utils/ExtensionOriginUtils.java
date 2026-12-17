@@ -59,6 +59,8 @@ import com._1c.g5.v8.dt.platform.version.Version;
  */
 public final class ExtensionOriginUtils
 {
+    private static final String NULL = "<null>"; //$NON-NLS-1$
+
     /** A native object of the base configuration. */
     public static final String ORIGIN_CORE = "core"; //$NON-NLS-1$
 
@@ -125,7 +127,7 @@ public final class ExtensionOriginUtils
         catch (RuntimeException e)
         {
             Log.error("Error resolving base project for: " //$NON-NLS-1$
-                + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
+                + (project == null ? NULL : project.getName()), e);
             return null;
         }
     }
@@ -157,7 +159,7 @@ public final class ExtensionOriginUtils
         catch (RuntimeException e)
         {
             Log.error("Error checking whether a project is dependent: " //$NON-NLS-1$
-                + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
+                + (project == null ? NULL : project.getName()), e);
         }
         return isDependentProject(project, v8Project);
     }
@@ -206,7 +208,7 @@ public final class ExtensionOriginUtils
         catch (RuntimeException e)
         {
             Log.error("Error checking whether a project can be classified: " //$NON-NLS-1$
-                + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
+                + (project == null ? NULL : project.getName()), e);
         }
         return isClassificationUnknown(project, v8Project);
     }
@@ -261,7 +263,7 @@ public final class ExtensionOriginUtils
         catch (RuntimeException e)
         {
             Log.error("Error checking whether a project is an external-objects project: " //$NON-NLS-1$
-                + (project == null ? "<null>" : project.getName()), e); //$NON-NLS-1$
+                + (project == null ? NULL : project.getName()), e);
         }
         return isExternalObjectsProject(project, v8Project);
     }

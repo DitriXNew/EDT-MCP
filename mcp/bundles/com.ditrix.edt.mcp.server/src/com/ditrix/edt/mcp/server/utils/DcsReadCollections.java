@@ -41,7 +41,7 @@ final class DcsReadCollections
         }
         return switch (type)
         {
-            case "field" -> kind == TargetKind.DYNAMIC_LIST ? DcsSettingsCollections.directCollection(rootFqn, root, "fields") //$NON-NLS-1$ //$NON-NLS-2$
+            case "field" -> kind == TargetKind.DYNAMIC_LIST ? DcsSettingsCollections.directCollection(rootFqn, root, DcsWriter.KEY_FIELDS) //$NON-NLS-1$
                 : schemaFields(rootFqn, root);
             case "parameter" -> DcsSettingsCollections.directCollection(rootFqn, root, "parameters"); //$NON-NLS-1$ //$NON-NLS-2$
             case "calculatedField" -> DcsSettingsCollections.directCollection(rootFqn, root, "calculatedFields"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -79,7 +79,7 @@ final class DcsReadCollections
     private static CollectionRef schemaFields(String rootFqn, EObject root, boolean foldersOnly)
     {
         List<NodeRef> result = new ArrayList<>();
-        Object value = featureValue(root, "dataSets"); //$NON-NLS-1$
+        Object value = featureValue(root, DcsWriter.KEY_DATA_SETS);
         if (value instanceof List<?>)
         {
             List<?> dataSets = (List<?>)value;
@@ -90,12 +90,12 @@ final class DcsReadCollections
                 {
                     continue;
                 }
-                String dataSetSelector = selector("dataSets", null, (EObject)dataSet, i); //$NON-NLS-1$
-                String dataSetAddress = child(child(rootFqn, "dataSets"), dataSetSelector); //$NON-NLS-1$
+                String dataSetSelector = selector(DcsWriter.KEY_DATA_SETS, null, (EObject)dataSet, i);
+                String dataSetAddress = child(child(rootFqn, DcsWriter.KEY_DATA_SETS), dataSetSelector);
                 collectDataSetFields((EObject)dataSet, dataSetAddress, result, foldersOnly);
             }
         }
-        return CollectionRef.success(child(rootFqn, "dataSets"), result); //$NON-NLS-1$
+        return CollectionRef.success(child(rootFqn, DcsWriter.KEY_DATA_SETS), result);
     }
 
     private static void collectDataSetFields(EObject dataSet, String dataSetAddress,
@@ -103,7 +103,7 @@ final class DcsReadCollections
     {
         if (dataSet instanceof DataSet)
         {
-            collectFieldLevel((DataSet)dataSet, null, child(dataSetAddress, "fields"), //$NON-NLS-1$
+            collectFieldLevel((DataSet)dataSet, null, child(dataSetAddress, DcsWriter.KEY_FIELDS),
                 result, foldersOnly);
         }
         if (!(dataSet instanceof DataCompositionSchemaDataSetUnion))
@@ -139,16 +139,16 @@ final class DcsReadCollections
         for (int i = 0; i < fields.size(); i++)
         {
             DataSetField field = fields.get(i);
-            String address = child(collectionAddress, selector("fields", owner, field, i)); //$NON-NLS-1$
+            String address = child(collectionAddress, selector(DcsWriter.KEY_FIELDS, owner, field, i));
             if (!foldersOnly || field instanceof DataCompositionSchemaDataSetFieldFolder)
             {
-                result.add(new NodeRef(field, address, "fields", owner, //$NON-NLS-1$
+                result.add(new NodeRef(field, address, DcsWriter.KEY_FIELDS, owner,
                     Collections.<NodeRef>emptyList()));
             }
             if (field instanceof DataCompositionSchemaDataSetFieldFolder)
             {
                 collectFieldLevel(dataSet, (DataCompositionSchemaDataSetFieldFolder)field,
-                    child(address, "fields"), result, foldersOnly); //$NON-NLS-1$
+                    child(address, DcsWriter.KEY_FIELDS), result, foldersOnly);
             }
         }
     }

@@ -19,6 +19,8 @@ import java.util.function.Function;
  */
 public final class MetadataBatchVirtualState
 {
+    private static final String STEP = "step "; //$NON-NLS-1$
+
     /** Why a step cannot run as written. */
     public record Problem(String reason, String message)
     {
@@ -98,7 +100,7 @@ public final class MetadataBatchVirtualState
         // The direct tool checks the address with its new leaf normalized (CreateMetadataTool#normalizeLeafName).
         if (Boolean.TRUE.equals(present(normalizedLeaf(fqn, normalizeYo), false)))
         {
-            return new Problem(INVALID_NOW, "step " + step + " (create): " + fqn + " already exists. If an earlier "
+            return new Problem(INVALID_NOW, STEP + step + " (create): " + fqn + " already exists. If an earlier "
                 + "run of this batch created it, check that job with get_job_status before sending the batch again.");
         }
         String stored = storedKey(fqn, owner, normalizeYo);
@@ -203,10 +205,10 @@ public final class MetadataBatchVirtualState
         Integer by = deletedByStep(missing, normalizeYo);
         if (by != null)
         {
-            return new Problem(DEPENDS_ON_PRIOR, "step " + step + " (" + action + " " + fqn + "): " + what
+            return new Problem(DEPENDS_ON_PRIOR, STEP + step + " (" + action + " " + fqn + "): " + what
                 + " is deleted by step " + by + " of this batch.");
         }
-        return new Problem(INVALID_NOW, "step " + step + " (" + action + " " + fqn + "): " + what
+        return new Problem(INVALID_NOW, STEP + step + " (" + action + " " + fqn + "): " + what
             + " does not exist, and no earlier step of this batch creates it.");
     }
 

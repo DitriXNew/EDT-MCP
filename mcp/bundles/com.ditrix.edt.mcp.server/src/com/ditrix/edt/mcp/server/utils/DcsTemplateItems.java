@@ -30,6 +30,9 @@ import com.google.gson.JsonObject;
 /** Parses and writes typed template appearance values. */
 final class DcsTemplateItems
 {
+    private static final String APPEARANCE_KEY = "Appearance key '"; //$NON-NLS-1$
+    private static final String AT = "' at '"; //$NON-NLS-1$
+
     private DcsTemplateItems() { }
 
     static ItemResult templateItem(TemplateKey key, JsonObject entry, Context context, String path)
@@ -54,7 +57,7 @@ final class DcsTemplateItems
             JsonElement values = item.get(KEY_VALUES);
             if (item.has(KEY_VALUE) || !values.isJsonArray() || values.getAsJsonArray().size() != 1)
             {
-                return ItemResult.failure("Appearance key '" + key.english() + "' at '" + path //$NON-NLS-1$ //$NON-NLS-2$
+                return ItemResult.failure(APPEARANCE_KEY + key.english() + AT + path
                     + "' needs exactly one value. Use value or a one-element values array."); //$NON-NLS-1$
             }
             raw = values.getAsJsonArray().get(0);
@@ -71,14 +74,14 @@ final class DcsTemplateItems
     {
         if (key.merge && !(value instanceof BooleanValue))
         {
-            return ItemResult.failure("Appearance key '" + key.english() + "' at '" + path //$NON-NLS-1$ //$NON-NLS-2$
+            return ItemResult.failure(APPEARANCE_KEY + key.english() + AT + path
                 + "' takes a boolean: true merges the cell with its neighbour."); //$NON-NLS-1$
         }
         if (!key.merge && (!(value instanceof DataCompositionParameter)
             || ((DataCompositionParameter)value).getValue() == null
             || ((DataCompositionParameter)value).getValue().isEmpty()))
         {
-            return ItemResult.failure("Appearance key '" + key.english() + "' at '" + path //$NON-NLS-1$ //$NON-NLS-2$
+            return ItemResult.failure(APPEARANCE_KEY + key.english() + AT + path
                 + "' takes the name of a template parameter (a string), the one that carries the " //$NON-NLS-1$
                 + "cell's details."); //$NON-NLS-1$
         }

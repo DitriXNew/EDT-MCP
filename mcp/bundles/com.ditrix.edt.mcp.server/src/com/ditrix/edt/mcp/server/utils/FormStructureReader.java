@@ -42,6 +42,8 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
  */
 public final class FormStructureReader
 {
+    private static final String SYNONYM = "Synonym"; //$NON-NLS-1$
+
     /** EReference name holding child {@code FormItem}s on a {@code FormItemContainer}. */
     private static final String FEATURE_ITEMS = "items"; //$NON-NLS-1$
     /** EReference name holding the {@code FormAttribute}s on a {@code Form}. */
@@ -458,7 +460,7 @@ public final class FormStructureReader
             return;
         }
         sb.append(MarkdownUtils.tableHeader(
-            "Name", "Synonym", "Type", "Main", "SavedData")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "Name", SYNONYM, "Type", "Main", "SavedData")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         int shown = Math.min(limit, attributes.size());
         for (int i = 0; i < shown; i++)
         {
@@ -567,8 +569,8 @@ public final class FormStructureReader
         }
         sb.append(additional ? "## Additional columns\n\n" : "## Attribute columns\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append(additional
-            ? MarkdownUtils.tableHeader("Attribute", "Table path", "Name", "Synonym", "Type") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-            : MarkdownUtils.tableHeader("Attribute", "Name", "Synonym", "Type")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            ? MarkdownUtils.tableHeader("Attribute", "Table path", "Name", SYNONYM, "Type") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            : MarkdownUtils.tableHeader("Attribute", "Name", SYNONYM, "Type")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         sb.append(rows);
         if (capped)
         {

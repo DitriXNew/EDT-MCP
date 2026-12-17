@@ -26,6 +26,8 @@ import com.google.gson.JsonObject;
 /** Plans detached changes, ordered insertions and removal. */
 final class DcsSettingsChanges
 {
+    private static final String INSERT_POSITION = "insertPosition"; //$NON-NLS-1$
+
     private DcsSettingsChanges() {}
 
     static SettingsResult planSettingsScoped(DataCompositionSettings current, List<String> relative,
@@ -108,12 +110,12 @@ final class DcsSettingsChanges
     {
         Insertion insertion = null;
         JsonObject mutation = body;
-        if (body.has("insertPosition"))
+        if (body.has(INSERT_POSITION))
         {
-            insertion = planInsertion(working, path, action, body.get("insertPosition"));
+            insertion = planInsertion(working, path, action, body.get(INSERT_POSITION));
             if (insertion.error() != null) return SettingsResult.failure(insertion.error());
             mutation = body.deepCopy();
-            mutation.remove("insertPosition");
+            mutation.remove(INSERT_POSITION);
         }
         String error = DcsSettingsBody.applySettingsPath(working, path, mutation, action, type, languages, version);
         if (error != null)

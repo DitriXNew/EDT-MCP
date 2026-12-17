@@ -25,6 +25,8 @@ import com.ditrix.edt.mcp.server.utils.LaunchSyncStates.SyncCategory;
 /** Preflight and application database updates before launch. */
 public final class LaunchApplicationUpdate
 {
+    private static final String APPLICATION = "Application '"; //$NON-NLS-1$
+
     private LaunchApplicationUpdate() { }
 
     /**
@@ -149,7 +151,7 @@ public final class LaunchApplicationUpdate
                 ApplicationSupport.LOOKUP_TIMEOUT_MS);
         if (!lookup.concluded())
         {
-            return Optional.of("Application '" + applicationId + "' could not be resolved: " //$NON-NLS-1$ //$NON-NLS-2$
+            return Optional.of(APPLICATION + applicationId + "' could not be resolved: " //$NON-NLS-1$
                 + lookup.deadlineFailure() + "."); //$NON-NLS-1$
         }
         try
@@ -253,7 +255,7 @@ public final class LaunchApplicationUpdate
                 ApplicationSupport.LOOKUP_TIMEOUT_MS);
         if (!lookup.concluded())
         {
-            return Optional.of("Application '" + applicationId + "' could not be resolved: " //$NON-NLS-1$ //$NON-NLS-2$
+            return Optional.of(APPLICATION + applicationId + "' could not be resolved: " //$NON-NLS-1$
                 + lookup.deadlineFailure() + "."); //$NON-NLS-1$
         }
         try
@@ -280,7 +282,7 @@ public final class LaunchApplicationUpdate
         }
         catch (ApplicationException e)
         {
-            return Optional.of("Application '" + applicationId + "' could not be read: " //$NON-NLS-1$ //$NON-NLS-2$
+            return Optional.of(APPLICATION + applicationId + "' could not be read: " //$NON-NLS-1$
                 + PlatformFailures.describe(e));
         }
     }

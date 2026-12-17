@@ -24,6 +24,8 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 /** Captures stable BM identities in a host read before a DCS transaction. */
 final class DcsTargetIdentity
 {
+    private static final String DCS_ROOT_TARGET = "DCS root target '"; //$NON-NLS-1$
+
     private DcsTargetIdentity() { }
 
     /** No live metadata object crosses from target navigation into the later content transaction. */
@@ -87,21 +89,21 @@ final class DcsTargetIdentity
     private static Resolution notFound(String fqn, String fix)
     {
         return failure(FailureCode.TARGET_NOT_FOUND, fqn, null,
-            "DCS root target '" + fqn + "' was not found. " + fix); //$NON-NLS-1$ //$NON-NLS-2$
+            DCS_ROOT_TARGET + fqn + "' was not found. " + fix); //$NON-NLS-1$
     }
 
     private static Resolution wrongType(String fqn, EObject actual, String fix)
     {
         String actualType = typeName(actual);
         return failure(FailureCode.WRONG_TARGET_TYPE, fqn, actualType,
-            "DCS root target '" + fqn + "' is '" + actualType + "', which cannot own the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            DCS_ROOT_TARGET + fqn + "' is '" + actualType + "', which cannot own the " //$NON-NLS-1$ //$NON-NLS-2$
                 + "requested DCS content. " + fix); //$NON-NLS-1$
     }
 
     private static Resolution bmObjectUnavailable(String fqn, EObject actual)
     {
         return failure(FailureCode.BM_OBJECT_UNAVAILABLE, fqn, typeName(actual),
-            "DCS root target '" + fqn + "' is not a managed BM object. Re-open or clean the " //$NON-NLS-1$ //$NON-NLS-2$
+            DCS_ROOT_TARGET + fqn + "' is not a managed BM object. Re-open or clean the " //$NON-NLS-1$
                 + "project, then retry."); //$NON-NLS-1$
     }
 

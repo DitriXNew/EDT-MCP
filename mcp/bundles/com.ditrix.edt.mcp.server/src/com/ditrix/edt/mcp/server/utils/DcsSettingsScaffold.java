@@ -37,6 +37,8 @@ import com.google.gson.JsonObject;
 /** Writes common view modes and user setting IDs on a detached settings tree. */
 final class DcsSettingsScaffold
 {
+    private static final String USER_SETTING_PRESENTATION = ".userSettingPresentation"; //$NON-NLS-1$
+
     private DcsSettingsScaffold() {}
 
     static String applyItemsScaffold(DataCompositionSettings settings, JsonObject body,
@@ -100,7 +102,7 @@ final class DcsSettingsScaffold
         if (body.has(KEY_USER_SETTING_PRESENTATION))
         {
             PresentationResult parsed = presentation(body.get(KEY_USER_SETTING_PRESENTATION),
-                languages, path + ".userSettingPresentation"); //$NON-NLS-1$
+                languages, path + USER_SETTING_PRESENTATION);
             if (parsed.error != null)
             {
                 return parsed.error;
@@ -181,7 +183,7 @@ final class DcsSettingsScaffold
         if (body.has(KEY_USER_SETTING_PRESENTATION))
         {
             PresentationResult value = presentation(body.get(KEY_USER_SETTING_PRESENTATION),
-                languages, path + ".userSettingPresentation"); //$NON-NLS-1$
+                languages, path + USER_SETTING_PRESENTATION);
             if (value.error != null) return value.error;
             item.setUserSettingPresentation(value.value);
         }
@@ -219,7 +221,7 @@ final class DcsSettingsScaffold
         if (body.has(KEY_USER_SETTING_PRESENTATION))
         {
             PresentationResult value = presentation(body.get(KEY_USER_SETTING_PRESENTATION), languages,
-                path + ".userSettingPresentation"); //$NON-NLS-1$
+                path + USER_SETTING_PRESENTATION);
             if (value.error != null)
             {
                 return value.error;
