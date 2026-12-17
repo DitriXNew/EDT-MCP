@@ -43,8 +43,11 @@ import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportLifecycle;
 import com.ditrix.edt.mcp.server.tools.impl.ImportExistingProjectTool.IProjectRegistrar;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.ExistingProjectFolder;
 import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
+import com.ditrix.edt.mcp.server.utils.WorkspaceProjectImport;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -461,6 +464,22 @@ public class ImportExistingProjectToolTest
         assertFalse(answer, json.get("success").getAsBoolean());
         assertTrue(answer, json.get("error").getAsString().contains("disk full"));
         assertTrue(answer, answer.contains("mutationOutcomeUnknown"));
+        assertNull(ImportConfigurationFromXmlTool.importClaimedAt(name));
+    }
+
+    @Test
+    public void testABusyWorkspaceRootAnswersTheGateRefusalAndReleasesTheClaim() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        String refusal = ToolResult.error("EDT did not start import_existing_project: busy. " //$NON-NLS-1$
+            + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).put("reason", "workspaceBusy").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        registrar.failure = new WorkspaceProjectImport.WorkspaceBusyException("busy", refusal); //$NON-NLS-1$
+
+        String answer = ImportExistingProjectTool.executeWith(params(folder.toString()), registrar,
+            new FakeLifecycle(true), 50L);
+
+        assertEquals(refusal, answer);
         assertNull(ImportConfigurationFromXmlTool.importClaimedAt(name));
     }
 

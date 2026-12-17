@@ -272,7 +272,7 @@ public class WorkspaceProjectImportTest
 
         try
         {
-            WorkspaceProjectImport.registerInWorkspace(workspace, inspected);
+            WorkspaceProjectImport.registerInWorkspace(workspace, inspected, WriteStartGate.within(60_000L));
             fail("a missing base must refuse the registration");
         }
         catch (WorkspaceProjectImport.DescriptorChangedException e)

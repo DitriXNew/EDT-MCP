@@ -9,132 +9,32 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.LongFunction;
 import java.util.stream.Collectors;
 
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.runtime.NullProgressMonitor;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.derived.IDerivedDataManager;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProject;
 import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
+import com.ditrix.edt.mcp.server.utils.BuildUtils.BuildWait;
 import com.ditrix.edt.mcp.server.utils.PreLaunchChangeTracker.PrepareSnapshot;
 
 /** Recomputation and derived data barriers for a launch. */
 public final class LaunchBuildPreparation
 {
+    /**
+     * Bound on the workspace build drain of a preparation (#1352). The preparation runs as a background job that no
+     * call waits for beyond its short per-call budget, so the bound matches the derived-data wait that follows.
+     */
+    static final long BUILD_SETTLE_TIMEOUT_MS = 5L * 60 * 1000;
+
     private LaunchBuildPreparation() { }
-
-    /**
-     * Waits for the incremental build and derived-data computations of the
-     * launch's project <em>and every extension project that depends on it</em>
-     * to settle before the pre-launch DB update runs.
-     *
-     * <p>This closes a stale-extension race: after a test module inside an
-     * <strong>extension</strong> ({@code .cfe}) is edited, EDT schedules an
-     * asynchronous incremental rebuild of that extension. The rebuild lives in a
-     * <em>separate</em> {@link IProject} from the launch's configuration project,
-     * so the application's update state can read "ready" while the extension is
-     * still being rebuilt and exported. The pre-launch update then either no-ops
-     * or pushes the stale {@code .cfe} into the infobase, so the first test run
-     * executes the old extension and a freshly added test is silently missing —
-     * only a second run (after the rebuild settled) picks it up.
-     *
-     * <p>Thin wrapper over {@link #recomputeAndSettle(Collection)} for the full
-     * launch-project-plus-extensions scope, preserved so existing callers/tests
-     * keep working. Prefer {@link #recomputeAndSettle(Collection)} +
-     * {@link LaunchUpdateScope#resolveUpdateScope(IProject, String)} for a narrowable scope.
-     *
-     * @param launchProject the configuration project the launch targets
-     */
-    public static void waitForLaunchBuildSettled(IProject launchProject)
-    {
-        if (launchProject == null || !launchProject.exists() || !launchProject.isOpen())
-        {
-            return;
-        }
-        recomputeAndSettle(LaunchExtensionProjects.collectLaunchAndExtensionProjects(launchProject));
-    }
-
-    /**
-     * Forces a derived-data recompute of the given projects and then waits for the
-     * workspace build and per-project derived data to settle, so a freshly edited
-     * <strong>extension</strong> ({@code .cfe}) is regenerated and exported to disk
-     * before the pre-launch DB update reads the application's update state.
-     *
-     * <p>This is the FORCE lever the stale-extension fix needs. The previous pre-launch chain
-     * only <em>waited</em> for derived data, but the wait returns immediately when
-     * nothing is scheduled — so a stale extension {@code .cfe} was never
-     * regenerated and {@code appManager.update(...)} simply consumed the existing
-     * (stale) export artifact. {@link IDerivedDataManager#recomputeAll()} — EDT's
-     * forced derived-data recompute — forces the extension's model, and thus its
-     * {@code .cfe}, to be rebuilt before the update.
-     *
-     * <p>Sequence:
-     * <ol>
-     *   <li>schedule {@code recomputeAll()} for EVERY project first (so all rebuilds
-     *       are queued before we start blocking on any of them);</li>
-     *   <li>drain the workspace-wide build job families once via
-     *       {@link BuildUtils#waitForBuildJobs};</li>
-     *   <li>wait on each project's derived data via {@link BuildUtils#waitForDerivedData}.</li>
-     * </ol>
-     *
-     * <p>Null-safe and defensive: a {@code null}/closed project, or unavailable EDT
-     * services ({@code IDtProjectManager}, {@code IDerivedDataManagerProvider}, the
-     * per-project {@code IDtProject} or {@code IDerivedDataManager}), make the
-     * recompute a per-project no-op. Nothing here is allowed to throw into the
-     * launch hot path — failures are logged and the loop continues.
-     *
-     * @param projects projects to force-recompute and settle (may be {@code null} or
-     *            contain {@code null}/closed entries — all skipped)
-     */
-    public static void recomputeAndSettle(Collection<IProject> projects)
-    {
-        if (projects == null || projects.isEmpty())
-        {
-            return;
-        }
-
-        // Phase 1: schedule a forced recompute for every open project up front,
-        // so all extension rebuilds are queued before we start blocking, via the
-        // standard IDtProjectManager -> IDerivedDataManagerProvider ->
-        // IDerivedDataManager.recomputeAll() chain.
-        for (IProject project : projects)
-        {
-            if (!isOpen(project))
-            {
-                continue;
-            }
-            if (!forceRecompute(project))
-            {
-                // The recompute did not run (no EDT service, or it threw and was
-                // swallowed above). Keep the project dirty so the preparation
-                // cannot certify content that was never regenerated: markPrepared's
-                // conditional remove then fails and the marker is erased.
-                PreLaunchChangeTracker.markDirty(project.getName());
-                Log.info("Pre-launch: recompute did not run for " //$NON-NLS-1$
-                    + project.getName() + " - it stays dirty for the next launch"); //$NON-NLS-1$
-            }
-        }
-
-        // Phase 2: drain the workspace-wide build job families once. This is not
-        // project-scoped, so it covers the extension's incremental rebuild
-        // regardless of which project owns it.
-        BuildUtils.waitForBuildJobs(new NullProgressMonitor());
-
-        // Phase 3: wait on each project's derived data so the recomputed model
-        // (and the regenerated .cfe) is fully exported before the DB update runs.
-        for (IProject project : projects)
-        {
-            if (!isOpen(project))
-            {
-                continue;
-            }
-            BuildUtils.waitForDerivedData(project);
-        }
-    }
 
     /**
      * Forces a derived-data recompute for a single open project via the standard
@@ -216,6 +116,16 @@ public final class LaunchBuildPreparation
     public static PrepareSnapshot recomputeAndSettleIfDirty(Collection<IProject> projects,
             Consumer<String> phaseSink)
     {
+        return recomputeAndSettleIfDirty(projects, phaseSink, BuildUtils::awaitWorkspaceBuild);
+    }
+
+    /**
+     * {@link #recomputeAndSettleIfDirty(Collection, Consumer)} with the workspace build drain supplied, given the
+     * milliseconds it may wait; package-visible for tests.
+     */
+    static PrepareSnapshot recomputeAndSettleIfDirty(Collection<IProject> projects, Consumer<String> phaseSink,
+            LongFunction<BuildWait> buildDrain)
+    {
         // Take the snapshot BEFORE the recompute so any change arriving during
         // the recompute stores a HIGHER generation in DIRTY; markPrepared's
         // conditional remove will then leave that entry in place.
@@ -243,7 +153,7 @@ public final class LaunchBuildPreparation
         }
 
         recomputeExtensions(fullRecompute, phaseSink);
-        settleOpenProjects(open, phaseSink);
+        settleOpenProjects(open, phaseSink, buildDrain);
 
         return snapshot;
     }
@@ -298,12 +208,17 @@ public final class LaunchBuildPreparation
         }
     }
 
-    private static void settleOpenProjects(List<IProject> open, Consumer<String> phaseSink)
+    private static void settleOpenProjects(List<IProject> open, Consumer<String> phaseSink,
+            LongFunction<BuildWait> buildDrain)
     {
         if (!open.isEmpty())
         {
             phaseSink.accept(LaunchLifecycleUtils.PHASE_SETTLE);
-            BuildUtils.waitForBuildJobs(new NullProgressMonitor());
+            BuildWait build = drainBuild(buildDrain, BUILD_SETTLE_TIMEOUT_MS);
+            if (build != BuildWait.DRAINED)
+            {
+                throw buildIncomplete(open, build);
+            }
         }
         for (IProject project : open)
         {
@@ -312,6 +227,48 @@ public final class LaunchBuildPreparation
                 throw preparationIncomplete(project);
             }
         }
+    }
+
+    /**
+     * Drains the workspace build within {@code budgetMs}. A build that ended failed stops a pass before later builds
+     * are joined, so the drain is repeated in what is left of the budget; only {@link BuildWait#DRAINED} settles.
+     */
+    static BuildWait drainBuild(LongFunction<BuildWait> buildDrain, long budgetMs)
+    {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs);
+        BuildWait build = buildDrain.apply(budgetMs);
+        while (build == BuildWait.FAILED)
+        {
+            long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (remaining <= 0)
+            {
+                return BuildWait.FAILED;
+            }
+            build = buildDrain.apply(remaining);
+        }
+        return build;
+    }
+
+    /** The workspace build did not finish: every open project stays dirty, so nothing is certified. */
+    private static IllegalStateException buildIncomplete(List<IProject> open, BuildWait build)
+    {
+        open.forEach(project -> PreLaunchChangeTracker.markDirty(project.getName()));
+        String why;
+        switch (build)
+        {
+        case TIMED_OUT:
+            why = "did not finish within " + BUILD_SETTLE_TIMEOUT_MS / 1000L + " s"; //$NON-NLS-1$ //$NON-NLS-2$
+            break;
+        case FAILED:
+            why = "ended canceled or with an error"; //$NON-NLS-1$
+            break;
+        default:
+            why = "could not be waited for (" + build.name().toLowerCase(Locale.ROOT) + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+            break;
+        }
+        return new IllegalStateException("Pre-launch preparation incomplete: the workspace build " + why //$NON-NLS-1$
+            + ". The infobase was not updated. Wait for EDT's build to finish and retry; " //$NON-NLS-1$
+            + "check the EDT log if it stays busy."); //$NON-NLS-1$
     }
 
     private static IllegalStateException preparationIncomplete(IProject project)

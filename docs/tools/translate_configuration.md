@@ -1,12 +1,13 @@
 # translate_configuration
 
-SYNCHRONIZE a 1C configuration's translated artifacts with the target languages. Does NOT translate anything itself: it regenerates the artifacts from translations ALREADY present in the bound dictionary storages, so text absent from the dictionaries stays untranslated - fill the dictionaries first (generate_translation_strings). Parameters and examples: get_tool_guide('translate_configuration').
+SYNCHRONIZE a 1C configuration's translated artifacts with the target languages. Does NOT translate anything itself: it regenerates the artifacts from translations ALREADY present in the bound dictionary storages, so text absent from the dictionaries stays untranslated - fill the dictionaries first (generate_translation_strings). Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('translate_configuration').
 
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | yes | string | Project name (typically the source, e.g. the ru project). Required. |
 | targetLanguages | yes | array | Target language codes to synchronize (e.g. ["en"]). Required. |
+| waitSeconds | — | integer | Per-call wait, default 20, integer 0..45; expiry does not cancel the run |
 
 ## Guide
 Runs EDT's **Translation → Translate configuration** action on a project: it reads the dictionaries bound to the project and regenerates the translated artifacts for the target languages. This is the EDT LanguageTool "SynchronizeProject" operation, driven from MCP.
@@ -20,7 +21,7 @@ Runs EDT's **Translation → Translate configuration** action on a project: it r
 - `targetLanguages` (required) - array of target language codes to synchronize, e.g. `["en"]`.
 
 ## What you get
-Markdown with a YAML front-matter summary (tool, project, targetLanguages, status) confirming completion. It waits for derived data before returning.
+Markdown with a YAML front-matter summary (tool, project, targetLanguages, status) confirming completion. It waits up to 5 minutes for derived data before returning. A run not finished within `waitSeconds` (default 20, 0..45) answers `status: running` with a `jobId`: poll `get_job_status` for the same answer; do not repeat the call. `cancel_job` stops it only before LanguageTool is called. Every refusal answers at once, never as a job.
 
 ## Notes & gotchas
 - **Requires LanguageTool installed in EDT** (Help → Install New Software; not bundled with the base EDT). Without it you get a clear "not available" error - that's environment, not a bug.

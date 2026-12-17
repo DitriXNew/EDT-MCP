@@ -1,6 +1,6 @@
 # generate_translation_strings
 
-Collect translatable strings of a configuration and WRITE the generated keys into the project's translation storage (.lstr/.trans/.dict; storageId, default 'edit:default'). This changes project files - it is not a read-only scan. Run it on the configuration project (V8ConfigurationNature), not a dictionary storage project; requires LanguageTool installed in EDT. Parameters and examples: get_tool_guide('generate_translation_strings').
+Collect translatable strings of a configuration and WRITE the generated keys into the project's translation storage (.lstr/.trans/.dict; storageId, default 'edit:default'). This changes project files - it is not a read-only scan. Run it on the configuration project (V8ConfigurationNature), not a dictionary storage project; requires LanguageTool installed in EDT. Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('generate_translation_strings').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -13,6 +13,7 @@ Collect translatable strings of a configuration and WRITE the generated keys int
 | collectModelType | — | string | Model mode: ANY \| NONE \| COMPUTED_ONLY \| UNKNOWN_ONLY \| TAGS_ONLY. Default: ANY. |
 | fillUpType | — | string | Pre-fill source: NOT_FILLUP \| FROM_SOURCE_LANGUAGE \| FROM_PROVIDER. Default: NOT_FILLUP. |
 | providerId | — | string | Translation provider ID; required only when fillUpType=FROM_PROVIDER (see get_translation_project_info). |
+| waitSeconds | — | integer | Per-call wait, default 20, integer 0..45; expiry does not cancel the run |
 
 ## Guide
 Generates translation strings (`.lstr` / `.trans` / `.dict`) for a 1C configuration. It scans the configuration's translatable features and writes the resulting keys into the storages declared on the project. Each storage routes either to an external dictionary storage project (a plain Eclipse project with the dependentProjectNature) or to the configuration itself, depending on `.settings/translation_storages.yml`. This is the programmatic equivalent of the EDT UI action **Translation -> Generate translation strings**.
@@ -70,7 +71,7 @@ Pre-fill from a provider:
 
 ## Notes
 
-- After generation the tool waits for EDT to rebuild derived data, then returns a Markdown summary (project, languages, storage, collect flags, model type, fill-up type, status).
+- After generation the tool waits up to 5 minutes for EDT to rebuild derived data, then returns a Markdown summary (project, languages, storage, collect flags, model type, fill-up type, status). A run not finished within `waitSeconds` (default 20, 0..45) answers `status: running` with a `jobId`: poll `get_job_status` for the same answer; do not repeat the call. `cancel_job` stops it only before LanguageTool is called. Every refusal answers at once, never as a job.
 - Language codes are 1C language **codes** (e.g. `en`, `ru`), not display names.
 
 ## Gotchas

@@ -23,11 +23,9 @@ import org.eclipse.core.resources.IProject;
 import org.junit.Test;
 
 /**
- * Tests for the pre-launch build/derived-data settle step
- * ({@link LaunchBuildPreparation#waitForLaunchBuildSettled} /
- * {@link LaunchExtensionProjects#collectLaunchAndExtensionProjects} /
- * {@link LaunchUpdateScope#resolveUpdateScope} /
- * {@link LaunchBuildPreparation#recomputeAndSettle}).
+ * Tests for the pre-launch scope resolution
+ * ({@link LaunchExtensionProjects#collectLaunchAndExtensionProjects} /
+ * {@link LaunchUpdateScope#resolveUpdateScope}).
  *
  * <p>These run outside the Eclipse OSGi runtime, so {@code Activator.getDefault()}
  * is {@code null} and the extension discovery degrades gracefully to "just the
@@ -67,34 +65,6 @@ public class LaunchLifecycleUtilsBuildWaitTest
         assertEquals("only the launch project is expected without a project manager",
             1, projects.size());
         assertSame(launch, projects.get(0));
-    }
-
-    @Test
-    public void testWaitForLaunchBuildSettledNullProjectIsNoOp()
-    {
-        // Must not throw on a null project (defensive: callers derive the project
-        // from a launch config that could, in theory, be missing).
-        LaunchBuildPreparation.waitForLaunchBuildSettled(null);
-    }
-
-    @Test
-    public void testWaitForLaunchBuildSettledClosedProjectIsNoOp()
-    {
-        IProject closed = mock(IProject.class);
-        when(closed.exists()).thenReturn(true);
-        when(closed.isOpen()).thenReturn(false);
-        // Closed project short-circuits before any build join — no exception.
-        LaunchBuildPreparation.waitForLaunchBuildSettled(closed);
-    }
-
-    @Test
-    public void testWaitForLaunchBuildSettledOpenProjectDoesNotThrow()
-    {
-        // With no OSGi services available the build join and derived-data wait are
-        // best-effort no-ops; the call must complete cleanly rather than throw.
-        IProject launch = mockOpenProject("MyConfig");
-        LaunchBuildPreparation.waitForLaunchBuildSettled(launch);
-        assertTrue(true);
     }
 
     // --- resolveUpdateScope ------------------------------------------------
@@ -265,52 +235,5 @@ public class LaunchLifecycleUtilsBuildWaitTest
         // Defensive: a null launch project must not throw and yields an empty scope.
         List<IProject> projects = LaunchUpdateScope.resolveUpdateScope(null, "all");
         assertTrue("null project yields an empty scope", projects.isEmpty());
-    }
-
-    @Test
-    public void testRecomputeAndSettleNullCollectionIsNoOp()
-    {
-        // Must not throw on a null/empty collection (defensive launch hot path).
-        LaunchBuildPreparation.recomputeAndSettle(null);
-        LaunchBuildPreparation.recomputeAndSettle(java.util.Collections.emptyList());
-        assertTrue(true);
-    }
-
-    @Test
-    public void testRecomputeAndSettleOpenProjectDoesNotThrow()
-    {
-        // With no OSGi services the per-project recompute degrades to a no-op and
-        // the build/derived-data drain is best-effort; the call must not throw.
-        IProject launch = mockOpenProject("MyConfig");
-        LaunchBuildPreparation.recomputeAndSettle(java.util.Arrays.asList(launch));
-        assertTrue(true);
-    }
-
-    /**
-     * A recompute that did NOT run (missing EDT service here; a swallowed
-     * {@code recomputeAll()} failure in production) must leave the project dirty.
-     * Otherwise the preparation would go on to store a "prepared at this content"
-     * marker for sources that were never regenerated — and because that marker
-     * outlives the session, EVERY later launch would skip the recompute and ship
-     * the stale {@code .cfe}.
-     */
-    @Test
-    public void testRecomputeThatDidNotRunLeavesTheProjectDirty()
-    {
-        IProject launch = mockOpenProject("RecomputeFailureProject");
-        try
-        {
-            assertNull("precondition: no dirty entry yet",
-                PreLaunchChangeTracker.getDirtyGenerationForTest("RecomputeFailureProject"));
-
-            LaunchBuildPreparation.recomputeAndSettle(java.util.Arrays.asList(launch));
-
-            assertNotNull("a recompute that never ran must keep the project dirty",
-                PreLaunchChangeTracker.getDirtyGenerationForTest("RecomputeFailureProject"));
-        }
-        finally
-        {
-            PreLaunchChangeTracker.resetForTest();
-        }
     }
 }

@@ -9,7 +9,7 @@ Runs EDT's **Translation → Translate configuration** action on a project: it r
 - `targetLanguages` (required) - array of target language codes to synchronize, e.g. `["en"]`.
 
 ## What you get
-Markdown with a YAML front-matter summary (tool, project, targetLanguages, status) confirming completion. It waits for derived data before returning.
+Markdown with a YAML front-matter summary (tool, project, targetLanguages, status) confirming completion. It waits up to 5 minutes for derived data before returning. A run not finished within `waitSeconds` (default 20, 0..45) answers `status: running` with a `jobId`: poll `get_job_status` for the same answer; do not repeat the call. `cancel_job` stops it only before LanguageTool is called. Every refusal answers at once, never as a job.
 
 ## Notes & gotchas
 - **Requires LanguageTool installed in EDT** (Help → Install New Software; not bundled with the base EDT). Without it you get a clear "not available" error - that's environment, not a bug.

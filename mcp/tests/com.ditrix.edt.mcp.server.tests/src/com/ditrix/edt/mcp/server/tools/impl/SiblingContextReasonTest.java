@@ -24,6 +24,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com.ditrix.edt.mcp.server.Activator;
@@ -123,6 +124,17 @@ public class SiblingContextReasonTest
         assertEquals("EDT has not yet resolved an IDtProject for: Demo. "
             + "The project may still be indexing \u2014 please retry.",
             error(new GenerateTranslationStringsTool().execute(translationParams(), ignored -> context)));
+    }
+
+    @Test
+    public void generateTranslationStringsAnswersAMissingLanguageToolInlineEvenWithoutAWait()
+    {
+        // The job mode (#1080) starts only after every refusal: waitSeconds=0 still gets the refusal, not a jobId.
+        when(activator.getDtProjectManager().getDtProject(project)).thenReturn(mock(IDtProject.class));
+        Map<String, String> params = Map.of("projectName", "Demo", "targetLanguages", "[\"en\"]", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "waitSeconds", "0"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("LanguageTool IGenerateTranslationStringsApi is not available. Install LanguageTool in EDT.", //$NON-NLS-1$
+            error(new GenerateTranslationStringsTool().execute(params, ignored -> context)));
     }
 
     @Test

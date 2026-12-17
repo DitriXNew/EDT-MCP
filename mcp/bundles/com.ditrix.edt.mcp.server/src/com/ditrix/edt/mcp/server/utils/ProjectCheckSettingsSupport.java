@@ -13,12 +13,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IResourceRuleFactory;
+import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.runtime.CoreException;
-import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.OperationCanceledException;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.e1c.g5.v8.dt.check.settings.CheckUid;
 import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
 import com.e1c.g5.v8.dt.check.settings.ICheckSettings;
@@ -53,10 +58,39 @@ public final class ProjectCheckSettingsSupport
 
     public static String refreshSettings(IProject project, boolean afterWrite)
     {
+        return refreshSettings(project, afterWrite, WriteStartGate.within(REFRESH_WAIT_MS));
+    }
+
+    /** Bound on the wait of a {@code .settings} refresh for its rule (#1352). */
+    static final long REFRESH_WAIT_MS = 30_000L;
+
+    /**
+     * {@link #refreshSettings(IProject, boolean)} with the gate that bounds the refresh's wait for its rule (#1352).
+     * Before the change a closed gate refuses with nothing changed; after it, it is the warning that the change is
+     * in but {@code .settings} was not refreshed.
+     */
+    static String refreshSettings(IProject project, boolean afterWrite, WriteStartGate gate)
+    {
+        IFolder settings = project.getFolder(".settings");
         try
         {
-            project.getFolder(".settings").refreshLocal(IResource.DEPTH_ONE, new NullProgressMonitor());
+            // A refresh only syncs the workspace with the disk, so a cancelled one leaves nothing to undo.
+            settings.refreshLocal(IResource.DEPTH_ONE, gate.monitor());
             return null;
+        }
+        catch (OperationCanceledException e)
+        {
+            gate.giveUp();
+            String what = ".settings of project '" + project.getName() + "'";
+            if (!afterWrite)
+            {
+                return (gate.expiredBeforeEntry() ? gate.refusalMessage("project_checks", what, refreshRule(settings))
+                    : "project_checks was interrupted before refreshing " + what + ". "
+                        + McpConstants.NOTHING_RAN_RETRY_IS_SAFE) + " Nothing was changed.";
+            }
+            return "Check settings were applied, but EDT could not refresh .settings: the workspace lock on "
+                + what + " was not free within " + REFRESH_WAIT_MS / 1000L
+                + " s. Refresh the project in EDT, then poll get_project_errors.";
         }
         catch (CoreException e)
         {
@@ -69,6 +103,14 @@ public final class ProjectCheckSettingsSupport
             return "Check settings were applied, but EDT could not refresh .settings: " + e.getMessage()
                 + ". Refresh the project in EDT, then poll get_project_errors.";
         }
+    }
+
+    /** The rule a refresh of the folder waits for, to name its holders; {@code null} when unknown. */
+    private static ISchedulingRule refreshRule(IFolder settings)
+    {
+        IWorkspace workspace = settings.getWorkspace();
+        IResourceRuleFactory rules = workspace == null ? null : workspace.getRuleFactory();
+        return rules == null ? null : rules.refreshRule(settings);
     }
 
     private ProjectCheckSettingsSupport()
