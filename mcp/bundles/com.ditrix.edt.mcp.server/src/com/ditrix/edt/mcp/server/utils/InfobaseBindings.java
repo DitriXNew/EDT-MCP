@@ -553,13 +553,13 @@ public final class InfobaseBindings
     @FunctionalInterface
     private interface BindingWrite
     {
-        void run() throws Exception;
+        void run() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     @FunctionalInterface
     private interface BindingRead
     {
-        String read() throws Exception;
+        String read() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     private static Map<String, Object> failedBinding(Map<String, Object> binding, Exception failure,

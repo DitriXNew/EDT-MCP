@@ -127,7 +127,7 @@ final class ComparisonJob
      * @throws Exception when the comparison could not be started, failed, or was interrupted
      */
     Object runComparison(LaunchRequest request, ProgressReporter progress,
-        Launch launch) throws Exception
+        Launch launch) throws Exception // NOSONAR passes on ComparisonException and InterruptedException unchanged
     {
         progress.add("Resolving the project and the two revisions."); //$NON-NLS-1$
         // Asked again on the job thread: the check in execute() is a fast refusal, and it cannot

@@ -18,8 +18,8 @@ public class StdioHostApplication implements IApplication
 {
     interface Runtime
     {
-        boolean lockWorkspace() throws Exception;
-        void initialize() throws Exception;
+        boolean lockWorkspace() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
+        void initialize() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
         /**
          * Arms the client-requested shutdown channel on the running MCP server. Called before the
          * IPC listener exists, so a request that arrives during workspace loading is not lost, and
@@ -29,11 +29,11 @@ public class StdioHostApplication implements IApplication
          */
         void armHostShutdown(McpServer.HostShutdown shutdown);
         default void stopTransport() { }
-        void startCore(HeadlessLifetime lifetime) throws Exception;
+        void startCore(HeadlessLifetime lifetime) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
         boolean ipcRunning();
-        void stopContexts() throws Exception;
-        void waitForContexts() throws Exception;
-        void save() throws Exception;
+        void stopContexts() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
+        void waitForContexts() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
+        void save() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
         void release();
         void failure(String message, Throwable error);
     }
@@ -121,7 +121,7 @@ public class StdioHostApplication implements IApplication
         return Integer.valueOf(result);
     }
 
-    @FunctionalInterface private interface Step { void run() throws Exception; }
+    @FunctionalInterface private interface Step { void run() throws Exception; } // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     private int finish(Step step, String message)
     {
         try { step.run(); return 0; }

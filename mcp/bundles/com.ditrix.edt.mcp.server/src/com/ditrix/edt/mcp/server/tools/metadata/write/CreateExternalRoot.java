@@ -165,7 +165,7 @@ public final class CreateExternalRoot
         MdObject root = ExternalObjectRoots.newRoot(factory, eClass, name, v8Project);
         if (root == null)
         {
-            throw new RuntimeException("the EDT factory cannot create a '" + eClass.getName() //$NON-NLS-1$
+            throw new IllegalStateException("the EDT factory cannot create a '" + eClass.getName() //$NON-NLS-1$
                 + "' object"); //$NON-NLS-1$
         }
         CreationFeatures.applyScalarProps(root, props, synonymLanguage);

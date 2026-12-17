@@ -14,6 +14,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.regex.Pattern;
 
+import javax.xml.parsers.ParserConfigurationException;
+
+import org.xml.sax.SAXException;
+
 import com.ditrix.edt.mcp.server.utils.SecureXml;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -34,7 +38,7 @@ record TechLogRecovery(Path target, Path state)
         return readOrphan(location, id);
     }
 
-    private Path location(String block) throws Exception
+    private Path location(String block) throws IOException, ParserConfigurationException, SAXException
     {
         var factory = SecureXml.documentBuilderFactory();
         var document = factory.newDocumentBuilder().parse(new ByteArrayInputStream(

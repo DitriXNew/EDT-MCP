@@ -53,7 +53,7 @@ public final class TechLogConfig
     { return text.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;"); }
 
     /** Preserve original bytes during insertion; stop restores the independently saved bytes. */
-    public static byte[] insert(byte[] original, String block) throws Exception
+    public static byte[] insert(byte[] original, String block) throws Exception // NOSONAR passes on the XML parser's and I/O checked exceptions unchanged
     {
         if (original == null) return ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config xmlns=\"" + NS + "\">\n"
             + block + "</config>\n").getBytes(StandardCharsets.UTF_8);

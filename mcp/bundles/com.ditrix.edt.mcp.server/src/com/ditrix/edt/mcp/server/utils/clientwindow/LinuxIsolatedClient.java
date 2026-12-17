@@ -16,9 +16,9 @@ public final class LinuxIsolatedClient implements IsolatedClientLauncher
 
     public interface Backend
     {
-        Process startDisplay() throws Exception;
+        Process startDisplay() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
         boolean acceptsConnections(int number);
-        Process startClient(List<String> command, String display) throws Exception;
+        Process startClient(List<String> command, String display) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     private final WindowCommands commands;

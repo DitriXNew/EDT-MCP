@@ -250,7 +250,7 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
     @FunctionalInterface
     interface ReleaseFetcher
     {
-        JsonElement fetch(String suffix) throws Exception;
+        JsonElement fetch(String suffix) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /** Normally one request; search a bounded release list if Latest is not a product. */

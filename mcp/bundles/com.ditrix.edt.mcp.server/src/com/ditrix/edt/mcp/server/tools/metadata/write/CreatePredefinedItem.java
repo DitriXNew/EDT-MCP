@@ -189,7 +189,7 @@ final class CreatePredefinedItem
         EObject txOwner = (EObject)tx.getObjectById(ownerBmId);
         if (txOwner == null)
         {
-            throw new RuntimeException("Owner object not found in transaction"); //$NON-NLS-1$
+            throw new IllegalStateException("Owner object not found in transaction"); //$NON-NLS-1$
         }
         canonicalOwnerFqnHolder[0] = ((IBmObject)txOwner).bmGetFqn();
         props.config = HostKind.current() == HostKind.HEADLESS

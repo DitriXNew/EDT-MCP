@@ -822,7 +822,7 @@ public class WriteModuleSourceTool implements IMcpTool
      */
     private String writePlanned(WriteRequest req, IFile file, boolean fileExists, MetadataScope scope, // NOSONAR the facts of writeModule, passed on unchanged
         AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash,
-        WritePlan firstPlan, ModuleMarkers.Observation markers) throws Exception
+        WritePlan firstPlan, ModuleMarkers.Observation markers) throws Exception // NOSONAR passes on the Exception that writeExisting and writeNew declare
     {
         boolean guarded = req.rejectLevel != RejectLevel.NONE;
         // The folders THIS call makes for a new module, deepest first (collected for a guarded creation only): all

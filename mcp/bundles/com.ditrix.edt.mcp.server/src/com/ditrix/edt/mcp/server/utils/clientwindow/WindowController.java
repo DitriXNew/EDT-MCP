@@ -11,9 +11,9 @@ public interface WindowController
     record Screen(int x, int y, int width, int height, boolean primary) { }
     record Window(String id, long pid, String title, String windowClass) { }
 
-    List<Screen> screens() throws Exception;
-    List<Window> windows(Set<Long> pids) throws Exception;
-    boolean adjust(Window window, WindowRequest.Mode mode, Screen screen) throws Exception;
+    List<Screen> screens() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
+    List<Window> windows(Set<Long> pids) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
+    boolean adjust(Window window, WindowRequest.Mode mode, Screen screen) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
 
     static Screen selectScreen(List<Screen> screens, Integer index)
     {

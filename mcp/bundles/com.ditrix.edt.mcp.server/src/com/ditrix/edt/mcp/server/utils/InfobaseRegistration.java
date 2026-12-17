@@ -351,7 +351,7 @@ public final class InfobaseRegistration
     @FunctionalInterface
     public interface CredentialCleanup
     {
-        void clear(InfobaseReference reference, InfobaseAccessSupport.CredentialWriteGuard guard) throws Exception;
+        void clear(InfobaseReference reference, InfobaseAccessSupport.CredentialWriteGuard guard) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     public record Rollback(boolean associationRemoved, boolean registrationRemoved,

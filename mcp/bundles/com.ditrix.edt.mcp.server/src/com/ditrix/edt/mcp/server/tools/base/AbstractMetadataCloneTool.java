@@ -72,5 +72,5 @@ public abstract class AbstractMetadataCloneTool extends AbstractMetadataWriteToo
     private static final String TARGET_PROJECT = "targetProjectName"; //$NON-NLS-1$
 
     /** The transaction and its detached recovery plan must be recorded through this invocation's evidence. */
-    protected abstract String executeClone(Map<String, String> params, CloneCallEvidence evidence) throws Exception;
+    protected abstract String executeClone(Map<String, String> params, CloneCallEvidence evidence) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
 }

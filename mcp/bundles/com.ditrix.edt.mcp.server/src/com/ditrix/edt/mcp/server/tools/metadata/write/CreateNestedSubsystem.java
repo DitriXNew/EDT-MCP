@@ -184,7 +184,7 @@ final class CreateNestedSubsystem
         EObject txParent = (EObject)tx.getObjectById(parentBmId);
         if (!(txParent instanceof Subsystem))
         {
-            throw new RuntimeException("Parent subsystem not found in transaction"); //$NON-NLS-1$
+            throw new IllegalStateException("Parent subsystem not found in transaction"); //$NON-NLS-1$
         }
         return (Subsystem)txParent;
     }
@@ -193,7 +193,7 @@ final class CreateNestedSubsystem
     {
         if (!(created instanceof Subsystem))
         {
-            throw new RuntimeException("the EDT factory cannot create a '" + eClass.getName() //$NON-NLS-1$
+            throw new IllegalStateException("the EDT factory cannot create a '" + eClass.getName() //$NON-NLS-1$
                 + "' object"); //$NON-NLS-1$
         }
         return (Subsystem)created;

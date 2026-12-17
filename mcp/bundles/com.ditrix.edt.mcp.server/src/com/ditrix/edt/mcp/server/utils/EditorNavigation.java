@@ -69,7 +69,7 @@ public final class EditorNavigation
 
     interface ModuleEditors
     {
-        IEditorPart open(IFile file) throws Exception;
+        IEditorPart open(IFile file) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     private EditorNavigation()

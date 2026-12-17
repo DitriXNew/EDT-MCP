@@ -18,7 +18,7 @@ import com.e1c.g5.dt.applications.IApplication;
 /** Uses the very same update request/status handler as EDT's runtime-client launch delegate. */
 public final class EdtPreLaunchUpdate
 {
-    @FunctionalInterface public interface UpdatePath { IStatus update() throws Exception; }
+    @FunctionalInterface public interface UpdatePath { IStatus update() throws Exception; } // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     private EdtPreLaunchUpdate() { }
 
     static void run(boolean requested, UpdatePath path) throws Exception

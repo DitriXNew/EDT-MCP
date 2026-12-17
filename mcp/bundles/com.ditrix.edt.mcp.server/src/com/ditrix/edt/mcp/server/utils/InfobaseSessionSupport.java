@@ -451,7 +451,7 @@ public final class InfobaseSessionSupport
     }
 
     /** Invokes a public no-argument accessor and unwraps the platform's real failure. */
-    private static Object invokeNoArg(Object target, String methodName) throws Exception
+    private static Object invokeNoArg(Object target, String methodName) throws Exception // NOSONAR rethrows the invoked method's own checked exception unchanged
     {
         try
         {
@@ -1066,7 +1066,7 @@ public final class InfobaseSessionSupport
     }
 
     /** Rethrows a callback failure through the checked job boundary. */
-    private static void throwAsException(Throwable failure) throws Exception
+    private static void throwAsException(Throwable failure) throws Exception // NOSONAR rethrows the invoked method's own checked exception unchanged
     {
         if (failure instanceof Exception)
         {
@@ -1088,7 +1088,7 @@ public final class InfobaseSessionSupport
     @FunctionalInterface
     interface PidCommand
     {
-        CommandExecution run(long pid) throws Exception;
+        CommandExecution run(long pid) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /**

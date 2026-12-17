@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.Map;
 
+import org.eclipse.debug.core.DebugException;
 import org.eclipse.debug.core.model.IDebugTarget;
 import org.eclipse.debug.core.model.IThread;
 
@@ -311,7 +312,7 @@ public class WaitForBreakTool implements IMcpTool
      */
     static String buildSnapshotResponse(DebugSessionRegistry.SuspendSnapshot snapshot,
             DebugSessionRegistry registry, String applicationId, boolean autoResolved,
-            boolean serverTarget) throws Exception
+            boolean serverTarget) throws DebugException
     {
         return DebugSnapshotResponse.appendSnapshot(ToolResult.success().put("hit", true), //$NON-NLS-1$
             snapshot, registry, applicationId, autoResolved, serverTarget).toJson();

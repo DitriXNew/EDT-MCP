@@ -369,7 +369,7 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
     { return createDetached(command, workingDirectory, false, new WmiProbe()); }
 
     private static StartupCoordinator.Started createDetached(List<String> command, Path workingDirectory,
-        boolean headless, WmiProbe wmi) throws Exception
+        boolean headless, WmiProbe wmi) throws IOException
     {
         if (!wmi.supported)
         { throw new StartupCoordinator.AdvisedFailure(StartupCoordinator.STARTUP_UNSUPPORTED); }
