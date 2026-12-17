@@ -80,7 +80,7 @@ final class ExportAttempt
             state.observeSettled(ToolResult.error(refused.getMessage() + " " //$NON-NLS-1$
                 + McpConstants.EXPORT_NOT_PUBLISHED).toJson());
         }
-        catch (Error e)
+        catch (Error e) // NOSONAR record the Error as the attempt's failure, then rethrow it
         {
             state.failure.set(e);
             throw e;

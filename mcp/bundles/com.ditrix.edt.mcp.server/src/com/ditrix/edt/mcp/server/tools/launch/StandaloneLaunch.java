@@ -128,7 +128,7 @@ final class StandaloneLaunch
             {
                 bounded = StandaloneLaunchPublication.runStandalonePreparationBounded(configName, timeoutMs, this::resolve);
             }
-            catch (RuntimeException | Error failure)
+            catch (RuntimeException | Error failure) // NOSONAR undo the partial launch, then rethrow the same failure
             {
                 StandalonePreparation abandoned = StandaloneLaunchPublication.closeStandalonePreparationPublication(prepared,
                     publicationLock, acceptingPreparation);

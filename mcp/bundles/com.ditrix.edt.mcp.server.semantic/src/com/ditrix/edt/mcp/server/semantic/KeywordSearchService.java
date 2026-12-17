@@ -360,7 +360,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         } catch (org.apache.lucene.store.LockObtainFailedException e) {
             result = State.FAILED;
             message = "Previous semantic index writer is still stopping; retry later.";
-        } catch (Throwable e) {
+        } catch (Throwable e) { // NOSONAR record the failed state; an Error is rethrown below
             result = State.FAILED;
             message = reason(e);
             if (e instanceof Error error) { throw error; }

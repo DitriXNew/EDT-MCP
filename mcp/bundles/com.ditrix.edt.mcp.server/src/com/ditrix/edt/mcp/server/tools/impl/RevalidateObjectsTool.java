@@ -656,7 +656,7 @@ public class RevalidateObjectsTool implements IMcpTool
             {
                 return BoundedJob.runWithCancellation(name, timeoutMs, work, beforeCancellation, completion);
             }
-            catch (RuntimeException | Error failure)
+            catch (RuntimeException | Error failure) // NOSONAR release what was taken, then rethrow the same failure
             {
                 completion.run();
                 throw failure;

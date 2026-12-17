@@ -1158,7 +1158,7 @@ public final class StandaloneServerStateRecovery
                 Log.error("Standalone server: the pre-dispatch read failed; the stop " //$NON-NLS-1$
                     + "proceeds without it: " + applicationId, e); //$NON-NLS-1$
             }
-            catch (Error e)
+            catch (Error e) // NOSONAR record the failure, then rethrow the Error
             {
                 // Nothing was dispatched, so nothing may stay recorded as in flight.
                 stop.release();

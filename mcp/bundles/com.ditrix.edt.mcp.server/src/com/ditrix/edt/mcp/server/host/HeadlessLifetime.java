@@ -267,7 +267,7 @@ public final class HeadlessLifetime implements AutoCloseable
                         awaitCallbacks(tasks);
                         armGraceOrRelease(this);
                     }).start();
-                } catch (RuntimeException | Error e) {
+                } catch (RuntimeException | Error e) { // NOSONAR a thread that cannot start falls back to the inline path
                     reportDrainFailure("Cannot start lease stop thread", e);
                     inline = true;
                 }
@@ -305,7 +305,7 @@ public final class HeadlessLifetime implements AutoCloseable
     {
         if (timer == null) { return; }
         try { timer.close(); }
-        catch (Exception | Error e) { reportDrainFailure("Cannot cancel lifetime timer", e); }
+        catch (Exception | Error e) { reportDrainFailure("Cannot cancel lifetime timer", e); } // NOSONAR a failed cancel must not strand the drain
     }
 
     /** Register a callback before shutdown starts; unregistering is idempotent. */
@@ -328,7 +328,7 @@ public final class HeadlessLifetime implements AutoCloseable
                 try {
                     callbackThreads.newThread(task).start();
                     tasks.add(task);
-                } catch (RuntimeException | Error e) {
+                } catch (RuntimeException | Error e) { // NOSONAR a callback that cannot start must not strand the others
                     reportDrainFailure("Cannot start lifetime callback", e);
                 }
             }
@@ -343,7 +343,7 @@ public final class HeadlessLifetime implements AutoCloseable
             try { task.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS); }
             catch (TimeoutException e) {
                 try { Log.warning("Lifetime callback timed out; leaving it running."); }
-                catch (RuntimeException | Error ignored) { /* Continue draining. */ }
+                catch (RuntimeException | Error ignored) { /* Continue draining. */ } // NOSONAR a failed callback must not strand the drain
             }
             catch (ExecutionException e) { reportDrainFailure("Lifetime callback failed", e); }
             catch (InterruptedException e) {
@@ -376,7 +376,7 @@ public final class HeadlessLifetime implements AutoCloseable
     private void startCoordinator()
     {
         try { coordinatorThreads.newThread(this::preDrain).start(); }
-        catch (RuntimeException | Error e) {
+        catch (RuntimeException | Error e) { // NOSONAR a coordinator that cannot start falls back to draining inline
             reportDrainFailure("Cannot start drain coordinator", e);
             preDrain();
         }
@@ -392,7 +392,7 @@ public final class HeadlessLifetime implements AutoCloseable
                 preDrain.clear();
             }
             awaitCallbacks(tasks);
-        } catch (RuntimeException | Error e) {
+        } catch (RuntimeException | Error e) { // NOSONAR a failed pre-drain phase must still release the leases below
             reportDrainFailure("Pre-drain callback phase failed", e);
         } finally {
             try {
@@ -419,11 +419,11 @@ public final class HeadlessLifetime implements AutoCloseable
     {
         try {
             synchronized (this) { lease.armGrace(); }
-        } catch (RuntimeException | Error e) {
+        } catch (RuntimeException | Error e) { // NOSONAR without a grace timer the worker is released at once
             // Without a grace timer there is no bounded wait for this worker.
             reportDrainFailure("Cannot schedule worker stop grace", e);
             try { lease.release(true); }
-            catch (RuntimeException | Error failure) {
+            catch (RuntimeException | Error failure) { // NOSONAR a failed release must not strand the drain
                 reportDrainFailure("Cannot release semantic worker", failure);
             }
         }
@@ -432,7 +432,7 @@ public final class HeadlessLifetime implements AutoCloseable
     private static void reportDrainFailure(String message, Throwable failure)
     {
         try { Log.error(message, failure); }
-        catch (RuntimeException | Error ignored) { /* Logging must not strand the drain. */ }
+        catch (RuntimeException | Error ignored) { /* Logging must not strand the drain. */ } // NOSONAR logging must not strand the drain
     }
 
     /** Test hook: wait for callback admission and grace scheduling, not for outstanding tool leases. */

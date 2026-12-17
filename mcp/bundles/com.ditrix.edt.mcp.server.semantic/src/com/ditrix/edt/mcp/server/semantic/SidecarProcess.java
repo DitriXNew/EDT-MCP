@@ -76,7 +76,7 @@ final class SidecarProcess implements AutoCloseable {
                     }
                 } catch (IOException e) { /* Process ended. */ }
             }, "EDT sidecar stderr").start();
-        } catch (Throwable e) {
+        } catch (Throwable e) { // NOSONAR stop the half-started sidecar, then rethrow
             if (requestExecutor != null) { requestExecutor.shutdownNow(); }
             process.destroyForcibly();
             try { job.close(); } catch (Exception cleanup) { e.addSuppressed(cleanup); }

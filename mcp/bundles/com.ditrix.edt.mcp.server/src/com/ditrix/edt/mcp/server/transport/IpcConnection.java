@@ -203,7 +203,7 @@ public final class IpcConnection implements AutoCloseable
                 finally { delivered(); }
             });
         }
-        catch (RuntimeException | Error e)
+        catch (RuntimeException | Error e) // NOSONAR close the connection, then rethrow the same failure
         {
             delivered();
             throw e;

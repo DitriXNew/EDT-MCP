@@ -166,7 +166,7 @@ public class InterruptibleToolExecutor
             start(leases == null ? start : start.withLeases(leases));
             return true;
         }
-        catch (RuntimeException | Error e)
+        catch (RuntimeException | Error e) // NOSONAR nothing was published, so the call's leases are given back before reporting
         {
             // start() throws only before it published anything: nothing ran, and what was taken for the call is
             // still the caller's.
@@ -321,7 +321,7 @@ public class InterruptibleToolExecutor
                 // and its delivery lease forever.
                 scheduleDeadline(start, call, deadline);
             }
-            catch (RuntimeException | Error e)
+            catch (RuntimeException | Error e) // NOSONAR the call must still be answered and its leases given back
             {
                 failHandoff(call, toolName, giveBack, e);
                 return call;
@@ -351,7 +351,7 @@ public class InterruptibleToolExecutor
                     launch();
                 }));
             }
-            catch (RuntimeException | Error e)
+            catch (RuntimeException | Error e) // NOSONAR the call must still be answered and its leases given back
             {
                 failHandoff(call, toolName, giveBack, e);
                 return call;
@@ -415,7 +415,7 @@ public class InterruptibleToolExecutor
                 }
                 startWorker();
             }
-            catch (RuntimeException | Error e)
+            catch (RuntimeException | Error e) // NOSONAR the call must still be answered and its leases given back
             {
                 failHandoff(call, toolName, giveBack, e);
             }
@@ -447,7 +447,7 @@ public class InterruptibleToolExecutor
                 }
                 worker.start();
             }
-            catch (RuntimeException | Error e)
+            catch (RuntimeException | Error e) // NOSONAR give back what was taken, then rethrow the same failure
             {
                 // No worker will end this execution: end it here, the way the worker would have, so that
                 // nothing stays open on the call.
@@ -468,7 +468,7 @@ public class InterruptibleToolExecutor
                     waitMillis / 1000, admission.permits(), admission.slots())),
                     waitMillis, queueWait, () -> launched.get() || call.hasResponded());
             }
-            catch (RuntimeException | Error e)
+            catch (RuntimeException | Error e) // NOSONAR without its timer the call is answered at once instead of waiting forever
             {
                 // Without its timer the call could wait for good: answer it now instead - it did not wait.
                 giveUp(String.format(

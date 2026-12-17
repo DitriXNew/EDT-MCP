@@ -306,7 +306,7 @@ public class CleanProjectTool implements IMcpTool
         {
             throw e;
         }
-        catch (Exception | Error e)
+        catch (Exception | Error e) // NOSONAR any failure, Errors included, must become a reported clean-build outcome
         {
             Log.error("Error during project clean", e); //$NON-NLS-1$
             if (!committed.get())

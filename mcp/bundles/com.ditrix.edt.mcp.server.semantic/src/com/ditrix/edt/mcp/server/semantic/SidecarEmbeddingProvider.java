@@ -366,7 +366,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             processFailure(query, () -> closed, e, countFailures);
             if (closed) { state = "idle-unloaded"; }
             startup.completeExceptionally(e);
-        } catch (Throwable e) {
+        } catch (Throwable e) { // NOSONAR fail the startup for its waiters; an Error is rethrown below
             try {
                 processFailure(query, () -> closed, new IOException("Query startup failed: " + e, e), countFailures);
                 if (closed) { state = "idle-unloaded"; }
@@ -772,7 +772,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                         var child = new SidecarProcess(executable, windows, log, processLease);
                         if (!future.complete(child)) { child.close(); }
                     } finally { if (release != null) { release.run(); } }
-                } catch (Throwable e) {
+                } catch (Throwable e) { // NOSONAR fail the future for its waiters; an Error is rethrown
                     future.completeExceptionally(e);
                     if (e instanceof Error fatal) { throw fatal; }
                 }
