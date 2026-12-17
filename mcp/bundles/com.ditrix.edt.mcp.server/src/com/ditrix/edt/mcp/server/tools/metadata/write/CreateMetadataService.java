@@ -483,9 +483,9 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
     /** One call's access to the host. Project resolution retains tool-specific support checks. */
     final class Session
     {
-        Project resolve(String projectName, String fqn)
+        ResolvedProject resolve(String projectName, String fqn)
         {
-            return new Project(resolveProjectAndScope(projectName, fqn));
+            return new ResolvedProject(resolveProjectAndScope(projectName, fqn));
         }
 
         String parse(List<JsonObject> properties, Props props, MdNameNormalizer.Report report, boolean writer)
@@ -530,7 +530,7 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
     }
 
     /** Access the resolved project without caching a preparation scope across transactions. */
-    static final class Project
+    static final class ResolvedProject
     {
         private final ProjectContext context;
         final IProject project;
@@ -538,7 +538,7 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
         final MetadataScope scope;
         final String error;
 
-        Project(ProjectContext context)
+        ResolvedProject(ProjectContext context)
         {
             this.context = context;
             project = context.project;

@@ -60,11 +60,10 @@ final class SpreadsheetCellReader
         Cell valueCell = cellAt(document, address.row(), address.col());
         FillType fill = fillType(document, cell.getFormatIndex());
         Text text = SpreadsheetCellText.displayText(document, cell, fill);
-        if ((text == null || !notEmpty(text.value())) && !notEmpty(cell.getDetailParameter())
-            && !notEmpty(cell.getPictureParameter())
-            && !SpreadsheetCellValues.hasValues(SpreadsheetCellValues.effective(document,
-                address.row(), address.col(), valueCell))) return false;
-        return true;
+        return (text != null && notEmpty(text.value())) || notEmpty(cell.getDetailParameter())
+            || notEmpty(cell.getPictureParameter())
+            || SpreadsheetCellValues.hasValues(SpreadsheetCellValues.effective(document,
+                address.row(), address.col(), valueCell));
     }
 
     private static void readRectangle(SpreadsheetDocument document, Selection selection, Page page, List<Rect> merges)

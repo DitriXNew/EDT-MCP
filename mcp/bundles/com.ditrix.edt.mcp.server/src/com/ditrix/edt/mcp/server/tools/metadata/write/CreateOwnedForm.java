@@ -94,7 +94,7 @@ final class CreateOwnedForm
         List<String> objectFields = JsonArrayArguments.extractArrayArgument(params, KEY_OBJECT_FIELDS);
         boolean expectedNotExists = JsonUtils.extractBooleanArgument(params, KEY_EXPECTED_NOT_EXISTS, false);
 
-        Project ctx = session.resolve(projectName, normFqn);
+        ResolvedProject ctx = session.resolve(projectName, normFqn);
         if (ctx.hasError())
         {
             return () -> ctx.error;
@@ -108,7 +108,7 @@ final class CreateOwnedForm
         Props props, MdNameNormalizer.Report normReport, Integer insertPosition, boolean setAsDefault,
         boolean generateContent, List<String> objectFields) {}
 
-    private Supplier<String> resolveFormOwner(Project ctx, OwnedFormRequest request,
+    private Supplier<String> resolveFormOwner(ResolvedProject ctx, OwnedFormRequest request,
         Map<String, String> params, boolean expectedNotExists)
     {
         FormElementWriter.FormObjectRef ref = request.ref;
@@ -152,7 +152,7 @@ final class CreateOwnedForm
         return prepareFormWrite(ctx, request, owner, params);
     }
 
-    private Supplier<String> prepareFormWrite(Project ctx, OwnedFormRequest request,
+    private Supplier<String> prepareFormWrite(ResolvedProject ctx, OwnedFormRequest request,
         MdObject owner, Map<String, String> params)
     {
         Props props = request.props;
@@ -224,7 +224,7 @@ final class CreateOwnedForm
         };
     }
 
-    private static List<String> missingFormLocales(Project ctx, String synonymLanguage)
+    private static List<String> missingFormLocales(ResolvedProject ctx, String synonymLanguage)
     {
         return synonymLanguage == null ? null
             : ctx.scope.localesMissing(List.of(synonymLanguage));
@@ -248,7 +248,7 @@ final class CreateOwnedForm
         String synonymLanguage, boolean nestedOwner, String ownerEnglishType, String requestedFormType,
         boolean russianAutoNames, boolean headless, String defaultLanguageCode)
     {
-        String create(IBmTransaction tx, Project ctx)
+        String create(IBmTransaction tx, ResolvedProject ctx)
         {
             String formName = request.ref.formName;
             Integer insertPosition = request.insertPosition;

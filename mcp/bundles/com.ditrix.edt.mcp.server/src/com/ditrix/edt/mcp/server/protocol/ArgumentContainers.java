@@ -101,16 +101,12 @@ final class ArgumentContainers
                 checkNested.check(memberPath, declared, value, problems);
             }
         }
-        else if (additional == null)
-        {
-            return;
-        }
-        else if (additional.isJsonPrimitive() && !additional.getAsBoolean())
+        else if (additional != null && additional.isJsonPrimitive() && !additional.getAsBoolean())
         {
             problems.add(memberPath + " is not a known key; accepted: " //$NON-NLS-1$
                 + acceptedKeys(properties) + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
-        else if (additional.isJsonObject() && !value.isJsonNull())
+        else if (additional != null && additional.isJsonObject() && !value.isJsonNull())
         {
             checkNested.check(memberPath, additional.getAsJsonObject(), value, problems);
         }

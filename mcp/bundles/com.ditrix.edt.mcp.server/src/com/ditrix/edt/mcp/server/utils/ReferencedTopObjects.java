@@ -94,7 +94,7 @@ public final class ReferencedTopObjects
         String typeName = MetadataTypeUtils.toEnglishSingular(parts[0]);
         Object type = typeName == null ? null : MdClassPackage.eINSTANCE.getEClassifier(typeName);
         EClass ownerType = type instanceof EClass ? (EClass)type : null;
-        String address = fileOwner;
+        StringBuilder address = new StringBuilder(fileOwner);
         for (int i = 2; i + 1 < parts.length; i += 2)
         {
             EReference child = MetadataNodeResolver.childFeature(ownerType, parts[i]);
@@ -102,10 +102,10 @@ public final class ReferencedTopObjects
             {
                 break;
             }
-            address += '.' + parts[i] + '.' + parts[i + 1];
+            address.append('.').append(parts[i]).append('.').append(parts[i + 1]);
             if (isReferencedTopCollection(child))
             {
-                fileOwner = address;
+                fileOwner = address.toString();
             }
             ownerType = child.getEReferenceType();
         }

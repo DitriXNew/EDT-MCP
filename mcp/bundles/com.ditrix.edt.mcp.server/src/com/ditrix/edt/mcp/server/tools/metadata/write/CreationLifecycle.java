@@ -105,7 +105,7 @@ public final class CreationLifecycle
         {
             return null;
         }
-        Project ctx = service.new Session().resolve(projectName, fqn);
+        ResolvedProject ctx = service.new Session().resolve(projectName, fqn);
         if (ctx.hasError())
         {
             throw new IllegalStateException(ctx.error);

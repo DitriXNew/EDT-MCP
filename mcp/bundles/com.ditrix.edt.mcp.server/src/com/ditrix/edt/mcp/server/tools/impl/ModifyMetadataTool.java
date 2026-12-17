@@ -231,14 +231,15 @@ public class ModifyMetadataTool extends ModifyMetadataService
             + "or method='help' for its options. No metadata was changed.").toJson(); //$NON-NLS-1$
     }
 
+    // Re-declared in this package so the tool's same-package tests can call the protected entry points.
     @Override
-    protected String executeOnUiThread(Map<String, String> params)
+    protected String executeOnUiThread(Map<String, String> params) // NOSONAR re-declared so same-package tests can call it
     {
         return super.executeOnUiThread(params);
     }
 
     @Override
-    protected String beforeUiThreadOrError(Map<String, String> params)
+    protected String beforeUiThreadOrError(Map<String, String> params) // NOSONAR re-declared so same-package tests can call it
     {
         return super.beforeUiThreadOrError(params);
     }

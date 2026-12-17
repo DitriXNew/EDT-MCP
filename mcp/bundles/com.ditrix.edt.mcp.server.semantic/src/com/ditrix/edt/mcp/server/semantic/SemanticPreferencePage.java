@@ -37,9 +37,13 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     // Asked when a save needs an EDT restart; null (widget tests) asks nothing.
     java.util.function.Consumer<String> restartPrompt;
 
-    public SemanticPreferencePage() {}
+    public SemanticPreferencePage() {
+        // The workbench creates the page reflectively; its fields are filled in createContents.
+    }
 
-    @Override public void init(IWorkbench workbench) {}
+    @Override public void init(IWorkbench workbench) {
+        // The page reads its state in createContents, so there is nothing to prepare here.
+    }
     @Override protected Control createContents(Composite parent) {
         if (!PlatformUI.isWorkbenchRunning()) { return new Composite(parent, SWT.NONE); }
         String savedKey = null;

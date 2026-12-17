@@ -150,10 +150,10 @@ public final class BslMethodRecovery
 
     public static String missingMethodForAnalysis(Module module, IProject project, String modulePath, String name)
     {
-        return missingMethodForAnalysis(module, modulePath, name, scanSavedModule(project, modulePath));
+        return missingMethodInScan(module, modulePath, name, scanSavedModule(project, modulePath));
     }
 
-    public static String missingMethodForAnalysis(Module module, String modulePath, String name, TextScan text)
+    public static String missingMethodInScan(Module module, String modulePath, String name, TextScan text)
     {
         List<String> names = BslMethodDescription.methodNames(module);
         if (text == null)

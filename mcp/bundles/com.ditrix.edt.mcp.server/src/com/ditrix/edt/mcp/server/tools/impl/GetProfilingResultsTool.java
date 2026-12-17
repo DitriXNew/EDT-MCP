@@ -119,7 +119,7 @@ public class GetProfilingResultsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            if (e instanceof InterruptedException) { Thread.currentThread().interrupt(); }
+            PlatformFailures.restoreInterrupt(e);
             return ToolResult.error("Cannot get profiling results: " + PlatformFailures.describe(e)
                 + " Use mode=list to verify IDs and check the requested mode.").toJson();
         }

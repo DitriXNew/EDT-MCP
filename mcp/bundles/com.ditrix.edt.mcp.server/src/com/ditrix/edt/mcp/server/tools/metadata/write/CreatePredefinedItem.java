@@ -109,7 +109,7 @@ final class CreatePredefinedItem
         PredefinedWriter.PredefinedRef ref, String itemName, PredefinedWriter.ItemProps props,
         boolean expectedNotExists, MdNameNormalizer.Report normReport)
     {
-        Project ctx = session.resolve(projectName, normFqn);
+        ResolvedProject ctx = session.resolve(projectName, normFqn);
         if (ctx.hasError())
         {
             return () -> ctx.error;

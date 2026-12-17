@@ -61,7 +61,7 @@ final class CreateFormHandler
         }
         String procName = procNameHolder[0];
 
-        Project ctx = session.resolve(projectName, normFqn);
+        ResolvedProject ctx = session.resolve(projectName, normFqn);
         if (ctx.hasError())
         {
             return ctx.error;

@@ -37,9 +37,9 @@ public class JsonRpcRequest
     private Map<String, Object> params;
 
     /** The id member as the message carries it; not a member of the message itself. */
-    private transient JsonElement idToken = JsonNull.INSTANCE;
+    private transient JsonElement idToken = JsonNull.INSTANCE; // NOSONAR transient is how Gson leaves a field out; never Java-serialized
 
-    private transient boolean idMember;
+    private transient boolean idMember; // NOSONAR as above: kept out of the Gson payload
 
     /**
      * Whether this is a JSON-RPC 2.0 message that names a method: the version is the JSON string

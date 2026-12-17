@@ -110,7 +110,7 @@ final class KeywordIndex
                     }
                     if (clearedPending || clearedPublished && emptyPending(staged.path)) { removeEmptyIndexDirectory(staged.path); }
                     if (clearedPublished || publishedAbsent) { removeEmptyIndexDirectory(index.path); }
-                } catch (IOException | RuntimeException locked) { continue; }
+                } catch (IOException | RuntimeException ignored) { /* Best effort: this index is left for the next pass. */ }
             }
         } catch (IOException ignored) { /* Best effort. */ }
     }

@@ -135,7 +135,7 @@ final class MergeRulesRead
             Decision decision = decisions.get(i);
             Optional<TopObjectKey> key = decision.topObjectKey();
             out.append(MarkdownUtils.tableRow(String.valueOf(i + 1), String.join(" / ", decision.path()), //$NON-NLS-1$
-                level(decision), side(key, TopObjectKey::main), side(key, TopObjectKey::other),
+                level(decision), side(key, TopObjectKey::mainComponent), side(key, TopObjectKey::otherComponent),
                 side(key, TopObjectKey::ancestor), decision.rule(),
                 decision.orderSide() == null ? "-" : decision.orderSide())); //$NON-NLS-1$
         }

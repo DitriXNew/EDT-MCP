@@ -74,7 +74,7 @@ public final class CreateFormMember
             return propErr;
         }
 
-        Project ctx = session.resolve(projectName, normFqn);
+        ResolvedProject ctx = session.resolve(projectName, normFqn);
         if (ctx.hasError())
         {
             return ctx.error;
@@ -82,7 +82,7 @@ public final class CreateFormMember
         return createResolvedFormMember(ctx, normFqn, ref, kind, fmProps, normReport);
     }
 
-    private String createResolvedFormMember(Project ctx, String normFqn, FormElementWriter.FormMemberRef ref,
+    private String createResolvedFormMember(ResolvedProject ctx, String normFqn, FormElementWriter.FormMemberRef ref,
         FormElementWriter.Kind fKind, FormMemberProps fmProps, MdNameNormalizer.Report normReport)
     {
         IProject project = ctx.project;
@@ -172,7 +172,7 @@ public final class CreateFormMember
         return ToolResult.error("Failed to create form element: " + Session.failure(e)).toJson(); //$NON-NLS-1$
     }
 
-    private String formTitleLanguage(Project ctx, String titleLanguage, boolean russianAutoNames)
+    private String formTitleLanguage(ResolvedProject ctx, String titleLanguage, boolean russianAutoNames)
     {
         // A Table with no explicit title still gets a GENERATED one (its own name, the way the
         // designer builds it), so a locale is needed even when the caller supplied no title: the
@@ -188,7 +188,7 @@ public final class CreateFormMember
         return titleLanguage != null ? titleLanguage : resolvedTitleLanguage;
     }
 
-    private void reportTitleLanguage(Project ctx, ToolResult formResult, FormElementWriter.Kind fKind,
+    private void reportTitleLanguage(ResolvedProject ctx, ToolResult formResult, FormElementWriter.Kind fKind,
         String titleLanguage, String writeTitleLanguage)
     {
         IProject project = ctx.project;

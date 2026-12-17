@@ -75,7 +75,7 @@ public final class ModuleQueryExtractor
             List<String> modelNames = BslMethodDescription.methodNames(module);
             if (scan.find(methodName) != null || !scan.availableNames(modelNames).equals(modelNames))
             {
-                missingScope = BslMethodRecovery.missingMethodForAnalysis(module, "the stored BSL module", methodName, scan);
+                missingScope = BslMethodRecovery.missingMethodInScan(module, "the stored BSL module", methodName, scan);
             }
         }
         for (Resource.Diagnostic error : resource.getErrors())

@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.problems;
 
-import java.util.Arrays;
 import java.util.List;
 
 import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
@@ -20,7 +19,7 @@ public final class ProblemFields
 
     /** Closed set of severity filter values accepted by the {@code severity} parameter. */
     public static final List<String> SEVERITY_VALUES =
-        Arrays.asList("ERRORS", "BLOCKER", "CRITICAL", "MAJOR", "MINOR", "TRIVIAL", "NONE"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+        List.of("ERRORS", "BLOCKER", "CRITICAL", "MAJOR", "MINOR", "TRIVIAL", "NONE"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
 
     /** The loose, backward-compatible SUBSTRING filter over the reported location. */
     public static final String PARAM_OBJECTS = "objects"; //$NON-NLS-1$

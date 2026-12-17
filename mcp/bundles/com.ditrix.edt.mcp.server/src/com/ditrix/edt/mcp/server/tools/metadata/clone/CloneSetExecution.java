@@ -27,7 +27,7 @@ final class CloneSetExecution
     private CloneSetExecution() { }
 
     static String run(Setup s, String projectName, String targetName, Request request,
-        CloneCallEvidence evidence) throws Exception
+        CloneCallEvidence evidence)
     {
         MetadataCloneEditors.requireClean(s.source());
         MetadataCloneEditors.requireClean(s.target());

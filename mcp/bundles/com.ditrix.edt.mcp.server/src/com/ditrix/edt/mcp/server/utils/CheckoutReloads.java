@@ -346,16 +346,14 @@ public final class CheckoutReloads
             }
             // An expired registration hands the project back to one it replaced that still holds it (#922).
             Entry successor = Entry.handBack(entry.previous, nowNanos);
-            if (successor == null ? PENDING.remove(projectName, entry)
-                : PENDING.replace(projectName, entry, successor))
+            boolean updated = successor == null ? PENDING.remove(projectName, entry)
+                : PENDING.replace(projectName, entry, successor);
+            if (updated && successor == null)
             {
-                if (successor == null)
-                {
-                    return false;
-                }
-                continue;
+                return false;
             }
-            // A newer checkout replaced the expired registration meanwhile: ask about that one instead.
+            // Either the successor now holds the project, or a newer checkout replaced the expired
+            // registration meanwhile: ask about that one instead.
         }
     }
 

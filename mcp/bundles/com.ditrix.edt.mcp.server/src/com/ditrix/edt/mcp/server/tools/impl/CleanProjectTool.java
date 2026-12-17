@@ -543,10 +543,9 @@ public class CleanProjectTool implements IMcpTool
             hooks.progress().accept("Resolving the projects to clean"); //$NON-NLS-1$
             CleanRequest request = PLATFORM.call(realRemainingMs(deadline), () -> {
                 IDtProjectManager manager = EdtAccess.projects().getDtProjectManager();
-                CleanCollection collection = new CleanCollection();
                 // #1106: no separate named-target "is building" gate - the family gate below covers the target itself,
                 // and the old one refused a stranded context (reason CONTEXT_STARTING) that clean_project recovers.
-                collection = collectProjectsToClean(projectName, manager);
+                CleanCollection collection = collectProjectsToClean(projectName, manager);
                 IWorkspaceOrchestrator orchestrator = EdtAccess.projects().getWorkspaceOrchestrator();
                 CleanFamilyPreflight.Platform family = new FamilyPlatform(manager, orchestrator);
                 if (collection.error == null)

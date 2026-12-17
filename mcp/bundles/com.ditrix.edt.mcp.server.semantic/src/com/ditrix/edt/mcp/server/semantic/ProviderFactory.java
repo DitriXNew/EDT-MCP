@@ -182,7 +182,9 @@ final class ProviderFactory {
                     return List.of(Proxy.NO_PROXY);
                 } finally { context.ungetService(reference); }
             }
-            @Override public void connectFailed(URI uri, SocketAddress address, java.io.IOException failure) { }
+            @Override public void connectFailed(URI uri, SocketAddress address, java.io.IOException failure) {
+                // Nothing to record: the failed request reports its own error and the next one asks EDT again.
+            }
         };
         builder.proxy(selector);
         builder.authenticator(new Authenticator() {

@@ -30,7 +30,7 @@ public class BslMethodRecoveryTest
 
         for (String name : List.of("пРОПУЩЕННАЯ", "tail"))
         {
-            String result = BslMethodRecovery.missingMethodForAnalysis(module, "Module.bsl", name, text);
+            String result = BslMethodRecovery.missingMethodInScan(module, "Module.bsl", name, text);
             assertTrue(result, result.contains("Method '" + name + "' in Module.bsl was found in saved source at lines "
                 + (name.equals("tail") ? "8-9" : "4-6")));
             assertTrue(result, result.contains("EDT's parse of the module is incomplete"));
@@ -38,7 +38,7 @@ public class BslMethodRecoveryTest
             assertFalse(result, result.contains("not found"));
         }
 
-        String missing = BslMethodRecovery.missingMethodForAnalysis(module, "Module.bsl", "Missing", text);
+        String missing = BslMethodRecovery.missingMethodInScan(module, "Module.bsl", "Missing", text);
         assertTrue(missing, missing.contains("Method 'Missing' not found in Module.bsl"));
         assertTrue(missing, missing.contains("**Available methods** (3):\n\n- Before\n- Пропущенная\n- Tail\n"));
     }

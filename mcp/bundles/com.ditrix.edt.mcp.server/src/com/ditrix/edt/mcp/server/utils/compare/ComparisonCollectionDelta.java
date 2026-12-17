@@ -161,13 +161,11 @@ final class ComparisonCollectionDelta
     }
 
     /** Whether a common subsequence can include the full shared multiset, including duplicates. */
-    private static boolean canMatchSharedItemsInOrder(List<CollectionItem> items,
-        List<CollectionItem> compared, int sharedCount)
+    private static boolean canMatchSharedItemsInOrder(List<CollectionItem> first,
+        List<CollectionItem> second, int sharedCount)
     {
-        if (items.size() < compared.size())
-        {
-            return canMatchSharedItemsInOrder(compared, items, sharedCount);
-        }
+        List<CollectionItem> items = first.size() < second.size() ? second : first;
+        List<CollectionItem> compared = first.size() < second.size() ? first : second;
         // One row of longest-common-subsequence lengths bounds memory by the shorter list.
         int[] lengths = new int[compared.size() + 1];
         for (CollectionItem item : items)

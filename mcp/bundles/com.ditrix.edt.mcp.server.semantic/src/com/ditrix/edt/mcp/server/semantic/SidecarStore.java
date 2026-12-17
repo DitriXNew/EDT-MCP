@@ -114,7 +114,7 @@ final class SidecarStore {
         var hashes = new TreeMap<String, String>();
         var paths = new HashSet<Path>();
         for (String line : lines.subList(1, lines.size())) {
-            if (!line.matches("[0-9a-f]{64}  .+")) { throw new IOException("Invalid sidecar receipt entry"); }
+            if (!line.matches("[0-9a-f]{64} {2}.+")) { throw new IOException("Invalid sidecar receipt entry"); }
             String name = line.substring(66);
             if (name.endsWith("/") || !paths.add(entry(directory, name))
                 || hashes.putIfAbsent(name, line.substring(0, 64)) != null) {

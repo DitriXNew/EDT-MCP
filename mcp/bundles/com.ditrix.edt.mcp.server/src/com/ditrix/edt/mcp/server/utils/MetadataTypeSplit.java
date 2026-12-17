@@ -122,11 +122,7 @@ final class MetadataTypeSplit
         // family would silently change the behaviour of the thing most callers depend on, to reach a
         // type that branch already builds. The family exists for what Ref cannot name.
         // No produced-type prefix contains a dot, but an inline DefinedType name may end in a suffix.
-        if (MetadataTypeNames.isRefKind(candidate) || MetadataTypeNames.isInlineDefinedTypeKind(candidate)
-            || MetadataTypeNames.inlineCharacteristicName(candidate) != null)
-        {
-            return true;
-        }
-        return false;
+        return MetadataTypeNames.isRefKind(candidate) || MetadataTypeNames.isInlineDefinedTypeKind(candidate)
+            || MetadataTypeNames.inlineCharacteristicName(candidate) != null;
     }
 }
