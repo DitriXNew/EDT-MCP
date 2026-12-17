@@ -69,6 +69,9 @@ public class TranslateConfigurationTool implements IMcpTool
 {
     public static final String NAME = "translate_configuration"; //$NON-NLS-1$
 
+    /** The per-call wait of the job mode (#1080). */
+    private static final String WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
     private static final String TARGET_LANGUAGES = "targetLanguages"; //$NON-NLS-1$
 
     @Override
@@ -95,7 +98,7 @@ public class TranslateConfigurationTool implements IMcpTool
             .stringProperty(McpKeys.PROJECT_NAME, "Project name (typically the source, e.g. the ru project). Required.", true) //$NON-NLS-1$
             .stringArrayProperty(TARGET_LANGUAGES,
                 "Target language codes to synchronize (e.g. [\"en\"]). Required.", true) //$NON-NLS-1$
-            .integerProperty(LanguageToolJobs.WAIT_SECONDS,
+            .integerProperty(WAIT_SECONDS,
                 "Per-call wait, default 20, integer 0..45; expiry does not cancel the run", 0, //$NON-NLS-1$
                 LanguageToolJobs.MAX_WAIT_SECONDS)
             .build();
@@ -126,12 +129,12 @@ public class TranslateConfigurationTool implements IMcpTool
     String execute(Map<String, String> params, Function<String, ProjectContext> projectResolver,
         Supplier<BackgroundJobAdmission> jobs)
     {
-        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, LanguageToolJobs.WAIT_SECONDS,
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, WAIT_SECONDS,
             LanguageToolJobs.DEFAULT_WAIT_SECONDS, LanguageToolJobs.MAX_WAIT_SECONDS);
         if (waitSeconds == null)
         {
-            return BackgroundJobPolling.waitSecondsError(LanguageToolJobs.WAIT_SECONDS,
-                params.get(LanguageToolJobs.WAIT_SECONDS), LanguageToolJobs.DEFAULT_WAIT_SECONDS,
+            return BackgroundJobPolling.waitSecondsError(WAIT_SECONDS,
+                params.get(WAIT_SECONDS), LanguageToolJobs.DEFAULT_WAIT_SECONDS,
                 LanguageToolJobs.MAX_WAIT_SECONDS);
         }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);

@@ -59,6 +59,9 @@ public class GenerateTranslationStringsTool implements IMcpTool
 {
     public static final String NAME = "generate_translation_strings"; //$NON-NLS-1$
 
+    /** The per-call wait of the job mode (#1080). */
+    private static final String WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
     private static final String DEFAULT_STORAGE_ID = "edit:default"; //$NON-NLS-1$
     private static final String DEFAULT_COLLECT_MODEL_TYPE = "ANY"; //$NON-NLS-1$
     private static final String DEFAULT_FILL_UP_TYPE = "NOT_FILLUP"; //$NON-NLS-1$
@@ -111,7 +114,7 @@ public class GenerateTranslationStringsTool implements IMcpTool
                 "Pre-fill source: NOT_FILLUP | FROM_SOURCE_LANGUAGE | FROM_PROVIDER. Default: NOT_FILLUP.") //$NON-NLS-1$
             .stringProperty("providerId", //$NON-NLS-1$
                 "Translation provider ID; required only when fillUpType=FROM_PROVIDER (see get_translation_project_info).") //$NON-NLS-1$
-            .integerProperty(LanguageToolJobs.WAIT_SECONDS,
+            .integerProperty(WAIT_SECONDS,
                 "Per-call wait, default 20, integer 0..45; expiry does not cancel the run", 0, //$NON-NLS-1$
                 LanguageToolJobs.MAX_WAIT_SECONDS)
             .build();
@@ -142,12 +145,12 @@ public class GenerateTranslationStringsTool implements IMcpTool
     String execute(Map<String, String> params, Function<String, ProjectContext> projectResolver,
         Supplier<BackgroundJobAdmission> jobs)
     {
-        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, LanguageToolJobs.WAIT_SECONDS,
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, WAIT_SECONDS,
             LanguageToolJobs.DEFAULT_WAIT_SECONDS, LanguageToolJobs.MAX_WAIT_SECONDS);
         if (waitSeconds == null)
         {
-            return BackgroundJobPolling.waitSecondsError(LanguageToolJobs.WAIT_SECONDS,
-                params.get(LanguageToolJobs.WAIT_SECONDS), LanguageToolJobs.DEFAULT_WAIT_SECONDS,
+            return BackgroundJobPolling.waitSecondsError(WAIT_SECONDS,
+                params.get(WAIT_SECONDS), LanguageToolJobs.DEFAULT_WAIT_SECONDS,
                 LanguageToolJobs.MAX_WAIT_SECONDS);
         }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
