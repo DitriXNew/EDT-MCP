@@ -212,7 +212,8 @@ public class TranslateConfigurationTool implements IMcpTool
             List<String> languages = new ArrayList<>(targetLanguages);
             return LanguageToolJobs.run(jobs.get(), waitSeconds.intValue(), new LanguageToolJobs.Work(NAME, ACTION,
                 projectName, () -> method.invoke(api, dtProject, languages),
-                () -> BuildUtils.awaitDerivedDataWithin(project, LanguageToolJobs.DERIVED_DATA_MS),
+                // The job's own wait: the platform's, so it joins a wait another call already has outstanding.
+                () -> BuildUtils.awaitDerivedDataState(project, LanguageToolJobs.DERIVED_DATA_MS),
                 () -> FrontMatter.create()
                     .put("tool", NAME) //$NON-NLS-1$
                     .put(McpKeys.PROJECT, projectName)

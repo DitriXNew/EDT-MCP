@@ -63,10 +63,11 @@ public final class LanguageToolJobs
      * @param action the action, as the inline errors name it (e.g. "Translate configuration")
      * @param projectName the project the job holds
      * @param call the LanguageTool call
-     * @param afterCall the bounded wait after a call that returned
+     * @param afterCall the bounded wait for derived data after a call that returned, and how it ended
      * @param success the answer of a finished job
      */
-    public record Work(String tool, String action, String projectName, Call call, Runnable afterCall,
+    public record Work(String tool, String action, String projectName, Call call,
+        Supplier<BuildUtils.DerivedDataState> afterCall,
         Supplier<String> success)
     {
     }
@@ -125,14 +126,14 @@ public final class LanguageToolJobs
             return null;
         }
         boolean returned = false;
+        BuildUtils.DerivedDataState settled;
         try
         {
             progress.add("Calling LanguageTool."); //$NON-NLS-1$
             work.call().invoke();
             returned = true;
             progress.add("Waiting for derived data."); //$NON-NLS-1$
-            work.afterCall().run();
-            return work.success().get();
+            settled = work.afterCall().get();
         }
         catch (Exception e)
         {
@@ -142,6 +143,17 @@ public final class LanguageToolJobs
                 : answer.equals(error) ? null : ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN;
             throw new MarkedFailure(answer, marker);
         }
+        if (settled != BuildUtils.DerivedDataState.COMPUTED)
+        {
+            // The change is in; what is not known is whether EDT finished deriving from it.
+            throw new MarkedFailure(ToolResult.errorAfterMutation(work.action() + " ran in LanguageTool, but EDT's " //$NON-NLS-1$
+                + "derived data " + (settled == BuildUtils.DerivedDataState.PENDING //$NON-NLS-1$
+                    ? "did not finish within " + DERIVED_DATA_MS / 1000L + " s" : "could not be waited for") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + ". The project is changed; do not repeat the call. Wait until list_projects shows '" //$NON-NLS-1$
+                + work.projectName() + "' ready, then check get_project_errors.").toJson(), //$NON-NLS-1$
+                ToolResult.KEY_MUTATION_COMMITTED);
+        }
+        return work.success().get();
     }
 
     /** The answer of a job snapshot; package-visible for tests. */

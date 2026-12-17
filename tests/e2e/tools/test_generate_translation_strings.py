@@ -258,8 +258,9 @@ def test_wait_seconds_zero_answers_refusals_inline_and_hands_a_run_to_a_job():
         assert_languagetool_error(r, "Generate translation strings", "IGenerateTranslationStringsApi", PROJECT)
     else:
         assert_contains(r.text, "tool: generate_translation_strings", "the job hand-off is tagged with the tool")
-        assert_contains(r.text, "status: running", "waitSeconds=0 answers the running job")
-        assert_contains(r.text, "jobId: ", "the job hand-off names its jobId")
+        # waitSeconds=0 does not wait, but a job that has already ended answers with its result, not a jobId.
+        if "status: running" in r.text:
+            assert_contains(r.text, "jobId: ", "the job hand-off names its jobId")
         finished = languagetool_call_result(r)
         if finished.is_error:
             assert_languagetool_error(finished, "Generate translation strings", "IGenerateTranslationStringsApi", PROJECT)

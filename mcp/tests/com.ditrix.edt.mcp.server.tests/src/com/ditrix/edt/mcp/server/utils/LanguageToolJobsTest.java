@@ -47,6 +47,15 @@ public class LanguageToolJobsTest
 
     private static LanguageToolJobs.Work work(String project, LanguageToolJobs.Call call, Runnable afterCall)
     {
+        return work(project, call, () -> {
+            afterCall.run();
+            return BuildUtils.DerivedDataState.COMPUTED;
+        });
+    }
+
+    private static LanguageToolJobs.Work work(String project, LanguageToolJobs.Call call,
+        java.util.function.Supplier<BuildUtils.DerivedDataState> afterCall)
+    {
         return new LanguageToolJobs.Work(TOOL, "Translate configuration", project, call, afterCall, //$NON-NLS-1$
             () -> ANSWER);
     }
@@ -196,5 +205,33 @@ public class LanguageToolJobsTest
         String answer = LanguageToolJobs.render(TOOL, null);
         assertTrue(answer, answer.contains(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN));
         assertFalse(answer, answer.contains(McpConstants.NOTHING_RAN));
+    }
+
+    @Test
+    public void derivedDataThatDidNotSettleIsNotASuccess() throws Exception
+    {
+        for (BuildUtils.DerivedDataState state : new BuildUtils.DerivedDataState[] {
+            BuildUtils.DerivedDataState.PENDING, BuildUtils.DerivedDataState.UNOBSERVABLE })
+        {
+            try
+            {
+                LanguageToolJobs.runCommitted(work("P", () -> { }, () -> state), new BackgroundJobs.ProgressReporter() //$NON-NLS-1$
+                {
+                    @Override
+                    public void add(String message)
+                    {
+                        // not needed
+                    }
+                });
+                org.junit.Assert.fail("not a success: " + state); //$NON-NLS-1$
+            }
+            catch (BackgroundJobs.MarkedFailure failure)
+            {
+                String answer = failure.getMessage();
+                org.junit.Assert.assertTrue(answer, answer.contains("\"mutationCommitted\":true")); //$NON-NLS-1$
+                org.junit.Assert.assertTrue(answer, answer.contains("do not repeat the call")); //$NON-NLS-1$
+                org.junit.Assert.assertFalse(answer, answer.contains("Nothing ran")); //$NON-NLS-1$
+            }
+        }
     }
 }

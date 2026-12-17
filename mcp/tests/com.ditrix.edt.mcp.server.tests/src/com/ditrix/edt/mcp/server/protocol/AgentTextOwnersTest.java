@@ -176,7 +176,8 @@ public class AgentTextOwnersTest
         // A later write of a call whose earlier write committed (#1352).
         excluded(TOOL_STEP, " stopped before its next write: ", "utils/WorkspaceModelWrite.java"), //$NON-NLS-1$ //$NON-NLS-2$
         // The build drain of a test launch's preparation, a step of run_yaxunit_tests (#1352).
-        excluded(TOOL_STEP, "did not finish within ", "utils/LaunchBuildPreparation.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(TOOL_STEP, "did not finish within ", "utils/LaunchBuildPreparation.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "utils/LanguageToolJobs.java"), //$NON-NLS-1$
         // Per-object steps of one build: earlier objects may already be stamped and built.
         excluded(TOOL_STEP, "Requested objects not attempted", "tools/impl/BuildExternalObjectsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(TOOL_STEP, " Not attempted after the failure: ", "tools/impl/BuildExternalObjectsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$

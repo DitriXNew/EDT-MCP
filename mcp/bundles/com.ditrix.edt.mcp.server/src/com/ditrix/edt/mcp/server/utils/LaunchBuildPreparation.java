@@ -235,11 +235,11 @@ public final class LaunchBuildPreparation
      */
     static BuildWait drainBuild(LongFunction<BuildWait> buildDrain, long budgetMs)
     {
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs);
+        BoundedJob.Deadline deadline = new BoundedJob.Deadline(budgetMs);
         BuildWait build = buildDrain.apply(budgetMs);
         while (build == BuildWait.FAILED)
         {
-            long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            long remaining = deadline.remainingMs();
             if (remaining <= 0)
             {
                 return BuildWait.FAILED;

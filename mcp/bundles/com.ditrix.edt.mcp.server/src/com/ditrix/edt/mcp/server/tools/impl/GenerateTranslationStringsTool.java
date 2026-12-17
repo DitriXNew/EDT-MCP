@@ -204,7 +204,8 @@ public class GenerateTranslationStringsTool implements IMcpTool
                     opts.collectModelType,
                     Boolean.FALSE,
                     Collections.emptyMap()),
-                () -> BuildUtils.awaitDerivedDataWithin(resolved.project, LanguageToolJobs.DERIVED_DATA_MS),
+                // The job's own wait: the platform's, so it joins a wait another call already has outstanding.
+                () -> BuildUtils.awaitDerivedDataState(resolved.project, LanguageToolJobs.DERIVED_DATA_MS),
                 () -> FrontMatter.create()
                     .put("tool", NAME) //$NON-NLS-1$
                     .put(McpKeys.PROJECT, projectName)
