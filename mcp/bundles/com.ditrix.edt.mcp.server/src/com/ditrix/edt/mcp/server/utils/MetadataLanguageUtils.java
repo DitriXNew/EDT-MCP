@@ -173,24 +173,22 @@ public final class MetadataLanguageUtils
                     + "first (create_metadata 'Language.<Name>' + modify_metadata 'languageCode'), " //$NON-NLS-1$
                     + "then write the localized value."); //$NON-NLS-1$
             }
+            String canonical = canonicalOf(declared, explicitLanguage);
+            if (canonical == null)
             {
-                String canonical = canonicalOf(declared, explicitLanguage);
-                if (canonical == null)
-                {
-                    throw new IllegalArgumentException("Unknown language '" + explicitLanguage //$NON-NLS-1$
-                        + "' for " + subject + ". This configuration declares: " //$NON-NLS-1$ //$NON-NLS-2$
-                        + String.join(", ", declared) //$NON-NLS-1$
-                        + ". A value stored under an undeclared code is never displayed. Use one of " //$NON-NLS-1$
-                        + "the declared codes, or omit 'language' to use the default one."); //$NON-NLS-1$
-                }
-                return canonical;
+                throw new IllegalArgumentException("Unknown language '" + explicitLanguage //$NON-NLS-1$
+                    + "' for " + subject + ". This configuration declares: " //$NON-NLS-1$ //$NON-NLS-2$
+                    + String.join(", ", declared) //$NON-NLS-1$
+                    + ". A value stored under an undeclared code is never displayed. Use one of " //$NON-NLS-1$
+                    + "the declared codes, or omit 'language' to use the default one."); //$NON-NLS-1$
             }
+            return canonical;
         }
         String code = resolveLanguageCode(config, explicitLanguage);
-        return requireDeclaredLanguage(config, value, subject, declaredOverride, code);
+        return requireDeclaredLanguage(config, subject, declaredOverride, code);
     }
 
-    private static String requireDeclaredLanguage(Configuration config, String value, String subject,
+    private static String requireDeclaredLanguage(Configuration config, String subject,
         Collection<String> declaredOverride, String code)
     {
         if (code == null)

@@ -591,34 +591,40 @@ public final class TemplateContentSupport
                 && (old[2] & 0xFF) == 0xBF;
             Charset charset = bom ? StandardCharsets.UTF_8
                 : Charset.forName(file.getCharset());
-            final byte[] encoded;
-            try
-            {
-                ByteBuffer buffer = charset.newEncoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .encode(CharBuffer.wrap(bom ? "\uFEFF" + text : text)); //$NON-NLS-1$
-                encoded = new byte[buffer.remaining()];
-                buffer.get(encoded);
-            }
-            catch (CharacterCodingException error)
-            {
-                return ToolResult.error("Cannot write Template.txt with file charset '" + charset.name() //$NON-NLS-1$
-                    + "': the text contains characters it cannot represent. Use text representable in this " //$NON-NLS-1$
-                    + "charset, or change the file encoding in EDT and retry.").toJson(); //$NON-NLS-1$
-            }
-            if (context != null)
-            {
-                context.beforeWrite(file);
-            }
-            FileUtil.createEmptyFileIfNotExist(file);
-            file.setContents(new ByteArrayInputStream(encoded), IResource.KEEP_HISTORY, null);
-            return null;
+            return writeEncoded(file, charset, bom, text, context);
         }
         catch (CoreException | IOException error)
         {
             throw textWriteFailure(error);
         }
+    }
+
+    private static String writeEncoded(IFile file, Charset charset, boolean bom, String text, Context context)
+        throws CoreException
+    {
+        final byte[] encoded;
+        try
+        {
+            ByteBuffer buffer = charset.newEncoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .encode(CharBuffer.wrap(bom ? "\uFEFF" + text : text)); //$NON-NLS-1$
+            encoded = new byte[buffer.remaining()];
+            buffer.get(encoded);
+        }
+        catch (CharacterCodingException error)
+        {
+            return ToolResult.error("Cannot write Template.txt with file charset '" + charset.name() //$NON-NLS-1$
+                + "': the text contains characters it cannot represent. Use text representable in this " //$NON-NLS-1$
+                + "charset, or change the file encoding in EDT and retry.").toJson(); //$NON-NLS-1$
+        }
+        if (context != null)
+        {
+            context.beforeWrite(file);
+        }
+        FileUtil.createEmptyFileIfNotExist(file);
+        file.setContents(new ByteArrayInputStream(encoded), IResource.KEEP_HISTORY, null);
+        return null;
     }
 
     private static IllegalStateException textWriteFailure(Exception error)

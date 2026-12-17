@@ -29,6 +29,8 @@ import com.google.gson.JsonObject;
 /** Builds line values with the style family required for XML round trips. */
 final class DcsLineValueWriter
 {
+    private static final String AT = "' at '";
+
     private DcsLineValueWriter() {}
 
     static ValueResult lineParameter(JsonElement raw, LineValue expected, String path)
@@ -44,7 +46,7 @@ final class DcsLineValueWriter
     static ValueResult lineValue(JsonElement raw, LineValue expected, String path)
     {
         if (raw == null || !raw.isJsonObject())
-            return ValueResult.failure("Line value '" + raw + "' at '" + path
+            return ValueResult.failure("Line value '" + raw + AT + path
                 + "' needs {width:2,style:'Solid'}. Pass a line object.");
         JsonObject body = raw.getAsJsonObject();
         String unknown = JsonUtils.unknownMemberError(body, path + ".value", "width", "style", "gap", "styleType");
@@ -52,7 +54,7 @@ final class DcsLineValueWriter
         JsonElement width = body.get("width");
         Integer parsed = parseWidth(width);
         if (parsed == null || parsed < 0)
-            return ValueResult.failure("Line width '" + width + "' at '" + path
+            return ValueResult.failure("Line width '" + width + AT + path
                 + "' is invalid. Pass a non-negative whole number.");
         return applyLineStyle(body, expected, path, parsed);
     }
@@ -86,7 +88,7 @@ final class DcsLineValueWriter
         if (styleType != null)
         {
             if (expected != null && !sample.getClass().getSimpleName().equals(styleType))
-                return ValueResult.failure("Line styleType '" + styleType + "' at '" + path
+                return ValueResult.failure("Line styleType '" + styleType + AT + path
                     + "' must be " + sample.getClass().getSimpleName() + ". Use the parameter's style type.");
             sample = styleFamily(styleType, sample);
             if (sample == null)
@@ -102,7 +104,7 @@ final class DcsLineValueWriter
         if (parseScratch().stringError != null) return ValueResult.failure(parseScratch().stringError);
         Enumerator selected = findEnumerator(sample, literal);
         if (selected == null)
-            return ValueResult.failure("Line style '" + literal + "' at '" + path
+            return ValueResult.failure("Line style '" + literal + AT + path
                 + "' is invalid. Use one of: " + enumeratorValues(sample) + ".");
         Boolean gap = body.has("gap") ? bool(body, "gap", path) : Boolean.FALSE;
         if (gap == null) return ValueResult.failure(parseScratch().booleanError);

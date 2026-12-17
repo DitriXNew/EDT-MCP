@@ -119,8 +119,15 @@ final class AdoptedStatePolicy
     static void requireStillWritten(EObject target, EStructuralFeature feature, EStructuralFeature binding,
         String fqn)
     {
-        EStructuralFeature dropped = wouldDrop(target, feature) ? feature
-            : wouldDrop(target, binding) ? binding : null;
+        EStructuralFeature dropped;
+        if (wouldDrop(target, feature))
+        {
+            dropped = feature;
+        }
+        else
+        {
+            dropped = wouldDrop(target, binding) ? binding : null;
+        }
         if (dropped == null)
         {
             return;

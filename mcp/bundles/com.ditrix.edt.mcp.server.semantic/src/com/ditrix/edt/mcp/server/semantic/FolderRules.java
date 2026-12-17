@@ -45,10 +45,10 @@ final class FolderRules {
             if (line.startsWith(IGNORE)) {
                 String pattern = line.substring(IGNORE.length()).strip();
                 if (!pattern.isEmpty()) { ignores.add(ignore(line, pattern)); }
-                continue;
+            } else {
+                String path = line.startsWith(INCLUDE) ? line.substring(INCLUDE.length()).strip() : line;
+                if (!path.isEmpty()) { includes.add(include(line, path)); }
             }
-            String path = line.startsWith(INCLUDE) ? line.substring(INCLUDE.length()).strip() : line;
-            if (!path.isEmpty()) { includes.add(include(line, path)); }
         }
         return new FolderRules(includes, ignores);
     }
@@ -138,38 +138,54 @@ final class FolderRules {
             } else if (c == '*') {
                 boolean twin = i + 1 < n && glob.charAt(i + 1) == '*';
                 boolean segmentStart = i == 0 || glob.charAt(i - 1) == '/';
-                if (twin && segmentStart && i + 2 == n) { out.append(".*"); i += 2; continue; }
-                if (twin && segmentStart && glob.charAt(i + 2) == '/') { out.append("(?:.*/)?"); i += 3; continue; }
-                out.append("[^/]*");
-                i += twin ? 2 : 1;
+                if (twin && segmentStart && i + 2 == n) {
+                    out.append(".*");
+                    i += 2;
+                } else if (twin && segmentStart && glob.charAt(i + 2) == '/') {
+                    out.append("(?:.*/)?");
+                    i += 3;
+                } else {
+                    out.append("[^/]*");
+                    i += twin ? 2 : 1;
+                }
             } else if (c == '?') {
                 out.append("[^/]");
                 i++;
             } else if (c == '[') {
-                int start = i + 1;
-                boolean negated = start < n && (glob.charAt(start) == '!' || glob.charAt(start) == '^');
-                if (negated) { start++; }
-                // The first member may be ']'; it is then a literal, as in .gitignore.
-                int close = start < n && glob.charAt(start) == ']' ? start + 1 : start;
-                while (close < n && glob.charAt(close) != ']') { close += escapes && glob.charAt(close) == '\\' ? 2 : 1; }
-                if (close >= n) { out.append("\\["); i++; continue; }
-                // A class never matches '/'; members other than letters, digits and a range '-' are literals.
-                out.append("(?!/)[").append(negated ? "^" : "");
-                for (int k = start; k < close; k++) {
-                    char m = glob.charAt(k);
-                    // An escaped member is a literal, so an escaped '-' is never a range.
-                    if (escapes && m == '\\' && k + 1 < close) { m = glob.charAt(++k); out.append(Character.isLetterOrDigit(m) ? String.valueOf(m) : "\\" + m); continue; }
-                    boolean range = m == '-' && k > start && k + 1 < close;
-                    out.append(range || Character.isLetterOrDigit(m) ? String.valueOf(m) : "\\" + m);
-                }
-                out.append(']');
-                i = close + 1;
+                i = appendClass(out, glob, i, escapes);
             } else {
                 out.append(Pattern.quote(String.valueOf(c)));
                 i++;
             }
         }
         return out.toString();
+    }
+
+    // Appends the bracket class that opens at index open, or a literal '[' when it never closes; returns the index after it.
+    private static int appendClass(StringBuilder out, String glob, int open, boolean escapes) {
+        int n = glob.length();
+        int start = open + 1;
+        boolean negated = start < n && (glob.charAt(start) == '!' || glob.charAt(start) == '^');
+        if (negated) { start++; }
+        // The first member may be ']'; it is then a literal, as in .gitignore.
+        int close = start < n && glob.charAt(start) == ']' ? start + 1 : start;
+        while (close < n && glob.charAt(close) != ']') { close += escapes && glob.charAt(close) == '\\' ? 2 : 1; }
+        if (close >= n) { out.append("\\["); return open + 1; }
+        // A class never matches '/'; members other than letters, digits and a range '-' are literals.
+        out.append("(?!/)[").append(negated ? "^" : "");
+        appendClassMembers(out, glob, start, close, escapes);
+        out.append(']');
+        return close + 1;
+    }
+
+    private static void appendClassMembers(StringBuilder out, String glob, int start, int close, boolean escapes) {
+        for (int k = start; k < close; k++) {
+            char m = glob.charAt(k);
+            // An escaped member is a literal, so an escaped '-' is never a range.
+            if (escapes && m == '\\' && k + 1 < close) { m = glob.charAt(++k); out.append(Character.isLetterOrDigit(m) ? String.valueOf(m) : "\\" + m); continue; }
+            boolean range = m == '-' && k > start && k + 1 < close;
+            out.append(range || Character.isLetterOrDigit(m) ? String.valueOf(m) : "\\" + m);
+        }
     }
 
     /** The ignore line that excludes {@code entry} below {@code root}, or null. */

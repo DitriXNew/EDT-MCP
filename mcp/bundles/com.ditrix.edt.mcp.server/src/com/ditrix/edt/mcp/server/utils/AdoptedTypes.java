@@ -44,7 +44,9 @@ final class AdoptedTypes
 
     static boolean isCompositeReference(BaseRead type)
     {
-        return type.typeNames.size() > 1 && type.typeNames.stream().anyMatch(name -> name.indexOf('.') > 0);
+        // A qualified name holds a dot, and not as its first character.
+        return type.typeNames.size() > 1
+            && type.typeNames.stream().anyMatch(name -> name.contains(".") && !name.startsWith(".")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** The English type name of an item, as EDT names it in the file, or {@code null} when it cannot be read. */

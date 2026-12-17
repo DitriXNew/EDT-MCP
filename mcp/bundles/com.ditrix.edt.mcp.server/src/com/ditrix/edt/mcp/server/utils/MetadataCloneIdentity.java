@@ -54,7 +54,10 @@ final class MetadataCloneIdentity
             throw new IllegalStateException("Unsupported clone collection identity '" + identity.getName()
                 + "'. Inspect the source before retrying.");
         }
-        return identity == MdClassPackage.Literals.MD_OBJECT__NAME ? rename.name(value)
-            : NativeMetadataClone.renamesStrings(attribute) ? rename.text(value) : value;
+        if (identity == MdClassPackage.Literals.MD_OBJECT__NAME)
+        {
+            return rename.name(value);
+        }
+        return NativeMetadataClone.renamesStrings(attribute) ? rename.text(value) : value;
     }
 }

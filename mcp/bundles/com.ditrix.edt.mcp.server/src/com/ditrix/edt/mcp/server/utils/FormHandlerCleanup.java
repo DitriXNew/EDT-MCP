@@ -182,12 +182,12 @@ public final class FormHandlerCleanup
     {
         if (!FormPairingRules.publishesKnownEventSet(container))
         {
-            return null;
+            return null; // NOSONAR null = unknown set (keep every binding), empty = publishes nothing (drop all)
         }
         EventUnion union = FormEventCatalog.availableEvents(container, version);
         if (!union.complete())
         {
-            return null;
+            return null; // NOSONAR null = unknown set (keep every binding), empty = publishes nothing (drop all)
         }
         Set<String> spellings = new HashSet<>();
         for (AvailableEvent available : union.events())

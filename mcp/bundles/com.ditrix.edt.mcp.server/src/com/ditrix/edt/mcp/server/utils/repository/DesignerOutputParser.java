@@ -22,6 +22,8 @@ import com.ditrix.edt.mcp.server.utils.SecretScrubber;
  */
 final class DesignerOutputParser
 {
+    private static final String DESIGNER_EXITED_WITH_CODE = "Designer exited with code "; //$NON-NLS-1$
+
     /** At most this many unknown lines are kept in an outcome. */
     static final int MAX_LINES = 50;
 
@@ -98,7 +100,7 @@ final class DesignerOutputParser
         else if (log == null)
         {
             status = DesignerOutcome.Status.UNKNOWN;
-            reason = "Designer exited with code " + exitCode + " and left no output log, so its result cannot " //$NON-NLS-1$ //$NON-NLS-2$
+            reason = DESIGNER_EXITED_WITH_CODE + exitCode + " and left no output log, so its result cannot " //$NON-NLS-1$
                 + "be confirmed."; //$NON-NLS-1$
         }
         else if (logCut)
@@ -109,7 +111,7 @@ final class DesignerOutputParser
         else if (unknownCount > 0)
         {
             status = DesignerOutcome.Status.UNKNOWN;
-            reason = "Designer exited with code " + exitCode + " and printed " + unknownCount //$NON-NLS-1$ //$NON-NLS-2$
+            reason = DESIGNER_EXITED_WITH_CODE + exitCode + " and printed " + unknownCount //$NON-NLS-1$
                 + " line(s) that match no known English message, so its result cannot be confirmed."; //$NON-NLS-1$
         }
         else if (exitCode == 0)
@@ -134,7 +136,7 @@ final class DesignerOutputParser
         else
         {
             status = DesignerOutcome.Status.UNKNOWN;
-            reason = "Designer exited with code " + exitCode + " without a message, so its result cannot be " //$NON-NLS-1$ //$NON-NLS-2$
+            reason = DESIGNER_EXITED_WITH_CODE + exitCode + " without a message, so its result cannot be " //$NON-NLS-1$
                 + "confirmed."; //$NON-NLS-1$
         }
         return new DesignerOutcome(status, exitCode, timedOut, locked, notChanged, infobaseBusy, unknown, reason);
@@ -167,7 +169,7 @@ final class DesignerOutputParser
 
     private static String failureReason(int exitCode, int lockedCount, boolean infobaseBusy, boolean notChanged)
     {
-        StringBuilder reason = new StringBuilder("Designer exited with code ").append(exitCode).append(':'); //$NON-NLS-1$
+        StringBuilder reason = new StringBuilder(DESIGNER_EXITED_WITH_CODE).append(exitCode).append(':');
         if (infobaseBusy)
         {
             reason.append(" the repository infobase is open in another Designer session;"); //$NON-NLS-1$

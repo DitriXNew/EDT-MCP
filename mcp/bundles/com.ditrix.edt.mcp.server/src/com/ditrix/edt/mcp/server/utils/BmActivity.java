@@ -377,11 +377,11 @@ public final class BmActivity
         {
             logOnce("the BM transaction service is " + (service == null ? "not reachable" //$NON-NLS-1$ //$NON-NLS-2$
                 : "a " + service.getClass().getName()) + "; the transaction owners are not listed"); //$NON-NLS-1$ //$NON-NLS-2$
-            return null;
+            return null; // NOSONAR null = transaction map unreadable, distinct from no transactions
         }
         if (!(field(service, "allLocalTransactions") instanceof Map<?, ?> map)) //$NON-NLS-1$
         {
-            return null;
+            return null; // NOSONAR null = transaction map unreadable, distinct from no transactions
         }
         List<RawTransaction> result = new ArrayList<>();
         try
@@ -399,7 +399,7 @@ public final class BmActivity
         catch (RuntimeException e)
         {
             logOnce("the BM transaction map could not be iterated: " + e); //$NON-NLS-1$
-            return null;
+            return null; // NOSONAR null = transaction map unreadable, distinct from no transactions
         }
         return result;
     }

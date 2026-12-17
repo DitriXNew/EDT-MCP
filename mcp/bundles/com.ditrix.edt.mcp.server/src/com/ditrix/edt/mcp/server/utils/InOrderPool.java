@@ -335,42 +335,42 @@ public final class InOrderPool
             pool.shutdownNow();
             awaitTermination(pool);
         }
-    }
 
-    /** @return {@code failure} to throw as it is, or wrapped when it is checked; an {@link Error} is thrown here */
-    private static RuntimeException unchecked(Throwable failure)
-    {
-        if (failure instanceof Error error)
+        /** @return {@code failure} to throw as it is, or wrapped when it is checked; an {@link Error} is thrown here */
+        private static RuntimeException unchecked(Throwable failure)
         {
-            throw error;
-        }
-        return failure instanceof RuntimeException runtime ? runtime : new IllegalStateException(failure);
-    }
-
-    /** Waits for the pool threads to finish; an interrupt meanwhile is kept for after the wait. */
-    private static void awaitTermination(ThreadPoolExecutor pool)
-    {
-        boolean interrupted = false;
-        try
-        {
-            boolean terminated = false;
-            while (!terminated)
+            if (failure instanceof Error error)
             {
-                try
+                throw error;
+            }
+            return failure instanceof RuntimeException runtime ? runtime : new IllegalStateException(failure);
+        }
+
+        /** Waits for the pool threads to finish; an interrupt meanwhile is kept for after the wait. */
+        private static void awaitTermination(ThreadPoolExecutor pool)
+        {
+            boolean interrupted = false;
+            try
+            {
+                boolean terminated = false;
+                while (!terminated)
                 {
-                    terminated = pool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
-                }
-                catch (InterruptedException e)
-                {
-                    interrupted = true;
+                    try
+                    {
+                        terminated = pool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
+                    }
+                    catch (InterruptedException e)
+                    {
+                        interrupted = true;
+                    }
                 }
             }
-        }
-        finally
-        {
-            if (interrupted)
+            finally
             {
-                Thread.currentThread().interrupt();
+                if (interrupted)
+                {
+                    Thread.currentThread().interrupt();
+                }
             }
         }
     }

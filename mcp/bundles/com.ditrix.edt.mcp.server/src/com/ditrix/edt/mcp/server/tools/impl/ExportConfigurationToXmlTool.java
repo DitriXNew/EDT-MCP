@@ -53,6 +53,9 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
  */
 public class ExportConfigurationToXmlTool implements IMcpTool
 {
+    private static final String WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+    private static final String JOB_ID = "jobId"; //$NON-NLS-1$
+
     public static final String NAME = XmlExport.NAME;
 
     /** Input param: filesystem path of the output directory for the XML files. */
@@ -101,7 +104,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             .stringProperty(McpKeys.PROJECT_NAME, "EDT project name to export (required)", true) //$NON-NLS-1$
             .stringProperty(KEY_OUTPUT_PATH, "XML directory: new, empty or a previous XML export; " //$NON-NLS-1$
                 + "success replaces its entire contents (required)", true) //$NON-NLS-1$
-            .integerProperty("waitSeconds", //$NON-NLS-1$
+            .integerProperty(WAIT_SECONDS,
                 "Per-call wait, default 20, integer 0..45; expiry does not cancel export", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();
     }
@@ -115,11 +118,11 @@ public class ExportConfigurationToXmlTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, "waitSeconds", //$NON-NLS-1$
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, WAIT_SECONDS,
             DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         if (waitSeconds == null)
         {
-            return BackgroundJobPolling.waitSecondsError("waitSeconds", params.get("waitSeconds"), //$NON-NLS-1$ //$NON-NLS-2$
+            return BackgroundJobPolling.waitSecondsError(WAIT_SECONDS, params.get(WAIT_SECONDS),
                 DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         }
         String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, KEY_OUTPUT_PATH);
@@ -148,7 +151,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 return ToolResult.error("Project '" + projectName + "' or outputPath '" //$NON-NLS-1$ //$NON-NLS-2$
                     + outputPath + "' is owned by an active project job. Poll get_job_status with this jobId; " //$NON-NLS-1$
                     + "no second export was started.") //$NON-NLS-1$
-                    .put("jobId", submission.job().getId()).toJson(); //$NON-NLS-1$
+                    .put(JOB_ID, submission.job().getId()).toJson();
             }
             JobSnapshot latest = owner.await(submission.job().getId(), waitSeconds);
             return render(latest);
@@ -190,10 +193,10 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         if (latest.getStatus() == BackgroundJobs.Status.CANCELLED)
         {
             return ToolResult.error("Export was cancelled before EDT handoff. No export was submitted.") //$NON-NLS-1$
-                .put("jobId", latest.getId()).toJson(); //$NON-NLS-1$
+                .put(JOB_ID, latest.getId()).toJson();
         }
         return FrontMatter.create().put("tool", NAME).put("status", "running") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            .put("jobId", latest.getId()).wrapContent(ACCEPTED + "\n\n" //$NON-NLS-1$ //$NON-NLS-2$
+            .put(JOB_ID, latest.getId()).wrapContent(ACCEPTED + "\n\n" //$NON-NLS-1$
                 + BackgroundJobRenderer.render(latest));
     }
 

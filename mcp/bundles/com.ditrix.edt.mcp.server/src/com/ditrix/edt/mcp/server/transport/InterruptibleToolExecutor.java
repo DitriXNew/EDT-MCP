@@ -166,7 +166,7 @@ public class InterruptibleToolExecutor
             start(leases == null ? start : start.withLeases(leases));
             return true;
         }
-        catch (RuntimeException | Error e)
+        catch (RuntimeException | Error e) // NOSONAR nothing was published, so the call's leases are given back before reporting
         {
             // start() throws only before it published anything: nothing ran, and what was taken for the call is
             // still the caller's.
@@ -321,7 +321,7 @@ public class InterruptibleToolExecutor
                 // and its delivery lease forever.
                 scheduleDeadline(start, call, deadline);
             }
-            catch (RuntimeException | Error e)
+            catch (RuntimeException | Error e) // NOSONAR the call must still be answered and its leases given back
             {
                 failHandoff(call, toolName, giveBack, e);
                 return call;
@@ -351,7 +351,7 @@ public class InterruptibleToolExecutor
                     launch();
                 }));
             }
-            catch (RuntimeException | Error e)
+            catch (RuntimeException | Error e) // NOSONAR the call must still be answered and its leases given back
             {
                 failHandoff(call, toolName, giveBack, e);
                 return call;
@@ -415,7 +415,7 @@ public class InterruptibleToolExecutor
                 }
                 startWorker();
             }
-            catch (RuntimeException | Error e)
+            catch (RuntimeException | Error e) // NOSONAR the call must still be answered and its leases given back
             {
                 failHandoff(call, toolName, giveBack, e);
             }
@@ -426,12 +426,12 @@ public class InterruptibleToolExecutor
             // The operation counts as running until its worker has returned and written the result, and every
             // job it scheduled and stopped waiting for has ended: only then are the lease and the permit free.
             // Its tool counts as running only until it returns: a slot held past that is "finishing".
-            ToolLane admission = start.admission();
-            if (admission != null)
+            ToolLane lane = start.admission();
+            if (lane != null)
             {
-                admission.toolStarted();
+                lane.toolStarted();
             }
-            Runnable toolReturned = admission == null ? () -> { } : Runnables.once(admission::toolReturned);
+            Runnable toolReturned = lane == null ? () -> { } : Runnables.once(lane::toolReturned);
             Runnable workerReleased = call.beginExecution(giveBack);
             Runnable workerDone = Runnables.once(() -> {
                 toolReturned.run();
@@ -447,7 +447,7 @@ public class InterruptibleToolExecutor
                 }
                 worker.start();
             }
-            catch (RuntimeException | Error e)
+            catch (RuntimeException | Error e) // NOSONAR end the execution as its worker would have, then rethrow
             {
                 // No worker will end this execution: end it here, the way the worker would have, so that
                 // nothing stays open on the call.
@@ -468,7 +468,7 @@ public class InterruptibleToolExecutor
                     waitMillis / 1000, admission.permits(), admission.slots())),
                     waitMillis, queueWait, () -> launched.get() || call.hasResponded());
             }
-            catch (RuntimeException | Error e)
+            catch (RuntimeException | Error e) // NOSONAR without its timer the call is answered at once instead of waiting forever
             {
                 // Without its timer the call could wait for good: answer it now instead - it did not wait.
                 giveUp(String.format(
@@ -486,6 +486,105 @@ public class InterruptibleToolExecutor
             ActiveToolCall.handOver(admission.remove(call) && call.selectNotStarted(busy.notStartedText(toolName, why, admission)),
                 call, server::deliverLater);
         }
+
+        /** Ends a published call whose operation cannot be started. Never throws. */
+        private void failHandoff(ActiveToolCall call, String toolName, Runnable giveBack, Throwable e)
+        {
+            // The call is published and owns the exchange: nothing below may throw. The answer does not read the
+            // failure, and the log line is best effort - reading it could fail as well.
+            giveBack.run();
+            ActiveToolCall.handOver(call.selectNotStarted(NOT_RUN), call, server::deliverLater);
+            Log.quietly("Cannot start the tool worker for " + toolName, e); //$NON-NLS-1$
+            // Not rethrown, not even a VirtualMachineError: the call owns the exchange now, and a throw would
+            // hand it back to the transport, which would close it under the delivery.
+        }
+
+        /**
+         * Installs a timer and publishes its handle, then drops the timer again if it is {@code stale} already.
+         * Whatever makes a timer stale cancels it through the handle, but may have looked for the handle before
+         * it was there - and an unneeded timer keeps its call, request body and all, until it fires. Throws when
+         * the timer cannot be installed; what that means for the call is the caller's.
+         *
+         * @param task what the timer runs
+         * @param delayMillis after how long
+         * @param handle where the timer's handle is published
+         * @param stale whether the timer is not needed any more
+         */
+        private void arm(Runnable task, long delayMillis, AtomicReference<ScheduledFuture<?>> handle,
+            BooleanSupplier stale)
+        {
+            ScheduledFuture<?> timer = server.scheduleDeadline(task, delayMillis);
+            handle.set(timer);
+            if (stale.getAsBoolean())
+            {
+                timer.cancel(false);
+            }
+        }
+
+        /** Installs the call's deadline; throws when it cannot, and then the call must not start. */
+        private void scheduleDeadline(Start start, ActiveToolCall call, AtomicReference<ScheduledFuture<?>> deadline)
+        {
+            if (start.deadlineMillis() <= 0)
+            {
+                return;
+            }
+            long seconds = start.deadlineMillis() / 1000;
+            arm(() -> {
+                // Delivered off the timer thread: one slow client must not delay the other deadlines.
+                if (ActiveToolCall.handOver(call.selectTimeout(seconds), call, server::deliverLater))
+                {
+                    Log.info("Tool call " + call.getToolName() + " outlived its " + seconds //$NON-NLS-1$ //$NON-NLS-2$
+                        + " s response deadline; the operation may still be running"); //$NON-NLS-1$
+                }
+            }, start.deadlineMillis(), deadline, call::hasResponded);
+        }
+
+        private void runOperation(Start start, ActiveToolCall call, Object requestId, CallCapture capture,
+            Runnable toolReturned, Runnable workerDone)
+        {
+            Throwable failure = null;
+            try
+            {
+                if (call.forbidsStart())
+                {
+                    // Cancelled, or its endpoint closed, between the handoff's last check and this thread starting:
+                    // nobody waits for it, so the operation is not begun.
+                    return;
+                }
+                String response;
+                try
+                {
+                    server.bindToolCall(call);
+                    response = start.execution() == null
+                        ? protocolHandler.processRequest(start.requestBody(), start.request(), start.startNanos(),
+                            start.capabilities(), capture::completed)
+                        : protocolHandler.processRequest(start.requestBody(), start.request(), start.startNanos(),
+                            start.capabilities(), capture::completed, start.execution());
+                }
+                catch (Throwable e) // NOSONAR an Error must still end the call, or its client waits and its lease leaks
+                {
+                    failure = e;
+                    response = JsonRpcErrors.executionFailed(requestId, e);
+                    Log.quietly("Tool execution failed: " + call.getToolName(), e); //$NON-NLS-1$
+                }
+                finally
+                {
+                    server.unbindToolCall();
+                    toolReturned.run();
+                }
+                ActiveToolCall.handOver(call.select(Outcome.RESULT, response), call, ActiveToolCall::deliver);
+            }
+            finally
+            {
+                // Only now, with the operation returned and its result written: a slow reader then holds a slot of the
+                // call's admission, not a thread outside any bound.
+                workerDone.run();
+            }
+            if (failure instanceof VirtualMachineError fatal)
+            {
+                throw fatal;
+            }
+        }
     }
 
     /** Asks {@link Start#stillWanted}; a check that fails leaves the call wanted. Never throws. */
@@ -499,40 +598,6 @@ public class InterruptibleToolExecutor
         {
             Log.quietly("Cannot tell whether a waiting tool call is still wanted", e); //$NON-NLS-1$
             return true;
-        }
-    }
-
-    /** Ends a published call whose operation cannot be started. Never throws. */
-    private void failHandoff(ActiveToolCall call, String toolName, Runnable giveBack, Throwable e)
-    {
-        // The call is published and owns the exchange: nothing below may throw. The answer does not read the
-        // failure, and the log line is best effort - reading it could fail as well.
-        giveBack.run();
-        ActiveToolCall.handOver(call.selectNotStarted(NOT_RUN), call, server::deliverLater);
-        Log.quietly("Cannot start the tool worker for " + toolName, e); //$NON-NLS-1$
-        // Not rethrown, not even a VirtualMachineError: the call owns the exchange now, and a throw would
-        // hand it back to the transport, which would close it under the delivery.
-    }
-
-    /**
-     * Installs a timer and publishes its handle, then drops the timer again if it is {@code stale} already.
-     * Whatever makes a timer stale cancels it through the handle, but may have looked for the handle before
-     * it was there - and an unneeded timer keeps its call, request body and all, until it fires. Throws when
-     * the timer cannot be installed; what that means for the call is the caller's.
-     *
-     * @param task what the timer runs
-     * @param delayMillis after how long
-     * @param handle where the timer's handle is published
-     * @param stale whether the timer is not needed any more
-     */
-    private void arm(Runnable task, long delayMillis, AtomicReference<ScheduledFuture<?>> handle,
-        BooleanSupplier stale)
-    {
-        ScheduledFuture<?> timer = server.scheduleDeadline(task, delayMillis);
-        handle.set(timer);
-        if (stale.getAsBoolean())
-        {
-            timer.cancel(false);
         }
     }
 
@@ -551,70 +616,4 @@ public class InterruptibleToolExecutor
         end.accept(call);
         return call;
     }
-
-    /** Installs the call's deadline; throws when it cannot, and then the call must not start. */
-    private void scheduleDeadline(Start start, ActiveToolCall call, AtomicReference<ScheduledFuture<?>> deadline)
-    {
-        if (start.deadlineMillis() <= 0)
-        {
-            return;
-        }
-        long seconds = start.deadlineMillis() / 1000;
-        arm(() -> {
-            // Delivered off the timer thread: one slow client must not delay the other deadlines.
-            if (ActiveToolCall.handOver(call.selectTimeout(seconds), call, server::deliverLater))
-            {
-                Log.info("Tool call " + call.getToolName() + " outlived its " + seconds //$NON-NLS-1$ //$NON-NLS-2$
-                    + " s response deadline; the operation may still be running"); //$NON-NLS-1$
-            }
-        }, start.deadlineMillis(), deadline, call::hasResponded);
-    }
-
-    private void runOperation(Start start, ActiveToolCall call, Object requestId, CallCapture capture,
-        Runnable toolReturned, Runnable workerDone)
-    {
-        Throwable failure = null;
-        try
-        {
-            if (call.forbidsStart())
-            {
-                // Cancelled, or its endpoint closed, between the handoff's last check and this thread starting:
-                // nobody waits for it, so the operation is not begun.
-                return;
-            }
-            String response;
-            try
-            {
-                server.bindToolCall(call);
-                response = start.execution() == null
-                    ? protocolHandler.processRequest(start.requestBody(), start.request(), start.startNanos(),
-                        start.capabilities(), capture::completed)
-                    : protocolHandler.processRequest(start.requestBody(), start.request(), start.startNanos(),
-                        start.capabilities(), capture::completed, start.execution());
-            }
-            catch (Throwable e) // NOSONAR an Error must still end the call, or its client waits and its lease leaks
-            {
-                failure = e;
-                response = JsonRpcErrors.executionFailed(requestId, e);
-                Log.quietly("Tool execution failed: " + call.getToolName(), e); //$NON-NLS-1$
-            }
-            finally
-            {
-                server.unbindToolCall();
-                toolReturned.run();
-            }
-            ActiveToolCall.handOver(call.select(Outcome.RESULT, response), call, ActiveToolCall::deliver);
-        }
-        finally
-        {
-            // Only now, with the operation returned and its result written: a slow reader then holds a slot of the
-            // call's admission, not a thread outside any bound.
-            workerDone.run();
-        }
-        if (failure instanceof VirtualMachineError fatal)
-        {
-            throw fatal;
-        }
-    }
-
 }

@@ -3,6 +3,7 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.io.BufferedWriter;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,6 +12,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.preferences.ToolPreset;
 import com.ditrix.edt.mcp.server.preferences.ToolSettingsService;
@@ -31,6 +33,13 @@ import com.ditrix.edt.mcp.server.utils.techlog.TechLogReader;
 /** Consent-gated local capture/configuration and non-overwriting CSV export. */
 public class ManageTechLogTool implements IMcpTool
 {
+    private static final String PREVIEW = "preview";
+    private static final String START = "start";
+    private static final String EXPORT = "export";
+    private static final String THRESHOLD_MS = "thresholdMs";
+    private static final String OUTPUT_PATH = "outputPath";
+    private static final String EVENTS = "events";
+
     public static final String NAME = "manage_tech_log";
     private final TechLogCapture capture;
     public ManageTechLogTool() { this(TechLogCapture.user()); }
@@ -44,10 +53,10 @@ public class ManageTechLogTool implements IMcpTool
     @Override public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .enumProperty("mode", "Default preview; start/stop/export write and ask consent.", "preview", "start", "status", "stop", "export")
+            .enumProperty("mode", "Default preview; start/stop/export write and ask consent.", PREVIEW, START, "status", "stop", EXPORT)
             .enumProperty("profile", "Capture question, default errors.", "errors", "slow-calls", "db", "locks", "memory", "scenario")
-            .stringProperty("location", "Absolute dedicated empty capture directory; default a new temp/edt-mcp-tech-log/<uuid>.")
-            .integerProperty("thresholdMs", "Duration threshold in milliseconds; defaults by profile; errors and locks are unfiltered.")
+            .stringProperty(McpKeys.LOCATION, "Absolute dedicated empty capture directory; default a new temp/edt-mcp-tech-log/<uuid>.")
+            .integerProperty(THRESHOLD_MS, "Duration threshold in milliseconds; defaults by profile; errors and locks are unfiltered.")
             .stringProperty("extraEvents", "Comma-separated additional known event names.")
             .stringProperty("infobase", "Optional exact p:processName filter; may exclude client/file events.")
             .booleanProperty("plans", "Enable plansql; default false, expensive test/development diagnostics.")
@@ -55,8 +64,8 @@ public class ManageTechLogTool implements IMcpTool
             .integerProperty("historyHours", "Retention hours, default 1, range 1..24; not capture duration.")
             .integerProperty("rotationMb", "Per-file size rotation MB, default 100, range 1..1024; not total disk cap.")
             .stringProperty("path", "Absolute input log path; required for export.")
-            .stringProperty("outputPath", "New absolute CSV file; required for export, never overwritten.")
-            .enumProperty("exportKind", "CSV rows, default events.", "events", "groups")
+            .stringProperty(OUTPUT_PATH, "New absolute CSV file; required for export, never overwritten.")
+            .enumProperty("exportKind", "CSV rows, default events.", EVENTS, "groups")
             .stringProperty("from", "Export window ISO lower bound, as in get_tech_log.")
             .stringProperty("to", "Export window ISO upper bound, as in get_tech_log.").build();
     }
@@ -67,10 +76,10 @@ public class ManageTechLogTool implements IMcpTool
         String warning = "";
         try
         {
-            String mode = str(JsonUtils.extractStringArgument(params, "mode"), "preview");
+            String mode = str(JsonUtils.extractStringArgument(params, "mode"), PREVIEW);
             String profile = str(JsonUtils.extractStringArgument(params, "profile"), "errors");
-            String location = JsonUtils.extractStringArgument(params, "location");
-            String threshold = JsonUtils.extractStringArgument(params, "thresholdMs");
+            String location = JsonUtils.extractStringArgument(params, McpKeys.LOCATION);
+            String threshold = JsonUtils.extractStringArgument(params, THRESHOLD_MS);
             String extra = str(JsonUtils.extractStringArgument(params, "extraEvents"), "");
             String infobase = str(JsonUtils.extractStringArgument(params, "infobase"), "");
             boolean plans = JsonUtils.extractBooleanArgument(params, "plans", false);
@@ -78,11 +87,11 @@ public class ManageTechLogTool implements IMcpTool
             int history = JsonNumbers.extractStrictInt(params, "historyHours", 1, 1, 24);
             int rotation = JsonNumbers.extractStrictInt(params, "rotationMb", 100, 1, 1024);
             String path = JsonUtils.extractStringArgument(params, "path");
-            String output = JsonUtils.extractStringArgument(params, "outputPath");
-            String exportKind = str(JsonUtils.extractStringArgument(params, "exportKind"), "events");
+            String output = JsonUtils.extractStringArgument(params, OUTPUT_PATH);
+            String exportKind = str(JsonUtils.extractStringArgument(params, "exportKind"), EVENTS);
             String from = JsonUtils.extractStringArgument(params, "from");
             String to = JsonUtils.extractStringArgument(params, "to");
-            if (List.of("start", "stop", "export").contains(mode) && isReadOnly())
+            if (List.of(START, "stop", EXPORT).contains(mode) && isReadOnly())
                 return ToolResult.error(warning + "A read-only preset refuses manage_tech_log mode=" + mode
                     + ". Use preview/status or get_tech_log; select a writable Tools preset in EDT preferences for capture/export.").toJson();
             String result;
@@ -90,22 +99,22 @@ public class ManageTechLogTool implements IMcpTool
             {
                 case "status" -> result = capture.status();
                 case "stop" -> result = capture.stop(() -> consent("Restore original logcfg.xml", capture.target().toString()));
-                case "export" -> result = export(path, output, exportKind, from, to);
-                case "preview", "start" -> {
-                    int ms = threshold == null ? TechLogKnowledge.entry("profiles", profile).get("thresholdMs").getAsInt()
-                        : JsonNumbers.extractStrictInt(params, "thresholdMs", 0, 0, Integer.MAX_VALUE);
+                case EXPORT -> result = export(path, output, exportKind, from, to);
+                case PREVIEW, START -> {
+                    int ms = threshold == null ? TechLogKnowledge.entry("profiles", profile).get(THRESHOLD_MS).getAsInt()
+                        : JsonNumbers.extractStrictInt(params, THRESHOLD_MS, 0, 0, Integer.MAX_VALUE);
                     Path destination = location == null ? TechLogCapture.defaultLocation()
-                        : WorkspacePaths.requireAllowed(Path.of(location), "location");
+                        : WorkspacePaths.requireAllowed(Path.of(location), McpKeys.LOCATION);
                     var options = new TechLogCapture.Options(profile, destination, ms,
                         extra.isBlank() ? List.of() : Arrays.stream(extra.split(",")).map(String::trim).toList(),
                         infobase, plans, dbmsLocks, history, rotation);
-                    result = mode.equals("preview") ? capture.preview(options)
+                    result = mode.equals(PREVIEW) ? capture.preview(options)
                         : capture.start(options, () -> consent("Start technological-log capture", capture.target() + " → " + options.location()));
                 }
                 default -> throw new IllegalArgumentException("Unknown mode '" + mode + "'; use preview, start, status, stop or export");
             }
             // start/status/stop report the capture state themselves; a pre-operation warning would be stale.
-            if (List.of("preview", "export").contains(mode)) warning = capture.warning();
+            if (List.of(PREVIEW, EXPORT).contains(mode)) warning = capture.warning();
             if (ServerResponses.isErrorResponse(result))
             {
                 var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
@@ -135,20 +144,18 @@ public class ManageTechLogTool implements IMcpTool
             : ToolResult.error(DestructiveConsentGate.consentDeniedMessage(decision, NAME)).toJson();
     }
 
-    private String export(String path, String outputPath, String kind, String from, String to) throws Exception
+    private String export(String path, String outputPath, String kind, String from, String to) throws IOException
     {
         if (path == null || outputPath == null) throw new IllegalArgumentException("export requires path and outputPath; use a new absolute CSV destination");
-        Path output = WorkspacePaths.requireAllowed(Path.of(outputPath), "outputPath");
+        Path output = WorkspacePaths.requireAllowed(Path.of(outputPath), OUTPUT_PATH);
         if (!output.isAbsolute() || Files.exists(output))
             throw new IllegalArgumentException("outputPath '" + outputPath + "' must be a new absolute file; never overwrite existing files");
-        if (!List.of("events", "groups").contains(kind)) throw new IllegalArgumentException("exportKind '" + kind + "' must be events or groups");
+        if (!List.of(EVENTS, "groups").contains(kind)) throw new IllegalArgumentException("exportKind '" + kind + "' must be events or groups");
         // A consented one-off write reads with the largest budgets; a capped window is exported in parts.
         var index = TechLogReader.read(WorkspacePaths.requireAllowed(Path.of(path), "path"), TechLogReader.MAX_BUDGET_MB, TechLogReader.MAX_BUDGET_SECONDS, from, to);
         if (index.limited || index.rejected > 0 || index.incompleteTail > 0)
             throw new IllegalArgumentException("Export input incomplete/rejected: " + TechLogAnalysis.header(index)
-                + (index.limited ? "Export the log in from/to windows"
-                    : index.incompleteTail > 0 ? "A file ends mid-record; stop the capture and let the writer finish before exporting"
-                    : "Rejected records cannot be exported; point path at files without the rejected lines named above"));
+                + incompleteExportAdvice(index));
         String denied = consent("Export technological log CSV", outputPath); if (denied != null) return denied;
         boolean created = false;
         try
@@ -158,7 +165,7 @@ public class ManageTechLogTool implements IMcpTool
                 var reads = new TechLogReader.ReadSession(TechLogReader.MAX_BUDGET_MB, TechLogReader.MAX_BUDGET_SECONDS))
             {
                 created = true; writer.write('\ufeff');
-                if (kind.equals("events"))
+                if (kind.equals(EVENTS))
                 {
                     writer.write("occurrenceId,ts,event,durationMs,properties\r\n");
                     for (var event : index.events) row(writer, event.id(), event.end().toString(), event.name(),
@@ -178,7 +185,18 @@ public class ManageTechLogTool implements IMcpTool
             if (created) { Files.deleteIfExists(output); }
             throw e;
         }
-        return "CSV exported with UTF-8 BOM to " + output + ". Rows: " + (kind.equals("events") ? index.events.size() : index.groups.size()) + ".";
+        return "CSV exported with UTF-8 BOM to " + output + ". Rows: " + (kind.equals(EVENTS) ? index.events.size() : index.groups.size()) + ".";
+    }
+
+    /** What to do about an export input that was capped, ends mid-record or has rejected records. */
+    private static String incompleteExportAdvice(TechLogReader.Index index)
+    {
+        if (index.limited)
+        {
+            return "Export the log in from/to windows"; //$NON-NLS-1$
+        }
+        return index.incompleteTail > 0 ? "A file ends mid-record; stop the capture and let the writer finish before exporting" //$NON-NLS-1$
+            : "Rejected records cannot be exported; point path at files without the rejected lines named above"; //$NON-NLS-1$
     }
 
     private static void row(BufferedWriter writer, String... cells) throws java.io.IOException

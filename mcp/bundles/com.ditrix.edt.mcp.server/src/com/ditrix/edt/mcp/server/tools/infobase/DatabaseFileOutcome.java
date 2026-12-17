@@ -22,6 +22,8 @@ import com.ditrix.edt.mcp.server.tools.infobase.SharedDatabaseCheck.SharedDataba
 /** Describes the disposition of database files independently of the registration. */
 final class DatabaseFileOutcome
 {
+    private static final String THE_DATABASE_FILES_AT = " The database files at '"; //$NON-NLS-1$
+
     private DatabaseFileOutcome()
     {
     }
@@ -197,15 +199,15 @@ final class DatabaseFileOutcome
             // The claim this branch exists to avoid making: co-ownership as a MEASURED fact. The
             // files are kept for the same conservative reason either way, but the reader acts very
             // differently on "another project uses it" than on "we could not find out".
-            return " The database files at '" + db.dbDir //$NON-NLS-1$
+            return THE_DATABASE_FILES_AT + db.dbDir
                 + "' were KEPT because the shared-infobase check could not be completed (see the " //$NON-NLS-1$
                 + "EDT log) — NOT because another project was found using them. Whether this " //$NON-NLS-1$
                 + "database is shared is UNKNOWN; re-run delete_infobase once EDT is responsive, " //$NON-NLS-1$
                 + "or remove the directory manually after checking it yourself."; //$NON-NLS-1$
         }
         return db.dbFilesDeleted
-            ? " The database files at '" + db.dbDir + "' were deleted from disk." //$NON-NLS-1$ //$NON-NLS-2$
-            : " The database files at '" + db.dbDir //$NON-NLS-1$
+            ? THE_DATABASE_FILES_AT + db.dbDir + "' were deleted from disk." //$NON-NLS-1$
+            : THE_DATABASE_FILES_AT + db.dbDir
                 + "' were NOT deleted (locked, already absent, or not a recognised infobase directory " //$NON-NLS-1$
                 + "without a 1Cv8.1CD) — check/remove the directory manually."; //$NON-NLS-1$
     }

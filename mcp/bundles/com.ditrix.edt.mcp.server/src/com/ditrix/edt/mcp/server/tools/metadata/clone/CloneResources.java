@@ -26,6 +26,8 @@ import org.eclipse.emf.ecore.EObject;
 
 public final class CloneResources
 {
+    private static final String MODELED = "modeled";
+
     private CloneResources() { }
 
     public static JsonArray resourceManifest(MetadataClonePlan plan, MdObject source, MdObject clone,
@@ -90,8 +92,8 @@ public final class CloneResources
             resource.addProperty("pictureContent", true);
         }
         boolean modeled = entry.getKey().endsWith("@model")
-            || (resource.has("modeled") && resource.get("modeled").getAsBoolean());
-        resource.addProperty("modeled", modeled);
+            || (resource.has(MODELED) && resource.get(MODELED).getAsBoolean());
+        resource.addProperty(MODELED, modeled);
         if (entry.getValue().equals(sourceFile))
         {
             resource.addProperty("expectedRoot", true);
@@ -124,7 +126,7 @@ public final class CloneResources
             resources.add(resource);
         }
         if (!resource.has("contentKind")) MetadataCloneContent.classify(path, null).put(resource);
-        resource.addProperty("modeled", true);
+        resource.addProperty(MODELED, true);
         resource.addProperty("modelFqn", ((IBmObject)object).bmGetFqn());
         resource.addProperty("modelHash", ContentHash.of(MetadataClonePlan.modelFingerprint(object)));
         return resource;

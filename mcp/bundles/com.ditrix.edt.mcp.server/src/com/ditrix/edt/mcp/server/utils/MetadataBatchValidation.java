@@ -169,7 +169,7 @@ public final class MetadataBatchValidation
             + "ValueTree).").toJson(); //$NON-NLS-1$
     }
 
-    /** Returns the language codes after the last rename, or {@code null} if this batch changes none. */
+    /** Returns the language codes after the last rename, or an empty list if this batch changes none. */
     public static List<String> declaredCodesAfterBatch(Configuration config, MdObject target, List<JsonObject> properties)
     {
         return MetadataBatchLanguages.declaredCodesAfterBatch(config, target, properties);

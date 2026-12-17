@@ -27,13 +27,27 @@ import com.google.gson.JsonObject;
 
 final class SchedulePlanParser
 {
+    private static final String BEGIN_DATE = "beginDate"; //$NON-NLS-1$
+    private static final String END_DATE = "endDate"; //$NON-NLS-1$
+    private static final String BEGIN_TIME = "beginTime"; //$NON-NLS-1$
+    private static final String END_TIME = "endTime"; //$NON-NLS-1$
+    private static final String COMPLETION_TIME = "completionTime"; //$NON-NLS-1$
+    private static final String COMPLETION_INTERVAL = "completionInterval"; //$NON-NLS-1$
+    private static final String REPEAT_PERIOD_IN_DAY = "repeatPeriodInDay"; //$NON-NLS-1$
+    private static final String REPEAT_PAUSE = "repeatPause"; //$NON-NLS-1$
+    private static final String DAYS_REPEAT_PERIOD = "daysRepeatPeriod"; //$NON-NLS-1$
+    private static final String WEEKS_PERIOD = "weeksPeriod"; //$NON-NLS-1$
+    private static final String DAY_IN_MONTH = "dayInMonth"; //$NON-NLS-1$
+    private static final String WEEK_DAY_IN_MONTH = "weekDayInMonth"; //$NON-NLS-1$
+    private static final String DAILY_SCHEDULES = "dailySchedules"; //$NON-NLS-1$
+
     private SchedulePlanParser() { }
 
-    private static final List<String> KEYS = List.of("beginDate", "endDate", "beginTime", "endTime", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        "completionTime", "completionInterval", "repeatPeriodInDay", "repeatPause", "daysRepeatPeriod", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-        "weeksPeriod", "weekDays", "months", "dayInMonth", "weekDayInMonth", "dailySchedules"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-    private static final List<String> DAILY_KEYS = List.of("beginTime", "endTime", "completionTime", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        "completionInterval", "repeatPeriodInDay", "repeatPause"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    private static final List<String> KEYS = List.of(BEGIN_DATE, END_DATE, BEGIN_TIME, END_TIME,
+        COMPLETION_TIME, COMPLETION_INTERVAL, REPEAT_PERIOD_IN_DAY, REPEAT_PAUSE, DAYS_REPEAT_PERIOD,
+        WEEKS_PERIOD, "weekDays", "months", DAY_IN_MONTH, WEEK_DAY_IN_MONTH, DAILY_SCHEDULES); //$NON-NLS-1$ //$NON-NLS-2$
+    private static final List<String> DAILY_KEYS = List.of(BEGIN_TIME, END_TIME, COMPLETION_TIME,
+        COMPLETION_INTERVAL, REPEAT_PERIOD_IN_DAY, REPEAT_PAUSE);
 
     static Plan parse(JsonElement value)
     {
@@ -45,8 +59,8 @@ final class SchedulePlanParser
         JsonObject object = value.getAsJsonObject();
         Map<String, JsonElement> given = properties(object);
         Plan d = Plan.defaults();
-        String beginDate = given.containsKey("beginDate") ? date("beginDate", given.get("beginDate")) : d.beginDate(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        String endDate = given.containsKey("endDate") ? date("endDate", given.get("endDate")) : d.endDate(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String beginDate = given.containsKey(BEGIN_DATE) ? date(BEGIN_DATE, given.get(BEGIN_DATE)) : d.beginDate();
+        String endDate = given.containsKey(END_DATE) ? date(END_DATE, given.get(END_DATE)) : d.endDate();
         return validateDateRange(given, d, beginDate, endDate);
     }
 
@@ -73,9 +87,9 @@ final class SchedulePlanParser
                 + ". Give an endDate on or after the beginDate, or '" + DEFAULT_DATE + "' for none."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         List<Daily> daily = new ArrayList<>();
-        if (given.containsKey("dailySchedules")) //$NON-NLS-1$
+        if (given.containsKey(DAILY_SCHEDULES))
         {
-            JsonElement el = given.get("dailySchedules"); //$NON-NLS-1$
+            JsonElement el = given.get(DAILY_SCHEDULES);
             if (!el.isJsonArray())
             {
                 throw new IllegalArgumentException("'dailySchedules' takes an array of objects, e.g. " //$NON-NLS-1$
@@ -88,18 +102,18 @@ final class SchedulePlanParser
             }
         }
         return new Plan(beginDate, endDate,
-            time("beginTime", given.get("beginTime"), d.beginTime()), //$NON-NLS-1$ //$NON-NLS-2$
-            time("endTime", given.get("endTime"), d.endTime()), //$NON-NLS-1$ //$NON-NLS-2$
-            time("completionTime", given.get("completionTime"), d.completionTime()), //$NON-NLS-1$ //$NON-NLS-2$
-            integer("completionInterval", given.get("completionInterval"), 0, 0, Integer.MAX_VALUE), //$NON-NLS-1$ //$NON-NLS-2$
-            integer("repeatPeriodInDay", given.get("repeatPeriodInDay"), 0, 0, Integer.MAX_VALUE), //$NON-NLS-1$ //$NON-NLS-2$
-            integer("repeatPause", given.get("repeatPause"), 0, 0, Integer.MAX_VALUE), //$NON-NLS-1$ //$NON-NLS-2$
-            integer("daysRepeatPeriod", given.get("daysRepeatPeriod"), 0, 0, Integer.MAX_VALUE), //$NON-NLS-1$ //$NON-NLS-2$
-            integer("weeksPeriod", given.get("weeksPeriod"), 1, 0, Integer.MAX_VALUE), //$NON-NLS-1$ //$NON-NLS-2$
+            time(BEGIN_TIME, given.get(BEGIN_TIME), d.beginTime()),
+            time(END_TIME, given.get(END_TIME), d.endTime()),
+            time(COMPLETION_TIME, given.get(COMPLETION_TIME), d.completionTime()),
+            integer(COMPLETION_INTERVAL, given.get(COMPLETION_INTERVAL), 0, 0, Integer.MAX_VALUE),
+            integer(REPEAT_PERIOD_IN_DAY, given.get(REPEAT_PERIOD_IN_DAY), 0, 0, Integer.MAX_VALUE),
+            integer(REPEAT_PAUSE, given.get(REPEAT_PAUSE), 0, 0, Integer.MAX_VALUE),
+            integer(DAYS_REPEAT_PERIOD, given.get(DAYS_REPEAT_PERIOD), 0, 0, Integer.MAX_VALUE),
+            integer(WEEKS_PERIOD, given.get(WEEKS_PERIOD), 1, 0, Integer.MAX_VALUE),
             weekDays(given.get("weekDays")), //$NON-NLS-1$
             months(given.get("months")), //$NON-NLS-1$
-            integer("dayInMonth", given.get("dayInMonth"), 0, -31, 31), //$NON-NLS-1$ //$NON-NLS-2$
-            integer("weekDayInMonth", given.get("weekDayInMonth"), 0, -7, 7), //$NON-NLS-1$ //$NON-NLS-2$
+            integer(DAY_IN_MONTH, given.get(DAY_IN_MONTH), 0, -31, 31),
+            integer(WEEK_DAY_IN_MONTH, given.get(WEEK_DAY_IN_MONTH), 0, -7, 7),
             Collections.unmodifiableList(daily));
     }
 
@@ -120,12 +134,12 @@ final class SchedulePlanParser
             }
         }
         String p = path + "."; //$NON-NLS-1$
-        return new Daily(time(p + "beginTime", given.get("beginTime"), DEFAULT_TIME), //$NON-NLS-1$ //$NON-NLS-2$
-            time(p + "endTime", given.get("endTime"), DEFAULT_TIME), //$NON-NLS-1$ //$NON-NLS-2$
-            time(p + "completionTime", given.get("completionTime"), DEFAULT_TIME), //$NON-NLS-1$ //$NON-NLS-2$
-            integer(p + "completionInterval", given.get("completionInterval"), 0, 0, Integer.MAX_VALUE), //$NON-NLS-1$ //$NON-NLS-2$
-            integer(p + "repeatPeriodInDay", given.get("repeatPeriodInDay"), 0, 0, Integer.MAX_VALUE), //$NON-NLS-1$ //$NON-NLS-2$
-            integer(p + "repeatPause", given.get("repeatPause"), 0, 0, Integer.MAX_VALUE)); //$NON-NLS-1$ //$NON-NLS-2$
+        return new Daily(time(p + BEGIN_TIME, given.get(BEGIN_TIME), DEFAULT_TIME),
+            time(p + END_TIME, given.get(END_TIME), DEFAULT_TIME),
+            time(p + COMPLETION_TIME, given.get(COMPLETION_TIME), DEFAULT_TIME),
+            integer(p + COMPLETION_INTERVAL, given.get(COMPLETION_INTERVAL), 0, 0, Integer.MAX_VALUE),
+            integer(p + REPEAT_PERIOD_IN_DAY, given.get(REPEAT_PERIOD_IN_DAY), 0, 0, Integer.MAX_VALUE),
+            integer(p + REPEAT_PAUSE, given.get(REPEAT_PAUSE), 0, 0, Integer.MAX_VALUE));
     }
 
     private static String canonicalKey(String key, List<String> valid, String prefix, boolean top)
@@ -133,7 +147,7 @@ final class SchedulePlanParser
         String lower = key.toLowerCase(Locale.ROOT);
         if (top && "detaileddailyschedules".equals(lower)) //$NON-NLS-1$
         {
-            return "dailySchedules"; //$NON-NLS-1$
+            return DAILY_SCHEDULES;
         }
         for (String candidate : valid)
         {

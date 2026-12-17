@@ -1024,6 +1024,30 @@ public final class ModuleMarkers
             Log.info("Markers of " + modulePath + " before the write are unknown: " + why); //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
+
+        private static List<Entry> sorted(List<Entry> entries)
+        {
+            List<Entry> copy = new ArrayList<>(entries);
+            copy.sort(ENTRY_ORDER);
+            return copy;
+        }
+
+        private static long nowMs()
+        {
+            return System.nanoTime() / 1_000_000L;
+        }
+
+        private static boolean safeStillWritten(BooleanSupplier stillWritten)
+        {
+            try
+            {
+                return stillWritten.getAsBoolean();
+            }
+            catch (RuntimeException e)
+            {
+                return false;
+            }
+        }
     }
 
     /**
@@ -1091,13 +1115,6 @@ public final class ModuleMarkers
         .thenComparing(e -> e.checkId)
         .thenComparing(e -> e.message);
 
-    private static List<Entry> sorted(List<Entry> entries)
-    {
-        List<Entry> copy = new ArrayList<>(entries);
-        copy.sort(ENTRY_ORDER);
-        return copy;
-    }
-
     /**
      * How a bounded derived-data wait ended, from its job's result and the wait's own answer - the mapping the
      * per-object wait uses ({@code BuildUtils.waitForObjectValidation}): only a job still running or never started
@@ -1111,23 +1128,6 @@ public final class ModuleMarkers
     static BuildUtils.DerivedDataState derivedDataState(BoundedJob.Result result, BuildUtils.DerivedDataState answered)
     {
         return BuildUtils.derivedDataStateAfter(result, answered);
-    }
-
-    private static long nowMs()
-    {
-        return System.nanoTime() / 1_000_000L;
-    }
-
-    private static boolean safeStillWritten(BooleanSupplier stillWritten)
-    {
-        try
-        {
-            return stillWritten.getAsBoolean();
-        }
-        catch (RuntimeException e)
-        {
-            return false;
-        }
     }
 
     /**

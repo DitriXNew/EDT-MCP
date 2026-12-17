@@ -118,9 +118,11 @@ public final class DcsHash
             if (authored)
             {
                 appendReferenceContent(digest, reference, value);
-                continue;
             }
-            appendReferenceIds(digest, value);
+            else
+            {
+                appendReferenceIds(digest, value);
+            }
         }
     }
 

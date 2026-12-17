@@ -57,6 +57,8 @@ import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
  */
 public final class ComparisonScopeBuilder
 {
+    private static final String SCOPE_ENTRY = "Scope entry #"; //$NON-NLS-1$
+
     /**
      * The engine's own root symlink for the configuration object. It is NOT a member of the
      * metadata-type catalogue (that catalogue holds the types that own a {@code Configuration}
@@ -397,7 +399,7 @@ public final class ComparisonScopeBuilder
      */
     private static String paddedEntryMessage(int index, String entry, int offset)
     {
-        return "Scope entry #" + (index + 1) + " has " //$NON-NLS-1$ //$NON-NLS-2$
+        return SCOPE_ENTRY + (index + 1) + " has " //$NON-NLS-1$
             + PaddedNames.codePointName(entry.charAt(offset))
             + ", a whitespace character, at character " + (offset + 1) //$NON-NLS-1$
             + " of that entry once ordinary spaces (U+0020 and below) are trimmed off its ends, " //$NON-NLS-1$
@@ -431,7 +433,7 @@ public final class ComparisonScopeBuilder
         // two '.', or after the last one" left out the leading case entirely: '.Catalog' has its
         // empty segment BEFORE the first separator, and the sentence then described a shape the
         // entry does not have.
-        return "Scope entry #" + (index + 1) + " has nothing in segment " + segment //$NON-NLS-1$ //$NON-NLS-2$
+        return SCOPE_ENTRY + (index + 1) + " has nothing in segment " + segment //$NON-NLS-1$
             + ": that segment of the name is empty, or holds only whitespace. Nothing was " //$NON-NLS-1$
             + "started. A scope entry is matched against an object's own qualified name by exact " //$NON-NLS-1$
             + "string equality, so an entry with an empty segment matches NO object - EDT's " //$NON-NLS-1$
@@ -479,7 +481,7 @@ public final class ComparisonScopeBuilder
      */
     private static String blankEntryMessage(int index)
     {
-        return "Scope entry #" + (index + 1) //$NON-NLS-1$
+        return SCOPE_ENTRY + (index + 1)
             + " is empty. Every 'scope' entry must be a metadata full name, for example " //$NON-NLS-1$
             + "'Catalog.Products' or '" + RUSSIAN_EXAMPLE //$NON-NLS-1$
             + "'. To compare the WHOLE configuration, omit 'scope' entirely - a blank entry is never " //$NON-NLS-1$

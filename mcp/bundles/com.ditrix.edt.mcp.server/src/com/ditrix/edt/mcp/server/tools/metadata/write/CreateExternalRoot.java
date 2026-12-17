@@ -77,7 +77,7 @@ public final class CreateExternalRoot
      * @param eClass the root EClass the FQN's type token names
      * @return the create-result JSON (success or a ready-to-return error)
      */
-    Supplier<String> createExternalRoot(Project ctx, String projectName, String normFqn, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
+    Supplier<String> createExternalRoot(ResolvedProject ctx, String projectName, String normFqn, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
         EClass eClass, Props props, boolean expectedNotExists, MdNameNormalizer.Report normReport)
     {
         final String name = normFqn.substring(normFqn.indexOf('.') + 1);
@@ -112,7 +112,7 @@ public final class CreateExternalRoot
             normReport, name, synonymLanguage, bm);
     }
 
-    private Supplier<String> planExternalRoot(Project ctx, String projectName,
+    private Supplier<String> planExternalRoot(ResolvedProject ctx, String projectName,
         String normFqn, EClass eClass, Props props, boolean expectedNotExists, MdNameNormalizer.Report normReport,
         String name, String synonymLanguage, BmContext bm)
     {
@@ -136,9 +136,16 @@ public final class CreateExternalRoot
             }
 
             boolean persisted = BmTransactions.forceExportToDisk(ctx.project, Collections.singletonList(rootFqn));
-            List<String> localesMissing = synonymLanguage == null ? null
-                : HostKind.current() == HostKind.HEADLESS ? preparedMissing
+            List<String> localesMissing;
+            if (synonymLanguage == null)
+            {
+                localesMissing = null;
+            }
+            else
+            {
+                localesMissing = HostKind.current() == HostKind.HEADLESS ? preparedMissing
                     : ctx.scope.localesMissing(Collections.singletonList(synonymLanguage));
+            }
             return session.created(new SuccessInfo(rootFqn, eClass, name, persisted, props, synonymLanguage,
                 localesMissing, HostKind.current() == HostKind.HEADLESS ? preparedUnused
                     : ctx.scope.isDeclaredButUnused(synonymLanguage), null, normReport));
@@ -158,7 +165,7 @@ public final class CreateExternalRoot
         MdObject root = ExternalObjectRoots.newRoot(factory, eClass, name, v8Project);
         if (root == null)
         {
-            throw new RuntimeException("the EDT factory cannot create a '" + eClass.getName() //$NON-NLS-1$
+            throw new IllegalStateException("the EDT factory cannot create a '" + eClass.getName() //$NON-NLS-1$
                 + "' object"); //$NON-NLS-1$
         }
         CreationFeatures.applyScalarProps(root, props, synonymLanguage);

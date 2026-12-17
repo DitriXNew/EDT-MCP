@@ -53,10 +53,10 @@ final class DcsFieldDefaults
         {
             mergeRole(body.getAsJsonObject("role"), current);
         }
-        if (body.has("useRestriction") && body.get("useRestriction").isJsonObject() //$NON-NLS-1$ //$NON-NLS-2$
+        if (body.has(DcsWriter.KEY_USE_RESTRICTION) && body.get(DcsWriter.KEY_USE_RESTRICTION).isJsonObject()
             && current.getUseRestriction() != null)
         {
-            JsonObject restriction = body.getAsJsonObject("useRestriction"); //$NON-NLS-1$
+            JsonObject restriction = body.getAsJsonObject(DcsWriter.KEY_USE_RESTRICTION);
             addMissing(restriction, "field", current.getUseRestriction().isField()); //$NON-NLS-1$
             addMissing(restriction, "condition", current.getUseRestriction().isCondition()); //$NON-NLS-1$
             addMissing(restriction, "group", current.getUseRestriction().isGroup()); //$NON-NLS-1$

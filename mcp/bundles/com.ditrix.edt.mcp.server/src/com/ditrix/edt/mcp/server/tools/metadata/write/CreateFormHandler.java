@@ -61,7 +61,7 @@ final class CreateFormHandler
         }
         String procName = procNameHolder[0];
 
-        Project ctx = session.resolve(projectName, normFqn);
+        ResolvedProject ctx = session.resolve(projectName, normFqn);
         if (ctx.hasError())
         {
             return ctx.error;
@@ -199,13 +199,15 @@ final class CreateFormHandler
             // bears the name, even though something else does. Without it, the plain miss stands.
             String kindTail = " (kind '" + spec.ref.itemKindToken + "')"; //$NON-NLS-1$ //$NON-NLS-2$
             // Both raises are refusals built from OUR validation, so they are marked.
-            throw Refusals.state(spec.commandOwner
-                ? "Form command not found: " + spec.ref.itemName //$NON-NLS-1$
+            if (spec.commandOwner)
+            {
+                throw Refusals.state("Form command not found: " + spec.ref.itemName //$NON-NLS-1$
                     + (advice.isEmpty() ? ". Create the command first, then add the handler." //$NON-NLS-1$
-                        : kindTail + advice)
-                : "Form item not found: " + spec.ref.itemName //$NON-NLS-1$
-                    + (advice.isEmpty() ? ". Create the item first, then add the handler." //$NON-NLS-1$
                         : kindTail + advice));
+            }
+            throw Refusals.state("Form item not found: " + spec.ref.itemName //$NON-NLS-1$
+                + (advice.isEmpty() ? ". Create the item first, then add the handler." //$NON-NLS-1$
+                    : kindTail + advice));
         }
         // The address the caller sent rides along: a refused DUPLICATE names it as the route that
         // changes the existing binding (issue #628).

@@ -88,9 +88,16 @@ final class FormPlatformPath
             throw new IllegalStateException("EDT did not provide the path's English segments"); //$NON-NLS-1$
         }
         List<String> canonical = withRequestedIndices(english.getSegments(), segments);
-        TableBinding binding = kind == Kind.TABLE
-            ? (info.getSource() instanceof BasicTabularSection ? TableBinding.TABULAR_SECTION
-                : TableBinding.PLATFORM_COLLECTION) : null;
+        TableBinding binding;
+        if (kind == Kind.TABLE)
+        {
+            binding = info.getSource() instanceof BasicTabularSection ? TableBinding.TABULAR_SECTION
+                : TableBinding.PLATFORM_COLLECTION;
+        }
+        else
+        {
+            binding = null;
+        }
         return new DataPathPlan(String.join(".", canonical), binding, null); //$NON-NLS-1$
     }
 

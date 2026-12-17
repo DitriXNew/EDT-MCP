@@ -140,19 +140,20 @@ final class RenameSearchers
             {
                 args[i] = searchString;
                 stringUsed = true;
-                continue;
             }
-            if (parameterType == boolean.class || parameterType == Boolean.class)
+            else if (parameterType == boolean.class || parameterType == Boolean.class)
             {
                 args[i] = Boolean.FALSE;
-                continue;
             }
-            Object match = collaboratorFor(parameterType, collaborators);
-            if (match == null)
+            else
             {
-                return null;
+                Object match = collaboratorFor(parameterType, collaborators);
+                if (match == null)
+                {
+                    return null;
+                }
+                args[i] = match;
             }
-            args[i] = match;
         }
         return stringUsed ? args : null;
     }

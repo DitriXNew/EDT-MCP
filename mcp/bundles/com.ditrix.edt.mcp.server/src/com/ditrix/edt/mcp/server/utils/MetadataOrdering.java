@@ -141,9 +141,19 @@ public final class MetadataOrdering
 
     public static String collectionAddress(MdObject owner, EReference ref)
     {
-        String address = owner instanceof Configuration ? "Configuration"
-            : owner instanceof IBmObject bm && !bm.bmIsTransient() && bm.bmIsTop() ? bm.bmGetFqn()
-            : MetadataNodeResolver.addressOf(owner);
+        String address;
+        if (owner instanceof Configuration)
+        {
+            address = "Configuration"; //$NON-NLS-1$
+        }
+        else if (owner instanceof IBmObject bm && !bm.bmIsTransient() && bm.bmIsTop())
+        {
+            address = bm.bmGetFqn();
+        }
+        else
+        {
+            address = MetadataNodeResolver.addressOf(owner);
+        }
         return address + "." + ref.getName();
     }
 

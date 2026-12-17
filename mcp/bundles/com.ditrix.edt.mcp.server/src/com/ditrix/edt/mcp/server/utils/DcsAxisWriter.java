@@ -71,8 +71,11 @@ final class DcsAxisWriter
 
         static AxisItemKind of(Object item)
         {
-            return item instanceof DataCompositionTable ? TABLE
-                : item instanceof DataCompositionChart ? CHART : null;
+            if (item instanceof DataCompositionTable)
+            {
+                return TABLE;
+            }
+            return item instanceof DataCompositionChart ? CHART : null;
         }
 
         StructureItem create()

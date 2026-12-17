@@ -32,6 +32,8 @@ import com.google.gson.JsonObject;
 /** Plans variant properties and applies the detached settings body. */
 final class DcsVariantWriter
 {
+    private static final String SETTINGS = "settings"; //$NON-NLS-1$
+
     private DcsVariantWriter() {}
 
     static String variantBodyKeyError(JsonArray variants)
@@ -86,7 +88,7 @@ final class DcsVariantWriter
     static String applyVariant(List<SettingsVariant> variants, String pointerName, String action,
         JsonObject body, DcsPresentationParser.LanguageContext languages, Version version, String path)
     {
-        String members = JsonUtils.unknownMemberError(body, path, KEY_NAME, KEY_PRESENTATION, "settings"); //$NON-NLS-1$
+        String members = JsonUtils.unknownMemberError(body, path, KEY_NAME, KEY_PRESENTATION, SETTINGS);
         if (members != null)
         {
             return members;
@@ -141,9 +143,9 @@ final class DcsVariantWriter
         DcsPresentationParser.LanguageContext languages, Version version, String path,
         SettingsVariant variant, boolean buildsFresh)
     {
-        if (body.has("settings")) //$NON-NLS-1$
+        if (body.has(SETTINGS))
         {
-            JsonObject settingsBody = object(body, "settings", path); //$NON-NLS-1$
+            JsonObject settingsBody = object(body, SETTINGS, path);
             if (settingsBody == null)
             {
                 return parseScratch().objectError;

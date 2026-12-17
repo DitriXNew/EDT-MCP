@@ -17,6 +17,10 @@ import com.ditrix.edt.mcp.server.utils.PredefinedTree;
 /** Renders the predefined item lists for object details. */
 final class PredefinedRows
 {
+    private static final String DESCRIPTION = "Description"; //$NON-NLS-1$
+    private static final String FOLDER = "Folder"; //$NON-NLS-1$
+    private static final String PARENT = "Parent"; //$NON-NLS-1$
+
     private PredefinedRows()
     {
     }
@@ -59,7 +63,7 @@ final class PredefinedRows
     private static void appendCatalogLikePredefinedRows(StringBuilder sb,
         List<PredefinedTree.ItemRow> rows)
     {
-        sb.append(MarkdownUtils.tableHeader("Name", "Code", "Description", "Type", "Folder", "Parent")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        sb.append(MarkdownUtils.tableHeader("Name", "Code", DESCRIPTION, "Type", FOLDER, PARENT)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         for (PredefinedTree.ItemRow row : rows)
         {
             sb.append(MarkdownUtils.tableRow(row.name, PropertyText.valueOrDash(row.code), PropertyText.valueOrDash(row.description),
@@ -77,8 +81,8 @@ final class PredefinedRows
     private static void appendChartOfAccountsPredefinedRows(StringBuilder sb,
         List<PredefinedTree.ItemRow> rows)
     {
-        sb.append(MarkdownUtils.tableHeader("Name", "Code", "Description", "Account type", "Off-balance", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-            "Order", "Accounting flags", "Ext dimension types", "Folder", "Parent")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        sb.append(MarkdownUtils.tableHeader("Name", "Code", DESCRIPTION, "Account type", "Off-balance", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "Order", "Accounting flags", "Ext dimension types", FOLDER, PARENT)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         for (PredefinedTree.ItemRow row : rows)
         {
             sb.append(MarkdownUtils.tableRow(row.name, PropertyText.valueOrDash(row.code), PropertyText.valueOrDash(row.description),
@@ -97,8 +101,8 @@ final class PredefinedRows
     private static void appendChartOfCalculationTypesPredefinedRows(StringBuilder sb,
         List<PredefinedTree.ItemRow> rows)
     {
-        sb.append(MarkdownUtils.tableHeader("Name", "Code", "Description", "Base", "Displaced", "Leading", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-            "Action period is base", "Folder", "Parent")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        sb.append(MarkdownUtils.tableHeader("Name", "Code", DESCRIPTION, "Base", "Displaced", "Leading", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "Action period is base", FOLDER, PARENT)); //$NON-NLS-1$
         for (PredefinedTree.ItemRow row : rows)
         {
             sb.append(MarkdownUtils.tableRow(row.name, PropertyText.valueOrDash(row.code), PropertyText.valueOrDash(row.description),

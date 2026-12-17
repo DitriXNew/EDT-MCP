@@ -24,6 +24,9 @@ import com.ditrix.edt.mcp.server.host.Log;
 
 final class BslPathLookup
 {
+    private static final String RESOLVED_MODULE_PATH_IGNORING_CASE = "Resolved modulePath ignoring case: "; //$NON-NLS-1$
+    private static final String AMBIGUOUS_MODULE_PATH = "Ambiguous modulePath '"; //$NON-NLS-1$
+
     private BslPathLookup()
     {
     }
@@ -35,7 +38,7 @@ final class BslPathLookup
         IFile sourceTarget = findIgnoringCase(project, new Path(SOURCE_FOLDER).append(relativePath), modulePath);
         if (sourceTarget != null && sourceTarget.exists())
         {
-            Log.info("Resolved modulePath ignoring case: " + modulePath //$NON-NLS-1$
+            Log.info(RESOLVED_MODULE_PATH_IGNORING_CASE + modulePath
                 + " -> " + sourceTarget.getFullPath()); //$NON-NLS-1$
             return sourceTarget;
         }
@@ -43,7 +46,7 @@ final class BslPathLookup
         IFile matched = matchAlternatives(sourceFolders, relativePath, modulePath, creationTargets);
         if (matched != null)
         {
-            Log.info("Resolved modulePath ignoring case: " + modulePath //$NON-NLS-1$
+            Log.info(RESOLVED_MODULE_PATH_IGNORING_CASE + modulePath
                 + " -> " + matched.getFullPath()); //$NON-NLS-1$
             return matched;
         }
@@ -56,17 +59,24 @@ final class BslPathLookup
         // then select a creation handle under the canonical existing parent.
         if (sourceTarget == null && creationTargets.size() > 1)
         {
-            throw Refusals.argument("Ambiguous modulePath '" + modulePath //$NON-NLS-1$
+            throw Refusals.argument(AMBIGUOUS_MODULE_PATH + modulePath
                 + "': existing parent folders allow multiple creation targets: " //$NON-NLS-1$
                 + creationTargets.stream().map(file -> file.getFullPath().toString()).sorted()
                     .collect(java.util.stream.Collectors.joining(", ")) //$NON-NLS-1$
                 + ". Create the intended module in EDT, then pass its absolute file path."); //$NON-NLS-1$
         }
-        IFile target = sourceTarget != null ? sourceTarget
-            : creationTargets.isEmpty() ? null : creationTargets.get(0);
+        IFile target;
+        if (sourceTarget != null)
+        {
+            target = sourceTarget;
+        }
+        else
+        {
+            target = creationTargets.isEmpty() ? null : creationTargets.get(0);
+        }
         if (target != null)
         {
-            Log.info("Resolved modulePath ignoring case: " + modulePath //$NON-NLS-1$
+            Log.info(RESOLVED_MODULE_PATH_IGNORING_CASE + modulePath
                 + " -> " + target.getFullPath()); //$NON-NLS-1$
             return target;
         }
@@ -103,7 +113,7 @@ final class BslPathLookup
             }
             if (matched != null && !matched.equals(candidate))
             {
-                throw Refusals.argument("Ambiguous modulePath '" + modulePath //$NON-NLS-1$
+                throw Refusals.argument(AMBIGUOUS_MODULE_PATH + modulePath
                     + "': matching files exist at '" + matched.getFullPath() //$NON-NLS-1$
                     + "' and '" + candidate.getFullPath() //$NON-NLS-1$
                     + "'. Pass an absolute file path to select the intended module."); //$NON-NLS-1$
@@ -163,7 +173,7 @@ final class BslPathLookup
         if (matchingNames.size() > 1)
         {
             matchingNames.sort(String::compareTo);
-            throw Refusals.argument("Ambiguous modulePath '" + modulePath //$NON-NLS-1$
+            throw Refusals.argument(AMBIGUOUS_MODULE_PATH + modulePath
                 + "': segment '" + segment + "' matches " + String.join(", ", matchingNames) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + " under '" + container.getFullPath() //$NON-NLS-1$
                 + "'. Use list_modules and pass the exact resource names."); //$NON-NLS-1$

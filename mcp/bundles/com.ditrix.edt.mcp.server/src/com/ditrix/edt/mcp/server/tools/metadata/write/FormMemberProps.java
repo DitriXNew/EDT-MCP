@@ -22,6 +22,8 @@ import com.google.gson.JsonObject;
  */
 final class FormMemberProps
 {
+    private static final String TITLE = "title"; //$NON-NLS-1$
+
     String titleVal;
     String titleLang;
     String parentName;
@@ -63,7 +65,7 @@ final class FormMemberProps
         // it nests under nothing, and it binds to nothing - every other property would be parsed,
         // stored and then never applied by createColumn, reporting success for a discarded
         // request. Refused HERE so there is one place to keep right (issue #295 review).
-        if (kind == FormElementWriter.Kind.COLUMN && !"title".equalsIgnoreCase(pName)) //$NON-NLS-1$
+        if (kind == FormElementWriter.Kind.COLUMN && !TITLE.equalsIgnoreCase(pName))
         {
             return ToolResult.error(CreateMetadataService.ERR_PROPERTY_PREFIX + pName + "' does not apply to an " //$NON-NLS-1$
                 + "attribute column. A column takes only 'title': its owner is the attribute " //$NON-NLS-1$
@@ -89,8 +91,8 @@ final class FormMemberProps
     {
         switch (pName.toLowerCase(Locale.ROOT))
         {
-            case "title": //$NON-NLS-1$
-                this.titleVal = normReport.apply("title", CreateMetadataService.asString(prop.get(CreateMetadataService.KEY_VALUE))); //$NON-NLS-1$
+            case TITLE:
+                this.titleVal = normReport.apply(TITLE, CreateMetadataService.asString(prop.get(CreateMetadataService.KEY_VALUE)));
                 this.titleLang = CreateMetadataService.asString(prop.get(CreateMetadataService.KEY_LANGUAGE));
                 break;
             case "parent": //$NON-NLS-1$

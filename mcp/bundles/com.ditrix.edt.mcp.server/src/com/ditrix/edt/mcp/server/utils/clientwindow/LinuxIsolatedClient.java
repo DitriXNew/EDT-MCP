@@ -12,11 +12,13 @@ import com.ditrix.edt.mcp.server.utils.ExternalProcess;
 /** One Xvfb and one new process group per owned client. */
 public final class LinuxIsolatedClient implements IsolatedClientLauncher
 {
+    private static final String XWININFO = "xwininfo";
+
     public interface Backend
     {
-        Process startDisplay() throws Exception;
+        Process startDisplay() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
         boolean acceptsConnections(int number);
-        Process startClient(List<String> command, String display) throws Exception;
+        Process startClient(List<String> command, String display) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     private final WindowCommands commands;
@@ -127,15 +129,15 @@ public final class LinuxIsolatedClient implements IsolatedClientLauncher
         @Override public int exitCode() { return client.exitValue(); }
         @Override public List<WindowController.Window> windows() throws Exception
         {
-            commands.require("xwininfo", "x11-utils (or xwininfo), for isolated window listing");
-            String output = commands.checked(List.of("xwininfo", "-display", display, "-root", "-children"));
+            commands.require(XWININFO, "x11-utils (or xwininfo), for isolated window listing");
+            String output = commands.checked(List.of(XWININFO, "-display", display, "-root", "-children"));
             List<WindowController.Window> result = new ArrayList<>();
             java.util.regex.Matcher window = java.util.regex.Pattern.compile(
                 "(?m)^\\s+(0x[0-9a-fA-F]+) (?:\"(.*)\"|\\(has no name\\)):\\s+\\((.*)\\).*$").matcher(output);
             while (window.find())
             {
                 // This display is private to this launch, including its child-process modals.
-                String state = commands.checked(List.of("xwininfo", "-display", display, "-id", window.group(1), "-stats"));
+                String state = commands.checked(List.of(XWININFO, "-display", display, "-id", window.group(1), "-stats"));
                 if (!state.contains("Map State: IsViewable")) { continue; }
                 result.add(new WindowController.Window(window.group(1), pid(), window.group(2) == null ? "" : window.group(2), window.group(3)));
             }

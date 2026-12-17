@@ -273,10 +273,7 @@ public class RevalidateObjectsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            if (e instanceof InterruptedException)
-            {
-                Thread.currentThread().interrupt();
-            }
+            PlatformFailures.restoreInterrupt(e);
             return state.finish(projectName, e, progress.remainingMillis() <= 0);
         }
     }
@@ -322,10 +319,7 @@ public class RevalidateObjectsTool implements IMcpTool
                 }
                 catch (Exception e)
                 {
-                    if (e instanceof InterruptedException)
-                    {
-                        Thread.currentThread().interrupt();
-                    }
+                    PlatformFailures.restoreInterrupt(e);
                     result = revalidationFailure(projectName, e);
                 }
                 // A refusal after refresh still needs settlement; never discard either error.
@@ -335,10 +329,7 @@ public class RevalidateObjectsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            if (e instanceof InterruptedException)
-            {
-                Thread.currentThread().interrupt();
-            }
+            PlatformFailures.restoreInterrupt(e);
             // A close failure cannot erase settlement already observed inside the watch.
             state.failure.set(e);
         }
@@ -388,12 +379,12 @@ public class RevalidateObjectsTool implements IMcpTool
         synchronized String finish(String projectName, Throwable cause, boolean expired)
         {
             revoked = true;
-            Throwable failure = cause == null ? this.failure.get() : cause;
+            Throwable reported = cause == null ? failure.get() : cause;
             if (!enteredPlatformWork)
             {
-                String detail = failure == null
+                String detail = reported == null
                     ? "the owner deadline or admission ended before platform handoff" //$NON-NLS-1$
-                    : PlatformFailures.describe(failure);
+                    : PlatformFailures.describe(reported);
                 return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, NAME, detail)
                     + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
                     + " Check EDT services and retry revalidate_objects.").toJson(); //$NON-NLS-1$
@@ -408,7 +399,7 @@ public class RevalidateObjectsTool implements IMcpTool
                     + "'. A platform call may still be running in EDT; no shared jobs were cancelled. " //$NON-NLS-1$
                     + "Check get_project_errors and wait for EDT to settle before retrying revalidate_objects."), //$NON-NLS-1$
                 observed.build(), observed.validation(), observed.buildFailed()).toJson()
-                : unobservableSettlement(projectName, failure, observed.build(), observed.validation(),
+                : unobservableSettlement(projectName, reported, observed.build(), observed.validation(),
                     observed.buildFailed());
             return combineSettlementError(unsettled, operation);
         }
@@ -609,10 +600,7 @@ public class RevalidateObjectsTool implements IMcpTool
         }
         catch (Exception e)
         {
-            if (e instanceof InterruptedException)
-            {
-                Thread.currentThread().interrupt();
-            }
+            PlatformFailures.restoreInterrupt(e);
             state.failure.set(e);
         }
     }
@@ -656,7 +644,7 @@ public class RevalidateObjectsTool implements IMcpTool
             {
                 return BoundedJob.runWithCancellation(name, timeoutMs, work, beforeCancellation, completion);
             }
-            catch (RuntimeException | Error failure)
+            catch (RuntimeException | Error failure) // NOSONAR release what was taken, then rethrow the same failure
             {
                 completion.run();
                 throw failure;

@@ -109,16 +109,18 @@ final class CommandPanels
                     commandItem.isGroupCustomized(), false, false);
                 item.derived = commandItem;
                 group.items.add(item);
-                continue;
             }
-            String[] names = commandNames(command);
-            if (names != null)
+            else
             {
-                Item item = new Item(names[0], names[1], command, visibility,
-                    commandItem.isVisibilityCustomized(), commandItem.isGroupCustomized(), true,
-                    ownedByExtension(command));
-                item.derived = commandItem;
-                group.items.add(item);
+                String[] names = commandNames(command);
+                if (names != null)
+                {
+                    Item item = new Item(names[0], names[1], command, visibility,
+                        commandItem.isVisibilityCustomized(), commandItem.isGroupCustomized(), true,
+                        ownedByExtension(command));
+                    item.derived = commandItem;
+                    group.items.add(item);
+                }
             }
         }
     }

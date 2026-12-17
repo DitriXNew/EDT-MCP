@@ -35,6 +35,10 @@ import com.google.gson.JsonObject;
 /** Builds filter comparisons and recursively populates nested filter groups. */
 final class DcsFilterItems
 {
+    private static final String GROUP_TYPE = "groupType"; //$NON-NLS-1$
+    private static final String COMPARISON_TYPE = "comparisonType"; //$NON-NLS-1$
+    private static final String RIGHT = "right"; //$NON-NLS-1$
+
     private DcsFilterItems() {}
 
     static String applyAt(List<FilterItem> items, int selected, JsonObject body, String action,
@@ -137,22 +141,26 @@ final class DcsFilterItems
     private static String validateKind(JsonObject body, String path, boolean group)
     {
         String members = group
-            ? JsonUtils.unknownMemberError(body, path, KEY_KIND, "groupType", KEY_USE, KEY_ITEMS, //$NON-NLS-1$
+            ? JsonUtils.unknownMemberError(body, path, KEY_KIND, GROUP_TYPE, KEY_USE, KEY_ITEMS,
                 KEY_PRESENTATION, "application", KEY_VIEW_MODE, KEY_USER_SETTING_ID, //$NON-NLS-1$
                 KEY_USER_SETTING_PRESENTATION)
-            : JsonUtils.unknownMemberError(body, path, KEY_KIND, "left", "comparisonType", "right", KEY_USE, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            : JsonUtils.unknownMemberError(body, path, KEY_KIND, "left", COMPARISON_TYPE, RIGHT, KEY_USE, //$NON-NLS-1$
                 KEY_PRESENTATION, "application", KEY_VIEW_MODE, KEY_USER_SETTING_ID, //$NON-NLS-1$
                 KEY_USER_SETTING_PRESENTATION);
-        return members != null ? members : kindMustBe(body, path, group ? "group" : "item"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (members != null)
+        {
+            return members;
+        }
+        return kindMustBe(body, path, group ? "group" : "item"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static String applyFilterGroup(FilterItem item, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, String path)
     {
         DataCompositionFilterItemGroup filterGroup = (DataCompositionFilterItemGroup)item;
-        if (body.has("groupType")) //$NON-NLS-1$
+        if (body.has(GROUP_TYPE))
         {
-            EnumResult<DataCompositionFilterItemsGroupType> value = enumValue(body, "groupType", //$NON-NLS-1$
+            EnumResult<DataCompositionFilterItemsGroupType> value = enumValue(body, GROUP_TYPE,
                 path, DataCompositionFilterItemsGroupType.values());
             if (value.error != null)
             {
@@ -197,19 +205,19 @@ final class DcsFilterItems
             }
             filterItem.setLeft(left.value);
         }
-        if (body.has("comparisonType")) //$NON-NLS-1$
+        if (body.has(COMPARISON_TYPE))
         {
             EnumResult<DataCompositionComparisonType> comparison = enumValue(body,
-                "comparisonType", path, DataCompositionComparisonType.values()); //$NON-NLS-1$
+                COMPARISON_TYPE, path, DataCompositionComparisonType.values());
             if (comparison.error != null)
             {
                 return comparison.error;
             }
             filterItem.setComparisonType(comparison.value);
         }
-        if (body.has("right")) //$NON-NLS-1$
+        if (body.has(RIGHT))
         {
-            JsonArray right = array(body, "right", path); //$NON-NLS-1$
+            JsonArray right = array(body, RIGHT, path);
             if (right == null)
             {
                 return parseScratch().arrayError;

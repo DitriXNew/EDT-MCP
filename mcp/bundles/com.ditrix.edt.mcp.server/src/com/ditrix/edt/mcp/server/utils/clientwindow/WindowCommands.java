@@ -14,7 +14,7 @@ public interface WindowCommands
 {
     record Answer(int code, String output, String error) { }
     boolean available(String command);
-    Answer run(List<String> command) throws Exception;
+    Answer run(List<String> command) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     default Answer run(List<String> command, long timeoutMillis) throws Exception { return run(command); }
 
     default void require(String command, String packageName)

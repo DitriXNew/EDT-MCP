@@ -306,7 +306,7 @@ public class CleanProjectTool implements IMcpTool
         {
             throw e;
         }
-        catch (Exception | Error e)
+        catch (Exception | Error e) // NOSONAR any failure, Errors included, must become a reported clean-build outcome
         {
             Log.error("Error during project clean", e); //$NON-NLS-1$
             if (!committed.get())
@@ -543,10 +543,9 @@ public class CleanProjectTool implements IMcpTool
             hooks.progress().accept("Resolving the projects to clean"); //$NON-NLS-1$
             CleanRequest request = PLATFORM.call(realRemainingMs(deadline), () -> {
                 IDtProjectManager manager = EdtAccess.projects().getDtProjectManager();
-                CleanCollection collection = new CleanCollection();
                 // #1106: no separate named-target "is building" gate - the family gate below covers the target itself,
                 // and the old one refused a stranded context (reason CONTEXT_STARTING) that clean_project recovers.
-                collection = collectProjectsToClean(projectName, manager);
+                CleanCollection collection = collectProjectsToClean(projectName, manager);
                 IWorkspaceOrchestrator orchestrator = EdtAccess.projects().getWorkspaceOrchestrator();
                 CleanFamilyPreflight.Platform family = new FamilyPlatform(manager, orchestrator);
                 if (collection.error == null)
@@ -1054,9 +1053,8 @@ public class CleanProjectTool implements IMcpTool
         {
             RestartSnapshot earlier = decided.stream().filter(snapshot -> snapshot.project == later.project)
                 .findFirst().orElse(null);
-            result.add(later.sameConfirmedContext(earlier) ? later
-                : later.project.info.lifecycleApplicable ? RestartSnapshot.unknown(later.project)
-                    : later);
+            boolean unknown = !later.sameConfirmedContext(earlier) && later.project.info.lifecycleApplicable;
+            result.add(unknown ? RestartSnapshot.unknown(later.project) : later);
         }
         return result;
     }
@@ -1546,8 +1544,11 @@ public class CleanProjectTool implements IMcpTool
 
         RestartSnapshot withUnconfirmedQuiescence()
         {
-            return project.info.lifecycleApplicable ? new RestartSnapshot(project, started,
-                Boolean.TRUE.equals(pending) ? Boolean.TRUE : null, generation) : this;
+            if (!project.info.lifecycleApplicable)
+            {
+                return this;
+            }
+            return new RestartSnapshot(project, started, Boolean.TRUE.equals(pending) ? Boolean.TRUE : null, generation);
         }
 
         Map<String, Object> state()

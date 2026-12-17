@@ -271,29 +271,10 @@ public class GetMcpHistoryTool implements IMcpTool
         List<McpCallRecord> filtered = new ArrayList<>();
         for (McpCallRecord record : snapshot)
         {
-            if (record == null)
+            if (passesFilters(record, sinceMs, untilMs, minDurationMs, toolFilterLc, status))
             {
-                continue;
+                filtered.add(record);
             }
-            long ts = record.getTimestampMs();
-            if (ts < sinceMs || ts >= untilMs) // half-open [sinceMs, untilMs)
-            {
-                continue;
-            }
-            if (record.getDurationMs() < minDurationMs)
-            {
-                continue;
-            }
-            if (toolFilterLc != null
-                && !StatsAggregator.keyOf(record).toLowerCase(Locale.ROOT).contains(toolFilterLc))
-            {
-                continue;
-            }
-            if (!statusMatches(status, record))
-            {
-                continue;
-            }
-            filtered.add(record);
         }
 
         // Newest first: the snapshot is oldest-first, so reverse the filtered view.
@@ -348,6 +329,31 @@ public class GetMcpHistoryTool implements IMcpTool
             return v;
         }
         return null;
+    }
+
+    /**
+     * Whether a record passes every filter of the call (they combine with AND).
+     *
+     * @param record the record to test, possibly {@code null}
+     * @param sinceMs the inclusive lower bound of the timestamp
+     * @param untilMs the exclusive upper bound of the timestamp
+     * @param minDurationMs the shortest duration kept
+     * @param toolFilterLc the lower-case substring the tool key must contain, or {@code null} for any tool
+     * @param status the normalized status filter
+     * @return {@code true} when the record is kept
+     */
+    private static boolean passesFilters(McpCallRecord record, long sinceMs, long untilMs, long minDurationMs,
+        String toolFilterLc, String status)
+    {
+        if (record == null)
+        {
+            return false;
+        }
+        long ts = record.getTimestampMs();
+        return ts >= sinceMs && ts < untilMs // half-open [sinceMs, untilMs)
+            && record.getDurationMs() >= minDurationMs
+            && (toolFilterLc == null || StatsAggregator.keyOf(record).toLowerCase(Locale.ROOT).contains(toolFilterLc))
+            && statusMatches(status, record);
     }
 
     /**

@@ -1258,7 +1258,7 @@ public final class RoleRightsWriter
             DbViewFieldDef match = matchField(pool, wanted);
             if (match == null)
             {
-                return null;
+                return null; // NOSONAR null = an unknown field was requested (caller errors), empty = whole-object RLS
             }
             resolved.add(match);
         }
@@ -1508,7 +1508,7 @@ public final class RoleRightsWriter
         if (fqn != null && SubsystemUtils.nestedChain(MetadataTypeUtils.normalizeFqn(fqn)) != null)
         {
             // A missed chain level: the "Did you mean" of the leading Type.Name pair would offer the
-            // top-level PARENT, a different subsystem than the one asked for (issue #897).
+            // top-level PARENT, a different subsystem than the one asked for - issue #897.
             return ToolResult.error("Object not found for right entry: '" + fqn + "'. " //$NON-NLS-1$ //$NON-NLS-2$
                 + SubsystemUtils.addressingHint() + ".").toJson(); //$NON-NLS-1$
         }

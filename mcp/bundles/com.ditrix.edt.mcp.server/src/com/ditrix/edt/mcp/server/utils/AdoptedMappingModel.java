@@ -39,6 +39,8 @@ import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan.Row;
 /** EDT boundary for a mapping call. Every snapshot contains data only, including file owners. */
 public final class AdoptedMappingModel implements AdoptedMappingWriter.Environment, AutoCloseable
 {
+    private static final String PROJECT = "Project '"; //$NON-NLS-1$
+
     private static final String ROOT = "Configuration"; //$NON-NLS-1$
     private static final String PROPERTY = "extendedConfigurationObject"; //$NON-NLS-1$
     private final IProject project;
@@ -117,7 +119,7 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
         }
         if (!open)
         {
-            throw new IllegalArgumentException("Project '" + name //$NON-NLS-1$
+            throw new IllegalArgumentException(PROJECT + name
                 + "' is closed. Open it in EDT first."); //$NON-NLS-1$
         }
     }
@@ -126,7 +128,7 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
     {
         if (external || unknown || !extension)
         {
-            throw new IllegalArgumentException("Project '" + name //$NON-NLS-1$
+            throw new IllegalArgumentException(PROJECT + name
                 + "' is not a classified extension. Use list_projects to select an extension project."); //$NON-NLS-1$
         }
     }
@@ -152,7 +154,7 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
     {
         if (refusal != null)
         {
-            throw new IllegalStateException("Project '" + name + "': " + refusal //$NON-NLS-1$ //$NON-NLS-2$
+            throw new IllegalStateException(PROJECT + name + "': " + refusal //$NON-NLS-1$
                 + ". Retry once EDT is ready."); //$NON-NLS-1$
         }
     }
@@ -363,8 +365,11 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
     {
         MetadataScope scope = MetadataScope.ofConfiguration(root);
         ConfigurationRoot.Resolution configuration = ConfigurationRoot.resolve(scope, fqn);
-        return configuration == null ? MetadataNodeResolver.resolveUniqueAddress(scope, fqn, true)
-            : configuration.node == null ? null : configuration.node.object;
+        if (configuration == null)
+        {
+            return MetadataNodeResolver.resolveUniqueAddress(scope, fqn, true);
+        }
+        return configuration.node == null ? null : configuration.node.object;
     }
 
     static Snapshot snapshot(Configuration root, List<String> selectors, IMdPropertyTypeProvider types,
@@ -408,6 +413,20 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
             List.copyOf(refs.values()));
     }
 
+    /** The address an adopted object is mapped under: the root, a subsystem's whole chain, or its metadata address. */
+    private static String adoptedAddress(MdObject object)
+    {
+        if (object instanceof Configuration)
+        {
+            return ROOT;
+        }
+        if (object instanceof Subsystem subsystem)
+        {
+            return SubsystemUtils.confirmedChainFqn(subsystem);
+        }
+        return MetadataNodeResolver.addressOf(object);
+    }
+
     private static void walk(MdObject object, Map<String, Ref> refs, Set<MdObject> seen,
         IMdPropertyTypeProvider types, Version version, Function<MdObject, String> fileOwner)
     {
@@ -417,8 +436,7 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
         }
         if (ExtensionServices.isAdopted(object))
         {
-            String fqn = object instanceof Configuration ? ROOT : object instanceof Subsystem subsystem
-                ? SubsystemUtils.confirmedChainFqn(subsystem) : MetadataNodeResolver.addressOf(object);
+            String fqn = adoptedAddress(object);
             if (fqn == null)
             {
                 throw new IllegalStateException("An adopted object has no metadata address; inspect it " //$NON-NLS-1$

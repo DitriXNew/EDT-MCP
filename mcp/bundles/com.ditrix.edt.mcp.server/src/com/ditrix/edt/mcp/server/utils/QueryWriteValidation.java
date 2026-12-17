@@ -21,6 +21,8 @@ import com.google.gson.JsonObject;
 /** Collects submitted query slots, then validates all of them before any writer is entered. */
 public final class QueryWriteValidation
 {
+    private static final String QUERY_TEXT = "queryText";
+
     private QueryWriteValidation() { }
 
     public record Query(String path, String text, boolean dcsMode) { }
@@ -70,10 +72,10 @@ public final class QueryWriteValidation
 
     public static List<Query> dynamicList(String type, JsonObject body)
     {
-        if (!"dynamicList".equals(type) || body == null || !body.has("queryText")
-            || !body.get("queryText").isJsonPrimitive()
-            || !body.getAsJsonPrimitive("queryText").isString()) return List.of();
-        return List.of(new Query("body/queryText", body.get("queryText").getAsString(), false));
+        if (!"dynamicList".equals(type) || body == null || !body.has(QUERY_TEXT)
+            || !body.get(QUERY_TEXT).isJsonPrimitive()
+            || !body.getAsJsonPrimitive(QUERY_TEXT).isString()) return List.of();
+        return List.of(new Query("body/queryText", body.get(QUERY_TEXT).getAsString(), false));
     }
 
     public static Batch validate(IProject project, List<Query> queries)

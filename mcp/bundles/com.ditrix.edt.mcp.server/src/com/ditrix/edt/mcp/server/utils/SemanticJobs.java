@@ -52,12 +52,13 @@ public final class SemanticJobs
 
     private static JobSnapshot convert(SemanticJobSource.Snapshot job, String cancellationDetail)
     {
+        String detail = cancellationDetail == null ? "" : "\n\n" + cancellationDetail; //$NON-NLS-1$ //$NON-NLS-2$
         return new JobSnapshot(job.jobId(), job.owningTool(), Status.valueOf(job.state().name()),
             job.startedAtMs(), job.completedAtMs(), job.elapsedMs(),
             job.progress().stream().map(entry -> new ProgressEntry(entry.timestampMs(), entry.message())).toList(),
             job.state() == SemanticJobSource.State.CANCELLED && job.result() == null
                 ? "The semantic job stopped after cancellation was requested; the index keeps its last checkpoint."
-                    + (cancellationDetail == null ? "" : "\n\n" + cancellationDetail)
+                    + detail
                 : job.result(), job.errorMessage(), null, job.cancellationPreview(), false, false);
     }
 }

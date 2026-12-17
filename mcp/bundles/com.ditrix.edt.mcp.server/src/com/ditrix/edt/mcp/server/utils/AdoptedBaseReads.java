@@ -52,11 +52,20 @@ final class AdoptedBaseReads
         {
             return null;
         }
-        String what = sameTypes(planned, now) ? "the same types with other qualifiers" //$NON-NLS-1$
-            : new LinkedHashSet<>(planned.typeNames).equals(new LinkedHashSet<>(now.typeNames))
-                ? "the same type names, one of them now a type set or no longer one" //$NON-NLS-1$
-                : AdoptedTypeNotes.listOrNone(planned.typeNames) + " when the call was checked, " + AdoptedTypeNotes.listOrNone(now.typeNames) //$NON-NLS-1$
-                    + " now"; //$NON-NLS-1$
+        String what;
+        if (sameTypes(planned, now))
+        {
+            what = "the same types with other qualifiers"; //$NON-NLS-1$
+        }
+        else if (new LinkedHashSet<>(planned.typeNames).equals(new LinkedHashSet<>(now.typeNames)))
+        {
+            what = "the same type names, one of them now a type set or no longer one"; //$NON-NLS-1$
+        }
+        else
+        {
+            what = AdoptedTypeNotes.listOrNone(planned.typeNames) + " when the call was checked, " + AdoptedTypeNotes.listOrNone(now.typeNames) //$NON-NLS-1$
+                + " now"; //$NON-NLS-1$
+        }
         return "'" + property + "' of " + fqn + " was not written: the base configuration" + AdoptedWriteRefusals.named(base) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + " changed the base value of '" + property + "' while the call waited (" + what + "), and the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "base value decides what the extension writes; retry the call." + AdoptedWriteRefusals.NOTHING_CHANGED; //$NON-NLS-1$

@@ -18,7 +18,7 @@ final class PinnedDownload {
     private final String mirror, title, label, hint;
     private final HttpClient http;
     PinnedDownload(String mirror, HttpClient http, String title, String hint) {
-        this.mirror = mirror.replaceAll("/+$", ""); this.http = http;
+        this.mirror = mirror.replaceAll("(?<!/)/+$", ""); this.http = http;
         this.title = title; this.label = title.toLowerCase(java.util.Locale.ROOT); this.hint = hint;
     }
     @FunctionalInterface interface Action { void run() throws IOException; }
@@ -69,6 +69,7 @@ final class PinnedDownload {
                 }
                 throw new IOException(title + " download failed; check Eclipse proxy, JVM truststore or " + hint, e);
             } finally { if (!future.isDone()) { future.cancel(true); } }
+            boolean restart = false;
             try (var in = response.body()) {
                 if (response.statusCode() == 404) {
                     throw new IOException(title + " release or asset missing at " + mirror + "/" + asset.name().replace('/', '-')
@@ -79,14 +80,17 @@ final class PinnedDownload {
                     .orElse("").equals("bytes " + offset + "-" + (asset.size() - 1) + "/" + asset.size()) && offset > 0) {
                     Files.deleteIfExists(partial);
                     progress.accept("Unexpected Content-Range; restarting " + label + " download from 0");
-                    in.close();
-                    download(asset, file, cancelled, progress);
-                    return;
+                    restart = true;
                 } else if (response.statusCode() != 206 || !response.headers().firstValue("Content-Range")
                     .orElse("").equals("bytes " + offset + "-" + (asset.size() - 1) + "/" + asset.size())) {
                     throw new IOException(title + " download HTTP " + response.statusCode() + "; check mirror and range support");
                 }
-                transfer(in, partial, asset, offset, start, cancelled, progress);
+                if (!restart) { transfer(in, partial, asset, offset, start, cancelled, progress); }
+            }
+            // The restart runs after the abandoned response body is closed.
+            if (restart) {
+                download(asset, file, cancelled, progress);
+                return;
             }
         }
         if (Files.size(partial) != asset.size()) { throw new IOException("Incomplete " + label + " download; retry to resume"); }

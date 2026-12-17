@@ -56,6 +56,8 @@ import com.e1c.g5.dt.applications.IApplicationManager;
  */
 public class StandaloneServerTool implements IMcpTool
 {
+    private static final String ACTION_START_2 = "(action='start')."; //$NON-NLS-1$
+
     /** MCP tool name. */
     public static final String NAME = "standalone_server"; //$NON-NLS-1$
 
@@ -395,7 +397,7 @@ public class StandaloneServerTool implements IMcpTool
                 + "The standalone server is " + state //$NON-NLS-1$
                 + (StandaloneServerStateRecovery.heldSince(project, applicationId) != null
                     ? " and held stopped; plugin-driven starts are refused until " + NAME //$NON-NLS-1$
-                        + "(action='start')." //$NON-NLS-1$
+                        + ACTION_START_2
                     : "."); //$NON-NLS-1$
         }
         return result.put(McpKeys.MESSAGE, message).toJson();
@@ -517,7 +519,7 @@ public class StandaloneServerTool implements IMcpTool
                     + "processes using it were not inspected. ") //$NON-NLS-1$
             + "It stays held stopped: launch, update_database, run_yaxunit_tests, " //$NON-NLS-1$
             + "build_external_objects and export_configuration_to_file refuse to start it until " //$NON-NLS-1$
-            + NAME + "(action='start').").toJson(); //$NON-NLS-1$
+            + NAME + ACTION_START_2).toJson();
     }
 
     /** The stop preview: what a confirmed stop would end, and what changed (nothing). */
@@ -536,14 +538,14 @@ public class StandaloneServerTool implements IMcpTool
             message = "Preview only - nothing changed. The standalone server is already STOPPED, " //$NON-NLS-1$
                 + "so nothing would end. " + (restart //$NON-NLS-1$
                     ? "With confirm=true it is started." //$NON-NLS-1$
-                    : "With confirm=true it is held stopped until " + NAME + "(action='start')."); //$NON-NLS-1$ //$NON-NLS-2$
+                    : "With confirm=true it is held stopped until " + NAME + ACTION_START_2); //$NON-NLS-1$
         }
         else
         {
             message = "Preview only - nothing was stopped. " + (restart ? "Restarting" : "Stopping") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + " the standalone server ends " + snapshot.whatEnds() + "." //$NON-NLS-1$ //$NON-NLS-2$
                 + (restart ? " It is then started again." //$NON-NLS-1$
-                    : " It then stays held stopped until " + NAME + "(action='start').") //$NON-NLS-1$ //$NON-NLS-2$
+                    : " It then stays held stopped until " + NAME + ACTION_START_2) //$NON-NLS-1$
                 + " Call again with confirm=true to proceed. To reach the infobase without stopping " //$NON-NLS-1$
                 + "the server, connect through it instead: 1cv8 DESIGNER /S " //$NON-NLS-1$
                 + (url == null ? "<server address>\\<infobase>" : url) //$NON-NLS-1$
@@ -594,7 +596,7 @@ public class StandaloneServerTool implements IMcpTool
             + "(ending " + snapshot.whatEnds() + "), but its ibsrv process id could not be read, so " //$NON-NLS-1$ //$NON-NLS-2$
             + "its exit was not verified and it was NOT started again: a second ibsrv could start " //$NON-NLS-1$
             + "while the old one may still hold the file infobase. It stays held stopped. Check " //$NON-NLS-1$
-            + NAME + "(action='status'), then call " + NAME + "(action='start')."), //$NON-NLS-1$ //$NON-NLS-2$
+            + NAME + "(action='status'), then call " + NAME + ACTION_START_2), //$NON-NLS-1$
             request.action, request, application, server);
         snapshot.putInto(result);
         describeServer(result, project, application, server, env, false);
@@ -670,11 +672,7 @@ public class StandaloneServerTool implements IMcpTool
                 stopped.putInto(result);
             }
             describeServer(result, project, application, server, env, true);
-            return result.put(McpKeys.MESSAGE, (already
-                ? "The standalone server was already running under a live launch; nothing was " //$NON-NLS-1$
-                    + "started. "
-                : (restart ? "The standalone server was restarted. " //$NON-NLS-1$
-                    : "The standalone server was started. ")) //$NON-NLS-1$
+            return result.put(McpKeys.MESSAGE, startedOpening(already, restart)
                 + "The stop hold is released, so plugin-driven starts proceed again." //$NON-NLS-1$
                 + (outcome.portsReassigned()
                     ? " EDT moved it to other ports (its configuration was rewritten)." : "")) //$NON-NLS-1$ //$NON-NLS-2$
@@ -711,7 +709,7 @@ public class StandaloneServerTool implements IMcpTool
             else
             {
                 String retry = " It stays held stopped; fix the cause and call " + NAME //$NON-NLS-1$
-                    + "(action='start')."; //$NON-NLS-1$
+                    + ACTION_START_2;
                 result = stopped != null ? ToolResult.errorAfterMutation(text + retry)
                     : ToolResult.error(text + retry);
             }
@@ -723,6 +721,17 @@ public class StandaloneServerTool implements IMcpTool
     }
 
     // ==================== shared rendering ====================
+
+    /** The opening sentence of a start that succeeded: found running, restarted, or started. */
+    private static String startedOpening(boolean already, boolean restart)
+    {
+        if (already)
+        {
+            return "The standalone server was already running under a live launch; nothing was " //$NON-NLS-1$
+                + "started. "; //$NON-NLS-1$
+        }
+        return restart ? "The standalone server was restarted. " : "The standalone server was started. "; //$NON-NLS-1$ //$NON-NLS-2$
+    }
 
     private static ToolResult heldFlag(ToolResult result, IProject project, String applicationId)
     {

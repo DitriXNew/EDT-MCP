@@ -8,10 +8,12 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongPredicate;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.UnaryOperator;
 
 import org.eclipse.core.resources.IProject;
 
@@ -131,7 +133,7 @@ public final class ReadToolExecution
         // that the UI thread runs later, where the thread-local lookup finds no call.
         BooleanSupplier responseDelivered = ExecutingToolCall.capture();
         return dispatchReadTool(projectName, settleProjectName, logContext, read, failureJson,
-            work -> dispatch(work),
+            ReadToolExecution::dispatch,
             (name, budgetMs) -> ProjectStateChecker.awaitSearchScopeReady(name, budgetMs)
                 .getNotReadyProjectNames(),
             () -> HostKind.current() == HostKind.HEADLESS || Windowed.notOnUiThread(),
@@ -175,11 +177,11 @@ public final class ReadToolExecution
         String logContext, Supplier<String> read, Function<Exception, String> failureJson,
         Consumer<Runnable> host, BiFunction<String, Long, List<String>> settle,
         BooleanSupplier mayWait, LongPredicate pause, BooleanSupplier responseDelivered,
-        Function<String, String> evidence)
+        UnaryOperator<String> evidence)
     {
         String settleProject = settleProjectName == null || settleProjectName.isEmpty()
             ? requestedProject : settleProjectName;
-        Function<String, String> scopedEvidence =
+        UnaryOperator<String> scopedEvidence =
             ProjectRestartEvidence.forRead(requestedProject, settleProject, evidence);
         ReadAttempt first = attemptRead(logContext, read, failureJson, host, null, requestedProject, scopedEvidence);
         if (first.restartArtifact == null)
@@ -206,7 +208,7 @@ public final class ReadToolExecution
         }
         // The host may queue the runnable behind a busy UI thread, so the delivered check is
         // repeated inside it, right before the read (the captured probe works on any thread).
-        Function<String, String> retryEvidence = name -> {
+        UnaryOperator<String> retryEvidence = name -> {
             String fresh = scopedEvidence.apply(name);
             return fresh == null && first.lifecycleEvidence != null
                 ? "retained from the first attempt (event age at first attempt): " //$NON-NLS-1$
@@ -245,7 +247,7 @@ public final class ReadToolExecution
 
     private static ReadAttempt attemptRead(String logContext, Supplier<String> read,
         Function<Exception, String> failureJson, Consumer<Runnable> host,
-        BooleanSupplier skipWhen, String settleProject, Function<String, String> evidence)
+        BooleanSupplier skipWhen, String settleProject, UnaryOperator<String> evidence)
     {
         ReadAttempt attempt = new ReadAttempt();
         host.accept(() -> {

@@ -38,6 +38,8 @@ import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Reason;
  */
 public final class ProjectMarkerDiff
 {
+    private static final String MARKERS_OF = "Markers of "; //$NON-NLS-1$
+
     /** At most this many rows in the table, most severe first. */
     public static final int MAX_ROWS = ModuleMarkers.MAX_ROWS;
 
@@ -238,7 +240,7 @@ public final class ProjectMarkerDiff
             catch (WrittenObjectMarkers.ReadTimedOut e)
             {
                 baselineFailure = Reason.VALIDATION_PENDING;
-                Log.info("Markers of " + projectName + " before the change not read in time: " //$NON-NLS-1$ //$NON-NLS-2$
+                Log.info(MARKERS_OF + projectName + " before the change not read in time: " //$NON-NLS-1$
                     + e.getMessage());
             }
             catch (RuntimeException e)
@@ -364,7 +366,7 @@ public final class ProjectMarkerDiff
                 {
                     pending = true;
                     after = null;
-                    Log.info("Markers of " + projectName + " not read in time: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+                    Log.info(MARKERS_OF + projectName + " not read in time: " + e.getMessage()); //$NON-NLS-1$
                     break;
                 }
                 catch (RuntimeException e)
@@ -517,7 +519,7 @@ public final class ProjectMarkerDiff
                 }
                 catch (RuntimeException e)
                 {
-                    Log.info("Markers of " + projectName + " not described: " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+                    Log.info(MARKERS_OF + projectName + " not described: " + e.getMessage()); //$NON-NLS-1$
                 }
             }
             List<Entry> all = new ArrayList<>(sortedEntries);

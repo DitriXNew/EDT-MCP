@@ -480,9 +480,10 @@ public final class StdioBootstrap implements AutoCloseable
                 LaunchFailure failure = launchFailure.get();
                 // What the attach said when it ended; the status at the call's arrival while it has not.
                 boolean said = call.prepared.isDone() && !call.prepared.isCompletedExceptionally();
-                reply = new Reply(call.id, true, McpConstants.NOTHING_RAN,
-                    JsonRpcResponse.toolRefusal(call.id,
-                        failure != null ? failure.message() : said ? call.prepared.join() : call.told));
+                String refusal;
+                if (failure != null) { refusal = failure.message(); }
+                else { refusal = said ? call.prepared.join() : call.told; }
+                reply = new Reply(call.id, true, McpConstants.NOTHING_RAN, JsonRpcResponse.toolRefusal(call.id, refusal));
             }
             // Handed over under the monitor, so the answers of the parked calls keep the order they are settled in.
             if (reply != null) { decide(reply.id()); answerLater(reply); }
@@ -751,8 +752,9 @@ public final class StdioBootstrap implements AutoCloseable
             String tooLarge = answerTooLarge(outcome);
             String error = JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INTERNAL, tooLarge);
             String refusal = toolResult ? JsonRpcResponse.toolRefusal(id, tooLarge) : error;
-            sent = framable(refusal) ? refusal : framable(error) ? error
-                : JsonRpcResponse.errorEnvelope(null, McpConstants.ERROR_INTERNAL, tooLarge);
+            if (framable(refusal)) { sent = refusal; }
+            else if (framable(error)) { sent = error; }
+            else { sent = JsonRpcResponse.errorEnvelope(null, McpConstants.ERROR_INTERNAL, tooLarge); }
         }
         try { send(sent, first); }
         catch (IOException e)

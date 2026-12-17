@@ -35,7 +35,7 @@ final class SpreadsheetJson
         JsonElement element = spec.get(key);
         if (!element.isJsonArray())
         {
-            return null;
+            return null; // NOSONAR null = not a JSON array of objects (caller refuses), absent = empty list
         }
         JsonArray array = element.getAsJsonArray();
         List<JsonObject> result = new ArrayList<>();
@@ -43,7 +43,7 @@ final class SpreadsheetJson
         {
             if (item == null || !item.isJsonObject())
             {
-                return null;
+                return null; // NOSONAR null = not a JSON array of objects (caller refuses), absent = empty list
             }
             result.add(item.getAsJsonObject());
         }

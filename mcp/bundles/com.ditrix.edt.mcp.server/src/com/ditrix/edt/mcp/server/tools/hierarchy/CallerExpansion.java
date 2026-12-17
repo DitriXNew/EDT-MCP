@@ -226,13 +226,8 @@ public final class CallerExpansion
         boolean cutShort = scan.cutShort;
         for (int from = 0; from < candidates.size(); from += CandidateModules.UI_CHUNK_SIZE)
         {
-            if (expired.getAsBoolean())
-            {
-                cutShort = true;
-                break;
-            }
             List<IFile> chunk = candidates.subList(from, Math.min(from + CandidateModules.UI_CHUNK_SIZE, candidates.size()));
-            if (CallerMatching.scanAndPrepareChunk(ctx, chunk, byName, found, diag, expired))
+            if (expired.getAsBoolean() || CallerMatching.scanAndPrepareChunk(ctx, chunk, byName, found, diag, expired))
             {
                 cutShort = true;
                 break;

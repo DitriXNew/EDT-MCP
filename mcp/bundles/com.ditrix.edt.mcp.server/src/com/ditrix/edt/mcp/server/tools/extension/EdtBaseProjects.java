@@ -166,7 +166,7 @@ final class EdtBaseProjects implements BaseProjects
         }
         catch (IOException | RuntimeException e)
         {
-            return null;
+            return null; // NOSONAR null = missing or unreadable, distinct from an empty file
         }
     }
 

@@ -25,6 +25,9 @@ import com.google.gson.JsonObject;
 /** Resolves schema members on detached plans before any schema mutation. */
 final class DcsMemberResolver
 {
+    private static final String MEMBER = "Member '"; //$NON-NLS-1$
+    private static final String AT = "' at '"; //$NON-NLS-1$
+
     private final TypeResolver typeResolver;
     private final DcsPresentationParser.LanguageContext languages;
     private final Version version;
@@ -71,8 +74,15 @@ final class DcsMemberResolver
         String error = resolveCommonMembers(item.members, item.resolved,
             current == null ? null : current.getValueType(), null, path);
         if (error != null) return error;
-        TypeDescription effectiveType = item.members.has(KEY_VALUE_TYPE)
-            ? item.resolved.valueType : current == null ? null : current.getValueType();
+        TypeDescription effectiveType;
+        if (item.members.has(KEY_VALUE_TYPE))
+        {
+            effectiveType = item.resolved.valueType;
+        }
+        else
+        {
+            effectiveType = current == null ? null : current.getValueType();
+        }
         if (item.members.has(KEY_VALUES))
         {
             var values = DcsMemberValues.values(item.members.get(KEY_VALUES), effectiveType,
@@ -117,12 +127,12 @@ final class DcsMemberResolver
         if (members.has(KEY_VALUE_TYPE) && !members.get(KEY_VALUE_TYPE).isJsonNull())
         {
             JsonElement spec = members.get(KEY_VALUE_TYPE);
-            if (!spec.isJsonObject()) return "Member '" + KEY_VALUE_TYPE + "' at '" + path //$NON-NLS-1$ //$NON-NLS-2$
+            if (!spec.isJsonObject()) return MEMBER + KEY_VALUE_TYPE + AT + path
                 + "' must be an object like {types:[{kind:'String'}]}."; //$NON-NLS-1$
-            if (typeResolver == null) return "Member '" + KEY_VALUE_TYPE + "' at '" + path //$NON-NLS-1$ //$NON-NLS-2$
+            if (typeResolver == null) return MEMBER + KEY_VALUE_TYPE + AT + path
                 + "' needs the project type resolver; retry through the dcs tool."; //$NON-NLS-1$
             TypeResolution type = typeResolver.resolve(spec);
-            if (type.error != null) return "Member '" + KEY_VALUE_TYPE + "' at '" + path //$NON-NLS-1$ //$NON-NLS-2$
+            if (type.error != null) return MEMBER + KEY_VALUE_TYPE + AT + path
                 + "' is invalid: " + type.error; //$NON-NLS-1$
             resolved.valueType = type.typeDescription;
         }
@@ -142,7 +152,7 @@ final class DcsMemberResolver
             }
             else if (!appearance.isJsonObject())
             {
-                return "Member '" + KEY_APPEARANCE + "' at '" + path //$NON-NLS-1$ //$NON-NLS-2$
+                return MEMBER + KEY_APPEARANCE + AT + path
                     + "' must be an object of typed appearance keys, or null to clear it."; //$NON-NLS-1$
             }
             else

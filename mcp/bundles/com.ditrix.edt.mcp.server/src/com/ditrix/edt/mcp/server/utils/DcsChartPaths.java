@@ -65,18 +65,19 @@ final class DcsChartPaths
             if (c == '"')
             {
                 current = DcsExpressionReferences.afterStringLiteral(expression, current);
-                continue;
             }
-            if (!Character.isLetterOrDigit(c) && c != '_')
+            else if (!Character.isLetterOrDigit(c) && c != '_')
             {
                 current++;
-                continue;
             }
-            int start = current;
-            current = afterIdentifier(expression, current);
-            if (isCall(expression, current) && AGGREGATES.contains(lower(expression.substring(start, current))))
+            else
             {
-                return true;
+                int start = current;
+                current = afterIdentifier(expression, current);
+                if (isCall(expression, current) && AGGREGATES.contains(lower(expression.substring(start, current))))
+                {
+                    return true;
+                }
             }
         }
         return false;

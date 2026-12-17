@@ -30,10 +30,10 @@ public record ServerInfobaseTarget(String server, String infobase)
         {
             return "infobaseServer and infobaseRef are required together for a server infobase."; //$NON-NLS-1$
         }
-        return validateServerRegistration(server, infobase, file, register, standalone);
+        return validateServerRegistration(server, infobase, register, standalone);
     }
 
-    private static String validateServerRegistration(String server, String infobase, String file,
+    private static String validateServerRegistration(String server, String infobase,
         boolean register, boolean standalone)
     {
         if (!register)

@@ -13,7 +13,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -69,7 +69,7 @@ public final class BranchInfobaseBinding
     }
 
     /** Checks for a branch transition while the caller holds the shared checkout lock. */
-    public static String attachBranchTransitionError(String projectName, Function<String, String> checkoutReloadCheck)
+    public static String attachBranchTransitionError(String projectName, UnaryOperator<String> checkoutReloadCheck)
     {
         if (BranchBindingLock.inFlightAmong(List.of(projectName)) != null)
         {
@@ -187,9 +187,19 @@ public final class BranchInfobaseBinding
                 {
                     Path boundDir = fileDirOf(ib);
                     long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
-                    Boolean same = boundDir == null ? Boolean.FALSE
-                        : remainingMs <= 0 ? null
-                        : probeBounded(probe, targetDir, boundDir, remainingMs);
+                    Boolean same;
+                    if (boundDir == null)
+                    {
+                        same = Boolean.FALSE;
+                    }
+                    else if (remainingMs <= 0)
+                    {
+                        same = null;
+                    }
+                    else
+                    {
+                        same = probeBounded(probe, targetDir, boundDir, remainingMs);
+                    }
                     if (same == null)
                     {
                         unansweredProbe = "'" + targetDir + "' and bound infobase '" + ib.getName() //$NON-NLS-1$ //$NON-NLS-2$

@@ -70,7 +70,11 @@ public final class BslSyntaxDiagnostics
                 return "Module written, but EDT syntax diagnostics are unavailable: " + failure //$NON-NLS-1$
                     + ". Check get_project_errors for this module."; //$NON-NLS-1$
             }
-            return errors.isEmpty() ? null : "Module written, but EDT reports " + errors.size() //$NON-NLS-1$
+            if (errors.isEmpty())
+            {
+                return null;
+            }
+            return "Module written, but EDT reports " + errors.size() //$NON-NLS-1$
                 + (mode == Mode.NEW ? " new syntax error" : " syntax error") //$NON-NLS-1$ //$NON-NLS-2$
                 + (errors.size() == 1 ? "" : "s") //$NON-NLS-1$ //$NON-NLS-2$
                 + (mode == Mode.ALL ? " in the module." : "."); //$NON-NLS-1$ //$NON-NLS-2$
@@ -79,8 +83,16 @@ public final class BslSyntaxDiagnostics
         /** Keep the markdown action response; a YAML flow sequence carries structured positions. */
         public void putFrontMatter(FrontMatter fm)
         {
-            fm.put("syntaxParser", mode == Mode.NONE ? "notChecked" //$NON-NLS-1$ //$NON-NLS-2$
-                : failure == null ? "checked" : "unavailable"); //$NON-NLS-1$ //$NON-NLS-2$
+            String parser;
+            if (mode == Mode.NONE)
+            {
+                parser = "notChecked"; //$NON-NLS-1$
+            }
+            else
+            {
+                parser = failure == null ? "checked" : "unavailable"; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            fm.put("syntaxParser", parser); //$NON-NLS-1$
             if (mode != Mode.NONE && failure == null)
             {
                 fm.putObjectList("syntaxErrors", errors.stream().map(Error::location).toList()); //$NON-NLS-1$

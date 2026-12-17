@@ -67,7 +67,7 @@ final class MetadataBatchRequest
         String expected = params.get(MetadataBatchRunner.KEY_EXPECTED_HASH);
         if (!preview && mismatchedHash(batch, expected, hash))
         {
-            return MetadataBatchAnswers.hashMismatch(batch, expected, hash);
+            return MetadataBatchAnswers.hashMismatch(batch, expected);
         }
         return MetadataBatchJob.submit(env, params, batch, preview, hash, ready.intValue(), waitSeconds.intValue());
     }

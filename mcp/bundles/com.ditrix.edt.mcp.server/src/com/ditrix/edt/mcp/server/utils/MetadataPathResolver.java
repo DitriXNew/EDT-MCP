@@ -14,6 +14,8 @@ package com.ditrix.edt.mcp.server.utils;
  */
 public final class MetadataPathResolver
 {
+    private static final String FORM_FORM = "/Form.form"; //$NON-NLS-1$
+
     private MetadataPathResolver()
     {
         // Utility class
@@ -59,7 +61,7 @@ public final class MetadataPathResolver
             String dirName = resolveMetadataDir(parts[0]);
             if ("CommonForms".equals(dirName)) //$NON-NLS-1$
             {
-                return "src/CommonForms/" + parts[1] + "/Form.form"; //$NON-NLS-1$ //$NON-NLS-2$
+                return "src/CommonForms/" + parts[1] + FORM_FORM; //$NON-NLS-1$
             }
             return null;
         }
@@ -84,7 +86,7 @@ public final class MetadataPathResolver
                 return null;
             }
 
-            return "src/" + dirName + "/" + objectName + "/Forms/" + formName + "/Form.form"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            return "src/" + dirName + "/" + objectName + "/Forms/" + formName + FORM_FORM; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
 
         return null;
@@ -123,7 +125,7 @@ public final class MetadataPathResolver
             }
             path.append('/').append(kind.getEnglish()).append("s/").append(address.ownerParts.get(i + 1)); //$NON-NLS-1$
         }
-        return path.append("/Forms/").append(address.formName).append("/Form.form").toString(); //$NON-NLS-1$ //$NON-NLS-2$
+        return path.append("/Forms/").append(address.formName).append(FORM_FORM).toString(); //$NON-NLS-1$
     }
 
     /**

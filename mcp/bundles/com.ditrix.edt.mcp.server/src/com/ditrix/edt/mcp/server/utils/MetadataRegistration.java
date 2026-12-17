@@ -24,8 +24,11 @@ public final class MetadataRegistration
         if (projectName == null || file == null || container == null || fqn == null)
             return State.UNVERIFIABLE;
         Element root = readRoot(projectName, file, container);
-        return root == null ? State.UNVERIFIABLE
-            : containsRegistration(root, container, fqn) ? State.PRESENT : State.ABSENT;
+        if (root == null)
+        {
+            return State.UNVERIFIABLE;
+        }
+        return containsRegistration(root, container, fqn) ? State.PRESENT : State.ABSENT;
     }
 
     public static boolean verifyRename(String projectName, String oldFqn, String newFqn)
@@ -104,20 +107,27 @@ public final class MetadataRegistration
         Element current = root;
         var classifier = MdClassPackage.eINSTANCE.getEClassifier(elementName(root));
         EClass ownerType = classifier instanceof EClass ? (EClass)classifier : null;
-        String addressedPrefix = registeringContainer;
+        StringBuilder addressed = new StringBuilder().append(registeringContainer);
         for (int i = 0; i < remainder.length; i += 2)
         {
             // Subsystem registration is a reference, outside the generic containment-kind map.
             boolean subsystem = SubsystemUtils.isSubsystemTypeToken(remainder[i]);
             EReference reference = MetadataNodeResolver.childFeature(ownerType, remainder[i]);
-            String feature = subsystem ? "subsystems" //$NON-NLS-1$
-                : reference == null ? null : reference.getName();
+            String feature;
+            if (subsystem)
+            {
+                feature = "subsystems"; //$NON-NLS-1$
+            }
+            else
+            {
+                feature = reference == null ? null : reference.getName();
+            }
             if (feature == null)
             {
                 return false;
             }
             String name = remainder[i + 1];
-            addressedPrefix += "." + remainder[i] + "." + name; //$NON-NLS-1$ //$NON-NLS-2$
+            String addressedPrefix = addressed.append('.').append(remainder[i]).append('.').append(name).toString();
             Element match = null;
             for (Element candidate : directChildren(current, feature))
             {

@@ -39,8 +39,19 @@ final class DcsSettingsCollections
         String settingsAddress = child(rootFqn, settingsFeature);
         if (DcsReadNode.isStructureKind(type))
         {
-            String className = "grouping".equals(type) ? "DataCompositionGroup" //$NON-NLS-1$ //$NON-NLS-2$
-                : "table".equals(type) ? "DataCompositionTable" : "DataCompositionChart"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String className;
+            if ("grouping".equals(type)) //$NON-NLS-1$
+            {
+                className = "DataCompositionGroup"; //$NON-NLS-1$
+            }
+            else if ("table".equals(type)) //$NON-NLS-1$
+            {
+                className = "DataCompositionTable"; //$NON-NLS-1$
+            }
+            else
+            {
+                className = "DataCompositionChart"; //$NON-NLS-1$
+            }
             List<NodeRef> matches = new ArrayList<>();
             collectByClass(settings, settingsAddress, className, matches);
             return CollectionRef.success(child(settingsAddress, FEATURE_ITEMS), matches);
@@ -145,8 +156,19 @@ final class DcsSettingsCollections
 
     static CollectionRef unsupportedCollection(String rootFqn, String type, TargetKind kind)
     {
-        String rootType = kind == TargetKind.DYNAMIC_LIST ? TYPE_DYNAMIC_LIST
-            : kind == TargetKind.FORM ? "form conditional-appearance" : TYPE_SCHEMA; //$NON-NLS-1$
+        String rootType;
+        if (kind == TargetKind.DYNAMIC_LIST)
+        {
+            rootType = TYPE_DYNAMIC_LIST;
+        }
+        else if (kind == TargetKind.FORM)
+        {
+            rootType = "form conditional-appearance"; //$NON-NLS-1$
+        }
+        else
+        {
+            rootType = TYPE_SCHEMA;
+        }
         return CollectionRef.failure("Type '" + type + "' is not a collection on " + rootType //$NON-NLS-1$ //$NON-NLS-2$
             + " root '" + rootFqn + "'. Use a compatible type or pass an fqn pointer to a specific node; " //$NON-NLS-1$ //$NON-NLS-2$
             + "call get_tool_guide('dcs') for the address/type map."); //$NON-NLS-1$

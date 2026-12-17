@@ -213,9 +213,20 @@ public final class InfobaseBindings
         var pending = new ArrayList<Object>();
         String changedId = text(json, "applicationId"); //$NON-NLS-1$
         defaults.forEach((project, id) -> {
-            String expected = isDeletionTarget(json, projectName, project.getName(), id, deleting) ? null
-                : setDefault && json.get("success").getAsBoolean() //$NON-NLS-1$
-                    && projectName.equals(project.getName()) && changedId != null ? changedId : id;
+            String expected;
+            if (isDeletionTarget(json, projectName, project.getName(), id, deleting))
+            {
+                expected = null;
+            }
+            else if (setDefault && json.get("success").getAsBoolean() //$NON-NLS-1$
+                && projectName.equals(project.getName()) && changedId != null)
+            {
+                expected = changedId;
+            }
+            else
+            {
+                expected = id;
+            }
             pending.add(binding(project.getName(), "defaultApplicationId", expected)); //$NON-NLS-1$
         });
         launches.forEach((configuration, before) -> {
@@ -242,16 +253,18 @@ public final class InfobaseBindings
             return unverified(json, projectName, setDefault, deleting);
         }
         var completed = new AtomicReference<String>();
-        try (var admission = new CredentialWriteControl())
+        var admission = new CredentialWriteControl();
+        BoundedJob.Result recovered;
+        try (admission)
         {
-            var recovered = BoundedJob.runWithCancellation("Restore EDT application bindings", //$NON-NLS-1$
+            recovered = BoundedJob.runWithCancellation("Restore EDT application bindings", //$NON-NLS-1$
                 ApplicationSupport.LOOKUP_TIMEOUT_MS, monitor ->
                     completed.set(restore(json, projectName, setDefault, deleting, admission)), admission::close);
-            admission.close();
-            if (recovered.isSuccess() && !admission.writeInProgress() && completed.get() != null)
-            {
-                return completed.get();
-            }
+        }
+        // Admission is closed before a pending write is read.
+        if (recovered.isSuccess() && !admission.writeInProgress() && completed.get() != null)
+        {
+            return completed.get();
         }
         return unverified(json, projectName, setDefault, deleting);
     }
@@ -540,13 +553,13 @@ public final class InfobaseBindings
     @FunctionalInterface
     private interface BindingWrite
     {
-        void run() throws Exception;
+        void run() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     @FunctionalInterface
     private interface BindingRead
     {
-        String read() throws Exception;
+        String read() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     private static Map<String, Object> failedBinding(Map<String, Object> binding, Exception failure,

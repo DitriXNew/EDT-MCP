@@ -92,8 +92,9 @@ final class CommandSectionView
         for (Item item : resolvedItems)
         {
             String visible = item.visibility.common ? "yes" : "no"; //$NON-NLS-1$ //$NON-NLS-2$
+            String origin = item.own ? "extension" : "base"; //$NON-NLS-1$ //$NON-NLS-2$
             sb.append(extensionView
-                ? MarkdownUtils.tableRow(String.valueOf(n++), item.fqn, item.own ? "extension" : "base", //$NON-NLS-1$ //$NON-NLS-2$
+                ? MarkdownUtils.tableRow(String.valueOf(n++), item.fqn, origin,
                     visible, roleCell(item.visibility), customizedCell(section, item))
                 : MarkdownUtils.tableRow(String.valueOf(n++), item.fqn, visible, roleCell(item.visibility),
                     customizedCell(section, item)));

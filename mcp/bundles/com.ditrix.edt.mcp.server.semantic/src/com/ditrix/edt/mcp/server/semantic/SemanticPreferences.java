@@ -64,7 +64,7 @@ final class SemanticPreferences {
         return values;
     }
     static SemanticSettings settings(Preferences prefs, Map<String, String> env,
-        java.util.function.Function<String, String> properties, int cores) {
+        java.util.function.UnaryOperator<String> properties, int cores) {
         return SemanticSettings.from(env, properties, explicit(load(prefs)), cores);
     }
     static void save(Preferences prefs, Map<String, String> values) throws org.osgi.service.prefs.BackingStoreException {

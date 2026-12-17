@@ -57,12 +57,26 @@ final class DcsSettingsValueWriter
     {
         if (raw != null && raw.isJsonPrimitive())
         {
-            String kind = expected instanceof BooleanValue ? "boolean" //$NON-NLS-1$
-                : expected instanceof NumberValue ? "number" //$NON-NLS-1$
-                : expected instanceof DateValue ? "date" : "string"; //$NON-NLS-1$ //$NON-NLS-2$
+            String kind;
+            if (expected instanceof BooleanValue)
+            {
+                kind = "boolean"; //$NON-NLS-1$
+            }
+            else if (expected instanceof NumberValue)
+            {
+                kind = "number"; //$NON-NLS-1$
+            }
+            else if (expected instanceof DateValue)
+            {
+                kind = "date"; //$NON-NLS-1$
+            }
+            else
+            {
+                kind = "string"; //$NON-NLS-1$
+            }
             JsonObject spec = new JsonObject();
-            spec.addProperty(KEY_KIND, kind);
-            spec.add("value", raw); //$NON-NLS-1$
+            spec.addProperty(ScalarValueCodec.KEY_KIND, kind);
+            spec.add(ScalarValueCodec.KEY_VALUE, raw);
             raw = spec;
         }
         ValueResult value = value(raw, path);
@@ -98,17 +112,18 @@ final class DcsSettingsValueWriter
                 + "' must be an object with 'kind' and 'value'."); //$NON-NLS-1$
         }
         JsonObject object = element.getAsJsonObject();
-        String members = JsonUtils.unknownMemberError(object, path, KEY_KIND, "value"); //$NON-NLS-1$
+        String members = JsonUtils.unknownMemberError(object, path, ScalarValueCodec.KEY_KIND,
+            ScalarValueCodec.KEY_VALUE);
         if (members != null)
         {
             return ValueResult.failure(members);
         }
-        String kind = requiredString(object, KEY_KIND, path);
+        String kind = requiredString(object, ScalarValueCodec.KEY_KIND, path);
         if (parseScratch().stringError != null)
         {
             return ValueResult.failure(parseScratch().stringError);
         }
-        JsonElement raw = object.get("value"); //$NON-NLS-1$
+        JsonElement raw = object.get(ScalarValueCodec.KEY_VALUE);
         try
         {
             if (isScalar(kind)) return ValueResult.success(ScalarValueCodec.parse(object, path));

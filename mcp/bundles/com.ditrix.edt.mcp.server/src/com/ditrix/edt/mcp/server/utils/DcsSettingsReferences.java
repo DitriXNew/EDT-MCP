@@ -89,12 +89,14 @@ final class DcsSettingsReferences
             String name = existingVariant.getName();
             if (name == null || name.isEmpty()) continue;
             List<Integer> matches = DcsVariantTargets.findVariants(retainedVariants, name);
-            if (matches.size() != 1) continue;
-            List<String> segments = new ArrayList<>(Arrays.asList("variants", name, "settings")); //$NON-NLS-1$ //$NON-NLS-2$
-            String settingsAddress = DcsAddress.render(rootFqn, segments);
-            error = omittedUserFieldReferenceError(existingVariant.getSettings(),
-                retainedVariants.get(matches.get(0).intValue()).getSettings(), settingsAddress);
-            if (error != null) return error;
+            if (matches.size() == 1)
+            {
+                List<String> segments = new ArrayList<>(Arrays.asList("variants", name, "settings")); //$NON-NLS-1$ //$NON-NLS-2$
+                String settingsAddress = DcsAddress.render(rootFqn, segments);
+                error = omittedUserFieldReferenceError(existingVariant.getSettings(),
+                    retainedVariants.get(matches.get(0).intValue()).getSettings(), settingsAddress);
+                if (error != null) return error;
+            }
         }
         return null;
     }

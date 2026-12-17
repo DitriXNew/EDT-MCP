@@ -21,6 +21,12 @@ import com.ditrix.edt.mcp.server.tools.semantic.SemanticToolSupport;
 
 public class SemanticSearchTool implements IMcpTool
 {
+    private static final String PROJECTS = "projects";
+    private static final String QUERY = "query";
+    private static final String MODULE_KINDS = "moduleKinds";
+    private static final String VISIBILITY = "visibility";
+    private static final String SOURCES = "sources";
+
     public static final String NAME = "semantic_search";
     private static final int DEFAULT_TOP = 20;
     private static final int MAX_LIMIT = 50;
@@ -42,13 +48,13 @@ public class SemanticSearchTool implements IMcpTool
     @Override public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .property("projects", "Limit hits to these projects; omit to search the whole workspace.", Map.of("type", "array", "items", Map.of("type", "string")))
-            .stringProperty("query", "Natural language or identifier.", true)
-            .property("moduleKinds", "Methods only; defaults to indexed scope.", SemanticToolSupport.enumArray(ModuleKind.class))
-            .enumProperty("visibility", "Methods only; defaults to exported.", "publicApi", "internalApi", "exported", "all")
+            .property(PROJECTS, "Limit hits to these projects; omit to search the whole workspace.", Map.of("type", "array", "items", Map.of("type", "string")))
+            .stringProperty(QUERY, "Natural language or identifier.", true)
+            .property(MODULE_KINDS, "Methods only; defaults to indexed scope.", SemanticToolSupport.enumArray(ModuleKind.class))
+            .enumProperty(VISIBILITY, "Methods only; defaults to exported.", "publicApi", "internalApi", "exported", "all")
             .booleanProperty("includeDeprecated", "Include deprecated methods (default true).")
             .booleanProperty("hybrid", "Also rank by the query's words when it is in the code language (default false: by meaning only).")
-            .property("sources", "Defaults to all three sources.", SemanticToolSupport.enumArray(Source.class))
+            .property(SOURCES, "Defaults to all three sources.", SemanticToolSupport.enumArray(Source.class))
             .integerProperty("top", "How many best-ranked candidates to return besides exact-name matches (default 20, maximum 100).")
             .integerProperty(McpKeys.LIMIT, "Page size (default top, maximum 50).")
             .integerProperty("offset", "Number of hits to skip (default 0).")
@@ -57,22 +63,22 @@ public class SemanticSearchTool implements IMcpTool
 
     @Override public String execute(Map<String, String> params)
     {
-        var required = JsonUtils.requireArgument(params, "query", ". Provide natural language or an identifier.");
+        var required = JsonUtils.requireArgument(params, QUERY, ". Provide natural language or an identifier.");
         if (required != null) { return required; }
         SearchRequest request;
         try {
-            var projects = projects(params.get("projects"));
-            String query = JsonUtils.extractStringArgument(params, "query");
+            var projects = projects(params.get(PROJECTS));
+            String query = JsonUtils.extractStringArgument(params, QUERY);
             if (query.isBlank()) { throw new IllegalArgumentException("query is blank; provide natural language or an identifier."); }
-            var kinds = SemanticToolSupport.enumValues(ModuleKind.class, "moduleKinds",
-                JsonArrayArguments.extractArrayArgument(params, "moduleKinds"), Set.of());
-            String visibility = JsonUtils.extractStringArgument(params, "visibility");
+            var kinds = SemanticToolSupport.enumValues(ModuleKind.class, MODULE_KINDS,
+                JsonArrayArguments.extractArrayArgument(params, MODULE_KINDS), Set.of());
+            String visibility = JsonUtils.extractStringArgument(params, VISIBILITY);
             var scope = visibility == null ? Visibility.exported
-                : SemanticToolSupport.enumValue(Visibility.class, "visibility", visibility);
+                : SemanticToolSupport.enumValue(Visibility.class, VISIBILITY, visibility);
             boolean deprecated = JsonUtils.extractBooleanArgument(params, "includeDeprecated", true, true);
             boolean hybrid = JsonUtils.extractBooleanArgument(params, "hybrid", false, true);
-            var sources = SemanticToolSupport.enumValues(Source.class, "sources",
-                JsonArrayArguments.extractArrayArgument(params, "sources"), EnumSet.allOf(Source.class));
+            var sources = SemanticToolSupport.enumValues(Source.class, SOURCES,
+                JsonArrayArguments.extractArrayArgument(params, SOURCES), EnumSet.allOf(Source.class));
             if (sources.isEmpty()) { throw new IllegalArgumentException("sources is empty; select at least one source."); }
             int top = JsonNumbers.extractStrictInt(params, "top", DEFAULT_TOP, 1, SemanticSearchService.MAX_TOP);
             String rawLimit = JsonUtils.extractStringArgument(params, McpKeys.LIMIT);
@@ -108,7 +114,7 @@ public class SemanticSearchTool implements IMcpTool
         try {
             if (!raw.stripLeading().startsWith("[")) {
                 if (raw.stripLeading().startsWith("{") || raw.isBlank()) { throw new IllegalArgumentException(); }
-                var names = JsonArrayArguments.extractArrayArgument(Map.of("projects", raw), "projects");
+                var names = JsonArrayArguments.extractArrayArgument(Map.of(PROJECTS, raw), PROJECTS);
                 if (names == null || names.isEmpty() || raw.split(",", -1).length != names.size()) { throw new IllegalArgumentException(); }
                 return Set.copyOf(names);
             }
@@ -169,12 +175,20 @@ public class SemanticSearchTool implements IMcpTool
                 title = "scenario: " + test.feature() + " > " + test.scenario() + " tags=" + test.tags()
                     + "; steps are not indexed: read the file at these lines";
             }
-            Float similarity = hit instanceof DocumentationHit doc ? doc.similarity()
-                : hit instanceof TestHit test ? test.similarity() : null;
-            String match = hit instanceof DocumentationHit doc ? doc.match() : hit instanceof TestHit test ? test.match() : null;
-            String evidence = match == null ? "" : match + (similarity == null ? "" : "; ");
+            Float similarity = null;
+            String match = null;
+            if (hit instanceof DocumentationHit doc) {
+                similarity = doc.similarity();
+                match = doc.match();
+            } else if (hit instanceof TestHit test) {
+                similarity = test.similarity();
+                match = test.match();
+            }
+            String separator = similarity == null ? "" : "; "; //$NON-NLS-1$ //$NON-NLS-2$
+            String score = similarity == null ? "" : "KNN score: " + similarity; //$NON-NLS-1$ //$NON-NLS-2$
+            String evidence = match == null ? "" : match + separator; //$NON-NLS-1$
             String text = match == null && similarity == null ? hit.text()
-                : evidence + (similarity == null ? "" : "KNN score: " + similarity) + "\n" + hit.text();
+                : evidence + score + "\n" + hit.text(); //$NON-NLS-1$
             out.append(MarkdownUtils.tableRow(hit.source().name(), location.projectName(), location.path(),
                 location.startLine() + "-" + location.endLine(), title, text));
         }

@@ -37,9 +37,11 @@ final class FormModelCommandChecks
             {
                 findings.add(new Finding(SEVERITY_ERROR, CODE_EMPTY_COMMAND_ACTION, address,
                     "This command has an action but names no BSL procedure to run.")); //$NON-NLS-1$
-                continue;
             }
-            checkActionHandlerNames(action, address, findings);
+            else
+            {
+                checkActionHandlerNames(action, address, findings);
+            }
         }
     }
 

@@ -160,7 +160,7 @@ public final class CandidateModules
             srcFolder.accept(res -> {
                 if (expired.getAsBoolean())
                 {
-                    // Returning false only prunes this subtree, so the visitor keeps being called;
+                    // Returning false only prunes this subtree, so the visitor keeps being called, and
                     // the flag is what makes the shortfall visible to the caller.
                     scan.cutShort = true;
                     return false;
@@ -254,8 +254,11 @@ public final class CandidateModules
             String[] read = new String[1];
             inReadScope.accept(() -> read[0] = reader.apply(file));
             String text = read[0];
-            return text == null ? PREFILTER_UNREADABLE
-                : mentions.test(text) ? PREFILTER_MENTIONS : PREFILTER_NO_MENTION;
+            if (text == null)
+            {
+                return PREFILTER_UNREADABLE;
+            }
+            return mentions.test(text) ? PREFILTER_MENTIONS : PREFILTER_NO_MENTION;
         }, expired, threads, "MCP-callers-prefilter", //$NON-NLS-1$
             (i, verdict) -> {
                 // Threads stop mid-batch at different points; keep the examined files a prefix.

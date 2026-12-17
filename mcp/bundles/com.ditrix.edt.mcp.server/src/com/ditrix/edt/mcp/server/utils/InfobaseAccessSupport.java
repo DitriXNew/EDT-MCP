@@ -187,7 +187,7 @@ public final class InfobaseAccessSupport
          * @throws Exception any operation failure captured by {@link BoundedJob}
          */
         void run(Consumer<T> publish, Runnable writeCommitted, CredentialWriteControl writeAllowed)
-            throws Exception;
+            throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /** Bounded Job outcome plus the result and write-boundary snapshots visible at its deadline. */
@@ -569,6 +569,40 @@ public final class InfobaseAccessSupport
     }
 
     /**
+     * Writes the settings while holding the caller's write permission, if any.
+     *
+     * @return the failure to answer with, or {@code null} when the settings were written
+     */
+    private static StoreResult writeSettings(InfobaseReference ref, InfobaseAccess access,
+            IInfobaseAccessManager manager, String requestedUser, String requestedPassword,
+            Runnable writeCommitted, CredentialWriteControl.Permit permit)
+    {
+        try (permit)
+        {
+            manager.updateSettings(ref, new InfobaseAccessSettings(access,
+                requestedUser, requestedPassword, "")); //$NON-NLS-1$
+            if (writeCommitted != null)
+            {
+                writeCommitted.run();
+            }
+        }
+        catch (Exception e) // NOSONAR a StorageException (secure-storage) or CoreException must surface
+        {
+            String diagnostic = scrubCredentialText(
+                PlatformFailures.describeWithRootCause(e), requestedPassword);
+            String message = "Failed to store infobase access settings: " //$NON-NLS-1$
+                + diagnostic;
+            // Keep the platform diagnosis, cause chain and original stack frames in the EDT
+            // log. A scrubbed copy is attached because logging the original throwable would
+            // render its unsanitized messages again after the log line itself was scrubbed.
+            Log.error("set credentials: updateSettings failed: " //$NON-NLS-1$
+                + diagnostic, scrubCredentialFailureForLog(e, requestedPassword));
+            return StoreResult.failed(message, ref);
+        }
+        return null;
+    }
+
+    /**
      * Core write/read-back path. The deadline permission check and {@code updateSettings} share the
      * same infobase-keyed critical section as every other credentials write.
      */
@@ -592,27 +626,11 @@ public final class InfobaseAccessSupport
                     return StoreResult.failed(
                         "Credential storage was cancelled before the settings write.", ref); //$NON-NLS-1$
                 }
-                try (permit)
+                StoreResult writeFailure = writeSettings(ref, access, manager, requestedUser,
+                    requestedPassword, writeCommitted, permit);
+                if (writeFailure != null)
                 {
-                    manager.updateSettings(ref, new InfobaseAccessSettings(access,
-                        requestedUser, requestedPassword, "")); //$NON-NLS-1$
-                    if (writeCommitted != null)
-                    {
-                        writeCommitted.run();
-                    }
-                }
-                catch (Exception e) // NOSONAR a StorageException (secure-storage) or CoreException must surface
-                {
-                    String diagnostic = scrubCredentialText(
-                        PlatformFailures.describeWithRootCause(e), requestedPassword);
-                    String message = "Failed to store infobase access settings: " //$NON-NLS-1$
-                        + diagnostic;
-                    // Keep the platform diagnosis, cause chain and original stack frames in the EDT
-                    // log. A scrubbed copy is attached because logging the original throwable would
-                    // render its unsanitized messages again after the log line itself was scrubbed.
-                    Log.error("set credentials: updateSettings failed: " //$NON-NLS-1$
-                        + diagnostic, scrubCredentialFailureForLog(e, requestedPassword));
-                    return StoreResult.failed(message, ref);
+                    return writeFailure;
                 }
             }
             catch (InfobaseMutationCoordinator.Unavailable unavailable)
@@ -768,14 +786,14 @@ public final class InfobaseAccessSupport
     @FunctionalInterface
     public interface CredentialWrite
     {
-        void run(InfobaseReference reference) throws Exception;
+        void run(InfobaseReference reference) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /** Validate state and execute the mutation in the same caller-owned critical section. */
     @FunctionalInterface
     public interface CredentialWriteGuard
     {
-        void run(CredentialWrite write) throws Exception;
+        void run(CredentialWrite write) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /** Clears this reference's settings, after any in-flight bounded store write. */

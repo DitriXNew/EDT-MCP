@@ -148,8 +148,19 @@ public final class ControlledMetadataProperties
         TypeDescription nativeType = (TypeDescription)owner.eGet(BASIC_FEATURE_TYPE);
         String extensionText = AdoptedTypeCell.typeExtensionText(owner.getExtension(), BASIC_FEATURE_TYPE);
         boolean nativeChecked = !multiState && AdoptedPropertyRouter.stateOf(owner, BASIC_FEATURE_TYPE) == MdPropertyState.CHECKED;
-        String controlled = extensionText != null ? extensionText : nativeChecked
-            ? MetadataTypeLabels.formatTypeDescription(nativeType) + " (Checked)" : AdoptedTypeCell.NOT_STORED;
+        String controlled;
+        if (extensionText != null)
+        {
+            controlled = extensionText;
+        }
+        else if (nativeChecked)
+        {
+            controlled = MetadataTypeLabels.formatTypeDescription(nativeType) + " (Checked)"; //$NON-NLS-1$
+        }
+        else
+        {
+            controlled = AdoptedTypeCell.NOT_STORED;
+        }
         boolean refreshable = version != null && (multiState || nativeChecked
             || version.isGreaterThan(Version.V8_3_17)
                 && AdoptedStatePolicy.levelOf(owner.eClass(), version) != AdoptedPropertyRouter.Level.ONE_STATUS_ONLY);
@@ -173,8 +184,15 @@ public final class ControlledMetadataProperties
         {
             return new Row("type", control.text() + " (" + stored.detail + ")", baseText, Status.UNAVAILABLE, false);
         }
-        Status status = !control.nativeChecked() && stored.typeNames.isEmpty() ? Status.UNCHECKED
-            : matches(stored, source, control.multiState()) ? Status.MATCH : Status.MISMATCH;
+        Status status;
+        if (!control.nativeChecked() && stored.typeNames.isEmpty())
+        {
+            status = Status.UNCHECKED;
+        }
+        else
+        {
+            status = matches(stored, source, control.multiState()) ? Status.MATCH : Status.MISMATCH;
+        }
         return new Row("type", control.text(), baseText, status, control.refreshable());
     }
 

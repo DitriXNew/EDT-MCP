@@ -44,7 +44,11 @@ final class DcsTargetReferences
 
     static IBmObject topObject(IBmObject object)
     {
-        return object == null ? null : object.bmIsTop() ? object : object.bmGetTopObject();
+        if (object == null)
+        {
+            return null;
+        }
+        return object.bmIsTop() ? object : object.bmGetTopObject();
     }
 
     /**

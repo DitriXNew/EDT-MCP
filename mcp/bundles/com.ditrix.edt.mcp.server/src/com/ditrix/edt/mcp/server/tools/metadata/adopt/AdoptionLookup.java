@@ -27,13 +27,15 @@ import org.eclipse.emf.ecore.util.EcoreUtil;
 
 public final class AdoptionLookup
 {
+    private static final String PREPARE_METADATA_WRITE = "Prepare metadata write"; //$NON-NLS-1$
+
     private AdoptionLookup() { }
 
     public static boolean isAdoptedInModel(IBmModel model, IModelObjectAdopter adopter, EObject source,
         String sourceFqn, IExtensionProject target)
     {
         IProject base = HostKind.current() == HostKind.HEADLESS ? target.getParentProject() : null;
-        return ReadToolExecution.readOnHost(base, "Prepare metadata write", () -> BmTransactions.read(model,
+        return ReadToolExecution.readOnHost(base, PREPARE_METADATA_WRITE, () -> BmTransactions.read(model,
             "adopt_metadata_object: inspect adoption", (tx, monitor) -> adopter.isAdopted(sourceInRead(target.getParentProject(), sourceFqn, source), target))); //$NON-NLS-1$
     }
 
@@ -73,9 +75,12 @@ public final class AdoptionLookup
 
     public static EObject sourceForWrite(EObject original, MetadataScope scope, String fqn)
     {
-        return HostKind.current() == HostKind.HEADLESS
-            ? scope.project() == null ? MetadataNodeResolver.resolveAddress(scope, fqn, YO_FALLBACK)
-                : sourceInRead(scope.project(), fqn, original) : original;
+        if (HostKind.current() != HostKind.HEADLESS)
+        {
+            return original;
+        }
+        return scope.project() == null ? MetadataNodeResolver.resolveAddress(scope, fqn, YO_FALLBACK)
+            : sourceInRead(scope.project(), fqn, original);
     }
 
     public static EObject sourceInRead(IProject base, String fqn, EObject windowed)
@@ -88,6 +93,6 @@ public final class AdoptionLookup
     public static <T> T readAdoptionLookup(IExtensionProject target, java.util.function.Supplier<T> lookup)
     {
         IProject base = HostKind.current() == HostKind.HEADLESS ? target.getParentProject() : null;
-        return ReadToolExecution.readOnHost(base, "Prepare metadata write", () -> ReadToolExecution.readOnHost(target.getProject(), "Prepare metadata write", lookup));
+        return ReadToolExecution.readOnHost(base, PREPARE_METADATA_WRITE, () -> ReadToolExecution.readOnHost(target.getProject(), PREPARE_METADATA_WRITE, lookup));
     }
 }

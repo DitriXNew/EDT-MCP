@@ -235,35 +235,35 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
             outcome = BackgroundOutcome.fromResponse(response);
             if (entry != null && entry.isInterrupted())
             {
-                updateBackgroundOutcome(entry, outcome);
+                updateBackgroundOutcome();
             }
         }
-    }
 
-    private void updateBackgroundOutcome(McpCallRecord entry, BackgroundOutcome outcome)
-    {
-        McpCallRecord updated = entry.withBackgroundOutcome(outcome);
-        synchronized (bufferLock)
+        private void updateBackgroundOutcome()
         {
-            List<McpCallRecord> rows = new ArrayList<>(buffer);
-            int index = rows.indexOf(entry);
-            if (index < 0)
+            McpCallRecord updated = entry.withBackgroundOutcome(outcome);
+            synchronized (bufferLock)
             {
-                return; // Cleared or evicted rows must not reappear on completion.
+                List<McpCallRecord> rows = new ArrayList<>(buffer);
+                int index = rows.indexOf(entry);
+                if (index < 0)
+                {
+                    return; // Cleared or evicted rows must not reappear on completion.
+                }
+                rows.set(index, updated);
+                buffer.clear();
+                buffer.addAll(rows);
             }
-            rows.set(index, updated);
-            buffer.clear();
-            buffer.addAll(rows);
-        }
-        for (HistoryListener listener : listeners)
-        {
-            try
+            for (HistoryListener listener : listeners)
             {
-                listener.onUpdate(updated);
-            }
-            catch (RuntimeException ignored)
-            {
-                // Metadata updates must not disturb the completed operation.
+                try
+                {
+                    listener.onUpdate(updated);
+                }
+                catch (RuntimeException ignored)
+                {
+                    // Metadata updates must not disturb the completed operation.
+                }
             }
         }
     }

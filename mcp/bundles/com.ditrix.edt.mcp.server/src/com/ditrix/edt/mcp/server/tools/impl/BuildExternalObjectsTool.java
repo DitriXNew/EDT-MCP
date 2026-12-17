@@ -727,7 +727,7 @@ public class BuildExternalObjectsTool implements IMcpTool
                     // Entered: the native job may still be dumping; only its own end may release the hold.
                     hold.handOff();
                 }
-                return unobserved(bc, t, System.currentTimeMillis() - buildStartMs);
+                return unobserved(bc, t);
             }
             return buildResponse(bc, System.currentTimeMillis() - buildStartMs);
         }
@@ -882,7 +882,7 @@ public class BuildExternalObjectsTool implements IMcpTool
      * Scheduling or observing the native job failed. The caller closed the entry gate first: a body that has
      * not entered never will, so that case is a no-run; an entered body leaves the outcome unknown.
      */
-    private static String unobserved(BuildContext bc, Throwable failure, long elapsedMs)
+    private static String unobserved(BuildContext bc, Throwable failure)
     {
         if (!bc.isEntered())
         {
@@ -1184,11 +1184,16 @@ public class BuildExternalObjectsTool implements IMcpTool
     {
         if (!notBuilt.isEmpty())
         {
-            message += bc.fatal.get() != null
-                ? " Not attempted after the failure: " + notBuilt + "." //$NON-NLS-1$ //$NON-NLS-2$
-                : " A stop was requested between objects (" //$NON-NLS-1$
+            if (bc.fatal.get() != null)
+            {
+                message += " Not attempted after the failure: " + notBuilt + "."; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            else
+            {
+                message += " A stop was requested between objects (" //$NON-NLS-1$
                     + (bc.stopReason != null ? bc.stopReason : "the build was stopped") //$NON-NLS-1$
                     + "); skipped: " + notBuilt + "."; //$NON-NLS-1$ //$NON-NLS-2$
+            }
         }
         message += stampExportNote(bc, results);
         ToolResult tr = bc.mutationCommitted.get() ? ToolResult.errorAfterMutation(message)

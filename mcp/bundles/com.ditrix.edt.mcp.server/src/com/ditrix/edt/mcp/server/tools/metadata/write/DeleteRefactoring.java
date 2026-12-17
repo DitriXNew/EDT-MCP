@@ -89,11 +89,7 @@ final class DeleteRefactoring
             // and the deleted object's own file was never this call's to queue.
             String exportLag = new DeleteRegistration(service).submitContainerExport(project, containerFqn)
                 ? "" //$NON-NLS-1$
-                : " The .mdo export of " //$NON-NLS-1$
-                    + (containerFqn == null || containerFqn.isEmpty()
-                        ? "the object that registers it" : "'" + containerFqn + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + " could not be queued by this call, so that file may still list the deleted " //$NON-NLS-1$
-                    + "node; re-check it before relying on it."; //$NON-NLS-1$
+                : exportLagNote(containerFqn);
             ToolResult result = ToolResult.success()
                 .put(McpKeys.ACTION, DeleteMetadataService.VAL_EXECUTED)
                 .put("fqn", MetadataTypeUtils.toCanonicalEnglishFqn(fqn)) //$NON-NLS-1$
@@ -141,5 +137,15 @@ final class DeleteRefactoring
                 result.put(KEY_REGISTRATION_TARGET, registrationFqn);
             }
         }
+    }
+
+    /** The answer's note that the container's {@code .mdo} export could not be queued by this call. */
+    private static String exportLagNote(String containerFqn)
+    {
+        String container = containerFqn == null || containerFqn.isEmpty()
+            ? "the object that registers it" : "'" + containerFqn + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return " The .mdo export of " + container //$NON-NLS-1$
+            + " could not be queued by this call, so that file may still list the deleted " //$NON-NLS-1$
+            + "node; re-check it before relying on it."; //$NON-NLS-1$
     }
 }

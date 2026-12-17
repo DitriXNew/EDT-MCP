@@ -34,6 +34,11 @@ import org.eclipse.core.resources.IProject;
 /** Previewed, native EDT cloning of one configuration top object. */
 public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
 {
+    private static final String NEW_NAME = "newName";
+    private static final String CONFIRM = "confirm";
+    private static final String EXPECTED_HASH = "expectedHash";
+    private static final String TRANSFER = "transfer";
+
     public static final String NAME = "clone_metadata_object";
 
     /** The optional destination project of a cross-project clone (issue #933 PR-3). */
@@ -67,10 +72,10 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
                 + "CommonCommand, FunctionalOption or CommonPicture FQN. "
                 + "Only the TYPE token may be Russian/English; "
                 + "Name is a programmatic identifier, not a synonym", true)
-            .stringProperty("newName", "Unused 1C identifier; omit for EDT's automatic free name")
-            .booleanProperty("confirm", "Default false: preview only. True requires expectedHash from the same preview scope")
-            .stringProperty("expectedHash", "contentHash from preview; required with confirm=true")
-            .objectArrayProperty("transfer", "Default []: keep incoming relations unchanged. Select {kind:'subsystem'|"
+            .stringProperty(NEW_NAME, "Unused 1C identifier; omit for EDT's automatic free name")
+            .booleanProperty(CONFIRM, "Default false: preview only. True requires expectedHash from the same preview scope")
+            .stringProperty(EXPECTED_HASH, "contentHash from preview; required with confirm=true")
+            .objectArrayProperty(TRANSFER, "Default []: keep incoming relations unchanged. Select {kind:'subsystem'|"
                 + "'roleRights', owner:'Subsystem.X'|'Role.Y'} and preview that selection before confirming")
             .build()).getAsJsonObject();
         JsonObject item = JsonParser.parseString(JsonSchemaBuilder.object()
@@ -78,7 +83,7 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
             .stringProperty("owner", "Owner FQN from incomingRelations with transferSupport=supported", true)
             .build()).getAsJsonObject();
         item.addProperty("additionalProperties", false);
-        schema.getAsJsonObject("properties").getAsJsonObject("transfer").add("items", item);
+        schema.getAsJsonObject("properties").getAsJsonObject(TRANSFER).add("items", item);
         return GsonProvider.toJson(schema);
     }
 
@@ -123,14 +128,14 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
             return required;
         }
         String error = MetadataClonePlan.requestError(JsonUtils.extractStringArgument(params, "fqn"),
-            JsonUtils.extractStringArgument(params, "newName"),
-            JsonUtils.extractBooleanArgument(params, "confirm", false),
-            JsonUtils.extractStringArgument(params, "expectedHash"), params.get("transfer"));
+            JsonUtils.extractStringArgument(params, NEW_NAME),
+            JsonUtils.extractBooleanArgument(params, CONFIRM, false),
+            JsonUtils.extractStringArgument(params, EXPECTED_HASH), params.get(TRANSFER));
         if (error == null)
         {
             error = CloneProjects.targetRequestError(JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME),
                 params.containsKey(TARGET_PROJECT_NAME), JsonUtils.extractStringArgument(params, TARGET_PROJECT_NAME),
-                JsonArrayArguments.extractObjectArray(params, "transfer"));
+                JsonArrayArguments.extractObjectArray(params, TRANSFER));
         }
         return error == null ? null : ToolResult.error(error).toJson();
     }
@@ -148,10 +153,10 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
     {
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String fqn = MetadataTypeUtils.normalizeFqn(JsonUtils.extractStringArgument(params, "fqn"));
-        String newName = JsonUtils.extractStringArgument(params, "newName");
-        boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false);
-        String expectedHash = JsonUtils.extractStringArgument(params, "expectedHash");
-        List<JsonObject> transfer = JsonArrayArguments.extractObjectArray(params, "transfer");
+        String newName = JsonUtils.extractStringArgument(params, NEW_NAME);
+        boolean confirm = JsonUtils.extractBooleanArgument(params, CONFIRM, false);
+        String expectedHash = JsonUtils.extractStringArgument(params, EXPECTED_HASH);
+        List<JsonObject> transfer = JsonArrayArguments.extractObjectArray(params, TRANSFER);
         ProjectContext ctx = resolveProjectAndScope(projectName);
         if (ctx.hasError())
         {

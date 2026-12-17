@@ -121,7 +121,7 @@ final class YaxunitJobSubmission
     @FunctionalInterface
     interface NamedJobWork
     {
-        Object run(String jobId, ProgressReporter progress) throws Exception;
+        Object run(String jobId, ProgressReporter progress) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /** Runs the whole resolve -> prepare -> launch -> report pipeline inside one registry job. */
@@ -171,24 +171,6 @@ final class YaxunitJobSubmission
         }
         JobSnapshot snapshot = jobs.get(jobId);
         return snapshot != null && snapshot.isClaimed() ? snapshot : null;
-    }
-
-    /**
-     * Claims the final run key for this job, or returns the running job that claimed it first.
-     */
-    private String claimRunKey(String runKey, String jobId)
-    {
-        synchronized (RUN_JOBS_LOCK)
-        {
-            purgeTerminalJobMappings();
-            JobSnapshot existing = findRunningJob(RUN_JOBS.get(runKey));
-            if (existing != null && !existing.getId().equals(jobId))
-            {
-                return existing.getId();
-            }
-            RUN_JOBS.put(runKey, jobId);
-            return null;
-        }
     }
 
     /** Mirrors an equivalent live job instead of launching the same run a second time. */
@@ -261,6 +243,24 @@ final class YaxunitJobSubmission
         String claimOrExisting(String runKey)
         {
             return claimRunKey(runKey, jobId);
+        }
+
+        /**
+         * Claims the final run key for this job, or returns the running job that claimed it first.
+         */
+        private String claimRunKey(String runKey, String jobId)
+        {
+            synchronized (RUN_JOBS_LOCK)
+            {
+                purgeTerminalJobMappings();
+                JobSnapshot existing = findRunningJob(RUN_JOBS.get(runKey));
+                if (existing != null && !existing.getId().equals(jobId))
+                {
+                    return existing.getId();
+                }
+                RUN_JOBS.put(runKey, jobId);
+                return null;
+            }
         }
 
         boolean tryCommit()

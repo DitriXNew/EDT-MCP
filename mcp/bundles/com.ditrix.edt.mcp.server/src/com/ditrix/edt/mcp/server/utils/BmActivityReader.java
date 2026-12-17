@@ -230,7 +230,7 @@ public final class BmActivityReader implements BmActivity.Reader
         }
         if (owner.frames().isEmpty())
         {
-            return null;
+            return null; // NOSONAR tri-state: null = the frames cannot tell
         }
         if (owner.frames().size() < BmThreadSampler.DEPTH)
         {
@@ -290,7 +290,7 @@ public final class BmActivityReader implements BmActivity.Reader
         {
             throw e;
         }
-        catch (Throwable e)
+        catch (Throwable e) // NOSONAR VirtualMachineError is rethrown above; an optional hint must never fail the answer
         {
             return text;
         }

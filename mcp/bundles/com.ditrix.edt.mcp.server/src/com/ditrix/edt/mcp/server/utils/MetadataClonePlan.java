@@ -71,6 +71,12 @@ import com.google.gson.JsonParser;
 /** Detached preview and native-copy postconditions. Model-taking methods require a BM boundary. */
 public final class MetadataClonePlan
 {
+    private static final String OWNER = "owner"; //$NON-NLS-1$
+    private static final String SUBSYSTEM = "subsystem"; //$NON-NLS-1$
+    private static final String TRANSFER_SUPPORT = "transferSupport"; //$NON-NLS-1$
+    private static final String REPORTED_ONLY = "reportedOnly"; //$NON-NLS-1$
+    private static final String SRC = "/src/"; //$NON-NLS-1$
+
     /** Each kind is enabled only together with its own live acceptance (fixture + e2e). */
     private static final List<String> KINDS = List.of("Catalog", "Document", "Report", "DataProcessor",
         "Constant", "Enum", "InformationRegister", "ScheduledJob", "CommonModule", "Role",
@@ -181,18 +187,18 @@ public final class MetadataClonePlan
             return "Each transfer must be {kind, owner}; use the owners from a fresh preview.";
         }
         JsonObject entry = element.getAsJsonObject();
-        if (!entry.keySet().equals(Set.of("kind", "owner")) || !string(entry, "kind")
-            || !string(entry, "owner"))
+        if (!entry.keySet().equals(Set.of("kind", OWNER)) || !string(entry, "kind")
+            || !string(entry, OWNER))
         {
             return "Each transfer requires exactly the string fields kind and owner; use a fresh preview.";
         }
         String kind = entry.get("kind").getAsString();
-        if (!Set.of("subsystem", "roleRights").contains(kind))
+        if (!Set.of(SUBSYSTEM, "roleRights").contains(kind))
         {
             return "Transfer kind '" + kind + "' is reported only. Select subsystem or roleRights; "
                 + "replicate other relations separately in EDT.";
         }
-        String key = kind + ":" + MetadataTypeUtils.normalizeFqn(entry.get("owner").getAsString())
+        String key = kind + ":" + MetadataTypeUtils.normalizeFqn(entry.get(OWNER).getAsString())
             .toLowerCase(Locale.ROOT);
         if (!selected.add(key))
         {
@@ -390,8 +396,19 @@ public final class MetadataClonePlan
         {
             return null;
         }
-        String storage = location == null ? null : location.eIsProxy() ? "the source's storage"
-            : MetadataNodeResolver.resolvableAddressOf(location);
+        String storage;
+        if (location == null)
+        {
+            storage = null;
+        }
+        else if (location.eIsProxy())
+        {
+            storage = "the source's storage"; //$NON-NLS-1$
+        }
+        else
+        {
+            storage = MetadataNodeResolver.resolvableAddressOf(location);
+        }
         StringBuilder kept = new StringBuilder("the clone keeps ");
         if (location != null)
         {
@@ -701,7 +718,7 @@ public final class MetadataClonePlan
         if (destination != null)
         {
             // The owners live in the source project; the clone is never written there.
-            relations.forEach(relation -> relation.getAsJsonObject().addProperty("transferSupport", "reportedOnly"));
+            relations.forEach(relation -> relation.getAsJsonObject().addProperty(TRANSFER_SUPPORT, REPORTED_ONLY));
         }
         content.append(relations).append('\n');
         appendRoles(content, config);
@@ -790,7 +807,7 @@ public final class MetadataClonePlan
         for (JsonObject entry : transfer)
         {
             String kind = entry.get("kind").getAsString();
-            String ownerFqn = MetadataTypeUtils.normalizeFqn(entry.get("owner").getAsString());
+            String ownerFqn = MetadataTypeUtils.normalizeFqn(entry.get(OWNER).getAsString());
             JsonObject relation = findRelation(relations, kind, ownerFqn);
             if (relation == null)
             {
@@ -798,9 +815,9 @@ public final class MetadataClonePlan
                     + "' does not reference the source. Use an eligible owner from a fresh preview.");
             }
             MdObject owner = MetadataNodeResolver.resolveAddress(MetadataScope.ofConfiguration(config), ownerFqn, false);
-            if (!"supported".equals(relation.get("transferSupport").getAsString()))
+            if (!"supported".equals(relation.get(TRANSFER_SUPPORT).getAsString()))
             {
-                throw new Refusal("Transfer '" + kind + "' owner '" + relation.get("owner").getAsString()
+                throw new Refusal("Transfer '" + kind + "' owner '" + relation.get(OWNER).getAsString()
                     + "' is adopted from the base configuration; the clone is never written into an adopted "
                     + "object's content or rights. Leave it out of transfer (it stays in notCopied) and add the "
                     + "clone with modify_metadata if the extension should extend that owner.");
@@ -813,7 +830,7 @@ public final class MetadataClonePlan
             }
             StringBuilder ownerContent = new StringBuilder();
             appendModel(ownerContent, graph(owner));
-            selected.add(kind + ":" + relation.get("owner").getAsString() + ":" + ownerContent);
+            selected.add(kind + ":" + relation.get(OWNER).getAsString() + ":" + ownerContent);
         }
         Collections.sort(selected);
         content.append(selected);
@@ -847,11 +864,11 @@ public final class MetadataClonePlan
             kind = Character.toLowerCase(type.charAt(0)) + type.substring(1);
         }
         relation.addProperty("kind", ref.isBslReference ? "code" : kind);
-        relation.addProperty("owner", ref.sourcePath);
+        relation.addProperty(OWNER, ref.sourcePath);
         relation.addProperty("category", ref.category);
         relation.addProperty("feature", ref.feature);
         relation.addProperty("line", ref.line);
-        relation.addProperty("transferSupport", "reportedOnly");
+        relation.addProperty(TRANSFER_SUPPORT, REPORTED_ONLY);
         return relation;
     }
 
@@ -896,11 +913,11 @@ public final class MetadataClonePlan
         }
         String portable = path.replace('\\', '/').toLowerCase(Locale.ROOT);
         String canonical = folder.toLowerCase(Locale.ROOT);
-        if (portable.contains("/src/"))
+        if (portable.contains(SRC))
         {
             return portable.contains(canonical + "/");
         }
-        String sourceRelative = canonical.substring(canonical.indexOf("/src/") + 5);
+        String sourceRelative = canonical.substring(canonical.indexOf(SRC) + 5);
         return portable.startsWith("src/" + sourceRelative + "/") || portable.startsWith(sourceRelative + "/");
     }
 
@@ -926,7 +943,7 @@ public final class MetadataClonePlan
 
     private static boolean ownedSourcePath(ReferenceInfo ref, String folder, String sourceFqn)
     {
-        if (ref.isBslReference && ref.identityPath != null && ref.identityPath.replace('\\', '/').contains("/src/"))
+        if (ref.isBslReference && ref.identityPath != null && ref.identityPath.replace('\\', '/').contains(SRC))
         {
             return sourcePath(ref.identityPath, folder);
         }
@@ -1129,7 +1146,7 @@ public final class MetadataClonePlan
     {
         if (subsystem.getContent().contains(source))
         {
-            result.add(relation("subsystem", SubsystemUtils.lineage(subsystem).chainFqn(), subsystem));
+            result.add(relation(SUBSYSTEM, SubsystemUtils.lineage(subsystem).chainFqn(), subsystem));
         }
         for (Subsystem child : subsystem.getSubsystems())
         {
@@ -1141,8 +1158,8 @@ public final class MetadataClonePlan
     {
         JsonObject result = new JsonObject();
         result.addProperty("kind", kind);
-        result.addProperty("owner", owner);
-        result.addProperty("transferSupport", ExtensionServices.isAdopted(ownerObject) ? "reportedOnly" : "supported");
+        result.addProperty(OWNER, owner);
+        result.addProperty(TRANSFER_SUPPORT, ExtensionServices.isAdopted(ownerObject) ? REPORTED_ONLY : "supported");
         return result;
     }
 
@@ -1152,7 +1169,7 @@ public final class MetadataClonePlan
         {
             JsonObject relation = item.getAsJsonObject();
             if (kind.equals(relation.get("kind").getAsString())
-                && owner.equalsIgnoreCase(relation.get("owner").getAsString()))
+                && owner.equalsIgnoreCase(relation.get(OWNER).getAsString()))
             {
                 return relation;
             }
@@ -1168,9 +1185,9 @@ public final class MetadataClonePlan
         Map<String, EObject> copies = graph(clone);
         for (JsonObject selection : selections)
         {
-            String ownerFqn = MetadataTypeUtils.normalizeFqn(selection.get("owner").getAsString());
+            String ownerFqn = MetadataTypeUtils.normalizeFqn(selection.get(OWNER).getAsString());
             MdObject owner = MetadataNodeResolver.resolveAddress(MetadataScope.ofConfiguration(config), ownerFqn, false);
-            if ("subsystem".equals(selection.get("kind").getAsString()))
+            if (SUBSYSTEM.equals(selection.get("kind").getAsString()))
             {
                 ((Subsystem)owner).getContent().add(clone);
             }

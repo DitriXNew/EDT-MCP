@@ -59,9 +59,9 @@ final class SidecarStore {
         }
         if (asset.sha256().equals(verifiedArchiveHash)) { return expectedFiles; }
         var hashes = new TreeMap<String, String>();
-        walkArchive(archive, windows, (name, directory, input, size) -> {
+        walkArchive(archive, windows, (name, isDirectory, input, size) -> {
             entry(this.directory, name);
-            if (!directory && hashes.putIfAbsent(name, digest(input, size)) != null) {
+            if (!isDirectory && hashes.putIfAbsent(name, digest(input, size)) != null) {
                 throw new IOException("Duplicate sidecar archive entry: " + name);
             }
         });
@@ -117,7 +117,7 @@ final class SidecarStore {
         var hashes = new TreeMap<String, String>();
         var paths = new HashSet<Path>();
         for (String line : lines.subList(1, lines.size())) {
-            if (!line.matches("[0-9a-f]{64}  .+")) { throw new IOException("Invalid sidecar receipt entry"); }
+            if (!line.matches("[0-9a-f]{64} {2}.+")) { throw new IOException("Invalid sidecar receipt entry"); }
             String name = line.substring(66);
             if (name.endsWith("/") || !paths.add(entry(directory, name))
                 || hashes.putIfAbsent(name, line.substring(0, 64)) != null) {
@@ -315,7 +315,7 @@ final class SidecarStore {
         }
     }
 
-    private static final String SEMVER = "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)";
+    private static final String SEMVER = "(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)";
 
     private void cleanup(Consumer<String> progress) {
         Path version = directory.getParent(), root = version.getParent();

@@ -11,6 +11,8 @@ import com.google.gson.JsonParser;
 /** Checks JSON members and scalar types before constructing point and connection plans. */
 final class RouteMapValues
 {
+    private static final String INVALID = "Invalid '";
+
     private RouteMapValues() { }
 
     static boolean present(JsonObject point, String key)
@@ -32,7 +34,7 @@ final class RouteMapValues
             }
             catch (RuntimeException e)
             {
-                IllegalArgumentException refusal = Refusals.argument("Invalid '" + key
+                IllegalArgumentException refusal = Refusals.argument(INVALID + key
                     + "'. Pass a JSON array of objects.");
                 refusal.initCause(e);
                 throw refusal;
@@ -57,7 +59,7 @@ final class RouteMapValues
         if (!field.isJsonPrimitive() || !field.getAsJsonPrimitive().isString()
             || (required && field.getAsString().isBlank()))
         {
-            throw Refusals.argument("Invalid '" + key + "': " + field + ". Pass a non-empty string.");
+            throw Refusals.argument(INVALID + key + "': " + field + ". Pass a non-empty string.");
         }
         return field.getAsString();
     }
@@ -104,7 +106,7 @@ final class RouteMapValues
         {
             // Fall through to the same value-naming refusal.
         }
-        throw Refusals.argument("Invalid '" + key + "': " + field + ". Pass a positive integer.");
+        throw Refusals.argument(INVALID + key + "': " + field + ". Pass a positive integer.");
     }
 
     static int port(JsonObject value, String key, int fallback)
@@ -112,7 +114,7 @@ final class RouteMapValues
         Integer number = positive(value, key);
         if (number != null && number > 4)
         {
-            throw Refusals.argument("Invalid '" + key + "': " + number + ". Use an anchor from 1 to 4.");
+            throw Refusals.argument(INVALID + key + "': " + number + ". Use an anchor from 1 to 4.");
         }
         return number == null ? fallback : number;
     }
@@ -126,7 +128,7 @@ final class RouteMapValues
         }
         if (!field.isJsonPrimitive() || !field.getAsJsonPrimitive().isBoolean())
         {
-            throw Refusals.argument("Invalid '" + key + "': " + field + ". Pass a boolean.");
+            throw Refusals.argument(INVALID + key + "': " + field + ". Pass a boolean.");
         }
         return field.getAsBoolean();
     }

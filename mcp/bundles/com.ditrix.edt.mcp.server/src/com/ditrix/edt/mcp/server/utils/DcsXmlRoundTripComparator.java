@@ -291,14 +291,16 @@ public final class DcsXmlRoundTripComparator
                         continue;
                     }
                     Element actualElement = actual.get(actualIndex);
-                    if (!matches(expectedElement, actualElement)) continue;
-                    seen[actualIndex] = true;
-                    if (!occupied
-                        || augment(actualMatches[actualIndex], expected, actual, actualMatches,
-                            fixedActual, seen, candidateIndex))
+                    if (matches(expectedElement, actualElement))
                     {
-                        actualMatches[actualIndex] = expectedIndex;
-                        return true;
+                        seen[actualIndex] = true;
+                        if (!occupied
+                            || augment(actualMatches[actualIndex], expected, actual, actualMatches,
+                                fixedActual, seen, candidateIndex))
+                        {
+                            actualMatches[actualIndex] = expectedIndex;
+                            return true;
+                        }
                     }
                 }
                 return false;

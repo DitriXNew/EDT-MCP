@@ -36,6 +36,8 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
  */
 public final class MetadataTypeUtils
 {
+    private static final String SUBSYSTEMS = "Subsystems"; //$NON-NLS-1$
+
     /**
      * Metadata type information: all known forms of a metadata type name.
      */
@@ -80,7 +82,7 @@ public final class MetadataTypeUtils
         ROLE("Role", "Roles", "roles", "Roles", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "\u0420\u043E\u043B\u044C", "\u0420\u043E\u043B\u0438"), // Роль, Роли //$NON-NLS-1$ //$NON-NLS-2$
 
-        SUBSYSTEM("Subsystem", "Subsystems", "subsystems", "Subsystems", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        SUBSYSTEM("Subsystem", SUBSYSTEMS, "subsystems", SUBSYSTEMS, //$NON-NLS-1$ //$NON-NLS-2$
             "\u041F\u043E\u0434\u0441\u0438\u0441\u0442\u0435\u043C\u0430", "\u041F\u043E\u0434\u0441\u0438\u0441\u0442\u0435\u043C\u044B"), // Подсистема, Подсистемы //$NON-NLS-1$ //$NON-NLS-2$
 
         COMMON_COMMAND("CommonCommand", "CommonCommands", "commonCommands", "CommonCommands", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -374,7 +376,7 @@ public final class MetadataTypeUtils
         // Subsystem NESTED under another subsystem (ru: podsistema / podsistemy). SubsystemUtils
         // parses 'Podsistema.Sales.Subsystem.Orders' and modify_metadata documents it, so the second
         // token must translate too - it is a top-level type AND a nested one.
-        putNestedKind(m, "Subsystem", "Subsystems", //$NON-NLS-1$ //$NON-NLS-2$
+        putNestedKind(m, "Subsystem", SUBSYSTEMS, //$NON-NLS-1$
             cp(0x041f, 0x043e, 0x0434, 0x0441, 0x0438, 0x0441, 0x0442, 0x0435, 0x043c, 0x0430),
             cp(0x041f, 0x043e, 0x0434, 0x0441, 0x0438, 0x0441, 0x0442, 0x0435, 0x043c, 0x044b));
         // Predefined item (ru: predopredelennye / predopredelyonnye - PredefinedWriter accepts BOTH

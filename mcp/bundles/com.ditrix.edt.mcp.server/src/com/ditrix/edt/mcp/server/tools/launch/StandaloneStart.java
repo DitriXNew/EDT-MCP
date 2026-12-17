@@ -77,8 +77,7 @@ final class StandaloneStart
             }
             if (!outcome.conclusive())
             {
-                String notice = StandaloneServerStateRecovery.appendInconclusiveStartNotice(
-                    outcome.failure(), configName);
+                String notice = StandaloneServerStateRecovery.appendInconclusiveStartNotice(outcome.failure());
                 return new StartOutcome(StandaloneStartResult.standaloneInconclusiveAttemptError(configName,
                     notice == null ? outcome.failure() : notice), false,
                     outcome.portsReassigned(), outcome.portReassignmentOutcomeUnknown());
@@ -150,7 +149,7 @@ final class StandaloneStart
                 "Starting standalone server: " + configName, launchMode, infobaseName, //$NON-NLS-1$
                 serverName, portPolicy, timeoutMs, cleanupCapMs, claimCleanup, claimHandoff);
         }
-        catch (RuntimeException | Error failure)
+        catch (RuntimeException | Error failure) // NOSONAR undo the partial start, then rethrow the same failure
         {
             if (startClaim != null)
             {

@@ -25,6 +25,9 @@ import com.google.gson.JsonObject;
 /** Parses optional scalar members and builds order expressions for schema fields. */
 final class DcsMemberExpressions
 {
+    private static final String MEMBER = "Member '"; //$NON-NLS-1$
+    private static final String AT = "' at '"; //$NON-NLS-1$
+
     private DcsMemberExpressions() {}
 
     static String resolveOrderExpressions(JsonObject members, String key,
@@ -33,7 +36,7 @@ final class DcsMemberExpressions
         if (!members.has(key)) return null;
         JsonElement raw = members.get(key);
         if (raw == null || !raw.isJsonArray())
-            return "Member '" + key + "' at '" + path + "' must be an array of " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return MEMBER + key + AT + path + "' must be an array of " //$NON-NLS-1$
                 + "{expression, orderType, autoOrder} objects."; //$NON-NLS-1$
         List<DataCompositionOrderExpression> values = new ArrayList<>();
         int index = 0;
@@ -101,7 +104,7 @@ final class DcsMemberExpressions
         JsonElement raw = body.get(member);
         return raw.isJsonPrimitive() && raw.getAsJsonPrimitive().isString()
             ? StringResult.success(raw.getAsString())
-            : StringResult.failure("Member '" + member + "' at '" + path //$NON-NLS-1$ //$NON-NLS-2$
+            : StringResult.failure(MEMBER + member + AT + path
                 + "' must be a string or null."); //$NON-NLS-1$
     }
 
@@ -111,7 +114,7 @@ final class DcsMemberExpressions
         JsonElement raw = body.get(member);
         return raw != null && raw.isJsonPrimitive() && raw.getAsJsonPrimitive().isBoolean()
             ? BooleanResult.success(Boolean.valueOf(raw.getAsBoolean()))
-            : BooleanResult.failure("Member '" + member + "' at '" + path //$NON-NLS-1$ //$NON-NLS-2$
+            : BooleanResult.failure(MEMBER + member + AT + path
                 + "' must be true or false."); //$NON-NLS-1$
     }
 

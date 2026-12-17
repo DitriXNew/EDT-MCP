@@ -118,7 +118,7 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
             owner.new Startup().start(command);
             return owner;
         }
-        catch (RuntimeException | Error e)
+        catch (RuntimeException | Error e) // NOSONAR clean up the half-started client, then rethrow
         {
             try { owner.close(); }
             catch (RuntimeException cleanup) { e.addSuppressed(cleanup); }
@@ -241,7 +241,7 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
         return onDesktop(windows -> WindowsDiagnostics.inspect(windows, windowId), true);
     }
 
-    private <T> T onDesktop(Function<List<WindowController.Window>, T> action, boolean diagnostics) throws Exception
+    private <T> T onDesktop(Function<List<WindowController.Window>, T> action, boolean diagnostics) throws Exception // NOSONAR passes on the interrupt, timeout and execution exceptions of the desktop worker
     {
         HANDLE ownedDesktop = desktop;
         Set<Long> pids = new java.util.HashSet<>();
@@ -368,32 +368,39 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
             if (!jobs.TerminateJobObject(job, 1)) { throw WindowsNative.failure("TerminateJobObject"); }
             try (Memory accounting = new Memory(48))
             {
-                long deadline = System.nanoTime() + 5_000_000_000L;
-                while (true)
+                awaitEmptyJob(accounting);
+            }
+        }
+
+        private void awaitEmptyJob(Memory accounting)
+        {
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            // Release runs on the client monitor already; the block makes the held lock visible at the wait.
+            synchronized (WindowsIsolatedClient.this)
+            {
+                while (activeProcesses(accounting) != 0)
                 {
-                    if (!jobs.QueryInformationJobObject(job, 1, accounting, 48, null))
-                    {
-                        throw WindowsNative.failure("QueryInformationJobObject");
-                    }
-                    if (accounting.getInt(40) == 0) { break; }
                     if (System.nanoTime() >= deadline)
                     {
                         throw new IllegalStateException("The isolated Windows job still has active processes; retry terminate_launch.");
                     }
-                    waitForJob();
+                    try { WindowsIsolatedClient.this.wait(20); }
+                    catch (InterruptedException e)
+                    {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("Interrupted while terminating the isolated Windows job.", e);
+                    }
                 }
             }
         }
 
-        private void waitForJob()
+        private int activeProcesses(Memory accounting)
         {
-            // Release runs on the client monitor already; the block makes the held lock visible at the wait.
-            try { synchronized (WindowsIsolatedClient.this) { WindowsIsolatedClient.this.wait(20); } }
-            catch (InterruptedException e)
+            if (!jobs.QueryInformationJobObject(job, 1, accounting, 48, null))
             {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("Interrupted while terminating the isolated Windows job.", e);
+                throw WindowsNative.failure("QueryInformationJobObject");
             }
+            return accounting.getInt(40);
         }
 
         private void closeProcess()

@@ -14,6 +14,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
@@ -31,6 +32,14 @@ import com.google.gson.JsonParser;
 /** Atomically changes the mapping state of adopted objects and their adopted members. */
 public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
 {
+    private static final String OPERATION = "operation"; //$NON-NLS-1$
+    private static final String OBJECT_FQNS = "objectFqns"; //$NON-NLS-1$
+    private static final String CONFIRM = "confirm"; //$NON-NLS-1$
+    private static final String OFFSET = "offset"; //$NON-NLS-1$
+    private static final String SKIPPED = "skipped"; //$NON-NLS-1$
+    private static final String VERIFICATION_STATE = "verificationState"; //$NON-NLS-1$
+    private static final String CHANGED = "changed"; //$NON-NLS-1$
+
     public static final String NAME = "set_extension_object_mapping"; //$NON-NLS-1$
     private static final long VERIFICATION_BUDGET_MS = 5000L;
     private static final String NOTHING_CHANGED = " Nothing was changed."; //$NON-NLS-1$
@@ -56,17 +65,17 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
     public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .stringProperty("projectName", "Extension project.", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .enumProperty("operation", "Mapping operation.", true, "disable", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .stringProperty(McpKeys.PROJECT_NAME, "Extension project.", true) //$NON-NLS-1$
+            .enumProperty(OPERATION, "Mapping operation.", true, "disable", //$NON-NLS-1$ //$NON-NLS-2$
                 "relink") //$NON-NLS-1$
-            .stringArrayProperty("objectFqns", //$NON-NLS-1$
+            .stringArrayProperty(OBJECT_FQNS,
                 "Adopted objects and their members; omit for all. TYPE tokens: en/ru.") //$NON-NLS-1$
-            .booleanProperty("confirm", //$NON-NLS-1$
+            .booleanProperty(CONFIRM,
                 "Default false: preview only. true applies the preview.") //$NON-NLS-1$
             .stringProperty("expectedHash", //$NON-NLS-1$
                 "Required with confirm=true: contentHash from preview.") //$NON-NLS-1$
-            .integerProperty("offset", "Rows to skip; default 0.") //$NON-NLS-1$ //$NON-NLS-2$
-            .integerProperty("limit", "Page size; default 100, range 1..500.") //$NON-NLS-1$ //$NON-NLS-2$
+            .integerProperty(OFFSET, "Rows to skip; default 0.") //$NON-NLS-1$
+            .integerProperty(McpKeys.LIMIT, "Page size; default 100, range 1..500.") //$NON-NLS-1$
             .build();
     }
 
@@ -75,10 +84,10 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
     {
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the call succeeded.", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("action", "preview, changed or unchanged.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty(McpKeys.ACTION, "preview, changed or unchanged.") //$NON-NLS-1$
             .booleanProperty("confirmationRequired", "Present on previews.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("project", "Extension project.") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("operation", "Requested operation.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty(OPERATION, "Requested operation.") //$NON-NLS-1$
             .property("baseProject", "Current runtime base, or null.", //$NON-NLS-1$ //$NON-NLS-2$
                 Map.of("type", List.of("string", "null"))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .booleanProperty("baseAvailable", "Whether base metadata was read.") //$NON-NLS-1$ //$NON-NLS-2$
@@ -86,16 +95,16 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
                 "Root mapping setting; never changed here.") //$NON-NLS-1$
             .stringProperty("contentHash", "Full plan hash; independent of pagination.") //$NON-NLS-1$ //$NON-NLS-2$
             .objectProperty("totals", "covered, change, unchanged and skipped counts.") //$NON-NLS-1$ //$NON-NLS-2$
-            .objectProperty("skipped", "Counts by skip reason.") //$NON-NLS-1$ //$NON-NLS-2$
+            .objectProperty(SKIPPED, "Counts by skip reason.") //$NON-NLS-1$
             .objectArrayProperty("rows", //$NON-NLS-1$
                 "Plan page: fqn, state, link, to, result, reason when skipped.") //$NON-NLS-1$
-            .integerProperty("offset", "Requested offset.") //$NON-NLS-1$ //$NON-NLS-2$
-            .integerProperty("limit", "Requested limit.") //$NON-NLS-1$ //$NON-NLS-2$
+            .integerProperty(OFFSET, "Requested offset.") //$NON-NLS-1$
+            .integerProperty(McpKeys.LIMIT, "Requested limit.") //$NON-NLS-1$
             .integerProperty("total", "Full plan size.") //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("hasMore", "Whether another page exists.") //$NON-NLS-1$ //$NON-NLS-2$
             .objectProperty("written", //$NON-NLS-1$
                 "Changed objects and file owners; at most 50 owners plus truncated.") //$NON-NLS-1$
-            .stringProperty("verificationState", //$NON-NLS-1$
+            .stringProperty(VERIFICATION_STATE,
                 "verified, pending or failed after a commit.") //$NON-NLS-1$
             .stringProperty("exported", "completed after observed disk-export drain.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringArrayProperty("warnings", "Applicable consequences.") //$NON-NLS-1$ //$NON-NLS-2$
@@ -107,11 +116,11 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
     @Override
     protected String validateRequest(Map<String, String> params)
     {
-        String missing = JsonUtils.requireArguments(params, "projectName", "operation"); //$NON-NLS-1$ //$NON-NLS-2$
+        String missing = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, OPERATION);
         if (missing != null)
         {
             JsonObject error = JsonParser.parseString(missing).getAsJsonObject();
-            return refusal(error.get("error").getAsString() //$NON-NLS-1$
+            return refusal(error.get(McpKeys.ERROR).getAsString()
                 + ". Pass projectName and operation (disable or relink)."); //$NON-NLS-1$
         }
         try
@@ -127,15 +136,15 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
 
     private static Request request(Map<String, String> params)
     {
-        String project = JsonUtils.extractStringArgument(params, "projectName").trim(); //$NON-NLS-1$
-        String operation = JsonUtils.extractStringArgument(params, "operation"); //$NON-NLS-1$
-        boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$
+        String project = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME).trim();
+        String operation = JsonUtils.extractStringArgument(params, OPERATION);
+        boolean confirm = JsonUtils.extractBooleanArgument(params, CONFIRM, false);
         String expected = JsonUtils.extractStringArgument(params, "expectedHash"); //$NON-NLS-1$
-        List<String> fqns = JsonArrayArguments.extractArrayArgument(params, "objectFqns"); //$NON-NLS-1$
-        Integer offset = params.containsKey("offset") //$NON-NLS-1$
-            ? JsonNumbers.parseIntegralInt(params.get("offset")) : Integer.valueOf(0); //$NON-NLS-1$
-        Integer limit = params.containsKey("limit") //$NON-NLS-1$
-            ? JsonNumbers.parseIntegralInt(params.get("limit")) //$NON-NLS-1$
+        List<String> fqns = JsonArrayArguments.extractArrayArgument(params, OBJECT_FQNS);
+        Integer offset = params.containsKey(OFFSET)
+            ? JsonNumbers.parseIntegralInt(params.get(OFFSET)) : Integer.valueOf(0);
+        Integer limit = params.containsKey(McpKeys.LIMIT)
+            ? JsonNumbers.parseIntegralInt(params.get(McpKeys.LIMIT))
             : Integer.valueOf(Pagination.DEFAULT_LIMIT);
         if (!AdoptedMappingPlan.DISABLE.equals(operation) && !AdoptedMappingPlan.RELINK.equals(operation))
         {
@@ -145,18 +154,18 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
         if (offset == null || offset < 0 || limit == null || limit < 1 || limit > AdoptedMappingPlan.PAGE_LIMIT)
         {
             throw new IllegalArgumentException("Invalid offset/limit: '" //$NON-NLS-1$
-                + params.get("offset") + "'/'" //$NON-NLS-1$ //$NON-NLS-2$
-                + params.get("limit") + "'. Use offset >= 0 and limit in 1..500."); //$NON-NLS-1$ //$NON-NLS-2$
+                + params.get(OFFSET) + "'/'" //$NON-NLS-1$
+                + params.get(McpKeys.LIMIT) + "'. Use offset >= 0 and limit in 1..500."); //$NON-NLS-1$
         }
         if (confirm && (expected == null || expected.isBlank()))
         {
             throw new IllegalArgumentException("Pass expectedHash from the preview (contentHash)."); //$NON-NLS-1$
         }
-        if (params.containsKey("objectFqns")) //$NON-NLS-1$
+        if (params.containsKey(OBJECT_FQNS))
         {
             try
             {
-                var array = JsonParser.parseString(params.get("objectFqns")); //$NON-NLS-1$
+                var array = JsonParser.parseString(params.get(OBJECT_FQNS));
                 if (!array.isJsonArray() || array.getAsJsonArray().isEmpty()
                     || array.getAsJsonArray().asList().stream().anyMatch(value -> !value.isJsonPrimitive()
                         || !value.getAsJsonPrimitive().isString() || value.getAsString().isBlank()))
@@ -167,7 +176,7 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
             catch (RuntimeException failure)
             {
                 throw new IllegalArgumentException("Invalid objectFqns='" + params //$NON-NLS-1$
-                    .get("objectFqns") //$NON-NLS-1$
+                    .get(OBJECT_FQNS)
                     + "'. Pass a nonempty array of metadata FQNs, or omit " //$NON-NLS-1$
                         + "objectFqns for all adopted objects.", failure); //$NON-NLS-1$
             }
@@ -302,7 +311,7 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
                     + "longer matches. Call without " //$NON-NLS-1$
                     + "confirm to see the current plan."); //$NON-NLS-1$
             }
-            String action = request.confirm() ? unchanged ? "unchanged" : "changed" //$NON-NLS-1$ //$NON-NLS-2$
+            String action = request.confirm() ? unchanged ? "unchanged" : CHANGED //$NON-NLS-1$
                 : "preview"; //$NON-NLS-1$
             if (request.confirm() && !unchanged)
             {
@@ -330,13 +339,13 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
             {
                 platform.report();
             }
-            catch (RuntimeException | Error ignored)
+            catch (RuntimeException | Error ignored) // NOSONAR optional diagnostics cannot undo a verified mutation
             {
                 // Optional diagnostics cannot undo a verified mutation or replace its result.
             }
             return response(request, plan, action);
         }
-        catch (RuntimeException | Error failure)
+        catch (RuntimeException | Error failure) // NOSONAR a failure after a recorded write must be reported as such
         {
             String detail = PlatformFailures.describe(failure);
             if (failure instanceof AdoptedMappingWriter.UncertainWriteException)
@@ -384,10 +393,10 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
                 return ToolResult.errorAfterMutation("Mapping committed; verification is pending. " //$NON-NLS-1$
                     + "Wait for EDT derived data, inspect get_metadata_details, " //$NON-NLS-1$
                     + "then preview again before retrying.") //$NON-NLS-1$
-                    .put("verificationState", "pending").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+                    .put(VERIFICATION_STATE, "pending").toJson(); //$NON-NLS-1$
             }
             JsonObject response = JsonParser.parseString(result).getAsJsonObject();
-            response.addProperty("verificationState", "verified"); //$NON-NLS-1$ //$NON-NLS-2$
+            response.addProperty(VERIFICATION_STATE, "verified"); //$NON-NLS-1$
             return GsonProvider.toJson(response);
         }
         catch (RuntimeException | Error failure)
@@ -405,7 +414,7 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
     {
         return ToolResult.errorAfterMutation("Mapping committed, but readback failed: " + detail //$NON-NLS-1$
             + ". Inspect get_metadata_details and preview again before retrying.") //$NON-NLS-1$
-            .put("verificationState", "failed").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            .put(VERIFICATION_STATE, "failed").toJson(); //$NON-NLS-1$
     }
 
     private static String refusal(String message)
@@ -452,7 +461,7 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
             warnings.add("Relink binds matching adopted objects by ID to base '" //$NON-NLS-1$
                 + plan.context().baseProject() + "'."); //$NON-NLS-1$
         }
-        if ("changed".equals(action)) //$NON-NLS-1$
+        if (CHANGED.equals(action))
         {
             warnings.add("EDT markers refresh after clean_project on this extension."); //$NON-NLS-1$
             next.add("clean_project({projectName:'" + request.project() + "'})"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -460,20 +469,20 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
             next.add("export_configuration_to_xml({projectName:'" + request.project() //$NON-NLS-1$
                 + "',outputPath:'<path>'})"); //$NON-NLS-1$
         }
-        ToolResult result = ToolResult.success().put("action", action).put("project", //$NON-NLS-1$ //$NON-NLS-2$
+        ToolResult result = ToolResult.success().put(McpKeys.ACTION, action).put("project", //$NON-NLS-1$
             request.project())
-            .put("operation", plan.operation()).put("baseProject", //$NON-NLS-1$ //$NON-NLS-2$
+            .put(OPERATION, plan.operation()).put("baseProject", //$NON-NLS-1$
                 plan.context().baseProject() == null
                 ? JsonNull.INSTANCE : plan.context().baseProject())
             .put("baseAvailable", plan.context().baseAvailable()).put("keepMappingByIds", //$NON-NLS-1$ //$NON-NLS-2$
                 plan.context().keepMappingByIds())
             .put("contentHash", plan.contentHash()).put("totals", //$NON-NLS-1$ //$NON-NLS-2$
                 Map.of("covered", plan.rows().size(), //$NON-NLS-1$
-                "change", plan.changedCount(), "skipped", skipped, //$NON-NLS-1$ //$NON-NLS-2$
+                "change", plan.changedCount(), SKIPPED, skipped, //$NON-NLS-1$
                 "unchanged", plan.rows().size() - plan.changedCount() - skipped)) //$NON-NLS-1$
-            .put("skipped", plan.skipped()).put("rows", rows).put("offset", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .put(SKIPPED, plan.skipped()).put("rows", rows).put(OFFSET, //$NON-NLS-1$
                 request.offset())
-            .put("limit", request.limit()).put("total", plan.rows().size()) //$NON-NLS-1$ //$NON-NLS-2$
+            .put(McpKeys.LIMIT, request.limit()).put("total", plan.rows().size()) //$NON-NLS-1$
             .put("hasMore", (long)request.offset() + rows.size() < plan.rows().size()) //$NON-NLS-1$
             .put("warnings", warnings).put("next", next).put("message", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 "Mapping plan " + action + "."); //$NON-NLS-1$ //$NON-NLS-2$
@@ -486,7 +495,7 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
         {
             result.put("confirmationRequired", true); //$NON-NLS-1$
         }
-        if ("changed".equals(action)) //$NON-NLS-1$
+        if (CHANGED.equals(action))
         {
             List<String> owners = plan.fileOwners();
             result.put("written", Map.of("objects", plan.changedCount(), //$NON-NLS-1$ //$NON-NLS-2$
@@ -511,10 +520,10 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
         JsonObject error = JsonParser.parseString(result).getAsJsonObject();
         if (!error.has("mutationCommitted") && !error.has("mutationOutcomeUnknown")) //$NON-NLS-1$ //$NON-NLS-2$
         {
-            String message = error.get("error").getAsString(); //$NON-NLS-1$
+            String message = error.get(McpKeys.ERROR).getAsString();
             if (!message.endsWith("Nothing was changed.")) //$NON-NLS-1$
             {
-                error.addProperty("error", message + NOTHING_CHANGED); //$NON-NLS-1$
+                error.addProperty(McpKeys.ERROR, message + NOTHING_CHANGED);
             }
         }
         return GsonProvider.toJson(error);
@@ -536,7 +545,7 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
     @Override
     protected boolean uiThreadBoundOutcomeMayHaveMutated(Map<String, String> params, BoundedJob.Outcome outcome)
     {
-        return JsonUtils.extractBooleanArgument(params, "confirm", false) //$NON-NLS-1$
+        return JsonUtils.extractBooleanArgument(params, CONFIRM, false)
             && super.uiThreadBoundOutcomeMayHaveMutated(params, outcome);
     }
 
@@ -544,8 +553,8 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
     protected String refreshAfterExportAwait(Map<String, String> params, String result, boolean drainEstablished)
     {
         JsonObject response = JsonParser.parseString(result).getAsJsonObject();
-        if (response.has("action") //$NON-NLS-1$
-            && "changed".equals(response.get("action").getAsString())) //$NON-NLS-1$ //$NON-NLS-2$
+        if (response.has(McpKeys.ACTION)
+            && CHANGED.equals(response.get(McpKeys.ACTION).getAsString()))
         {
             if (!drainEstablished)
             {
@@ -566,7 +575,7 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
             String observed = scope.hasRecordedWriteOrExport() ? result : markPlainRefusal(result);
             return super.awaitDiskExport(params, observed, scope);
         }
-        catch (RuntimeException | Error failure)
+        catch (RuntimeException | Error failure) // NOSONAR a failure after a recorded write must be reported as such
         {
             String message = "Could not finish mapping export: " + PlatformFailures.describe(failure) //$NON-NLS-1$
                 + ". Inspect the project and preview again."; //$NON-NLS-1$

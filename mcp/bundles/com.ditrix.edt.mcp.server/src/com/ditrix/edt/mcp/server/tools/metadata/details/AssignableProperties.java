@@ -234,12 +234,23 @@ public final class AssignableProperties
     {
         // A field list offers every lockable field of the object for data locking - several KB on an
         // ERP-size document - so its Allowed cell is bounded (issue #740), as are form commands.
-        String allowed = p.allowedValues.isEmpty() ? null
-            : p.valueKind == MetadataPropertyIntrospector.ValueKind.FIELD_LIST
-                ? Pagination.boundedListing(p.allowedValues, FieldListSupport.MAX_LISTED)
-                : p.valueKind == MetadataPropertyIntrospector.ValueKind.EXCLUDED_COMMANDS
-                    ? Pagination.boundedListing(p.allowedValues, ExcludedCommandsSupport.MAX_LISTED)
-                    : String.join(", ", p.allowedValues); //$NON-NLS-1$
+        String allowed;
+        if (p.allowedValues.isEmpty())
+        {
+            allowed = null;
+        }
+        else if (p.valueKind == MetadataPropertyIntrospector.ValueKind.FIELD_LIST)
+        {
+            allowed = Pagination.boundedListing(p.allowedValues, FieldListSupport.MAX_LISTED);
+        }
+        else if (p.valueKind == MetadataPropertyIntrospector.ValueKind.EXCLUDED_COMMANDS)
+        {
+            allowed = Pagination.boundedListing(p.allowedValues, ExcludedCommandsSupport.MAX_LISTED);
+        }
+        else
+        {
+            allowed = String.join(", ", p.allowedValues); //$NON-NLS-1$
+        }
         if (obj instanceof Configuration config && p.feature == MdClassPackage.Literals.CONFIGURATION__COMPATIBILITY_MODE)
         {
             List<String> modes = ConfigurationRoot.compatibilityModes(config, runtime);

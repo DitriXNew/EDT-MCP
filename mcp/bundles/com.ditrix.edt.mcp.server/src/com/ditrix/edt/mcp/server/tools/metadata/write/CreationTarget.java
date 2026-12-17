@@ -65,7 +65,7 @@ final class CreationTarget
             return propErr;
         }
 
-        Project lookup = session.resolve(projectName, normFqn);
+        ResolvedProject lookup = session.resolve(projectName, normFqn);
         if (lookup.hasError())
         {
             return lookup.error;
@@ -74,11 +74,11 @@ final class CreationTarget
             normFqn, props, expectedNotExists, normReport));
     }
 
-    private Supplier<String> prepareMetadataNode(Project lookup,
+    private Supplier<String> prepareMetadataNode(ResolvedProject lookup,
         Map<String, String> params, String projectName, String fqn, String normFqn, Props props,
         boolean expectedNotExists, MdNameNormalizer.Report normReport)
     {
-        Project ctx = HostKind.current() == HostKind.HEADLESS
+        ResolvedProject ctx = HostKind.current() == HostKind.HEADLESS
             ? session.resolve(projectName, normFqn) : lookup;
         if (ctx.hasError()) return () -> ctx.error;
         IProject project = ctx.project;
@@ -121,7 +121,7 @@ final class CreationTarget
         return prepareCollectionTarget(ctx, params, projectName, fqn, normFqn, props, expectedNotExists, normReport);
     }
 
-    private Supplier<String> prepareCollectionTarget(Project ctx,
+    private Supplier<String> prepareCollectionTarget(ResolvedProject ctx,
         Map<String, String> params, String projectName, String fqn, String normFqn, Props props,
         boolean expectedNotExists, MdNameNormalizer.Report normReport)
     {
@@ -204,7 +204,7 @@ final class CreationTarget
         return () -> CreateMetadataService.createTargetNotFound(fqn, hint);
     }
 
-    private String validateCreateTarget(Project ctx, CreateTarget target, String normFqn, Props props)
+    private String validateCreateTarget(ResolvedProject ctx, CreateTarget target, String normFqn, Props props)
     {
         IProject project = ctx.project;
         Configuration config = ctx.config;

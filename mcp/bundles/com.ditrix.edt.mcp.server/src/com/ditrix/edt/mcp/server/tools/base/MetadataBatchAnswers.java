@@ -110,7 +110,7 @@ final class MetadataBatchAnswers
         return raw != null && raw.has(key) && raw.get(key).isJsonPrimitive() ? raw.get(key).getAsString() : null;
     }
 
-    static String hashMismatch(MetadataChangeBatch batch, String expected, String hash)
+    static String hashMismatch(MetadataChangeBatch batch, String expected)
     {
         String message = expected == null
             ? "A batch with a delete step needs confirm=true AND expectedHash from its preview. Call without confirm " //$NON-NLS-1$

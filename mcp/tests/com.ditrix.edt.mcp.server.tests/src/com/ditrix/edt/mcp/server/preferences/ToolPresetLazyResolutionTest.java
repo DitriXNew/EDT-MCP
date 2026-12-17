@@ -16,7 +16,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import org.eclipse.core.runtime.IStatus;
 import org.junit.Test;
@@ -107,7 +107,7 @@ public class ToolPresetLazyResolutionTest extends ToolPresetSessionTestSupport
     {
         CountDownLatch resolving = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        setEnvironment(new Function<String, String>()
+        setEnvironment(new UnaryOperator<String>()
         {
             @Override
             public String apply(String name)

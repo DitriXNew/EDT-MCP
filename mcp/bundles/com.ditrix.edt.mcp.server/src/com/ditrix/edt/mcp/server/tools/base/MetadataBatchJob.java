@@ -90,7 +90,7 @@ final class MetadataBatchJob
             progress.cancellationResult(answer);
             return answer;
         }
-        catch (RuntimeException | Error e)
+        catch (RuntimeException | Error e) // NOSONAR rethrows VirtualMachineError; any other failure becomes the answer, before or after the first write
         {
             if (e instanceof VirtualMachineError)
             {

@@ -67,7 +67,7 @@ final class AppearanceReferenceNames
             String name = ((NamedElement)target).getName();
             // A platform item is registered under its prefixed name already; a detached appearance
             // item of a configuration item carries the bare one.
-            if (name.indexOf('.') > 0)
+            if (isQualified(name))
             {
                 return name;
             }
@@ -106,7 +106,7 @@ final class AppearanceReferenceNames
             // What EDT's DCS reader makes of web:Red without a platform catalogue:
             // unresolved:/Web.Red, named by its first segment as EDT's own writer reads it back.
             String name = uri.segment(0);
-            return name != null && name.indexOf('.') > 0 ? name : null;
+            return name != null && isQualified(name) ? name : null;
         }
         String fragment = uri.fragment();
         if (fragment == null)
@@ -114,7 +114,13 @@ final class AppearanceReferenceNames
             return null;
         }
         String name = fragment.startsWith("/") ? fragment.substring(1) : fragment; //$NON-NLS-1$
-        return name.indexOf('.') > 0 ? name : null;
+        return isQualified(name) ? name : null;
+    }
+
+    /** Whether a name carries a prefix: it holds a dot, and not as its first character. */
+    private static boolean isQualified(String name)
+    {
+        return name.contains(".") && !name.startsWith("."); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ---- JSON helpers ---------------------------------------------------------------------------

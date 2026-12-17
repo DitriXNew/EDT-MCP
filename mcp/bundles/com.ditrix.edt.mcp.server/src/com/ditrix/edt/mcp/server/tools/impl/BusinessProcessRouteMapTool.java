@@ -11,6 +11,7 @@ import org.eclipse.core.runtime.IPath;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com._1c.g5.v8.bm.core.IBmObject;
@@ -53,6 +54,15 @@ import com.google.gson.JsonParser;
 /** Reads and replaces the separate BM top object behind BusinessProcess.flowchart. */
 public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
 {
+    private static final String REPLACE = "replace"; //$NON-NLS-1$
+    private static final String REMOVE = "remove"; //$NON-NLS-1$
+    private static final String POINTS = "points"; //$NON-NLS-1$
+    private static final String CONNECTIONS = "connections"; //$NON-NLS-1$
+    private static final String LANGUAGE = "language"; //$NON-NLS-1$
+    private static final String ROUTE_MAP_FQN = "routeMapFqn"; //$NON-NLS-1$
+    private static final String PERSISTED = "persisted"; //$NON-NLS-1$
+    private static final String REFRESH_THE_PROJECT_AND_RETRY = "'. Refresh the project and retry."; //$NON-NLS-1$
+
     public static final String NAME = "business_process_route_map";
 
     // Items stay open: RouteMapRequest refuses deferred and unknown keys with its own message; the
@@ -111,16 +121,16 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
     public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .stringProperty("projectName", "EDT project name.", true)
+            .stringProperty(McpKeys.PROJECT_NAME, "EDT project name.", true)
             .stringProperty("fqn", "BusinessProcess.Name; only the TYPE token may be Russian/English; "
                 + "the object name is a programmatic identifier, not a synonym.", true)
-            .enumProperty("action", "Operation; replace needs points and connections, even when empty.",
-                true, "get", "replace", "remove")
-            .property("points", "Replacement points: {name,type,title?,x?,y?,width?,height?,"
+            .enumProperty(McpKeys.ACTION, "Operation; replace needs points and connections, even when empty.",
+                true, "get", REPLACE, REMOVE)
+            .property(POINTS, "Replacement points: {name,type,title?,x?,y?,width?,height?,"
                 + "taskDescription?,group?}; omitted sizes use platform defaults.", POINTS_SCHEMA)
-            .property("connections", "Replacement connections: {from,to,name?,title?,fromPort?,"
+            .property(CONNECTIONS, "Replacement connections: {from,to,name?,title?,fromPort?,"
                 + "toPort?,branch?}; Condition sources require branch='true' or 'false'.", CONNECTIONS_SCHEMA)
-            .stringProperty("language", "Configuration language code for point and connection titles.")
+            .stringProperty(LANGUAGE, "Configuration language code for point and connection titles.")
             .build();
     }
 
@@ -130,18 +140,18 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
         JsonObject schema = JsonParser.parseString(WrittenObjectMarkers.declareOutput(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded.", true)
             .stringProperty("error", "Actionable refusal on failure.")
-            .stringProperty("message", "Operation and validation status.")
-            .enumProperty("action", "Requested operation.", "get", "replace", "remove")
+            .stringProperty(McpKeys.MESSAGE, "Operation and validation status.")
+            .enumProperty(McpKeys.ACTION, "Requested operation.", "get", REPLACE, REMOVE)
             .stringProperty("fqn", "Canonical BusinessProcess FQN.")
-            .stringProperty("routeMapFqn", "External-property BM top-object FQN.")
+            .stringProperty(ROUTE_MAP_FQN, "External-property BM top-object FQN.")
             .stringProperty("file", "Route-map path from EDT's project filesystem service.")
             .booleanProperty("routeMapExists", "Whether the route-map top object exists.")
             .objectProperty("defaults", "Platform sizes per kind [width,height] and default ports.")
-            .stringProperty("language", "Resolved title language code, when configured.")
-            .booleanProperty("persisted", "Whether replacement export was submitted or removal was confirmed on disk.")
+            .stringProperty(LANGUAGE, "Resolved title language code, when configured.")
+            .booleanProperty(PERSISTED, "Whether replacement export was submitted or removal was confirmed on disk.")
             .stringArrayProperty("writtenProjects", "Projects written by this call."))
             .build()).getAsJsonObject();
-        for (String key : List.of("points", "connections"))
+        for (String key : List.of(POINTS, CONNECTIONS))
         {
             JsonObject union = JsonParser.parseString("{\"oneOf\":[{\"type\":\"integer\"},"
                 + "{\"type\":\"array\",\"items\":{\"type\":\"object\"}}]}").getAsJsonObject();
@@ -155,19 +165,19 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
 
     private static Inputs inputs(Map<String, String> params)
     {
-        String projectName = JsonUtils.extractStringArgument(params, "projectName");
+        String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String fqn = JsonUtils.extractStringArgument(params, "fqn");
-        String action = JsonUtils.extractStringArgument(params, "action");
-        String points = JsonUtils.extractStringArgument(params, "points");
-        String connections = JsonUtils.extractStringArgument(params, "connections");
-        String language = JsonUtils.extractStringArgument(params, "language");
-        String required = JsonUtils.requireArguments(params, "projectName", "fqn", "action");
+        String action = JsonUtils.extractStringArgument(params, McpKeys.ACTION);
+        String points = JsonUtils.extractStringArgument(params, POINTS);
+        String connections = JsonUtils.extractStringArgument(params, CONNECTIONS);
+        String language = JsonUtils.extractStringArgument(params, LANGUAGE);
+        String required = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, "fqn", McpKeys.ACTION);
         if (required != null)
         {
             throw Refusals.argument(JsonParser.parseString(required).getAsJsonObject()
                 .get("error").getAsString());
         }
-        if (!List.of("get", "replace", "remove").contains(action))
+        if (!List.of("get", REPLACE, REMOVE).contains(action))
         {
             throw Refusals.argument("Unknown action '" + action + "'. Use get, replace or remove.");
         }
@@ -177,13 +187,13 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
     private static Inputs validateReplacementInputs(String projectName, String fqn, String action,
         String points, String connections, String language)
     {
-        if (!action.equals("replace") && (points != null || connections != null))
+        if (!action.equals(REPLACE) && (points != null || connections != null))
         {
             throw Refusals.argument("Action '" + action + "' does not accept points or connections. "
                 + "Use action='replace' to write a route map.");
         }
         return new Inputs(projectName, MetadataTypeUtils.normalizeFqn(fqn), action, language,
-            action.equals("replace") ? RouteMapRequest.parse(points, connections) : null);
+            action.equals(REPLACE) ? RouteMapRequest.parse(points, connections) : null);
     }
 
     @Override
@@ -240,7 +250,7 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
         if (model == null)
         {
             return ToolResult.error("BM model unavailable for '" + args.projectName()
-                + "'. Refresh the project and retry.").toJson();
+                + REFRESH_THE_PROJECT_AND_RETRY).toJson();
         }
         Snapshot snapshot = BmTransactions.read(model, "ReadBusinessProcessRouteMap", (tx, pm) -> {
             var currentScope = transactionScope(ctx, tx);
@@ -266,7 +276,7 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
             if (file == null)
             {
                 throw Refusals.state("Cannot resolve the route-map file for '" + args.fqn()
-                    + "'. Refresh the project and retry.");
+                    + REFRESH_THE_PROJECT_AND_RETRY);
             }
             GraphicalScheme existing = content.scheme();
             String language = MetadataLanguageUtils.resolveLanguageCode(currentScope.configuration(), args.language());
@@ -282,13 +292,13 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
             }
             JsonObject result = RouteMapReader.read(existing, language);
             result.addProperty("success", true);
-            result.addProperty("action", args.action());
+            result.addProperty(McpKeys.ACTION, args.action());
             result.addProperty("fqn", ((IBmObject)owner).bmGetFqn());
-            result.addProperty("routeMapFqn", schemeFqn);
+            result.addProperty(ROUTE_MAP_FQN, schemeFqn);
             result.addProperty("file", file.toPortableString());
             if (language != null)
             {
-                result.addProperty("language", language);
+                result.addProperty(LANGUAGE, language);
             }
             return new Snapshot(((IBmObject)owner).bmGetId(), ((IBmObject)owner).bmGetFqn(), schemeFqn,
                 file.toPortableString(), language,
@@ -311,7 +321,7 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
                         throw Refusals.argument("Route map of '" + snapshot.ownerFqn()
                             + "' changed during consent. Call action='get' and retry.");
                     }
-                    if (args.action().equals("remove"))
+                    if (args.action().equals(REMOVE))
                     {
                         tx.detachTopObject((IBmObject)scheme);
                     }
@@ -324,7 +334,7 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
                             if (project == null)
                             {
                                 throw Refusals.state("Cannot resolve the runtime version for '"
-                                    + args.projectName() + "'. Refresh the project and retry.");
+                                    + args.projectName() + REFRESH_THE_PROJECT_AND_RETRY);
                             }
                             scheme = RouteMapWriter.attach(tx, snapshot.schemeFqn(), project.getVersion());
                         }
@@ -334,7 +344,7 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
                 };
                 applyMutation(model, args.action(), mutation);
                 boolean persisted = false;
-                if (args.action().equals("remove"))
+                if (args.action().equals(REMOVE))
                 {
                     // The global commit deletes detached content; there is no scheme left to export.
                     // The owner's flowchart reference is transient, so its .mdo is unchanged.
@@ -345,8 +355,8 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
                     persisted = BmTransactions.forceExportToDisk(ctx.project, snapshot.schemeFqn());
                 }
                 return writeResult(args.action(), preview, args.request()).put("fqn", snapshot.ownerFqn())
-                    .put("routeMapFqn", snapshot.schemeFqn()).put("file", snapshot.file())
-                    .put("persisted", persisted).toJson();
+                    .put(ROUTE_MAP_FQN, snapshot.schemeFqn()).put("file", snapshot.file())
+                    .put(PERSISTED, persisted).toJson();
             });
     }
 
@@ -354,7 +364,7 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
 
     static void applyMutation(IBmModel model, String action, BmTransactions.BmOperation<Void> mutation)
     {
-        if (action.equals("remove"))
+        if (action.equals(REMOVE))
         {
             // As with owned-form deletion, EDT's global commit schedules deletion of
             // detached external content. A plain model.execute commit does not.
@@ -436,26 +446,26 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
     /** The count fields describe written items for replace and discarded items for remove. */
     static ToolResult writeResult(String action, MapPreview previous, RouteMapRequest request)
     {
-        boolean remove = action.equals("remove");
-        return ToolResult.success().put("action", action).put("routeMapExists", !remove)
-            .put("points", remove ? previous.points() : request.points().size())
-            .put("connections", remove ? previous.connections() : request.connections().size());
+        boolean remove = action.equals(REMOVE);
+        return ToolResult.success().put(McpKeys.ACTION, action).put("routeMapExists", !remove)
+            .put(POINTS, remove ? previous.points() : request.points().size())
+            .put(CONNECTIONS, remove ? previous.connections() : request.connections().size());
     }
 
     /** One consent decision, outside BM transactions, immediately before any mutation. */
     String consentAndWrite(String action, String fqn, MapPreview previous, Supplier<String> write)
     {
-        if (action.equals("remove") && !previous.exists())
+        if (action.equals(REMOVE) && !previous.exists())
         {
             return ToolResult.error("No route map exists on '" + fqn
                 + "'. Use action='replace' to create one.").toJson();
         }
-        if (action.equals("remove") || previous.items() > 0)
+        if (action.equals(REMOVE) || previous.items() > 0)
         {
             ConsentPreview preview = new ConsentPreview(
-                (action.equals("remove") ? "Remove" : "Replace") + " route map of " + fqn,
+                (action.equals(REMOVE) ? "Remove" : "Replace") + " route map of " + fqn,
                 previous.discardedItems() + " are discarded; "
-                    + (action.equals("remove")
+                    + (action.equals(REMOVE)
                         ? "every point identity is discarded, so infobase tasks referring to these points lose them; "
                             + "a later replace creates new identities even for the same names."
                             + ConsentPreview.globalContextEditorNotice("route map")
@@ -499,24 +509,24 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
     protected String refreshAfterExportAwait(Map<String, String> params, String result, boolean drainEstablished)
     {
         JsonObject success = JsonParser.parseString(result).getAsJsonObject();
-        if (!success.has("persisted"))
+        if (!success.has(PERSISTED))
         {
             return result;
         }
-        boolean remove = success.has("action") && success.get("action").getAsString().equals("remove");
+        boolean remove = success.has(McpKeys.ACTION) && success.get(McpKeys.ACTION).getAsString().equals(REMOVE);
         if (remove)
         {
             // Observe after the shared barrier: a drained queue alone cannot prove deletion.
             String file = success.has("file") ? success.get("file").getAsString() : null;
             Boolean present = com.ditrix.edt.mcp.server.utils.ProjectContext.fileOnDisk(
-                params.get("projectName"), file);
-            success.addProperty("persisted", Boolean.FALSE.equals(present));
+                params.get(McpKeys.PROJECT_NAME), file);
+            success.addProperty(PERSISTED, Boolean.FALSE.equals(present));
         }
         List<String> slice = remove
             ? List.of(success.get("fqn").getAsString())
-            : List.of(success.get("fqn").getAsString(), success.get("routeMapFqn").getAsString());
+            : List.of(success.get("fqn").getAsString(), success.get(ROUTE_MAP_FQN).getAsString());
         WrittenObjectMarkers.Report report = WrittenObjectMarkers.collect(markerEnvironment(),
-            Map.of(params.get("projectName"), slice), markerDeadlineMs());
+            Map.of(params.get(McpKeys.PROJECT_NAME), slice), markerDeadlineMs());
         WrittenObjectMarkers.attach(success, report);
         markEmptySchemeSlice(success);
         return GsonProvider.toJson(success);
@@ -525,11 +535,11 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
     /** An empty external-resource slice is not proof of successful validation. */
     static void markEmptySchemeSlice(JsonObject success)
     {
-        if (success.has("action") && success.get("action").getAsString().equals("remove"))
+        if (success.has(McpKeys.ACTION) && success.get(McpKeys.ACTION).getAsString().equals(REMOVE))
         {
             return;
         }
-        String fqn = success.get("routeMapFqn").getAsString();
+        String fqn = success.get(ROUTE_MAP_FQN).getAsString();
         boolean found = false;
         for (var marker : success.getAsJsonArray("markers"))
         {
@@ -543,13 +553,13 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
             {
                 success.addProperty("markersIncompleteReason", "validationUnobservable");
             }
-            String message = success.has("message") ? success.get("message").getAsString() : null;
-            success.addProperty("message", WrittenObjectMarkers.join(message,
+            String message = success.has(McpKeys.MESSAGE) ? success.get(McpKeys.MESSAGE).getAsString() : null;
+            success.addProperty(McpKeys.MESSAGE, WrittenObjectMarkers.join(message,
                 "No markers were observed for the route-map FQN; "
                     + "validation is incomplete. Re-check with get_project_errors or the EDT route-map editor."));
-            if (success.has("markerCount") && success.get("markerCount").getAsInt() == 0)
+            if (success.has(WrittenObjectMarkers.KEY_COUNT) && success.get(WrittenObjectMarkers.KEY_COUNT).getAsInt() == 0)
             {
-                success.remove("markerCount");
+                success.remove(WrittenObjectMarkers.KEY_COUNT);
             }
         }
     }

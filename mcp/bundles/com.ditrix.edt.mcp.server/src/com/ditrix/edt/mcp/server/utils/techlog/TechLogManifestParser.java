@@ -28,7 +28,14 @@ final class TechLogManifestParser
             if (!hasIdentity(m)) return null;
             String status = string(m, "status");
             Instant start = Instant.parse(string(m, "startTime")), stop = null;
-            if (m.has("stopTime")) { if (string(m, "stopTime") == null) return null; stop = Instant.parse(string(m, "stopTime")); }
+            if (m.has("stopTime"))
+            {
+                if (string(m, "stopTime") == null)
+                {
+                    return null;
+                }
+                stop = Instant.parse(string(m, "stopTime"));
+            }
             if ("stopped".equals(status) != (stop != null)) return null;
             Options options = options(m, location);
             return options == null ? null : new Manifest(options, status, start, stop);

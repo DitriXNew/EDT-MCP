@@ -23,12 +23,14 @@ import com._1c.g5.v8.dt.dcs.model.schema.DataSetField;
 /** Reports ambiguous, duplicated and unsupported schema selections. */
 final class DcsSchemaSelectors
 {
+    private static final String AT = "' at '"; //$NON-NLS-1$
+
     private DcsSchemaSelectors() {}
 
     static String ambiguousIdentity(Request request, String operation, String key,
         int count)
     {
-        return "Cannot " + operation + " " + request.type + " '" + key + "' at '" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return "Cannot " + operation + " " + request.type + " '" + key + AT //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + request.address
             + "' because natural key '" + key + "' matches " + count //$NON-NLS-1$ //$NON-NLS-2$
             + " existing nodes. The address is ambiguous; disambiguate the duplicates in the DCS " //$NON-NLS-1$
@@ -38,7 +40,7 @@ final class DcsSchemaSelectors
     static String ambiguousSelector(Request request, String operation, String selector,
         int count)
     {
-        return "Cannot " + operation + " " + request.type + " '" + selector + "' at '" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return "Cannot " + operation + " " + request.type + " '" + selector + AT //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + request.address + "' because selector '" + selector + "' identifies " + count //$NON-NLS-1$ //$NON-NLS-2$
             + " existing nodes. The address is ambiguous; disambiguate the conflicting natural " //$NON-NLS-1$
             + "key and index fallback in the DCS designer first, re-run get, and retry."; //$NON-NLS-1$
@@ -114,7 +116,7 @@ final class DcsSchemaSelectors
     {
         String deliberate = DcsUnsupportedAuthoring.refusal(field, request.address.toString());
         if (deliberate != null) return deliberate;
-        return "Field '" + key + "' at '" + request.address //$NON-NLS-1$ //$NON-NLS-2$
+        return "Field '" + key + AT + request.address //$NON-NLS-1$
             + "' has unsupported subtype '" + field.eClass().getName() //$NON-NLS-1$
             + "' for type='" + request.type + "'. Re-run get and pass the public type shown " //$NON-NLS-1$ //$NON-NLS-2$
             + "for that node."; //$NON-NLS-1$

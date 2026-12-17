@@ -33,6 +33,8 @@ import com.e1c.g5.dt.applications.IApplication;
 /** Core synchronization callbacks for an explicitly unattended host. */
 public final class HeadlessInfobaseUpdate
 {
+    private static final String OUTCOME = "outcome";
+
     public static final String EXTERNAL_CHANGES = "edt.mcp.externalInfobaseChanges";
 
     private HeadlessInfobaseUpdate() { }
@@ -63,14 +65,14 @@ public final class HeadlessInfobaseUpdate
             || outcome.getOutcome() == BoundedJob.Outcome.NOT_RUN && ended.get() && !entered.get())
             return com.ditrix.edt.mcp.server.protocol.ToolResult.error(
                 "The unattended database update did not start. No update ran; retry update_database.")
-                .put("outcome", "notStarted").toJson();
+                .put(OUTCOME, "notStarted").toJson();
         if (outcome.getOutcome() == BoundedJob.Outcome.COMPLETED)
             return com.ditrix.edt.mcp.server.protocol.ToolResult.errorWithUnknownMutationOutcome("Unattended database update failed: " + detail
-                + ". Inspect the database before retrying update_database.").put("outcome", "failed").toJson();
+                + ". Inspect the database before retrying update_database.").put(OUTCOME, "failed").toJson();
         return com.ditrix.edt.mcp.server.protocol.ToolResult.errorWithUnknownMutationOutcome("Unattended database update did not complete: "
             + detail + ". Close active infobase sessions and inspect the database. "
             + "The operation may still run; do not submit another update or assume rollback.")
-            .put("outcome", "unknown").toJson();
+            .put(OUTCOME, "unknown").toJson();
     }
 
     public static ApplicationUpdateState update(IApplication application, ApplicationUpdateType type,

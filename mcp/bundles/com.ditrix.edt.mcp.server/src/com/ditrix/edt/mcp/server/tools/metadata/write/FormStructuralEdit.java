@@ -45,6 +45,8 @@ import com.google.gson.JsonObject;
 record FormStructuralEdit(IProject project, MetadataScope scope, String normFqn, FormElementWriter.FormMemberRef ref,
     Function<Exception, String> causeMessage)
 {
+    private static final String KIND_2 = " (kind '"; //$NON-NLS-1$
+
     /** Error message prefix for an unresolved form FQN. */
     static final String ERR_FORM_NOT_FOUND_PREFIX = "Form not found for '"; //$NON-NLS-1$
 
@@ -214,7 +216,7 @@ record FormStructuralEdit(IProject project, MetadataScope scope, String normFqn,
                     if (item == null)
                     {
                         throw new FormValidationException(ToolResult.error("Form item not found: " //$NON-NLS-1$
-                            + itemName + " (kind '" + ref.kindToken + "') on " + ref.formPath //$NON-NLS-1$ //$NON-NLS-2$
+                            + itemName + KIND_2 + ref.kindToken + "') on " + ref.formPath //$NON-NLS-1$
                             + advisedOr(FormAddressAdvice.kindMismatchAdvice(formModel, ref.kindToken,
                                 itemName, normFqn),
                                 ". Use get_metadata_details on the form to inspect its items.")) //$NON-NLS-1$
@@ -303,7 +305,7 @@ record FormStructuralEdit(IProject project, MetadataScope scope, String normFqn,
                             ? "Form command not found: " : "Form item not found: ") + ref.itemName //$NON-NLS-1$ //$NON-NLS-2$
                             + (advice.isEmpty()
                                 ? ". Use get_metadata_details to inspect the form items." //$NON-NLS-1$
-                                : " (kind '" + ref.itemKindToken + "')" + advice)).toJson()); //$NON-NLS-1$ //$NON-NLS-2$
+                                : KIND_2 + ref.itemKindToken + "')" + advice)).toJson()); //$NON-NLS-1$
                     }
                     String err = FormEventBinding.rebindHandler(container, eventName, procName);
                     if (err != null)
@@ -392,7 +394,7 @@ record FormStructuralEdit(IProject project, MetadataScope scope, String normFqn,
                     if (button == null)
                     {
                         throw new FormValidationException(ToolResult.error("Form button not found: " //$NON-NLS-1$
-                            + buttonName + " (kind '" + ref.kindToken + "') on " + ref.formPath //$NON-NLS-1$ //$NON-NLS-2$
+                            + buttonName + KIND_2 + ref.kindToken + "') on " + ref.formPath //$NON-NLS-1$
                             + advisedOr(FormAddressAdvice.kindMismatchAdvice(formModel, ref.kindToken,
                                 buttonName, normFqn),
                                 ". Use get_metadata_details to inspect the form items.")).toJson()); //$NON-NLS-1$

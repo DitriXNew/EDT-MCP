@@ -57,6 +57,8 @@ import com.ditrix.edt.mcp.server.host.Log;
  */
 public final class BreakpointUtils
 {
+    private static final String OS_GI_SERVICE = "OSGi service '"; //$NON-NLS-1$
+
     /**
      * Bundle that owns the BSL breakpoint class. We load classes via
      * {@link Bundle#loadClass(String)} to bypass OSGi {@code Import-Package}
@@ -985,7 +987,7 @@ public final class BreakpointUtils
         return null;
     }
 
-    private static Object invoke(Method method, Object target, Object... arguments) throws Exception
+    private static Object invoke(Method method, Object target, Object... arguments) throws Exception // NOSONAR rethrows the invoked method's own checked exception unchanged
     {
         try
         {
@@ -1065,7 +1067,7 @@ public final class BreakpointUtils
             Method create = findMethod(factory.getClass(), "createExceptionBreakpoint", parameterCount); //$NON-NLS-1$
             if (create == null)
             {
-                throw new IllegalStateException("OSGi service '" + BSL_BREAKPOINT_FACTORY_SERVICE //$NON-NLS-1$
+                throw new IllegalStateException(OS_GI_SERVICE + BSL_BREAKPOINT_FACTORY_SERVICE
                     + "' does not expose createExceptionBreakpoint(" //$NON-NLS-1$
                     + (parameterCount == 0 ? "" : "String") + "); update EDT and retry"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             }
@@ -1074,7 +1076,7 @@ public final class BreakpointUtils
                 : invoke(create, factory, exceptionMessage);
             if (!(value instanceof IBreakpoint))
             {
-                throw new IllegalStateException("OSGi service '" + BSL_BREAKPOINT_FACTORY_SERVICE //$NON-NLS-1$
+                throw new IllegalStateException(OS_GI_SERVICE + BSL_BREAKPOINT_FACTORY_SERVICE
                     + "' returned a non-breakpoint from createExceptionBreakpoint; update EDT and retry"); //$NON-NLS-1$
             }
             return (IBreakpoint)value;
@@ -1088,7 +1090,7 @@ public final class BreakpointUtils
     /** Actionable text used when EDT has not registered its breakpoint factory service. */
     public static String breakpointFactoryUnavailableMessage()
     {
-        return "OSGi service '" + BSL_BREAKPOINT_FACTORY_SERVICE //$NON-NLS-1$
+        return OS_GI_SERVICE + BSL_BREAKPOINT_FACTORY_SERVICE
             + "' is unavailable. Ensure bundle '" + BSL_DEBUG_CORE_BUNDLE //$NON-NLS-1$
             + "' is installed and active, then retry."; //$NON-NLS-1$
     }

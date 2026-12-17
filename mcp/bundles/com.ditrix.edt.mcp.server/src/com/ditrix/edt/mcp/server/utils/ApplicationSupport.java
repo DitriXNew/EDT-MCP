@@ -10,8 +10,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.preferences.InstanceScope;
@@ -58,6 +58,9 @@ import com.google.gson.JsonParser;
  */
 public final class ApplicationSupport
 {
+    private static final String PROJECT_2 = "Project '"; //$NON-NLS-1$
+    private static final String THE_BASE_PROJECT_OF = "The base project of '"; //$NON-NLS-1$
+
     public static final String MANAGER_UNAVAILABLE = "IApplicationManager service is not available"; //$NON-NLS-1$
 
     /**
@@ -145,7 +148,7 @@ public final class ApplicationSupport
         if (application.isEmpty())
         {
             String target = byDefault
-                ? "Project '" + projectName + "' has no default application." //$NON-NLS-1$ //$NON-NLS-2$
+                ? PROJECT_2 + projectName + "' has no default application." //$NON-NLS-1$
                 : "Application not found: " + applicationId + "."; //$NON-NLS-1$ //$NON-NLS-2$
             return ApplicationResolution.error(ToolResult.error(target
                 + " Use get_applications to choose a standalone-server application.").toJson()); //$NON-NLS-1$
@@ -155,7 +158,7 @@ public final class ApplicationSupport
 
     /** Resolves an explicit id while preserving the caller's deadline and absence refusals. */
     public static ApplicationResolution resolveApplication(IApplicationManager manager, IProject project,
-        String applicationId, long timeoutMs, java.util.function.Function<String, String> incompleteError,
+        String applicationId, long timeoutMs, UnaryOperator<String> incompleteError,
         String absentError)
     {
         BoundedRead<Optional<IApplication>> read = getApplicationBounded(manager, project, applicationId, timeoutMs);
@@ -972,27 +975,27 @@ public final class ApplicationSupport
             switch (declaration == null ? ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE : declaration)
             {
                 case NONE:
-                    return "Project '" + name + "' is an extension/external-objects project that is not " //$NON-NLS-1$ //$NON-NLS-2$
+                    return PROJECT_2 + name + "' is an extension/external-objects project that is not " //$NON-NLS-1$
                         + "linked to any base configuration project and has no applications of its own. " //$NON-NLS-1$
                         + "Link it to a base project in EDT, or pass the base configuration project name."; //$NON-NLS-1$
                 case DECLARED:
                     String declared = dependents.declaredBaseName(project);
-                    return "Project '" + name + "' is linked to base project " //$NON-NLS-1$ //$NON-NLS-2$
+                    return PROJECT_2 + name + "' is linked to base project " //$NON-NLS-1$
                         + (declared == null ? "(named in its manifest)" : "'" + declared + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                         + " but EDT has not resolved it: that project is closed, missing from the " //$NON-NLS-1$
                         + "workspace, or still loading (for example while EDT restarts). Open it or " //$NON-NLS-1$
                         + "retry once it is loaded."; //$NON-NLS-1$
                 default:
-                    return "The base project of '" + name + "' could not be determined (its " //$NON-NLS-1$ //$NON-NLS-2$
+                    return THE_BASE_PROJECT_OF + name + "' could not be determined (its " //$NON-NLS-1$
                         + "DT-INF/PROJECT.PMF manifest is missing or unreadable) and the project has no " //$NON-NLS-1$
                         + "applications of its own. Retry once the project has settled, or pass the " //$NON-NLS-1$
                         + "base configuration project name."; //$NON-NLS-1$
             }
         }
-        return explainBaseAvailability(project, name, base);
+        return explainBaseAvailability(name, base);
     }
 
-    private static String explainBaseAvailability(IProject project, String name, IProject base)
+    private static String explainBaseAvailability(String name, IProject base)
     {
         if (!base.exists() || !base.isOpen())
         {
@@ -1029,13 +1032,13 @@ public final class ApplicationSupport
      * @param state the readiness check of a project name ({@code null} = ready)
      * @return the refusal text, or {@code null} when both are ready
      */
-    public static String notReadyRefusal(String projectName, String baseProject, Function<String, String> state)
+    public static String notReadyRefusal(String projectName, String baseProject, UnaryOperator<String> state)
     {
         boolean related = baseProject != null && !baseProject.equals(projectName);
         String own = state.apply(projectName);
         if (own != null)
         {
-            return related ? "Project '" + projectName + "': " + own : own; //$NON-NLS-1$ //$NON-NLS-2$
+            return related ? PROJECT_2 + projectName + "': " + own : own; //$NON-NLS-1$
         }
         if (related)
         {
@@ -1067,7 +1070,7 @@ public final class ApplicationSupport
      * </ul>
      *
      * <h2>The invariant</h2>
-     * A tool calls {@link #recheck(Function)} after its LAST wait - a consent prompt, the update job
+     * A tool calls {@link #recheck(UnaryOperator)} after its LAST wait - a consent prompt, the update job
      * queue, a lock, a bounded application read, a session listing, a server stop - and immediately before
      * its FIRST side effect, and again before every later effect that a wait separates from the previous
      * check. Nothing the routing saw is trusted across a wait: the requested project must still be open and
@@ -1218,7 +1221,7 @@ public final class ApplicationSupport
          * @return the refusal sentence (the caller appends what it did not do), or {@code null} when the
          *     target is unchanged and ready
          */
-        public String recheck(Function<String, String> state)
+        public String recheck(UnaryOperator<String> state)
         {
             return run(state, true);
         }
@@ -1234,12 +1237,12 @@ public final class ApplicationSupport
          * @param state the readiness check of a project name ({@code null} = ready), or {@code null}
          * @return the refusal sentence, or {@code null} when the target is unchanged and ready
          */
-        public String recheckWithoutRead(Function<String, String> state)
+        public String recheckWithoutRead(UnaryOperator<String> state)
         {
             return run(state, false);
         }
 
-        private String run(Function<String, String> state, boolean readAgain)
+        private String run(UnaryOperator<String> state, boolean readAgain)
         {
             try
             {
@@ -1253,7 +1256,7 @@ public final class ApplicationSupport
             }
         }
 
-        private String check(Function<String, String> state, boolean readAgain)
+        private String check(UnaryOperator<String> state, boolean readAgain)
         {
             // The waits of the check run first: everything after them is non-blocking.
             if (readAgain)
@@ -1262,7 +1265,7 @@ public final class ApplicationSupport
             }
             if (project == null || !project.exists() || !project.isOpen())
             {
-                return "Project '" + requestedProject + "' is no longer open, so the target cannot be confirmed."; //$NON-NLS-1$ //$NON-NLS-2$
+                return PROJECT_2 + requestedProject + "' is no longer open, so the target cannot be confirmed."; //$NON-NLS-1$
             }
             boolean nowDependent = dependents.isDependent(project);
             if (nowDependent != dependent || (dependent && dependents.isExternalObjects(project) != externalObjects))
@@ -1290,21 +1293,21 @@ public final class ApplicationSupport
             boolean baseNeeded = inheritedFromProject != null || requireBase;
             if (fresh == null && baseNeeded)
             {
-                return "The base project of '" + requestedProject + "' could not be resolved (EDT may still be " //$NON-NLS-1$ //$NON-NLS-2$
+                return THE_BASE_PROJECT_OF + requestedProject + "' could not be resolved (EDT may still be " //$NON-NLS-1$
                     + "loading it, or the base project is closed), so the target cannot be confirmed."; //$NON-NLS-1$
             }
             if (inheritedFromProject != null && !inheritedFromProject.equals(routedBase))
             {
                 // The base pinned BEFORE the first listing decides: applications listed from another project
                 // mean the link changed during that listing, however consistent everything looks since.
-                return "The base project of '" + requestedProject + "' was " //$NON-NLS-1$ //$NON-NLS-2$
+                return THE_BASE_PROJECT_OF + requestedProject + "' was " //$NON-NLS-1$
                     + (routedBase == null ? "not resolved" : "'" + routedBase + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + " when the call was routed, but its applications were read from '" + inheritedFromProject //$NON-NLS-1$
                     + "': the link changed while they were being listed; call again."; //$NON-NLS-1$
             }
             if (fresh != null && routedBase != null && !routedBase.equals(fresh))
             {
-                return "The base project of '" + requestedProject + "' changed from '" + routedBase //$NON-NLS-1$ //$NON-NLS-2$
+                return THE_BASE_PROJECT_OF + requestedProject + "' changed from '" + routedBase //$NON-NLS-1$
                     + "' to '" + fresh + "' while the call was waiting; call again."; //$NON-NLS-1$ //$NON-NLS-2$
             }
             String ownerRefusal = ownerRefusal(lastOwner);
@@ -1317,7 +1320,11 @@ public final class ApplicationSupport
             {
                 return reselected;
             }
-            return state == null ? null : notReadyRefusal(requestedProject, baseNeeded ? fresh : null, state);
+            if (state == null)
+            {
+                return null;
+            }
+            return notReadyRefusal(requestedProject, baseNeeded ? fresh : null, state);
         }
 
         /** The reads of the re-check: the owner, then - for an owner that still resolves - the selection rule. */

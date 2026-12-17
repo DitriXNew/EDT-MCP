@@ -245,7 +245,7 @@ public final class ComparisonTreeReport
          * <p>
          * <b>What is bounded, and what cannot be.</b> Bounded: what is ORDERED, and what is
          * RETAINED once this returns. NOT bounded: how many keys are LOOKED at, which is n and has
-         * to be - see {@link ComparisonTreeReport#smallestKeys(Map, int)} for why the k smallest
+         * to be - see {@link Side#smallestKeys(Map, int)} for why the k smallest
          * of a set is not knowable without seeing every element.
          * <p>
          * <b>The counts are taken from the live collections and kept exact.</b> A bounded reading
@@ -478,6 +478,60 @@ public final class ComparisonTreeReport
                 }
                 return List.copyOf(values.subList(0, Math.min(values.size(), limit)));
             }
+
+            /**
+             * The at most {@code limit} smallest keys of a map, in ascending order, WITHOUT ordering the
+             * rest of it.
+             *
+             * <h2>What was wrong with sorting the map</h2>
+             * The report prints a bounded prefix - {@code limit} names in a table cell and the same
+             * {@code limit} names as bullets - and it used to obtain that prefix by copying the whole map
+             * into a {@code TreeMap} and taking the front of it. Twice per side, so six times for a
+             * comparison. Every one of those copies was O(n log n) comparisons and O(n) live entries while
+             * the comparison read is still held, and it carried the VALUES along: an addition's reasons
+             * are one string per requested object that pulled it in, so a common dependency of a large
+             * request is a single printed line whose value list is thousands long. {@code limit=1} paid
+             * all of it to print one name.
+             *
+             * <h2>What this bounds, and what it cannot</h2>
+             * Bounded: what is ORDERED and what is RETAINED - never more than {@code limit} keys, and no
+             * values at all. NOT bounded: how many keys are LOOKED at, which is n and has to be. The k
+             * smallest of a set is not knowable without seeing every element, so an implementation that
+             * stopped early would answer with the first k in the platform's own {@code HashMap} order -
+             * a different answer, unstable between two runs of the same comparison, which is exactly what
+             * the ordering was introduced for.
+             * <p>
+             * The map's SIZE is deliberately not part of the answer. The caller reads it from the map,
+             * which knows it in constant time, and reports it in the truncation notice - so bounding the
+             * output never costs the report its count of what it left out.
+             *
+             * @param entries the additions of one side, keyed by qualified name
+             * @param limit largest number of keys to return; {@code 0} or less returns nothing
+             * @return the keys, ascending, at most {@code limit} of them
+             */
+            private static List<String> smallestKeys(Map<String, List<String>> entries, int limit)
+            {
+                if (entries == null || entries.isEmpty() || limit <= 0)
+                {
+                    return Collections.emptyList();
+                }
+                NavigableSet<String> smallest = new TreeSet<>();
+                for (String key : entries.keySet())
+                {
+                    if (smallest.size() < limit)
+                    {
+                        smallest.add(key);
+                    }
+                    else if (key.compareTo(smallest.last()) < 0)
+                    {
+                        // Evicted BEFORE the insert, so the set never holds limit + 1 entries even for an
+                        // instant: the whole claim of this method is a ceiling on what is live at once.
+                        smallest.pollLast();
+                        smallest.add(key);
+                    }
+                }
+                return List.copyOf(smallest);
+            }
         }
     }
 
@@ -692,60 +746,6 @@ public final class ComparisonTreeReport
         appendScope(out, scope, header.globalScope);
         appendNodes(out, scope, collector);
         return out.toString();
-    }
-
-    /**
-     * The at most {@code limit} smallest keys of a map, in ascending order, WITHOUT ordering the
-     * rest of it.
-     *
-     * <h2>What was wrong with sorting the map</h2>
-     * The report prints a bounded prefix - {@code limit} names in a table cell and the same
-     * {@code limit} names as bullets - and it used to obtain that prefix by copying the whole map
-     * into a {@code TreeMap} and taking the front of it. Twice per side, so six times for a
-     * comparison. Every one of those copies was O(n log n) comparisons and O(n) live entries while
-     * the comparison read is still held, and it carried the VALUES along: an addition's reasons
-     * are one string per requested object that pulled it in, so a common dependency of a large
-     * request is a single printed line whose value list is thousands long. {@code limit=1} paid
-     * all of it to print one name.
-     *
-     * <h2>What this bounds, and what it cannot</h2>
-     * Bounded: what is ORDERED and what is RETAINED - never more than {@code limit} keys, and no
-     * values at all. NOT bounded: how many keys are LOOKED at, which is n and has to be. The k
-     * smallest of a set is not knowable without seeing every element, so an implementation that
-     * stopped early would answer with the first k in the platform's own {@code HashMap} order -
-     * a different answer, unstable between two runs of the same comparison, which is exactly what
-     * the ordering was introduced for.
-     * <p>
-     * The map's SIZE is deliberately not part of the answer. The caller reads it from the map,
-     * which knows it in constant time, and reports it in the truncation notice - so bounding the
-     * output never costs the report its count of what it left out.
-     *
-     * @param entries the additions of one side, keyed by qualified name
-     * @param limit largest number of keys to return; {@code 0} or less returns nothing
-     * @return the keys, ascending, at most {@code limit} of them
-     */
-    private static List<String> smallestKeys(Map<String, List<String>> entries, int limit)
-    {
-        if (entries == null || entries.isEmpty() || limit <= 0)
-        {
-            return Collections.emptyList();
-        }
-        NavigableSet<String> smallest = new TreeSet<>();
-        for (String key : entries.keySet())
-        {
-            if (smallest.size() < limit)
-            {
-                smallest.add(key);
-            }
-            else if (key.compareTo(smallest.last()) < 0)
-            {
-                // Evicted BEFORE the insert, so the set never holds limit + 1 entries even for an
-                // instant: the whole claim of this method is a ceiling on what is live at once.
-                smallest.pollLast();
-                smallest.add(key);
-            }
-        }
-        return List.copyOf(smallest);
     }
 
     /**

@@ -174,17 +174,17 @@ public final class PathMask
             while (i < body.length)
             {
                 int c = body[i];
-                if (c == '?')
-                {
-                    kinds[n++] = ONE;
-                    required++;
-                    i++;
-                    continue;
-                }
                 if (c != '*')
                 {
-                    kinds[n] = LITERAL;
-                    literals[n++] = fold(c);
+                    if (c == '?')
+                    {
+                        kinds[n++] = ONE;
+                    }
+                    else
+                    {
+                        kinds[n] = LITERAL;
+                        literals[n++] = fold(c);
+                    }
                     required++;
                     i++;
                     continue;

@@ -87,20 +87,21 @@ final class DcsExpressionReferences
             if (text.charAt(current) == '"')
             {
                 current = afterStringLiteral(text, current);
-                continue;
             }
-            if (!isExpressionTokenCharacter(text.charAt(current)))
-            {
-                current++;
-                continue;
-            }
-            int start = current;
-            while (current < text.length()
-                && isExpressionTokenCharacter(text.charAt(current)))
+            else if (!isExpressionTokenCharacter(text.charAt(current)))
             {
                 current++;
             }
-            if (tokenReferences(text, start, current, normalizedIdentity, requireParameterPrefix)) return true;
+            else
+            {
+                int start = current;
+                while (current < text.length()
+                    && isExpressionTokenCharacter(text.charAt(current)))
+                {
+                    current++;
+                }
+                if (tokenReferences(text, start, current, normalizedIdentity, requireParameterPrefix)) return true;
+            }
         }
         return false;
     }

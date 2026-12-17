@@ -76,7 +76,8 @@ public final class GuideSections
         int fenceLength = 0;
         int fenceIndent = 0;
         List<Integer> listIndents = new ArrayList<>();
-        for (int lineStart = 0; lineStart < markdown.length();)
+        int lineStart = 0;
+        while (lineStart < markdown.length())
         {
             int newline = markdown.indexOf('\n', lineStart);
             int lineEnd = newline >= 0 ? newline : markdown.length();
@@ -338,7 +339,8 @@ public final class GuideSections
         int total = 0;
         int headingIndex = 0;
         Section current = null;
-        for (int lineStart = 0; lineStart < markdown.length();)
+        int lineStart = 0;
+        while (lineStart < markdown.length())
         {
             while (headingIndex < headings.size() && headings.get(headingIndex).start() <= lineStart)
             {
@@ -389,7 +391,9 @@ public final class GuideSections
         int match = fold(line).indexOf(needle);
         int matchStart = 0;
         // Map the folded UTF-16 offset back to source code points; lowercase can expand U+0130.
-        for (int offset = 0, foldedOffset = 0; offset < line.length();)
+        int offset = 0;
+        int foldedOffset = 0;
+        while (offset < line.length())
         {
             int next = line.offsetByCodePoints(offset, 1);
             int width = fold(line.substring(offset, next)).length();

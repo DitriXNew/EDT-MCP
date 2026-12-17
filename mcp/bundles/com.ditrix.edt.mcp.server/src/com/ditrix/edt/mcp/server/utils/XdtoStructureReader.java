@@ -36,6 +36,8 @@ import com.google.gson.JsonObject;
  */
 public final class XdtoStructureReader
 {
+    private static final String VALUE_TYPE = "ValueType"; //$NON-NLS-1$
+
     /** Shared Markdown table column header: a member's programmatic name. */
     private static final String COLUMN_NAME = "Name"; //$NON-NLS-1$
 
@@ -99,7 +101,7 @@ public final class XdtoStructureReader
         if (parts.length == 2 && !parts[1].isEmpty())
         {
             String name = parts[1];
-            if ("ObjectType".equalsIgnoreCase(parts[0])) //$NON-NLS-1$
+            if (XdtoWriter.KIND_OBJECT_TYPE.equalsIgnoreCase(parts[0]))
             {
                 if (name.startsWith("\"")) //$NON-NLS-1$
                 {
@@ -136,7 +138,7 @@ public final class XdtoStructureReader
                     }
                 }
             }
-            else if ("ValueType".equalsIgnoreCase(parts[0])) //$NON-NLS-1$
+            else if (VALUE_TYPE.equalsIgnoreCase(parts[0]))
             {
                 ValueType type = findNamed(pkg.getTypes(), unquoteName(name), ValueType::getName);
                 if (type != null)
@@ -233,7 +235,7 @@ public final class XdtoStructureReader
         int index = Math.max(0, offset);
         if (index < pkg.getObjects().size())
         {
-            return memberAddress(fqn, "ObjectType", pkg.getObjects().get(index).getName()); //$NON-NLS-1$
+            return memberAddress(fqn, XdtoWriter.KIND_OBJECT_TYPE, pkg.getObjects().get(index).getName());
         }
         index -= pkg.getObjects().size();
         if (index < pkg.getProperties().size())
@@ -242,7 +244,7 @@ public final class XdtoStructureReader
         }
         index -= pkg.getProperties().size();
         return index < pkg.getTypes().size()
-            ? memberAddress(fqn, "ValueType", pkg.getTypes().get(index).getName()) : null; //$NON-NLS-1$
+            ? memberAddress(fqn, VALUE_TYPE, pkg.getTypes().get(index).getName()) : null;
     }
 
     private static String memberAddress(String fqn, String kind, String name)
@@ -309,7 +311,7 @@ public final class XdtoStructureReader
         {
             renderObjectType(sb, type, List.of());
             renderMemberSummary(sb, "Properties", type.getProperties().size(), //$NON-NLS-1$
-                memberAddress(fqn, "ObjectType", type.getName())); //$NON-NLS-1$
+                memberAddress(fqn, XdtoWriter.KIND_OBJECT_TYPE, type.getName()));
         }
     }
 
@@ -438,7 +440,7 @@ public final class XdtoStructureReader
         {
             renderValueType(sb, type, List.of());
             renderMemberSummary(sb, "Enumerations", type.getEnumerations().size(), //$NON-NLS-1$
-                memberAddress(fqn, "ValueType", type.getName())); //$NON-NLS-1$
+                memberAddress(fqn, VALUE_TYPE, type.getName()));
         }
         sb.append('\n');
     }

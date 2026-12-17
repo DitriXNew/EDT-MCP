@@ -14,9 +14,13 @@ import java.util.List;
 
 import org.eclipse.emf.ecore.EObject;
 
+import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils.MetadataTypeInfo;
+
 /** Determines whether a qualified command name addresses this form, including nested owners. */
 final class FormCommandAddress
 {
+    private static final String COMMON_FORM = MetadataTypeInfo.COMMON_FORM.getEnglishSingular();
+
     private FormCommandAddress()
     {
     }
@@ -81,7 +85,7 @@ final class FormCommandAddress
     {
         if (!address.isOwned())
         {
-            return new String[] {"CommonForm", address.formName}; //$NON-NLS-1$
+            return new String[] {COMMON_FORM, address.formName};
         }
         List<String> owner = address.ownerParts;
         String[] result = new String[owner.size() + 1];
@@ -125,10 +129,10 @@ final class FormCommandAddress
         {
             return null;
         }
-        if ("CommonForm".equals(mdForm.eClass().getName())) //$NON-NLS-1$
+        if (COMMON_FORM.equals(mdForm.eClass().getName()))
         {
             // A top-level form: its container (the Configuration) is not an owner object.
-            return new String[] {"CommonForm", formName}; //$NON-NLS-1$
+            return new String[] {COMMON_FORM, formName};
         }
         EObject owner = mdForm.eContainer();
         String ownerName = nonEmptyName(owner);

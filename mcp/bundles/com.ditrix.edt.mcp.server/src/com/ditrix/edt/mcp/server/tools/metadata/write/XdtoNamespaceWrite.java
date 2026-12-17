@@ -23,6 +23,7 @@ import com._1c.g5.v8.dt.xdto.model.Package;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.utils.McoreValueListBuilder;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.ditrix.edt.mcp.server.utils.XdtoWriteException;
 import com.ditrix.edt.mcp.server.utils.XdtoWriter;
@@ -152,7 +153,7 @@ record XdtoNamespaceWrite(ITopObjectFqnGenerator generator, long configBmId,
         if (!locked.isEmpty())
         {
             throw new XdtoWriteException(ToolResult.error(VendorSupportGuard.cascadeRefusal(
-                "XDTOPackage." + changedPkg.getName(), "changed", //$NON-NLS-1$ //$NON-NLS-2$
+                McoreValueListBuilder.XDTO_PREFIX + changedPkg.getName(), "changed", //$NON-NLS-1$
                 "its namespace change would rewrite the XDTO packages that reference '" + oldNamespace //$NON-NLS-1$
                     + "':", locked)).toJson()); //$NON-NLS-1$
         }
@@ -190,7 +191,7 @@ record XdtoNamespaceWrite(ITopObjectFqnGenerator generator, long configBmId,
         {
             return;
         }
-        exportFqnsOut.add("XDTOPackage." + other.getName()); //$NON-NLS-1$
+        exportFqnsOut.add(McoreValueListBuilder.XDTO_PREFIX + other.getName());
         if (resolved.contentFqn != null)
         {
             exportFqnsOut.add(resolved.contentFqn);
@@ -236,7 +237,7 @@ record XdtoNamespaceWrite(ITopObjectFqnGenerator generator, long configBmId,
             com._1c.g5.v8.dt.xdto.model.Package content = contentOf.apply(other);
             if (content != null && XdtoWriter.referencesNamespace(content, oldNamespace) && !editable.test(other))
             {
-                locked.add("XDTOPackage." + other.getName()); //$NON-NLS-1$
+                locked.add(McoreValueListBuilder.XDTO_PREFIX + other.getName());
             }
         }
         return locked;

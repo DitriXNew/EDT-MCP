@@ -41,7 +41,7 @@ final class DcsFieldTables
             return;
         }
         result.append(MarkdownUtils.tableHeader("Data path", "Field", "Title", "Kind", "Address")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-        String collection = child(address, "fields"); //$NON-NLS-1$
+        String collection = child(address, DcsWriter.KEY_FIELDS);
         for (int i = 0; i < fields.size(); i++)
         {
             DataSetField field = fields.get(i);
@@ -110,13 +110,13 @@ final class DcsFieldTables
             return;
         }
         result.append(MarkdownUtils.tableHeader("Data path", "Field", "Title", "Kind", "Address")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-        String collection = child(address, "fields"); //$NON-NLS-1$
+        String collection = child(address, DcsWriter.KEY_FIELDS);
         for (int i = 0; i < fields.size(); i++)
         {
             DataSetField field = fields.get(i);
             result.append(MarkdownUtils.tableRow(stringFeature(field, "dataPath"), //$NON-NLS-1$
                 stringFeature(field, "field"), DcsReadPresentation.presentationFeature(field, "title", language), //$NON-NLS-1$ //$NON-NLS-2$
-                DcsReadPresentation.itemKind(field), child(collection, selector("fields", folder, field, i)))); //$NON-NLS-1$
+                DcsReadPresentation.itemKind(field), child(collection, selector(DcsWriter.KEY_FIELDS, folder, field, i))));
         }
         result.append('\n');
     }
@@ -131,13 +131,13 @@ final class DcsFieldTables
         {
             List<DataSetField> siblings = DcsFieldFolders.children(dataSet, parent);
             EObject owner = parent == null ? dataSet : parent;
-            address = child(address, selector("fields", owner, ancestor, //$NON-NLS-1$
+            address = child(address, selector(DcsWriter.KEY_FIELDS, owner, ancestor,
                 siblings.indexOf(ancestor)));
-            address = child(address, "fields"); //$NON-NLS-1$
+            address = child(address, DcsWriter.KEY_FIELDS);
             parent = ancestor;
         }
         List<DataSetField> siblings = DcsFieldFolders.children(dataSet, parent);
         EObject owner = parent == null ? dataSet : parent;
-        return child(address, selector("fields", owner, field, siblings.indexOf(field))); //$NON-NLS-1$
+        return child(address, selector(DcsWriter.KEY_FIELDS, owner, field, siblings.indexOf(field)));
     }
 }

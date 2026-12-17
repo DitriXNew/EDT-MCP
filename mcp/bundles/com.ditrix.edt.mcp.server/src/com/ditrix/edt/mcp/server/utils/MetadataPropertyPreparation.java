@@ -55,7 +55,7 @@ public final class MetadataPropertyPreparation
         {
             return methodRefErr;
         }
-        // A VALID reference is re-written to its canonical stored form (English CommonModule prefix;
+        // A VALID reference is re-written to its canonical stored form (English CommonModule prefix,
         // resolved module casing) so a tolerated variant like 'Calc.Add' / 'ОбщийМодуль.Calc.Add'
         // never serializes verbatim into the model where the platform's own resolution would miss it.
         value = canonicalMethodReference(ctx.config, target, name, value);

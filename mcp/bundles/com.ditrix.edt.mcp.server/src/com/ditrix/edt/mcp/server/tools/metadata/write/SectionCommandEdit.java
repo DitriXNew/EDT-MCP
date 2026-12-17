@@ -218,16 +218,25 @@ public final class SectionCommandEdit
         {
             result.put(ModifyMetadataService.KEY_STORED, edit.stored);
         }
-        String message = plan.isEmpty() && edit.stateSwitched
-            ? "Marked the command interface of " + edit.ownerFqn + " Extended: every entry requested what " //$NON-NLS-1$ //$NON-NLS-2$
+        String message;
+        if (plan.isEmpty() && edit.stateSwitched)
+        {
+            message = "Marked the command interface of " + edit.ownerFqn + " Extended: every entry requested what " //$NON-NLS-1$ //$NON-NLS-2$
                 + MetadataTypeUtils.toCanonicalEnglishFqn(fqn) + " already has, but the platform ignores its " //$NON-NLS-1$
-                + "settings until then" //$NON-NLS-1$
-            : nothingChanged
-            ? "Nothing to change in " + MetadataTypeUtils.toCanonicalEnglishFqn(fqn)
-                + ": every entry requested what the section already has" //$NON-NLS-1$ //$NON-NLS-2$
-            : ModifyMetadataService.MSG_MODIFIED_PREFIX + MetadataTypeUtils.toCanonicalEnglishFqn(fqn) + " (visibility: " + plan.visibility().size() + ", placement: " //$NON-NLS-1$ //$NON-NLS-2$
+                + "settings until then"; //$NON-NLS-1$
+        }
+        else if (nothingChanged)
+        {
+            message = "Nothing to change in " + MetadataTypeUtils.toCanonicalEnglishFqn(fqn) //$NON-NLS-1$
+                + ": every entry requested what the section already has"; //$NON-NLS-1$
+        }
+        else
+        {
+            message = ModifyMetadataService.MSG_MODIFIED_PREFIX + MetadataTypeUtils.toCanonicalEnglishFqn(fqn)
+                + " (visibility: " + plan.visibility().size() + ", placement: " //$NON-NLS-1$ //$NON-NLS-2$
                 + plan.placement().size() + ", order: " + plan.order().size() + ")" //$NON-NLS-1$ //$NON-NLS-2$
-                + (edit.stateSwitched ? "; marked the section's command interface Extended in " + edit.ownerFqn : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + (edit.stateSwitched ? "; marked the section's command interface Extended in " + edit.ownerFqn : ""); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         return result.put(McpKeys.MESSAGE, message).toJson();
     }
 }

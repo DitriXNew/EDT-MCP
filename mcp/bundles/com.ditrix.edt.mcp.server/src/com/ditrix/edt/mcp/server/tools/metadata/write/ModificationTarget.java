@@ -203,6 +203,22 @@ public final class ModificationTarget
             }
             return applyTo;
         }
+
+        private static EObject childByName(EObject owner, EStructuralFeature feature, String name)
+        {
+            Object value = owner.eGet(feature);
+            if (value instanceof EList<?>)
+            {
+                for (Object element : (EList<?>)value)
+                {
+                    if (element instanceof MdObject child && name.equalsIgnoreCase(child.getName()))
+                    {
+                        return child;
+                    }
+                }
+            }
+            return null;
+        }
     }
 
     /**
@@ -240,21 +256,5 @@ public final class ModificationTarget
             plan.memberName = target.getName();
         }
         return plan;
-    }
-
-    private static EObject childByName(EObject owner, EStructuralFeature feature, String name)
-    {
-        Object value = owner.eGet(feature);
-        if (value instanceof EList<?>)
-        {
-            for (Object element : (EList<?>)value)
-            {
-                if (element instanceof MdObject child && name.equalsIgnoreCase(child.getName()))
-                {
-                    return child;
-                }
-            }
-        }
-        return null;
     }
 }

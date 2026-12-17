@@ -79,6 +79,11 @@ import com.e1c.g5.dt.applications.IApplicationManager;
  */
 public class SetInfobaseCredentialsTool implements IMcpTool
 {
+    private static final String STORED_FOR = "storedFor"; //$NON-NLS-1$
+    private static final String VERIFICATION = "verification"; //$NON-NLS-1$
+    private static final String PASSWORD_MATCHED = "passwordMatched"; //$NON-NLS-1$
+    private static final String LAUNCH_CONFIGURATION = "Launch configuration '"; //$NON-NLS-1$
+
     public static final String NAME = "set_infobase_credentials"; //$NON-NLS-1$
 
     /** Bounded-Job timeout for the credential store + read-back (model work off the worker thread). */
@@ -167,14 +172,14 @@ public class SetInfobaseCredentialsTool implements IMcpTool
             .stringProperty(KEY_USER, "Stored infobase user name.") //$NON-NLS-1$
             .stringProperty(KEY_ACCESS, "Stored access kind (INFOBASE or OS).") //$NON-NLS-1$
             .booleanProperty(KEY_PASSWORD_SET, "True when a non-empty password was stored.") //$NON-NLS-1$
-            .objectProperty("storedFor", //$NON-NLS-1$
+            .objectProperty(STORED_FOR,
                 "Infobase name and UUID key used by EDT secure preferences.") //$NON-NLS-1$
-            .enumProperty("verification", //$NON-NLS-1$
+            .enumProperty(VERIFICATION,
                 "Read-back outcome: verified, mismatched, or not_verifiable.", //$NON-NLS-1$
                 "verified", "mismatched", "not_verifiable") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .stringProperty("verificationReason", //$NON-NLS-1$
                 "Why read-back mismatched or could not prove a stored entry exists.") //$NON-NLS-1$
-            .booleanProperty("passwordMatched", //$NON-NLS-1$
+            .booleanProperty(PASSWORD_MATCHED,
                 "Whether the read-back password matched; omitted when no comparison ran.") //$NON-NLS-1$
             .booleanProperty(KEY_CLIENT_CONFIGURED,
                 "True when THIS call also wrote the launched client's own authentication onto a " //$NON-NLS-1$
@@ -347,7 +352,7 @@ public class SetInfobaseCredentialsTool implements IMcpTool
         // an attach config has no project or applicationId to derive from.
         if (!LaunchConfigUtils.LAUNCH_CONFIG_TYPE_ID.equals(LaunchConfigUtils.getConfigTypeId(cfg)))
         {
-            return TargetResolution.error(ToolResult.error("Launch configuration '" + cfg.getName() //$NON-NLS-1$
+            return TargetResolution.error(ToolResult.error(LAUNCH_CONFIGURATION + cfg.getName()
                 + "' is not a runtime-client config — set_infobase_credentials requires one.").toJson()); //$NON-NLS-1$
         }
         return resolveLaunchConfigTarget(cfg, LaunchApplications::resolveDelegateApplicationId);
@@ -397,7 +402,7 @@ public class SetInfobaseCredentialsTool implements IMcpTool
         }
         if (cfgProject.isEmpty())
         {
-            return TargetResolution.error(ToolResult.error("Launch configuration '" + cfg.getName() //$NON-NLS-1$
+            return TargetResolution.error(ToolResult.error(LAUNCH_CONFIGURATION + cfg.getName()
                 + "' is missing ATTR_PROJECT_NAME (read project='', applicationId='" + cfgAppId //$NON-NLS-1$
                 + "') — cannot derive the target. Bind it to a project in EDT, or pass " //$NON-NLS-1$
                 + "projectName + applicationId explicitly.").toJson()); //$NON-NLS-1$
@@ -433,7 +438,7 @@ public class SetInfobaseCredentialsTool implements IMcpTool
                 // an id that fails one call later - the exact shape of failure this issue is about.
                 ? "" : " EDT derived only the placeholder id '" + derived //$NON-NLS-1$ //$NON-NLS-2$
                     + "', which names no application."; //$NON-NLS-1$
-            return TargetResolution.error(ToolResult.error("Launch configuration '" + cfg.getName() //$NON-NLS-1$
+            return TargetResolution.error(ToolResult.error(LAUNCH_CONFIGURATION + cfg.getName()
                 + "' is missing ATTR_APPLICATION_ID (read project='" + cfgProject //$NON-NLS-1$
                 + "', applicationId=''); EDT could not derive a project-default application " //$NON-NLS-1$
                 + "from that project." + returned + " Cannot derive the target. Bind the " //$NON-NLS-1$ //$NON-NLS-2$
@@ -763,12 +768,12 @@ public class SetInfobaseCredentialsTool implements IMcpTool
             .put(KEY_USER, storedUser)
             .put(KEY_ACCESS, accessKind.name())
             .put(KEY_PASSWORD_SET, passwordSet)
-            .put("storedFor", storedFor(storeResult)) //$NON-NLS-1$
-            .put("verification", verificationName(storeResult)) //$NON-NLS-1$
+            .put(STORED_FOR, storedFor(storeResult))
+            .put(VERIFICATION, verificationName(storeResult))
             .put("verificationReason", storeResult.verificationReason()); //$NON-NLS-1$
         if (storeResult.passwordMatched() != null)
         {
-            result.put("passwordMatched", storeResult.passwordMatched()); //$NON-NLS-1$
+            result.put(PASSWORD_MATCHED, storeResult.passwordMatched());
         }
         return result.put(McpKeys.MESSAGE, storageStatement + " for application '" //$NON-NLS-1$
                 + displayName + "' (user '" + storedUser + "', access " //$NON-NLS-1$ //$NON-NLS-2$
@@ -788,9 +793,9 @@ public class SetInfobaseCredentialsTool implements IMcpTool
                 + storeResult.verificationReason())
             .put(McpKeys.PROJECT, projectName)
             .put(McpKeys.APPLICATION_ID, applicationId)
-            .put("storedFor", storedFor(storeResult)) //$NON-NLS-1$
-            .put("verification", verificationName(storeResult)) //$NON-NLS-1$
-            .put("passwordMatched", storeResult.passwordMatched()); //$NON-NLS-1$
+            .put(STORED_FOR, storedFor(storeResult))
+            .put(VERIFICATION, verificationName(storeResult))
+            .put(PASSWORD_MATCHED, storeResult.passwordMatched());
         return result.toJson();
     }
 

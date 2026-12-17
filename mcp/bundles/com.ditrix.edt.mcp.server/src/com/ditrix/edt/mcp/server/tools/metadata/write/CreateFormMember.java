@@ -74,7 +74,7 @@ public final class CreateFormMember
             return propErr;
         }
 
-        Project ctx = session.resolve(projectName, normFqn);
+        ResolvedProject ctx = session.resolve(projectName, normFqn);
         if (ctx.hasError())
         {
             return ctx.error;
@@ -82,7 +82,7 @@ public final class CreateFormMember
         return createResolvedFormMember(ctx, normFqn, ref, kind, fmProps, normReport);
     }
 
-    private String createResolvedFormMember(Project ctx, String normFqn, FormElementWriter.FormMemberRef ref,
+    private String createResolvedFormMember(ResolvedProject ctx, String normFqn, FormElementWriter.FormMemberRef ref,
         FormElementWriter.Kind fKind, FormMemberProps fmProps, MdNameNormalizer.Report normReport)
     {
         IProject project = ctx.project;
@@ -172,7 +172,7 @@ public final class CreateFormMember
         return ToolResult.error("Failed to create form element: " + Session.failure(e)).toJson(); //$NON-NLS-1$
     }
 
-    private String formTitleLanguage(Project ctx, String titleLanguage, boolean russianAutoNames)
+    private String formTitleLanguage(ResolvedProject ctx, String titleLanguage, boolean russianAutoNames)
     {
         // A Table with no explicit title still gets a GENERATED one (its own name, the way the
         // designer builds it), so a locale is needed even when the caller supplied no title: the
@@ -188,19 +188,26 @@ public final class CreateFormMember
         return titleLanguage != null ? titleLanguage : resolvedTitleLanguage;
     }
 
-    private void reportTitleLanguage(Project ctx, ToolResult formResult, FormElementWriter.Kind fKind,
+    private void reportTitleLanguage(ResolvedProject ctx, ToolResult formResult, FormElementWriter.Kind fKind,
         String titleLanguage, String writeTitleLanguage)
     {
         IProject project = ctx.project;
         // The locale a title actually landed under: the caller's when it supplied one, otherwise the
         // resolved fallback for a TABLE, which always gets a GENERATED title (its own name). Any other
         // kind without a title writes nothing localized, so it reports nothing.
-        String writtenTitleLanguage = titleLanguage != null ? titleLanguage
-            : (fKind == FormElementWriter.Kind.TABLE ? writeTitleLanguage : null);
+        String writtenTitleLanguage;
+        if (titleLanguage != null)
+        {
+            writtenTitleLanguage = titleLanguage;
+        }
+        else
+        {
+            writtenTitleLanguage = fKind == FormElementWriter.Kind.TABLE ? writeTitleLanguage : null;
+        }
         if (writtenTitleLanguage != null)
         {
             // The element is NEW, so its title map carries exactly the locale just written; the rest
-            // of the declared locales are what the caller still owes a translation for (#298).
+            // of the declared locales are the ones the caller still has to translate (#298).
             formResult.put(KEY_LANGUAGE, writtenTitleLanguage).put(KEY_LOCALES_MISSING,
                 Session.read(project, () -> ctx.freshScope().localesMissing(Collections.singletonList(writtenTitleLanguage))));
             if (Session.read(project, () -> ctx.freshScope().isDeclaredButUnused(writtenTitleLanguage)))

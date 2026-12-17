@@ -22,6 +22,8 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 /** Synchronizes the form root's extension object with the current main attribute. */
 public final class FormRootExtInfo
 {
+    private static final String REPORT_FORM_EXT_INFO = "ReportFormExtInfo"; //$NON-NLS-1$
+
     private FormRootExtInfo()
     {
     }
@@ -67,7 +69,7 @@ public final class FormRootExtInfo
         m.put("AccountingRegisterRecordSet", ECLASS_RECORD_SET_FORM_EXT_INFO); //$NON-NLS-1$
         m.put("SequenceRecordSet", ECLASS_RECORD_SET_FORM_EXT_INFO); //$NON-NLS-1$
         m.put("AccumulationRegisterRecordSet", ECLASS_RECORD_SET_FORM_EXT_INFO); //$NON-NLS-1$
-        m.put("ReportObject", "ReportFormExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
+        m.put("ReportObject", REPORT_FORM_EXT_INFO); //$NON-NLS-1$
         m.put("DataCompositionSettingsComposer", "SettingsComposerFormExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
         m.put("TaskObject", "TaskFormExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
         m.put("ExternalDataSourceTableObject", "TableObjectFormExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -79,8 +81,8 @@ public final class FormRootExtInfo
         m.put("ChartOfCalculationTypesObject", ECLASS_OBJECT_FORM_EXT_INFO); //$NON-NLS-1$
         m.put("ExternalDataProcessor", ECLASS_OBJECT_FORM_EXT_INFO); //$NON-NLS-1$
         m.put("ExternalDataProcessorObject", ECLASS_OBJECT_FORM_EXT_INFO); //$NON-NLS-1$
-        m.put("ExternalReport", "ReportFormExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
-        m.put("ExternalReportObject", "ReportFormExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
+        m.put("ExternalReport", REPORT_FORM_EXT_INFO); //$NON-NLS-1$
+        m.put("ExternalReportObject", REPORT_FORM_EXT_INFO); //$NON-NLS-1$
         // ... and one only the record-set generator produces, for a cube.
         m.put("ExternalDataSourceCubeRecordSet", "CubeRecordSetFormExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
         return Collections.unmodifiableMap(m);

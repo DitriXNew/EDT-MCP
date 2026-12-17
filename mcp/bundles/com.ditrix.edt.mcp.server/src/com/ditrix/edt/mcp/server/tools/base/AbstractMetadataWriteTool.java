@@ -57,6 +57,8 @@ import com.google.gson.JsonParser;
 /** Shared host dispatch, project resolution and post-write export reporting. */
 public abstract class AbstractMetadataWriteTool implements IMcpTool
 {
+    private static final String THE_UI_THREAD_WORK_FOR = "The UI-thread work for '"; //$NON-NLS-1$
+
     protected static <T> T readPreparation(IProject project, java.util.function.Supplier<T> work)
     {
         return ReadToolExecution.readOnHost(project, "Prepare metadata write", work);
@@ -192,11 +194,11 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         switch (outcome)
         {
         case TIMED_OUT_BEFORE_START:
-            return ToolResult.error("The UI-thread work for '" + getName() + "' did not start within " //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error(THE_UI_THREAD_WORK_FOR + getName() + "' did not start within " //$NON-NLS-1$
                 + seconds + " seconds; cancelling the queued job kept it from starting, so no " //$NON-NLS-1$
                 + "cleanup is needed. Retry when EDT's job scheduler is less busy.").toJson(); //$NON-NLS-1$
         case NOT_RUN:
-            return ToolResult.error("The UI-thread work for '" + getName() + "' was cancelled before " //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error(THE_UI_THREAD_WORK_FOR + getName() + "' was cancelled before " //$NON-NLS-1$
                 + "it started. Retry; if it keeps happening, EDT is shutting down or another " //$NON-NLS-1$
                 + "operation is cancelling background jobs.").toJson(); //$NON-NLS-1$
         case INTERRUPTED:
@@ -204,12 +206,12 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 + "' was interrupted. The wait ended, but UI-thread work cannot be preempted and " //$NON-NLS-1$
                 + "may still finish; inspect the tool's target before retrying.").toJson(); //$NON-NLS-1$
         case TIMED_OUT:
-            return ToolResult.error("The UI-thread work for '" + getName() + "' did not finish within " //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error(THE_UI_THREAD_WORK_FOR + getName() + "' did not finish within " //$NON-NLS-1$
                 + seconds + " seconds. The wait ended, but UI-thread work cannot be preempted and " //$NON-NLS-1$
                 + "may still finish; inspect the tool's target before retrying.").toJson(); //$NON-NLS-1$
         case COMPLETED:
         default:
-            return ToolResult.error("The UI-thread work for '" + getName() + "' ended in an " //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error(THE_UI_THREAD_WORK_FOR + getName() + "' ended in an " //$NON-NLS-1$
                 + "unrecognised bounded state (" + outcome + "). Inspect the tool's target before " //$NON-NLS-1$ //$NON-NLS-2$
                 + "retrying.").toJson(); //$NON-NLS-1$
         }

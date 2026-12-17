@@ -10,12 +10,15 @@ import java.util.Set;
 
 import com.ditrix.edt.mcp.server.tools.base.MetadataBatchResult.BatchStop;
 import com.ditrix.edt.mcp.server.utils.WriteOutcome;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 /** Aggregates persistence status and written projects from the individual step results. */
 final class MetadataBatchPersistence
 {
+    private static final String PERSISTED = "persisted"; //$NON-NLS-1$
+
     private MetadataBatchPersistence()
     {
     }
@@ -31,7 +34,7 @@ final class MetadataBatchPersistence
         {
             worst = Math.max(worst, 2);
         }
-        return worst < 0 ? "unchanged" : worst == 0 ? "persisted" : worst == 1 ? "exportPending" : "unknown"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        return worst < 0 ? "unchanged" : worst == 0 ? PERSISTED : worst == 1 ? "exportPending" : "unknown"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     private static int persistenceRank(Map<String, Object> entry)
@@ -41,7 +44,7 @@ final class MetadataBatchPersistence
         {
             return -1;
         }
-        String state = "applied".equals(status) ? "persisted" : "exportPending"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String state = "applied".equals(status) ? PERSISTED : "exportPending"; //$NON-NLS-1$ //$NON-NLS-2$
         if (entry.get(MetadataBatchRunner.KEY_RESULT) instanceof JsonObject result && result.has(MetadataBatchRunner.KEY_PERSISTENCE)
             && result.get(MetadataBatchRunner.KEY_PERSISTENCE).isJsonPrimitive())
         {
@@ -52,7 +55,7 @@ final class MetadataBatchPersistence
 
     private static int rank(String state)
     {
-        return "persisted".equals(state) ? 0 : "unknown".equals(state) ? 2 : 1; //$NON-NLS-1$ //$NON-NLS-2$
+        return PERSISTED.equals(state) ? 0 : "unknown".equals(state) ? 2 : 1; //$NON-NLS-1$
     }
 
     static List<String> written(List<Map<String, Object>> entries)
@@ -60,10 +63,10 @@ final class MetadataBatchPersistence
         Set<String> projects = new LinkedHashSet<>();
         for (Map<String, Object> entry : entries)
         {
-            if (entry.get(MetadataBatchRunner.KEY_RESULT) instanceof JsonObject result && result.has("writtenProjects") //$NON-NLS-1$
-                && result.get("writtenProjects").isJsonArray()) //$NON-NLS-1$
+            if (entry.get(MetadataBatchRunner.KEY_RESULT) instanceof JsonObject result && result.has(WriteScope.RESULT_MEMBER)
+                && result.get(WriteScope.RESULT_MEMBER).isJsonArray())
             {
-                for (JsonElement project : result.getAsJsonArray("writtenProjects")) //$NON-NLS-1$
+                for (JsonElement project : result.getAsJsonArray(WriteScope.RESULT_MEMBER))
                 {
                     projects.add(project.getAsString());
                 }

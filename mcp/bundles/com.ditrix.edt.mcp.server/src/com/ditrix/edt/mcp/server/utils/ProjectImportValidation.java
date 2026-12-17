@@ -158,8 +158,19 @@ public final class ProjectImportValidation
                 + label + " dump in " + importPath + ". Omit projectNature to auto-detect, or pass '" //$NON-NLS-1$ //$NON-NLS-2$
                 + detectedNature + "'."; //$NON-NLS-1$
         }
-        String sourceLabel = kind == DumpKind.CONFIGURATION ? "configuration" //$NON-NLS-1$
-            : kind == DumpKind.EXTENSION ? "configuration extension" : label; //$NON-NLS-1$
+        String sourceLabel;
+        if (kind == DumpKind.CONFIGURATION)
+        {
+            sourceLabel = "configuration"; //$NON-NLS-1$
+        }
+        else if (kind == DumpKind.EXTENSION)
+        {
+            sourceLabel = "configuration extension"; //$NON-NLS-1$
+        }
+        else
+        {
+            sourceLabel = label;
+        }
         return validateBaseProject(kind == DumpKind.CONFIGURATION, kind == DumpKind.EXTENSION,
             sourceLabel, sourceLabel + " XML dump", baseProjectName, resolved); //$NON-NLS-1$
     }

@@ -36,6 +36,8 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
  */
 public final class ProjectLifecycle
 {
+    private static final String UNKNOWN_2 = "unknown"; //$NON-NLS-1$
+
     /** The derived lifecycle phase; its {@link #value()} is the wire value. */
     public enum Phase
     {
@@ -50,7 +52,7 @@ public final class ProjectLifecycle
         /** EDT reports the context started. */
         STARTED("started"), //$NON-NLS-1$
         /** The facts needed to tell the phase could not be read. */
-        UNKNOWN("unknown"); //$NON-NLS-1$
+        UNKNOWN(UNKNOWN_2);
 
         private final String value;
 
@@ -286,12 +288,12 @@ public final class ProjectLifecycle
 
         private static Object fact(Boolean value)
         {
-            return value == null ? "unknown" : value; //$NON-NLS-1$
+            return value == null ? UNKNOWN_2 : value;
         }
 
         private static String text(Boolean value)
         {
-            return value == null ? "unknown" : value.toString(); //$NON-NLS-1$
+            return value == null ? UNKNOWN_2 : value.toString();
         }
     }
 

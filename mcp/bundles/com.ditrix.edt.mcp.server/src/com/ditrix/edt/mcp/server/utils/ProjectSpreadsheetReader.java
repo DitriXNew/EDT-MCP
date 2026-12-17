@@ -63,18 +63,14 @@ final class ProjectSpreadsheetReader
             }
             return Evidence.securelyRead(descriptions(safe, source, 0, blank));
         }
-        catch (XMLStreamException e)
-        {
-            // A safe open is not evidence if the language header itself could not be read.
-            return new Evidence(Availability.UNVERIFIED, null);
-        }
         catch (UnsupportedOperationException e)
         {
             return new Evidence(Availability.UNSUPPORTED_PROVIDER, null);
         }
-        catch (IOException e)
+        catch (XMLStreamException | IOException e)
         {
-            // Do not downgrade to a separate path-based check/open.
+            // A safe open is not evidence if the language header itself could not be read, and a
+            // failed read does not downgrade to a separate path-based check/open.
             return new Evidence(Availability.UNVERIFIED, null);
         }
     }

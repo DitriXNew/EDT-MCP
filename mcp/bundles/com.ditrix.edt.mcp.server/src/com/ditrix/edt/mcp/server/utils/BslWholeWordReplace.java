@@ -184,7 +184,7 @@ public final class BslWholeWordReplace
                 {
                     if (incoming < source.length())
                     {
-                        return source.charAt(incoming++) | SUPPLIED;
+                        return source.charAt(incoming++) | SUPPLIED_BIT;
                     }
                     index += pattern.length;
                     incoming = 0;
@@ -228,12 +228,11 @@ public final class BslWholeWordReplace
             {
                 nextExact = exact.next();
             }
-            if (nextExact >= 0 && nextExact < end)
+            if (nextExact < 0 || nextExact >= end)
             {
-                continue;
+                variants.add(index, end);
+                acceptedEnd = end;
             }
-            variants.add(index, end);
-            acceptedEnd = end;
         }
         variants.release();
         return variants;

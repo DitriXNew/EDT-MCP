@@ -52,6 +52,9 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 /** Native QL validation shared by the read tool and query-bearing writers. */
 public class QueryValidationService
 {
+    private static final String ERROR_2 = "ERROR"; //$NON-NLS-1$
+    private static final String WARNING_2 = "WARNING"; //$NON-NLS-1$
+
     private static final URI LOOKUP = URI.createURI("/nopr/mcp_validation.qldcs"); //$NON-NLS-1$
     public static final int MAX_FUNCTION_DEPTH = 16;
     static final int VALIDATION_SECONDS = 30;
@@ -240,10 +243,10 @@ public class QueryValidationService
         List<Issue> nativeIssues = validator.validate(resource, CheckMode.ALL, indicator);
         if (indicator.isCanceled()) return canceled(dcsMode);
         for (Resource.Diagnostic diagnostic : resource.getErrors())
-            problems.add(new Problem("ERROR", diagnostic.getMessage(), diagnostic.getLine(),
+            problems.add(new Problem(ERROR_2, diagnostic.getMessage(), diagnostic.getLine(),
                 diagnostic.getColumn(), -1, "resource", null, false));
         for (Resource.Diagnostic diagnostic : resource.getWarnings())
-            problems.add(new Problem("WARNING", diagnostic.getMessage(), diagnostic.getLine(),
+            problems.add(new Problem(WARNING_2, diagnostic.getMessage(), diagnostic.getLine(),
                 diagnostic.getColumn(), -1, "resource", null, false));
 
         List<Source> sources = new ArrayList<>();
@@ -362,7 +365,7 @@ public class QueryValidationService
         Map<String, Object> wire()
         {
             Map<String, Object> value = new LinkedHashMap<>();
-            value.put("severity", incomplete ? "WARNING" : severity);
+            value.put("severity", incomplete ? WARNING_2 : severity);
             value.put("message", message);
             value.put("origin", origin);
             if (code != null) value.put("code", code);
@@ -463,7 +466,7 @@ public class QueryValidationService
 
         public State state()
         {
-            if (issues.stream().anyMatch(i -> !i.incomplete && "ERROR".equals(i.severity))) return State.INVALID;
+            if (issues.stream().anyMatch(i -> !i.incomplete && ERROR_2.equals(i.severity))) return State.INVALID;
             return complete() ? State.VALID : State.PARTIAL;
         }
 
@@ -488,8 +491,8 @@ public class QueryValidationService
             result.put("validationComplete", complete());
             result.put("dcsMode", dcsMode);
             if (validationScope != null) result.put("validationScope", validationScope);
-            result.put("errorCount", issues.stream().filter(i -> !i.incomplete && "ERROR".equals(i.severity)).count());
-            result.put("warningCount", issues.stream().filter(i -> i.incomplete || "WARNING".equals(i.severity)).count());
+            result.put("errorCount", issues.stream().filter(i -> !i.incomplete && ERROR_2.equals(i.severity)).count());
+            result.put("warningCount", issues.stream().filter(i -> i.incomplete || WARNING_2.equals(i.severity)).count());
             result.put("infoCount", issues.stream().filter(i -> !i.incomplete && "INFO".equals(i.severity)).count());
             result.put("issues", issues.stream().map(Problem::wire).toList());
             result.put("sources", sources.stream().map(s -> s.wire(fields)).toList());

@@ -13,6 +13,13 @@ import com.google.gson.JsonObject;
 /** Checks item qualifiers against the limits of the 1C type system. */
 final class MetadataTypeValidation
 {
+    private static final String LENGTH = "length"; //$NON-NLS-1$
+    private static final String FIXED = "fixed"; //$NON-NLS-1$
+    private static final String PRECISION = "precision"; //$NON-NLS-1$
+    private static final String SCALE = "scale"; //$NON-NLS-1$
+    private static final String NON_NEGATIVE = "nonNegative"; //$NON-NLS-1$
+    private static final String FRACTIONS = "fractions"; //$NON-NLS-1$
+
     private MetadataTypeValidation()
     {
     }
@@ -20,12 +27,12 @@ final class MetadataTypeValidation
     static String validateStringItem(JsonObject item, int index)
     {
         Integer length = null;
-        if (item.has("length")) //$NON-NLS-1$
+        if (item.has(LENGTH))
         {
-            length = MetadataTypeJson.strictInt(item.get("length")); //$NON-NLS-1$
+            length = MetadataTypeJson.strictInt(item.get(LENGTH));
             if (length == null || length.intValue() < 0 || length.intValue() > MetadataTypeShape.MAX_STRING_LENGTH)
             {
-                return invalidMember("length", index, //$NON-NLS-1$
+                return invalidMember(LENGTH, index,
                     "an integer from 0 to " + MetadataTypeShape.MAX_STRING_LENGTH + " (0 means unlimited)"); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
@@ -34,20 +41,20 @@ final class MetadataTypeValidation
 
     private static String validateFixed(JsonObject item, int index, Integer length)
     {
-        if (item.has("fixed")) //$NON-NLS-1$
+        if (item.has(FIXED))
         {
-            if (!MetadataTypeJson.isBoolean(item.get("fixed"))) //$NON-NLS-1$
+            if (!MetadataTypeJson.isBoolean(item.get(FIXED)))
             {
-                return invalidMember("fixed", index, "true or false"); //$NON-NLS-1$ //$NON-NLS-2$
+                return invalidMember(FIXED, index, "true or false"); //$NON-NLS-1$
             }
-            if (!item.has("length")) //$NON-NLS-1$
+            if (!item.has(LENGTH))
             {
-                return invalidMember("fixed", index, //$NON-NLS-1$
+                return invalidMember(FIXED, index,
                     "true or false together with a 'length' member"); //$NON-NLS-1$
             }
-            if (item.get("fixed").getAsBoolean() && length.intValue() == 0) //$NON-NLS-1$
+            if (item.get(FIXED).getAsBoolean() && length.intValue() == 0)
             {
-                return invalidMember("fixed", index, //$NON-NLS-1$
+                return invalidMember(FIXED, index,
                     "false when 'length' is 0 (unlimited), or true only with a positive 'length'"); //$NON-NLS-1$
             }
         }
@@ -57,13 +64,13 @@ final class MetadataTypeValidation
     static String validateNumberItem(JsonObject item, int index)
     {
         Integer precision = null;
-        if (item.has("precision")) //$NON-NLS-1$
+        if (item.has(PRECISION))
         {
-            precision = MetadataTypeJson.strictInt(item.get("precision")); //$NON-NLS-1$
+            precision = MetadataTypeJson.strictInt(item.get(PRECISION));
             if (precision == null || precision.intValue() < 1
                 || precision.intValue() > MAX_NUMBER_PRECISION)
             {
-                return invalidMember("precision", index, //$NON-NLS-1$
+                return invalidMember(PRECISION, index,
                     "an integer from 1 to " + MAX_NUMBER_PRECISION); //$NON-NLS-1$
             }
         }
@@ -77,21 +84,21 @@ final class MetadataTypeValidation
 
     private static String validateScale(JsonObject item, int index, Integer precision)
     {
-        if (item.has("scale")) //$NON-NLS-1$
+        if (item.has(SCALE))
         {
-            Integer scale = MetadataTypeJson.strictInt(item.get("scale")); //$NON-NLS-1$
+            Integer scale = MetadataTypeJson.strictInt(item.get(SCALE));
             if (scale == null)
             {
-                return invalidMember("scale", index, "an integer from 0 to precision"); //$NON-NLS-1$ //$NON-NLS-2$
+                return invalidMember(SCALE, index, "an integer from 0 to precision"); //$NON-NLS-1$
             }
             if (precision == null)
             {
-                return invalidMember("scale", index, //$NON-NLS-1$
+                return invalidMember(SCALE, index,
                     "an integer from 0 to precision together with a 'precision' member"); //$NON-NLS-1$
             }
             if (scale.intValue() < 0 || scale.intValue() > precision.intValue())
             {
-                return invalidMember("scale", index, //$NON-NLS-1$
+                return invalidMember(SCALE, index,
                     "an integer from 0 to the requested precision (" + precision + ")"); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
@@ -100,15 +107,15 @@ final class MetadataTypeValidation
 
     private static String validateSign(JsonObject item, int index, Integer precision)
     {
-        if (item.has("nonNegative")) //$NON-NLS-1$
+        if (item.has(NON_NEGATIVE))
         {
-            if (!MetadataTypeJson.isBoolean(item.get("nonNegative"))) //$NON-NLS-1$
+            if (!MetadataTypeJson.isBoolean(item.get(NON_NEGATIVE)))
             {
-                return invalidMember("nonNegative", index, "true or false"); //$NON-NLS-1$ //$NON-NLS-2$
+                return invalidMember(NON_NEGATIVE, index, "true or false"); //$NON-NLS-1$
             }
             if (precision == null)
             {
-                return invalidMember("nonNegative", index, //$NON-NLS-1$
+                return invalidMember(NON_NEGATIVE, index,
                     "true or false together with a 'precision' member"); //$NON-NLS-1$
             }
         }
@@ -117,16 +124,16 @@ final class MetadataTypeValidation
 
     static String validateDateItem(JsonObject item, int index)
     {
-        if (!item.has("fractions")) //$NON-NLS-1$
+        if (!item.has(FRACTIONS))
         {
             return null;
         }
-        String fractions = MetadataTypeJson.jsonString(item.get("fractions")); //$NON-NLS-1$
+        String fractions = MetadataTypeJson.jsonString(item.get(FRACTIONS));
         if (fractions == null || !("date".equalsIgnoreCase(fractions.trim()) //$NON-NLS-1$
             || "time".equalsIgnoreCase(fractions.trim()) //$NON-NLS-1$
             || "datetime".equalsIgnoreCase(fractions.trim()))) //$NON-NLS-1$
         {
-            return invalidMember("fractions", index, //$NON-NLS-1$
+            return invalidMember(FRACTIONS, index,
                 "one of the strings DateTime, Date, or Time"); //$NON-NLS-1$
         }
         return null;

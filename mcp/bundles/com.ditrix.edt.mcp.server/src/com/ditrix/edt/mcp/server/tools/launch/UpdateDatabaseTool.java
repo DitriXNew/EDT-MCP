@@ -19,6 +19,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
@@ -71,6 +72,15 @@ import com.e1c.g5.dt.applications.IApplicationManager;
  */
 public class UpdateDatabaseTool implements IMcpTool
 {
+    private static final String CONFIRM = "confirm"; //$NON-NLS-1$
+    private static final String WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+    private static final String JOB_ID = "jobId"; //$NON-NLS-1$
+    private static final String LAUNCH_CONFIGURATION = "Launch configuration '"; //$NON-NLS-1$
+    private static final String NOTHING_WAS_UPDATED_RETRY_IN = ". Nothing was updated. Retry in a moment, or pass projectName + applicationId " //$NON-NLS-1$
+                + "explicitly (get_applications lists the application ids)."; //$NON-NLS-1$
+    private static final String AND_PROJECT = "and project '"; //$NON-NLS-1$
+    private static final String DATABASE_UPDATE_FAILED = "Database update failed: "; //$NON-NLS-1$
+
     public static final String NAME = "update_database"; //$NON-NLS-1$
 
     static final int DEFAULT_WAIT_SECONDS = 20;
@@ -157,7 +167,7 @@ public class UpdateDatabaseTool implements IMcpTool
                 "Application ID from get_applications; required if launchConfigurationName is omitted.") //$NON-NLS-1$
             .booleanProperty("fullUpdate", //$NON-NLS-1$
                 "true = full reload, false = incremental (default false).") //$NON-NLS-1$
-            .booleanProperty("confirm", //$NON-NLS-1$
+            .booleanProperty(CONFIRM,
                 "true = apply the update; default false = preview only (resolves the target and " //$NON-NLS-1$
                 + "reports what would change WITHOUT mutating the infobase).") //$NON-NLS-1$
             .stringProperty("externalInfobaseChanges", //$NON-NLS-1$
@@ -173,7 +183,7 @@ public class UpdateDatabaseTool implements IMcpTool
             .booleanProperty(KEY_IGNORE_BRANCH_BINDING,
                 "true skips the refusal of a target whose infobase is not bound to the project's " //$NON-NLS-1$
                 + "current Git branch (default false).") //$NON-NLS-1$
-            .integerProperty("waitSeconds", //$NON-NLS-1$
+            .integerProperty(WAIT_SECONDS,
                 "Seconds to wait before returning a jobId; defaults to " //$NON-NLS-1$
                     + DEFAULT_WAIT_SECONDS + ", accepts 0 to " + MAX_WAIT_SECONDS + ".", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$ //$NON-NLS-2$
             .build();
@@ -185,7 +195,7 @@ public class UpdateDatabaseTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("error", "Human-readable failure message when success=false.") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("jobId", "Background update id; poll get_job_status.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty(JOB_ID, "Background update id; poll get_job_status.") //$NON-NLS-1$
             .stringProperty("status", "Background job state when the update is pending.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.ACTION, "Either 'preview' (nothing changed) or 'updated' (applied).") //$NON-NLS-1$
             .booleanProperty("confirmationRequired", //$NON-NLS-1$
@@ -249,7 +259,7 @@ public class UpdateDatabaseTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        if (!JsonUtils.extractBooleanArgument(params, "confirm", false) //$NON-NLS-1$
+        if (!JsonUtils.extractBooleanArgument(params, CONFIRM, false)
             && com.ditrix.edt.mcp.server.host.HostKind.current() == com.ditrix.edt.mcp.server.host.HostKind.HEADLESS)
         {
             return com.ditrix.edt.mcp.server.utils.HeadlessInfobaseUpdate.runBounded(() -> executeRequest(params));
@@ -274,14 +284,14 @@ public class UpdateDatabaseTool implements IMcpTool
         private String baseProject;
         private ApplicationSupport.PinnedTarget target;
 
-        /** Pins what the routing saw; {@link #recheck(Function)} confirms it after every wait. */
+        /** Pins what the routing saw; {@link #recheck(UnaryOperator)} confirms it after every wait. */
         void pin(ApplicationSupport.PinnedTarget pinned)
         {
             this.target = pinned;
         }
 
         /**
-         * @param id the application the update targets, checked again by {@link #recheck(Function)}
+         * @param id the application the update targets, checked again by {@link #recheck(UnaryOperator)}
          * @param rule runs the selection of an application the caller did not name again (the only application
          *     of the project behind an unbound launch configuration); {@code null} when the id was named
          */
@@ -307,14 +317,14 @@ public class UpdateDatabaseTool implements IMcpTool
          * @param state the strict-write readiness check of a project name ({@code null} = ready)
          * @return the refusal sentence, or {@code null} when the target is unchanged and ready
          */
-        String recheck(Function<String, String> state)
+        String recheck(UnaryOperator<String> state)
         {
             return target == null ? "The update target was not routed, so it cannot be confirmed." //$NON-NLS-1$
                 : target.recheck(state);
         }
 
         /**
-         * The re-check of {@link #recheck(Function)} without its reads ({@link
+         * The re-check of {@link #recheck(UnaryOperator)} without its reads ({@link
          * ApplicationSupport.PinnedTarget#recheckWithoutRead}): behind the first owner read at routing, and
          * behind a bounded wait of the confirmation sequence itself (the branch binding probe, arming the
          * update dialog auto-confirmer), where the owner is not read a second time.
@@ -322,7 +332,7 @@ public class UpdateDatabaseTool implements IMcpTool
          * @param state the strict-write readiness check of a project name ({@code null} = ready)
          * @return the refusal sentence, or {@code null} when the target is unchanged and ready
          */
-        String recheckWithoutRead(Function<String, String> state)
+        String recheckWithoutRead(UnaryOperator<String> state)
         {
             return target == null ? "The update target was not routed, so it cannot be confirmed." //$NON-NLS-1$
                 : target.recheckWithoutRead(state);
@@ -569,7 +579,7 @@ public class UpdateDatabaseTool implements IMcpTool
      * @return the project to continue with, or the refusal
      */
     static Route route(String projectName, IProject project, ApplicationSupport.DependentProjects dependents,
-        Function<String, String> state, Function<IProject, ApplicationSupport.ApplicationOwner> ownerReader,
+        UnaryOperator<String> state, Function<IProject, ApplicationSupport.ApplicationOwner> ownerReader,
         Redirect redirect)
     {
         if (project != null && dependents.isClassificationUnknown(project))
@@ -714,18 +724,18 @@ public class UpdateDatabaseTool implements IMcpTool
 
     private String executeRequest(Map<String, String> params, Redirect redirect)
     {
-        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, "waitSeconds", //$NON-NLS-1$
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, WAIT_SECONDS,
             DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         if (waitSeconds == null)
         {
-            return BackgroundJobPolling.waitSecondsError("waitSeconds", params.get("waitSeconds"), //$NON-NLS-1$ //$NON-NLS-2$
+            return BackgroundJobPolling.waitSecondsError(WAIT_SECONDS, params.get(WAIT_SECONDS),
                 DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         }
         String configName = JsonUtils.extractStringArgument(params, "launchConfigurationName"); //$NON-NLS-1$
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
         boolean fullUpdate = JsonUtils.extractBooleanArgument(params, "fullUpdate", false); //$NON-NLS-1$
-        boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$
+        boolean confirm = JsonUtils.extractBooleanArgument(params, CONFIRM, false);
         boolean terminateRunningClients =
             JsonUtils.extractBooleanArgument(params, "terminateRunningClients", true); //$NON-NLS-1$
         boolean checkInfobaseSessions =
@@ -888,7 +898,7 @@ public class UpdateDatabaseTool implements IMcpTool
                 return ToolResult.error("Application '" + applicationId + "' already has a running " //$NON-NLS-1$ //$NON-NLS-2$
                     + "update_database job '" + submission.job().getId() //$NON-NLS-1$
                     + "'. Poll get_job_status with that jobId; no second update was started.") //$NON-NLS-1$
-                    .put("jobId", submission.job().getId()).toJson(); //$NON-NLS-1$
+                    .put(JOB_ID, submission.job().getId()).toJson();
             }
             JobSnapshot latest = BackgroundJobPolling.await(jobs, submission.job().getId(), waitSeconds);
             if (latest == null)
@@ -908,9 +918,9 @@ public class UpdateDatabaseTool implements IMcpTool
             {
                 return ToolResult.error("The database update job was cancelled before it started. " //$NON-NLS-1$
                     + "No update ran. Submit a new confirmed request if still needed.") //$NON-NLS-1$
-                    .put("jobId", latest.getId()).toJson(); //$NON-NLS-1$
+                    .put(JOB_ID, latest.getId()).toJson();
             }
-            return ToolResult.success().put("jobId", latest.getId()) //$NON-NLS-1$
+            return ToolResult.success().put(JOB_ID, latest.getId())
                 .put("status", latest.getStatus().value()) //$NON-NLS-1$
                 .put(McpKeys.MESSAGE, "Poll get_job_status with this jobId. The update continues " //$NON-NLS-1$
                     + "independently of this call.\n\n" + BackgroundJobRenderer.render(latest)).toJson(); //$NON-NLS-1$
@@ -951,7 +961,7 @@ public class UpdateDatabaseTool implements IMcpTool
     {
         if (!LaunchConfigUtils.LAUNCH_CONFIG_TYPE_ID.equals(LaunchConfigUtils.getConfigTypeId(cfg)))
         {
-            return LaunchTarget.error("Launch configuration '" + cfg.getName() //$NON-NLS-1$
+            return LaunchTarget.error(LAUNCH_CONFIGURATION + cfg.getName()
                 + "' is not a runtime-client config — update_database requires one."); //$NON-NLS-1$
         }
         String cfgProject;
@@ -965,14 +975,14 @@ public class UpdateDatabaseTool implements IMcpTool
         {
             Log.error("Error reading attributes of launch configuration " //$NON-NLS-1$
                 + cfg.getName(), e);
-            return LaunchTarget.error("Launch configuration '" + cfg.getName() //$NON-NLS-1$
+            return LaunchTarget.error(LAUNCH_CONFIGURATION + cfg.getName()
                 + "' could not be read: " + e.getMessage() //$NON-NLS-1$
                 + ". Fix or recreate it in EDT, or target the update directly with projectName " //$NON-NLS-1$
                 + "+ applicationId (get_applications lists the application ids)."); //$NON-NLS-1$
         }
         if (cfgProject.isEmpty())
         {
-            return LaunchTarget.error("Launch configuration '" + cfg.getName() //$NON-NLS-1$
+            return LaunchTarget.error(LAUNCH_CONFIGURATION + cfg.getName()
                 + "' has no project attribute — cannot derive update target. Bind it to a " //$NON-NLS-1$
                 + "project in EDT, or target the update directly with projectName + " //$NON-NLS-1$
                 + "applicationId (get_applications lists the application ids)."); //$NON-NLS-1$
@@ -1107,8 +1117,7 @@ public class UpdateDatabaseTool implements IMcpTool
             return ApplicationFallback.error(noBindingPrefix(configName)
                 + "and the applications of project '" + projectName + "' could not be listed: " //$NON-NLS-1$ //$NON-NLS-2$
                 + listRead.deadlineFailure()
-                + ". Nothing was updated. Retry in a moment, or pass projectName + applicationId " //$NON-NLS-1$
-                + "explicitly (get_applications lists the application ids)."); //$NON-NLS-1$
+                + NOTHING_WAS_UPDATED_RETRY_IN);
         }
         List<IApplication> applications;
         try
@@ -1127,14 +1136,14 @@ public class UpdateDatabaseTool implements IMcpTool
         if (applications == null || applications.isEmpty())
         {
             return ApplicationFallback.error(noBindingPrefix(configName)
-                + "and project '" + projectName + "' has no applications of its own — nothing to " //$NON-NLS-1$ //$NON-NLS-2$
+                + AND_PROJECT + projectName + "' has no applications of its own — nothing to " //$NON-NLS-1$
                 + "update. Bind the configuration to an application in EDT, or create an infobase " //$NON-NLS-1$
                 + "for the project. Use get_applications to see the project's applications."); //$NON-NLS-1$
         }
         if (applications.size() > 1)
         {
             return ApplicationFallback.error(noBindingPrefix(configName)
-                + "and project '" + projectName + "' has " + applications.size() //$NON-NLS-1$ //$NON-NLS-2$
+                + AND_PROJECT + projectName + "' has " + applications.size() //$NON-NLS-1$
                 + " applications, so the target is ambiguous — refusing to guess which database " //$NON-NLS-1$
                 + "to update: " + describeCandidates(applications) //$NON-NLS-1$
                 + ". Re-call with projectName='" + projectName //$NON-NLS-1$
@@ -1160,18 +1169,17 @@ public class UpdateDatabaseTool implements IMcpTool
         // list read above.
         ApplicationSupport.BoundedRead<Optional<IApplication>> defaultRead =
             ApplicationSupport.getDefaultApplicationBounded(appManager, project, timeoutMs);
-        return fallbackApplicationId(project, projectName, configName, onlyId, defaultRead);
+        return fallbackApplicationId(projectName, configName, onlyId, defaultRead);
     }
 
-    private static ApplicationFallback fallbackApplicationId(IProject project, String projectName, String configName,
+    private static ApplicationFallback fallbackApplicationId(String projectName, String configName,
         String onlyId, ApplicationSupport.BoundedRead<Optional<IApplication>> defaultRead)
     {
         if (!defaultRead.concluded())
         {
             return ApplicationFallback.error(crossCheckUnavailable(configName, projectName, onlyId)
                 + defaultRead.deadlineFailure()
-                + ". Nothing was updated. Retry in a moment, or pass projectName + applicationId " //$NON-NLS-1$
-                + "explicitly (get_applications lists the application ids)."); //$NON-NLS-1$
+                + NOTHING_WAS_UPDATED_RETRY_IN);
         }
         String resolved;
         try
@@ -1184,13 +1192,12 @@ public class UpdateDatabaseTool implements IMcpTool
                 + projectName, e);
             return ApplicationFallback.error(crossCheckUnavailable(configName, projectName, onlyId)
                 + e.getMessage()
-                + ". Nothing was updated. Retry in a moment, or pass projectName + applicationId " //$NON-NLS-1$
-                + "explicitly (get_applications lists the application ids)."); //$NON-NLS-1$
+                + NOTHING_WAS_UPDATED_RETRY_IN);
         }
         if (resolved != null && !resolved.isEmpty() && !resolved.equals(onlyId))
         {
             return ApplicationFallback.error(noBindingPrefix(configName)
-                + "and project '" + projectName + "' reports a single application '" //$NON-NLS-1$ //$NON-NLS-2$
+                + AND_PROJECT + projectName + "' reports a single application '" //$NON-NLS-1$
                 + onlyId + "' but a different default application '" + resolved //$NON-NLS-1$
                 + "' — refusing to guess which database to update. Re-call with projectName='" //$NON-NLS-1$
                 + projectName + "' and an explicit applicationId (get_applications lists them)."); //$NON-NLS-1$
@@ -1206,7 +1213,7 @@ public class UpdateDatabaseTool implements IMcpTool
     private static String crossCheckUnavailable(String configName, String projectName, String onlyId)
     {
         return noBindingPrefix(configName)
-            + "and project '" + projectName + "' reports a single application '" + onlyId //$NON-NLS-1$ //$NON-NLS-2$
+            + AND_PROJECT + projectName + "' reports a single application '" + onlyId //$NON-NLS-1$
             + "', but that could not be cross-checked against the project's default application: "; //$NON-NLS-1$
     }
 
@@ -1217,7 +1224,7 @@ public class UpdateDatabaseTool implements IMcpTool
      */
     private static String noBindingPrefix(String configName)
     {
-        return "Launch configuration '" + configName //$NON-NLS-1$
+        return LAUNCH_CONFIGURATION + configName
             + "' has no applicationId attribute "; //$NON-NLS-1$
     }
 
@@ -1465,7 +1472,7 @@ public class UpdateDatabaseTool implements IMcpTool
             // Bounded: queueing behind another operation on this infobase is correct, but a holder
             // wedged in a platform call must not park this call forever.
             ApplicationUpdateState stateAfter;
-            Function<String, String> readiness = name -> ProjectStateChecker.strictWriteErrorOrNull(name);
+            UnaryOperator<String> readiness = ProjectStateChecker::strictWriteErrorOrNull;
             LaunchLifecycleUtils.LaunchLock updateLock =
                 LaunchLifecycleUtils.lockFor(projectName, applicationId);
             LaunchLifecycleUtils.Acquisition acquisition =
@@ -1902,13 +1909,13 @@ public class UpdateDatabaseTool implements IMcpTool
         String sessionCheckUnreachableReason, List<SessionInfo> designerSessionsSeen)
     {
         ToolResult result = watch.portsReassigned()
-            ? ToolResult.errorAfterMutation("Database update failed: " //$NON-NLS-1$
+            ? ToolResult.errorAfterMutation(DATABASE_UPDATE_FAILED
                 + LaunchPortConflictMessages.portConflictError(watch.portConflictDetail(),
                     watch.portConflictReason())
                 + " The infobase was NOT changed, but the standalone-server configuration was." //$NON-NLS-1$
                 + sessionCheckFailureNote(sessionCheckUnreachableReason, designerSessionsSeen,
                     false))
-            : ToolResult.error("Database update failed: " //$NON-NLS-1$
+            : ToolResult.error(DATABASE_UPDATE_FAILED
                 + LaunchPortConflictMessages.portConflictError(watch.portConflictDetail(),
                     watch.portConflictReason())
                 + " The infobase was NOT changed." //$NON-NLS-1$
@@ -2142,7 +2149,7 @@ public class UpdateDatabaseTool implements IMcpTool
         // generic while the reason sits in the status tree - and "Database update failed: " with
         // nothing after it tells the caller nothing at all. The distinct terminal diagnosis is
         // composed here rather than changing describe's widely used selection rule.
-        ToolResult errorResult = ToolResult.error("Database update failed: " //$NON-NLS-1$
+        ToolResult errorResult = ToolResult.error(DATABASE_UPDATE_FAILED
             + described + causedBySegment(described, rootCause)
             + describeInfobaseHolder(applicationId) + hint
             + (portsReassigned

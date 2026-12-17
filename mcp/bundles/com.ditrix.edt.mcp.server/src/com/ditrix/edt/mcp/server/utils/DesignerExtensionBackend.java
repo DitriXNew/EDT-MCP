@@ -76,7 +76,7 @@ public final class DesignerExtensionBackend implements Backend
     @FunctionalInterface
     public interface Work
     {
-        ToolResult run(Backend backend) throws Exception;
+        ToolResult run(Backend backend) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /** The pool is not exported by EDT; only this adapter reflects its verified acquire/use API. */

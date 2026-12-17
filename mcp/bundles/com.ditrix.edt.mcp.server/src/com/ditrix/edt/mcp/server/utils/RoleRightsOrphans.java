@@ -345,13 +345,25 @@ public final class RoleRightsOrphans
             }
             scan.rolesScanned++;
             String notReady = modelReady ? null : NOT_READY_REASON;
-            String blocker = notReady != null ? notReady
-                : !baseConfiguration ? "an extension project: a target outside it cannot be judged absent" //$NON-NLS-1$
-                    : role.getObjectBelonging() != ObjectBelonging.NATIVE
-                        ? "an adopted role: its rights belong to the base configuration" : null; //$NON-NLS-1$
+            String blocker = blockerOf(notReady, baseConfiguration, role);
             scanRole(tx, role, (RoleDescription)role.getRights(), blocker, notReady, remove, removable, scan);
         }
         return scan;
+    }
+
+    /** Why no entry of {@code role} can be proven absent in this scan, or {@code null} when one can. */
+    private static String blockerOf(String notReady, boolean baseConfiguration, Role role)
+    {
+        if (notReady != null)
+        {
+            return notReady;
+        }
+        if (!baseConfiguration)
+        {
+            return "an extension project: a target outside it cannot be judged absent"; //$NON-NLS-1$
+        }
+        return role.getObjectBelonging() != ObjectBelonging.NATIVE
+            ? "an adopted role: its rights belong to the base configuration" : null; //$NON-NLS-1$
     }
 
     private static void scanRole(IBmTransaction tx, Role role, RoleDescription description, String blocker, // NOSONAR one cohesive per-role pass
@@ -373,9 +385,7 @@ public final class RoleRightsOrphans
             }
             // An entry with no target secures nothing, so it is removable wherever it sits - only an
             // incomplete model (which may not have linked it yet) holds the verdict back.
-            Judgement judgement = target != null ? judge(tx, target, blocker)
-                : notReady != null ? Judgement.undetermined(notReady)
-                    : new Judgement(Verdict.ABSENT, NO_TARGET_REASON);
+            Judgement judgement = judgementOf(tx, target, blocker, notReady);
             if (judgement.verdict == Verdict.PRESENT)
             {
                 collectRlsFields(roleFqn, targetLabel, objectRights, scan);
@@ -418,6 +428,16 @@ public final class RoleRightsOrphans
                 scan.changedRightsFqns.add(rightsFqn);
             }
         }
+    }
+
+    /** Judges an entry's unresolved (or {@code null}) target; one with no target waits only for a ready model. */
+    private static Judgement judgementOf(IBmTransaction tx, EObject target, String blocker, String notReady)
+    {
+        if (target != null)
+        {
+            return judge(tx, target, blocker);
+        }
+        return notReady != null ? Judgement.undetermined(notReady) : new Judgement(Verdict.ABSENT, NO_TARGET_REASON);
     }
 
     /**

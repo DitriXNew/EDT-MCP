@@ -39,6 +39,16 @@ import com.google.gson.JsonParser;
 /** Preflights every requested member before committing one atomic form edit. */
 public final class FormBatchDelete
 {
+    private static final String APPLIED = "applied";
+    private static final String COMMITTED = "committed";
+    private static final String ROLLBACK_PERFORMED = "rollbackPerformed";
+    private static final String PERSISTENCE_STATE = "persistenceState";
+    private static final String UNCHANGED = "unchanged";
+    private static final String REASON = "reason";
+    private static final String REMAINING_STATE = "remainingState";
+    private static final String SAFE_RETRY = "safeRetry";
+    private static final String FAILED_OPERATION = "failedOperation";
+
     private final DeleteMetadataService service;
 
     public FormBatchDelete(DeleteMetadataService service)
@@ -57,13 +67,13 @@ public final class FormBatchDelete
         try
         {
             String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
-            DeleteProject ctx = service.resolveDeleteProject(projectName, batch.operations.get(0).fqn);
+            DeleteProject ctx = service.resolveDeleteProject(projectName, batch.deletions.get(0).fqn);
             if (ctx.hasError())
             {
                 return unchangedBatchError(ctx.error);
             }
             FormElementWriter.FormEditContext fctx = FormElementWriter.resolveForEdit(ctx.project,
-                ctx.scope, batch.operations.get(0).ref.formPath,
+                ctx.scope, batch.deletions.get(0).ref.formPath,
                 "Form not found. Use get_metadata_details to find the form before previewing operations.");
             Version version = platformVersionOf(ctx);
             List<Map<String, Object>> preview = FormElementWriter.readEditableForm(fctx, "DeleteFormBatchPreflight",
@@ -76,17 +86,17 @@ public final class FormBatchDelete
             {
                 WriteScope.recordNothingQueued();
                 return ToolResult.success().put(McpKeys.ACTION, DeleteMetadataService.VAL_PREVIEW).put("atomic", true)
-                    .put(DeleteMetadataService.KEY_ITEMS, preview).put("applied", Collections.emptyList()).put("committed", false)
-                    .put("rollbackPerformed", false).put("persistenceState", "unchanged")
+                    .put(DeleteMetadataService.KEY_ITEMS, preview).put(APPLIED, Collections.emptyList()).put(COMMITTED, false)
+                    .put(ROLLBACK_PERFORMED, false).put(PERSISTENCE_STATE, UNCHANGED)
                     .put(McpKeys.MESSAGE, "Preview only. Confirm the same operations to delete all targets in one "
                         + "model transaction. External references are not rewritten; re-check with get_metadata_details.")
                     .toJson();
             }
             ConsentPreview consent = new ConsentPreview("Delete form members",
-                "Removes the listed members and their contained descendants from " + batch.operations.get(0).ref.formPath
+                "Removes the listed members and their contained descendants from " + batch.deletions.get(0).ref.formPath
                     + ". External references are not rewritten.", preview.stream().mapToInt(item ->
                         1 + ((List<?>)item.get("descendants")).size()).sum(),
-                batch.operations.stream().map(op -> op.fqn).toList());
+                batch.deletions.stream().map(op -> op.fqn).toList());
             String result = service.deleteWithConsent(consent, () -> performFormBatch(fctx, batch, version, preview));
             return classifyBatchOutcome(result);
         }
@@ -106,7 +116,7 @@ public final class FormBatchDelete
     private static String classifyBatchOutcome(String result)
     {
         JsonObject outcome = JsonParser.parseString(result).getAsJsonObject();
-        return ToolResult.isErrorPayload(result) && !outcome.has("applied")
+        return ToolResult.isErrorPayload(result) && !outcome.has(APPLIED)
             && !outcome.has("mutationOutcomeUnknown") && !outcome.has("mutationCommitted")
                 ? unchangedBatchError(result) : result;
     }
@@ -116,7 +126,7 @@ public final class FormBatchDelete
     {
         List<Map<String, Object>> items = new ArrayList<>();
         List<EObject> targets = new ArrayList<>();
-        for (MetadataDeleteBatch.Operation op : batch.operations)
+        for (MetadataDeleteBatch.Operation op : batch.deletions)
         {
             boolean handler = FormKindTokens.isHandlerToken(op.ref.kindToken);
             EObject target = FormMemberTarget.resolveFormTarget(formModel, op.ref, handler);
@@ -164,8 +174,8 @@ public final class FormBatchDelete
                 if (left != null && right != null && (left == right
                     || EcoreUtil.isAncestor(left, right) || EcoreUtil.isAncestor(right, left)))
                 {
-                    batch.error(batch.operations.get(j).index, "dependsOnPriorOperation",
-                        "Targets overlap with operation " + batch.operations.get(i).index
+                    batch.error(batch.deletions.get(j).index, "dependsOnPriorOperation",
+                        "Targets overlap with operation " + batch.deletions.get(i).index
                             + ". Keep only the containing target (or remove the duplicate) and preview again.");
                 }
             }
@@ -188,16 +198,16 @@ public final class FormBatchDelete
                 {
                     throw new FormValidationException(unchangedBatchError(ToolResult.error(
                         "Form changed since consent. Preview the complete operations again before confirming.")
-                        .put("reason", "batchScopeChanged").toJson()));
+                        .put(REASON, "batchScopeChanged").toJson()));
                 }
                 removeFormBatchTargets(formModel, batch);
             });
             return ToolResult.success().put(McpKeys.ACTION, DeleteMetadataService.VAL_EXECUTED).put("atomic", true)
-                .put(DeleteMetadataService.KEY_ITEMS, authorized).put("applied", batch.indexes()).put("committed", true)
-                .put("rollbackPerformed", false).put("exportSubmitted", exported)
-                .put("persistenceState", "exportPending")
-                .put("remainingState", "All listed targets and contained descendants removed. External references retained.")
-                .put("safeRetry", "Do not repeat applied operations. Read back the form and check its markers and disk export.")
+                .put(DeleteMetadataService.KEY_ITEMS, authorized).put(APPLIED, batch.indexes()).put(COMMITTED, true)
+                .put(ROLLBACK_PERFORMED, false).put("exportSubmitted", exported)
+                .put(PERSISTENCE_STATE, "exportPending")
+                .put(REMAINING_STATE, "All listed targets and contained descendants removed. External references retained.")
+                .put(SAFE_RETRY, "Do not repeat applied operations. Read back the form and check its markers and disk export.")
                 .toJson();
         }
         catch (RuntimeException e)
@@ -213,28 +223,28 @@ public final class FormBatchDelete
                 "Batch transaction/export failed: " + DeleteMetadataService.failureMessage(e)
                     + ". Do not blindly repeat operations; inspect the form and disk first.")
                 .put("possibleApplied", batch.indexes()).put("rollbackState", "unknown")
-                .put("persistenceState", "unknown").put("reason", "batchOutcomeUnknown")
-                .put("failedOperation", MetadataDeleteBatch.failedOperation(-1, null, "batchOutcomeUnknown",
+                .put(PERSISTENCE_STATE, "unknown").put(REASON, "batchOutcomeUnknown")
+                .put(FAILED_OPERATION, MetadataDeleteBatch.failedOperation(-1, null, "batchOutcomeUnknown",
                     DeleteMetadataService.failureMessage(e)))
-                .put("safeRetry", "Read back every target with get_metadata_details and inspect Form.form before retrying.")
+                .put(SAFE_RETRY, "Read back every target with get_metadata_details and inspect Form.form before retrying.")
                 .toJson());
             JsonObject result = JsonParser.parseString(error).getAsJsonObject();
             if (result.has("mutationCommitted"))
             {
-                result.addProperty("committed", true);
-                result.addProperty("rollbackPerformed", false);
+                result.addProperty(COMMITTED, true);
+                result.addProperty(ROLLBACK_PERFORMED, false);
                 result.addProperty("rollbackState", "notPerformed");
-                result.add("applied", GsonProvider.get().toJsonTree(batch.indexes()));
+                result.add(APPLIED, GsonProvider.get().toJsonTree(batch.indexes()));
                 // The commit is recorded: the answer says so in its reason and text, not "outcome unknown".
-                result.addProperty("reason", "failedAfterCommit");
+                result.addProperty(REASON, "failedAfterCommit");
                 result.addProperty("error", "The batch committed to the model, then failed: " + DeleteMetadataService.failureMessage(e)
                     + ". Do not repeat applied operations; read back the form and check its disk export.");
-                result.addProperty("persistenceState", "unconfirmed");
-                result.addProperty("remainingState",
+                result.addProperty(PERSISTENCE_STATE, "unconfirmed");
+                result.addProperty(REMAINING_STATE,
                     "All listed targets and contained descendants removed in the model; disk export unconfirmed.");
-                result.addProperty("safeRetry",
+                result.addProperty(SAFE_RETRY,
                     "Do not repeat applied operations. Read back the form and check its markers and disk export.");
-                result.add("failedOperation", GsonProvider.get().toJsonTree(MetadataDeleteBatch.failedOperation(-1, null,
+                result.add(FAILED_OPERATION, GsonProvider.get().toJsonTree(MetadataDeleteBatch.failedOperation(-1, null,
                     "failedAfterCommit", DeleteMetadataService.failureMessage(e))));
                 result.remove("possibleApplied");
             }
@@ -245,7 +255,7 @@ public final class FormBatchDelete
     /** Uses the same member writer as the single-item delete, inside the caller's one transaction. */
     public static void removeFormBatchTargets(EObject formModel, MetadataDeleteBatch batch)
     {
-        for (MetadataDeleteBatch.Operation op : batch.operations)
+        for (MetadataDeleteBatch.Operation op : batch.deletions)
         {
             try
             {
@@ -256,12 +266,12 @@ public final class FormBatchDelete
             {
                 throw new FormValidationException(ToolResult.error("Operation " + op.index + " ('" + op.fqn
                     + "') failed: " + DeleteMetadataService.failureMessage(e) + ". The model transaction was rolled back; preview again.")
-                    .put("reason", "batchOperationFailed").put("failedOperationIndex", op.index)
-                    .put("failedOperation", MetadataDeleteBatch.failedOperation(op.index,
+                    .put(REASON, "batchOperationFailed").put("failedOperationIndex", op.index)
+                    .put(FAILED_OPERATION, MetadataDeleteBatch.failedOperation(op.index,
                         MetadataDeleteBatch.canonicalFqn(op.fqn), "batchOperationFailed", DeleteMetadataService.failureMessage(e)))
-                    .put("applied", Collections.emptyList()).put("committed", false).put("rollbackPerformed", true)
-                    .put("persistenceState", "unchanged").put("remainingState", "Project unchanged by this batch.")
-                    .put("safeRetry", "Correct the cause, preview the complete batch again, then confirm.").toJson());
+                    .put(APPLIED, Collections.emptyList()).put(COMMITTED, false).put(ROLLBACK_PERFORMED, true)
+                    .put(PERSISTENCE_STATE, UNCHANGED).put(REMAINING_STATE, "Project unchanged by this batch.")
+                    .put(SAFE_RETRY, "Correct the cause, preview the complete batch again, then confirm.").toJson());
             }
         }
     }
@@ -269,12 +279,12 @@ public final class FormBatchDelete
     public static String unchangedBatchError(String error)
     {
         JsonObject result = JsonParser.parseString(error).getAsJsonObject();
-        result.add("applied", new JsonArray());
-        result.addProperty("committed", false);
-        result.addProperty("rollbackPerformed", false);
-        result.addProperty("persistenceState", "unchanged");
-        result.addProperty("remainingState", "Project unchanged by this request.");
-        result.addProperty("safeRetry", "Resolve the refusal, then preview the complete batch again.");
+        result.add(APPLIED, new JsonArray());
+        result.addProperty(COMMITTED, false);
+        result.addProperty(ROLLBACK_PERFORMED, false);
+        result.addProperty(PERSISTENCE_STATE, UNCHANGED);
+        result.addProperty(REMAINING_STATE, "Project unchanged by this request.");
+        result.addProperty(SAFE_RETRY, "Resolve the refusal, then preview the complete batch again.");
         // failedOperation and retry are added at the final answer boundary (finishAnswer), with the mutation
         // evidence the write base may still add to this answer.
         return GsonProvider.toJson(result);

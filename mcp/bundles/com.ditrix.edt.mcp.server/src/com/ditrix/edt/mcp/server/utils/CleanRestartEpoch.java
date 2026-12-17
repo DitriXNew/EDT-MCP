@@ -44,7 +44,7 @@ public class CleanRestartEpoch
     private boolean deferredReceipt;
     private final BiConsumer<IDtProject, String> enqueue;
     // EDT shallow-copies this map. Preserve the monitoring reason's text while giving this request an identity.
-    private final String token = new String(CLEAN_REASON);
+    private final String token = String.valueOf(CLEAN_REASON.toCharArray());
     private Job restart;
     private IStatus result;
     private IJobChangeEvent completion;

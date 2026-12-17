@@ -68,7 +68,7 @@ public class SidecarProviderTest {
 
     List<String> fake(ModelStore store, Path marker) throws Exception {
         var cfg = new Gson().toJson(Map.ofEntries(
-            Map.entry("model_fingerprint", store.hashes().get(store.model())), Map.entry("dim", 2),
+            Map.entry("model_fingerprint", store.hashes().get(store.modelFile())), Map.entry("dim", 2),
             Map.entry("configured", true), Map.entry("model_dim", 768), Map.entry("device", "cpu"),
             Map.entry("max_length", 512), Map.entry("intra_threads", Math.min(2, Runtime.getRuntime().availableProcessors())),
             Map.entry("inference_batch_size", 1), Map.entry("query_batch_size", 1),
@@ -452,7 +452,7 @@ public class SidecarProviderTest {
         Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         var cpuStore = fixture();
         var gpuStore = fixture(ModelStore.GPU_ASSETS);
-        assertEquals(ModelStore.GPU_MODEL, gpuStore.model());
+        assertEquals(ModelStore.GPU_MODEL, gpuStore.modelFile());
         var marker = temp.getRoot().toPath().resolve("gpu");
         try (var gpu = deviceProvider(gpuStore, fake(gpuStore, marker), "auto", 4);
              var cpu = deviceProvider(cpuStore, List.of(), "cpu", 1)) {

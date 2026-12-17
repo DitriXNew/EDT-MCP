@@ -70,6 +70,8 @@ import org.eclipse.emf.ecore.EStructuralFeature;
  */
 public final class AdoptedPropertyStates
 {
+    private static final String STATE_2 = "state"; //$NON-NLS-1$
+
     /** One requested change: a property (as typed) and the state it should get. */
     public record Request(String property, MdPropertyState state) { }
 
@@ -173,7 +175,7 @@ public final class AdoptedPropertyStates
         }
         for (JsonObject entry : properties)
         {
-            if (entry != null && entry.has("state")) //$NON-NLS-1$
+            if (entry != null && entry.has(STATE_2))
             {
                 return true;
             }
@@ -199,7 +201,7 @@ public final class AdoptedPropertyStates
             {
                 return invalid;
             }
-            String stateText = text(entry.get("state")); //$NON-NLS-1$
+            String stateText = text(entry.get(STATE_2));
             MdPropertyState state = parseState(stateText);
             if (state == null)
             {
@@ -221,7 +223,7 @@ public final class AdoptedPropertyStates
         {
             return refusedParse("Each entry in 'properties' needs a non-empty 'name'."); //$NON-NLS-1$
         }
-        if (!entry.has("state")) //$NON-NLS-1$
+        if (!entry.has(STATE_2))
         {
             return refusedParse("'" + name + "' has no 'state', and a call that sets a property's state takes " //$NON-NLS-1$ //$NON-NLS-2$
                 + "only {name, state} entries - set values and states in separate calls."); //$NON-NLS-1$
@@ -233,7 +235,7 @@ public final class AdoptedPropertyStates
         }
         for (String key : entry.keySet())
         {
-            if (!"name".equals(key) && !"state".equals(key)) //$NON-NLS-1$ //$NON-NLS-2$
+            if (!"name".equals(key) && !STATE_2.equals(key)) //$NON-NLS-1$
             {
                 return refusedParse("'" + name + "' has the unknown field '" + key + "'. A state entry takes " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + "only the fields 'name' and 'state'. Nothing was changed."); //$NON-NLS-1$

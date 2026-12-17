@@ -91,6 +91,9 @@ public class McpServer implements ServerRuntime
     /** Currently active tool call that can be interrupted */
     private final AtomicReference<ActiveToolCall> activeToolCall = new AtomicReference<>();
 
+    /** Orders publishing a starting call against clearing an ending one. */
+    private final Object activeToolCallLock = new Object();
+
     /**
      * The calls in progress and the cancellations that arrived before their call, per (session, request id):
      * the session is an HTTP session id or an IPC connection, the id is keyed by {@link WireIds}.
@@ -812,7 +815,7 @@ public class McpServer implements ServerRuntime
     {
         // Under the same lock as clearActiveToolCall: a call that ended before this point is never shown,
         // and one that ends after it is cleared by its own cleanup, never in between.
-        synchronized (activeToolCall)
+        synchronized (activeToolCallLock)
         {
             if (!toolCall.hasResponded())
             {
@@ -838,7 +841,7 @@ public class McpServer implements ServerRuntime
      */
     public void clearActiveToolCall(ActiveToolCall toolCall)
     {
-        synchronized (activeToolCall)
+        synchronized (activeToolCallLock)
         {
             this.activeToolCall.compareAndSet(toolCall, null);
         }

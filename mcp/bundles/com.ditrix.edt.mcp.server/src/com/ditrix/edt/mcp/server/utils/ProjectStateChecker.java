@@ -38,6 +38,8 @@ import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject;
  */
 public final class ProjectStateChecker
 {
+    private static final String PROJECT_2 = "Project '"; //$NON-NLS-1$
+
     /** Poll interval while EDT is reopening project storage and registering BM models. */
     private static final long MODEL_REGISTRATION_POLL_MS = 50L;
 
@@ -305,7 +307,7 @@ public final class ProjectStateChecker
         }
         if (!dtProjectPresent)
         {
-            return classifyProjectNature(managerAvailable, dtProjectPresent, bmNature, started, restartJobPending);
+            return classifyProjectNature(managerAvailable, dtProjectPresent, bmNature, restartJobPending);
         }
         ProjectStateResult verdict = derivedData.get();
         if (verdict.isReady() || !Boolean.FALSE.equals(started.get()))
@@ -317,7 +319,7 @@ public final class ProjectStateChecker
     }
 
     private static ProjectStateResult classifyProjectNature(boolean managerAvailable, boolean dtProjectPresent, Supplier<Boolean> bmNature,
-        Supplier<Boolean> started, BooleanSupplier restartJobPending)
+        BooleanSupplier restartJobPending)
     {
         Boolean nature = bmNature.get();
         if (isUnstartedEdtProject(managerAvailable, dtProjectPresent, nature))
@@ -2064,7 +2066,7 @@ public final class ProjectStateChecker
             String reload = env.checkoutReloadErrorOrNull(participant);
             if (reload != null)
             {
-                return "Project '" + participant.getName() + "' takes part in this cascade. " + reload; //$NON-NLS-1$ //$NON-NLS-2$
+                return PROJECT_2 + participant.getName() + "' takes part in this cascade. " + reload; //$NON-NLS-1$
             }
         }
         return null;
@@ -2126,14 +2128,14 @@ public final class ProjectStateChecker
 
     private static String participantBuildingError(IProject base, IProject participant)
     {
-        return "Project '" + participant.getName() + "' extends '" + base.getName() //$NON-NLS-1$
+        return PROJECT_2 + participant.getName() + "' extends '" + base.getName() //$NON-NLS-1$
             + "' and is still building, so it takes part in this cascade with an " //$NON-NLS-1$
             + "incomplete index. Please wait and retry."; //$NON-NLS-1$
     }
 
     private static String participantDiscoveryError(IProject base, IProject participant)
     {
-        return "Project '" + participant.getName() + "' newly appeared as a cascade participant of '" //$NON-NLS-1$ //$NON-NLS-2$
+        return PROJECT_2 + participant.getName() + "' newly appeared as a cascade participant of '" //$NON-NLS-1$
             + base.getName() + "' while EDT project contexts were still changing. The participant " //$NON-NLS-1$
             + "set did not stabilize, so no cascade was started. Please wait and retry."; //$NON-NLS-1$
     }

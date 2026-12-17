@@ -237,7 +237,7 @@ public final class BuildUtils
             return false;
         }
         ISchedulingRule rule = job.getRule();
-        // Only a project-local rule establishes attribution. AutoBuildJob locks the workspace root;
+        // Only a project-local rule establishes attribution. AutoBuildJob locks the workspace root:
         // that and a MultiRule containing other projects require an affected path in the status.
         // An unattributed failure is not proof of settlement: the caller still probes queue/DD state.
         return (rule != null && (project.equals(rule) || project.contains(rule)))
@@ -488,9 +488,21 @@ public final class BuildUtils
      */
     static BuildWatch watchJobFamilies(IJobManager manager, List<Object> families)
     {
-        return watchJobFamilies(manager, families, (job, result) -> result == null ? BuildOutcome.UNATTRIBUTED
-            : result.matches(IStatus.ERROR | IStatus.CANCEL) ? BuildOutcome.FAILED
-                : result.isOK() ? BuildOutcome.SUCCEEDED : BuildOutcome.UNATTRIBUTED, false);
+        return watchJobFamilies(manager, families, (job, result) -> familyOutcome(result), false);
+    }
+
+    /** The outcome of a watched family's job by its result alone: an error or a cancel fails, only OK succeeds. */
+    private static BuildOutcome familyOutcome(IStatus result)
+    {
+        if (result == null)
+        {
+            return BuildOutcome.UNATTRIBUTED;
+        }
+        if (result.matches(IStatus.ERROR | IStatus.CANCEL))
+        {
+            return BuildOutcome.FAILED;
+        }
+        return result.isOK() ? BuildOutcome.SUCCEEDED : BuildOutcome.UNATTRIBUTED;
     }
 
     /** The classifier describes one target project; success clears that project's failure across Jobs. */
@@ -511,7 +523,7 @@ public final class BuildUtils
         {
             watch.trackQueued();
         }
-        catch (RuntimeException | Error e)
+        catch (RuntimeException | Error e) // NOSONAR clean up, then rethrow the same failure
         {
             // The caller never receives this watch and so cannot close it: unregister the listener here.
             manager.removeJobChangeListener(watch);

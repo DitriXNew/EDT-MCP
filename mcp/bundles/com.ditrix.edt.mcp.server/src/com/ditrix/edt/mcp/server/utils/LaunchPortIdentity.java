@@ -64,9 +64,10 @@ final class LaunchPortIdentity
         }
         StringBuilder sb = new StringBuilder();
         boolean previousWasBullet = false;
-        for (String rawLine : dialogText.split("\n")) //$NON-NLS-1$
+        String[] rawLines = dialogText.split("\n"); //$NON-NLS-1$
+        for (int i = 0; i < rawLines.length && sb.length() < MAX_PORT_CONFLICT_DETAIL_CHARS; i++)
         {
-            String line = rawLine.trim();
+            String line = rawLines[i].trim();
             if (line.isEmpty() || LaunchDialogTitles.isPortConflictTitle(line))
             {
                 continue;
@@ -77,16 +78,14 @@ final class LaunchPortIdentity
             // one line of an error message.
             boolean bullet = line.startsWith("-"); //$NON-NLS-1$
             line = bullet ? line.substring(1).trim() : line;
-            if (line.isEmpty())
+            if (!line.isEmpty())
             {
-                continue;
+                previousWasBullet = appendDetail(sb, previousWasBullet, bullet, line);
             }
-            previousWasBullet = appendDetail(sb, previousWasBullet, bullet, line);
-            if (sb.length() >= MAX_PORT_CONFLICT_DETAIL_CHARS)
-            {
-                sb.setLength(MAX_PORT_CONFLICT_DETAIL_CHARS);
-                break;
-            }
+        }
+        if (sb.length() > MAX_PORT_CONFLICT_DETAIL_CHARS)
+        {
+            sb.setLength(MAX_PORT_CONFLICT_DETAIL_CHARS);
         }
         return sb.length() == 0 ? null : sb.toString();
     }

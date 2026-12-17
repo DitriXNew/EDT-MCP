@@ -17,6 +17,8 @@ import com.ditrix.edt.mcp.server.utils.techlog.TechLogReader.Index;
 
 final class TechLogGroups
 {
+    private static final String DESCR = "Descr";
+
     private TechLogGroups() { }
 
     private static final java.util.regex.Pattern CRASH = java.util.regex.Pattern.compile(
@@ -28,8 +30,8 @@ final class TechLogGroups
         String name = event.name();
         switch (name)
         {
-            case "EXCP" -> add(index, event, "exceptions", normalizeSql(get(p, "Descr")), 90, 0);
-            case "QERR" -> add(index, event, "query-errors", normalizeSql(get(p, "Descr")), 85, 0);
+            case "EXCP" -> add(index, event, "exceptions", normalizeSql(get(p, DESCR)), 90, 0);
+            case "QERR" -> add(index, event, "query-errors", normalizeSql(get(p, DESCR)), 85, 0);
             case "PROC" -> process(index, event, p);
             case "TTIMEOUT" -> add(index, event, "lock-timeouts", event.regions(), 95, 0);
             case "TDEADLOCK" -> add(index, event, "managed-deadlocks", get(p, "DeadlockConnectionIntersections"), 98, 0);
@@ -44,7 +46,7 @@ final class TechLogGroups
 
     private static void process(Index index, Event event, Map<String, String> p)
     {
-        String state = get(p, "Func") + " " + get(p, "Descr") + " " + get(p, "Txt") + " " + get(p, "Event");
+        String state = get(p, "Func") + " " + get(p, DESCR) + " " + get(p, "Txt") + " " + get(p, "Event");
         if (CRASH.matcher(state.toLowerCase(Locale.ROOT)).find())
             add(index, event, "process-crashes", normalizeSql(state), 100, 0);
     }

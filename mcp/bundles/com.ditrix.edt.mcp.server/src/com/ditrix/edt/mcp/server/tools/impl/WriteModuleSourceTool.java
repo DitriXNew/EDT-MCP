@@ -87,6 +87,16 @@ import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
  */
 public class WriteModuleSourceTool implements IMcpTool
 {
+    private static final String MANAGER_MODULE = "ManagerModule"; //$NON-NLS-1$
+    private static final String FORM_MODULE = "FormModule"; //$NON-NLS-1$
+    private static final String RECORD_SET_MODULE = "RecordSetModule"; //$NON-NLS-1$
+    private static final String FROM_MODULE_PATH_2 = "fromModulePath '"; //$NON-NLS-1$
+    private static final String STATUS = "status"; //$NON-NLS-1$
+    private static final String ROLLBACK = "rollback"; //$NON-NLS-1$
+    private static final String METHOD_NAME = "methodName '"; //$NON-NLS-1$
+    private static final String COMMON_FORM = "CommonForm"; //$NON-NLS-1$
+    private static final String COMMON_COMMAND = "CommonCommand"; //$NON-NLS-1$
+
     public static final String NAME = "write_module_source"; //$NON-NLS-1$
 
     private static final String MODE_REPLACE = "replace"; //$NON-NLS-1$
@@ -198,7 +208,7 @@ public class WriteModuleSourceTool implements IMcpTool
                 "Resolved with moduleType. Alternative to modulePath.") //$NON-NLS-1$
             .enumProperty("moduleType", //$NON-NLS-1$
                 "Module type for objectName resolution (default ObjectModule).", //$NON-NLS-1$
-                MODULE_TYPE_OBJECT_MODULE, "ManagerModule", "FormModule", MODULE_TYPE_COMMAND_MODULE, "RecordSetModule", MODULE_TYPE_MODULE) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                MODULE_TYPE_OBJECT_MODULE, MANAGER_MODULE, FORM_MODULE, MODULE_TYPE_COMMAND_MODULE, RECORD_SET_MODULE, MODULE_TYPE_MODULE)
             .stringProperty("source", //$NON-NLS-1$
                 "BSL source to write: full file for replace, new fragment for " + //$NON-NLS-1$
                 "searchReplace, text to add for append, or exactly one complete method for " + //$NON-NLS-1$
@@ -427,17 +437,42 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         catch (Exception e)
         {
-            String refusal = Refusals.messageOf(e);
-            String message = refusal != null && !mutationEntered.get() ? refusal
-                : (mutationEntered.get() ? "Failed to write file: " : "Failed to prepare module write: ") //$NON-NLS-1$ //$NON-NLS-2$
-                    + e.getMessage();
-            ToolResult error = mutationCommitted.get()
-                ? withWrittenHash(ToolResult.errorAfterMutation(message), writtenHash.get())
-                : mutationEntered.get()
-                    ? ToolResult.errorWithUnknownMutationOutcome(message)
-                    : ToolResult.error(message);
-            return error.toJson();
+            return writeFailure(e, mutationEntered, mutationCommitted, writtenHash);
         }
+    }
+
+    /**
+     * The error JSON of a write that failed with {@code e}: a refusal before the mutation as it is, any other
+     * failure as a write or preparation failure, marked by how far the mutation got.
+     */
+    private static String writeFailure(Exception e, AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted,
+        AtomicReference<String> writtenHash)
+    {
+        String refusal = Refusals.messageOf(e);
+        String message;
+        if (refusal != null && !mutationEntered.get())
+        {
+            message = refusal;
+        }
+        else
+        {
+            message = (mutationEntered.get() ? "Failed to write file: " : "Failed to prepare module write: ") //$NON-NLS-1$ //$NON-NLS-2$
+                + e.getMessage();
+        }
+        ToolResult error;
+        if (mutationCommitted.get())
+        {
+            error = withWrittenHash(ToolResult.errorAfterMutation(message), writtenHash.get());
+        }
+        else if (mutationEntered.get())
+        {
+            error = ToolResult.errorWithUnknownMutationOutcome(message);
+        }
+        else
+        {
+            error = ToolResult.error(message);
+        }
+        return error.toJson();
     }
 
     /**
@@ -476,15 +511,15 @@ public class WriteModuleSourceTool implements IMcpTool
         IProject owner = file.getProject();
         if ((owner == null || !owner.equals(project)) && FROM_MODULE_PATH.equals(parameter))
         {
-            return ToolResult.error("fromModulePath '" + modulePath + "' is a file of project '" //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error(FROM_MODULE_PATH_2 + modulePath + "' is a file of project '" //$NON-NLS-1$
                 + (owner == null ? "?" : owner.getName()) + "', not of '" + project.getName() //$NON-NLS-1$ //$NON-NLS-2$
                 + "'. Nothing was written: methods are copied only between modules of one project; pass " //$NON-NLS-1$
                 + "a src/-relative fromModulePath of '" + project.getName() + "'.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        return validateFileOwner(project, file, modulePath, parameter, owner);
+        return validateFileOwner(project, modulePath, parameter, owner);
     }
 
-    private static String validateFileOwner(IProject project, IFile file, String modulePath,
+    private static String validateFileOwner(IProject project, String modulePath,
         String parameter, IProject owner)
     {
         if (owner == null || !owner.equals(project))
@@ -563,7 +598,7 @@ public class WriteModuleSourceTool implements IMcpTool
         String sourcePath = BslModuleFiles.sourceRelativePath(source);
         if (source.equals(target) || source.getFullPath().equals(target.getFullPath()))
         {
-            return ToolResult.error("fromModulePath '" + sourcePath + "' is the target module itself. " //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error(FROM_MODULE_PATH_2 + sourcePath + "' is the target module itself. " //$NON-NLS-1$
                 + "Copy between two different modules.").toJson(); //$NON-NLS-1$
         }
         String text;
@@ -573,7 +608,7 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         catch (java.nio.charset.CharacterCodingException e)
         {
-            return ToolResult.error("fromModulePath '" + sourcePath + "' is not valid text in its encoding, so " //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error(FROM_MODULE_PATH_2 + sourcePath + "' is not valid text in its encoding, so " //$NON-NLS-1$
                 + "its methods cannot be copied byte for byte. Nothing was written.").toJson(); //$NON-NLS-1$
         }
         BslMethodTransfer.Result extracted =
@@ -767,7 +802,7 @@ public class WriteModuleSourceTool implements IMcpTool
 
         // The refusals have passed, so the marker observation - listening since the call began - takes its
         // baseline now. Everything that can wait is done here, before any rule is taken: a build or validation an
-        // earlier save left behind is waited for (bounded; the build needs the workspace lock) and the markers
+        // earlier save left behind is waited for - bounded, the build needs the workspace lock - and the markers
         // before the write, the base of newMarkers, are read (bounded, on a job of its own). Under the modify rule
         // the baseline is only CONFIRMED, without waiting: when the module or the workspace moved since the read
         // it is unknown and newMarkers is not offered. On the SWT thread, and with awaitMarkers=false, nothing is
@@ -787,7 +822,7 @@ public class WriteModuleSourceTool implements IMcpTool
      */
     private String writePlanned(WriteRequest req, IFile file, boolean fileExists, MetadataScope scope, // NOSONAR the facts of writeModule, passed on unchanged
         AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash,
-        WritePlan firstPlan, ModuleMarkers.Observation markers) throws Exception
+        WritePlan firstPlan, ModuleMarkers.Observation markers) throws Exception // NOSONAR passes on the Exception that writeExisting and writeNew declare
     {
         boolean guarded = req.rejectLevel != RejectLevel.NONE;
         // The folders THIS call makes for a new module, deepest first (collected for a guarded creation only): all
@@ -1159,8 +1194,8 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "Lines refer to the rejected text. Fix the code and write again, or pass " //$NON-NLS-1$
                 + REJECT_ON_NEW_MARKERS + "=none to write it anyway. EDT re-validates the restored text in the " //$NON-NLS-1$
                 + "background; its markers were not read after the rollback.") //$NON-NLS-1$
-                .put("status", "rejected") //$NON-NLS-1$ //$NON-NLS-2$
-                .put("rollback", "done"); //$NON-NLS-1$ //$NON-NLS-2$
+                .put(STATUS, "rejected") //$NON-NLS-1$
+                .put(ROLLBACK, "done"); //$NON-NLS-1$
             if (newModule)
             {
                 result.put("newFile", true); //$NON-NLS-1$
@@ -1179,7 +1214,7 @@ public class WriteModuleSourceTool implements IMcpTool
             result = ToolResult.errorAfterMutation("The write added " + found + ", but it was NOT rolled back: " //$NON-NLS-1$ //$NON-NLS-2$
                 + "the module was saved again after it, or is out of sync or gone. The rejected text may still be " //$NON-NLS-1$
                 + "in the module. Read it with read_module_source before the next write.") //$NON-NLS-1$
-                .put("rollback", "refused") //$NON-NLS-1$ //$NON-NLS-2$
+                .put(ROLLBACK, "refused") //$NON-NLS-1$
                 .put("rollbackReason", outcome.reason().wire()); //$NON-NLS-1$
             break;
         case FAILED:
@@ -1187,7 +1222,7 @@ public class WriteModuleSourceTool implements IMcpTool
             result = ToolResult.errorAfterMutation("The write added " + found + ", but rolling it back failed: " //$NON-NLS-1$ //$NON-NLS-2$
                 + outcome.detail() + ". The module's content is unknown - read it back with read_module_source " //$NON-NLS-1$
                 + "before any other write. The text before this call is in EDT's local history.") //$NON-NLS-1$
-                .put("rollback", "failed") //$NON-NLS-1$ //$NON-NLS-2$
+                .put(ROLLBACK, "failed") //$NON-NLS-1$
                 .put("rollbackReason", ModuleRollback.Reason.FAILED.wire()); //$NON-NLS-1$
             break;
         }
@@ -1439,7 +1474,7 @@ public class WriteModuleSourceTool implements IMcpTool
             .put(PROJECT_NAME, req.projectName)
             .put(MODULE_PATH, req.modulePath)
             .put("mode", MODE_DELETE_MODULE) //$NON-NLS-1$
-            .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
+            .put(STATUS, "success") //$NON-NLS-1$
             .put("deletedFile", true) //$NON-NLS-1$
             .wrapContent("Deleted blank module file. The owning metadata object was not changed."); //$NON-NLS-1$
     }
@@ -1836,10 +1871,12 @@ public class WriteModuleSourceTool implements IMcpTool
     {
         // The text the plan already read, when given (replaceAll, local review of #999): the guard then vouches for the
         // very text that is edited, not for a later read another writer could have changed in between.
-        String currentTextForHash =
-            (req.expectedHash != null && !req.expectedHash.isEmpty() && fileExists)
-                ? (currentText != null ? currentText : BslModuleText.readFileText(file)).replace("\r\n", "\n") //$NON-NLS-1$ //$NON-NLS-2$
-                : null;
+        String currentTextForHash = null;
+        if (req.expectedHash != null && !req.expectedHash.isEmpty() && fileExists)
+        {
+            String text = currentText != null ? currentText : BslModuleText.readFileText(file);
+            currentTextForHash = text.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         return evaluateExpectedHash(currentTextForHash, req.expectedHash, fileExists);
     }
 
@@ -2560,19 +2597,19 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         if (targets.isEmpty())
         {
-            return anchorError("methodName '" + methodName + //$NON-NLS-1$
+            return anchorError(METHOD_NAME + methodName +
                 "' was not found in the current module. Read it again with " + //$NON-NLS-1$
                 "read_module_source or read_method_source and retry."); //$NON-NLS-1$
         }
         if (targets.size() > 1)
         {
-            return anchorError("methodName '" + methodName + "' is ambiguous: " + //$NON-NLS-1$ //$NON-NLS-2$
+            return anchorError(METHOD_NAME + methodName + "' is ambiguous: " + //$NON-NLS-1$
                 targets.size() + " declarations exist in the current module. " + //$NON-NLS-1$
                 "Method-targeted writes do not choose between preprocessor branches."); //$NON-NLS-1$
         }
         if (!targets.get(0).complete)
         {
-            return anchorError("methodName '" + methodName + //$NON-NLS-1$
+            return anchorError(METHOD_NAME + methodName +
                 "' has no matching method terminator in the current module. " + //$NON-NLS-1$
                 "The target span is incomplete, so no write was performed."); //$NON-NLS-1$
         }
@@ -2832,7 +2869,7 @@ public class WriteModuleSourceTool implements IMcpTool
             .put(PROJECT_NAME, projectName)
             .put(MODULE_PATH, modulePath)
             .put("mode", mode) //$NON-NLS-1$
-            .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
+            .put(STATUS, "success") //$NON-NLS-1$
             .put("linesAfter", newLines.size()) //$NON-NLS-1$
             .put("syntaxCheck", skipSyntaxCheck ? "skipped" : "passed"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
@@ -3159,7 +3196,7 @@ public class WriteModuleSourceTool implements IMcpTool
      */
     static String resolveNestedFormModulePath(String objectName, String moduleType, String formName)
     {
-        if (!"FormModule".equals(moduleType)) //$NON-NLS-1$
+        if (!FORM_MODULE.equals(moduleType))
         {
             return ToolResult.error("objectName '" + objectName + "' is a table, cube or dimension table of an " //$NON-NLS-1$ //$NON-NLS-2$
                 + "external data source: by objectName only moduleType=FormModule (with formName) is " //$NON-NLS-1$
@@ -3228,13 +3265,13 @@ public class WriteModuleSourceTool implements IMcpTool
         EClass ownerClass = (EClass)MdClassPackage.eINSTANCE.getEClassifier(englishType);
         boolean supported = switch (moduleType)
         {
-            case "FormModule" -> "CommonForm".equals(englishType) //$NON-NLS-1$ //$NON-NLS-2$
+            case FORM_MODULE -> COMMON_FORM.equals(englishType)
                 || ownerClass.getEStructuralFeature("forms") instanceof EReference; //$NON-NLS-1$
-            case MODULE_TYPE_COMMAND_MODULE -> "CommonCommand".equals(englishType) //$NON-NLS-1$
+            case MODULE_TYPE_COMMAND_MODULE -> COMMON_COMMAND.equals(englishType)
                 || ownerClass.getEStructuralFeature("commands") instanceof EReference; //$NON-NLS-1$
-            case MODULE_TYPE_MODULE -> "CommonForm".equals(englishType) //$NON-NLS-1$
+            case MODULE_TYPE_MODULE -> COMMON_FORM.equals(englishType)
                 || AdoptedModuleState.moduleFeature(ownerClass, moduleType) != null;
-            case MODULE_TYPE_OBJECT_MODULE, "ManagerModule", "RecordSetModule" -> //$NON-NLS-1$ //$NON-NLS-2$
+            case MODULE_TYPE_OBJECT_MODULE, MANAGER_MODULE, RECORD_SET_MODULE ->
                 AdoptedModuleState.moduleFeature(ownerClass, moduleType) != null;
             default -> true;
         };
@@ -3253,15 +3290,15 @@ public class WriteModuleSourceTool implements IMcpTool
             case MODULE_TYPE_OBJECT_MODULE:
                 return dirName + "/" + namePart + "/ObjectModule.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
 
-            case "ManagerModule": //$NON-NLS-1$
+            case MANAGER_MODULE:
                 return dirName + "/" + namePart + "/ManagerModule.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
 
-            case "RecordSetModule": //$NON-NLS-1$
+            case RECORD_SET_MODULE:
                 return dirName + "/" + namePart + "/RecordSetModule.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
 
-            case "FormModule": //$NON-NLS-1$
+            case FORM_MODULE:
                 // CommonForms don't need formName — path is always Module.bsl
-                if ("CommonForm".equals(englishType)) //$NON-NLS-1$
+                if (COMMON_FORM.equals(englishType))
                 {
                     return dirName + "/" + namePart + MODULE_FILE_SUFFIX; //$NON-NLS-1$
                 }
@@ -3273,7 +3310,7 @@ public class WriteModuleSourceTool implements IMcpTool
 
             case MODULE_TYPE_COMMAND_MODULE:
                 // CommonCommands don't need commandName — path is always CommandModule.bsl
-                if ("CommonCommand".equals(englishType)) //$NON-NLS-1$
+                if (COMMON_COMMAND.equals(englishType))
                 {
                     return dirName + "/" + namePart + "/CommandModule.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
                 }
@@ -3313,7 +3350,7 @@ public class WriteModuleSourceTool implements IMcpTool
     private static String defaultModuleForType(String englishType)
     {
         if ("CommonModule".equals(englishType) //$NON-NLS-1$
-            || "CommonForm".equals(englishType) //$NON-NLS-1$
+            || COMMON_FORM.equals(englishType)
             || "WebService".equals(englishType) //$NON-NLS-1$
             || "HTTPService".equals(englishType) //$NON-NLS-1$
             || "Bot".equals(englishType) //$NON-NLS-1$
@@ -3322,7 +3359,7 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return MODULE_TYPE_MODULE;
         }
-        if ("CommonCommand".equals(englishType)) //$NON-NLS-1$
+        if (COMMON_COMMAND.equals(englishType))
         {
             return MODULE_TYPE_COMMAND_MODULE;
         }

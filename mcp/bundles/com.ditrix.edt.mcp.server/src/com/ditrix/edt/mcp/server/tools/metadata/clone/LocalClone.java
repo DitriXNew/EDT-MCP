@@ -21,6 +21,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.CloneCallEvidence;
+import com.ditrix.edt.mcp.server.utils.ConfigurationRoot;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneEditors;
@@ -44,7 +45,7 @@ record LocalClone(IProject project, String projectName, String fqn, String newNa
         try
         {
             preview = BmTransactions.read(model, NAME + ": preview", (tx, monitor) -> {
-                Configuration config = (Configuration)tx.getTopObjectByFqn("Configuration");
+                Configuration config = (Configuration)tx.getTopObjectByFqn(ConfigurationRoot.FQN);
                 MdObject source = MetadataClonePlan.source(config, fqn);
                 Configuration base = CloneProjects.baseOf(tx, extensionProject, baseNamespace, baseName, projectName);
                 checkDestination(config, source, newName, projectName, base, baseName);
@@ -88,7 +89,7 @@ record LocalClone(IProject project, String projectName, String fqn, String newNa
     private String apply(IBmTransaction tx, MetadataClonePlan preview, String expectedHash, CloneCallEvidence evidence,
         String applyWarning, CloneWrite write)
     {
-        Configuration config = (Configuration)tx.getTopObjectByFqn("Configuration");
+        Configuration config = (Configuration)tx.getTopObjectByFqn(ConfigurationRoot.FQN);
         MdObject source = MetadataClonePlan.source(config, fqn);
         Configuration base = CloneProjects.baseOf(tx, extensionProject, baseNamespace, baseName, projectName);
         checkDestination(config, source, newName, projectName, base, baseName);
@@ -149,7 +150,7 @@ record LocalClone(IProject project, String projectName, String fqn, String newNa
     {
         String target = source.eClass().getName() + "." + MetadataClonePlan.effectiveName(config, source, newName);
         String refusal = VendorSupportGuard.refusalFor(config, MetadataScope.ofConfiguration(config),
-            "Configuration", target, "modified to create a clone");
+            ConfigurationRoot.FQN, target, "modified to create a clone");
         if (refusal != null)
         {
             throw new IllegalArgumentException(refusal);

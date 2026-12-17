@@ -32,7 +32,7 @@ public final class ReflectionUtils
     }
 
     /** Invokes a resolved API while preserving the platform failure across the reflection boundary. */
-    public static Object invoke(Method method, Object target, Object... arguments) throws Exception
+    public static Object invoke(Method method, Object target, Object... arguments) throws Exception // NOSONAR rethrows the invoked method's own checked exception unchanged
     {
         try
         {

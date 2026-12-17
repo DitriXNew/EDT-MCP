@@ -84,7 +84,7 @@ import com.google.gson.JsonElement;
  *
  * <h2>Which properties decide it</h2>
  * <p>Where a property of the object decides whether EDT offers a standard field - a length, the hierarchy,
- * the owners, the action period - the rule is written down once, in {@link FieldAvailability#AVAILABILITY}: the exchange
+ * the owners, the action period - the rule is written down once, in {@link FieldAvailability#RULES}: the exchange
  * plan's data-lock correction reads it, and modify_metadata's batch guard judges it on the values a call
  * leaves ({@link FieldListSupport#offerChange}).</p>
  */
@@ -342,7 +342,7 @@ public final class FieldListSupport
     }
 
     /**
-     * Whether {@code feature} decides the offer of a standard field on some kind ({@link FieldAvailability#AVAILABILITY}) -
+     * Whether {@code feature} decides the offer of a standard field on some kind ({@link FieldAvailability#RULES}) -
      * the properties of a batch whose values {@link FieldListSupport#offerChange} needs.
      *
      * @param feature an object's feature (may be {@code null})
@@ -355,7 +355,7 @@ public final class FieldListSupport
 
     /**
      * The first standard field a field-list value NAMES whose offer for that list a call would change - the
-     * question of modify_metadata's batch guard. EDT's rule for the field ({@link FieldAvailability#AVAILABILITY}) is judged
+     * question of modify_metadata's batch guard. EDT's rule for the field ({@link FieldAvailability#RULES}) is judged
      * on the object's current property values and on the values the call leaves: {@code ends}, where a
      * property the call does not write keeps its current value and everything the call writes applies
      * together. A field whose offer stays as it is - offered before and after, or neither - is left to

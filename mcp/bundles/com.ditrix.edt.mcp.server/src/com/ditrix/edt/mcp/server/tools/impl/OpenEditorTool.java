@@ -31,7 +31,7 @@ public class OpenEditorTool implements IMcpTool
     @FunctionalInterface
     interface Navigator
     {
-        void open(Request request) throws Exception;
+        void open(Request request) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     public OpenEditorTool()

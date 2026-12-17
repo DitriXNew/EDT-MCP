@@ -36,6 +36,9 @@ import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
 /** Resolves a predefined item and verifies incoming references before requesting consent. */
 final class PredefinedItemDelete
 {
+    private static final String ON = "' on "; //$NON-NLS-1$
+    private static final String FROM = "' from "; //$NON-NLS-1$
+
     private final DeleteMetadataService service;
 
     PredefinedItemDelete(DeleteMetadataService service)
@@ -66,7 +69,7 @@ final class PredefinedItemDelete
         PredefinedWriter.DeletePreview preview = target.preview;
         if (!preview.found)
         {
-            return ToolResult.error("Predefined item not found: '" + ref.itemName + "' on " //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error("Predefined item not found: '" + ref.itemName + ON //$NON-NLS-1$
                 + ref.ownerFqn() + ". Use get_metadata_details to list the owner's predefined items.") //$NON-NLS-1$
                 .toJson();
         }
@@ -92,11 +95,11 @@ final class PredefinedItemDelete
         {
             // Distinct message for the two block reasons: an UNVERIFIED scan vs. actual references.
             String reason = !refScan.completed
-                ? "Could not verify incoming references to predefined item '" + ref.itemName + "' on " //$NON-NLS-1$ //$NON-NLS-2$
+                ? "Could not verify incoming references to predefined item '" + ref.itemName + ON //$NON-NLS-1$
                     + ref.ownerFqn() + " (the project may still be building or the reference index is " //$NON-NLS-1$
                     + "unavailable). Retry when the project is ready, or pass force=true to delete " //$NON-NLS-1$
                     + "without the reference check." //$NON-NLS-1$
-                : "Cannot delete predefined item '" + ref.itemName + "' on " + ref.ownerFqn() //$NON-NLS-1$ //$NON-NLS-2$
+                : "Cannot delete predefined item '" + ref.itemName + ON + ref.ownerFqn() //$NON-NLS-1$
                     + ": it is still referenced by " + refScan.refs.size() + " place(s). Remove the " //$NON-NLS-1$ //$NON-NLS-2$
                     + "references first, or call again with force=true to delete anyway (those " //$NON-NLS-1$
                     + "references will be left dangling)."; //$NON-NLS-1$
@@ -125,11 +128,12 @@ final class PredefinedItemDelete
         // Cascade wording follows the real containment-descendant count, not isFolder: a
         // ChartOfAccounts parent account (isFolder=false) still cascades its childItems, so the
         // subtitle must report the count. The "(a folder)" label stays gated on isFolder.
+        String folderLabel = preview.isFolder ? " (a folder)" : ""; //$NON-NLS-1$ //$NON-NLS-2$
         StringBuilder consentSubtitle = new StringBuilder(preview.descendantCount > 0
             ? "This deletes predefined item '" + ref.itemName + "'" //$NON-NLS-1$ //$NON-NLS-2$
-                + (preview.isFolder ? " (a folder)" : "") + " and its " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + folderLabel + " and its " //$NON-NLS-1$
                 + preview.descendantCount + " nested item(s) from " + ref.ownerFqn() + "." //$NON-NLS-1$ //$NON-NLS-2$
-            : "This deletes predefined item '" + ref.itemName + "' from " + ref.ownerFqn() + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            : "This deletes predefined item '" + ref.itemName + FROM + ref.ownerFqn() + "."); //$NON-NLS-1$ //$NON-NLS-2$
         if (!refScan.completed)
         {
             consentSubtitle.append(' ').append("The incoming-reference check did not complete " //$NON-NLS-1$
@@ -180,12 +184,13 @@ final class PredefinedItemDelete
         // contradicts what a subsequent confirm actually does.
         boolean wouldBlock = predefinedDeleteWouldBlock(refScan, false);
         boolean hasBlocking = refScan.completed && !refScan.refs.isEmpty();
+        String folderLabel = preview.isFolder ? " (a FOLDER)" : ""; //$NON-NLS-1$ //$NON-NLS-2$
         StringBuilder message = new StringBuilder(cascades
             ? "Preview: deleting predefined item '" + ref.itemName + "'" //$NON-NLS-1$ //$NON-NLS-2$
-                + (preview.isFolder ? " (a FOLDER)" : "") + " from " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + folderLabel + " from " //$NON-NLS-1$
                 + ref.ownerFqn() + " would remove it AND its " + preview.descendantCount //$NON-NLS-1$
                 + " nested item(s)." //$NON-NLS-1$
-            : "Preview: deleting predefined item '" + ref.itemName + "' from " + ref.ownerFqn() //$NON-NLS-1$ //$NON-NLS-2$
+            : "Preview: deleting predefined item '" + ref.itemName + FROM + ref.ownerFqn() //$NON-NLS-1$
                 + " would remove the item itself."); //$NON-NLS-1$
         if (!refScan.completed)
         {
@@ -289,7 +294,7 @@ final class PredefinedItemDelete
             .put("fqn", MetadataTypeUtils.toCanonicalEnglishFqn(normFqn)) //$NON-NLS-1$
             .put("forced", force); //$NON-NLS-1$
         StringBuilder message =
-            new StringBuilder("Deleted predefined item '" + itemName + "' from " + ref.ownerFqn()); //$NON-NLS-1$ //$NON-NLS-2$
+            new StringBuilder("Deleted predefined item '" + itemName + FROM + ref.ownerFqn()); //$NON-NLS-1$
         if (cascaded)
         {
             message.append(" (with its ").append(txPreview.descendantCount).append(" nested item(s))"); //$NON-NLS-1$ //$NON-NLS-2$

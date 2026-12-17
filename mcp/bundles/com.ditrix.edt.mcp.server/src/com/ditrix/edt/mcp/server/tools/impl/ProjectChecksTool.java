@@ -5,6 +5,7 @@
  */
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.utils.CheckSettingsList;
 import com.ditrix.edt.mcp.server.utils.CheckSettingChanges;
 import com.ditrix.edt.mcp.server.utils.CheckProfileValidation;
@@ -36,9 +37,19 @@ import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
 /** Read and change the active project's EDT validation settings through the public repository. */
 public class ProjectChecksTool implements IMcpTool
 {
+    private static final String PROFILES = "profiles";
+    private static final String SWITCH = "switch";
+    private static final String CREATE_PROFILE = "createProfile";
+    private static final String COPY_PROFILE = "copyProfile";
+    private static final String DELETE_PROFILE = "deleteProfile";
+    private static final String PROFILE = "profile";
+    private static final String DESCRIPTION = "description";
+    private static final String AFTER = "after";
+    private static final String CHANGED = "changed";
+
     public static final String NAME = "project_checks";
-    private static final Set<String> ACTIONS = Set.of("list", "set", "profiles", "switch",
-        "createProfile", "copyProfile", "deleteProfile");
+    private static final Set<String> ACTIONS = Set.of("list", "set", PROFILES, SWITCH,
+        CREATE_PROFILE, COPY_PROFILE, DELETE_PROFILE);
 
     @Override
     public String getName()
@@ -70,15 +81,15 @@ public class ProjectChecksTool implements IMcpTool
     public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .stringProperty("projectName", "EDT project name", true)
-            .enumProperty("action", "Operation", true, "list", "set", "profiles", "switch",
-                "createProfile", "copyProfile", "deleteProfile")
+            .stringProperty(McpKeys.PROJECT_NAME, "EDT project name", true)
+            .enumProperty(McpKeys.ACTION, "Operation", true, "list", "set", PROFILES, SWITCH,
+                CREATE_PROFILE, COPY_PROFILE, DELETE_PROFILE)
             .stringArrayProperty("checkIds", "Check ids to list; includes parameters when supplied")
             .booleanProperty("onlyCustomized", "List only checks customized in the active profile")
             .integerProperty("limit", "Page size (default 50, maximum 100)")
             .integerProperty("offset", "Zero-based page offset (default 0)")
             .stringProperty("changes", "For set: JSON array of {checkId, enabled?, severity?}")
-            .stringProperty("profile", "Profile name: existing for switch/deleteProfile, new for createProfile/copyProfile")
+            .stringProperty(PROFILE, "Profile name: existing for switch/deleteProfile, new for createProfile/copyProfile")
             .stringProperty("from", "Source profile: required for copyProfile; createProfile defaults to Default")
             .build();
     }
@@ -92,32 +103,32 @@ public class ProjectChecksTool implements IMcpTool
             .booleanProperty("success", "Whether the operation succeeded", true)
             .stringProperty("project", "EDT project name")
             .stringProperty("activeProfile", "Active check-settings profile")
-            .stringProperty("profile", "Affected check-settings profile")
+            .stringProperty(PROFILE, "Affected check-settings profile")
             .stringProperty("from", "Source of a created or copied profile")
             .stringProperty("deletedProfile", "Deleted check-settings profile")
             .integerProperty("deletedCustomizedChecks", "Customized checks in the deleted profile")
             .objectArrayProperty("checks", "Validation checks in the requested page")
-            .objectArrayProperty("profiles", "Available check-settings profiles")
+            .objectArrayProperty(PROFILES, "Available check-settings profiles")
             .booleanProperty("persisted", "Repository read-back matches the requested state")
             .buildMap();
         @SuppressWarnings("unchecked")
         Map<String, Object> properties = (Map<String, Object>)schema.get("properties");
-        properties.put("before", Map.of("description", "Previous check values or active profile"));
-        properties.put("after", Map.of("description", "Repository read-back of check values or active profile"));
-        properties.put("changed", Map.of("description", "Number of changed checks, or whether the profile changed"));
+        properties.put("before", Map.of(DESCRIPTION, "Previous check values or active profile"));
+        properties.put(AFTER, Map.of(DESCRIPTION, "Repository read-back of check values or active profile"));
+        properties.put(CHANGED, Map.of(DESCRIPTION, "Number of changed checks, or whether the profile changed"));
         return GsonProvider.toJson(schema);
     }
 
     @Override
     public String execute(Map<String, String> params)
     {
-        String missing = JsonUtils.requireArguments(params, "projectName", "action");
+        String missing = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, McpKeys.ACTION);
         if (missing != null)
         {
             return missing;
         }
-        String projectName = JsonUtils.extractStringArgument(params, "projectName");
-        String action = JsonUtils.extractStringArgument(params, "action");
+        String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
+        String action = JsonUtils.extractStringArgument(params, McpKeys.ACTION);
         if (!ACTIONS.contains(action))
         {
             return ToolResult.error("Unknown action '" + action
@@ -204,7 +215,7 @@ public class ProjectChecksTool implements IMcpTool
                     JsonUtils.extractIntArgument(params, "limit", ProjectCheckSettingsSupport.DEFAULT_LIST_LIMIT),
                     JsonUtils.extractIntArgument(params, "offset", 0));
                 break;
-            case "profiles":
+            case PROFILES:
                 data = ProjectCheckSettingsSupport.profiles(repo, project, active);
                 break;
             case "set":
@@ -212,7 +223,7 @@ public class ProjectChecksTool implements IMcpTool
                     JsonUtils.extractStringArgument(params, "changes"));
                 if (plan.changed() == 0)
                 {
-                    data = Map.of("changed", 0, "before", plan.beforeRows(), "after", plan.beforeRows(),
+                    data = Map.of(CHANGED, 0, "before", plan.beforeRows(), AFTER, plan.beforeRows(),
                         "persisted", true);
                     break;
                 }
@@ -228,12 +239,12 @@ public class ProjectChecksTool implements IMcpTool
                 data = ProjectCheckSettingsSupport.applyAll(repo, project, plan);
                 refreshWarning = ProjectCheckSettingsSupport.refreshSettings(project, true);
                 break;
-            case "switch":
-                String profile = JsonUtils.extractStringArgument(params, "profile");
+            case SWITCH:
+                String profile = JsonUtils.extractStringArgument(params, PROFILE);
                 var switchPlan = CheckProfileValidation.prepareSwitch(repo, project, active, profile);
                 if (!switchPlan.changed())
                 {
-                    data = Map.of("changed", false);
+                    data = Map.of(CHANGED, false);
                     break;
                 }
                 ConsentPreview switchPreview = new ConsentPreview("Switch check profile of " + project.getName(),
@@ -247,15 +258,15 @@ public class ProjectChecksTool implements IMcpTool
                 data = CheckProfileMutation.switchProfile(repo, project, switchPlan);
                 refreshWarning = ProjectCheckSettingsSupport.refreshSettings(project, true);
                 break;
-            case "createProfile":
-            case "copyProfile":
-                String newProfile = JsonUtils.extractStringArgument(params, "profile");
+            case CREATE_PROFILE:
+            case COPY_PROFILE:
+                String newProfile = JsonUtils.extractStringArgument(params, PROFILE);
                 String from = JsonUtils.extractStringArgument(params, "from");
                 String source = CheckProfileValidation.validateProfileCopy(repo, project, newProfile,
-                    from, "copyProfile".equals(action));
+                    from, COPY_PROFILE.equals(action));
                 var sourceFingerprint = ProjectCheckSettingsSupport.profileFingerprint(repo, project, source);
                 ConsentPreview copyPreview = new ConsentPreview(
-                    ("createProfile".equals(action) ? "Create" : "Copy")
+                    (CREATE_PROFILE.equals(action) ? "Create" : "Copy")
                         + " check profile of " + project.getName(),
                     "'" + source + "' -> '" + newProfile
                         + "'; copies stored check settings without switching the active profile", 1, List.of(newProfile));
@@ -265,12 +276,12 @@ public class ProjectChecksTool implements IMcpTool
                     return copyDenied;
                 }
                 data = CheckProfileMutation.copyProfile(repo, project, newProfile, source,
-                    "createProfile".equals(action) && from == null, sourceFingerprint, active);
+                    CREATE_PROFILE.equals(action) && from == null, sourceFingerprint, active);
                 refreshWarning = ProjectCheckSettingsSupport.refreshSettings(project, true);
                 break;
-            case "deleteProfile":
+            case DELETE_PROFILE:
                 String deletedProfile = CheckProfileValidation.validateProfileDelete(repo, project,
-                    JsonUtils.extractStringArgument(params, "profile"));
+                    JsonUtils.extractStringArgument(params, PROFILE));
                 var fingerprint = ProjectCheckSettingsSupport.profileFingerprint(repo, project, deletedProfile);
                 int customized = fingerprint.size();
                 ConsentPreview deletePreview = new ConsentPreview("Delete check profile of " + project.getName(),
@@ -289,9 +300,9 @@ public class ProjectChecksTool implements IMcpTool
                 throw new IllegalArgumentException(
                     "Use list, set, profiles, switch, createProfile, copyProfile or deleteProfile.");
         }
-        ToolResult result = ToolResult.success().put("action", action).put("project", project.getName())
-            .put("profile", "switch".equals(action) && data.containsKey("after")
-                ? ((Map<?, ?>)data.get("after")).get("activeProfile") : active);
+        ToolResult result = ToolResult.success().put(McpKeys.ACTION, action).put("project", project.getName())
+            .put(PROFILE, SWITCH.equals(action) && data.containsKey(AFTER)
+                ? ((Map<?, ?>)data.get(AFTER)).get("activeProfile") : active);
         data.forEach(result::put);
         if (refreshWarning != null)
         {

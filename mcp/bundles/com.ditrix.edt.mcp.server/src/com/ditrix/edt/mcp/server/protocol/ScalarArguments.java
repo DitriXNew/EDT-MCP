@@ -18,6 +18,8 @@ import com.google.gson.JsonPrimitive;
 /** Validates scalar arguments, including top-level text coercions and numeric bounds. */
 final class ScalarArguments
 {
+    private static final String GOT = "; got "; //$NON-NLS-1$
+
     private ScalarArguments()
     {
     }
@@ -84,7 +86,7 @@ final class ScalarArguments
     static String checkNumber(String path, String type, JsonObject schema, JsonElement value,
         List<String> problems)
     {
-        boolean integral = ArgumentSchema.INTEGER.equals(type);
+        boolean integral = ArgumentSchema.INTEGER_TYPE.equals(type);
         Number number = topLevelNumber(value, integral);
         if (number == null)
         {
@@ -117,7 +119,7 @@ final class ScalarArguments
             }
             names.add("'" + candidate + "'"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        problems.add(path + " must be one of " + String.join(", ", names) + "; got " + ArgumentDiagnostics.describe(value) + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        problems.add(path + " must be one of " + String.join(", ", names) + GOT + ArgumentDiagnostics.describe(value) + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     private static boolean sameNumber(String a, String b)
@@ -132,11 +134,11 @@ final class ScalarArguments
         JsonElement max = schema.get("maximum"); //$NON-NLS-1$
         if (min != null && min.isJsonPrimitive() && value < min.getAsDouble())
         {
-            problems.add(path + " must be at least " + min.getAsString() + "; got " + ArgumentDiagnostics.format(value) + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            problems.add(path + " must be at least " + min.getAsString() + GOT + ArgumentDiagnostics.format(value) + "."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (max != null && max.isJsonPrimitive() && value > max.getAsDouble())
         {
-            problems.add(path + " must be at most " + max.getAsString() + "; got " + ArgumentDiagnostics.format(value) + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            problems.add(path + " must be at most " + max.getAsString() + GOT + ArgumentDiagnostics.format(value) + "."); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 

@@ -19,6 +19,8 @@ import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 /** Runs the bounded rename with admission-aware cleanup. */
 public final class RenameDeadline
 {
+    private static final String THE_RENAME_OF = "The rename of '"; //$NON-NLS-1$
+
     private RenameDeadline()
     {
     }
@@ -123,11 +125,11 @@ public final class RenameDeadline
             return RenameOutcome.notStartedError(objectFqn, newName, timeoutMs);
         case INTERRUPTED:
             return ToolWaitBudget.markAfterAdmission(budget,
-                ToolResult.error("The rename of '" + objectFqn + "' was interrupted while " //$NON-NLS-1$ //$NON-NLS-2$
+                ToolResult.error(THE_RENAME_OF + objectFqn + "' was interrupted while " //$NON-NLS-1$
                     + "waiting for it. " + RenameOutcome.stateAdvice(confirm, progress.getPhase(), //$NON-NLS-1$
                         RenameOutcome.inspectorFor(objectFqn), admitted)).toJson());
         case NOT_RUN:
-            return ToolResult.error("The rename of '" + objectFqn + "' was cancelled before it " //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error(THE_RENAME_OF + objectFqn + "' was cancelled before it " //$NON-NLS-1$
                 + "started, so nothing was renamed. Retry; if it keeps happening, EDT is shutting " //$NON-NLS-1$
                 + "down or another operation is cancelling background jobs.").toJson(); //$NON-NLS-1$
         case COMPLETED:
@@ -137,7 +139,7 @@ public final class RenameDeadline
             // through and returned the (possibly null) payload below, which for a cascade rename
             // means answering an agent with silence about a model it may have changed.
             return ToolWaitBudget.markAfterAdmission(budget,
-                ToolResult.error("The rename of '" + objectFqn + "' ended in an unrecognised " //$NON-NLS-1$ //$NON-NLS-2$
+                ToolResult.error(THE_RENAME_OF + objectFqn + "' ended in an unrecognised " //$NON-NLS-1$
                     + "state (" + result.getOutcome() + "). " //$NON-NLS-1$ //$NON-NLS-2$
                     + RenameOutcome.stateAdvice(confirm, progress.getPhase(), RenameOutcome.inspectorFor(objectFqn), admitted)).toJson());
         }

@@ -160,7 +160,7 @@ public final class MetadataPropertyApplier
 
         public final Version version;
 
-        /** Codes declared AFTER this batch; {@code null} when it changes no language code. */
+        /** Codes declared AFTER this batch; empty when it changes no language code. */
         public final List<String> declaredAfterBatch;
 
         /**

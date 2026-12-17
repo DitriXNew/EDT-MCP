@@ -36,13 +36,13 @@ public final class TypeSpecificProperties
      * Synonym for the first two, and no Indexing at all for the third - reading them back was
      * impossible. Appended right after the universal object section, before the ORIGIN footer.
      * <p>
-     * The ScheduledJob/CommonModule "Properties" table is skipped when {@code full} is {@code true}:
+     * The ScheduledJob/CommonModule "Properties" table is rendered in full mode too: although
      * {@code UniversalMetadataFormatter}'s full-mode "All Properties" reflective dump already lists
      * every plain {@code EAttribute} of both types (methodName / use / predefined /
      * restartCountOnFailure / restartIntervalOnFailure / key; server / serverCall / ... /
-     * returnValuesReuse), so a second table here would only duplicate it.
+     * returnValuesReuse), it does not include the Schedule reference (codex #288).
      * <p>
-     * The InformationRegister "Dimension Indexing" table is emitted regardless of {@code full}: the
+     * The InformationRegister "Dimension Indexing" table is emitted in both basic and full mode: the
      * generic attributes-table Indexing column (in {@code UniversalMetadataFormatter}) only
      * recognizes {@code com._1c.g5.v8.dt.metadata.mdclass.DbObjectAttribute}, while a register
      * dimension is a {@code com._1c.g5.v8.dt.metadata.mdclass.RegisterDimension} - a SEPARATE
@@ -50,10 +50,9 @@ public final class TypeSpecificProperties
      * EITHER mode; this is the only place Indexing is visible for a dimension.
      *
      * @param mdObject the resolved top object (a type this method does not handle is a no-op)
-     * @param full the request's full-mode flag
      * @return the Markdown section to append (possibly empty)
      */
-    public static String formatTypeSpecificProperties(MdObject mdObject, boolean full)
+    public static String formatTypeSpecificProperties(MdObject mdObject)
     {
         StringBuilder sb = new StringBuilder();
         // Render in BOTH basic and full mode. It would be tempting to skip these in full mode

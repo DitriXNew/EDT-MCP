@@ -20,6 +20,9 @@ import com.ditrix.edt.mcp.server.utils.ProjectCheckSettingsSupport.SwitchPlan;
 /** Guard profile writes with the project lock and verify their results. */
 public final class CheckProfileMutation
 {
+    private static final String CHANGED = "changed";
+    private static final String PERSISTED = "persisted";
+
     private CheckProfileMutation() { }
 
     public static Map<String, Object> copyProfile(ICheckRepository repo, IProject project, String profile,
@@ -54,8 +57,8 @@ public final class CheckProfileMutation
             Map<String, Object> result = new LinkedHashMap<>(ProjectCheckSettingsSupport.profiles(repo, project, active));
             result.put("profile", profile);
             result.put("from", listedSource);
-            result.put("changed", true);
-            result.put("persisted", true);
+            result.put(CHANGED, true);
+            result.put(PERSISTED, true);
             return result;
         }
     }
@@ -88,13 +91,13 @@ public final class CheckProfileMutation
             result.put("profile", listed);
             result.put("deletedProfile", listed);
             result.put("deletedCustomizedChecks", customized);
-            result.put("changed", true);
+            result.put(CHANGED, true);
             if (CheckProfileNames.listedProfile(repo.getAvailableSettingsProfiles(project), listed) != null)
             {
                 throw new IllegalArgumentException("EDT's deletion could not be verified: profile '" + listed
                     + "' is still listed after the write. Inspect project_checks profiles before retrying.");
             }
-            result.put("persisted", true);
+            result.put(PERSISTED, true);
             return result;
         }
     }
@@ -149,7 +152,7 @@ public final class CheckProfileMutation
             String target = CheckProfileValidation.switchTarget(repo, project, plan.target());
             if (!plan.changed())
             {
-                return Map.of("changed", false);
+                return Map.of(CHANGED, false);
             }
             if (!plan.fingerprint().equals(ProjectCheckSettingsSupport.profileFingerprint(repo, project, target)))
             {
@@ -171,7 +174,7 @@ public final class CheckProfileMutation
             CheckProfileFiles.verifyProfileTargetAfterWrite(project, target, plannedParent, requireFile);
             verifyActivated(repo, project, plan, target);
             return Map.of("before", Map.of("activeProfile", plan.active()), "after", Map.of("activeProfile", after),
-                "changed", true, "persisted", true, "markersRefresh", ProjectCheckSettingsSupport.MARKERS_REFRESH);
+                CHANGED, true, PERSISTED, true, "markersRefresh", ProjectCheckSettingsSupport.MARKERS_REFRESH);
         }
     }
 

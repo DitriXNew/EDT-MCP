@@ -31,14 +31,17 @@ import com.google.gson.JsonObject;
 /** Writes filter expressions and groups on a detached settings tree. */
 final class DcsFilterWriter
 {
+    private static final String ITEMS = "/items"; //$NON-NLS-1$
+    private static final String ITEMS_2 = "/items/"; //$NON-NLS-1$
+
     private DcsFilterWriter() {}
 
     static String applyMember(SettingsAccess owner, JsonObject body, String action,
         DcsPresentationParser.LanguageContext languages, String path)
     {
-        if (body.has("filter")) //$NON-NLS-1$
+        if (body.has(DcsSettingsWriter.TYPE_FILTER))
         {
-            JsonObject value = object(body, "filter", path); //$NON-NLS-1$
+            JsonObject value = object(body, DcsSettingsWriter.TYPE_FILTER, path);
             if (value == null)
             {
                 return parseScratch().objectError;
@@ -73,7 +76,7 @@ final class DcsFilterWriter
             }
             holder = DcsFactory.eINSTANCE.createDataCompositionFilter();
         }
-        String error = applyFilterPath(holder, path, body, action, languages, "filter"); //$NON-NLS-1$
+        String error = applyFilterPath(holder, path, body, action, languages, DcsSettingsWriter.TYPE_FILTER);
         if (error == null)
         {
             owner.filter(holder);
@@ -110,9 +113,9 @@ final class DcsFilterWriter
             {
                 items.clear();
             }
-            return DcsFilterItems.append(items, body, action, languages, where + "/items"); //$NON-NLS-1$
+            return DcsFilterItems.append(items, body, action, languages, where + ITEMS);
         }
-        int selected = index(path.get(1), items.size(), where + "/items"); //$NON-NLS-1$
+        int selected = index(path.get(1), items.size(), where + ITEMS);
         if (parseScratch().indexError != null)
         {
             return parseScratch().indexError;
@@ -121,7 +124,7 @@ final class DcsFilterWriter
         if (path.size() == 2)
         {
             return DcsFilterItems.applyAt(items, selected, body, action, languages,
-                where + "/items/" + path.get(1)); //$NON-NLS-1$
+                where + ITEMS_2 + path.get(1));
         }
         if (!(item instanceof DataCompositionFilterItemGroup))
         {
@@ -130,7 +133,7 @@ final class DcsFilterWriter
         }
         return applyFilterItemsPath(((DataCompositionFilterItemGroup)item).getItems(),
             path.subList(2, path.size()), body, action, languages,
-            where + "/items/" + path.get(1)); //$NON-NLS-1$
+            where + ITEMS_2 + path.get(1));
     }
 
     static String applyFilter(DataCompositionFilter filter, JsonObject body, String action,
@@ -180,7 +183,7 @@ final class DcsFilterWriter
     {
         if (path.size() < 2 || !KEY_ITEMS.equals(path.get(0)))
             return "Filter removal at '" + where + "' needs items/<index>. Copy it from get."; //$NON-NLS-1$ //$NON-NLS-2$
-        int selected = index(path.get(1), items.size(), where + "/items"); //$NON-NLS-1$
+        int selected = index(path.get(1), items.size(), where + ITEMS);
         if (parseScratch().indexError != null) return parseScratch().indexError;
         if (path.size() == 2)
         {
@@ -192,7 +195,7 @@ final class DcsFilterWriter
             && KEY_ITEMS.equals(path.get(2)))
         {
             return removeFilterItems(((DataCompositionFilterItemGroup)item).getItems(),
-                path.subList(2, path.size()), where + "/items/" + path.get(1)); //$NON-NLS-1$ //$NON-NLS-2$
+                path.subList(2, path.size()), where + ITEMS_2 + path.get(1));
         }
         return "Filter address at '" + where + "' does not select exactly one removable node."; //$NON-NLS-1$ //$NON-NLS-2$
     }

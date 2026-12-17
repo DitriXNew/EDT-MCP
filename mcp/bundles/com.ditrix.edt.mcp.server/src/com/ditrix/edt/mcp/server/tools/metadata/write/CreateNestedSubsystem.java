@@ -184,7 +184,7 @@ final class CreateNestedSubsystem
         EObject txParent = (EObject)tx.getObjectById(parentBmId);
         if (!(txParent instanceof Subsystem))
         {
-            throw new RuntimeException("Parent subsystem not found in transaction"); //$NON-NLS-1$
+            throw new IllegalStateException("Parent subsystem not found in transaction"); //$NON-NLS-1$
         }
         return (Subsystem)txParent;
     }
@@ -193,7 +193,7 @@ final class CreateNestedSubsystem
     {
         if (!(created instanceof Subsystem))
         {
-            throw new RuntimeException("the EDT factory cannot create a '" + eClass.getName() //$NON-NLS-1$
+            throw new IllegalStateException("the EDT factory cannot create a '" + eClass.getName() //$NON-NLS-1$
                 + "' object"); //$NON-NLS-1$
         }
         return (Subsystem)created;
@@ -251,8 +251,16 @@ final class CreateNestedSubsystem
             // No Configuration.mdo here - a nested subsystem is not listed at configuration level.
             boolean persisted = BmTransactions.forceExportToDisk(req.project,
                 Arrays.asList(createdFqnHolder[0], parentFqnHolder[0]));
-            List<String> localesMissing = headless ? missingSnapshot : synonymLanguage == null ? null
-                : MetadataLanguageUtils.localesMissing(req.config, Collections.singletonList(synonymLanguage));
+            List<String> localesMissing;
+            if (headless)
+            {
+                localesMissing = missingSnapshot;
+            }
+            else
+            {
+                localesMissing = synonymLanguage == null ? null
+                    : MetadataLanguageUtils.localesMissing(req.config, Collections.singletonList(synonymLanguage));
+            }
             boolean localeUnused = headless ? unusedSnapshot
                 : MetadataLanguageUtils.isDeclaredButUnused(req.config, synonymLanguage);
             return session.created(new SuccessInfo(createdFqnHolder[0], eClass, name, persisted, props,

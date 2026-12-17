@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -30,6 +31,8 @@ import com.google.gson.JsonParser;
 /** Background clone lifecycle, staging, cancellation and rollback. */
 final class GitClone
 {
+    private static final String WAS_NOT_TOUCHED = "' was not touched."; //$NON-NLS-1$
+
     /** The most a clone may run before its process is killed: a large repository over a slow link. */
     static final long CLONE_TIMEOUT_SECONDS = 30L * 60;
 
@@ -261,7 +264,7 @@ final class GitClone
             boolean replaced = e instanceof GitCloneStaging.StagingReplacedException;
             String error = replaced
                 ? "The clone could not start: " + e.getMessage() + ". git was not started; the target '" + directory //$NON-NLS-1$ //$NON-NLS-2$
-                    + "' was not touched." //$NON-NLS-1$
+                    + WAS_NOT_TOUCHED
                 : "The clone could not start: its staging directory beside '" + directory //$NON-NLS-1$
                     + "' could not be created (" + e.getClass().getSimpleName() + "). Nothing was written; " //$NON-NLS-1$ //$NON-NLS-2$
                     + "check that this user may create a directory there, then retry."; //$NON-NLS-1$
@@ -289,7 +292,7 @@ final class GitClone
             control.conclude();
             String error = "The staging directory '" + staging.path() + "' was replaced by something else (a link, " //$NON-NLS-1$ //$NON-NLS-2$
                 + "a junction or another directory) before git started, so git was not started and nothing in it " //$NON-NLS-1$
-                + "was touched; check that path by hand. The target '" + directory + "' was not touched."; //$NON-NLS-1$ //$NON-NLS-2$
+                + "was touched; check that path by hand. The target '" + directory + WAS_NOT_TOUCHED; //$NON-NLS-1$
             String refused = ToolResult.error(error).put(GitCommand.KEY_COMMAND, safeCommand).put(GitCommand.KEY_DIRECTORY, directory.toString())
                 .put(GitCommand.KEY_CLEANED_UP, false).toJson();
             control.finished(refused);
@@ -361,18 +364,18 @@ final class GitClone
         if (clean)
         {
             cleanup = " The partial clone was removed (it was written to the staging directory '" + staging.path() //$NON-NLS-1$
-                + "'); the target '" + directory + "' was not touched."; //$NON-NLS-1$ //$NON-NLS-2$
+                + "'); the target '" + directory + WAS_NOT_TOUCHED; //$NON-NLS-1$
         }
         else if (!treeGone)
         {
             cleanup = " git (or a child process it started) had not exited " + CLONE_EXIT_WAIT_MILLIS / 1000 //$NON-NLS-1$
                 + " s after it was killed, so nothing was removed: delete the staging directory '" + staging.path() //$NON-NLS-1$
-                + "' by hand once it has. The target '" + directory + "' was not touched."; //$NON-NLS-1$ //$NON-NLS-2$
+                + "' by hand once it has. The target '" + directory + WAS_NOT_TOUCHED; //$NON-NLS-1$
         }
         else
         {
             cleanup = " The partial clone could not be removed: delete the staging directory '" + staging.path() //$NON-NLS-1$
-                + "' by hand. The target '" + directory + "' was not touched."; //$NON-NLS-1$ //$NON-NLS-2$
+                + "' by hand. The target '" + directory + WAS_NOT_TOUCHED; //$NON-NLS-1$
         }
         JsonObject result = JsonParser.parseString(processJson).getAsJsonObject();
         String error;
@@ -382,7 +385,7 @@ final class GitClone
         }
         else
         {
-            error = result.has("error") ? result.get("error").getAsString() : "git clone failed."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            error = result.has(McpKeys.ERROR) ? result.get(McpKeys.ERROR).getAsString() : "git clone failed."; //$NON-NLS-1$
         }
         if (cancelled)
         {
@@ -390,7 +393,7 @@ final class GitClone
         }
         error += cleanup;
         result.addProperty("success", false); //$NON-NLS-1$
-        result.addProperty("error", error); //$NON-NLS-1$
+        result.addProperty(McpKeys.ERROR, error);
         result.addProperty(GitCommand.KEY_COMMAND, safeCommand);
         result.addProperty(GitCommand.KEY_DIRECTORY, directory.toString());
         result.addProperty(GitCommand.KEY_CLEANED_UP, clean);
@@ -503,7 +506,7 @@ final class GitClone
                 String json = report.get(cancelWaitMillis, TimeUnit.MILLISECONDS);
                 JsonObject result = JsonParser.parseString(json).getAsJsonObject();
                 boolean clean = result.has(GitCommand.KEY_CLEANED_UP) && result.get(GitCommand.KEY_CLEANED_UP).getAsBoolean();
-                String message = result.has("error") ? result.get("error").getAsString() : "The clone was stopped."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                String message = result.has(McpKeys.ERROR) ? result.get(McpKeys.ERROR).getAsString() : "The clone was stopped."; //$NON-NLS-1$
                 return clean ? BackgroundJobs.CommittedCancellation.stopped(message, json)
                     : BackgroundJobs.CommittedCancellation.stopInitiated(message, json);
             }

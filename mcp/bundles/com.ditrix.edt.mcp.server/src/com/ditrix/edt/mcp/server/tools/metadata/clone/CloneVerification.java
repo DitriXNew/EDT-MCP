@@ -32,6 +32,9 @@ import org.eclipse.emf.ecore.EObject;
 
 public final class CloneVerification
 {
+    private static final String EXPECTED_ROOT = "expectedRoot";
+    private static final String RLS_OBJECT = "rlsObject";
+
     private CloneVerification() { }
 
     /** The platform edges shared by both clone tools. */
@@ -69,7 +72,7 @@ public final class CloneVerification
     /** Verifies model hashes, copied bytes, root identities and Configuration.mdo registration after export. */
     public static String verifyCommittedClone(JsonObject response, Map<String, String> cloneHashes,
         String configurationFile, String sourceFqn, JsonArray references,
-        java.util.function.Function<String, String> partial, Verification verification)
+        java.util.function.UnaryOperator<String> partial, Verification verification)
     {
         try
         {
@@ -149,7 +152,7 @@ public final class CloneVerification
             MetadataCloneContent content = MetadataCloneContent.of(resource);
             byte[] bytes = MetadataCloneDiskVerifier.verifyCopiedFile(file,
                 resource.get("modeled").getAsBoolean() ? null : resource.get("sourceHash").getAsString(), content);
-            if (resource.has("expectedRoot") && resource.get("expectedRoot").getAsBoolean())
+            if (resource.has(EXPECTED_ROOT) && resource.get(EXPECTED_ROOT).getAsBoolean())
             {
                 if (!matchesRoot(resource, content, file, bytes)) return false;
             }
@@ -184,8 +187,8 @@ public final class CloneVerification
         }
         String path = resource.get("file").getAsString();
         boolean copied = resource.has("copied") && resource.get("copied").getAsBoolean()
-            && !(resource.has("expectedRoot") && resource.get("expectedRoot").getAsBoolean());
-        boolean rls = resource.has("rlsObject");
+            && !(resource.has(EXPECTED_ROOT) && resource.get(EXPECTED_ROOT).getAsBoolean());
+        boolean rls = resource.has(RLS_OBJECT);
         if (!copied && !rls) return;
         String text = decode.apply(bytes);
         if (text.indexOf('\0') >= 0 || text.indexOf('\ufffd') >= 0) return;
@@ -196,8 +199,8 @@ public final class CloneVerification
         if (rls)
         {
             references.addAll(com.ditrix.edt.mcp.server.utils.MetadataCloneRlsReferences.find(
-                path, text, sourceFqn, resource.get("rlsObject").getAsString()));
-            resource.remove("rlsObject");
+                path, text, sourceFqn, resource.get(RLS_OBJECT).getAsString()));
+            resource.remove(RLS_OBJECT);
         }
     }
 }

@@ -67,6 +67,8 @@ import com.ditrix.edt.mcp.server.utils.compare.PlatformAnswer;
  */
 public class GetComparisonNodeTool implements IMcpTool
 {
+    private static final String COMPARISON = "Comparison '"; //$NON-NLS-1$
+
     public static final String NAME = "get_comparison_node"; //$NON-NLS-1$
 
     /** Per-call wait applied to the lazy-node status, in seconds. */
@@ -511,8 +513,15 @@ public class GetComparisonNodeTool implements IMcpTool
         // in a boundary that has since closed. See below.
         awaitNode(comparisonId, located.statusNodeId, budget);
 
-        String address = located.address != null ? located.address
-            : (objectFqn != null ? objectFqn : "nodeId " + located.nodeId); //$NON-NLS-1$
+        String address;
+        if (located.address != null)
+        {
+            address = located.address;
+        }
+        else
+        {
+            address = objectFqn != null ? objectFqn : "nodeId " + located.nodeId; //$NON-NLS-1$
+        }
 
         // Second read: the status is re-read HERE, inside the same boundary that renders, and the
         // document is built from THAT reading. Rendering from the wait's snapshot let a comparison
@@ -996,7 +1005,7 @@ public class GetComparisonNodeTool implements IMcpTool
     {
         String canonicalNote = symlink != null && !symlink.equals(objectFqn)
             ? " (canonicalised to '" + symlink + "')" : ""; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        return ToolResult.error("Comparison '" + comparisonId //$NON-NLS-1$
+        return ToolResult.error(COMPARISON + comparisonId
             + "' has no matched node under objectFqn '" + objectFqn + "'" + canonicalNote //$NON-NLS-1$ //$NON-NLS-2$
             + " on the addressed side. The object may not exist on that side - try the other " //$NON-NLS-1$
             + "`side`, since a renamed object is reachable under its own side's name - or the FQN " //$NON-NLS-1$
@@ -1023,7 +1032,7 @@ public class GetComparisonNodeTool implements IMcpTool
     private static String unbuiltTreeError(String comparisonId, String address,
         ComparisonNodeStatus treeStatus)
     {
-        return ToolResult.error("Comparison '" + comparisonId + "' has no node for " + address //$NON-NLS-1$ //$NON-NLS-2$
+        return ToolResult.error(COMPARISON + comparisonId + "' has no node for " + address //$NON-NLS-1$
             + " YET: its tree is still being built (tree status: " //$NON-NLS-1$
             + (treeStatus == null ? "not reported" : treeStatus.getLiteral()) //$NON-NLS-1$
             + "), so this is 'not compared yet' and NOT 'no such object in the comparison'. The " //$NON-NLS-1$
@@ -1034,7 +1043,7 @@ public class GetComparisonNodeTool implements IMcpTool
 
     private static String unknownNodeError(String comparisonId, long nodeId)
     {
-        return ToolResult.error("Comparison '" + comparisonId + "' has no node with id " + nodeId //$NON-NLS-1$ //$NON-NLS-2$
+        return ToolResult.error(COMPARISON + comparisonId + "' has no node with id " + nodeId //$NON-NLS-1$
             + ". Node ids belong to one comparison only - take a fresh id from the " //$NON-NLS-1$
             + "compare_configurations report for THIS comparison.").toJson(); //$NON-NLS-1$
     }
@@ -1201,7 +1210,7 @@ public class GetComparisonNodeTool implements IMcpTool
         {
             ComparisonEngine engine = ComparisonEngine.attached().orElse(null);
             // LEASED for the whole read. The registry's idle sweep measures idleness from the last
-            // LOOKUP, and a node expansion is one lookup followed by an arbitrarily long BM read;
+            // LOOKUP, and a node expansion is one lookup followed by an arbitrarily long BM read,
             // without the lease a comparison whose read outlasts the idle TTL would be ended
             // underneath the transaction walking it. The lease also carries the handle, so
             // liveness is asked once instead of twice with two answers that can disagree.
@@ -1215,7 +1224,7 @@ public class GetComparisonNodeTool implements IMcpTool
                     // not a statement about EDT at all: nothing was asked of the platform, so
                     // neither "the service could not be asked" nor "EDT ended it outside this
                     // server" is a fact this branch is entitled to.
-                    throw new ComparisonUnreadableException(ToolResult.error("Comparison '" //$NON-NLS-1$
+                    throw new ComparisonUnreadableException(ToolResult.error(COMPARISON
                         + comparisonId + "' is no longer registered here - it was released, or " //$NON-NLS-1$
                         + "reclaimed after sitting idle. Start a new one with " //$NON-NLS-1$
                         + "compare_configurations."));  //$NON-NLS-1$

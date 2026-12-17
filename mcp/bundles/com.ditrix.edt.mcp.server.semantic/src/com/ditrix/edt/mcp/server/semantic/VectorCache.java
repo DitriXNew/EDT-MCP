@@ -608,8 +608,7 @@ final class VectorCache {
             }
             long bytes = 0;
             for (Path p : entries()) { bytes += Files.size(p); }
-            if (bytes < 64L * 1024 * 1024) { return false; }
-            return true;
+            return bytes >= 64L * 1024 * 1024;
         });
         return due ? prune(Duration.ofDays(7), true) : 0;
     }

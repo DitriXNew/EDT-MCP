@@ -26,6 +26,8 @@ import com.ditrix.edt.mcp.server.protocol.AgentTexts;
 /** WMI creates the GUI outside the client's process tree and Job Object. No system Java or PATH. */
 public final class WindowsEdtStarter implements StartupCoordinator.Starter
 {
+    private static final String WINDOWS_WMI = "Windows WMI "; //$NON-NLS-1$
+
     public static final class InstallationException extends IOException
     {
         private static final long serialVersionUID = 1L;
@@ -244,19 +246,19 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
                 complete = true;
                 if (process.exitValue() != 0)
                 {
-                    String message = "Windows WMI " + operation //$NON-NLS-1$
+                    String message = WINDOWS_WMI + operation
                         + " failed (exit " + process.exitValue() //$NON-NLS-1$
                         + "): " + diagnostic(stderr); //$NON-NLS-1$
                     // Exit 64 plus this exact marker is emitted only after a nonzero WMI Create ReturnValue.
                     if (process.exitValue() == 64
-                        && rows.isBlank() && stderr.strip().matches("WMI Create failed: [1-9][0-9]{0,9}")) //$NON-NLS-1$
+                        && rows.isBlank() && stderr.strip().matches("WMI Create failed: [1-9]\\d{0,9}")) //$NON-NLS-1$
                     { throw new NotLaunchedException(message, null); }
                     throw new IOException(message);
                 }
                 return rows;
             }
             catch (TimeoutException e)
-            { throw new IOException("Windows WMI " + operation + " timed out.", e); } //$NON-NLS-1$ //$NON-NLS-2$
+            { throw new IOException(WINDOWS_WMI + operation + " timed out.", e); } //$NON-NLS-1$
             catch (ExecutionException e)
             {
                 // Stream failures can carry the same sensitive data as the stream itself. Drop their cause.
@@ -266,7 +268,7 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
             {
                 Thread.currentThread().interrupt();
                 throw new InterruptedException(
-                    "Windows WMI " + operation + " interrupted."); //$NON-NLS-1$ //$NON-NLS-2$
+                    WINDOWS_WMI + operation + " interrupted."); //$NON-NLS-1$
             }
             finally
             {
@@ -349,8 +351,8 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
         // Allow only complete, fixed diagnostics and numeric codes, never free-form provider text.
         String text = stderr.lines().map(String::strip).filter(line ->
             line.equals("Access denied") || line.equals("WMI policy denied") //$NON-NLS-1$ //$NON-NLS-2$
-                || line.matches("WMI Create failed: [1-9][0-9]{0,9}") //$NON-NLS-1$
-                || line.matches("WMI provider failed \\(HRESULT -?[0-9]{1,10}\\)")) //$NON-NLS-1$
+                || line.matches("WMI Create failed: [1-9]\\d{0,9}") //$NON-NLS-1$
+                || line.matches("WMI provider failed \\(HRESULT -?\\d{1,10}\\)")) //$NON-NLS-1$
             .distinct().limit(8).collect(java.util.stream.Collectors.joining("; ")); //$NON-NLS-1$
         return text.isEmpty() ? "no safe provider diagnostics" : text; //$NON-NLS-1$
     }
@@ -367,7 +369,7 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
     { return createDetached(command, workingDirectory, false, new WmiProbe()); }
 
     private static StartupCoordinator.Started createDetached(List<String> command, Path workingDirectory,
-        boolean headless, WmiProbe wmi) throws Exception
+        boolean headless, WmiProbe wmi) throws IOException
     {
         if (!wmi.supported)
         { throw new StartupCoordinator.AdvisedFailure(StartupCoordinator.STARTUP_UNSUPPORTED); }

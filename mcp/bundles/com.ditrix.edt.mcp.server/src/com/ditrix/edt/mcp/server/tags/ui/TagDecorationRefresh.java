@@ -32,7 +32,7 @@ final class TagDecorationRefresh
 
         if (!refreshPending) {
             refreshPending = true;
-            org.eclipse.swt.widgets.Display.getDefault().timerExec((int) REFRESH_DEBOUNCE_MS, () -> executeRefresh());
+            org.eclipse.swt.widgets.Display.getDefault().timerExec((int) REFRESH_DEBOUNCE_MS, this::executeRefresh);
         }
     }
 
@@ -46,7 +46,7 @@ final class TagDecorationRefresh
 
         if (elapsed < REFRESH_DEBOUNCE_MS) {
             // More requests came in, reschedule
-            org.eclipse.swt.widgets.Display.getDefault().timerExec((int) (REFRESH_DEBOUNCE_MS - elapsed), () -> executeRefresh());
+            org.eclipse.swt.widgets.Display.getDefault().timerExec((int) (REFRESH_DEBOUNCE_MS - elapsed), this::executeRefresh);
         } else {
             // Debounce period passed, execute refresh
             refreshPending = false;

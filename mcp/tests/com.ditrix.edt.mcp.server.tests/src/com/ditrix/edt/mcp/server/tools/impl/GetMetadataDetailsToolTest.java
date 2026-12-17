@@ -927,7 +927,7 @@ public class GetMetadataDetailsToolTest
         job.setRestartIntervalOnFailure(60);
         job.setKey("JobKey"); //$NON-NLS-1$
 
-        String md = TypeSpecificProperties.formatTypeSpecificProperties(job, false);
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(job);
 
         assertTrue("must render the Properties section", md.contains("### Properties")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("methodName must be present", //$NON-NLS-1$
@@ -951,11 +951,11 @@ public class GetMetadataDetailsToolTest
             com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("P", "ScheduledJob.Missing.Schedule")); //$NON-NLS-1$ //$NON-NLS-2$
         job.eSet(com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE, proxy);
         assertTrue("a proxy of a missing file renders as the dash placeholder", //$NON-NLS-1$
-            TypeSpecificProperties.formatTypeSpecificProperties(job, false).contains("| Schedule | - |")); //$NON-NLS-1$
+            TypeSpecificProperties.formatTypeSpecificProperties(job).contains("| Schedule | - |")); //$NON-NLS-1$
         job.eSet(com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE,
             com._1c.g5.v8.dt.schedule.model.ScheduleFactory.eINSTANCE.createSchedule());
         assertTrue("a resolved Schedule renders as set", //$NON-NLS-1$
-            TypeSpecificProperties.formatTypeSpecificProperties(job, false).contains("| Schedule | set |")); //$NON-NLS-1$
+            TypeSpecificProperties.formatTypeSpecificProperties(job).contains("| Schedule | set |")); //$NON-NLS-1$
     }
 
     /**
@@ -968,32 +968,12 @@ public class GetMetadataDetailsToolTest
         ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
         // methodName/key left unset (EMF default for an unset String feature is null/empty).
 
-        String md = TypeSpecificProperties.formatTypeSpecificProperties(job, false);
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(job);
 
         assertTrue("an unset Method Name must render as the dash placeholder", //$NON-NLS-1$
             md.contains("| Method Name | - |")); //$NON-NLS-1$
         assertTrue("an unset Key must render as the dash placeholder", //$NON-NLS-1$
             md.contains("| Key | - |")); //$NON-NLS-1$
-    }
-
-    /**
-     * The type-specific Properties table renders in FULL mode too. The generic "All Properties" dump
-     * repeats the plain scalar attributes, but it omits the transient Schedule reference, so full mode
-     * must keep this table or it would carry LESS than basic mode (codex #288).
-     */
-    @Test
-    public void testScheduledJobPropertiesRenderedInFullMode()
-    {
-        // Full mode must ALSO render the type-specific table: the generic "All Properties" dump
-        // does not include the transient Schedule reference, so skipping here would make full mode
-        // lose information present in basic mode (codex #288).
-        ScheduledJob job = MdClassFactory.eINSTANCE.createScheduledJob();
-        job.setMethodName("CommonModule.MyJob.Execute"); //$NON-NLS-1$
-
-        String md = TypeSpecificProperties.formatTypeSpecificProperties(job, true);
-
-        assertTrue("full mode must still render the ScheduledJob Properties table", //$NON-NLS-1$
-            md.contains("### Properties") && md.contains("Method Name")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -1009,7 +989,7 @@ public class GetMetadataDetailsToolTest
         module.setPrivileged(false);
         module.setReturnValuesReuse(ReturnValuesReuse.DURING_SESSION);
 
-        String md = TypeSpecificProperties.formatTypeSpecificProperties(module, false);
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(module);
 
         assertTrue("must render the Properties section", md.contains("### Properties")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("server=true must render as Yes", md.contains("| Server | Yes |")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1031,22 +1011,6 @@ public class GetMetadataDetailsToolTest
     }
 
     /**
-     * Mirrors {@link #testScheduledJobPropertiesRenderedInFullMode} for CommonModule: the
-     * type-specific table renders in full mode too, so full output never carries less than basic.
-     */
-    @Test
-    public void testCommonModulePropertiesRenderedInFullMode()
-    {
-        CommonModule module = MdClassFactory.eINSTANCE.createCommonModule();
-        module.setServer(true);
-
-        String md = TypeSpecificProperties.formatTypeSpecificProperties(module, true);
-
-        assertTrue("full mode must still render the CommonModule Properties table", //$NON-NLS-1$
-            md.contains("### Properties") && md.contains("| Server | Yes |")); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /**
      * An InformationRegister's dimension Indexing must be visible in BOTH the default and full views:
      * the shared attributes-table Indexing column only recognizes DbObjectAttribute, and a register
      * dimension is a separate RegisterDimension sub-interface, so it never gets a value there in either
@@ -1065,17 +1029,13 @@ public class GetMetadataDetailsToolTest
         register.getDimensions().add(indexed);
         register.getDimensions().add(notIndexed);
 
-        String basic = TypeSpecificProperties.formatTypeSpecificProperties(register, false);
-        String full = TypeSpecificProperties.formatTypeSpecificProperties(register, true);
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(register);
 
-        for (String md : new String[] { basic, full })
-        {
-            assertTrue("must render the Dimension Indexing section", md.contains("### Dimension Indexing")); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue("the indexed dimension's row must carry its Indexing literal", //$NON-NLS-1$
-                md.contains("Indexed") && md.contains(Indexing.INDEX.toString())); //$NON-NLS-1$
-            assertTrue("the non-indexed dimension's row must carry its Indexing literal", //$NON-NLS-1$
-                md.contains("NotIndexed") && md.contains(Indexing.DONT_INDEX.toString())); //$NON-NLS-1$
-        }
+        assertTrue("must render the Dimension Indexing section", md.contains("### Dimension Indexing")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the indexed dimension's row must carry its Indexing literal", //$NON-NLS-1$
+            md.contains("Indexed") && md.contains(Indexing.INDEX.toString())); //$NON-NLS-1$
+        assertTrue("the non-indexed dimension's row must carry its Indexing literal", //$NON-NLS-1$
+            md.contains("NotIndexed") && md.contains(Indexing.DONT_INDEX.toString())); //$NON-NLS-1$
     }
 
     /**
@@ -1088,7 +1048,7 @@ public class GetMetadataDetailsToolTest
     {
         InformationRegister register = MdClassFactory.eINSTANCE.createInformationRegister();
 
-        String md = TypeSpecificProperties.formatTypeSpecificProperties(register, false);
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(register);
 
         assertEquals("a register with no dimensions must add no section", "", md); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -1107,8 +1067,7 @@ public class GetMetadataDetailsToolTest
         Constant constant = MdClassFactory.eINSTANCE.createConstant();
         constant.setName("Threshold"); //$NON-NLS-1$
 
-        assertEquals("", TypeSpecificProperties.formatTypeSpecificProperties(constant, false)); //$NON-NLS-1$
-        assertEquals("", TypeSpecificProperties.formatTypeSpecificProperties(constant, true)); //$NON-NLS-1$
+        assertEquals("", TypeSpecificProperties.formatTypeSpecificProperties(constant)); //$NON-NLS-1$
     }
 
     /** A Catalog with no predefined content authored yet renders no Predefined-items section. */
@@ -1118,8 +1077,7 @@ public class GetMetadataDetailsToolTest
         Catalog catalog = MdClassFactory.eINSTANCE.createCatalog();
         catalog.setName("Products"); //$NON-NLS-1$
 
-        assertEquals("", TypeSpecificProperties.formatTypeSpecificProperties(catalog, false)); //$NON-NLS-1$
-        assertEquals("", TypeSpecificProperties.formatTypeSpecificProperties(catalog, true)); //$NON-NLS-1$
+        assertEquals("", TypeSpecificProperties.formatTypeSpecificProperties(catalog)); //$NON-NLS-1$
     }
 
     // ==================== Predefined items section (issue #293) ====================
@@ -1150,16 +1108,13 @@ public class GetMetadataDetailsToolTest
         childProps.descriptionSet = true;
         PredefinedWriter.create(catalog, "Red", childProps, false); //$NON-NLS-1$
 
-        for (boolean full : new boolean[] { false, true })
-        {
-            String md = TypeSpecificProperties.formatTypeSpecificProperties(catalog, full);
-            assertTrue("mode " + full + " must render the section header", //$NON-NLS-1$ //$NON-NLS-2$
-                md.contains("### Predefined items")); //$NON-NLS-1$
-            assertTrue("mode " + full + " must list the folder", md.contains("| Warm |")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            assertTrue("mode " + full + " must render the folder flag", md.contains("| Yes |")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            assertTrue("mode " + full + " must list the nested item with its code/description/parent", //$NON-NLS-1$ //$NON-NLS-2$
-                md.contains("Red") && md.contains("00001") && md.contains("Bright red")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        }
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(catalog);
+        assertTrue("must render the section header", //$NON-NLS-1$
+            md.contains("### Predefined items")); //$NON-NLS-1$
+        assertTrue("must list the folder", md.contains("| Warm |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("must render the folder flag", md.contains("| Yes |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("must list the nested item with its code/description/parent", //$NON-NLS-1$
+            md.contains("Red") && md.contains("00001") && md.contains("Bright red")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /** {@code ChartOfCharacteristicTypes} likewise renders its Predefined items table. */
@@ -1175,7 +1130,7 @@ public class GetMetadataDetailsToolTest
         props.codeSet = true;
         PredefinedWriter.create(types, "Weight", props, false); //$NON-NLS-1$
 
-        String md = TypeSpecificProperties.formatTypeSpecificProperties(types, false);
+        String md = TypeSpecificProperties.formatTypeSpecificProperties(types);
         assertTrue(md.contains("### Predefined items")); //$NON-NLS-1$
         assertTrue(md.contains("Weight") && md.contains("W001")); //$NON-NLS-1$ //$NON-NLS-2$
     }

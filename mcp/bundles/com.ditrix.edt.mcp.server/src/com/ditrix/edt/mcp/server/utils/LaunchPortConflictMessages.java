@@ -9,6 +9,9 @@ package com.ditrix.edt.mcp.server.utils;
 /** Port conflict messages for failed launches. */
 public final class LaunchPortConflictMessages
 {
+    private static final String THE_STANDALONE_SERVER_COULD_NOT = "the standalone server could not start because its network ports are already " //$NON-NLS-1$
+                + "in use"; //$NON-NLS-1$
+
     private LaunchPortConflictMessages() { }
 
     /**
@@ -41,8 +44,7 @@ public final class LaunchPortConflictMessages
     {
         if (LaunchUpdateDialogAutoConfirmer.PORT_REASON_NOT_ATTRIBUTED.equals(reason))
         {
-            return "the standalone server could not start because its network ports are already " //$NON-NLS-1$
-                + "in use" //$NON-NLS-1$
+            return THE_STANDALONE_SERVER_COULD_NOT
                 + (detail == null ? "." : ": " + detail) //$NON-NLS-1$ //$NON-NLS-2$
                 + " The conflict dialog could not be attributed to this call - it named a server " //$NON-NLS-1$
                 + "this call is not the one starting, or the infobase name could not be resolved - " //$NON-NLS-1$
@@ -52,8 +54,7 @@ public final class LaunchPortConflictMessages
         }
         if (LaunchUpdateDialogAutoConfirmer.PORT_REASON_VETOED.equals(reason))
         {
-            return "the standalone server could not start because its network ports are already " //$NON-NLS-1$
-                + "in use" //$NON-NLS-1$
+            return THE_STANDALONE_SERVER_COULD_NOT
                 + (detail == null ? "." : ": " + detail) //$NON-NLS-1$ //$NON-NLS-2$
                 + " standaloneServerPortConflict=reassign was requested, but another operation " //$NON-NLS-1$
                 + "running on this EDT at the same time had not asked for it, and moving the server " //$NON-NLS-1$
@@ -72,8 +73,7 @@ public final class LaunchPortConflictMessages
                 + "over from an earlier EDT session (stop it, or stop the server in EDT's Servers " //$NON-NLS-1$
                 + "view). To let EDT move the server instead, re-call with " //$NON-NLS-1$
                 + "standaloneServerPortConflict='reassign'."; //$NON-NLS-1$
-        return "the standalone server could not start because its network ports are already " //$NON-NLS-1$
-            + "in use" //$NON-NLS-1$
+        return THE_STANDALONE_SERVER_COULD_NOT
             + (detail == null ? "." : ": " + detail) //$NON-NLS-1$ //$NON-NLS-2$
             + tail;
     }

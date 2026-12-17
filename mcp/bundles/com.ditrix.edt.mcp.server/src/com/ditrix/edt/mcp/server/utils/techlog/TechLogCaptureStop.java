@@ -19,6 +19,8 @@ import com.google.gson.JsonObject;
 
 record TechLogCaptureStop(Path target, Path state)
 {
+    private static final String BACKUP_PATH = "backupPath";
+
     String restore(JsonObject m, Supplier<String> refusal) throws IOException
     {
         if (m == null) throw new IOException("Capture state disappeared; inspect status and retry stop.");
@@ -43,9 +45,9 @@ record TechLogCaptureStop(Path target, Path state)
     private static byte[] original(JsonObject m) throws IOException
     {
         byte[] original = m.get("originalExisted").getAsBoolean()
-            ? Files.readAllBytes(Path.of(m.get("backupPath").getAsString())) : null;
+            ? Files.readAllBytes(Path.of(m.get(BACKUP_PATH).getAsString())) : null;
         if (original != null && !digest(original).equals(m.get("originalHash").getAsString()))
-            throw new IOException("Capture backup changed; restore the original backup before retrying stop: " + m.get("backupPath"));
+            throw new IOException("Capture backup changed; restore the original backup before retrying stop: " + m.get(BACKUP_PATH));
         return original;
     }
 
@@ -54,7 +56,7 @@ record TechLogCaptureStop(Path target, Path state)
         boolean alreadyRestored = java.util.Arrays.equals(current, original);
         if (!alreadyRestored && (current == null || !digest(current).equals(m.get("writtenHash").getAsString())))
             throw new IOException("Config changed outside capture: " + target + ". Stop refuses to discard foreign edits; reconcile with backup "
-                + m.get("backupPath") + " and restore the byte-exact original before retrying stop.");
+                + m.get(BACKUP_PATH) + " and restore the byte-exact original before retrying stop.");
         return alreadyRestored;
     }
 
@@ -64,7 +66,7 @@ record TechLogCaptureStop(Path target, Path state)
         m.addProperty("stopTime", Instant.now().toString()); m.addProperty("status", "stopped");
         atomicWrite(location.resolve("edt-mcp-capture.json"), json(m));
         Files.deleteIfExists(state());
-        if (original != null) Files.delete(Path.of(m.get("backupPath").getAsString()));
+        if (original != null) Files.delete(Path.of(m.get(BACKUP_PATH).getAsString()));
         else if (m.has("createdDirectory") && m.get("createdDirectory").getAsBoolean()) deleteIfEmpty(target.getParent());
         return "Stopped; original config restored byte-exactly (original absence restored when applicable). Log files kept. "
             + "Platform pickup may take ≤60 s.\n\nCapture settings (local machine time with offset): "

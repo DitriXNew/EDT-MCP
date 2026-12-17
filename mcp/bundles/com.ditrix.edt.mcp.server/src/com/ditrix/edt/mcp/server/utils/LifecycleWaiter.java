@@ -42,6 +42,8 @@ import com._1c.g5.v8.dt.lifecycle.ServiceState;
  */
 public final class LifecycleWaiter
 {
+    private static final String I_SERVICES_ORCHESTRATOR_NOT_AVAILABLE = "IServicesOrchestrator not available, skipping lifecycle wait"; //$NON-NLS-1$
+
     /** How often {@link #waitForProjectStarted(IDtProject, long)} asks again whether the project started. */
     private static final long REPROBE_MS = 1_000L;
 
@@ -68,7 +70,7 @@ public final class LifecycleWaiter
         IServicesOrchestrator orchestrator = EdtAccess.projects().getServicesOrchestrator();
         if (orchestrator == null)
         {
-            Log.info("IServicesOrchestrator not available, skipping lifecycle wait"); //$NON-NLS-1$
+            Log.info(I_SERVICES_ORCHESTRATOR_NOT_AVAILABLE);
             return null;
         }
         
@@ -92,7 +94,7 @@ public final class LifecycleWaiter
         IServicesOrchestrator orchestrator = activator == null ? null : activator.getServicesOrchestrator();
         if (projectName == null || orchestrator == null)
         {
-            Log.info("IServicesOrchestrator not available, skipping lifecycle wait"); //$NON-NLS-1$
+            Log.info(I_SERVICES_ORCHESTRATOR_NOT_AVAILABLE);
             return null;
         }
         return new ProjectRestartWaiter(orchestrator, projectName);
@@ -126,7 +128,7 @@ public final class LifecycleWaiter
         IServicesOrchestrator orchestrator = EdtAccess.projects().getServicesOrchestrator();
         if (orchestrator == null)
         {
-            Log.info("IServicesOrchestrator not available, skipping lifecycle wait"); //$NON-NLS-1$
+            Log.info(I_SERVICES_ORCHESTRATOR_NOT_AVAILABLE);
             return false;
         }
         

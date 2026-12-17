@@ -248,7 +248,7 @@ public final class EndpointRegistry
             return null;
         }
         String token = process.get("pid").getAsString();
-        if (!token.matches("0|[1-9][0-9]{0,18}")) { return null; }
+        if (!token.matches("0|[1-9]\\d{0,18}")) { return null; }
         try { return Long.parseLong(token); }
         catch (NumberFormatException e) { return null; }
     }
@@ -308,7 +308,6 @@ public final class EndpointRegistry
             // through it, so the state stays unknown rather than reading as absent.
             if (attributes.isSymbolicLink() && options.length > 0) { return false; }
             try { return Files.readAttributes(current, BasicFileAttributes.class, options).isDirectory(); }
-            catch (NoSuchFileException e) { return false; }
             catch (IOException | SecurityException e) { return false; }
         }
         return false;

@@ -73,11 +73,7 @@ final class LocalizedWriteReport
     {
         for (PreparedChange change : changes)
         {
-            if (!change.isLocalized())
-            {
-                continue;
-            }
-            Object map = target.eGet(change.feature());
+            Object map = change.isLocalized() ? target.eGet(change.feature()) : null;
             if (!(map instanceof EMap))
             {
                 continue;
@@ -145,12 +141,11 @@ final class LocalizedWriteReport
             unusedLocale |= declaredCodes.contains(change.language())
                 && !inUse.contains(change.language());
             Object map = target.eGet(change.feature());
-            if (!(map instanceof EMap))
+            if (map instanceof EMap)
             {
-                continue;
+                Map<String, String> present = ((EMap<String, String>)map).map();
+                collectTranslations(target, change, declaredCodes, inUse, present);
             }
-            Map<String, String> present = ((EMap<String, String>)map).map();
-            collectTranslations(target, change, declaredCodes, inUse, present);
         }
     }
 

@@ -27,12 +27,17 @@ import org.osgi.framework.Bundle;
 import com._1c.g5.v8.dt.md.sort.MdObjectByNameComparator;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonParser;
 
 /** Reads optional autosort policy without changing preferences or linking to the plugin. */
 public final class MetadataAutoSort
 {
+    private static final String TOP_OBJECTS = "topObjects";
+    private static final String SUBORDINATE_OBJECTS = "subordinateObjects";
+    private static final String AUTOSORT = "autosort";
+
     public static final String BUNDLE_ID = "com.e1c.v8codestyle.autosort";
     public static final String PLUGIN = "1C:Code style V8 (com.e1c.v8codestyle.autosort)";
     public static final String MAINTAINED = "The plugin maintains this list in alphabetical order.";
@@ -87,9 +92,9 @@ public final class MetadataAutoSort
             Set<?> subordinate = (Set<?>)lists.getField("SUBORDINATE_OBJECT_LISTS").get(null);
             IEclipsePreferences prefs = projectScope.getNode(BUNDLE_ID);
             IEclipsePreferences mdPrefs = projectScope.getNode(MD_BUNDLE_ID);
-            boolean allTop = service.getBoolean(BUNDLE_ID, "topObjects", false,
+            boolean allTop = service.getBoolean(BUNDLE_ID, TOP_OBJECTS, false,
                 new IScopeContext[] {projectScope, InstanceScope.INSTANCE, ConfigurationScope.INSTANCE, DefaultScope.INSTANCE});
-            boolean allSubordinate = prefs.getBoolean("subordinateObjects", false);
+            boolean allSubordinate = prefs.getBoolean(SUBORDINATE_OBJECTS, false);
             // Current autosort delegates its comparator preferences to EDT's metadata bundle.
             boolean ascending = mdPrefs.getBoolean("ascendingSort", true);
             boolean natural = mdPrefs.getBoolean("naturalSortOrder", true);
@@ -100,7 +105,7 @@ public final class MetadataAutoSort
                 if (allTop || prefs.node("top").getBoolean(ref.getName(), false))
                 {
                     policies.put(ref, new Policy(true, ascending, natural,
-                        allTop ? "topObjects" : "top/" + ref.getName()));
+                        allTop ? TOP_OBJECTS : "top/" + ref.getName()));
                 }
             }
             for (Object value : subordinate)
@@ -109,7 +114,7 @@ public final class MetadataAutoSort
                 if (allSubordinate || prefs.node("subordinate").getBoolean(ref.getName(), false))
                 {
                     policies.put(ref, new Policy(true, ascending, natural,
-                        allSubordinate ? "subordinateObjects" : "subordinate/" + ref.getName()));
+                        allSubordinate ? SUBORDINATE_OBJECTS : "subordinate/" + ref.getName()));
                 }
             }
             Map<EReference, Policy> snapshot = Map.copyOf(policies);
@@ -136,14 +141,14 @@ public final class MetadataAutoSort
             {
                 return null;
             }
-            String scope = preferenceKey.equals("topObjects") ? "all top-level lists"
-                : preferenceKey.equals("subordinateObjects") ? "all subordinate lists" : "this list";
+            String scope = preferenceKey.equals(TOP_OBJECTS) ? "all top-level lists"
+                : preferenceKey.equals(SUBORDINATE_OBJECTS) ? "all subordinate lists" : "this list";
             String path = UI_PATH;
-            if (preferenceKey.equals("topObjects"))
+            if (preferenceKey.equals(TOP_OBJECTS))
             {
                 path += " > All top metadata objects";
             }
-            else if (preferenceKey.equals("subordinateObjects"))
+            else if (preferenceKey.equals(SUBORDINATE_OBJECTS))
             {
                 path += " > All subordinate objects";
             }
@@ -188,9 +193,9 @@ public final class MetadataAutoSort
         public String annotate(String result)
         {
             var body = JsonParser.parseString(result).getAsJsonObject();
-            body.add("autosort", JsonParser.parseString(GsonProvider.toJson(block())));
-            String existing = body.has("message") ? body.get("message").getAsString() + " " : "";
-            body.addProperty("message", existing + message());
+            body.add(AUTOSORT, JsonParser.parseString(GsonProvider.toJson(block())));
+            String existing = body.has(McpKeys.MESSAGE) ? body.get(McpKeys.MESSAGE).getAsString() + " " : "";
+            body.addProperty(McpKeys.MESSAGE, existing + message());
             return GsonProvider.toJson(body);
         }
     }
@@ -213,8 +218,8 @@ public final class MetadataAutoSort
         {
             if (current instanceof ManualOrderRefusal refusal)
             {
-                return ToolResult.error(refusal.getMessage()).put("autosort", refusal.notice.block())
-                    .put("message", refusal.notice.message()).toJson();
+                return ToolResult.error(refusal.getMessage()).put(AUTOSORT, refusal.notice.block())
+                    .put(McpKeys.MESSAGE, refusal.notice.message()).toJson();
             }
         }
         return null;
@@ -225,7 +230,7 @@ public final class MetadataAutoSort
         Notice notice = policy.notice(collection, effect);
         if (notice != null)
         {
-            row.put("autosort", notice.block());
+            row.put(AUTOSORT, notice.block());
         }
     }
 
@@ -234,11 +239,11 @@ public final class MetadataAutoSort
         Set<String> messages = new LinkedHashSet<>();
         for (Map<String, Object> row : rows)
         {
-            if (row.get("autosort") instanceof Map<?, ?> block)
+            if (row.get(AUTOSORT) instanceof Map<?, ?> block)
             {
                 messages.add(block.get("effect") + " " + block.get("userAction"));
             }
         }
-        return messages.isEmpty() ? result : result.put("message", String.join(" ", messages));
+        return messages.isEmpty() ? result : result.put(McpKeys.MESSAGE, String.join(" ", messages));
     }
 }

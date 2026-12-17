@@ -53,12 +53,15 @@ final class TechLogScan
         for (Source source : sources)
         {
             if (index.limited) break;
-            if (TechLogHours.endsBefore(source, lower)) { index.skippedFiles++; continue; }
-            try (var zip = source.member().isEmpty() ? null : new ZipFile(source.file().toFile());
-                InputStream input = new BufferedInputStream(zip == null ? Files.newInputStream(source.file())
-                    : zip.getInputStream(zip.getEntry(source.member()))))
+            if (TechLogHours.endsBefore(source, lower)) { index.skippedFiles++; }
+            else
             {
-                scan(input, source);
+                try (var zip = source.member().isEmpty() ? null : new ZipFile(source.file().toFile());
+                    InputStream input = new BufferedInputStream(zip == null ? Files.newInputStream(source.file())
+                        : zip.getInputStream(zip.getEntry(source.member()))))
+                {
+                    scan(input, source);
+                }
             }
         }
         return index;
@@ -161,7 +164,7 @@ final class TechLogScan
     {
         // Plain files and size rotations encode producer PID; folders do so in the parent name.
         Path file = logical(source);
-        for (String name : List.of(file.getFileName().toString(), file.getParent().toString().replace('\\', '/').replaceAll(".*/", "")))
+        for (String name : List.of(file.getFileName().toString(), file.getParent().toString().replace('\\', '/').replaceAll("(?m)^.*/", "")))
         {
             var match = PRODUCER_PID.matcher(name);
             if (match.find()) return match.group(1);

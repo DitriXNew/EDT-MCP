@@ -14,7 +14,7 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.jface.preference.IPreferenceStore;
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import com.ditrix.edt.mcp.server.history.McpCallHistory;
 import com.ditrix.edt.mcp.server.history.McpCallHistoryFileLog;
@@ -26,9 +26,9 @@ public class McpCoreStartup
 
     static final String ENV_IMPORT_PROJECTS = "EDT_MCP_IMPORT_PROJECTS"; //$NON-NLS-1$
 
-    private final Function<String, String> environment;
+    private final UnaryOperator<String> environment;
 
-    public McpCoreStartup(Function<String, String> environment) { this.environment = environment; }
+    public McpCoreStartup(UnaryOperator<String> environment) { this.environment = environment; }
 
     public void start()
     {

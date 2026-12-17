@@ -17,6 +17,8 @@ import com.ditrix.edt.mcp.server.utils.compare.MergeRulesDocument;
 /** Validates object keys and disambiguates absent sides. */
 final class MergeRulePaths
 {
+    private static final String DECISION = "Decision #"; //$NON-NLS-1$
+
     private MergeRulePaths()
     {
     }
@@ -25,7 +27,7 @@ final class MergeRulePaths
     {
         if (path.size() > MergeRulesDocument.MAX_AUTHORABLE_DEPTH)
         {
-            return ToolResult.error("Decision #" + position + " addresses a node " + path.size() //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error(DECISION + position + " addresses a node " + path.size() //$NON-NLS-1$
                 + " levels below the root; this tool authors at most " //$NON-NLS-1$
                 + MergeRulesDocument.MAX_AUTHORABLE_DEPTH
                 + " (the whole configuration, a collection, or one object). Below the object the " //$NON-NLS-1$
@@ -39,7 +41,7 @@ final class MergeRulePaths
             String key = path.get(i);
             if (MergeRulesDocument.Keys.isPositionKey(key))
             {
-                return ToolResult.error("Decision #" + position + " uses the key '" + key //$NON-NLS-1$ //$NON-NLS-2$
+                return ToolResult.error(DECISION + position + " uses the key '" + key //$NON-NLS-1$
                     + "', which is a computed POSITION, not a name. Positions shift when other " //$NON-NLS-1$
                     + "rules change, so they are reported but never authored - address the " //$NON-NLS-1$
                     + "collection or the object by name instead.").toJson(); //$NON-NLS-1$
@@ -52,7 +54,7 @@ final class MergeRulePaths
             boolean topObjectLevel = i == MergeRulesDocument.MAX_AUTHORABLE_DEPTH - 1;
             if (topObjectLevel && !MergeRulesDocument.Keys.isTopObjectKey(key))
             {
-                return ToolResult.error("Decision #" + position + ": '" + key + "' addresses an object, " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return ToolResult.error(DECISION + position + ": '" + key + "' addresses an object, " //$NON-NLS-1$ //$NON-NLS-2$
                     + "so it needs the object's name on all three sides - '" + key + ":" + key + ":" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + key + "' when the name is the same everywhere, '" + key //$NON-NLS-1$
                     + ":NONE:NONE' when only the main side has it, and three different names when " //$NON-NLS-1$
@@ -61,7 +63,7 @@ final class MergeRulePaths
             }
             if (!topObjectLevel && MergeRulesDocument.Keys.hasTopObjectKeyShape(key))
             {
-                return ToolResult.error("Decision #" + position + ": '" + key + "' is an object key " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return ToolResult.error(DECISION + position + ": '" + key + "' is an object key " //$NON-NLS-1$ //$NON-NLS-2$
                     + "(three names) at the collection level. A collection is keyed by the model " //$NON-NLS-1$
                     + "feature name alone, e.g. ['commonModules','" + key + "'].").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
             }
@@ -95,7 +97,7 @@ final class MergeRulePaths
         }
         String sides = empty.size() == 1 ? "the " + empty.get(0) + " side is" //$NON-NLS-1$ //$NON-NLS-2$
             : "the " + String.join(" and ", empty) + " sides are"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        return ToolResult.error("Decision #" + position + ": '" + key + "' has the three parts of " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return ToolResult.error(DECISION + position + ": '" + key + "' has the three parts of " //$NON-NLS-1$ //$NON-NLS-2$
             + "an object key, but " + sides + " empty. Nothing was written. Every part must NAME " //$NON-NLS-1$ //$NON-NLS-2$
             + "something: the object's name on that side, or the literal " //$NON-NLS-1$
             + MergeRulesDocument.SIDE_ABSENT + " when the object does not exist there. An empty " //$NON-NLS-1$
@@ -149,7 +151,7 @@ final class MergeRulePaths
         {
             return null;
         }
-        return ToolResult.error("Decision #" + position + ": '" + key + "' spells " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return ToolResult.error(DECISION + position + ": '" + key + "' spells " //$NON-NLS-1$ //$NON-NLS-2$
             + MergeRulesDocument.SIDE_ABSENT + " on every side, and nothing here can tell what " //$NON-NLS-1$
             + "that means. Nothing was written. '" + MergeRulesDocument.SIDE_ABSENT //$NON-NLS-1$
             + "' is the platform's marker for 'the object does not exist on this side', and it " //$NON-NLS-1$

@@ -35,6 +35,9 @@ import com.ditrix.edt.mcp.server.utils.ReflectionUtils;
  */
 public class FormLayoutSnapshotService
 {
+    private static final String BOUNDS = "bounds"; //$NON-NLS-1$
+    private static final String CHILDREN = "children"; //$NON-NLS-1$
+
     private final java.util.Set<String> reflectiveFailures = new java.util.LinkedHashSet<>();
     private static final String HIPPO_LAY_FORM_FIELD = "hippoLayForm"; //$NON-NLS-1$
     private static final String HIPPO_SESSION_FIELD = "hippoSession"; //$NON-NLS-1$
@@ -268,7 +271,7 @@ public class FormLayoutSnapshotService
     {
         Map<String, Object> shown = new LinkedHashMap<>();
         shown.put("name", element.get("name")); //$NON-NLS-1$ //$NON-NLS-2$
-        shown.put("bounds", new LinkedHashMap<>((Map<?, ?>)element.get("bounds"))); //$NON-NLS-1$ //$NON-NLS-2$
+        shown.put(BOUNDS, new LinkedHashMap<>((Map<?, ?>)element.get(BOUNDS)));
         return shown;
     }
 
@@ -285,11 +288,11 @@ public class FormLayoutSnapshotService
         {
             Object elementName = element.get("name"); //$NON-NLS-1$
             if (elementName instanceof String text && text.equalsIgnoreCase(name)
-                && hasPositiveBoundsMap(element.get("bounds"))) //$NON-NLS-1$
+                && hasPositiveBoundsMap(element.get(BOUNDS)))
             {
                 return element;
             }
-            Object children = element.get("children"); //$NON-NLS-1$
+            Object children = element.get(CHILDREN);
             if (children instanceof List<?>)
             {
                 @SuppressWarnings("unchecked")
@@ -374,7 +377,7 @@ public class FormLayoutSnapshotService
 
         if (!childItems.isEmpty())
         {
-            item.put("children", childItems); //$NON-NLS-1$
+            item.put(CHILDREN, childItems);
         }
 
         List<Map<String, Object>> result = new ArrayList<>();
@@ -400,7 +403,7 @@ public class FormLayoutSnapshotService
         putIfNotNull(item, "title", firstNonBlank(getStringValue(formEntity, "getTitle"), //$NON-NLS-1$ //$NON-NLS-2$
             getStringValue(element, "getTitle"))); //$NON-NLS-1$
         putIfNotNull(item, "formEntity", describeEObject(formEntity)); //$NON-NLS-1$
-        item.put("bounds", bounds); //$NON-NLS-1$
+        item.put(BOUNDS, bounds);
         item.put("boundsSource", getBoundsSource(presentation, layoutProjection, viewProjection)); //$NON-NLS-1$
         Map<String, Object> properties = collectProperties(element, fullMode);
         if (!properties.isEmpty())
@@ -1051,7 +1054,7 @@ public class FormLayoutSnapshotService
         int count = 0;
         for (Map<String, Object> element : elements)
         {
-            if (element.get("bounds") != null) //$NON-NLS-1$
+            if (element.get(BOUNDS) != null)
             {
                 count++;
             }
@@ -1074,7 +1077,7 @@ public class FormLayoutSnapshotService
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> getChildren(Map<String, Object> element)
     {
-        Object children = element.get("children"); //$NON-NLS-1$
+        Object children = element.get(CHILDREN);
         if (children instanceof List<?>)
         {
             return (List<Map<String, Object>>)children;

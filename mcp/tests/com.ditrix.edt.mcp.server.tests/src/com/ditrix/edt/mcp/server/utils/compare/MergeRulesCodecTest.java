@@ -207,7 +207,7 @@ public class MergeRulesCodecTest
         List<Decision> decisions = MergeRulesCodec.read(file).rules().decisions();
         assertEquals(1, decisions.size());
         assertEquals(name + ":" + name + ":" + name, decisions.get(0).key()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(name, decisions.get(0).topObjectKey().orElseThrow().main());
+        assertEquals(name, decisions.get(0).topObjectKey().orElseThrow().mainComponent());
     }
 
     // ==================== the three-name key ====================
@@ -216,8 +216,8 @@ public class MergeRulesCodecTest
     public void testTopObjectKeySplitsIntoThreeNames() throws Exception
     {
         TopObjectKey key = decisionFor("Alpha:Beta:Gamma").topObjectKey().orElseThrow(); //$NON-NLS-1$
-        assertEquals("Alpha", key.main()); //$NON-NLS-1$
-        assertEquals("Beta", key.other()); //$NON-NLS-1$
+        assertEquals("Alpha", key.mainComponent()); //$NON-NLS-1$
+        assertEquals("Beta", key.otherComponent()); //$NON-NLS-1$
         assertEquals("Gamma", key.ancestor()); //$NON-NLS-1$
         assertEquals(TopObjectKey.SideState.NAMED, key.mainState());
     }
@@ -226,13 +226,13 @@ public class MergeRulesCodecTest
     public void testNoneIsReportedAsAmbiguousRatherThanAsAnAbsence() throws Exception
     {
         TopObjectKey key = decisionFor("Added:NONE:Added").topObjectKey().orElseThrow(); //$NON-NLS-1$
-        assertEquals("Added", key.main()); //$NON-NLS-1$
+        assertEquals("Added", key.mainComponent()); //$NON-NLS-1$
         assertEquals(TopObjectKey.SideState.NAMED, key.mainState());
         // The load-bearing pair. The component is handed back as SPELLED and its state says what
         // that spelling establishes - which is not "absent": NONE is also a legal 1C name. This
         // used to answer null, i.e. "the object is not on that side", about a side that may hold
         // an object called NONE.
-        assertEquals(MergeRulesDocument.SIDE_ABSENT, key.other());
+        assertEquals(MergeRulesDocument.SIDE_ABSENT, key.otherComponent());
         assertEquals(TopObjectKey.SideState.AMBIGUOUS, key.otherState());
         assertEquals("Added", key.ancestor()); //$NON-NLS-1$
         assertEquals(TopObjectKey.SideState.NAMED, key.ancestorState());
@@ -380,8 +380,8 @@ public class MergeRulesCodecTest
 
         assertTrue(MergeRulesDocument.Keys.isTopObjectKey("NONE:NONE:NONE")); //$NON-NLS-1$
         TopObjectKey key = decision.topObjectKey().orElseThrow();
-        assertEquals(MergeRulesDocument.SIDE_ABSENT, key.main());
-        assertEquals(MergeRulesDocument.SIDE_ABSENT, key.other());
+        assertEquals(MergeRulesDocument.SIDE_ABSENT, key.mainComponent());
+        assertEquals(MergeRulesDocument.SIDE_ABSENT, key.otherComponent());
         assertEquals(MergeRulesDocument.SIDE_ABSENT, key.ancestor());
         assertEquals(TopObjectKey.SideState.AMBIGUOUS, key.mainState());
         assertEquals(TopObjectKey.SideState.AMBIGUOUS, key.otherState());

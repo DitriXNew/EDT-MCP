@@ -38,6 +38,8 @@ import com.google.gson.JsonObject;
 
 public final class FormMemberPreparation
 {
+    private static final String DATA_PATH = "dataPath"; //$NON-NLS-1$
+
     private final ModifyMetadataService service;
 
     FormMemberPreparation(ModifyMetadataService service)
@@ -62,7 +64,7 @@ public final class FormMemberPreparation
         boolean dataPathSeen = false;
         for (JsonObject prop : properties)
         {
-            if ("dataPath".equalsIgnoreCase(asString(prop.get("name")))) //$NON-NLS-1$ //$NON-NLS-2$
+            if (DATA_PATH.equalsIgnoreCase(asString(prop.get("name")))) //$NON-NLS-1$
             {
                 if (dataPathSeen)
                 {
@@ -155,7 +157,7 @@ public final class FormMemberPreparation
                 throw new FormValidationException(ToolResult.error(e.getMessage()).toJson());
             }
         }
-        if ("dataPath".equalsIgnoreCase(property)) //$NON-NLS-1$
+        if (DATA_PATH.equalsIgnoreCase(property))
         {
             return prepareDataPath(member, prop.get(KEY_VALUE));
         }
@@ -193,7 +195,7 @@ public final class FormMemberPreparation
             throw new FormValidationException(ToolResult.error(plan.error()).toJson());
         }
         return new HolderChange(false, MetadataFormChanges.formDataPath(
-            member.eClass().getEStructuralFeature("dataPath"), plan)); //$NON-NLS-1$
+            member.eClass().getEStructuralFeature(DATA_PATH), plan));
     }
 
     /**

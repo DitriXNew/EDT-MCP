@@ -60,16 +60,14 @@ final class FieldOffers
             }
             Field match = find(fields, target.kind, target.name);
             Availability rule = availability(owner, source, match != null ? match.getName() : target.name);
-            if (rule == null)
+            if (rule != null)
             {
-                continue;
+                boolean offeredNow = rule.offered.test(now);
+                if (offeredNow != rule.offered.test(after))
+                {
+                    return describeChange(rule, now, after, ownerAddress, offeredNow);
+                }
             }
-            boolean offeredNow = rule.offered.test(now);
-            if (offeredNow == rule.offered.test(after))
-            {
-                continue;
-            }
-            return describeChange(rule, now, after, ownerAddress, offeredNow);
         }
         return null;
     }
@@ -111,7 +109,7 @@ final class FieldOffers
      * object attribute or a common attribute, so a task's addressing attribute is marked (error 4);</li>
      * <li>data locking on an exchange plan: FixedFieldDescriptorProvider.createExchangePlanDataLockFields
      * admits Code and Description only while their length is not 0 (their {@code byValidator} rules of
-     * {@link FieldAvailability#AVAILABILITY}) and has no ExchangeDate at all,
+     * {@link FieldAvailability#RULES}) and has no ExchangeDate at all,
      * while the inferrer gives all three FIELDS_FOR_LOCKING whatever the lengths, so they are marked
      * (error 81). ValidationUtil.isDataLockReady judges a standard field by its name against that
      * table, and a derived field by its type, of which the inferrer never offers more. On the seven
@@ -139,7 +137,7 @@ final class FieldOffers
     /**
      * Whether EDT's validator refuses the exchange plan's standard field {@code name} for data locking
      * ({@link FieldOffers#validatorRejects}): its ExchangeDate always, its Code and Description by their
-     * {@code byValidator} rules of {@link FieldAvailability#AVAILABILITY} - the one place their length condition is written.
+     * {@code byValidator} rules of {@link FieldAvailability#RULES} - the one place their length condition is written.
      */
     private static boolean exchangePlanLockRejects(ExchangePlan plan, String name)
     {

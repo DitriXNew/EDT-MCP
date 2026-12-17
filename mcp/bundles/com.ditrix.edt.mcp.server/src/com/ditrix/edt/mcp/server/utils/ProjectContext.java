@@ -99,7 +99,11 @@ public final class ProjectContext
                 return null;
             }
             var file = location.toFile().toPath();
-            return Files.exists(file) ? Boolean.TRUE : Files.notExists(file) ? Boolean.FALSE : null;
+            if (Files.exists(file))
+            {
+                return Boolean.TRUE;
+            }
+            return Files.notExists(file) ? Boolean.FALSE : null;
         }
         catch (RuntimeException e)
         {

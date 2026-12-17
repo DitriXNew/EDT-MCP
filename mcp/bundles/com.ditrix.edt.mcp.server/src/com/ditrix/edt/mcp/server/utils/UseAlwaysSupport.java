@@ -49,6 +49,8 @@ import com.google.gson.JsonPrimitive;
  */
 public final class UseAlwaysSupport
 {
+    private static final String PATH = "' path '"; //$NON-NLS-1$
+
     /** The wire property name on a form attribute. */
     public static final String PROPERTY = "useAlways"; //$NON-NLS-1$
 
@@ -181,12 +183,12 @@ public final class UseAlwaysSupport
             }
             if (segments.size() < 2 || segments.contains("")) //$NON-NLS-1$
             {
-                return "'" + PROPERTY + "' path '" + key + "' must be '" + attributeName //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return "'" + PROPERTY + PATH + key + "' must be '" + attributeName //$NON-NLS-1$ //$NON-NLS-2$
                     + ".<field>' - the attribute's own name, then the field path. " + example + "."; //$NON-NLS-1$ //$NON-NLS-2$
             }
             if (!segments.get(0).equalsIgnoreCase(attributeName))
             {
-                return "'" + PROPERTY + "' path '" + key + "' starts with '" + segments.get(0) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return "'" + PROPERTY + PATH + key + "' starts with '" + segments.get(0) //$NON-NLS-1$ //$NON-NLS-2$
                     + "', not with the addressed attribute '" + attributeName + "'. Address each path from " //$NON-NLS-1$ //$NON-NLS-2$
                     + "it, " + example + ", or modify the attribute the path belongs to."; //$NON-NLS-1$ //$NON-NLS-2$
             }
@@ -194,7 +196,7 @@ public final class UseAlwaysSupport
             Boolean state = AdjustableBooleanSupport.booleanValue(entry.getValue());
             if (state == null)
             {
-                return "'" + PROPERTY + "' path '" + key + "' must be true (use always) or false, got " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return "'" + PROPERTY + PATH + key + "' must be true (use always) or false, got " //$NON-NLS-1$ //$NON-NLS-2$
                     + entry.getValue() + "."; //$NON-NLS-1$
             }
             for (Request earlier : out)
@@ -242,7 +244,7 @@ public final class UseAlwaysSupport
             UseAlways def = platform.useAlways.getDefaultValue(info, form);
             if (def == null || def == UseAlways.None)
             {
-                return "'" + PROPERTY + "' path '" + request.key + "' has no 'Use always' checkbox in the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return "'" + PROPERTY + PATH + request.key + "' has no 'Use always' checkbox in the " //$NON-NLS-1$ //$NON-NLS-2$
                     + "designer (EDT gives none to a field reached through a reference, an aggregate, a " //$NON-NLS-1$
                     + "dynamic-list field folder, a type whose fields are not read separately, or a Gantt " //$NON-NLS-1$
                     + "chart), so there is nothing to set. Address a field that has one, e.g. '" //$NON-NLS-1$
@@ -272,10 +274,9 @@ public final class UseAlwaysSupport
      * for a path - a legacy multi-language one by its active spelling - is EDT's call.
      *
      * @param formModel the form content model, in the write transaction
-     * @param attribute the attribute, in the write transaction
      * @param plans the plans from {@link #plan}
      */
-    public static void apply(EObject formModel, FormAttribute attribute, List<Plan> plans)
+    public static void apply(EObject formModel, List<Plan> plans)
     {
         Form form = (Form)formModel;
         Platform platform = Platform.current();
@@ -284,7 +285,7 @@ public final class UseAlwaysSupport
             PropertyInfo info = platform.dataSources.findPropertyInfo(form, dataPath(plan.request.segments));
             if (info == null)
             {
-                throw new IllegalStateException("'" + PROPERTY + "' path '" + plan.request.key //$NON-NLS-1$ //$NON-NLS-2$
+                throw new IllegalStateException("'" + PROPERTY + PATH + plan.request.key //$NON-NLS-1$
                     + "' resolved when validated but not when written."); //$NON-NLS-1$
             }
             platform.useAlways.setUseAlwaysValue(info, plan.request.useAlways, form);
@@ -318,10 +319,10 @@ public final class UseAlwaysSupport
                 + "' is not inside a form model."); //$NON-NLS-1$
         }
         Form form = (Form)formModel;
-        return renderIdentity(attribute, formAttribute, form);
+        return renderIdentity(formAttribute, form);
     }
 
-    private static String[] renderIdentity(EObject attribute, FormAttribute formAttribute, Form form)
+    private static String[] renderIdentity(FormAttribute formAttribute, Form form)
     {
         JsonObject text = new JsonObject();
         List<String> identity = new ArrayList<>();
@@ -414,7 +415,7 @@ public final class UseAlwaysSupport
         }
         String under = String.join(".", request.segments.subList(0, failed)); //$NON-NLS-1$
         StringBuilder sb = new StringBuilder();
-        sb.append('\'').append(PROPERTY).append("' path '").append(request.key).append("': '") //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append('\'').append(PROPERTY).append(PATH).append(request.key).append("': '") //$NON-NLS-1$
             .append(request.segments.get(failed)).append("' is not a field of '").append(under) //$NON-NLS-1$
             .append("' in the form's data, so EDT has no checkbox for it."); //$NON-NLS-1$
         List<String> names = new ArrayList<>();

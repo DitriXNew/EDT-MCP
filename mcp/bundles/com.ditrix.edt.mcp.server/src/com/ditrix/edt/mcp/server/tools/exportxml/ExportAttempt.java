@@ -80,7 +80,7 @@ final class ExportAttempt
             state.observeSettled(ToolResult.error(refused.getMessage() + " " //$NON-NLS-1$
                 + McpConstants.EXPORT_NOT_PUBLISHED).toJson());
         }
-        catch (Error e)
+        catch (Error e) // NOSONAR record the Error as the attempt's failure, then rethrow it
         {
             state.failure.set(e);
             throw e;
@@ -185,7 +185,7 @@ final class ExportAttempt
 
     /** One CLI call; EDT reports failures by exception, an interrupt flag is left untouched. */
     private static void invokeExport(Method method, Object api, String projectName, Path outputPath)
-        throws Exception
+        throws Exception // NOSONAR rethrows the reflective call's own checked exception unchanged
     {
         try
         {

@@ -23,6 +23,8 @@ import com.google.gson.JsonObject;
 /** Routes root and addressed settings members to their writers. */
 final class DcsSettingsBody
 {
+    static final String DATA_PARAMETERS = "dataParameters"; //$NON-NLS-1$
+
     private DcsSettingsBody() {}
 
     static String applySettingsPath(DataCompositionSettings settings, List<String> path,
@@ -52,9 +54,9 @@ final class DcsSettingsBody
                 return DcsSelectionWriter.applySelectionPath(settings, tail, body, action, languages);
             case "filter": //$NON-NLS-1$
                 return DcsFilterWriter.applyFilterPath(settings, tail, body, action, languages);
-            case "dataParameters", "outputParameters": //$NON-NLS-1$ //$NON-NLS-2$
+            case DATA_PARAMETERS, "outputParameters": //$NON-NLS-1$
                 return DcsParameterWriter.applyParameterPath(settings, tail, body, action, languages,
-                    version, "dataParameters".equals(head)); //$NON-NLS-1$
+                    version, DATA_PARAMETERS.equals(head));
             case "order": //$NON-NLS-1$
                 return DcsOrderWriter.applyOrderPath(settings, tail, body, action, languages);
             case "conditionalAppearance": //$NON-NLS-1$
@@ -74,7 +76,7 @@ final class DcsSettingsBody
         String action, DcsPresentationParser.LanguageContext languages, Version version, String path)
     {
         String members = JsonUtils.unknownMemberError(body, path, KEY_ITEMS, "selection", "filter", //$NON-NLS-1$ //$NON-NLS-2$
-            "dataParameters", "order", "conditionalAppearance", "outputParameters", "userFields", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            DATA_PARAMETERS, "order", "conditionalAppearance", "outputParameters", "userFields", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             KEY_ADDITIONAL_PROPERTIES,
             "itemsViewMode", //$NON-NLS-1$
             "itemsUserSettingID", "itemsUserSettingPresentation"); //$NON-NLS-1$ //$NON-NLS-2$

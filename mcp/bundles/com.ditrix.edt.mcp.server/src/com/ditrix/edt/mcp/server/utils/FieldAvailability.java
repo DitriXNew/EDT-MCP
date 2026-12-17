@@ -64,7 +64,7 @@ final class FieldAvailability
      * task's RoutePoint and BusinessProcess, a business process's Started / Completed / HeadTask and every
      * Date and DeletionMark are lockable unconditionally; Posted and ValueType are never offered.</p>
      */
-    static final List<Availability> AVAILABILITY;
+    static final List<Availability> RULES;
 
     static
     {
@@ -73,31 +73,31 @@ final class FieldAvailability
         List<Availability> rules = new ArrayList<>();
         rules.add(aboveZero(MdClassPackage.Literals.CATALOG, "Code", both, false, //$NON-NLS-1$
             MdClassPackage.Literals.CATALOG__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.CATALOG, "Description", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.CATALOG, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.CATALOG__DESCRIPTION_LENGTH));
         rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES, "Code", both, false, //$NON-NLS-1$
             MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES, "Description", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES__DESCRIPTION_LENGTH));
         rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_ACCOUNTS, "Code", both, false, //$NON-NLS-1$
             MdClassPackage.Literals.CHART_OF_ACCOUNTS__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_ACCOUNTS, "Description", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_ACCOUNTS, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.CHART_OF_ACCOUNTS__DESCRIPTION_LENGTH));
         rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES, "Code", both, false, //$NON-NLS-1$
             MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES, "Description", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES__DESCRIPTION_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.TASK, "Description", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.TASK, FormModelNames.EN_CATALOG_DESCRIPTION, both, false,
             MdClassPackage.Literals.TASK__DESCRIPTION_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.DOCUMENT, "Number", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.DOCUMENT, FormModelNames.EN_DOCUMENT_NUMBER, both, false,
             MdClassPackage.Literals.DOCUMENT__NUMBER_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.BUSINESS_PROCESS, "Number", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.BUSINESS_PROCESS, FormModelNames.EN_DOCUMENT_NUMBER, both, false,
             MdClassPackage.Literals.BUSINESS_PROCESS__NUMBER_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.TASK, "Number", both, false, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.TASK, FormModelNames.EN_DOCUMENT_NUMBER, both, false,
             MdClassPackage.Literals.TASK__NUMBER_LENGTH));
         rules.add(aboveZero(MdClassPackage.Literals.EXCHANGE_PLAN, "Code", dataLock, true, //$NON-NLS-1$
             MdClassPackage.Literals.EXCHANGE_PLAN__CODE_LENGTH));
-        rules.add(aboveZero(MdClassPackage.Literals.EXCHANGE_PLAN, "Description", dataLock, true, //$NON-NLS-1$
+        rules.add(aboveZero(MdClassPackage.Literals.EXCHANGE_PLAN, FormModelNames.EN_CATALOG_DESCRIPTION, dataLock, true,
             MdClassPackage.Literals.EXCHANGE_PLAN__DESCRIPTION_LENGTH));
         rules.add(whileSet(MdClassPackage.Literals.CATALOG, "Parent", dataLock, //$NON-NLS-1$
             MdClassPackage.Literals.CATALOG__HIERARCHICAL));
@@ -114,12 +114,12 @@ final class FieldAvailability
             MdClassPackage.Literals.CHART_OF_CHARACTERISTIC_TYPES__HIERARCHICAL));
         rules.add(whileSet(MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES, "ActionPeriodIsBasic", dataLock, //$NON-NLS-1$
             MdClassPackage.Literals.CHART_OF_CALCULATION_TYPES__ACTION_PERIOD_USE));
-        AVAILABILITY = Collections.unmodifiableList(rules);
+        RULES = Collections.unmodifiableList(rules);
     }
 
     static boolean decidesAvailability(EStructuralFeature feature)
     {
-        for (Availability rule : AVAILABILITY)
+        for (Availability rule : RULES)
         {
             if (rule.decidedBy.contains(feature))
             {
@@ -136,7 +136,7 @@ final class FieldAvailability
     }
 
     /**
-     * One rule of {@link FieldAvailability#AVAILABILITY}: EDT offers the standard field {@code field} of a {@code kind} object
+     * One rule of {@link FieldAvailability#RULES}: EDT offers the standard field {@code field} of a {@code kind} object
      * for the lists of {@code lists} exactly while {@code offered} holds over {@code decidedBy}.
      */
     static final class Availability
@@ -172,7 +172,7 @@ final class FieldAvailability
         }
     }
 
-    /** A rule of {@link FieldAvailability#AVAILABILITY}: {@code field} is offered while the object's {@code length} is above 0. */
+    /** A rule of {@link FieldAvailability#RULES}: {@code field} is offered while the object's {@code length} is above 0. */
     private static Availability aboveZero(EClass kind, String field, Set<SourceType> lists, boolean byValidator,
         EStructuralFeature length)
     {
@@ -180,16 +180,16 @@ final class FieldAvailability
             values -> values.of(length) instanceof Integer && (Integer)values.of(length) > 0, length);
     }
 
-    /** A rule of {@link FieldAvailability#AVAILABILITY}: {@code field} is offered while the object's {@code flag} is set. */
+    /** A rule of {@link FieldAvailability#RULES}: {@code field} is offered while the object's {@code flag} is set. */
     private static Availability whileSet(EClass kind, String field, Set<SourceType> lists, EStructuralFeature flag)
     {
         return new Availability(kind, field, lists, false, values -> Boolean.TRUE.equals(values.of(flag)), flag);
     }
 
-    /** The rule of {@link FieldAvailability#AVAILABILITY} deciding {@code field} of {@code owner} for the list of {@code list}. */
+    /** The rule of {@link FieldAvailability#RULES} deciding {@code field} of {@code owner} for the list of {@code list}. */
     static Availability availability(EObject owner, SourceType list, String field)
     {
-        for (Availability rule : AVAILABILITY)
+        for (Availability rule : RULES)
         {
             if (rule.kind.isInstance(owner) && rule.lists.contains(list) && rule.field.equalsIgnoreCase(field))
             {

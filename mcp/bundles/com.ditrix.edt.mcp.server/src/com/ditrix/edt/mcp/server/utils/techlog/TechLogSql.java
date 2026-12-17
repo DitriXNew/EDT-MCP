@@ -126,7 +126,12 @@ final class TechLogSql
         for (int i = 0; i < n;)
         {
             char c = s.charAt(i);
-            int end = c == '"' ? closingEnd(s, i + 1, '"', false) : c == '[' ? closingEnd(s, i + 1, ']', false) : -1;
+            int end = switch (c)
+            {
+                case '"' -> closingEnd(s, i + 1, '"', false);
+                case '[' -> closingEnd(s, i + 1, ']', false);
+                default -> -1;
+            };
             if (end >= 0) { out.append(s, i, end); i = end; }
             else if (isAsciiSpace(c))
             {

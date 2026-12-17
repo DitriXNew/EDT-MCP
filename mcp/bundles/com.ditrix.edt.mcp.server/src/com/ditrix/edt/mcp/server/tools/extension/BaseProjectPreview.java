@@ -40,7 +40,7 @@ final class BaseProjectPreview
         applications.put("before", appsJson(apps)); //$NON-NLS-1$
         applications.put("after", appsJson(apps)); //$NON-NLS-1$
         result.put("applications", applications); //$NON-NLS-1$
-        List<String> warnings = adoptedWarnings(adopted, request, true);
+        List<String> warnings = adoptedWarnings(adopted, request);
         result.put("warnings", warnings); //$NON-NLS-1$
         result.put("next", nextSteps(request, adopted)); //$NON-NLS-1$
         result.put(McpKeys.MESSAGE, "'" + request.projectName() + "' already has '" + request.baseProjectName() //$NON-NLS-1$ //$NON-NLS-2$
@@ -66,7 +66,7 @@ final class BaseProjectPreview
         applications.put("after", appsJson(after)); //$NON-NLS-1$
         result.put("applications", applications); //$NON-NLS-1$
         List<String> warnings = new ArrayList<>(state.warnings());
-        warnings.addAll(adoptedWarnings(adopted, request, false));
+        warnings.addAll(adoptedWarnings(adopted, request));
         warnings.addAll(applicationWarnings(extension, before, after, false));
         result.put("warnings", warnings); //$NON-NLS-1$
         result.put("next", List.of("Call " + NAME + " again with the same arguments and confirm=true to apply.")); //$NON-NLS-1$ //$NON-NLS-2$

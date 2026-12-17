@@ -174,14 +174,21 @@ public class DeleteProjectTool implements IMcpTool
         // The final consent check before deletion. A refusal leaves the project untouched.
         // The external-content guard already passed independently of the consent mode.
         // After consent, the release listener is armed before the deletion.
+        String consentSubtitle;
+        if (deleteContent)
+        {
+            consentSubtitle = "This removes project '" + projectName //$NON-NLS-1$
+                + "' from the workspace AND deletes its files from disk (irreversible)." //$NON-NLS-1$
+                + (contentNote.isEmpty() ? "" : " " + contentNote + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        else
+        {
+            consentSubtitle = "This removes project '" + projectName //$NON-NLS-1$
+                + "' from the workspace (files kept on disk)."; //$NON-NLS-1$
+        }
         ConsentPreview preview = new ConsentPreview(
             "Delete project", //$NON-NLS-1$
-            deleteContent
-                ? "This removes project '" + projectName //$NON-NLS-1$
-                    + "' from the workspace AND deletes its files from disk (irreversible)." //$NON-NLS-1$
-                    + (contentNote.isEmpty() ? "" : " " + contentNote + ".") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                : "This removes project '" + projectName //$NON-NLS-1$
-                    + "' from the workspace (files kept on disk).", //$NON-NLS-1$
+            consentSubtitle,
             1, java.util.Collections.singletonList(projectName));
         DestructiveConsentGate.ConsentDecision consentDecision =
             consent.apply(preview);
@@ -428,7 +435,7 @@ public class DeleteProjectTool implements IMcpTool
     interface IProjectDeleter
     {
         /** @return an ordinary pre-mutation refusal, or null after deletion */
-        String delete() throws Exception;
+        String delete() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     interface IReleaseWait

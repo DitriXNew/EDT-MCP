@@ -40,6 +40,8 @@ import com.ditrix.edt.mcp.server.utils.clientwindow.ClientWindowRegistry;
  */
 public class DebugStatusTool implements IMcpTool
 {
+    private static final String WINDOW_DIAGNOSTICS = "windowDiagnostics"; //$NON-NLS-1$
+
     public static final String NAME = "debug_status"; //$NON-NLS-1$
 
     private static final String APPLICATION_ID = "applicationId"; //$NON-NLS-1$
@@ -62,7 +64,7 @@ public class DebugStatusTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .stringProperty(APPLICATION_ID, "Optional application id filter") //$NON-NLS-1$
-            .stringProperty("windowDiagnostics", "Windows isolated launch only. Use text or screenshot with applicationId.")
+            .stringProperty(WINDOW_DIAGNOSTICS, "Windows isolated launch only. Use text or screenshot with applicationId.")
             .stringProperty("windowId", "For screenshot only. Copy the windowId from text diagnostics.")
             .build();
     }
@@ -101,7 +103,7 @@ public class DebugStatusTool implements IMcpTool
     {
         String filterAppId = JsonUtils.extractStringArgument(params, APPLICATION_ID);
 
-        String diagnostics = JsonUtils.extractStringArgument(params, "windowDiagnostics");
+        String diagnostics = JsonUtils.extractStringArgument(params, WINDOW_DIAGNOSTICS);
         String windowId = JsonUtils.extractStringArgument(params, "windowId");
         if (diagnostics != null && !"text".equals(diagnostics) && !"screenshot".equals(diagnostics))
         {
@@ -159,7 +161,7 @@ public class DebugStatusTool implements IMcpTool
                 }
                 Map<String, Object> details = ClientWindowRegistry.diagnose(selected, windowId);
                 if (details.get("error") instanceof String error) { return ToolResult.error(error).toJson(); }
-                launches.get(0).put("windowDiagnostics", details);
+                launches.get(0).put(WINDOW_DIAGNOSTICS, details);
             }
 
             Map<String, Object> registryInfo = DebugSessionRegistry.get().snapshotInfo();

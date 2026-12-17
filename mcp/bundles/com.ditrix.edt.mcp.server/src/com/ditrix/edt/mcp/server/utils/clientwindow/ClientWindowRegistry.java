@@ -11,6 +11,7 @@ import org.eclipse.debug.core.ILaunch;
 import org.eclipse.debug.core.ILaunchConfiguration;
 import org.eclipse.debug.core.ILaunchesListener2;
 
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.utils.ListenerDisposables;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
 
@@ -138,22 +139,22 @@ public final class ClientWindowRegistry
         Entry entry = ENTRIES.get(launch);
         if (entry == null || !(entry.owner() instanceof WindowsIsolatedClient client))
         {
-            return Map.of("error", "Window diagnostics require a Windows launch with windowMode=isolated.");
+            return Map.of(McpKeys.ERROR, "Window diagnostics require a Windows launch with windowMode=isolated.");
         }
         try { return client.diagnose(windowId); }
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            return Map.of("error", "Window inspection interrupted.");
+            return Map.of(McpKeys.ERROR, "Window inspection interrupted.");
         }
         catch (java.util.concurrent.TimeoutException e)
         {
-            return Map.of("error", "Window inspection timed out. The client may be unresponsive.");
+            return Map.of(McpKeys.ERROR, "Window inspection timed out. The client may be unresponsive.");
         }
         catch (Exception e)
         {
             Throwable reason = e instanceof java.util.concurrent.ExecutionException ? e.getCause() : e;
-            return Map.of("error", reason.getMessage() == null ? "Window inspection failed." : reason.getMessage());
+            return Map.of(McpKeys.ERROR, reason.getMessage() == null ? "Window inspection failed." : reason.getMessage());
         }
     }
 

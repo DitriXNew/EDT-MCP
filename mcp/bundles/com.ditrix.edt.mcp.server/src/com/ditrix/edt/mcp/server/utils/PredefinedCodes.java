@@ -24,6 +24,8 @@ import com.google.gson.JsonElement;
 /** Validates and assigns owner-specific codes and account ordering. */
 final class PredefinedCodes
 {
+    private static final String GOT = "'; got '"; //$NON-NLS-1$
+
     private PredefinedCodes()
     {
     }
@@ -82,7 +84,7 @@ final class PredefinedCodes
         if (!(code.isJsonPrimitive() && code.getAsJsonPrimitive().isString()))
         {
             return "'code' must be a JSON string for ChartOfAccounts '" + chart.getName() //$NON-NLS-1$
-                + "'; got '" + code + "'."; //$NON-NLS-1$ //$NON-NLS-2$
+                + GOT + code + "'."; //$NON-NLS-1$
         }
         String s = code.getAsString();
         int codeLength = chart.getCodeLength();
@@ -111,7 +113,7 @@ final class PredefinedCodes
         if (!(order.isJsonPrimitive() && order.getAsJsonPrimitive().isString()))
         {
             return "'order' must be a JSON string for ChartOfAccounts '" + chart.getName() //$NON-NLS-1$
-                + "'; got '" + order + "'."; //$NON-NLS-1$ //$NON-NLS-2$
+                + GOT + order + "'."; //$NON-NLS-1$
         }
         String s = order.getAsString();
         int orderLength = chart.getOrderLength();
@@ -135,7 +137,7 @@ final class PredefinedCodes
         if (!(code.isJsonPrimitive() && code.getAsJsonPrimitive().isString()))
         {
             return "'code' must be a JSON string for ChartOfCharacteristicTypes '" + types.getName() //$NON-NLS-1$
-                + "'; got '" + code + "'."; //$NON-NLS-1$ //$NON-NLS-2$
+                + GOT + code + "'."; //$NON-NLS-1$
         }
         String s = code.getAsString();
         int codeLength = types.getCodeLength();

@@ -30,6 +30,9 @@ import com.ditrix.edt.mcp.server.utils.BranchContexts;
 /** Plans detachment according to the context EDT will actually remove. */
 final class BranchDetach
 {
+    private static final String APPLICATION = "Application '"; //$NON-NLS-1$
+    private static final String BRANCH = "Branch '"; //$NON-NLS-1$
+
     private BranchDetach()
     {
     }
@@ -63,7 +66,7 @@ final class BranchDetach
         UUID uuid = ref.getUuid();
         if (uuid == null)
         {
-            return DetachPlan.refused("Application '" + applicationId + "' has an infobase without a UUID; EDT " //$NON-NLS-1$ //$NON-NLS-2$
+            return DetachPlan.refused(APPLICATION + applicationId + "' has an infobase without a UUID; EDT " //$NON-NLS-1$
                 + "matches bindings by UUID, so it cannot be told which binding to remove. Nothing was changed."); //$NON-NLS-1$
         }
         InfobaseAssociationContext ctx = target.context();
@@ -99,7 +102,7 @@ final class BranchDetach
                 return planLegacyDetach(assocManager, dependents, project, applicationId, target, uuid, inLegacy);
             }
         }
-        return DetachPlan.refused("Application '" + applicationId + "' is not bound to branch '" //$NON-NLS-1$ //$NON-NLS-2$
+        return DetachPlan.refused(APPLICATION + applicationId + "' is not bound to branch '" //$NON-NLS-1$
             + target.shortName() + "' (context '" + target.fullRef() + "'), nor under the legacy " //$NON-NLS-1$ //$NON-NLS-2$
             + "short key '" + target.shortName() + "'; nothing to detach. Use list_git_branches " //$NON-NLS-1$ //$NON-NLS-2$
             + "to see current bindings."); //$NON-NLS-1$
@@ -131,7 +134,7 @@ final class BranchDetach
         }
         if (!check.lost.isEmpty())
         {
-            return DetachPlan.refused("Branch '" + target.shortName() + "' is not checked out. EDT may remove a " //$NON-NLS-1$ //$NON-NLS-2$
+            return DetachPlan.refused(BRANCH + target.shortName() + "' is not checked out. EDT may remove a " //$NON-NLS-1$
                 + "binding from a branch that is not checked out by deleting the branch's whole binding file, " //$NON-NLS-1$
                 + "so detaching application '" + applicationId + "' here may also remove: " //$NON-NLS-1$ //$NON-NLS-2$
                 + String.join("; ", check.lost) + ". Nothing was changed. " //$NON-NLS-1$ //$NON-NLS-2$
@@ -141,7 +144,7 @@ final class BranchDetach
         {
             return DetachPlan.refused(check.ownProblem);
         }
-        return DetachPlan.of(ctx, "Branch '" + target.shortName() + "' is not checked out, and EDT may remove a " //$NON-NLS-1$ //$NON-NLS-2$
+        return DetachPlan.of(ctx, BRANCH + target.shortName() + "' is not checked out, and EDT may remove a " //$NON-NLS-1$
             + "binding from such a branch by deleting its whole binding file; that file held no other " //$NON-NLS-1$
             + "binding, so no other binding was removed.", //$NON-NLS-1$
             () -> check.recheck(assocManager, provider, dependents, project, ctx, target.fullRef(), uuid));
@@ -176,7 +179,7 @@ final class BranchDetach
         }
         if (!check.lost.isEmpty())
         {
-            return DetachPlan.refused("Branch '" + target.shortName() + "' is the branch EDT reads now, so EDT keeps " //$NON-NLS-1$ //$NON-NLS-2$
+            return DetachPlan.refused(BRANCH + target.shortName() + "' is the branch EDT reads now, so EDT keeps " //$NON-NLS-1$
                 + "this project's other bindings to it, but it deletes the same-named binding file of each dependent " //$NON-NLS-1$
                 + "extension project that does not read this branch now (one in another repository, or one EDT sees " //$NON-NLS-1$
                 + "no git repository for), so detaching application '" + applicationId + "' here would also remove: " //$NON-NLS-1$ //$NON-NLS-2$
@@ -247,7 +250,7 @@ final class BranchDetach
         }
         if (!check.lost.isEmpty())
         {
-            return DetachPlan.refused("Application '" + applicationId + "' is bound only under the legacy short " //$NON-NLS-1$ //$NON-NLS-2$
+            return DetachPlan.refused(APPLICATION + applicationId + "' is bound only under the legacy short " //$NON-NLS-1$
                 + "key '" + target.shortName() + "' (written by an older version of this tool), not under '" //$NON-NLS-1$ //$NON-NLS-2$
                 + target.fullRef() + "'. EDT never reads legacy entries: they are dead and harmless where they " //$NON-NLS-1$
                 + "are. But EDT removes a binding from such a key by deleting the key's whole binding file, so " //$NON-NLS-1$

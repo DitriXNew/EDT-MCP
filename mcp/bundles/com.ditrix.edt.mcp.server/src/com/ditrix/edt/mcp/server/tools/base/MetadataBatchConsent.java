@@ -18,6 +18,9 @@ import com.google.gson.JsonParser;
 /** Describes the deletes and data type changes for the batch consent dialog. */
 final class MetadataBatchConsent
 {
+    private static final String DESCENDANTS = "descendants"; //$NON-NLS-1$
+    private static final String BLOCKING_REFERENCES_COUNT = "blockingReferencesCount"; //$NON-NLS-1$
+
     private MetadataBatchConsent()
     {
     }
@@ -83,13 +86,13 @@ final class MetadataBatchConsent
         {
             return facts.toString();
         }
-        if (json.has("descendants") && json.get("descendants").isJsonArray()) //$NON-NLS-1$ //$NON-NLS-2$
+        if (json.has(DESCENDANTS) && json.get(DESCENDANTS).isJsonArray())
         {
-            facts.append(", ").append(1 + json.getAsJsonArray("descendants").size()).append(" item(s)"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            facts.append(", ").append(1 + json.getAsJsonArray(DESCENDANTS).size()).append(" item(s)"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        if (json.has("blockingReferencesCount") && json.get("blockingReferencesCount").isJsonPrimitive()) //$NON-NLS-1$ //$NON-NLS-2$
+        if (json.has(BLOCKING_REFERENCES_COUNT) && json.get(BLOCKING_REFERENCES_COUNT).isJsonPrimitive())
         {
-            facts.append(", ").append(json.get("blockingReferencesCount").getAsInt()) //$NON-NLS-1$ //$NON-NLS-2$
+            facts.append(", ").append(json.get(BLOCKING_REFERENCES_COUNT).getAsInt()) //$NON-NLS-1$
                 .append(" blocking reference(s)"); //$NON-NLS-1$
         }
         return facts.toString();

@@ -41,51 +41,60 @@ final class MetadataBatchSteps
         List<Integer> completed = new ArrayList<>();
         BatchStop failure = null;
         int next = 0;
-        for (; next < steps.size(); next++)
+        while (failure == null && next < steps.size())
         {
             MetadataChangeBatch.Step step = steps.get(next);
             if (committed.get() && cancelled.getAsBoolean())
             {
+                // 'next' stays on this step, so it is reported with the steps that did not run.
                 stop.set(true);
                 failure = new BatchStop("stoppedBetweenSteps", null, "The batch ended before step " + step.index() //$NON-NLS-1$ //$NON-NLS-2$
                     + " (cancelled or out of its job budget). Steps before it stay applied."); //$NON-NLS-1$
-                break;
             }
-            BatchConsentGrant grant = deferred.contains(step.index()) ? null : MetadataBatchConsent.grantFor(batch, step, batchId, hash);
-            AbstractMetadataWriteTool.WriteRun run = new AbstractMetadataWriteTool.WriteRun(readyMs,
-                () -> beforeHandOff(progress, committed, stop, cancelled), cancelled, progress::retainSlot, grant);
-            String answer;
-            try
+            else
             {
-                Map<String, String> stepParams = stepParams(batch, step, true);
-                String scope = scopeHashes.get(step.index());
-                if (scope != null && !MetadataBatchForms.formTouchedEarlier(batch, step))
+                BatchConsentGrant grant = deferred.contains(step.index()) ? null : MetadataBatchConsent.grantFor(batch, step, batchId, hash);
+                AbstractMetadataWriteTool.WriteRun run = new AbstractMetadataWriteTool.WriteRun(readyMs,
+                    () -> beforeHandOff(progress, committed, stop, cancelled), cancelled, progress::retainSlot, grant);
+                String answer = executeStep(env, batch, step, scopeHashes, run);
+                WriteOutcome.Kind kind = WriteOutcome.classify(answer);
+                entries.add(MetadataBatchAnswers.entry(step, statusOf(kind), answer));
+                if (kind == WriteOutcome.Kind.APPLIED)
                 {
-                    stepParams.put(MetadataBatchRunner.KEY_EXPECTED_HASH, scope); // the delete's own form-scope guard, as previewed
+                    completed.add(step.index());
+                    progress.add("Step " + step.index() + " (" + step.action() + ") applied."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 }
-                answer = env.steps().execute(env.tools().apply(step.toolName()), stepParams, run);
+                else
+                {
+                    JsonObject failedAnswer = WriteOutcome.parse(answer);
+                    failure = new BatchStop(reasonOf(kind, answer, stop.get()), kind, MetadataChangeBatch.messageOf(answer),
+                        failedAnswer != null && WriteOutcome.committed(failedAnswer));
+                }
+                next++;
             }
-            catch (RuntimeException e)
-            {
-                Log.error(MetadataBatchRunner.NAME + " step " + step.index() + " threw", e); //$NON-NLS-1$ //$NON-NLS-2$
-                answer = ToolResult.errorWithUnknownMutationOutcome(step.toolName() + " failed: " //$NON-NLS-1$
-                    + PlatformFailures.describe(e) + ". " + McpConstants.OUTCOME_UNKNOWN_NO_TOOL).toJson(); //$NON-NLS-1$
-            }
-            WriteOutcome.Kind kind = WriteOutcome.classify(answer);
-            entries.add(MetadataBatchAnswers.entry(step, statusOf(kind), answer));
-            if (kind == WriteOutcome.Kind.APPLIED)
-            {
-                completed.add(step.index());
-                progress.add("Step " + step.index() + " (" + step.action() + ") applied."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                continue;
-            }
-            JsonObject failedAnswer = WriteOutcome.parse(answer);
-            failure = new BatchStop(reasonOf(kind, answer, stop.get()), kind, MetadataChangeBatch.messageOf(answer),
-                failedAnswer != null && WriteOutcome.committed(failedAnswer));
-            next++;
-            break;
         }
         return MetadataBatchResult.terminal(batch, entries, completed, failure, steps.subList(Math.min(next, steps.size()), steps.size()));
+    }
+
+    private static String executeStep(Env env, MetadataChangeBatch batch, MetadataChangeBatch.Step step,
+        Map<Integer, String> scopeHashes, AbstractMetadataWriteTool.WriteRun run)
+    {
+        try
+        {
+            Map<String, String> stepParams = stepParams(batch, step, true);
+            String scope = scopeHashes.get(step.index());
+            if (scope != null && !MetadataBatchForms.formTouchedEarlier(batch, step))
+            {
+                stepParams.put(MetadataBatchRunner.KEY_EXPECTED_HASH, scope); // the delete's own form-scope guard, as previewed
+            }
+            return env.steps().execute(env.tools().apply(step.toolName()), stepParams, run);
+        }
+        catch (RuntimeException e)
+        {
+            Log.error(MetadataBatchRunner.NAME + " step " + step.index() + " threw", e); //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.errorWithUnknownMutationOutcome(step.toolName() + " failed: " //$NON-NLS-1$
+                + PlatformFailures.describe(e) + ". " + McpConstants.OUTCOME_UNKNOWN_NO_TOOL).toJson(); //$NON-NLS-1$
+        }
     }
 
     private static boolean beforeHandOff(BackgroundJobs.ProgressReporter progress, AtomicBoolean committed,

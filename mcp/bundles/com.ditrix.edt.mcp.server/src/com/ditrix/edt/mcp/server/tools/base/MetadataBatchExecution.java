@@ -68,7 +68,7 @@ final class MetadataBatchExecution
             String current = batch.contentHash(scopeHashes);
             if (!current.equals(expected))
             {
-                return MetadataBatchAnswers.hashMismatch(batch, expected, current);
+                return MetadataBatchAnswers.hashMismatch(batch, expected);
             }
             hash = current;
             ConsentDecision decision = env.consent().apply(MetadataBatchRunner.NAME, MetadataBatchConsent.consentPreview(batch, previews, createdEarlier, deferred));

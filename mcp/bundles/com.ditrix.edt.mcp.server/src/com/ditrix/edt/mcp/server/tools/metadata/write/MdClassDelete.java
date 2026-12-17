@@ -144,12 +144,18 @@ public final class MdClassDelete
             return () -> unavailableModelError(modelResolution, "Nothing was deleted."); //$NON-NLS-1$
         }
 
-        List<String> descendants = object instanceof Subsystem
-            ? com.ditrix.edt.mcp.server.host.HostKind.current() == com.ditrix.edt.mcp.server.host.HostKind.HEADLESS
+        List<String> descendants;
+        if (object instanceof Subsystem)
+        {
+            descendants = com.ditrix.edt.mcp.server.host.HostKind.current() == com.ditrix.edt.mcp.server.host.HostKind.HEADLESS
                 ? DeleteTarget.nestedSubsystems((Subsystem)object, normFqn)
                 : BmTransactions.read(modelResolution.getModel(), "ReadSubsystemDeleteDescendants", //$NON-NLS-1$
-                    (tx, pm) -> DeleteTarget.nestedSubsystems((Subsystem)object, normFqn))
-            : Collections.emptyList();
+                    (tx, pm) -> DeleteTarget.nestedSubsystems((Subsystem)object, normFqn));
+        }
+        else
+        {
+            descendants = Collections.emptyList();
+        }
 
         return () -> createMdClassDelete(project, normFqn, registrationFqn, object, containerFqn,
             confirm, force, refactoringService, descendants);

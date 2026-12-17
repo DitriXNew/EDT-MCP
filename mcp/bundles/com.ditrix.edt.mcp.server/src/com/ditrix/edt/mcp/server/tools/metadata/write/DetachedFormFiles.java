@@ -28,6 +28,8 @@ import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataService.Regi
 /** Checks detached resources and the form files that referenced them after EDT export. */
 final class DetachedFormFiles
 {
+    private static final String ITS_FILE = "Its file "; //$NON-NLS-1$
+
 
     private final DeleteFiles service;
     private final boolean drainEstablished;
@@ -91,8 +93,15 @@ final class DetachedFormFiles
             return false;
         }
         Boolean present = service.fileOnDisk(projectName, path);
-        DetachedFileState state = present == null ? DetachedFileState.UNVERIFIED
-            : present ? DetachedFileState.STILL_PRESENT : DetachedFileState.REMOVED;
+        DetachedFileState state;
+        if (present == null)
+        {
+            state = DetachedFileState.UNVERIFIED;
+        }
+        else
+        {
+            state = Boolean.TRUE.equals(present) ? DetachedFileState.STILL_PRESENT : DetachedFileState.REMOVED;
+        }
         item.addProperty(KEY_FILE_REMOVAL, state.name());
         notes.append(' ').append(detachedFileMessage(state, path, drainEstablished));
         // An absent file proves EDT deleted it, not that the form write finished too.
@@ -153,15 +162,15 @@ final class DetachedFormFiles
         switch (state)
         {
         case REMOVED:
-            return "Its file " + path + (drainEstablished ? " is not on disk after EDT's export." //$NON-NLS-1$
+            return ITS_FILE + path + (drainEstablished ? " is not on disk after EDT's export." //$NON-NLS-1$
                 : " is not on disk, but EDT's export was not observed to finish; re-check the form before relying on it."); //$NON-NLS-1$
         case STILL_PRESENT:
-            return "Its file " + path + (drainEstablished //$NON-NLS-1$
+            return ITS_FILE + path + (drainEstablished
                 ? " is still on disk after EDT's export finished; remove it or re-check before relying on it." //$NON-NLS-1$
                 : " is still on disk and EDT's export was not observed to finish; re-check it before relying on it."); //$NON-NLS-1$
         case UNVERIFIED:
         default:
-            return "Its file " + path + " could not be checked on disk; re-check it before relying on it."; //$NON-NLS-1$ //$NON-NLS-2$
+            return ITS_FILE + path + " could not be checked on disk; re-check it before relying on it."; //$NON-NLS-1$
         }
     }
 }

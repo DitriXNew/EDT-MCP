@@ -35,7 +35,7 @@ final class MetadataPlanWrite
         {
             throw new IllegalStateException("'useAlways' is set on a form attribute only"); //$NON-NLS-1$
         }
-        UseAlwaysSupport.apply(MetadataScalarPreparation.formOf(target), (FormAttribute)target,
+        UseAlwaysSupport.apply(MetadataScalarPreparation.formOf(target),
             (List<UseAlwaysSupport.Plan>)change.scalarValue);
         return TypeChangeDefaults.Reset.NONE;
     }

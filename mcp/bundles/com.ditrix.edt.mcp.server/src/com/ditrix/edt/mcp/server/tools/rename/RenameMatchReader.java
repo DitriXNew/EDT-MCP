@@ -27,6 +27,8 @@ import com.ditrix.edt.mcp.server.utils.BslModuleText;
 /** Reads native search matches and counts failures by accessor. */
 final class RenameMatchReader
 {
+    private static final String RESOLVE_MATCH_OBJECT_GET_FEATURE = "resolveMatchObject/getFeature/getTextOffset"; //$NON-NLS-1$
+
 
     int droppedMatchCount;
     private final Map<String, Integer> droppedMatchSites = new LinkedHashMap<>();
@@ -120,18 +122,18 @@ final class RenameMatchReader
             boolean present = Boolean.TRUE.equals(RenameReflection.invokeNoArg(optional, "isPresent")); //$NON-NLS-1$
             if (!present)
             {
-                return droppedMatch("resolveMatchObject/getFeature/getTextOffset", null);
+                return droppedMatch(RESOLVE_MATCH_OBJECT_GET_FEATURE, null);
             }
             Object resolved = RenameReflection.invokeNoArg(optional, "get"); //$NON-NLS-1$
             if (!(resolved instanceof EObject object))
             {
-                return droppedMatch("resolveMatchObject/getFeature/getTextOffset", null);
+                return droppedMatch(RESOLVE_MATCH_OBJECT_GET_FEATURE, null);
             }
             EStructuralFeature feature = (EStructuralFeature) RenameReflection.invokeNoArg(match, "getFeature"); //$NON-NLS-1$
             String content = RenameEdits.getFeatureText(object, feature);
             if (content == null)
             {
-                return droppedMatch("resolveMatchObject/getFeature/getTextOffset", null);
+                return droppedMatch(RESOLVE_MATCH_OBJECT_GET_FEATURE, null);
             }
             int textOffset = ((Number) RenameReflection.invokeNoArg(match, "getTextOffset")).intValue(); //$NON-NLS-1$
             int lineNumber = RenameBslSource.computeLineNumber(content, textOffset);
@@ -143,7 +145,7 @@ final class RenameMatchReader
         }
         catch (Exception e)
         {
-            return droppedMatch("resolveMatchObject/getFeature/getTextOffset", e);
+            return droppedMatch(RESOLVE_MATCH_OBJECT_GET_FEATURE, e);
         }
     }
 }

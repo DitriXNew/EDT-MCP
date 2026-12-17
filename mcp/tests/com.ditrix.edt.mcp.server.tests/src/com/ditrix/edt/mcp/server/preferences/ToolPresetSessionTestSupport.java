@@ -21,7 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 import org.eclipse.core.runtime.ILog;
@@ -132,7 +132,7 @@ public abstract class ToolPresetSessionTestSupport
 
     protected void configureLaunch(String value) throws Exception
     {
-        setEnvironment(new Function<String, String>()
+        setEnvironment(new UnaryOperator<String>()
         {
             @Override
             public String apply(String name)
@@ -144,7 +144,7 @@ public abstract class ToolPresetSessionTestSupport
         });
     }
 
-    protected void setEnvironment(Function<String, String> reader) throws Exception
+    protected void setEnvironment(UnaryOperator<String> reader) throws Exception
     {
         environmentReads.set(0);
         environmentNames.clear();

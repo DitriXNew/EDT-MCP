@@ -71,69 +71,87 @@ final class DirectCallers
     {
         for (int from = 0; from < candidates.size(); from += CandidateModules.UI_CHUNK_SIZE)
         {
+            List<IFile> chunk = candidates.subList(from, Math.min(from + CandidateModules.UI_CHUNK_SIZE, candidates.size()));
             if (search.expired.getAsBoolean())
             {
                 search.cutShort = true;
+            }
+            else
+            {
+                scanSingleHopChunk(ctx, chunk, search, callers, diag);
+            }
+            if (stopsAfterChunk(search, callers, candidates.size(), from, chunk))
+            {
                 break;
             }
-            List<IFile> chunk = candidates.subList(from, Math.min(from + CandidateModules.UI_CHUNK_SIZE, candidates.size()));
-            List<IFile> deferred = new ArrayList<>();
-            Map<IFile, CandidateCallers> results = new HashMap<>();
+        }
+    }
+
+    private void scanSingleHopChunk(TransitiveContext ctx, List<IFile> chunk, CallerSearch search,
+        List<CallerInfo> callers, CallGraphTraversal.Diagnostics diag)
+    {
+        List<IFile> deferred = new ArrayList<>();
+        Map<IFile, CandidateCallers> results = new HashMap<>();
+        ctx.readExecutor.accept(() -> {
+            try
+            {
+                matchSingleHopChunk(ctx, chunk, search, callers, diag, results, deferred);
+            }
+            finally
+            {
+                CandidateModules.unloadWalkResources(ctx);
+            }
+        });
+        if (!search.cutShort && !deferred.isEmpty())
+        {
+            ctx.preparation.preparePending(ctx.project, search.expired);
             ctx.readExecutor.accept(() -> {
                 try
                 {
-                    matchSingleHopChunk(ctx, chunk, search, callers, diag, results, deferred);
+                    matchSingleHopChunk(ctx, deferred, search, callers, diag, results, null);
                 }
                 finally
                 {
                     CandidateModules.unloadWalkResources(ctx);
                 }
             });
-            if (!search.cutShort && !deferred.isEmpty())
-            {
-                ctx.preparation.preparePending(ctx.project, search.expired);
-                ctx.readExecutor.accept(() -> {
-                    try
-                    {
-                        matchSingleHopChunk(ctx, deferred, search, callers, diag, results, null);
-                    }
-                    finally
-                    {
-                        CandidateModules.unloadWalkResources(ctx);
-                    }
-                });
-            }
-            // Preserve source order and the row limit even when an earlier file needed preparation.
-            for (IFile file : chunk)
-            {
-                CandidateCallers result = results.get(file);
-                if (result == null)
-                {
-                    continue;
-                }
-                search.totalReferences += result.total();
-                search.unresolved += result.unresolved();
-                int remaining = Math.max(0, search.limit - callers.size());
-                callers.addAll(result.callers().subList(0, Math.min(remaining, result.callers().size())));
-            }
-            if (search.cutShort)
-            {
-                break;
-            }
-            if (search.limitReachedAt != null)
-            {
-                // A lower bound only when something was left unread; reaching the limit on the
-                // last candidate still saw every call site.
-                search.stoppedAtLimit = from + chunk.indexOf(search.limitReachedAt) < candidates.size() - 1;
-                break;
-            }
-            // Revisited modules may fill the limit only once final; the next slice is then not read.
-            if (!search.exactTotal && callers.size() >= search.limit)
-            {
-                search.stoppedAtLimit = from + chunk.size() < candidates.size();
-                break;
-            }
         }
+        // Preserve source order and the row limit even when an earlier file needed preparation.
+        for (IFile file : chunk)
+        {
+            CandidateCallers result = results.get(file);
+            if (result == null)
+            {
+                continue;
+            }
+            search.totalReferences += result.total();
+            search.unresolved += result.unresolved();
+            int remaining = Math.max(0, search.limit - callers.size());
+            callers.addAll(result.callers().subList(0, Math.min(remaining, result.callers().size())));
+        }
+    }
+
+    private static boolean stopsAfterChunk(CallerSearch search, List<CallerInfo> callers, int candidateCount, int from,
+        List<IFile> chunk)
+    {
+        if (search.cutShort)
+        {
+            return true;
+        }
+        if (search.limitReachedAt != null)
+        {
+            // A lower bound only when something was left unread; reaching the limit on the
+            // last candidate still saw every call site.
+            search.stoppedAtLimit = from + chunk.indexOf(search.limitReachedAt) < candidateCount - 1;
+            return true;
+        }
+        // Revisited modules may fill the limit only once final; the next slice is then not read.
+        if (!search.exactTotal && callers.size() >= search.limit)
+        {
+            search.stoppedAtLimit = from + chunk.size() < candidateCount;
+            return true;
+        }
+        return false;
     }
 
     /** Keep module results local until its unresolved calls have had one preparation attempt. */

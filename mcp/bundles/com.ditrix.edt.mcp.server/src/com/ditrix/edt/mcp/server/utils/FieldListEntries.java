@@ -19,6 +19,10 @@ import com.google.gson.JsonElement;
 /** Parses field addresses including external table and common attribute addresses. */
 final class FieldListEntries
 {
+    private static final String IS_NOT_A_FIELD_ADDRESS = "' is not a field address. "; //$NON-NLS-1$
+    private static final String OF = "' of "; //$NON-NLS-1$
+    private static final String HOLDS_FIELDS_OF = " holds fields of "; //$NON-NLS-1$
+
     private FieldListEntries() { }
 
     private static final String GRAMMAR = "A field address is '<Type>.<Object>.<Kind>.<Name>' - e.g. " //$NON-NLS-1$
@@ -84,7 +88,7 @@ final class FieldListEntries
         String[] parts = entry.split("\\.", -1); //$NON-NLS-1$
         if (hasEmptySegment(parts))
         {
-            return "'" + entry + "' is not a field address. " + GRAMMAR; //$NON-NLS-1$ //$NON-NLS-2$
+            return "'" + entry + IS_NOT_A_FIELD_ADDRESS + GRAMMAR; //$NON-NLS-1$
         }
         if (owner instanceof Table)
         {
@@ -114,13 +118,13 @@ final class FieldListEntries
     {
         if (parts.length != 4)
         {
-            return "'" + entry + "' is not a field address. " + GRAMMAR; //$NON-NLS-1$ //$NON-NLS-2$
+            return "'" + entry + IS_NOT_A_FIELD_ADDRESS + GRAMMAR; //$NON-NLS-1$
         }
         String type = MetadataTypeUtils.toEnglishSingular(parts[0]);
         if (type == null)
         {
-            return "'" + entry + "': '" + parts[0] + "' is not a metadata type. '" + property + "' of " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                + ownerAddress + " holds fields of " + ownerAddress + " itself, addressed as '" + ownerAddress //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return "'" + entry + "': '" + parts[0] + "' is not a metadata type. '" + property + OF //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + ownerAddress + HOLDS_FIELDS_OF + ownerAddress + " itself, addressed as '" + ownerAddress //$NON-NLS-1$
                 + ".<Kind>.<Name>'."; //$NON-NLS-1$
         }
         boolean sameType = type.equals(owner.eClass().getName());
@@ -129,7 +133,7 @@ final class FieldListEntries
         if (!sameType || !sameObject)
         {
             return "'" + entry + "' names a field of " + type + '.' + parts[1] //$NON-NLS-1$ //$NON-NLS-2$
-                + ", but '" + property + "' of " + ownerAddress + " holds fields of " + ownerAddress //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + ", but '" + property + OF + ownerAddress + HOLDS_FIELDS_OF + ownerAddress //$NON-NLS-1$
                 + " itself only."; //$NON-NLS-1$
         }
         MetadataTypeUtils.NestedKindInfo kind = MetadataTypeUtils.resolveNestedKind(parts[2]);
@@ -159,31 +163,31 @@ final class FieldListEntries
         String type = MetadataTypeUtils.toEnglishSingular(parts[0]);
         if (type == null)
         {
-            return "'" + entry + "': '" + parts[0] + "' is not a metadata type. '" + property + "' of " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                + ownerAddress + " holds fields of " + ownerAddress + " itself, addressed as '" + ownerAddress //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return "'" + entry + "': '" + parts[0] + "' is not a metadata type. '" + property + OF //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + ownerAddress + HOLDS_FIELDS_OF + ownerAddress + " itself, addressed as '" + ownerAddress //$NON-NLS-1$
                 + ".Field.<Name>'."; //$NON-NLS-1$
         }
         boolean edsTable = "ExternalDataSource".equals(type) && parts.length >= 4 //$NON-NLS-1$
             && isKind(parts[2], "Table"); //$NON-NLS-1$
         if (parts.length < 4 || ownerParts.length != 4)
         {
-            return "'" + entry + "' is not a field address. " + GRAMMAR; //$NON-NLS-1$ //$NON-NLS-2$
+            return "'" + entry + IS_NOT_A_FIELD_ADDRESS + GRAMMAR; //$NON-NLS-1$
         }
         boolean sameTable = edsTable && sameName(parts[1], ownerParts[1]) && sameName(parts[3], ownerParts[3]);
         if (!sameTable)
         {
             String label = edsTable ? type + '.' + parts[1] + '.' + parts[2] + '.' + parts[3] : type + '.' + parts[1];
-            return "'" + entry + "' names a field of " + label + ", but '" + property + "' of " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                + ownerAddress + " holds fields of " + ownerAddress + " itself only."; //$NON-NLS-1$ //$NON-NLS-2$
+            return "'" + entry + "' names a field of " + label + ", but '" + property + OF //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + ownerAddress + HOLDS_FIELDS_OF + ownerAddress + " itself only."; //$NON-NLS-1$
         }
-        return tableField(entry, parts, ownerAddress, property, out);
+        return tableField(entry, parts, ownerAddress, out);
     }
 
-    private static String tableField(String entry, String[] parts, String ownerAddress, String property, Target out)
+    private static String tableField(String entry, String[] parts, String ownerAddress, Target out)
     {
         if (parts.length != 6)
         {
-            return "'" + entry + "' is not a field address. " + GRAMMAR; //$NON-NLS-1$ //$NON-NLS-2$
+            return "'" + entry + IS_NOT_A_FIELD_ADDRESS + GRAMMAR; //$NON-NLS-1$
         }
         MetadataTypeUtils.NestedKindInfo kind = MetadataTypeUtils.resolveNestedKind(parts[4]);
         if (kind == null || !("Field".equals(kind.getEnglish()) //$NON-NLS-1$

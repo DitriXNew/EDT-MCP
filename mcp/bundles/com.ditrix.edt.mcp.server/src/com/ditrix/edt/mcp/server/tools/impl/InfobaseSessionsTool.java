@@ -13,7 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import org.eclipse.core.resources.IProject;
 
@@ -42,6 +42,13 @@ import com.google.gson.JsonNull;
 /** Lists and terminates sessions of a running standalone-server infobase. */
 public class InfobaseSessionsTool implements IMcpTool
 {
+    private static final String SESSION_ID = "sessionId"; //$NON-NLS-1$
+    private static final String TERMINATED_COUNT = "terminatedCount"; //$NON-NLS-1$
+    private static final String ATTEMPTED_COUNT = "attemptedCount"; //$NON-NLS-1$
+    private static final String OUTSTANDING_COUNT = "outstandingCount"; //$NON-NLS-1$
+    private static final String OUTSTANDING_SESSION_IDS = "outstandingSessionIds"; //$NON-NLS-1$
+    private static final String APPLICATION_ID_2 = "', applicationId='"; //$NON-NLS-1$
+
     /** MCP tool name. */
     public static final String NAME = "infobase_sessions"; //$NON-NLS-1$
 
@@ -101,7 +108,7 @@ public class InfobaseSessionsTool implements IMcpTool
             .enumProperty(McpKeys.ACTION,
                 "list (default) reads sessions; terminate ends the selected session(s).", //$NON-NLS-1$
                 ACTION_LIST, ACTION_TERMINATE)
-            .stringProperty("sessionId", //$NON-NLS-1$
+            .stringProperty(SESSION_ID,
                 "For terminate, the full session UUID or numeric session-id returned by list; " //$NON-NLS-1$
                     + "a Designer session requires its exact full UUID.") //$NON-NLS-1$
             .booleanProperty("all", //$NON-NLS-1$
@@ -135,13 +142,13 @@ public class InfobaseSessionsTool implements IMcpTool
                     + "Successful records include applicationKindIsDesigner, which reports " //$NON-NLS-1$
                     + "whether the raw app-id is Designer without claiming EDT ownership.") //$NON-NLS-1$
             .integerProperty("count", "Number of observed sessions on a readable list.") //$NON-NLS-1$ //$NON-NLS-2$
-            .integerProperty("terminatedCount", //$NON-NLS-1$
+            .integerProperty(TERMINATED_COUNT,
                 "Number of sessions observed gone after the terminate command.") //$NON-NLS-1$
-            .integerProperty("attemptedCount", //$NON-NLS-1$
+            .integerProperty(ATTEMPTED_COUNT,
                 "Number of terminate commands accepted when the session list could not be re-read.") //$NON-NLS-1$
-            .integerProperty("outstandingCount", //$NON-NLS-1$
+            .integerProperty(OUTSTANDING_COUNT,
                 "Non-agent sessions the re-read still reports after a bulk terminate.") //$NON-NLS-1$
-            .stringArrayProperty("outstandingSessionIds", //$NON-NLS-1$
+            .stringArrayProperty(OUTSTANDING_SESSION_IDS,
                 "UUIDs of those sessions, so they can be terminated by id without " //$NON-NLS-1$
                     + "depending on list order.") //$NON-NLS-1$
             .enumProperty(KEY_VERIFICATION,
@@ -183,7 +190,7 @@ public class InfobaseSessionsTool implements IMcpTool
         String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
         String action = JsonUtils.extractStringArgument(params, McpKeys.ACTION);
         action = action == null || action.isBlank() ? ACTION_LIST : action.toLowerCase(Locale.ROOT);
-        String sessionId = JsonUtils.extractStringArgument(params, "sessionId"); //$NON-NLS-1$
+        String sessionId = JsonUtils.extractStringArgument(params, SESSION_ID);
         sessionId = canonicalSessionSelector(sessionId);
         boolean all = JsonUtils.extractBooleanArgument(params, "all", false); //$NON-NLS-1$
         boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$
@@ -233,7 +240,7 @@ public class InfobaseSessionsTool implements IMcpTool
                 // The lock can wait: the one shared re-check of the routed target (owner, base, kind,
                 // application, readiness) runs before anything is read, and again after the consent.
                 java.util.function.Supplier<String> recheck = () -> recheckJson(projectName, resolved,
-                    name -> ProjectStateChecker.buildingErrorOrNull(name));
+                    ProjectStateChecker::buildingErrorOrNull);
                 String stale = recheck.get();
                 if (stale != null)
                 {
@@ -264,7 +271,7 @@ public class InfobaseSessionsTool implements IMcpTool
      * @param resolved the application resolved before the wait
      * @param state the readiness check of a project name ({@code null} = ready)
      */
-    static String recheckJson(String projectName, ResolvedApplication resolved, Function<String, String> state)
+    static String recheckJson(String projectName, ResolvedApplication resolved, UnaryOperator<String> state)
     {
         String stale = resolved.target == null ? "The target of '" + projectName //$NON-NLS-1$
             + "' was not routed, so it cannot be confirmed." : resolved.target.recheck(state); //$NON-NLS-1$
@@ -302,10 +309,10 @@ public class InfobaseSessionsTool implements IMcpTool
             }
             return null;
         }
-        return validateTermination(action, sessionId, all, confirm, message);
+        return validateTermination(sessionId, all, confirm, message);
     }
 
-    private static String validateTermination(String action, String sessionId, boolean all,
+    private static String validateTermination(String sessionId, boolean all,
         boolean confirm, String message)
     {
         if (!confirm)
@@ -373,7 +380,7 @@ public class InfobaseSessionsTool implements IMcpTool
      */
     static ResolvedApplication resolveApplication(IApplicationManager manager, IProject project,
         String projectName, String applicationId, long timeoutMs,
-        ApplicationSupport.DependentProjects dependents, Function<String, String> state)
+        ApplicationSupport.DependentProjects dependents, UnaryOperator<String> state)
     {
         // Pinned before the owner is read: every later wait is followed by the re-check against it.
         ApplicationSupport.PinnedTarget target = ApplicationSupport.PinnedTarget.capture(projectName, project,
@@ -494,7 +501,7 @@ public class InfobaseSessionsTool implements IMcpTool
             return baseResult(ACTION_TERMINATE, projectName, application)
                 .put(KEY_REACHABLE, true)
                 .put(KEY_SESSIONS, List.of())
-                .put("terminatedCount", 0) //$NON-NLS-1$
+                .put(TERMINATED_COUNT, 0)
                 .put(McpKeys.MESSAGE, emptySelectionMessage(current.sessions())).toJson();
         }
 
@@ -617,7 +624,7 @@ public class InfobaseSessionsTool implements IMcpTool
             "Session termination command failed: " + reason //$NON-NLS-1$
             + " The session list was not re-read, so it is unknown whether the targeted session " //$NON-NLS-1$
             + "was removed. Run infobase_sessions(action='list', projectName='" + projectName //$NON-NLS-1$
-            + "', applicationId='" + applicationId + "') to see who still holds sessions.") //$NON-NLS-1$ //$NON-NLS-2$
+            + APPLICATION_ID_2 + applicationId + "') to see who still holds sessions.") //$NON-NLS-1$
                 .put(McpKeys.ACTION, ACTION_TERMINATE)
                 .put(McpKeys.PROJECT, projectName)
                 .put(McpKeys.APPLICATION_ID, applicationId)
@@ -638,13 +645,13 @@ public class InfobaseSessionsTool implements IMcpTool
             + attemptedCount + " accepted attempt(s): " + reason //$NON-NLS-1$
             + " The session list was not re-read, so no attempted termination is reported as " //$NON-NLS-1$
             + "completed. Run infobase_sessions(action='list', projectName='" + projectName //$NON-NLS-1$
-            + "', applicationId='" + applicationId + "') to see who still holds sessions.") //$NON-NLS-1$ //$NON-NLS-2$
+            + APPLICATION_ID_2 + applicationId + "') to see who still holds sessions.") //$NON-NLS-1$
                 .put(McpKeys.ACTION, ACTION_TERMINATE)
                 .put(McpKeys.PROJECT, projectName)
                 .put(McpKeys.APPLICATION_ID, applicationId)
                 .put(KEY_REACHABLE, false)
                 .put(KEY_UNREACHABLE_REASON, reason)
-                .put("attemptedCount", attemptedCount) //$NON-NLS-1$
+                .put(ATTEMPTED_COUNT, attemptedCount)
                 .put(KEY_VERIFICATION, VERIFICATION_NOT_VERIFIABLE)
                 .put(KEY_VERIFICATION_REASON, "The session list was not re-read because the " //$NON-NLS-1$
                     + "termination sequence stopped after a later command failed.") //$NON-NLS-1$
@@ -697,7 +704,7 @@ public class InfobaseSessionsTool implements IMcpTool
                 .put(McpKeys.PROJECT, projectName)
                 .put(McpKeys.APPLICATION_ID, applicationId)
                 .put(KEY_REACHABLE, true)
-                .put("attemptedCount", attempted.size()) //$NON-NLS-1$
+                .put(ATTEMPTED_COUNT, attempted.size())
                 .put(KEY_VERIFICATION, VERIFICATION_NOT_VERIFIABLE)
                 .put(KEY_VERIFICATION_REASON, after.unreachableReason())
                 .put(McpKeys.MESSAGE, "ibcmd accepted " + attempted.size() //$NON-NLS-1$
@@ -732,7 +739,7 @@ public class InfobaseSessionsTool implements IMcpTool
                     ? "Designer sessions are not treated as blockers by update_database. " //$NON-NLS-1$
                     : "Non-Designer sessions in that list still block a database update. ") //$NON-NLS-1$
                 + "Run infobase_sessions(action='list', projectName='" + projectName //$NON-NLS-1$
-                + "', applicationId='" + applicationId + "') to see who holds them."; //$NON-NLS-1$ //$NON-NLS-2$
+                + APPLICATION_ID_2 + applicationId + "') to see who holds them."; //$NON-NLS-1$
             // Unlike an unread sequence stop, this re-read is evidence that nothing changed.
             ToolResult result = gone.isEmpty() ? ToolResult.error(message)
                 : ToolResult.errorAfterMutation(message);
@@ -741,7 +748,7 @@ public class InfobaseSessionsTool implements IMcpTool
                 .put(McpKeys.APPLICATION_ID, applicationId)
                 .put(KEY_REACHABLE, true)
                 .put(KEY_SESSIONS, InfobaseSessionErrorProjection.fields(gone))
-                .put("terminatedCount", gone.size()) //$NON-NLS-1$
+                .put(TERMINATED_COUNT, gone.size())
                 .put(KEY_VERIFICATION, VERIFICATION_MISMATCHED)
                 .put(KEY_VERIFICATION_REASON, "The session list still reports them after a " //$NON-NLS-1$
                     + "terminate command that reported success.") //$NON-NLS-1$
@@ -753,7 +760,7 @@ public class InfobaseSessionsTool implements IMcpTool
             .put(McpKeys.APPLICATION_ID, applicationId)
             .put(KEY_REACHABLE, true)
             .put(KEY_SESSIONS, sessionMaps(gone))
-            .put("terminatedCount", gone.size()) //$NON-NLS-1$
+            .put(TERMINATED_COUNT, gone.size())
             .put(KEY_VERIFICATION, VERIFICATION_VERIFIED);
         if (gone.stream().anyMatch(InfobaseSessionSupport::isDesignerSession))
         {
@@ -809,9 +816,9 @@ public class InfobaseSessionsTool implements IMcpTool
                 .put(McpKeys.PROJECT, projectName)
                 .put(McpKeys.APPLICATION_ID, applicationId)
                 .put(KEY_REACHABLE, true)
-                .put("attemptedCount", attempted.size()) //$NON-NLS-1$
-                .put("outstandingCount", outstanding.size()) //$NON-NLS-1$
-                .put("outstandingSessionIds", sessionIds(outstanding)) //$NON-NLS-1$
+                .put(ATTEMPTED_COUNT, attempted.size())
+                .put(OUTSTANDING_COUNT, outstanding.size())
+                .put(OUTSTANDING_SESSION_IDS, sessionIds(outstanding))
                 .put(KEY_VERIFICATION, VERIFICATION_NOT_VERIFIABLE)
                 .put(KEY_VERIFICATION_REASON, after.unreachableReason()).toJson();
         }
@@ -824,10 +831,10 @@ public class InfobaseSessionsTool implements IMcpTool
             .put(McpKeys.APPLICATION_ID, applicationId)
             .put(KEY_REACHABLE, true)
             .put(KEY_SESSIONS, InfobaseSessionErrorProjection.fields(gone))
-            .put("attemptedCount", attempted.size()) //$NON-NLS-1$
-            .put("outstandingCount", outstanding.size()) //$NON-NLS-1$
-            .put("outstandingSessionIds", sessionIds(outstanding)) //$NON-NLS-1$
-            .put("terminatedCount", gone.size()); //$NON-NLS-1$
+            .put(ATTEMPTED_COUNT, attempted.size())
+            .put(OUTSTANDING_COUNT, outstanding.size())
+            .put(OUTSTANDING_SESSION_IDS, sessionIds(outstanding))
+            .put(TERMINATED_COUNT, gone.size());
         if (gone.size() < attempted.size())
         {
             return result.put(KEY_VERIFICATION, VERIFICATION_MISMATCHED)
@@ -977,7 +984,7 @@ public class InfobaseSessionsTool implements IMcpTool
         for (SessionInfo session : sessions)
         {
             Map<String, Object> item = new LinkedHashMap<>();
-            item.put("sessionId", session.sessionId()); //$NON-NLS-1$
+            item.put(SESSION_ID, session.sessionId());
             item.put("sessionNumber", session.sessionNumber() == null //$NON-NLS-1$
                 ? JsonNull.INSTANCE : session.sessionNumber());
             item.put("applicationKind", session.applicationKind()); //$NON-NLS-1$

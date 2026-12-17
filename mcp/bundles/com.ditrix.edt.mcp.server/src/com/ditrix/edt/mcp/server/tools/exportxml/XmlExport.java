@@ -24,6 +24,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 
 /** Validates the target and owns deadline, cancellation and observation of the bounded EDT export. */
 public final class XmlExport
@@ -99,13 +100,10 @@ public final class XmlExport
         }
         catch (Exception e)
         {
-            if (e instanceof InterruptedException)
-            {
-                Thread.currentThread().interrupt();
-            }
+            PlatformFailures.restoreInterrupt(e);
             return state.finish(e);
         }
-        catch (Error e)
+        catch (Error e) // NOSONAR after entry an Error leaves the outcome unknown; before entry it is rethrown
         {
             // After entry an Error (e.g. a LinkageError from the native call) leaves the outcome unknown like any
             // other failure; before entry it keeps propagating as it always did.

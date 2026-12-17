@@ -26,6 +26,8 @@ import com.ditrix.edt.mcp.server.utils.DcsTargetResolver.TargetKind;
 /** Selects the renderer for an addressed schema, form, list or settings node. */
 final class DcsReadNode
 {
+    private static final String TYPE = "Type '"; //$NON-NLS-1$
+
     private DcsReadNode() {}
 
     static Result renderRoot(TargetKind kind, EObject root, String type, String language,
@@ -33,9 +35,9 @@ final class DcsReadNode
     {
         if (kind == TargetKind.FORM)
         {
-            if (!"conditionalAppearance".equals(type)) //$NON-NLS-1$
+            if (!DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE.equals(type))
             {
-                return typeMismatch(type, "conditionalAppearance", canonicalRoot); //$NON-NLS-1$
+                return typeMismatch(type, DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE, canonicalRoot);
             }
             return Result.success(renderFormConditionalAppearance(canonicalRoot, root,
                 language, DcsReadPages.characterPageLimit(limit, maxPageChars), offset, maxPageChars));
@@ -115,7 +117,7 @@ final class DcsReadNode
             DcsSettingsOutline.appendObjectOutline(result, appearance, address, 0, language);
             full = result.toString();
         }
-        return DcsReadPages.renderTextPage(address, "conditionalAppearance", full, limit, offset, false, //$NON-NLS-1$
+        return DcsReadPages.renderTextPage(address, DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE, full, limit, offset, false,
             maxPageChars);
     }
 
@@ -133,7 +135,7 @@ final class DcsReadNode
 
     private static Result typeMismatch(String requested, String actual, String address)
     {
-        return Result.failure("Type '" + requested + "' does not match target '" + address //$NON-NLS-1$ //$NON-NLS-2$
+        return Result.failure(TYPE + requested + "' does not match target '" + address //$NON-NLS-1$
             + "' (its type is '" + actual + "'). Pass type='" + actual //$NON-NLS-1$ //$NON-NLS-2$
             + "', or change fqn to the collection/node for type='" + requested + "'."); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -151,7 +153,7 @@ final class DcsReadNode
 
     private static Result structureCollectionTypeMismatch(String requested, String address)
     {
-        return Result.failure("Type '" + requested + "' does not match structure collection '" //$NON-NLS-1$ //$NON-NLS-2$
+        return Result.failure(TYPE + requested + "' does not match structure collection '" //$NON-NLS-1$
             + address + "' for a read. It is polymorphic (groupings, tables and charts), so read this " //$NON-NLS-1$
             + "same address with type='userSettings'; read one structure item by its own type at '" //$NON-NLS-1$
             + address + "/<index>'. For a write, type='" + requested //$NON-NLS-1$
@@ -162,7 +164,7 @@ final class DcsReadNode
     private static Result settingsStructureTypeMismatch(String requested, String address)
     {
         String collection = address + "/items"; //$NON-NLS-1$
-        return Result.failure("Type '" + requested + "' does not match settings target '" //$NON-NLS-1$ //$NON-NLS-2$
+        return Result.failure(TYPE + requested + "' does not match settings target '" //$NON-NLS-1$
             + address + "' for a read (its type is 'userSettings'). Its structure collection is '" //$NON-NLS-1$
             + collection + "' and reads with type='userSettings'; read one structure item by its " //$NON-NLS-1$
             + "own type at '" + collection + "/<index>'. For a write, type='" + requested //$NON-NLS-1$ //$NON-NLS-2$

@@ -216,9 +216,7 @@ public final class StandaloneServerSupport
             {
                 if (bounded.isSuccess())
                 {
-                    failure = status == null
-                        ? "EDT returned no status from the standalone-server start" //$NON-NLS-1$
-                        : status.isOK() ? null : PlatformFailures.describeStatus(status);
+                    failure = statusFailure(status);
                 }
                 else
                 {
@@ -232,6 +230,16 @@ public final class StandaloneServerSupport
             String note = InfobaseAuthDialogSuppressor.accessSettingsDialogFailureNote(
                 accessDialogsBefore, accessDialogsAfter);
             return note.isEmpty() ? failure : failure + " " + note; //$NON-NLS-1$
+        }
+
+        /** The failure a completed start's status reports, or {@code null} when the status is OK. */
+        private static String statusFailure(IStatus status)
+        {
+            if (status == null)
+            {
+                return "EDT returned no status from the standalone-server start"; //$NON-NLS-1$
+            }
+            return status.isOK() ? null : PlatformFailures.describeStatus(status);
         }
     }
 
@@ -525,7 +533,7 @@ public final class StandaloneServerSupport
     }
 
     /** Invokes a public no-argument accessor and unwraps the platform's real failure. */
-    private static Object invokeNoArg(Object target, String methodName) throws Exception
+    private static Object invokeNoArg(Object target, String methodName) throws Exception // NOSONAR rethrows the invoked method's own checked exception unchanged
     {
         try
         {
@@ -545,7 +553,7 @@ public final class StandaloneServerSupport
     }
 
     /** Rethrows a reflective failure as itself. */
-    private static void throwUnwrapped(Throwable failure) throws Exception
+    private static void throwUnwrapped(Throwable failure) throws Exception // NOSONAR rethrows the invoked method's own checked exception unchanged
     {
         if (failure instanceof Exception)
         {
@@ -892,7 +900,7 @@ public final class StandaloneServerSupport
         {
             return moduleOrThrow(app);
         }
-        catch (Throwable t)
+        catch (Throwable t) // NOSONAR a failed reflective read is logged and treated as no module
         {
             Log.error("standalone-server: IServerApplication.getModule() refl failed", t); //$NON-NLS-1$
             return null;

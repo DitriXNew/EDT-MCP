@@ -23,6 +23,8 @@ import com.google.gson.JsonPrimitive;
 /** Shared pure parser for every localized DCS title or presentation. */
 public final class DcsPresentationParser
 {
+    private static final String PRESENTATION = "Presentation '"; //$NON-NLS-1$
+
     /**
      * Where a language actually comes from depends on the project shape, so the advice names both.
      * A configuration declares Language objects; an external-objects project takes its languages
@@ -116,7 +118,7 @@ public final class DcsPresentationParser
         }
         if (!element.isJsonObject())
         {
-            return ParseResult.failure("Presentation '" + path //$NON-NLS-1$
+            return ParseResult.failure(PRESENTATION + path
                 + "' must be a string or a {languageCode:text} object."); //$NON-NLS-1$
         }
 
@@ -144,7 +146,7 @@ public final class DcsPresentationParser
     {
         if (!primitive.isString())
         {
-            return ParseResult.failure("Presentation '" + path //$NON-NLS-1$
+            return ParseResult.failure(PRESENTATION + path
                 + "' must be a string or a {languageCode:text} object."); //$NON-NLS-1$
         }
         String text = primitive.getAsString();
@@ -223,7 +225,7 @@ public final class DcsPresentationParser
             }
             if (localized.containsKey(canonical))
             {
-                return ParseResult.failure("Presentation '" + path + "' names language '" //$NON-NLS-1$ //$NON-NLS-2$
+                return ParseResult.failure(PRESENTATION + path + "' names language '" //$NON-NLS-1$
                     + canonical + "' twice (as '" + originalSpellings.get(canonical) + "' and '" //$NON-NLS-1$ //$NON-NLS-2$
                     + member.getKey() + "'). Give that language once."); //$NON-NLS-1$
             }

@@ -38,7 +38,7 @@ interface DesignerProcessLauncher
     interface Awaiter
     {
         ExternalProcess.Result await(Process process, long timeoutMs, ExternalProcess.InputWriter input)
-            throws Exception;
+            throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     /**
@@ -224,5 +224,5 @@ interface DesignerProcessLauncher
      * @throws StartedButUnreadException when the process was started but could not be awaited or read
      * @throws Exception when the process cannot be started; nothing ran
      */
-    ExternalProcess.Result run(List<String> argv, long timeoutMs) throws Exception;
+    ExternalProcess.Result run(List<String> argv, long timeoutMs) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
 }

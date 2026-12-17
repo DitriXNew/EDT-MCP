@@ -32,6 +32,9 @@ import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter.TypePlan;
 /** Classifies a defined type request and builds the plan checked before consent. */
 final class AdoptedDefinedTypePlan
 {
+    private static final String OF = "' of "; //$NON-NLS-1$
+    private static final String TYPES = ".types["; //$NON-NLS-1$
+
     private AdoptedDefinedTypePlan()
     {
     }
@@ -50,7 +53,7 @@ final class AdoptedDefinedTypePlan
         TypeInfos infos = env.typeInfos(request.target, feature);
         if (infos == null)
         {
-            return Routed.refuse("'" + property + "' of " + fqn + " was not written: " + fqn + " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return Routed.refuse("'" + property + OF + fqn + " was not written: " + fqn + " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "configuration" + AdoptedWriteRefusals.named(base) + ", and EDT's type information for its type, which decides which " //$NON-NLS-1$ //$NON-NLS-2$
                 + "types EDT's type-extension editor offers, is not available; " + AdoptedWriteRefusals.LIST_PROJECTS_READY + "." //$NON-NLS-1$ //$NON-NLS-2$
                 + AdoptedWriteRefusals.NOTHING_CHANGED);
@@ -65,7 +68,7 @@ final class AdoptedDefinedTypePlan
         Composition predicted = AdoptedTypeComposition.composeTypeExtension(current, baseNames, classified.additions, requested);
         if (!predicted.changed)
         {
-            return Routed.unchanged("'" + property + "' of " + fqn + " unchanged: its type extension already holds what the " //$NON-NLS-1$ //$NON-NLS-2$
+            return Routed.unchanged("'" + property + OF + fqn + " unchanged: its type extension already holds what the " //$NON-NLS-1$ //$NON-NLS-2$
                 + "call asks for" + AdoptedTypeNotes.typeDetails(classified.requestedBase, classified.requestedKept)); //$NON-NLS-1$
         }
         String unreadable = AdoptedExtensionValues.unreadableTypeRefusal(current, fqn, base, property);
@@ -110,7 +113,7 @@ final class AdoptedDefinedTypePlan
             String name = AdoptedTypes.typeName(item);
             if (name == null)
             {
-                result.refusal = "'" + property + "' of " + fqn + " was not written: the name of " + property + ".types[" + i //$NON-NLS-1$ //$NON-NLS-2$
+                result.refusal = "'" + property + OF + fqn + " was not written: the name of " + property + TYPES + i //$NON-NLS-1$ //$NON-NLS-2$
                     + "] cannot be read." + AdoptedWriteRefusals.NOTHING_CHANGED; //$NON-NLS-1$
                 return result;
             }
@@ -140,7 +143,7 @@ final class AdoptedDefinedTypePlan
             {
                 if (requestQualifiers.differ(name, currentQualifiers))
                 {
-                    result.refusal = "'" + name + "' (" + property + ".types[" + i + "]) is a type the extension checks on " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    result.refusal = "'" + name + "' (" + property + TYPES + i + "]) is a type the extension checks on " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                         + AdoptedWriteRefusals.adopted(fqn, base) + ", as " + currentQualifiers.spell(name) //$NON-NLS-1$
                         + "; modify_metadata leaves the types the " //$NON-NLS-1$
                         + "extension checks as they stand. Pass it as it stands or leave it out." + AdoptedWriteRefusals.NOTHING_CHANGED; //$NON-NLS-1$
@@ -166,7 +169,7 @@ final class AdoptedDefinedTypePlan
                 : baseRead.qualifiers;
             if (requestQualifiers.differ(name, stands))
             {
-                result.refusal = "'" + name + "' (" + property + ".types[" + i + "]) is already a base type of " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                result.refusal = "'" + name + "' (" + property + TYPES + i + "]) is already a base type of " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + AdoptedWriteRefusals.adopted(fqn, base) + ", as " + stands.spell(name) //$NON-NLS-1$
                     + "; modify_metadata leaves base types as they stand " //$NON-NLS-1$
                     + "- EDT changes one by marking the base type Extended in its type-extension editor. Pass it " //$NON-NLS-1$

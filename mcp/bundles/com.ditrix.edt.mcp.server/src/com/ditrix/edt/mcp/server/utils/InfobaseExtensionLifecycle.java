@@ -5,9 +5,11 @@
  */
 package com.ditrix.edt.mcp.server.utils;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +25,9 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 /** Runtime lifecycle policy, independent of the Designer transport. */
 public final class InfobaseExtensionLifecycle
 {
+    private static final String INSTALL = "install"; //$NON-NLS-1$
+    private static final String VERIFICATION_REASON = "verificationReason"; //$NON-NLS-1$
+
     public record Request(String action, String extensionName, Path cfePath, Boolean safeMode,
         Boolean protectionFromDangerousActions, String expectedVersion, boolean confirm, String expectedHash)
     {
@@ -61,17 +66,17 @@ public final class InfobaseExtensionLifecycle
 
     public interface Backend
     {
-        List<Extension> read() throws Exception;
-        void load(Path file, String name) throws Exception;
-        void update(String name) throws Exception;
-        void flags(String name, boolean safe, boolean protectedActions, Boolean active) throws Exception;
-        void delete(String name) throws Exception;
+        List<Extension> read() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
+        void load(Path file, String name) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
+        void update(String name) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
+        void flags(String name, boolean safe, boolean protectedActions, Boolean active) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
+        void delete(String name) throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     @FunctionalInterface
     public interface WriteGuard
     {
-        void check() throws Exception;
+        void check() throws Exception; // NOSONAR test seam over platform calls that throw unrelated checked exceptions
     }
 
     @FunctionalInterface
@@ -183,12 +188,12 @@ public final class InfobaseExtensionLifecycle
     /** Refuses unsupported combinations before resolving any application or starting a session. */
     public static String validate(Request request)
     {
-        if (!List.of("list", "install", "update", "uninstall").contains(request.action()))
+        if (!List.of("list", INSTALL, "update", "uninstall").contains(request.action()))
         {
             return "Invalid action '" + request.action() + "'. Allowed values: list, install, update, uninstall.";
         }
         boolean list = "list".equals(request.action());
-        boolean file = "install".equals(request.action()) || "update".equals(request.action());
+        boolean file = INSTALL.equals(request.action()) || "update".equals(request.action());
         if (list && (request.extensionName() != null || request.cfePath() != null || request.confirm()
             || request.safeMode() != null || request.protectionFromDangerousActions() != null
             || request.expectedVersion() != null || request.expectedHash() != null))
@@ -208,7 +213,7 @@ public final class InfobaseExtensionLifecycle
         {
             String missingFile = "cfePath is required for " + request.action() //$NON-NLS-1$
                 + "; pass an absolute path to a readable .cfe file."; //$NON-NLS-1$
-            return "install".equals(request.action()) ? missingFile //$NON-NLS-1$
+            return INSTALL.equals(request.action()) ? missingFile
                 + " To create an empty extension without a .cfe, use create_project with projectKind='extension', " //$NON-NLS-1$
                 + "name and baseProjectName, then preview update_database on the base project's application " //$NON-NLS-1$
                 + "(get_applications). Apply with confirm=true only when authorized: the update affects the base " //$NON-NLS-1$
@@ -267,7 +272,7 @@ public final class InfobaseExtensionLifecycle
                 .put("count", before.size());
         }
         Extension previous = find(before, request.extensionName());
-        boolean install = "install".equals(request.action());
+        boolean install = INSTALL.equals(request.action());
         boolean uninstall = "uninstall".equals(request.action());
         if (install && previous != null)
         {
@@ -380,19 +385,19 @@ public final class InfobaseExtensionLifecycle
                     && actual.version() != null && !previous.version().equals(actual.version());
                 String flagsOnlyReason = observedTransition
                     ? FLAGS_ONLY_REASON_OBSERVED.formatted(previous.version(), actual.version()) : FLAGS_ONLY_REASON;
-                ToolResult result = flagsOnly ? ToolResult.success().put("verificationReason", hashChanged
+                ToolResult result = flagsOnly ? ToolResult.success().put(VERIFICATION_REASON, hashChanged
                         ? flagsOnlyReason + " " + HASH_CHANGED_NOTE : flagsOnlyReason)
                     : verified ? ToolResult.success()
                     : matches && othersUnchanged && versionUnreported ? ToolResult.error("The Designer operation returned, "
                         + "but expectedVersion cannot be checked: the infobase's Designer agent did not report extension "
                         + "versions (versionReported:false). Check the version in the infobase " //$NON-NLS-1$
                         + "before relying on this operation.") //$NON-NLS-1$
-                        .put("verificationReason", VERSION_UNREPORTED)
+                        .put(VERIFICATION_REASON, VERSION_UNREPORTED)
                     : matches && othersUnchanged && transitionUnreported ? ToolResult.error("The Designer operation returned "
                         + "and the extension reports expectedVersion, but the update cannot be verified: the version before the "
                         + "update was not reported (versionReported:false), so the transition to expectedVersion was not observed. "
                         + "Check the infobase before relying on this operation.") //$NON-NLS-1$
-                        .put("verificationReason", TRANSITION_UNREPORTED)
+                        .put(VERIFICATION_REASON, TRANSITION_UNREPORTED)
                     : matches && othersUnchanged ? ToolResult.error("The Designer operation returned, but the update cannot be verified "
                         + "without an expectedVersion different from the installed version. " //$NON-NLS-1$
                         + "Inspect action=list before retrying.") //$NON-NLS-1$
@@ -420,7 +425,7 @@ public final class InfobaseExtensionLifecycle
                 }
                 catch (Exception readFailure)
                 {
-                    failed.put("verificationReason", "Post-failure inventory could not be read: "
+                    failed.put(VERIFICATION_REASON, "Post-failure inventory could not be read: "
                         + PlatformFailures.describeWithRootCause(readFailure));
                 }
                 return failed;
@@ -460,7 +465,7 @@ public final class InfobaseExtensionLifecycle
         }
     }
 
-    private static String sha256(Path file) throws Exception
+    private static String sha256(Path file) throws IOException, NoSuchAlgorithmException
     {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (var input = Files.newInputStream(file))

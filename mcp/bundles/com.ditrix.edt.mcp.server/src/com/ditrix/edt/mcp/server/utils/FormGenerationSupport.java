@@ -9,6 +9,7 @@ import java.lang.reflect.Method;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -70,10 +71,19 @@ public final class FormGenerationSupport
     public static void validate(MdObject owner, String ownerEnglishType, FormType type,
         boolean generateContent, boolean setAsDefault, List<String> objectFields)
     {
-        boolean supported = type == FormType.OBJECT
-            ? MetadataTypeObjects.hasObjectFormMainAttribute(ownerEnglishType)
-            : type == FormType.RECORD_SET ? ownerEnglishType.endsWith("Register")
-                : defaultFeature(owner, type) != null;
+        boolean supported;
+        if (type == FormType.OBJECT)
+        {
+            supported = MetadataTypeObjects.hasObjectFormMainAttribute(ownerEnglishType);
+        }
+        else if (type == FormType.RECORD_SET)
+        {
+            supported = ownerEnglishType.endsWith("Register"); //$NON-NLS-1$
+        }
+        else
+        {
+            supported = defaultFeature(owner, type) != null;
+        }
         if (type == FormType.RECORD && owner instanceof InformationRegister
             && ((InformationRegister)owner).getWriteMode() == RegisterWriteMode.RECORDER_SUBORDINATE)
         {
@@ -122,7 +132,7 @@ public final class FormGenerationSupport
      * table whose {@code tableType} is not Expression and that is not a single-key ObjectData table. Empty for
      * any other owner.
      */
-    public static EnumSet<FormType> nestedFormTypes(Object owner)
+    public static Set<FormType> nestedFormTypes(Object owner)
     {
         String kind = nestedOwnerKind(owner);
         if ("Table".equals(kind)) //$NON-NLS-1$
@@ -187,7 +197,7 @@ public final class FormGenerationSupport
     }
 
     /** The offered kinds in a stable, designer-like order (not the platform enum's declaration order). */
-    private static String offeredNames(EnumSet<FormType> offered)
+    private static String offeredNames(Set<FormType> offered)
     {
         return Stream.of(FormType.OBJECT, FormType.RECORD, FormType.RECORD_SET, FormType.LIST, FormType.CHOICE)
             .filter(offered::contains).map(Enum::name).collect(Collectors.joining(", ")); //$NON-NLS-1$
@@ -207,7 +217,7 @@ public final class FormGenerationSupport
         {
             return FormType.RECORD;
         }
-        EnumSet<FormType> offered = nestedFormTypes(owner);
+        Set<FormType> offered = nestedFormTypes(owner);
         for (FormType type : new FormType[] {FormType.OBJECT, FormType.RECORD, FormType.LIST})
         {
             if (offered.contains(type))
@@ -226,7 +236,7 @@ public final class FormGenerationSupport
     public static void validateNested(MdObject owner, FormType type, boolean setAsDefault,
         List<String> objectFields)
     {
-        EnumSet<FormType> offered = nestedFormTypes(owner);
+        Set<FormType> offered = nestedFormTypes(owner);
         String kind = nestedOwnerKind(owner);
         if (!offered.contains(type))
         {

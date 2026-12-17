@@ -49,7 +49,7 @@ public class ExportSupport
         {
             return BoundedJob.runWithCancellation(name, timeoutMs, work, beforeCancellation, completion);
         }
-        catch (RuntimeException | Error failure)
+        catch (RuntimeException | Error failure) // NOSONAR clean up, then rethrow the same failure
         {
             completion.run();
             throw failure;

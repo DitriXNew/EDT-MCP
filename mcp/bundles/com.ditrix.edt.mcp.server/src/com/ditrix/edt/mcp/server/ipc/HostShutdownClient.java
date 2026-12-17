@@ -65,6 +65,8 @@ import com.google.gson.JsonParser;
  */
 public final class HostShutdownClient
 {
+    private static final String THE_HOST_STATE_IS_UNKNOWN = "; the host state is unknown";
+
     /** The host confirmed the request and exited. */
     public static final int STOPPED = 0;
     /**
@@ -89,7 +91,7 @@ public final class HostShutdownClient
     private static final long POLL_MILLIS = 50;
 
     /** proc_pid_stat(5): fields 4-19, num_threads (20), then fields 21-52 or later. */
-    private static final Pattern EXITED_STAT_FIELDS = Pattern.compile("(?: -?[0-9]++){16} 1(?: -?[0-9]++){32,}+\n");
+    private static final Pattern EXITED_STAT_FIELDS = Pattern.compile("(?: -?\\d++){16} 1(?: -?\\d++){32,}+\n");
     /** Generous upper bound for one procfs stat record, including the process name. */
     private static final int MAX_STAT_BYTES = 2048;
 
@@ -180,7 +182,7 @@ public final class HostShutdownClient
     private static int unknownDirectory(Path path, String label, Exception error, PrintStream err)
     {
         err.println("edt-mcp-shutdown: cannot read the " + label + " at " + path
-            + ": " + message(error) + "; the host state is unknown");
+            + ": " + message(error) + THE_HOST_STATE_IS_UNKNOWN);
         return NOT_STOPPED;
     }
 
@@ -253,7 +255,7 @@ public final class HostShutdownClient
         {
             // An unreadable registry proves nothing about the process: the host may be running.
             err.println("edt-mcp-shutdown: cannot read the MCP endpoint registry for " + workspace
-                + ": " + message(e) + "; the host state is unknown");
+                + ": " + message(e) + THE_HOST_STATE_IS_UNKNOWN);
             return NOT_STOPPED;
         }
 
@@ -263,7 +265,7 @@ public final class HostShutdownClient
         {
             // A record that exists and cannot be read is a broken registry, not a stopped host.
             err.println("edt-mcp-shutdown: the endpoint record for " + workspace
-                + " is unreadable: " + message(e) + "; the host state is unknown");
+                + " is unreadable: " + message(e) + THE_HOST_STATE_IS_UNKNOWN);
             return NOT_STOPPED;
         }
         if (endpoint == null || !EndpointRegistry.live(endpoint))

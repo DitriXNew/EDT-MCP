@@ -58,7 +58,7 @@ final class CreateXdtoMember
     private Supplier<String> prepareXdtoMember(String projectName, String normFqn,
         XdtoWriter.MemberRef ref, List<JsonObject> properties)
     {
-        Project ctx = session.resolve(projectName, normFqn);
+        ResolvedProject ctx = session.resolve(projectName, normFqn);
         if (ctx.hasError())
         {
             return () -> ctx.error;
@@ -83,7 +83,7 @@ final class CreateXdtoMember
         return planXdtoWrite(ctx, normFqn, ref, properties, (XDTOPackage)pkgNode.object, projectName);
     }
 
-    private Supplier<String> planXdtoWrite(Project ctx, String normFqn,
+    private Supplier<String> planXdtoWrite(ResolvedProject ctx, String normFqn,
         XdtoWriter.MemberRef ref, List<JsonObject> properties, XDTOPackage pkg, String projectName)
     {
         IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();

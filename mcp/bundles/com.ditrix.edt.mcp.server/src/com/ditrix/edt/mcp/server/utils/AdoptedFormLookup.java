@@ -111,7 +111,11 @@ public final class AdoptedFormLookup
                 byName = candidate;
             }
         }
-        return byId != null ? byId : ambiguousName ? null : byName;
+        if (byId != null)
+        {
+            return byId;
+        }
+        return ambiguousName ? null : byName;
     }
 
     private static boolean usable(IBmTransaction tx, MdObject source, MdObject candidate)

@@ -70,7 +70,7 @@ public final class XdtoWriter
     private static final String TYPE_XDTO_PACKAGE = "XDTOPackage"; //$NON-NLS-1$
 
     /** FQN kind token addressing an ObjectType member. */
-    private static final String KIND_OBJECT_TYPE = "ObjectType"; //$NON-NLS-1$
+    static final String KIND_OBJECT_TYPE = "ObjectType"; //$NON-NLS-1$
 
     /** FQN kind token addressing a Property member (package-global or nested in an ObjectType). */
     private static final String KIND_PROPERTY = "Property"; //$NON-NLS-1$

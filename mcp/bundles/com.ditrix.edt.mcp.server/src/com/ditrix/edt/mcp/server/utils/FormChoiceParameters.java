@@ -27,6 +27,11 @@ import com.google.gson.JsonObject;
 /** Input-field list replacements; ValueSpecs stay owned by MetadataValueCodec. */
 public final class FormChoiceParameters
 {
+    private static final String CHOICE_PARAMETERS = "choiceParameters";
+    private static final String VALUE = "value";
+    private static final String DATA_PATH = "dataPath";
+    private static final String CHANGE_MODE = "changeMode";
+
     private FormChoiceParameters() { }
 
     public static boolean isFeature(EStructuralFeature feature)
@@ -37,7 +42,7 @@ public final class FormChoiceParameters
 
     public static boolean isProperty(String name)
     {
-        return "choiceParameters".equalsIgnoreCase(name) || "choiceParameterLinks".equalsIgnoreCase(name);
+        return CHOICE_PARAMETERS.equalsIgnoreCase(name) || "choiceParameterLinks".equalsIgnoreCase(name);
     }
 
     public static void requireInputField(EObject item, String property)
@@ -78,7 +83,7 @@ public final class FormChoiceParameters
             if (!(target instanceof InputFieldExtInfo input))
                 throw new IllegalArgumentException("Property '" + property + "' requires InputFieldExtInfo; read the field and retry.");
             // Build every replacement before clearing the stored list.
-            if ("choiceParameters".equals(property))
+            if (CHOICE_PARAMETERS.equals(property))
             {
                 List<ChoiceParameter> replacement = new ArrayList<>();
                 for (Entry entry : entries)
@@ -125,17 +130,17 @@ public final class FormChoiceParameters
     {
         if (!value.isJsonObject()) throw ScalarValueCodec.bad(path, value.toString(), "Pass an object with 'name'.");
         JsonObject object = value.getAsJsonObject();
-        boolean parameter = "choiceParameters".equals(property);
+        boolean parameter = CHOICE_PARAMETERS.equals(property);
         String unknown = JsonUtils.unknownMemberError(object, path, parameter
-            ? new String[] { "name", "value" } : new String[] { "name", "dataPath", "changeMode" });
+            ? new String[] { "name", VALUE } : new String[] { "name", DATA_PATH, CHANGE_MODE });
         if (unknown != null) throw new IllegalArgumentException(unknown);
         String name = ScalarValueCodec.string(object.get("name"), path + ".name");
         if (parameter)
-            return new Entry(name, MetadataValueCodec.parse(object.get("value"), path + ".value",
+            return new Entry(name, MetadataValueCodec.parse(object.get(VALUE), path + ".value",
                 ref -> MetadataValueCodec.resolve(scope, ref)), null, null);
-        String requested = ScalarValueCodec.string(object.get("dataPath"), path + ".dataPath");
+        String requested = ScalarValueCodec.string(object.get(DATA_PATH), path + ".dataPath");
         String canonical = FormChoicePath.resolvePath(form, requested);
-        String mode = ScalarValueCodec.string(object.get("changeMode"), path + ".changeMode");
+        String mode = ScalarValueCodec.string(object.get(CHANGE_MODE), path + ".changeMode");
         LinkedValueChangeMode changeMode = LinkedValueChangeMode.get(mode);
         if (changeMode == null) throw ScalarValueCodec.bad(path + ".changeMode", mode, "Use Clear or DontChange.");
         return new Entry(name, null, canonical, changeMode);
@@ -165,7 +170,7 @@ public final class FormChoiceParameters
             if (item instanceof ChoiceParameter parameter)
             {
                 object.addProperty("name", parameter.getName());
-                object.add("value", MetadataValueCodec.render(parameter.getValue(), value -> {
+                object.add(VALUE, MetadataValueCodec.render(parameter.getValue(), value -> {
                     while (value instanceof FormChoiceListDesTimeValue wrapper) value = wrapper.getValue();
                     return value;
                 }));
@@ -177,8 +182,8 @@ public final class FormChoiceParameters
                 if (segments.isEmpty())
                     throw new IllegalStateException("Cannot read stored choiceParameterLinks dataPath; read the form and retry after indexing.");
                 object.addProperty("name", link.getName());
-                object.addProperty("dataPath", String.join(".", segments));
-                object.addProperty("changeMode", link.getChangeMode().getName());
+                object.addProperty(DATA_PATH, String.join(".", segments));
+                object.addProperty(CHANGE_MODE, link.getChangeMode().getName());
             }
             result.add(object);
         }

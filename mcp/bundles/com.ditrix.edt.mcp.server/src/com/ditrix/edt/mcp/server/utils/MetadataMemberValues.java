@@ -29,6 +29,12 @@ import com.google.gson.JsonObject;
 /** The three metadata member properties use the ordinary introspector/prepared-change path. */
 public final class MetadataMemberValues
 {
+    private static final String FILL_VALUE = "fillValue";
+    private static final String CHOICE_PARAMETERS = "choiceParameters";
+    private static final String VALUE = "value";
+    private static final String FIELD = "field";
+    private static final String CHANGE_MODE = "changeMode";
+
     private MetadataMemberValues() { }
 
     public static boolean isFeature(EStructuralFeature feature)
@@ -36,7 +42,7 @@ public final class MetadataMemberValues
         if (feature == null) return false;
         boolean metadata = feature.getEContainingClass().getEPackage()
             == com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.eINSTANCE;
-        return metadata && java.util.Set.of("fillValue", "choiceParameters", "choiceParameterLinks")
+        return metadata && java.util.Set.of(FILL_VALUE, CHOICE_PARAMETERS, "choiceParameterLinks")
             .contains(feature.getName());
     }
 
@@ -59,7 +65,7 @@ public final class MetadataMemberValues
             List<EObject> replacement = new ArrayList<>();
             for (Entry entry : entries)
             {
-                if ("choiceParameters".equals(property))
+                if (CHOICE_PARAMETERS.equals(property))
                 {
                     ChoiceParameter parameter = CommonFactory.eINSTANCE.createChoiceParameter();
                     parameter.setName(entry.name());
@@ -106,7 +112,7 @@ public final class MetadataMemberValues
     public static Plan prepare(MetadataScope scope, EObject target, String property, JsonElement raw)
     {
         requireOwned(target, property);
-        if ("fillValue".equals(property))
+        if (FILL_VALUE.equals(property))
         {
             MetadataValueCodec.Plan value = MetadataValueCodec.parse(raw, property,
                 ref -> MetadataValueCodec.resolve(scope, ref));
@@ -122,20 +128,20 @@ public final class MetadataMemberValues
             String path = property + '[' + entries.size() + ']';
             if (!item.isJsonObject()) throw ScalarValueCodec.bad(path, item.toString(), "Pass an object with 'name'.");
             JsonObject object = item.getAsJsonObject();
-            boolean parameter = "choiceParameters".equals(property);
+            boolean parameter = CHOICE_PARAMETERS.equals(property);
             String unknown = JsonUtils.unknownMemberError(object, path, parameter
-                ? new String[] { "name", "value" } : new String[] { "name", "field", "changeMode" });
+                ? new String[] { "name", VALUE } : new String[] { "name", FIELD, CHANGE_MODE });
             if (unknown != null) throw new IllegalArgumentException(unknown);
             // Names are free strings, including choice-form parameters and Filter./Отбор. names.
             String name = ScalarValueCodec.string(object.get("name"), path + ".name");
             if (parameter)
-                entries.add(new Entry(name, MetadataValueCodec.parse(object.get("value"), path + ".value",
+                entries.add(new Entry(name, MetadataValueCodec.parse(object.get(VALUE), path + ".value",
                     ref -> MetadataValueCodec.resolve(scope, ref)), null, null));
             else
             {
-                String requested = ScalarValueCodec.string(object.get("field"), path + ".field");
+                String requested = ScalarValueCodec.string(object.get(FIELD), path + ".field");
                 Field field = resolveField(target, requested);
-                String mode = ScalarValueCodec.string(object.get("changeMode"), path + ".changeMode");
+                String mode = ScalarValueCodec.string(object.get(CHANGE_MODE), path + ".changeMode");
                 LinkedValueChangeMode changeMode = LinkedValueChangeMode.get(mode);
                 if (changeMode == null)
                     throw ScalarValueCodec.bad(path + ".changeMode", mode, "Use Clear or DontChange.");
@@ -166,7 +172,7 @@ public final class MetadataMemberValues
     /** Same JSON shape as the writer, including empty lists. Called inside the existing read boundary. */
     public static JsonElement render(String property, Object stored)
     {
-        if ("fillValue".equals(property)) return MetadataValueCodec.render((Value)stored);
+        if (FILL_VALUE.equals(property)) return MetadataValueCodec.render((Value)stored);
         JsonArray result = new JsonArray();
         for (Object item : (List<?>)stored)
         {
@@ -174,7 +180,7 @@ public final class MetadataMemberValues
             if (item instanceof ChoiceParameter parameter)
             {
                 object.addProperty("name", parameter.getName());
-                object.add("value", MetadataValueCodec.render(parameter.getValue()));
+                object.add(VALUE, MetadataValueCodec.render(parameter.getValue()));
             }
             else
             {
@@ -182,8 +188,8 @@ public final class MetadataMemberValues
                 String address = FieldListSupport.addressOf(link.getField());
                 if (address == null) throw new IllegalStateException("Cannot read the stored choice-link field; retry after indexing.");
                 object.addProperty("name", link.getName());
-                object.addProperty("field", address);
-                object.addProperty("changeMode", link.getChangeMode().getName());
+                object.addProperty(FIELD, address);
+                object.addProperty(CHANGE_MODE, link.getChangeMode().getName());
             }
             result.add(object);
         }

@@ -78,8 +78,14 @@ final class AdoptedStateRows
         Status status = Status.UNCHECKED;
         if (state == MdPropertyState.CHECKED)
         {
-            status = baseSnap == null || !baseSnap.comparable() || !own.comparable() ? Status.UNAVAILABLE
-                : AdoptedStateSnapshots.sameAsBase(feature, own, baseSnap) ? Status.MATCH : Status.MISMATCH;
+            if (baseSnap == null || !baseSnap.comparable() || !own.comparable())
+            {
+                status = Status.UNAVAILABLE;
+            }
+            else
+            {
+                status = AdoptedStateSnapshots.sameAsBase(feature, own, baseSnap) ? Status.MATCH : Status.MISMATCH;
+            }
         }
         return new Row(name, controlled, baseText, status, false);
     }

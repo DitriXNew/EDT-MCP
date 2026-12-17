@@ -55,7 +55,7 @@ final class FieldListBatchValues
     {
         if (raw == null || !raw.isJsonArray())
         {
-            return null;
+            return null; // NOSONAR null = malformed value the parser refuses, empty = a valid empty list
         }
         List<String> fqns = new ArrayList<>();
         for (JsonElement el : raw.getAsJsonArray())
@@ -63,7 +63,7 @@ final class FieldListBatchValues
             String fqn = (el != null && el.isJsonPrimitive()) ? el.getAsString() : null;
             if (fqn == null || fqn.isEmpty())
             {
-                return null;
+                return null; // NOSONAR null = malformed value the parser refuses, empty = a valid empty list
             }
             fqns.add(fqn);
         }

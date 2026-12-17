@@ -97,7 +97,7 @@ final class ParentJobs
         {
             call.returned(e);
         }
-        catch (Error e)
+        catch (Error e) // NOSONAR record that the call returned, then rethrow the Error
         {
             // Not a reportable outcome (BoundedJob rethrows it on the calling thread), but the call has ended.
             call.returned(e);

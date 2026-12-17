@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Set;
 
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -16,6 +17,10 @@ import com.google.gson.JsonParser;
 /** Immutable, detached facts captured once at commit; no later response can overwrite this inventory. */
 public final class CommittedCloneInventory
 {
+    private static final String RESOURCES = "resources";
+    private static final String WARNING = "warning";
+    private static final String VERIFIED = "verified";
+
     private final String fqn;
     private final List<String> fqns;
     private final String objects;
@@ -27,8 +32,8 @@ public final class CommittedCloneInventory
         fqn = committed.has("fqn") ? committed.get("fqn").getAsString() : null;
         fqns = fqn == null ? List.copyOf(committed.getAsJsonObject("cloneModelHashes").keySet()) : List.of(fqn);
         objects = fqn == null ? GsonProvider.toJson(committed.getAsJsonArray("objects")) : null;
-        resources = GsonProvider.toJson(committed.getAsJsonArray("resources"));
-        warning = committed.has("warning") ? committed.get("warning").getAsString() : null;
+        resources = GsonProvider.toJson(committed.getAsJsonArray(RESOURCES));
+        warning = committed.has(WARNING) ? committed.get(WARNING).getAsString() : null;
     }
 
     public static CommittedCloneInventory capture(String committed)
@@ -43,8 +48,8 @@ public final class CommittedCloneInventory
         try
         {
             result = JsonParser.parseString(answered).getAsJsonObject();
-            if (!result.has("success") || !result.get("success").isJsonPrimitive()
-                || !result.getAsJsonPrimitive("success").isBoolean())
+            if (!result.has(ToolResult.KEY_SUCCESS) || !result.get(ToolResult.KEY_SUCCESS).isJsonPrimitive()
+                || !result.getAsJsonPrimitive(ToolResult.KEY_SUCCESS).isBoolean())
             {
                 throw new IllegalArgumentException("Missing result status");
             }
@@ -55,7 +60,7 @@ public final class CommittedCloneInventory
                 "Clone committed but its result is unreadable. Inspect the inventory before recovery.").toJson())
                 .getAsJsonObject();
         }
-        boolean error = !result.get("success").getAsBoolean();
+        boolean error = !result.get(ToolResult.KEY_SUCCESS).getAsBoolean();
         result.remove("manifestPending");
         if (fqn != null)
         {
@@ -72,17 +77,17 @@ public final class CommittedCloneInventory
             result.add("objects", JsonParser.parseString(objects));
         }
         JsonArray manifest = JsonParser.parseString(resources).getAsJsonArray();
-        if (!error && result.has("resources") && result.get("resources").isJsonArray())
+        if (!error && result.has(RESOURCES) && result.get(RESOURCES).isJsonArray())
         {
             // Keep verification observations without allowing a callback to drop or replace expected files.
             Set<String> verifiedFiles = new HashSet<>();
-            for (JsonElement observed : result.getAsJsonArray("resources"))
+            for (JsonElement observed : result.getAsJsonArray(RESOURCES))
             {
                 if (!observed.isJsonObject()) continue;
                 JsonObject verified = observed.getAsJsonObject();
-                if (verified.has("file") && verified.get("file").isJsonPrimitive() && verified.has("verified")
-                    && verified.get("verified").isJsonPrimitive() && verified.getAsJsonPrimitive("verified").isBoolean()
-                    && verified.get("verified").getAsBoolean())
+                if (verified.has("file") && verified.get("file").isJsonPrimitive() && verified.has(VERIFIED)
+                    && verified.get(VERIFIED).isJsonPrimitive() && verified.getAsJsonPrimitive(VERIFIED).isBoolean()
+                    && verified.get(VERIFIED).getAsBoolean())
                 {
                     verifiedFiles.add(verified.get("file").getAsString());
                 }
@@ -92,22 +97,22 @@ public final class CommittedCloneInventory
                 JsonObject resource = expected.getAsJsonObject();
                 if (verifiedFiles.contains(resource.get("file").getAsString()))
                 {
-                    resource.addProperty("verified", true);
+                    resource.addProperty(VERIFIED, true);
                     resource.remove("modelHash");
                     resource.remove("rlsObject");
                 }
             }
         }
-        result.add("resources", manifest);
+        result.add(RESOURCES, manifest);
         if (error)
         {
             result.remove("mutationOutcomeUnknown");
             result.addProperty("mutationCommitted", true);
             result.addProperty("persisted", false);
-            if (warning != null) result.addProperty("warning", warning);
-            String reason = result.has("error") && result.get("error").isJsonPrimitive()
-                ? result.get("error").getAsString() : "Clone verification did not complete.";
-            result.addProperty("error", reason
+            if (warning != null) result.addProperty(WARNING, warning);
+            String reason = result.has(McpKeys.ERROR) && result.get(McpKeys.ERROR).isJsonPrimitive()
+                ? result.get(McpKeys.ERROR).getAsString() : "Clone verification did not complete.";
+            result.addProperty(McpKeys.ERROR, reason
                 + " The created objects and expected files are listed in fqn/fqns and resources; inspect them "
                 + "with get_metadata_details before recovery."
                 + (reason.contains("Do not repeat confirm") ? ""

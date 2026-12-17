@@ -175,10 +175,23 @@ final class DcsTemplateChecks
         while (contents.hasNext())
         {
             EObject object = contents.next();
-            String name = object instanceof DataCompositionGroup ? ((DataCompositionGroup)object).getName()
-                : object instanceof DataCompositionTableGroup ? ((DataCompositionTableGroup)object).getName()
-                : object instanceof DataCompositionChartGroup ? ((DataCompositionChartGroup)object).getName()
-                : null;
+            String name;
+            if (object instanceof DataCompositionGroup)
+            {
+                name = ((DataCompositionGroup)object).getName();
+            }
+            else if (object instanceof DataCompositionTableGroup)
+            {
+                name = ((DataCompositionTableGroup)object).getName();
+            }
+            else if (object instanceof DataCompositionChartGroup)
+            {
+                name = ((DataCompositionChartGroup)object).getName();
+            }
+            else
+            {
+                name = null;
+            }
             if (name != null && !name.isEmpty()) result.add(name);
         }
     }

@@ -34,6 +34,8 @@ import org.eclipse.core.runtime.Status;
  */
 public final class WorkspaceProjectImport
 {
+    private static final String THE_FOLDER = "The folder "; //$NON-NLS-1$
+
     private WorkspaceProjectImport()
     {
     }
@@ -184,7 +186,7 @@ public final class WorkspaceProjectImport
         if (!isDefault && rootLocation != null && projectDir.segmentCount() > 0
             && projectDir.removeLastSegments(1).equals(rootLocation))
         {
-            return "The folder " + projectDir.toOSString() + " lies directly in the workspace folder, but the " //$NON-NLS-1$ //$NON-NLS-2$
+            return THE_FOLDER + projectDir.toOSString() + " lies directly in the workspace folder, but the " //$NON-NLS-1$
                 + "project is named '" + name + "' in .project: a project there must be named after its folder. " //$NON-NLS-1$ //$NON-NLS-2$
                 + "Move the folder out of the workspace folder, then retry."; //$NON-NLS-1$
         }
@@ -197,13 +199,13 @@ public final class WorkspaceProjectImport
             }
             if (location.isPrefixOf(projectDir))
             {
-                return "The folder " + projectDir.toOSString() + " lies inside the folder " //$NON-NLS-1$ //$NON-NLS-2$
+                return THE_FOLDER + projectDir.toOSString() + " lies inside the folder " //$NON-NLS-1$
                     + location.toOSString() + " of the workspace project '" + other.getName() //$NON-NLS-1$
                     + "'. Projects must not be nested; import a folder outside it."; //$NON-NLS-1$
             }
             if (projectDir.isPrefixOf(location))
             {
-                return "The folder " + projectDir.toOSString() + " contains the workspace project '" //$NON-NLS-1$ //$NON-NLS-2$
+                return THE_FOLDER + projectDir.toOSString() + " contains the workspace project '" //$NON-NLS-1$
                     + other.getName() + "' (" + location.toOSString() //$NON-NLS-1$
                     + "). Projects must not be nested; remove that project first (delete_project with " //$NON-NLS-1$
                     + "deleteContent=false keeps its files), then retry."; //$NON-NLS-1$
@@ -212,7 +214,7 @@ public final class WorkspaceProjectImport
         IStatus status = workspace.validateProjectLocation(root.getProject(name), isDefault ? null : projectDir);
         if (status != null && !status.isOK())
         {
-            return "The folder " + projectDir.toOSString() + " cannot be the location of project '" + name //$NON-NLS-1$ //$NON-NLS-2$
+            return THE_FOLDER + projectDir.toOSString() + " cannot be the location of project '" + name //$NON-NLS-1$
                 + "': " + status.getMessage() + ". Move the project folder elsewhere (a git clone outside the " //$NON-NLS-1$ //$NON-NLS-2$
                 + "workspace folder is fine), then retry."; //$NON-NLS-1$
         }

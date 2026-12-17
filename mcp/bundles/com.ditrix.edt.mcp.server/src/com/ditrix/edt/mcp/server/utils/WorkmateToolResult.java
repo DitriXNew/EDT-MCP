@@ -19,6 +19,8 @@ import com.ditrix.edt.mcp.server.utils.WorkmateGateway.ProgressListener;
 /** Reads tool responses and distinguishes an unknown tool from one that has already run. */
 final class WorkmateToolResult
 {
+    private static final String WORKMATE_TOOL = "Workmate tool '"; //$NON-NLS-1$
+
     private WorkmateToolResult()
     {
     }
@@ -120,12 +122,12 @@ final class WorkmateToolResult
         }
         catch (ExecutionException e)
         {
-            throw GatewayException.failedAfterDispatch("Workmate tool '" + toolName //$NON-NLS-1$
+            throw GatewayException.failedAfterDispatch(WORKMATE_TOOL + toolName
                 + "' failed after it had been invoked (" //$NON-NLS-1$
                 + WorkmateFailures.rootCauseMessage(e.getCause() == null ? e : e.getCause())
                 + "). It may already have changed this project."); //$NON-NLS-1$
         }
-        progress.onProgress("Workmate tool '" + toolName + "' returned."); //$NON-NLS-1$ //$NON-NLS-2$
+        progress.onProgress(WORKMATE_TOOL + toolName + "' returned."); //$NON-NLS-1$
         return readReturnedTool(result, toolName);
     }
 
@@ -143,7 +145,7 @@ final class WorkmateToolResult
         {
             // The tool RAN; only its answer could not be read. Reporting that as an ordinary
             // failure would advertise a retry, and this tool may have executed code.
-            throw GatewayException.failedAfterDispatch("Workmate tool '" + toolName //$NON-NLS-1$
+            throw GatewayException.failedAfterDispatch(WORKMATE_TOOL + toolName
                 + "' ran, but its result could not be read - " + e.getDetail()); //$NON-NLS-1$
         }
     }
@@ -222,13 +224,13 @@ final class WorkmateToolResult
     {
         if (result == null)
         {
-            throw GatewayException.callFailed("Workmate tool '" + toolName //$NON-NLS-1$
+            throw GatewayException.callFailed(WORKMATE_TOOL + toolName
                 + "' returned no result"); //$NON-NLS-1$
         }
         Object messages = WorkmateReflection.readField(WorkmateReflection.requirePublicField(result.getClass(), "messages"), result); //$NON-NLS-1$
         if (!(messages instanceof Collection) || ((Collection<?>)messages).isEmpty())
         {
-            throw GatewayException.callFailed("Workmate tool '" + toolName //$NON-NLS-1$
+            throw GatewayException.callFailed(WORKMATE_TOOL + toolName
                 + "' returned an empty message list"); //$NON-NLS-1$
         }
         return ((Collection<?>)messages).iterator().next();

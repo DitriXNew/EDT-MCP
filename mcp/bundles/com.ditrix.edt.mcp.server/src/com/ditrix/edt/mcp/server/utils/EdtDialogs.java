@@ -35,6 +35,10 @@ import com.google.gson.JsonObject;
 /** Observes SWT modal shells; only an explicit press may answer one. */
 public class EdtDialogs
 {
+    private static final String DIALOG_ID = "dialogId";
+    private static final String ANSWERABLE = "answerable";
+    private static final String DIALOG = "Dialog '";
+
     private static final EdtDialogs INSTANCE = new EdtDialogs();
     private static final String HUMAN_KEY = EdtDialogs.class.getName() + ".humanOnly";
     private static final String CUTOFF_KEY = EdtDialogs.class.getName() + ".cutoffNanos";
@@ -308,7 +312,7 @@ public class EdtDialogs
         }
         Entry entry = entries.computeIfAbsent(shell, ignored -> new Entry());
         JsonObject data = new JsonObject();
-        data.addProperty("dialogId", entry.id);
+        data.addProperty(DIALOG_ID, entry.id);
         var shellSnapshot = com.ditrix.edt.mcp.server.utils.ui.ShellSnapshot.read(shell);
         data.addProperty("title", shellSnapshot.title());
         Map<String, List<Button>> buttons = shellSnapshot.buttons();
@@ -318,7 +322,7 @@ public class EdtDialogs
         buttons.keySet().forEach(labels::add);
         data.add("buttons", labels);
         boolean allowed = answerable(shell, buttons, complete);
-        data.addProperty("answerable", allowed);
+        data.addProperty(ANSWERABLE, allowed);
         if (!allowed)
         {
             data.addProperty("reason", HUMAN_REASON);
@@ -331,7 +335,7 @@ public class EdtDialogs
         {
             entry = new Entry();
             entries.put(shell, entry);
-            data.addProperty("dialogId", entry.id);
+            data.addProperty(DIALOG_ID, entry.id);
         }
         entry.data = data;
         entry.cutoffNanos = shell.getData(CUTOFF_KEY) instanceof Long cutoff ? cutoff : null;
@@ -342,8 +346,8 @@ public class EdtDialogs
     {
         snapshot.set(entries.values().stream().filter(entry -> entry.data != null)
             .map(entry -> new Listed(entry.data, entry.cutoffNanos))
-            .sorted((a, b) -> a.data().get("dialogId").getAsString()
-                .compareTo(b.data().get("dialogId").getAsString())).toList());
+            .sorted((a, b) -> a.data().get(DIALOG_ID).getAsString()
+                .compareTo(b.data().get(DIALOG_ID).getAsString())).toList());
         synchronized (this)
         {
             notifyAll();
@@ -408,7 +412,7 @@ public class EdtDialogs
 
     private static boolean answerableEntry(JsonObject dialog)
     {
-        return !dialog.has("answerable") || dialog.get("answerable").getAsBoolean();
+        return !dialog.has(ANSWERABLE) || dialog.get(ANSWERABLE).getAsBoolean();
     }
 
     public String list()
@@ -437,24 +441,24 @@ public class EdtDialogs
         // Past its cutoff the dialog's question is decided and its close is queued: it has closed.
         if (shell == null || !openModal(shell) || pastCutoff(entries.get(shell).cutoffNanos))
         {
-            return ToolResult.error("Dialog '" + dialogId
+            return ToolResult.error(DIALOG + dialogId
                 + "' has closed or been replaced. Call edt_dialog with action=list again.").toJson();
         }
         capture(shell);
         if (!dialogId.equals(entries.get(shell).id))
         {
-            return ToolResult.error("Dialog '" + dialogId
+            return ToolResult.error(DIALOG + dialogId
                 + "' has changed or been replaced. Call edt_dialog with action=list again.").toJson();
         }
         Map<String, List<Button>> buttons = new LinkedHashMap<>();
         boolean complete = com.ditrix.edt.mcp.server.utils.ui.ShellSnapshot.readControls(shell, 0, new int[] {500}, new StringBuilder(), buttons);
         if (!answerable(shell, buttons, complete))
         {
-            return ToolResult.error("Dialog '" + dialogId + "': " + HUMAN_REASON + ".").toJson();
+            return ToolResult.error(DIALOG + dialogId + "': " + HUMAN_REASON + ".").toJson();
         }
         if (!questionAnswerable(shell, buttons, complete) && !isOkLabel(label))
         {
-            return ToolResult.error("Dialog '" + dialogId + "' is informational: only OK can be pressed. "
+            return ToolResult.error(DIALOG + dialogId + "' is informational: only OK can be pressed. "
                 + "Its message is in edt_dialog action=list.").toJson();
         }
         List<Button> matches = buttons.get(label);
@@ -474,7 +478,7 @@ public class EdtDialogs
         Event event = new Event();
         event.widget = matches.get(0);
         matches.get(0).notifyListeners(SWT.Selection, event);
-        return ToolResult.success().put("dialogId", dialogId).put("button", label)
+        return ToolResult.success().put(DIALOG_ID, dialogId).put("button", label)
             .put("message", "Button pressed; list again to inspect any subsequent dialog.").toJson();
     }
 

@@ -104,7 +104,7 @@ final class BaseProjectImpact
         return ofBase.ids().isEmpty() ? new AppsView(extension, List.of(), null) : ofBase;
     }
 
-    static List<String> adoptedWarnings(AdoptedView adopted, Request request, boolean unchanged)
+    static List<String> adoptedWarnings(AdoptedView adopted, Request request)
     {
         List<String> warnings = new ArrayList<>();
         if (adopted.report() == null)

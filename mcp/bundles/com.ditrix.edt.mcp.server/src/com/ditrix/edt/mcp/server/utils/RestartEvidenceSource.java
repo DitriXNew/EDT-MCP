@@ -229,7 +229,7 @@ public final class RestartEvidenceSource implements AutoCloseable
         {
             Log.warning(message, error);
         }
-        catch (RuntimeException | Error e)
+        catch (RuntimeException | Error e) // NOSONAR nothing left to report to; the caller's state transition must complete
         {
             // Nothing left to report to; the caller's state transition still has to complete.
         }

@@ -49,7 +49,7 @@ public final class ProfilingSupport
             Log.warning("ProfilingService.states is unreadable: " + reason
                 + "; profiling state is unknown.");
         }
-        return null;
+        return null; // NOSONAR tri-state: null = state unknown/unreadable
     }
 
     public static IProfilingService service()
@@ -158,7 +158,7 @@ public final class ProfilingSupport
     public static Boolean enabled(IProfilingService service, IDebugTarget target)
     {
         IProfileTarget profile = profileTarget(target);
-        if (profile == null || service == null) { return null; }
+        if (profile == null || service == null) { return null; } // NOSONAR tri-state: null = state unknown/unreadable
         for (Class<?> type = service.getClass(); type != null; type = type.getSuperclass())
         {
             try

@@ -157,7 +157,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
             : System.getProperty(key), explicitPreferences, Runtime.getRuntime().availableProcessors());
     }
 
-    static SemanticSettings from(Map<String, String> env, java.util.function.Function<String, String> property,
+    static SemanticSettings from(Map<String, String> env, java.util.function.UnaryOperator<String> property,
         Map<String, String> explicitPreferences, int cores) {
         var values = new HashMap<String, String>();
         var sources = new HashMap<String, String>();

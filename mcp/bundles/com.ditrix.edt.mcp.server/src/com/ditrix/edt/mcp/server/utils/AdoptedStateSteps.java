@@ -19,6 +19,8 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 
 final class AdoptedStateSteps
 {
+    private static final String OF = "' of "; //$NON-NLS-1$
+
     private AdoptedStateSteps() { }
 
     static final String REFUSED = "\u0000refused:"; //$NON-NLS-1$
@@ -35,22 +37,22 @@ final class AdoptedStateSteps
         Snap own = AdoptedStateSnapshots.snapshot(target, one.feature());
         if (to == from && to != MdPropertyState.CHECKED)
         {
-            return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " already has the state " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return new Step(name, from, to, false, null, "'" + name + OF + fqn + " already has the state " //$NON-NLS-1$ //$NON-NLS-2$
                 + to.getName() + ", left as it is.", false); //$NON-NLS-1$
         }
         switch (to)
         {
         case NONE:
-            return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " is now None: the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return new Step(name, from, to, false, null, "'" + name + OF + fqn + " is now None: the " //$NON-NLS-1$ //$NON-NLS-2$
                 + noneEffect(target, one.feature()) + "; EDT's writer drops the stored value (" + own.text() //$NON-NLS-1$
                 + ") from the .mdo together with the state.", true); //$NON-NLS-1$
         case CHECKED:
             return checked(one, fqn, own, base.get(name));
         case EXTENDED:
-            return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " is now Extended: the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return new Step(name, from, to, false, null, "'" + name + OF + fqn + " is now Extended: the " //$NON-NLS-1$ //$NON-NLS-2$
                 + "extension keeps a value of its own, currently " + own.text() + ".", true); //$NON-NLS-1$ //$NON-NLS-2$
         default:
-            return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " is now Notify: EDT " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return new Step(name, from, to, false, null, "'" + name + OF + fqn + " is now Notify: EDT " //$NON-NLS-1$ //$NON-NLS-2$
                 + "notifies when the base configuration's value changes; the extension's value stays " //$NON-NLS-1$
                 + own.text() + ".", true); //$NON-NLS-1$
         }
@@ -80,14 +82,14 @@ final class AdoptedStateSteps
         if (to == from)
         {
             // already Checked: only a value that drifted from the base is repaired, by copying the base's
-            return new Step(name, from, to, !same, baseSnap.value(), "'" + name + "' of " + fqn //$NON-NLS-1$ //$NON-NLS-2$
+            return new Step(name, from, to, !same, baseSnap.value(), "'" + name + OF + fqn //$NON-NLS-1$
                 + (same ? " already has the state Checked and its value (" + own.text() //$NON-NLS-1$
                     + ") is the base configuration's, left as it is." //$NON-NLS-1$
                     : " already had the state Checked but its value " + own.text() + " differed from the base " //$NON-NLS-1$ //$NON-NLS-2$
                         + "configuration's; the base value " + baseSnap.text() + " was copied into the " //$NON-NLS-1$ //$NON-NLS-2$
                         + "extension, so the control matches."), !same, baseSnap.text()); //$NON-NLS-1$
         }
-        return new Step(name, from, to, !same, baseSnap.value(), "'" + name + "' of " + fqn //$NON-NLS-1$ //$NON-NLS-2$
+        return new Step(name, from, to, !same, baseSnap.value(), "'" + name + OF + fqn //$NON-NLS-1$
             + " is now Checked" + (same ? "; its value (" + own.text() + ") already is the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "configuration's." //$NON-NLS-1$
                 : "; the base configuration's value " + baseSnap.text() + " was copied into the extension " //$NON-NLS-1$ //$NON-NLS-2$
@@ -108,11 +110,11 @@ final class AdoptedStateSteps
         }
         if (to == from)
         {
-            return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " already has the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return new Step(name, from, to, false, null, "'" + name + OF + fqn + " already has the " //$NON-NLS-1$ //$NON-NLS-2$
                 + "state Checked and its value (" + own.text() + ") is the base configuration's, left as " //$NON-NLS-1$ //$NON-NLS-2$
                 + "it is.", false, baseSnap.text()); //$NON-NLS-1$
         }
-        return new Step(name, from, to, false, null, "'" + name + "' of " + fqn + " is now Checked; its " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return new Step(name, from, to, false, null, "'" + name + OF + fqn + " is now Checked; its " //$NON-NLS-1$ //$NON-NLS-2$
             + "value (" + own.text() + ") already is the base configuration's.", true, baseSnap.text()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 

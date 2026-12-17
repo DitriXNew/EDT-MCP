@@ -55,7 +55,7 @@ final class MetadataBatchModel
         }
         catch (RuntimeException e)
         {
-            return null;
+            return null; // NOSONAR tri-state: null means "cannot tell"
         }
     }
 
@@ -64,12 +64,12 @@ final class MetadataBatchModel
         String[] parts = MetadataTypeUtils.normalizeFqn(fqn).split("\\.", -1); //$NON-NLS-1$
         if (parts.length < 2 || !MetadataNodeResolver.isValidArity(parts.length))
         {
-            return null;
+            return null; // NOSONAR tri-state: null means "cannot tell"
         }
         List<? extends com._1c.g5.v8.dt.metadata.mdclass.MdObject> tops = scope.objects(parts[0]);
         if (tops == null)
         {
-            return null; // not an object type of this root: nothing to judge by
+            return null; // NOSONAR tri-state "cannot tell": not an object type of this root
         }
         com._1c.g5.v8.dt.metadata.mdclass.MdObject top = findTop(scope, parts[0], parts[1], normalizeYo);
         if (top == null)
@@ -82,7 +82,7 @@ final class MetadataBatchModel
             org.eclipse.emf.ecore.EReference feature = MetadataNodeResolver.childFeature(type, parts[i]);
             if (feature == null)
             {
-                return null; // a kind the containment grammar does not walk
+                return null; // NOSONAR tri-state "cannot tell": a kind the containment grammar does not walk
             }
             type = feature.getEReferenceType();
         }

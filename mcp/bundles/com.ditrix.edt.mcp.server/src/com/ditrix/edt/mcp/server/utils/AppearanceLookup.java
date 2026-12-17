@@ -11,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
@@ -168,13 +169,18 @@ final class AppearanceLookup
             }
         }
         List<String> platform = status == PlatformCatalogue.Status.UNAVAILABLE ? null
-            : PlatformCatalogue.names(catalogue, n -> n.startsWith(prefix)
-                && !shadowed.contains(n.substring(prefix.length()).toLowerCase(Locale.ROOT)));
+            : PlatformCatalogue.names(catalogue, unshadowed(prefix, shadowed));
         if (platform != null)
         {
             candidates.addAll(platform);
         }
         return candidates;
+    }
+
+    /** A platform name under {@code prefix} that no configuration item of the same name shadows. */
+    private static Predicate<String> unshadowed(String prefix, Set<String> shadowed)
+    {
+        return n -> n.startsWith(prefix) && !shadowed.contains(n.substring(prefix.length()).toLowerCase(Locale.ROOT));
     }
 
     static void setTarget(EObject ref, EObject target)

@@ -11,16 +11,20 @@ import java.util.regex.Pattern;
 /** X11 window adjustment; Wayland's native windows cannot be controlled by these helpers. */
 public final class LinuxWindowController implements WindowController
 {
+    private static final String XDOTOOL = "xdotool";
+    private static final String WMCTRL = "wmctrl";
+    private static final String XPROP = "xprop";
+
     private static final Pattern MONITOR = Pattern.compile(
-        "^\\s*\\d+:\\s+(\\S+)\\s+(\\d+)/\\d+x(\\d+)/\\d+([+-]\\d+)([+-]\\d+).*$");
+        "^\\s*+\\d++:\\s++(\\S++)\\s++(\\d++)/\\d++x(\\d++)/\\d++([+-]\\d++)([+-]\\d++).*+$");
     private final WindowCommands commands;
 
     public LinuxWindowController(WindowCommands commands)
     {
         this.commands = commands;
-        commands.require("xdotool", "xdotool");
-        commands.require("wmctrl", "wmctrl");
-        commands.require("xprop", "x11-utils (or xprop)");
+        commands.require(XDOTOOL, XDOTOOL);
+        commands.require(WMCTRL, WMCTRL);
+        commands.require(XPROP, "x11-utils (or xprop)");
     }
 
     @Override public List<Screen> screens() throws Exception
@@ -47,7 +51,7 @@ public final class LinuxWindowController implements WindowController
     @Override public List<Window> windows(Set<Long> pids) throws Exception
     {
         List<Window> result = new ArrayList<>();
-        String listing = commands.checked(List.of("wmctrl", "-lp"));
+        String listing = commands.checked(List.of(WMCTRL, "-lp"));
         for (String line : listing.split("\\R"))
         {
             String[] fields = line.strip().split("\\s+", 5);
@@ -66,17 +70,17 @@ public final class LinuxWindowController implements WindowController
         String hex = "0x" + Long.toHexString(Long.parseLong(id));
         if (mode == WindowRequest.Mode.MINIMIZED)
         {
-            commands.checked(List.of("xdotool", "windowminimize", "--sync", id));
-            return commands.checked(List.of("xprop", "-id", id, "WM_STATE")).contains("Iconic");
+            commands.checked(List.of(XDOTOOL, "windowminimize", "--sync", id));
+            return commands.checked(List.of(XPROP, "-id", id, "WM_STATE")).contains("Iconic");
         }
-        commands.checked(List.of("wmctrl", "-i", "-r", hex, "-b", "remove,maximized_vert,maximized_horz"));
-        commands.checked(List.of("xdotool", "windowmove", "--sync", id, "" + screen.x(), "" + screen.y()));
-        commands.checked(List.of("wmctrl", "-i", "-r", hex, "-b", "add,maximized_vert,maximized_horz"));
+        commands.checked(List.of(WMCTRL, "-i", "-r", hex, "-b", "remove,maximized_vert,maximized_horz"));
+        commands.checked(List.of(XDOTOOL, "windowmove", "--sync", id, "" + screen.x(), "" + screen.y()));
+        commands.checked(List.of(WMCTRL, "-i", "-r", hex, "-b", "add,maximized_vert,maximized_horz"));
         long deadline = System.nanoTime() + 500_000_000;
         do
         {
-            String state = commands.checked(List.of("xprop", "-id", id, "_NET_WM_STATE"));
-            String geometry = commands.checked(List.of("xdotool", "getwindowgeometry", "--shell", id));
+            String state = commands.checked(List.of(XPROP, "-id", id, "_NET_WM_STATE"));
+            String geometry = commands.checked(List.of(XDOTOOL, "getwindowgeometry", "--shell", id));
             if (state.contains("_NET_WM_STATE_MAXIMIZED_VERT") && state.contains("_NET_WM_STATE_MAXIMIZED_HORZ")
                 && centeredOn(geometry, screen))
             {

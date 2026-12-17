@@ -23,6 +23,8 @@ import com.ditrix.edt.mcp.server.utils.Pagination;
  */
 public class GetPlatformDocumentationTool implements IMcpTool
 {
+    private static final String CONSTRUCTOR = "constructor"; //$NON-NLS-1$
+
     public static final String NAME = "get_platform_documentation"; //$NON-NLS-1$
 
     /** Category constants */
@@ -41,7 +43,7 @@ public class GetPlatformDocumentationTool implements IMcpTool
 
     /** Closed set of values accepted by the {@code memberType} filter parameter. */
     static final java.util.List<String> MEMBER_TYPE_VALUES =
-        java.util.Arrays.asList("method", "property", "constructor", "event", "all"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        java.util.Arrays.asList("method", "property", CONSTRUCTOR, "event", "all"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
     @Override
     public String getName()
@@ -71,7 +73,7 @@ public class GetPlatformDocumentationTool implements IMcpTool
                 "Filter members by name, partial match (e.g. 'Add').") //$NON-NLS-1$
             .enumProperty("memberType", //$NON-NLS-1$
                 "Filter by member kind. Default: 'all'.", //$NON-NLS-1$
-                "method", "property", "constructor", "event", "all") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+                "method", "property", CONSTRUCTOR, "event", "all") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             .stringProperty("projectName", //$NON-NLS-1$
                 "EDT project name to pin the platform version. Optional.") //$NON-NLS-1$
             .integerProperty("limit", //$NON-NLS-1$
@@ -160,7 +162,7 @@ public class GetPlatformDocumentationTool implements IMcpTool
         switch (category.toLowerCase(Locale.ROOT))
         {
             case CATEGORY_TYPE:
-                if ("constructor".equalsIgnoreCase(memberType) && memberName != null && !memberName.isBlank())
+                if (CONSTRUCTOR.equalsIgnoreCase(memberType) && memberName != null && !memberName.isBlank())
                 {
                     return ToolResult.error("Constructors have no names. Omit memberName for memberType=constructor.").toJson();
                 }

@@ -47,12 +47,26 @@ final class XdtoPropertyConstraints
         // DEFAULT the platform serializes/reads. Comparing against it (read from the EMF feature,
         // not hardcoded) rejects a one-sided range the platform would refuse, e.g. lowerBound=2
         // with the other side at its default.
-        Integer effectiveLower = newLower != null ? newLower
-            : (property.isSetLowerBound() ? Integer.valueOf(property.getLowerBound())
-                : boundDefault(property, "lowerBound")); //$NON-NLS-1$
-        Integer effectiveUpper = newUpper != null ? newUpper
-            : (property.isSetUpperBound() ? Integer.valueOf(property.getUpperBound())
-                : boundDefault(property, "upperBound")); //$NON-NLS-1$
+        Integer effectiveLower;
+        if (newLower != null)
+        {
+            effectiveLower = newLower;
+        }
+        else
+        {
+            effectiveLower = property.isSetLowerBound() ? Integer.valueOf(property.getLowerBound())
+                : boundDefault(property, "lowerBound"); //$NON-NLS-1$
+        }
+        Integer effectiveUpper;
+        if (newUpper != null)
+        {
+            effectiveUpper = newUpper;
+        }
+        else
+        {
+            effectiveUpper = property.isSetUpperBound() ? Integer.valueOf(property.getUpperBound())
+                : boundDefault(property, "upperBound"); //$NON-NLS-1$
+        }
         return validateRange(effectiveLower, effectiveUpper);
     }
 

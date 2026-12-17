@@ -27,7 +27,7 @@ public final class IpcHandshake
     public static Boolean plainTextMode(String hello) throws IOException
     {
         var value = com.google.gson.JsonParser.parseString(hello).getAsJsonObject().get("plainTextMode");
-        if (value == null) { return null; }
+        if (value == null) { return null; } // NOSONAR tri-state: null = mode not given, server default applies
         if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
         { throw new IOException("Invalid IPC plainTextMode; use -resultMode plaintext or structured."); }
         return value.getAsBoolean();
