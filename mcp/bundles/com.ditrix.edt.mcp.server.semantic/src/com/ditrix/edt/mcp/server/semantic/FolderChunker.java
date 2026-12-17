@@ -93,7 +93,8 @@ final class FolderChunker {
             if (offset < text.length()) { blocks.add(new Block(text.substring(offset), line, paragraph.end())); }
         }
         var result = new ArrayList<Block>();
-        for (int i = 0; i < blocks.size();) {
+        int i = 0;
+        while (i < blocks.size()) {
             int start = i;
             var text = new StringBuilder();
             while (i < blocks.size()) {
@@ -127,7 +128,8 @@ final class FolderChunker {
         String fence = null;
         int section = start;
         boolean listParagraph = false;
-        for (int i = start; i < lines.length; i++) {
+        int i = start;
+        while (i < lines.length) {
             var f = FENCE.matcher(lines[i]);
             if (f.matches()) {
                 listParagraph = false;
@@ -135,6 +137,7 @@ final class FolderChunker {
                 if (fence == null) { fence = marker; }
                 else if (marker.charAt(0) == fence.charAt(0) && marker.length() >= fence.length()
                     && lines[i].strip().equals(marker)) { fence = null; }
+                i++;
                 continue;
             }
             var heading = HEADING.matcher(lines[i]);
@@ -159,6 +162,7 @@ final class FolderChunker {
                 listParagraph = false;
                 if (setext) { i++; }
             }
+            i++;
         }
         markdownSection(result, ordinals, project, folder, relative, chain, lines, section, lines.length);
         return result;

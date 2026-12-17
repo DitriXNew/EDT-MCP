@@ -145,7 +145,8 @@ final class GitInit
      */
     static void checkInitGrammar(List<String> args) throws GitCommand.CommandRejectedException
     {
-        for (int i = 0; i < args.size(); i++)
+        int i = 0;
+        while (i < args.size())
         {
             String token = args.get(i);
             if (INITIAL_BRANCH_OPTION.equals(token))
@@ -161,6 +162,7 @@ final class GitInit
             {
                 i = checkShortOption(token, args, i);
             }
+            i++;
         }
     }
 

@@ -460,7 +460,8 @@ final class SidecarStore {
                 Files.createDirectories(path.getParent());
                 try (var out = Files.newOutputStream(path, StandardOpenOption.CREATE_NEW)) {
                     byte[] buffer = new byte[65536];
-                    for (long remaining = size; remaining > 0;) {
+                    long remaining = size;
+                    while (remaining > 0) {
                         ModelStore.checkCancelled(cancelled);
                         int n = input.read(buffer, 0, (int)Math.min(remaining, buffer.length));
                         if (n < 0) { throw new EOFException("Truncated archive entry: " + name); }

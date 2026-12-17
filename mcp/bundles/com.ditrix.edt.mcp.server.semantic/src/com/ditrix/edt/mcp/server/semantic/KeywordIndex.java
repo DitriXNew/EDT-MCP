@@ -901,12 +901,13 @@ final class KeywordIndex
     static int suffixPrefix(String a, String b) {
         if (a.isEmpty() || b.isEmpty()) { return 0; }
         int[] fail = new int[b.length()];
-        for (int i = 1, k = 0; i < b.length(); i++) {
+        int k = 0;
+        for (int i = 1; i < b.length(); i++) {
             while (k > 0 && b.charAt(i) != b.charAt(k)) { k = fail[k - 1]; }
             if (b.charAt(i) == b.charAt(k)) { k++; }
             fail[i] = k;
         }
-        int k = 0;
+        k = 0;
         for (int i = 0; i < a.length(); i++) {
             while (k > 0 && (k == b.length() || a.charAt(i) != b.charAt(k))) { k = fail[k - 1]; }
             if (a.charAt(i) == b.charAt(k)) { k++; }
