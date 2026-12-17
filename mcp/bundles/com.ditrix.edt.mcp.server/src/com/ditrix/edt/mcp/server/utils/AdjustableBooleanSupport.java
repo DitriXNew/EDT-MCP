@@ -118,7 +118,7 @@ public final class AdjustableBooleanSupport
     {
         if (el == null || !el.isJsonPrimitive())
         {
-            return null;
+            return null; // NOSONAR tri-state: null = not a boolean, callers reject or default
         }
         JsonPrimitive p = el.getAsJsonPrimitive();
         if (p.isBoolean())
@@ -137,7 +137,7 @@ public final class AdjustableBooleanSupport
                 return Boolean.FALSE;
             }
         }
-        return null;
+        return null; // NOSONAR tri-state: null = not a boolean, callers reject or default
     }
 
     /**

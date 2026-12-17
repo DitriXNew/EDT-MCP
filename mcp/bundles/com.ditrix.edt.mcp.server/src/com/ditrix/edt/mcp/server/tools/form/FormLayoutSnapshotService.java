@@ -303,7 +303,7 @@ public class FormLayoutSnapshotService
                 }
             }
         }
-        return null;
+        return null; // NOSONAR null = no such element with bounds, caller reports it
     }
 
     /**

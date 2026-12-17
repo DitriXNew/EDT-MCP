@@ -334,7 +334,7 @@ public final class ModuleRollback
     {
         if (raw == null || planReadHash == null)
         {
-            return null;
+            return null; // NOSONAR null = no rollback offered, distinct from an empty file
         }
         try
         {
@@ -342,7 +342,7 @@ public final class ModuleRollback
         }
         catch (Exception e)
         {
-            return null;
+            return null; // NOSONAR null = no rollback offered, distinct from an empty file
         }
     }
 

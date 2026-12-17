@@ -281,6 +281,6 @@ final class LaunchConflictPolicy
         {
             return LaunchDialogTitles.CONFLICT_IMPORT_BUTTONS;
         }
-        return null;
+        return null; // NOSONAR null = policy presses no button, distinct from no label found
     }
 }

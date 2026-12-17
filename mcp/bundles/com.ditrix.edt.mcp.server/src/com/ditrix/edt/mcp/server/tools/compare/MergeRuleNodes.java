@@ -54,7 +54,7 @@ final class MergeRuleNodes
     {
         if (node == null)
         {
-            return null;
+            return null; // NOSONAR null = no such node, empty = the node offers no rule
         }
         List<String> literals = new ArrayList<>();
         for (MergeRule rule : available)

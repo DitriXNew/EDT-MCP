@@ -435,7 +435,7 @@ public final class ProjectStateChecker
         {
             Log.info("Cannot read whether EDT has started project '" + project.getName() //$NON-NLS-1$
                 + "': " + e); //$NON-NLS-1$
-            return null;
+            return null; // NOSONAR tri-state: null = cannot be told, never false
         }
     }
 

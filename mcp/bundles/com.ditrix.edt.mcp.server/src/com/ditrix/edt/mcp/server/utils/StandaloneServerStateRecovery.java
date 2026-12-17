@@ -3700,14 +3700,14 @@ public final class StandaloneServerStateRecovery
             }
             if (!(launch instanceof ILaunch))
             {
-                return null;
+                return null; // NOSONAR tri-state: null = cannot be determined, do not touch it
             }
             return Boolean.valueOf(!((ILaunch)launch).isTerminated());
         }
         catch (Throwable t) // NOSONAR deliberate catch-all at a reflective boundary
         {
             Log.error("Standalone server: IServer.getLaunch() refl failed", t); //$NON-NLS-1$
-            return null;
+            return null; // NOSONAR tri-state: null = cannot be determined, do not touch it
         }
     }
 

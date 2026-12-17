@@ -249,7 +249,7 @@ public final class MetadataBatchVirtualState
         {
             if (Boolean.TRUE.equals(overlay.get(recordKey(owner, normalizeYo))))
             {
-                return null;
+                return null; // NOSONAR tri-state: null = cannot be told, the step decides
             }
         }
         return modelHas(fqn, normalizeYo);
