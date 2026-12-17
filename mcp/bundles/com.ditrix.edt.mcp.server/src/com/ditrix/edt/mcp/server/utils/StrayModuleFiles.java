@@ -10,13 +10,16 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
-import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IResourceProxy;
+import org.eclipse.core.resources.IResourceProxyVisitor;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
+import org.eclipse.core.runtime.OperationCanceledException;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
@@ -25,7 +28,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
  * {@code .qwen/tmp/}. EDT takes every .bsl of a project for a configuration module, and its export
  * logs an ExportException for each one it cannot attach to an object.
  * <p>
- * Cheap at any scale: walks the workspace resource tree, never descends into {@code src/} or into
+ * Cheap at any scale: visits resource proxies of the workspace tree, never descends into {@code src/} or into
  * a module root of another top-level folder ({@link BslModuleFiles#resolveModuleFile} accepts those,
  * #649), and stops after {@link #MAX_VISITED} resources. Never throws: a scan that cannot read the
  * tree reports nothing.
@@ -44,7 +47,7 @@ public final class StrayModuleFiles
     /** How many resources a project scan visits at most. */
     static final int MAX_VISITED = 20_000;
 
-    private static final String BSL_EXTENSION = "bsl"; //$NON-NLS-1$
+    private static final String BSL_SUFFIX = ".bsl"; //$NON-NLS-1$
     private static final String CONFIGURATION_FOLDER = "Configuration"; //$NON-NLS-1$
     private static final String GIT_FOLDER = ".git"; //$NON-NLS-1$
 
@@ -136,7 +139,11 @@ public final class StrayModuleFiles
         Walk walk = new Walk();
         try
         {
-            walk.visit(project, 0);
+            project.accept(walk, IResource.NONE);
+        }
+        catch (OperationCanceledException e)
+        {
+            walk.cut = true; // the walk stopped itself at its bound
         }
         catch (CoreException e)
         {
@@ -181,42 +188,41 @@ public final class StrayModuleFiles
             .toString();
     }
 
-    /** One bounded walk of a project's resource tree. */
-    private static final class Walk
+    /** One bounded walk: proxies come one at a time, so the bound also stops the enumeration of a wide folder. */
+    private static final class Walk implements IResourceProxyVisitor
     {
         private final List<String> paths = new ArrayList<>();
         private int total;
         private int visited;
         private boolean cut;
 
-        void visit(IContainer container, int depth) throws CoreException
+        @Override
+        public boolean visit(IResourceProxy proxy)
         {
-            for (IResource member : container.members())
+            if (proxy.getType() == IResource.PROJECT)
             {
-                if (++visited > MAX_VISITED)
-                {
-                    cut = true;
-                    return;
-                }
-                if (member.getType() == IResource.FILE)
-                {
-                    file(member);
-                }
-                else if (member instanceof IContainer folder && descends(member, depth))
-                {
-                    visit(folder, depth + 1);
-                    if (cut)
-                    {
-                        return;
-                    }
-                }
+                return true;
             }
+            if (++visited > MAX_VISITED)
+            {
+                throw new OperationCanceledException();
+            }
+            if (proxy.getType() == IResource.FILE)
+            {
+                file(proxy);
+                return false;
+            }
+            return descends(projectRelative(proxy));
         }
 
-        private void file(IResource file)
+        private void file(IResourceProxy proxy)
         {
-            IPath path = file.getProjectRelativePath();
-            if (BSL_EXTENSION.equalsIgnoreCase(file.getFileExtension()) && isStray(path))
+            if (!proxy.getName().toLowerCase(Locale.ROOT).endsWith(BSL_SUFFIX))
+            {
+                return;
+            }
+            IPath path = projectRelative(proxy);
+            if (isStray(path))
             {
                 total++;
                 if (paths.size() < MAX_LISTED)
@@ -226,14 +232,19 @@ public final class StrayModuleFiles
             }
         }
 
-        private static boolean descends(IResource folder, int depth)
+        private static IPath projectRelative(IResourceProxy proxy)
         {
-            String name = folder.getName();
-            if (depth == 0)
+            return proxy.requestFullPath().removeFirstSegments(1).makeRelative();
+        }
+
+        private static boolean descends(IPath folder)
+        {
+            String name = folder.lastSegment();
+            if (folder.segmentCount() == 1)
             {
                 return !BslModuleUtils.SOURCE_FOLDER.equals(name) && !GIT_FOLDER.equals(name);
             }
-            return depth != 1 || !isModuleRoot(name);
+            return folder.segmentCount() != 2 || !isModuleRoot(name);
         }
     }
 }

@@ -11,18 +11,22 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
-import org.eclipse.core.resources.IFile;
-import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IResourceProxy;
+import org.eclipse.core.resources.IResourceProxyVisitor;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.Path;
 import org.junit.Test;
@@ -35,42 +39,67 @@ import com.google.gson.JsonParser;
 /** .bsl files outside the source folder (#1344): found cheaply, listed bounded, legitimate roots respected. */
 public class StrayModuleFilesTest
 {
-    private IProject project(IResource... members) throws CoreException
+    /** A resource of the fake tree: a folder has children, produced one at a time, and a file has none. */
+    private record Node(String path, Iterable<Node> children)
+    {
+    }
+
+    private final List<String> visited = new ArrayList<>();
+
+    private static Node folder(String path, Node... members)
+    {
+        return new Node(path, List.of(members));
+    }
+
+    private static Node file(String path)
+    {
+        return new Node(path, null);
+    }
+
+    /** A project whose accept() walks the nodes as the platform does: depth first, one proxy at a time. */
+    private IProject project(Node... members) throws CoreException
     {
         IProject project = mock(IProject.class);
         when(project.getName()).thenReturn("P");
-        when(project.members()).thenReturn(members);
+        doAnswer(call -> {
+            walk(new Node("", List.of(members)), call.getArgument(0));
+            return null;
+        }).when(project).accept(any(IResourceProxyVisitor.class), anyInt());
         return project;
     }
 
-    private static IFolder folder(String path, IResource... members) throws CoreException
+    private void walk(Node node, IResourceProxyVisitor visitor) throws CoreException
     {
-        IFolder folder = mock(IFolder.class);
-        when(folder.getType()).thenReturn(IResource.FOLDER);
-        when(folder.getName()).thenReturn(new Path(path).lastSegment());
-        when(folder.getProjectRelativePath()).thenReturn(new Path(path));
-        when(folder.members()).thenReturn(members);
-        return folder;
+        visited.add(node.path());
+        int type = node.path().isEmpty() ? IResource.PROJECT : node.children() == null ? IResource.FILE : IResource.FOLDER;
+        if (visitor.visit(proxy(node.path(), type)) && node.children() != null)
+        {
+            for (Node child : node.children())
+            {
+                walk(child, visitor);
+            }
+        }
     }
 
-    private static IFile file(String path)
+    private static IResourceProxy proxy(String path, int type)
     {
-        IFile file = mock(IFile.class);
-        Path p = new Path(path);
-        when(file.getType()).thenReturn(IResource.FILE);
-        when(file.getName()).thenReturn(p.lastSegment());
-        when(file.getFileExtension()).thenReturn(p.getFileExtension());
-        when(file.getProjectRelativePath()).thenReturn(p);
-        return file;
+        Path full = new Path("/P/" + path);
+        return (IResourceProxy)Proxy.newProxyInstance(StrayModuleFilesTest.class.getClassLoader(),
+            new Class<?>[] { IResourceProxy.class }, (self, method, args) -> switch (method.getName())
+            {
+            case "getType" -> type;
+            case "getName" -> full.lastSegment();
+            case "requestFullPath" -> full;
+            default -> throw new UnsupportedOperationException(method.getName());
+            });
     }
 
     @Test
     public void aProjectWithModulesOnlyUnderSrcHasNoFindingAndSrcIsNotWalked() throws CoreException
     {
-        IFolder src = folder("src");
-        IProject project = project(src, folder("DT-INF", file("DT-INF/PROJECT.PMF")), file(".project"));
+        IProject project = project(folder("src", file("src/x.bsl")), folder("DT-INF", file("DT-INF/PROJECT.PMF")), file(".project"));
         assertNull(StrayModuleFiles.scan(project));
-        verify(src, never()).members();
+        assertFalse(visited.contains("src/x.bsl"));
         String json = ToolResult.success().put("action", "preview").toJson();
         assertSame(json, StrayModuleFiles.withFindings(json, List.of()));
     }
@@ -91,13 +120,12 @@ public class StrayModuleFilesTest
     public void aModuleUnderAnotherTopLevelSourceRootIsLegitimate() throws CoreException
     {
         // BslModuleFiles.resolveModuleFile accepts a module path under any top-level folder (#649).
-        IFolder commonModules = folder("alt/CommonModules");
-        IProject project = project(folder("alt", commonModules,
+        IProject project = project(folder("alt", folder("alt/CommonModules", file("alt/CommonModules/x.bsl")),
             folder("alt/Configuration", file("alt/Configuration/ManagedApplicationModule.bsl")),
             file("alt/loose.bsl")));
         StrayModuleFiles.Finding finding = StrayModuleFiles.scan(project);
         assertEquals(List.of("alt/loose.bsl"), finding.paths());
-        verify(commonModules, never()).members();
+        assertFalse(visited.contains("alt/CommonModules/x.bsl"));
         assertTrue(StrayModuleFiles.isStray(new Path("drafts/tmp/x.bsl")));
         assertFalse(StrayModuleFiles.isStray(new Path("alt/ExternalDataProcessors/E/ObjectModule.bsl")));
         assertFalse(StrayModuleFiles.isStray(new Path("src/CommonModules/M/Module.bsl")));
@@ -106,12 +134,12 @@ public class StrayModuleFilesTest
     @Test
     public void theListIsCappedAndTheTotalCountsEveryFile() throws CoreException
     {
-        List<IResource> files = new ArrayList<>();
+        List<Node> files = new ArrayList<>();
         for (int i = 0; i < StrayModuleFiles.MAX_LISTED + 5; i++)
         {
             files.add(file("drafts/d" + i + ".bsl"));
         }
-        IProject project = project(folder("drafts", files.toArray(new IResource[0])));
+        IProject project = project(folder("drafts", files.toArray(new Node[0])));
         StrayModuleFiles.Finding finding = StrayModuleFiles.scan(project);
         assertEquals(StrayModuleFiles.MAX_LISTED + 5, finding.total());
         assertEquals(StrayModuleFiles.MAX_LISTED, finding.paths().size());
@@ -122,11 +150,11 @@ public class StrayModuleFilesTest
     @Test
     public void theWalkStopsAtItsBound() throws CoreException
     {
-        IResource[] many = new IResource[StrayModuleFiles.MAX_VISITED + 10];
-        IFile plain = file("big/a.txt");
-        java.util.Arrays.fill(many, plain);
-        many[0] = file("big/x.bsl");
-        StrayModuleFiles.Finding finding = StrayModuleFiles.scan(project(folder("big", many)));
+        // An endless folder: only a walk that stops during the enumeration returns at all.
+        Iterable<Node> endless = () -> Stream.concat(Stream.of(file("big/x.bsl")),
+            Stream.generate(() -> file("big/a.txt"))).iterator();
+        StrayModuleFiles.Finding finding = StrayModuleFiles.scan(project(new Node("big", endless)));
+        assertEquals("the project, then the bound and the one past it", StrayModuleFiles.MAX_VISITED + 2, visited.size());
         assertFalse(finding.complete());
         assertTrue(StrayModuleFiles.warning(List.of(finding)).startsWith("At least 1 .bsl file lies"));
     }
@@ -135,7 +163,8 @@ public class StrayModuleFilesTest
     public void anUnreadableTreeReportsNothing() throws CoreException
     {
         IProject project = mock(IProject.class);
-        when(project.members()).thenThrow(new CoreException(org.eclipse.core.runtime.Status.CANCEL_STATUS));
+        doThrow(new CoreException(org.eclipse.core.runtime.Status.CANCEL_STATUS)).when(project)
+            .accept(any(IResourceProxyVisitor.class), anyInt());
         assertNull(StrayModuleFiles.scan(project));
     }
 

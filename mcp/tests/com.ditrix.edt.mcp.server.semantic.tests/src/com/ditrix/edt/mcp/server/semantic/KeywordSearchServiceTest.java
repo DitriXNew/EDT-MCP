@@ -127,6 +127,8 @@ public class KeywordSearchServiceTest
             String hash = MethodExtractor.hash(source);
             return new ModuleFingerprint(hash, hash, "");
         }
+        /** One permit per indexing pass that took its lease. */
+        final java.util.concurrent.Semaphore passStarted = new java.util.concurrent.Semaphore(0);
         volatile String busy;
         @Override public String busyReason() { return busy; }
         public Kind kind() { return Kind.HEADLESS; }
@@ -134,6 +136,7 @@ public class KeywordSearchServiceTest
         public Registration acquireLease(Duration d, Runnable r) {
             expiry = r;
             leased.incrementAndGet();
+            passStarted.release();
             leaseOwner = Thread.currentThread();
             leases.incrementAndGet();
             return () -> {
@@ -164,12 +167,7 @@ public class KeywordSearchServiceTest
         }
     }
 
-    private static void awaitPasses(Host host, int passes) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-        while (host.leased.get() < passes && System.nanoTime() < deadline) { Thread.sleep(20); }
-    }
-
-    @Test public void automaticRefreshWaitsForABusyHostOnlyUpToTheBound() throws Exception {
+    @Test(timeout = 120_000) public void automaticRefreshWaitsForABusyHostOnlyUpToTheBound() throws Exception {
         var host = new Host(false);
         host.family = List.of("base");
         host.methodModules = 1;
@@ -188,7 +186,8 @@ public class KeywordSearchServiceTest
             assertNull(service.status().jobId());
             clock.addAndGet(RefreshDeferral.MAX_MS);
             service.refreshChanged();
-            awaitPasses(host, 2);
+            // Signalled by the pass itself; the method's own JUnit timeout is the only clock.
+            host.passStarted.acquire(2);
             assertEquals("The bound is reached: the refresh runs although EDT is still busy", 2, host.leased.get());
         }
     }
