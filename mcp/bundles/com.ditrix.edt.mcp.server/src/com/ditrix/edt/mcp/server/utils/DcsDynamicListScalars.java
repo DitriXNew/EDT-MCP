@@ -141,7 +141,7 @@ final class DcsDynamicListScalars
             if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
             {
                 valueError = MEMBER + path + "." + member + "' must be true or false."; //$NON-NLS-1$ //$NON-NLS-2$
-                return null; // NOSONAR null = invalid value, valueError holds the message
+                return Boolean.FALSE; // the caller reads valueError and discards the result
             }
             valueError = null;
             return Boolean.valueOf(value.getAsBoolean());

@@ -344,7 +344,7 @@ public class RestartJobFailureSignal implements AutoCloseable
             IDtProjectManager manager = activator == null ? null : activator.getDtProjectManager();
             if (manager == null)
             {
-                return null; // NOSONAR null = roots unreadable, callers count the job
+                return null; // NOSONAR null = dependents unreadable, callers count the job
             }
             List<String> names = new ArrayList<>();
             for (IDtProject dependent : manager.getDependentProjects(root))

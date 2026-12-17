@@ -84,7 +84,9 @@ public final class ProjectLifecycle
 
         /**
          * Whether EDT's restart queue holds a request for this project itself - no base, no job scan. The one
-         * restart fact cheap enough for the UI thread (see {@link ProjectLifecycle#readOnUiThread}).
+         * restart fact cheap enough for the UI thread (see {@link ProjectLifecycle#readOnUiThread}). FALSE when it
+         * cannot be told: the caller treats that like "not queued" and reads the unknown state from
+         * {@code anyUnderway}.
          */
         Boolean ownRestartQueued(IProject project);
 
@@ -836,7 +838,7 @@ public final class ProjectLifecycle
                 activator == null ? null : activator.getDtProjectLifecycleBootstrap();
             if (manager == null || bootstrap == null)
             {
-                return null; // NOSONAR tri-state: null = cannot be told
+                return Boolean.FALSE;
             }
             try
             {
@@ -844,7 +846,7 @@ public final class ProjectLifecycle
             }
             catch (RuntimeException e)
             {
-                return null; // NOSONAR tri-state: null = cannot be told
+                return Boolean.FALSE;
             }
         }
 
