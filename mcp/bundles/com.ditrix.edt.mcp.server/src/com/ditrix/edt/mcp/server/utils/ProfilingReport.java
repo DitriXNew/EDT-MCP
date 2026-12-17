@@ -405,10 +405,15 @@ public final class ProfilingReport
                 : MarkdownUtils.tableHeader(MODULE, PURE_MS, "Inclusive line sum ms (may double-count)", "Line calls (sum, not method invocations)"));
         for (Rollup row : page(rows, 0, top))
         {
-            out.append(byMethod
-                ? MarkdownUtils.tableRow(row.module(), row.method(), number(row.pure()), number(row.time()),
-                    row.invocations() < 0 ? "n/a" : text(row.invocations()), text(row.lineCalls()))
-                : MarkdownUtils.tableRow(row.module(), number(row.pure()), number(row.time()), text(row.lineCalls())));
+            if (byMethod)
+            {
+                out.append(MarkdownUtils.tableRow(row.module(), row.method(), number(row.pure()), number(row.time()),
+                    row.invocations() < 0 ? "n/a" : text(row.invocations()), text(row.lineCalls()))); //$NON-NLS-1$
+            }
+            else
+            {
+                out.append(MarkdownUtils.tableRow(row.module(), number(row.pure()), number(row.time()), text(row.lineCalls())));
+            }
         }
         out.append('\n');
         if (byMethod)
@@ -436,8 +441,21 @@ public final class ProfilingReport
 
     public static String change(double base, double compared)
     {
-        return number(compared - base) + " ms (" + (base == 0 ? (compared == 0 ? "0.00%" : "n/a; base is zero")
-            : percentage((compared - base) * 100 / base) + "%") + ")";
+        String delta = number(compared - base);
+        String relative;
+        if (base != 0)
+        {
+            relative = percentage((compared - base) * 100 / base) + "%"; //$NON-NLS-1$
+        }
+        else if (compared == 0)
+        {
+            relative = "0.00%"; //$NON-NLS-1$
+        }
+        else
+        {
+            relative = "n/a; base is zero"; //$NON-NLS-1$
+        }
+        return delta + " ms (" + relative + ")"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     public static String compare(IProfilingResult base, IProfilingResult compared, ICompareResult comparison,

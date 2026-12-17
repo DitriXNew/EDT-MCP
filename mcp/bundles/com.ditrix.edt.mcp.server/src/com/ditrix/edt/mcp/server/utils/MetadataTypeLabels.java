@@ -63,13 +63,29 @@ public final class MetadataTypeLabels
 
     private static String numberType(String name, AdoptedPropertyRouter.Qualifiers q)
     {
-        return q.numberPrecision == null ? name : name + "(" + q.numberPrecision + ", " //$NON-NLS-1$ //$NON-NLS-2$
+        if (q.numberPrecision == null)
+        {
+            return name;
+        }
+        return name + "(" + q.numberPrecision + ", " //$NON-NLS-1$ //$NON-NLS-2$
             + q.numberScale + (Boolean.TRUE.equals(q.numberNonNegative) ? ", Nonnegative)" : ", Signed)"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static String formatLength(int length, boolean fixed, boolean omitUnlimitedVariable)
     {
-        return "(" + (length == 0 ? "unlimited" : Integer.toString(length))
-            + (fixed ? ", Fixed" : length == 0 && omitUnlimitedVariable ? "" : ", Variable") + ")";
+        String kind;
+        if (fixed)
+        {
+            kind = ", Fixed"; //$NON-NLS-1$
+        }
+        else if (length == 0 && omitUnlimitedVariable)
+        {
+            kind = ""; //$NON-NLS-1$
+        }
+        else
+        {
+            kind = ", Variable"; //$NON-NLS-1$
+        }
+        return "(" + (length == 0 ? "unlimited" : Integer.toString(length)) + kind + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 }

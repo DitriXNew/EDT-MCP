@@ -359,12 +359,23 @@ public final class InfobaseRegistration
     {
         public String message()
         {
+            String advice;
+            if (registrationRemoved)
+            {
+                advice = "."; //$NON-NLS-1$
+            }
+            else if (credentialsRemoved)
+            {
+                advice = ". Launcher removal could not be verified; inspect the launcher and retry delete_infobase with its registrationId and infobaseName if still present."; //$NON-NLS-1$
+            }
+            else
+            {
+                advice = ". Fix secure storage and retry delete_infobase with the returned registrationId and infobaseName; pending cleanup remains available in this EDT session even if the launcher entry disappeared."; //$NON-NLS-1$
+            }
             return "Rollback: project association " + outcome(associationRemoved) //$NON-NLS-1$
                 + ", launcher registration " + outcome(registrationRemoved) //$NON-NLS-1$
                 + ", connection credentials " + outcome(credentialsRemoved) //$NON-NLS-1$
-                + (registrationRemoved ? "." : credentialsRemoved //$NON-NLS-1$
-                    ? ". Launcher removal could not be verified; inspect the launcher and retry delete_infobase with its registrationId and infobaseName if still present." //$NON-NLS-1$
-                    : ". Fix secure storage and retry delete_infobase with the returned registrationId and infobaseName; pending cleanup remains available in this EDT session even if the launcher entry disappeared.") //$NON-NLS-1$
+                + advice
                 + " The existing database is untouched."; //$NON-NLS-1$
         }
 

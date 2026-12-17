@@ -99,7 +99,8 @@ public final class LaunchConflictWatches
         }
         // Every window named itself and none matched: only an unreadable dialog (or one quoting no
         // server at all) is still unattributable, and then everyone hears it rather than nobody.
-        return LaunchPortIdentity.quotedSegments(detail == null ? "" : detail).isEmpty() //$NON-NLS-1$
+        String dialogText = detail == null ? "" : detail; //$NON-NLS-1$
+        return LaunchPortIdentity.quotedSegments(dialogText).isEmpty()
             ? new ArrayList<>(LaunchUpdateDialogAutoConfirmer.CONFLICT_WATCHES) : new ArrayList<>();
     }
 

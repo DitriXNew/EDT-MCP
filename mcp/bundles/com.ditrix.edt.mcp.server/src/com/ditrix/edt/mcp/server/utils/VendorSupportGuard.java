@@ -153,9 +153,23 @@ public final class VendorSupportGuard
      */
     public static String refusalForFqn(MetadataScope scope, String normFqn, Intent intent)
     {
-        String verb = intent == Intent.CREATE ? "created" //$NON-NLS-1$
-            : intent == Intent.DELETE ? "deleted" //$NON-NLS-1$
-            : intent == Intent.RENAME ? "renamed" : "changed"; //$NON-NLS-1$ //$NON-NLS-2$
+        String verb;
+        if (intent == Intent.CREATE)
+        {
+            verb = "created"; //$NON-NLS-1$
+        }
+        else if (intent == Intent.DELETE)
+        {
+            verb = "deleted"; //$NON-NLS-1$
+        }
+        else if (intent == Intent.RENAME)
+        {
+            verb = "renamed"; //$NON-NLS-1$
+        }
+        else
+        {
+            verb = "changed"; //$NON-NLS-1$
+        }
         return refusalForFqn(scope, normFqn, intent, verb);
     }
 
@@ -253,9 +267,19 @@ public final class VendorSupportGuard
         return inModelRead(project, projectRelativePath, verb, () -> {
             Configuration configuration = scope.configuration();
             String ownerFqn = moduleOwnerFqn(projectRelativePath);
-            EObject owner = ownerFqn == null ? null
-                : CONFIGURATION.equals(ownerFqn) ? configuration
-                    : MetadataNodeResolver.resolveAddress(scope, ownerFqn, YO_FALLBACK);
+            EObject owner;
+            if (ownerFqn == null)
+            {
+                owner = null;
+            }
+            else if (CONFIGURATION.equals(ownerFqn))
+            {
+                owner = configuration;
+            }
+            else
+            {
+                owner = MetadataNodeResolver.resolveAddress(scope, ownerFqn, YO_FALLBACK);
+            }
             String label = ownerFqn;
             if (owner == null || owner == configuration)
             {
@@ -716,9 +740,12 @@ public final class VendorSupportGuard
             String owner = commandInterface.ownerFqn();
             EObject object = CONFIGURATION.equals(owner) ? scope.configuration()
                 : MetadataNodeResolver.resolveAddress(scope, owner, YO_FALLBACK);
-            return object == null ? null
-                : new Target(object, CONFIGURATION.equals(owner) ? configurationLabel(scope.configuration())
-                    : owner, false);
+            if (object == null)
+            {
+                return null;
+            }
+            return new Target(object, CONFIGURATION.equals(owner) ? configurationLabel(scope.configuration()) : owner,
+                false);
         }
         if (intent == Intent.MODIFY && ConfigurationRoot.isAddress(normFqn))
         {

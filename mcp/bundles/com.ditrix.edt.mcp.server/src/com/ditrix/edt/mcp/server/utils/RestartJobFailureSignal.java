@@ -585,8 +585,19 @@ public class RestartJobFailureSignal implements AutoCloseable
         if (failedRestart && relevant(projects))
         {
             failed.countDown();
-            String outcome = result.getSeverity() == IStatus.CANCEL ? "was cancelled" //$NON-NLS-1$
-                : result.getSeverity() == IStatus.ERROR ? "failed" : "did not complete"; //$NON-NLS-1$ //$NON-NLS-2$
+            String outcome;
+            if (result.getSeverity() == IStatus.CANCEL)
+            {
+                outcome = "was cancelled"; //$NON-NLS-1$
+            }
+            else if (result.getSeverity() == IStatus.ERROR)
+            {
+                outcome = "failed"; //$NON-NLS-1$
+            }
+            else
+            {
+                outcome = "did not complete"; //$NON-NLS-1$
+            }
             Log.warning("EDT project services restart " + outcome //$NON-NLS-1$
                 + ": " + describe(result)); //$NON-NLS-1$
         }

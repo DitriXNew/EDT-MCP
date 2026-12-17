@@ -120,8 +120,16 @@ final class SpreadsheetCellWriter
             addTextLanguage(codes, settings.getCurrentLanguage());
         }
         String current = settings == null ? null : settings.getCurrentLanguage();
-        return new TextLanguages(codes,
-            codes.contains(current) ? current : codes.isEmpty() ? null : codes.iterator().next());
+        String selected;
+        if (codes.contains(current))
+        {
+            selected = current;
+        }
+        else
+        {
+            selected = codes.isEmpty() ? null : codes.iterator().next();
+        }
+        return new TextLanguages(codes, selected);
     }
 
     private static void addTextLanguage(Set<String> codes, String code)

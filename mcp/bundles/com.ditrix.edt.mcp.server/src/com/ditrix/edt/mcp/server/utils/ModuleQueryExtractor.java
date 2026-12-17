@@ -104,8 +104,15 @@ public final class ModuleQueryExtractor
             var select = SELECT.matcher(query.stripLeading());
             if (!select.find()) continue;
             boolean adjacent = nodes.stream().filter(n -> n.getText().startsWith("\"")).count() > 1;
-            String reason = adjacent || concatenated(literal) ? "dynamic"
-                : hasStructure(query.stripLeading().substring(select.end())) ? null : "no query structure";
+            String reason;
+            if (adjacent || concatenated(literal))
+            {
+                reason = "dynamic"; //$NON-NLS-1$
+            }
+            else
+            {
+                reason = hasStructure(query.stripLeading().substring(select.end())) ? null : "no query structure"; //$NON-NLS-1$
+            }
             Method method = EcoreUtil2.getContainerOfType(literal, Method.class);
             result.add(new Literal(method == null ? null : method.getName(), nodes.get(0).getOffset(),
                 source, query, text, reason));

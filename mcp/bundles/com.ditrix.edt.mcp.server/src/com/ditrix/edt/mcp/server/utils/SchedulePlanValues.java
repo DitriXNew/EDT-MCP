@@ -87,8 +87,14 @@ final class SchedulePlanValues
         if (el.isJsonPrimitive())
         {
             JsonPrimitive primitive = el.getAsJsonPrimitive();
-            parsed = primitive.isNumber() ? exactInt(primitive.getAsBigDecimal())
-                : primitive.isString() ? stringInt(primitive.getAsString()) : null;
+            if (primitive.isNumber())
+            {
+                parsed = exactInt(primitive.getAsBigDecimal());
+            }
+            else if (primitive.isString())
+            {
+                parsed = stringInt(primitive.getAsString());
+            }
         }
         return requireIntegerRange(key, el, min, max, parsed);
     }

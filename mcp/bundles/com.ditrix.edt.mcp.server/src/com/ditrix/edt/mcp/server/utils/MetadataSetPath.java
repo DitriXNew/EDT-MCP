@@ -77,7 +77,11 @@ record MetadataSetPath(MetadataSetLinks links, MetadataSetAddress addresses)
 
     private EObject child(Object held, Step step)
     {
-        return held instanceof List<?> list ? item(list, step) : held instanceof EObject one ? one : null;
+        if (held instanceof List<?> list)
+        {
+            return item(list, step);
+        }
+        return held instanceof EObject one ? one : null;
     }
 
     /** Match list entries by EDT's collection identity, never by an unchecked position. */

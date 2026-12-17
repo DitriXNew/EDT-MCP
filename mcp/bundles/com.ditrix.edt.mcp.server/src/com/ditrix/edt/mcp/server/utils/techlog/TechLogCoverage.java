@@ -44,11 +44,14 @@ final class TechLogCoverage
 
     private static String infobases(Index index)
     {
-        return index.infobases.isEmpty() ? index.processNames.isEmpty()
-                ? "; infobase: not recorded (file infobases do not write IB)"
-                : "; IB not recorded; p:processName: " + MarkdownUtils.escapeMarkdown(index.processNames.toString())
-                    + " (infobase names for server processes)"
-                : "; infobases: " + MarkdownUtils.escapeMarkdown(index.infobases.toString());
+        if (!index.infobases.isEmpty())
+        {
+            return "; infobases: " + MarkdownUtils.escapeMarkdown(index.infobases.toString()); //$NON-NLS-1$
+        }
+        return index.processNames.isEmpty()
+            ? "; infobase: not recorded (file infobases do not write IB)" //$NON-NLS-1$
+            : "; IB not recorded; p:processName: " + MarkdownUtils.escapeMarkdown(index.processNames.toString()) //$NON-NLS-1$
+                + " (infobase names for server processes)"; //$NON-NLS-1$
     }
 
     static String coverage(Index index)
@@ -89,9 +92,13 @@ final class TechLogCoverage
         if (index.limited) incomplete.add("before the scan stopped");
         if (index.incompleteTail > 0) incomplete.add("unfinished tail");
         if (index.rejected > 0) incomplete.add("rejected records");
-        return !known ? "Absent, capture enablement unknown: "
-            : !incomplete.isEmpty() ? "Enabled, none seen in incomplete input (" + String.join("; ", incomplete) + "): "
-                : "Enabled, none occurred in the collected data: ";
+        if (!known)
+        {
+            return "Absent, capture enablement unknown: "; //$NON-NLS-1$
+        }
+        return !incomplete.isEmpty()
+            ? "Enabled, none seen in incomplete input (" + String.join("; ", incomplete) + "): " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            : "Enabled, none occurred in the collected data: "; //$NON-NLS-1$
     }
 
     private static String mb(long bytes) { return String.format(Locale.ROOT, "%.3f", bytes / 1048576.0); }

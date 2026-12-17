@@ -213,9 +213,20 @@ public final class InfobaseBindings
         var pending = new ArrayList<Object>();
         String changedId = text(json, "applicationId"); //$NON-NLS-1$
         defaults.forEach((project, id) -> {
-            String expected = isDeletionTarget(json, projectName, project.getName(), id, deleting) ? null
-                : setDefault && json.get("success").getAsBoolean() //$NON-NLS-1$
-                    && projectName.equals(project.getName()) && changedId != null ? changedId : id;
+            String expected;
+            if (isDeletionTarget(json, projectName, project.getName(), id, deleting))
+            {
+                expected = null;
+            }
+            else if (setDefault && json.get("success").getAsBoolean() //$NON-NLS-1$
+                && projectName.equals(project.getName()) && changedId != null)
+            {
+                expected = changedId;
+            }
+            else
+            {
+                expected = id;
+            }
             pending.add(binding(project.getName(), "defaultApplicationId", expected)); //$NON-NLS-1$
         });
         launches.forEach((configuration, before) -> {

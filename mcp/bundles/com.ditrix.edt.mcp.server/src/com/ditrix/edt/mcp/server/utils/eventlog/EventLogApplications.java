@@ -42,11 +42,21 @@ final class EventLogApplications
         }
         if (candidates.size() > 1)
         {
+            String kinds;
+            if (servers.isEmpty())
+            {
+                kinds = " infobase applications"; //$NON-NLS-1$
+            }
+            else if (infobases.isEmpty())
+            {
+                kinds = " standalone server applications"; //$NON-NLS-1$
+            }
+            else
+            {
+                kinds = " infobase and standalone server applications"; //$NON-NLS-1$
+            }
             return SelectResult.failed(ToolResult.error(
-                "Project '" + projectName + "' has " + candidates.size() //$NON-NLS-1$ //$NON-NLS-2$
-                    + (servers.isEmpty() ? " infobase applications" //$NON-NLS-1$
-                        : infobases.isEmpty() ? " standalone server applications" //$NON-NLS-1$
-                            : " infobase and standalone server applications") //$NON-NLS-1$
+                "Project '" + projectName + "' has " + candidates.size() + kinds //$NON-NLS-1$ //$NON-NLS-2$
                     + "; pass applicationId to select one. Available IDs: " //$NON-NLS-1$
                     + joinIds(candidates) + " (see get_applications).").toJson()); //$NON-NLS-1$
         }
