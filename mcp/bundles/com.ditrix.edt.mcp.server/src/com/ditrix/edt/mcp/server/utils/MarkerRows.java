@@ -387,7 +387,7 @@ public final class MarkerRows
         }
         else
         {
-            // Not asked for (yet): no model read, no placeholder, no unresolved count.
+            // Not asked for yet: no model read, no placeholder, no unresolved count.
             match.presentationResolved = true;
         }
 

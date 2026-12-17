@@ -237,7 +237,7 @@ public final class BuildUtils
             return false;
         }
         ISchedulingRule rule = job.getRule();
-        // Only a project-local rule establishes attribution. AutoBuildJob locks the workspace root;
+        // Only a project-local rule establishes attribution. AutoBuildJob locks the workspace root:
         // that and a MultiRule containing other projects require an affected path in the status.
         // An unattributed failure is not proof of settlement: the caller still probes queue/DD state.
         return (rule != null && (project.equals(rule) || project.contains(rule)))

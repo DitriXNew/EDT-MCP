@@ -251,7 +251,7 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
                         + "): " + diagnostic(stderr); //$NON-NLS-1$
                     // Exit 64 plus this exact marker is emitted only after a nonzero WMI Create ReturnValue.
                     if (process.exitValue() == 64
-                        && rows.isBlank() && stderr.strip().matches("WMI Create failed: [1-9][0-9]{0,9}")) //$NON-NLS-1$
+                        && rows.isBlank() && stderr.strip().matches("WMI Create failed: [1-9]\\d{0,9}")) //$NON-NLS-1$
                     { throw new NotLaunchedException(message, null); }
                     throw new IOException(message);
                 }
@@ -351,8 +351,8 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
         // Allow only complete, fixed diagnostics and numeric codes, never free-form provider text.
         String text = stderr.lines().map(String::strip).filter(line ->
             line.equals("Access denied") || line.equals("WMI policy denied") //$NON-NLS-1$ //$NON-NLS-2$
-                || line.matches("WMI Create failed: [1-9][0-9]{0,9}") //$NON-NLS-1$
-                || line.matches("WMI provider failed \\(HRESULT -?[0-9]{1,10}\\)")) //$NON-NLS-1$
+                || line.matches("WMI Create failed: [1-9]\\d{0,9}") //$NON-NLS-1$
+                || line.matches("WMI provider failed \\(HRESULT -?\\d{1,10}\\)")) //$NON-NLS-1$
             .distinct().limit(8).collect(java.util.stream.Collectors.joining("; ")); //$NON-NLS-1$
         return text.isEmpty() ? "no safe provider diagnostics" : text; //$NON-NLS-1$
     }

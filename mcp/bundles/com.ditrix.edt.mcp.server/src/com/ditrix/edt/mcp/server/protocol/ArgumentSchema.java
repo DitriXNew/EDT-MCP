@@ -23,11 +23,11 @@ final class ArgumentSchema
 
     static final String TYPE = "type"; //$NON-NLS-1$
     static final String STRING = "string"; //$NON-NLS-1$
-    static final String INTEGER = "integer"; //$NON-NLS-1$
+    static final String INTEGER_TYPE = "integer"; //$NON-NLS-1$
     static final String NUMBER = "number"; //$NON-NLS-1$
     static final String BOOLEAN = "boolean"; //$NON-NLS-1$
     static final String ARRAY = "array"; //$NON-NLS-1$
-    static final String OBJECT = "object"; //$NON-NLS-1$
+    static final String OBJECT_TYPE = "object"; //$NON-NLS-1$
     static final String PROPERTIES = "properties"; //$NON-NLS-1$
     static final String ITEMS = "items"; //$NON-NLS-1$
 
@@ -58,7 +58,7 @@ final class ArgumentSchema
             own = STRING;
         }
         List<String> ordered = new ArrayList<>(types);
-        String match = NUMBER.equals(own) && !types.contains(NUMBER) ? INTEGER : own;
+        String match = NUMBER.equals(own) && !types.contains(NUMBER) ? INTEGER_TYPE : own;
         if (ordered.remove(match))
         {
             ordered.add(0, match);

@@ -11,7 +11,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 import org.eclipse.jface.preference.IPreferenceStore;
@@ -285,7 +285,7 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
     static final String ENV_TOOL_PRESET = "EDT_MCP_TOOL_PRESET"; //$NON-NLS-1$
 
     /** Package-visible environment seam; tests never change the process environment. */
-    Function<String, String> environment = System::getenv;
+    UnaryOperator<String> environment = System::getenv;
 
     /**
      * The launch decision: null until first use, then the resolved preset, with {@link ToolPreset#CUSTOM}

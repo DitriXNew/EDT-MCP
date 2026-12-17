@@ -55,7 +55,7 @@ final class MetadataPictureRead
         }
 
         // A reloaded form may expose an unresolved CommonPicture proxy whose attributes are unset,
-        // so resolve before reading either picture name. The scoped reload e2e covers this path;
+        // so resolve before reading either picture name. The scoped reload e2e covers this path, but
         // synthetic ResourceSet unit fixtures did not reproduce its proxy resolution faithfully.
         Object resolvedValue = MetadataPropertyRead.resolvingGet(pictureRef, pictureFeature);
         EObject resolvedPicture = resolvedValue instanceof EObject

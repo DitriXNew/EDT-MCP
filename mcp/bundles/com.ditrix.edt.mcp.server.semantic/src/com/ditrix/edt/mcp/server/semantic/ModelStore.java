@@ -38,9 +38,9 @@ final class ModelStore {
     }
     final Path directory;
     final boolean supplied;
-    private final String mirror;
+    private final String mirrorUrl;
     private final HttpClient http;
-    private final List<Asset> assets;
+    private final List<Asset> bundleAssets;
     static final class ModelUnavailable extends IOException {
         private static final long serialVersionUID = 1L;
 
@@ -51,8 +51,8 @@ final class ModelStore {
     private final Map<Path, FileHash> fingerprints = new HashMap<>();
 
     /** The ONNX graph this bundle runs. */
-    String model() {
-        return assets.stream().map(Asset::name).filter(n -> n.endsWith(".onnx")).findFirst().orElse(MODEL);
+    String modelFile() {
+        return bundleAssets.stream().map(Asset::name).filter(n -> n.endsWith(".onnx")).findFirst().orElse(MODEL);
     }
 
     String missingReason() {
@@ -75,18 +75,18 @@ final class ModelStore {
 
     ModelStore(Path directory, boolean supplied, String mirror, HttpClient http, List<Asset> assets) {
         this.directory = directory.toAbsolutePath(); this.supplied = supplied;
-        this.mirror = mirror.replaceAll("/+$", ""); this.http = http;
-        this.assets = List.copyOf(assets);
+        this.mirrorUrl = mirror.replaceAll("(?<!/)/+$", ""); this.http = http;
+        this.bundleAssets = List.copyOf(assets);
     }
 
     boolean present() {
-        return assets.stream().allMatch(a -> Files.isRegularFile(directory.resolve(a.name())));
+        return bundleAssets.stream().allMatch(a -> Files.isRegularFile(directory.resolve(a.name())));
     }
 
     /** Pinned files a start would still download; none for a self-provided folder. */
     List<Asset> missing() {
         if (supplied) { return List.of(); }
-        return assets.stream().filter(a -> !intact(a)).toList();
+        return bundleAssets.stream().filter(a -> !intact(a)).toList();
     }
 
     // The same rule ensureFiles uses to skip a file, so the question names exactly what will be fetched.
@@ -97,7 +97,7 @@ final class ModelStore {
         } catch (IOException | RuntimeException e) { return false; }
     }
 
-    String source() { return host(mirror); }
+    String source() { return host(mirrorUrl); }
 
     static String host(String url) {
         try {
@@ -108,7 +108,7 @@ final class ModelStore {
 
     Map<String, String> expectedHashes() {
         var hashes = new TreeMap<String, String>();
-        assets.forEach(a -> hashes.put(a.name(), a.sha256()));
+        bundleAssets.forEach(a -> hashes.put(a.name(), a.sha256()));
         return hashes;
     }
 
@@ -120,7 +120,7 @@ final class ModelStore {
 
     private Map<String, String> readHashes() throws IOException {
         var hashes = new TreeMap<String, String>();
-        for (Asset asset : assets) {
+        for (Asset asset : bundleAssets) {
             Path file = directory.resolve(asset.name());
             if (!Files.isRegularFile(file)) { throw new IOException("Model missing: " + asset.name() + "; configure EDT_MCP_SEMANTIC_MODEL_DIR"); }
             hashes.put(asset.name(), fingerprint(file));
@@ -175,9 +175,9 @@ final class ModelStore {
             if (!present()) { throw new ModelUnavailable(missingReason()); }
             checkBundle(); hashes(); return;
         }
-        var downloader = new PinnedDownload(mirror, http, "Model", "EDT_MCP_SEMANTIC_MODEL_DIR or EDT_MCP_SEMANTIC_MODEL_MIRROR");
+        var downloader = new PinnedDownload(mirrorUrl, http, "Model", "EDT_MCP_SEMANTIC_MODEL_DIR or EDT_MCP_SEMANTIC_MODEL_MIRROR");
         downloader.locked(directory, cancelled, progress, () -> {
-            for (Asset asset : assets) {
+            for (Asset asset : bundleAssets) {
                 checkCancelled(cancelled);
                 Path file = directory.resolve(asset.name());
                 if (intact(asset)) { continue; }

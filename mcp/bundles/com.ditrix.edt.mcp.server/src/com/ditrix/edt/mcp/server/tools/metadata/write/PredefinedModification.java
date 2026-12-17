@@ -100,7 +100,7 @@ public final class PredefinedModification
         // (extDimensionTypes[].characteristicType is NOT a consumer - the writer resolves it by
         // navigating the live model, not against config.) Stash the SAME context the generic
         // attribute-type path (resolvePlatformVersion / ExtensionOriginUtils.isExtensionProject)
-        // resolves on props for PredefinedWriter#modify to use. Configuration is fetched in the write;
+        // resolves on props for PredefinedWriter#modify to use. Configuration is fetched in the write:
         // only the version and project-kind flag survive preparation as scalars.
         props.version = ctx.platformVersion();
         props.isExtensionProject = ExtensionOriginUtils.isExtensionProject(ctx.project);

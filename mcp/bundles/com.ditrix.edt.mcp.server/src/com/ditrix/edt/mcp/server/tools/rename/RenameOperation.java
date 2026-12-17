@@ -118,10 +118,10 @@ public final class RenameOperation
         // #1106: a project EDT is known to be restarting or starting is refused here, before a preview job is
         // started (which would first answer "accepted") and before the confirm's build wait and settle. The
         // settler asks again inside the job/pre-flight, and the confirm once more right before the rename.
-        String lifecycle = this.lifecycle.apply(projectName);
-        if (lifecycle != null)
+        String refusal = lifecycle.apply(projectName);
+        if (refusal != null)
         {
-            return ToolResult.error(lifecycle).toJson();
+            return ToolResult.error(refusal).toJson();
         }
         if (!confirm)
         {

@@ -321,7 +321,7 @@ public final class InfobaseRegistration
                 deletion.requireActive();
                 InfobaseReference current = findForCleanup(manager, expected, captured, deletion);
                 contextGuard.run();
-                // SDK updateSettings falls back to the captured reference when its UUID is absent;
+                // SDK updateSettings falls back to the captured reference when its UUID is absent,
                 // native manager.update then skips the missing entry rather than registering it.
                 // Independent GUI edits still have no conditional secure-storage write in the SDK.
                 write.run(current);

@@ -426,12 +426,12 @@ public class InterruptibleToolExecutor
             // The operation counts as running until its worker has returned and written the result, and every
             // job it scheduled and stopped waiting for has ended: only then are the lease and the permit free.
             // Its tool counts as running only until it returns: a slot held past that is "finishing".
-            ToolLane admission = start.admission();
-            if (admission != null)
+            ToolLane lane = start.admission();
+            if (lane != null)
             {
-                admission.toolStarted();
+                lane.toolStarted();
             }
-            Runnable toolReturned = admission == null ? () -> { } : Runnables.once(admission::toolReturned);
+            Runnable toolReturned = lane == null ? () -> { } : Runnables.once(lane::toolReturned);
             Runnable workerReleased = call.beginExecution(giveBack);
             Runnable workerDone = Runnables.once(() -> {
                 toolReturned.run();

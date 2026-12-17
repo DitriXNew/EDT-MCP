@@ -16,7 +16,7 @@ public final class LinuxWindowController implements WindowController
     private static final String XPROP = "xprop";
 
     private static final Pattern MONITOR = Pattern.compile(
-        "^\\s*\\d+:\\s+(\\S+)\\s+(\\d+)/\\d+x(\\d+)/\\d+([+-]\\d+)([+-]\\d+).*$");
+        "^\\s*+\\d++:\\s++(\\S++)\\s++(\\d++)/\\d++x(\\d++)/\\d++([+-]\\d++)([+-]\\d++).*+$");
     private final WindowCommands commands;
 
     public LinuxWindowController(WindowCommands commands)

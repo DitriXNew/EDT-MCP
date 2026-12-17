@@ -353,7 +353,7 @@ final class YaxunitPreparation
             // stamped here instead — "recompute" before the whole chain and "db-update" after it
             // had already finished — so every Pending said "recompute" no matter what the server
             // was doing, and "db-update" was only ever visible once there was nothing left to
-            // wait for (#357).
+            // wait for - see #357.
             PreLaunchResult result = LaunchPreparation.prepareForFreshLaunch(
                 req.launchManager, req.project, req.applicationId,
                 req.appManager, terminateTimeout, req.updateScope, req.externalChanges,

@@ -11,8 +11,9 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -61,14 +62,14 @@ public final class BslRegisterRecordReferences
     @FunctionalInterface
     interface ProjectReader
     {
-        boolean read(IProject project, BiFunction<Configuration, IProjectFileSystemSupport, Boolean> scan);
+        boolean read(IProject project, BiPredicate<Configuration, IProjectFileSystemSupport> scan);
     }
 
     /** Loads only a selected module; invoked inside the project's BM read boundary. */
     @FunctionalInterface
     interface ModuleReader
     {
-        boolean read(IProject project, URI uri, Function<Module, Boolean> scan);
+        boolean read(IProject project, URI uri, Predicate<Module> scan);
     }
 
     /**
@@ -85,7 +86,7 @@ public final class BslRegisterRecordReferences
             return false;
         }
         return findReferences(dependencies, targets, acceptor, monitor, BslRegisterRecordReferences::readProject,
-            (project, uri, scan) -> scan.apply(BslModuleModels.loadModule(
+            (project, uri, scan) -> scan.test(BslModuleModels.loadModule(
                 project.getFile(uri.toPlatformString(true).substring(project.getName().length() + 2)))),
             access -> resolve(computer, access, monitor));
     }
@@ -126,7 +127,7 @@ public final class BslRegisterRecordReferences
     }
 
     static boolean scanDocuments(IProject project, Configuration configuration, IProjectFileSystemSupport filesystem,
-        Set<URI> targets, IProgressMonitor monitor, Function<URI, Boolean> scan)
+        Set<URI> targets, IProgressMonitor monitor, Predicate<URI> scan)
     {
         if (configuration == null)
         {
@@ -173,7 +174,7 @@ public final class BslRegisterRecordReferences
                 if (modules.add(uri))
                 {
                     checkCanceled(monitor);
-                    complete &= scan.apply(uri);
+                    complete &= scan.test(uri);
                 }
             }
             catch (OperationCanceledException e)
@@ -191,7 +192,7 @@ public final class BslRegisterRecordReferences
     }
 
     private static boolean readProject(IProject project,
-        BiFunction<Configuration, IProjectFileSystemSupport, Boolean> scan)
+        BiPredicate<Configuration, IProjectFileSystemSupport> scan)
     {
         BmModelResolver.Resolution model = BmModelResolver.resolve(project);
         if (!model.isAvailable())
@@ -210,7 +211,7 @@ public final class BslRegisterRecordReferences
                 return true;
             }
             var provider = ServiceAccess.get(IProjectFileSystemSupportProvider.class);
-            return scan.apply(configuration,
+            return scan.test(configuration,
                 provider == null ? null : provider.getProjectFileSystemSupport(project));
         });
     }

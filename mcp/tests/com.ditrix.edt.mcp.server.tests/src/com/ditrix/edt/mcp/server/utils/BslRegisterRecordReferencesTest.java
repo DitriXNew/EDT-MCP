@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Function;
+import java.util.function.Predicate;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -67,7 +67,7 @@ public class BslRegisterRecordReferencesTest
             found::add, new NullProgressMonitor(), documents(project, MODULE), (owner, uri, scan) -> {
                 assertSame(project, owner);
                 assertEquals(MODULE, uri);
-                return scan.apply(module);
+                return scan.test(module);
             }, candidate -> {
                 assertSame(access, candidate);
                 return List.of(entry(TARGET), entry(TARGET));
@@ -191,7 +191,7 @@ public class BslRegisterRecordReferencesTest
         List<IReferenceDescription> found = new ArrayList<>();
         assertFalse(BslRegisterRecordReferences.findReferences(scope(project), List.of(TARGET), found::add,
             new NullProgressMonitor(), documents(project, MODULE, second),
-            (owner, uri, scan) -> !uri.equals(MODULE) && scan.apply(module), candidate -> List.of(entry(TARGET))));
+            (owner, uri, scan) -> !uri.equals(MODULE) && scan.test(module), candidate -> List.of(entry(TARGET))));
         assertEquals(1, found.size());
     }
 
@@ -208,7 +208,7 @@ public class BslRegisterRecordReferencesTest
         List<IReferenceDescription> found = new ArrayList<>();
         assertFalse(BslRegisterRecordReferences.findReferences(scope, List.of(TARGET), found::add,
             new NullProgressMonitor(), (owner, scan) -> owner != unavailable && loaded.read(owner, scan),
-            (owner, uri, scan) -> scan.apply(module), candidate -> List.of(entry(TARGET))));
+            (owner, uri, scan) -> scan.test(module), candidate -> List.of(entry(TARGET))));
         assertEquals(1, found.size());
     }
 
@@ -282,7 +282,7 @@ public class BslRegisterRecordReferencesTest
                 IFile file = file(project, uri, true);
                 when(filesystem.getFile(document, MdClassPackage.Literals.BASIC_DB_OBJECT__OBJECT_MODULE))
                     .thenReturn(file);
-                return scan.apply(configuration, filesystem);
+                return scan.test(configuration, filesystem);
             }, (project, uri, scan) -> {
                 String prefix = "/" + project.getName() + "/"; //$NON-NLS-1$ //$NON-NLS-2$
                 assertTrue(uri.toPlatformString(true).startsWith(prefix));
@@ -315,7 +315,7 @@ public class BslRegisterRecordReferencesTest
         var filesystem = mock(IProjectFileSystemSupport.class);
         Configuration configuration = MdClassFactory.eINSTANCE.createConfiguration();
         Document linked = document(configuration, TARGET);
-        Function<URI, Boolean> noScan = uri -> { throw new AssertionError("mapping unavailable"); }; //$NON-NLS-1$
+        Predicate<URI> noScan = uri -> { throw new AssertionError("mapping unavailable"); }; //$NON-NLS-1$
         assertFalse(BslRegisterRecordReferences.scanDocuments(project, null, filesystem, Set.of(TARGET),
             new NullProgressMonitor(), noScan));
         assertFalse(BslRegisterRecordReferences.scanDocuments(project, configuration, null, Set.of(TARGET),
@@ -521,7 +521,7 @@ public class BslRegisterRecordReferencesTest
         }
         return (owner, scan) -> {
             assertSame(project, owner);
-            return scan.apply(configuration, filesystem);
+            return scan.test(configuration, filesystem);
         };
     }
 }

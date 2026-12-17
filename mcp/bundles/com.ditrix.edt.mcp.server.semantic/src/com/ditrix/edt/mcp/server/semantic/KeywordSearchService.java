@@ -1080,7 +1080,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             String prefix = "remote-pending-" + MethodExtractor.hash(project) + "-";
             // The project writer lock excludes any other run using this spool prefix.
             try (var files = java.nio.file.Files.list(root)) {
-                for (Path old : files.filter(p -> p.getFileName().toString().matches(prefix + "[0-9]+\\.tmp")).toList()) {
+                for (Path old : files.filter(p -> p.getFileName().toString().matches(prefix + "\\d+\\.tmp")).toList()) {
                     java.nio.file.Files.deleteIfExists(old);
                 }
             }
@@ -1956,7 +1956,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         // Wakes waitForFinish once finish() has moved the state off RUNNING.
         private final ReentrantLock finishLock = new ReentrantLock();
         private final Condition finishedSignal = finishLock.newCondition();
-        final List<Progress> progress = new ArrayList<>();
+        final List<Progress> progressLog = new ArrayList<>();
         volatile State state = State.RUNNING;
         volatile boolean modified;
         volatile boolean publicationIrrevocable;
@@ -2001,8 +2001,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 
         synchronized void progress(String message)
         {
-            if (progress.size() >= 100) { progress.remove(0); }
-            progress.add(new Progress(System.currentTimeMillis(), message));
+            if (progressLog.size() >= 100) { progressLog.remove(0); }
+            progressLog.add(new Progress(System.currentTimeMillis(), message));
         }
 
         PhaseProgress phase()
@@ -2022,9 +2022,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             Long remaining = expected == null ? null : Math.max(0, expected - vectorCount.get() - tokenizerRejected.get());
             // Path B does not know the future cache-hit ratio until it extracts the remaining modules.
             var phase = currentVectorRate.embeddingSnapshot(remaining);
-            var error = currentError == null ? null : errorPhase(currentError);
-            return new PhaseProgress(error == null ? phase.state() : error.state(),
-                phase.documentsPerSecond(), remaining, stopping() ? null : error == null ? phase.etaSeconds() : error.etaSeconds(),
+            var errorProgress = currentError == null ? null : errorPhase(currentError);
+            return new PhaseProgress(errorProgress == null ? phase.state() : errorProgress.state(),
+                phase.documentsPerSecond(), remaining, stopping() ? null : errorProgress == null ? phase.etaSeconds() : errorProgress.etaSeconds(),
                 embedded.get(), cacheHits.get(), phase.percent());
         }
 
@@ -2102,7 +2102,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 
         synchronized Snapshot snapshot()
         {
-            var entries = new ArrayList<>(progress);
+            var entries = new ArrayList<>(progressLog);
             if (state == State.RUNNING && !clear) {
                 entries.add(new Progress(System.currentTimeMillis(), phaseMessage()));
             }

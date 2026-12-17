@@ -248,7 +248,7 @@ public final class EndpointRegistry
             return null;
         }
         String token = process.get("pid").getAsString();
-        if (!token.matches("0|[1-9][0-9]{0,18}")) { return null; }
+        if (!token.matches("0|[1-9]\\d{0,18}")) { return null; }
         try { return Long.parseLong(token); }
         catch (NumberFormatException e) { return null; }
     }

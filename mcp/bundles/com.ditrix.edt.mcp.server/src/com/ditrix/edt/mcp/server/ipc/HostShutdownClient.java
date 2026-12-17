@@ -91,7 +91,7 @@ public final class HostShutdownClient
     private static final long POLL_MILLIS = 50;
 
     /** proc_pid_stat(5): fields 4-19, num_threads (20), then fields 21-52 or later. */
-    private static final Pattern EXITED_STAT_FIELDS = Pattern.compile("(?: -?[0-9]++){16} 1(?: -?[0-9]++){32,}+\n");
+    private static final Pattern EXITED_STAT_FIELDS = Pattern.compile("(?: -?\\d++){16} 1(?: -?\\d++){32,}+\n");
     /** Generous upper bound for one procfs stat record, including the process name. */
     private static final int MAX_STAT_BYTES = 2048;
 
