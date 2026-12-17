@@ -448,8 +448,13 @@ public class CleanProjectToolJobTest
         String domain = "{\"success\":false,\"error\":\"restart unconfirmed\",\"phase\":\"lifecycleRestart\"," //$NON-NLS-1$
             + "\"mutationOutcomeUnknown\":true,\"notRestarted\":[\"X\"],\"restartStates\":[{\"project\":\"X\"}]," //$NON-NLS-1$
             + "\"lifecycleWaits\":{\"X\":\"timeout\"},\"recovered\":[],\"derivedData\":{\"X\":\"PENDING\"}}"; //$NON-NLS-1$
-        CleanProjectTool tool = tool((name, timeoutMs, hooks) -> domain);
+        // Held until the pending answer is read: a job that ends first is answered inline, without a jobId.
+        CleanProjectTool tool = tool((name, timeoutMs, hooks) -> {
+            assertTrue(release.await(10, TimeUnit.SECONDS));
+            return domain;
+        });
         String id = json(tool.execute(params("projectName", "X", "waitSeconds", "0"))).get("jobId").getAsString();
+        release.countDown();
         JobSnapshot done = jobs.await(id, 5000);
         assertEquals(Status.DONE, done.getStatus());
         assertEquals(domain, done.getResult());
