@@ -238,7 +238,8 @@ public final class TechLogReader
                 if (read < 0) throw new IOException("Truncated zip member; repeat summary: " + source.file());
                 position += read; bytes += read;
             }
-            for (int at = 0; at < buffer.length;)
+            int at = 0;
+            while (at < buffer.length)
             {
                 int want = Math.min(8192, buffer.length - at); check(want);
                 int read = input.read(buffer, at, want);

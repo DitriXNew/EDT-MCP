@@ -86,9 +86,10 @@ public final class DcsSettingsPath
     static EObject resolveSettingsNode(EObject root, List<String> path)
     {
         EObject current = root;
-        for (int i = 0; i < path.size(); i++)
+        int next = 0;
+        while (next < path.size())
         {
-            EStructuralFeature feature = current.eClass().getEStructuralFeature(path.get(i));
+            EStructuralFeature feature = current.eClass().getEStructuralFeature(path.get(next++));
             if (feature == null)
             {
                 return null;
@@ -96,13 +97,13 @@ public final class DcsSettingsPath
             Object value = current.eGet(feature);
             if (feature.isMany())
             {
-                if (!(value instanceof List<?>) || ++i >= path.size()
-                    || !DcsAddress.isZeroBasedIndex(path.get(i)))
+                if (!(value instanceof List<?>) || next >= path.size()
+                    || !DcsAddress.isZeroBasedIndex(path.get(next)))
                 {
                     return null;
                 }
                 List<?> values = (List<?>)value;
-                int selected = Integer.parseInt(path.get(i));
+                int selected = Integer.parseInt(path.get(next++));
                 if (selected >= values.size())
                 {
                     return null;

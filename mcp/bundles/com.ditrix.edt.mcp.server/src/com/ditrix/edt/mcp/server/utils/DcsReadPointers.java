@@ -81,9 +81,10 @@ final class DcsReadPointers
         EObject owner = null;
         String currentAddress = rootFqn;
         String collectionName = null;
-        for (int i = 0; i < segments.size(); i++)
+        int next = 0;
+        while (next < segments.size())
         {
-            String segment = segments.get(i);
+            String segment = segments.get(next++);
             if (!(current instanceof EObject))
             {
                 return DcsReadSelectors.failedSegment(segment, currentAddress, Collections.<String> emptyList());
@@ -97,7 +98,7 @@ final class DcsReadPointers
             owner = object;
             collectionName = feature.name();
             currentAddress = child(currentAddress, collectionName);
-            NodeResolution error = feature.validationError(segment, currentAddress, i + 1 >= segments.size());
+            NodeResolution error = feature.validationError(segment, currentAddress, next >= segments.size());
             if (error != null) return error;
             if (!feature.many())
             {
@@ -105,12 +106,12 @@ final class DcsReadPointers
                 continue;
             }
             List<?> list = (List<?>)feature.value();
-            if (i + 1 >= segments.size())
+            if (next >= segments.size())
             {
                 return NodeResolution.success(new NodeRef(list, currentAddress, collectionName,
                     object, DcsReadSelectors.nodeRefs(currentAddress, object, collectionName, list)));
             }
-            String selector = segments.get(++i);
+            String selector = segments.get(next++);
             int selected = DcsReadSelectors.find(list, collectionName, object, selector, indexFallback);
             if (selected < 0)
             {

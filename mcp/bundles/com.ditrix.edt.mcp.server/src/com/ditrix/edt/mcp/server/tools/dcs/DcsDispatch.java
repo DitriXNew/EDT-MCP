@@ -43,12 +43,6 @@ final class DcsDispatch
 {
     private DcsDispatch() { }
 
-    private static boolean isMutation(String action)
-    {
-        return ACTION_UPSERT.equals(action) || ACTION_UPDATE.equals(action)
-            || ACTION_REPLACE.equals(action) || ACTION_REMOVE.equals(action);
-    }
-
     record Call(String projectName, String rawFqn, String action, String type, String body,
         String expectedHash, String language, String format)
     {
@@ -131,6 +125,12 @@ final class DcsDispatch
             // After the export barrier, on the calling thread: outside SWT and every BM transaction.
             return appendValidation(dispatched, validation.get(), WrittenObjectMarkers.PLATFORM,
                 validationBudgetMs(startedAtMs, monotonicMs()));
+        }
+
+        private static boolean isMutation(String action)
+        {
+            return ACTION_UPSERT.equals(action) || ACTION_UPDATE.equals(action)
+                || ACTION_REPLACE.equals(action) || ACTION_REMOVE.equals(action);
         }
     }
 }

@@ -57,16 +57,6 @@ final class FieldListResolution
         + "(codeLength / descriptionLength) is not 0, never its ExchangeDate, and marks such an entry as an " //$NON-NLS-1$
         + "error"; //$NON-NLS-1$
 
-    /** The rule EDT offers a field for the list of {@code source} by, as a refusal quotes it. */
-    private static String ruleOf(SourceType source)
-    {
-        if (source == SourceType.EDB_TABLE_KEY_FIELDS)
-        {
-            return KEY_FIELDS_RULE;
-        }
-        return source == SourceType.INPUT_BY_STRING ? INPUT_BY_STRING_RULE : DATA_LOCK_RULE;
-    }
-
     static String resolveEntries(EObject owner, EStructuralFeature feature, String property, JsonElement value,
         List<String> fieldIdsOut, String ownerAddress, SourceType source)
     {
@@ -173,6 +163,42 @@ final class FieldListResolution
             }
             return "'" + entry + why + rule + '.' + offeredSentence(property, ownerAddress, offered); //$NON-NLS-1$
         }
+
+        /** The rule EDT offers a field for the list of {@code source} by, as a refusal quotes it. */
+        private static String ruleOf(SourceType source)
+        {
+            if (source == SourceType.EDB_TABLE_KEY_FIELDS)
+            {
+                return KEY_FIELDS_RULE;
+            }
+            return source == SourceType.INPUT_BY_STRING ? INPUT_BY_STRING_RULE : DATA_LOCK_RULE;
+        }
+
+        /** {@code prefix + ":" + name} - the model's own derived fieldId, computed when it is not set. */
+        private static String fieldIdOf(Field field)
+        {
+            String id = field.getFieldId();
+            return id != null ? id : field.getFieldIdPrefix() + ':' + field.getName();
+        }
+
+        private static String offeredSentence(String property, String ownerAddress, List<String> offered)
+        {
+            return offered.isEmpty()
+                ? " EDT offers no field of " + ownerAddress + " for '" + property + "' right now." //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                : " Offered for '" + property + "': " + Pagination.boundedListing(offered, MAX_LISTED) + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+
+        private static boolean containsIgnoreCase(List<String> values, String value)
+        {
+            for (String candidate : values)
+            {
+                if (candidate.equalsIgnoreCase(value))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     /** The addresses the list holds now; an unreadable list only loses the "drop it" wording. */
@@ -199,31 +225,5 @@ final class FieldListResolution
             // only the wording of a refusal depends on it
         }
         return addresses;
-    }
-
-    /** {@code prefix + ":" + name} - the model's own derived fieldId, computed when it is not set. */
-    private static String fieldIdOf(Field field)
-    {
-        String id = field.getFieldId();
-        return id != null ? id : field.getFieldIdPrefix() + ':' + field.getName();
-    }
-
-    private static String offeredSentence(String property, String ownerAddress, List<String> offered)
-    {
-        return offered.isEmpty()
-            ? " EDT offers no field of " + ownerAddress + " for '" + property + "' right now." //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            : " Offered for '" + property + "': " + Pagination.boundedListing(offered, MAX_LISTED) + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-    }
-
-    private static boolean containsIgnoreCase(List<String> values, String value)
-    {
-        for (String candidate : values)
-        {
-            if (candidate.equalsIgnoreCase(value))
-            {
-                return true;
-            }
-        }
-        return false;
     }
 }

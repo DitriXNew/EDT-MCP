@@ -143,29 +143,15 @@ public final class DesignerBatchRunner
 
                 List<String> argv = List.of(request.designer().toString(), "DESIGNER", "/@", //$NON-NLS-1$ //$NON-NLS-2$
                     parameterFile.toString());
-                ExternalProcess.Result result;
-                DesignerBatchFiles.LogText text;
-                try
-                {
-                    result = launcher.run(argv, request.timeoutMs());
-                }
-                catch (DesignerProcessLauncher.StartedButUnreadException e)
-                {
-                    return DesignerOutputParser.startedButUnread(scrubber.describe(e.getCause()), true);
-                }
-                // From here Designer has run: whatever fails now says nothing about the repository, so the outcome is
-                // UNKNOWN, never a DesignerRunException (which means "Designer did not run").
-                try
-                {
-                    text = DesignerBatchFiles.readLog(log);
-                    return DesignerOutputParser.parse(result.exitCode(), result.timedOut(),
-                        text == null ? null : text.text(), text != null && text.cut(), processOutput(result),
-                        scrubber);
-                }
-                catch (Exception e)
-                {
-                    return DesignerOutputParser.startedButUnread(scrubber.describe(e));
-                }
+                ExternalProcess.Result result = launcher.run(argv, request.timeoutMs());
+                // From here Designer has run: whatever fails now says nothing about the repository, so the outcome
+                // is UNKNOWN, never a DesignerRunException (which means "Designer did not run").
+                return readOutcome(result, log, scrubber);
+            }
+            catch (DesignerProcessLauncher.StartedButUnreadException e)
+            {
+                // Only the launch throws this: the process started but could not be awaited or read.
+                return DesignerOutputParser.startedButUnread(scrubber.describe(e.getCause()), true);
             }
             catch (InterruptedException e)
             {
@@ -182,6 +168,21 @@ public final class DesignerBatchRunner
                 DesignerBatchFiles.delete(objectList);
                 DesignerBatchFiles.delete(log);
             }
+        }
+    }
+
+    private static DesignerOutcome readOutcome(ExternalProcess.Result result, Path log, SecretScrubber scrubber)
+    {
+        try
+        {
+            DesignerBatchFiles.LogText text = DesignerBatchFiles.readLog(log);
+            return DesignerOutputParser.parse(result.exitCode(), result.timedOut(),
+                text == null ? null : text.text(), text != null && text.cut(), processOutput(result),
+                scrubber);
+        }
+        catch (Exception e)
+        {
+            return DesignerOutputParser.startedButUnread(scrubber.describe(e));
         }
     }
 

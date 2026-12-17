@@ -83,6 +83,46 @@ public final class CloneSetPlan
                 previewResult(this, projectName, targetName, rename).toJson(),
                 warningOf(this, targetName, projectName, true));
         }
+
+        private static ToolResult previewResult(Captured preview, String projectName, String targetName,
+            PrefixRename rename)
+        {
+            JsonObject renames = new JsonObject();
+            renames.addProperty("memberNames", preview.memberNames);
+            renames.addProperty("modelStrings", preview.modelStrings);
+            renames.addProperty("moduleFiles", preview.moduleFiles);
+            renames.addProperty("moduleTokens", preview.moduleTokens);
+            ToolResult result = ToolResult.success().put("action", "preview").put(McpKeys.PROJECT_NAME, projectName)
+                .put(TARGET_PROJECT_NAME, targetName);
+            if (rename.active())
+            {
+                result.put(FROM_PREFIX, rename.from()).put(TO_PREFIX, rename.to());
+            }
+            result.put("contentHash", ContentHash.of(preview.fingerprint.toString())).put("objects", preview.objects)
+                .put("renames", renames).put("moduleRewrites", preview.moduleRewrites)
+                .put("unmatchedPrefixedNames", preview.unmatched);
+            if (preview.unmatchedTruncated)
+            {
+                result.put("unmatchedTruncated", true);
+            }
+            return result.put("warning", warningOf(preview, targetName, projectName, false));
+        }
+
+        private static String warningOf(Captured preview, String targetName, String projectName, boolean applied)
+        {
+            StringBuilder text = new StringBuilder("The set is written into project '").append(targetName)
+                .append("' only; incoming relations of the sources stay in '").append(projectName)
+                .append("' (find_references lists them). Every token starting with the prefix was rewritten in module "
+                    + "text, strings, comments and model strings, also those naming objects outside the set: see "
+                    + "unmatchedPrefixedNames. Not rewritten: synonyms and titles, .mxlx, .dcs, .html and binary files. ");
+            text.append(applied ? "Do not retry this non-idempotent operation after a timeout or partial error; inspect "
+                + "the returned objects in '" + targetName + "' first." : "No name is reserved by the preview.");
+            for (String warning : preview.warnings)
+            {
+                text.append(' ').append(warning);
+            }
+            return text.toString();
+        }
     }
 
     /** No model objects, resolvers or transactions can escape the preview boundary. */
@@ -100,47 +140,5 @@ public final class CloneSetPlan
 
     public record Request(List<String> fqns, PrefixRename rename, boolean confirm, String expectedHash)
     {
-    }
-
-    // ------------------------------------------------------------------ results
-
-    private static ToolResult previewResult(Captured preview, String projectName, String targetName,
-        PrefixRename rename)
-    {
-        JsonObject renames = new JsonObject();
-        renames.addProperty("memberNames", preview.memberNames);
-        renames.addProperty("modelStrings", preview.modelStrings);
-        renames.addProperty("moduleFiles", preview.moduleFiles);
-        renames.addProperty("moduleTokens", preview.moduleTokens);
-        ToolResult result = ToolResult.success().put("action", "preview").put(McpKeys.PROJECT_NAME, projectName)
-            .put(TARGET_PROJECT_NAME, targetName);
-        if (rename.active())
-        {
-            result.put(FROM_PREFIX, rename.from()).put(TO_PREFIX, rename.to());
-        }
-        result.put("contentHash", ContentHash.of(preview.fingerprint.toString())).put("objects", preview.objects)
-            .put("renames", renames).put("moduleRewrites", preview.moduleRewrites)
-            .put("unmatchedPrefixedNames", preview.unmatched);
-        if (preview.unmatchedTruncated)
-        {
-            result.put("unmatchedTruncated", true);
-        }
-        return result.put("warning", warningOf(preview, targetName, projectName, false));
-    }
-
-    private static String warningOf(Captured preview, String targetName, String projectName, boolean applied)
-    {
-        StringBuilder text = new StringBuilder("The set is written into project '").append(targetName)
-            .append("' only; incoming relations of the sources stay in '").append(projectName)
-            .append("' (find_references lists them). Every token starting with the prefix was rewritten in module "
-                + "text, strings, comments and model strings, also those naming objects outside the set: see "
-                + "unmatchedPrefixedNames. Not rewritten: synonyms and titles, .mxlx, .dcs, .html and binary files. ");
-        text.append(applied ? "Do not retry this non-idempotent operation after a timeout or partial error; inspect "
-            + "the returned objects in '" + targetName + "' first." : "No name is reserved by the preview.");
-        for (String warning : preview.warnings)
-        {
-            text.append(' ').append(warning);
-        }
-        return text.toString();
     }
 }

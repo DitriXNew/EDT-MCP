@@ -84,20 +84,22 @@ final class MergeRuleKeys
      */
     private static int firstUnwritableCharacter(String key)
     {
-        for (int i = 0; i < key.length(); i++)
+        int i = 0;
+        while (i < key.length())
         {
             char current = key.charAt(i);
             if (Character.isHighSurrogate(current) && i + 1 < key.length()
                 && Character.isLowSurrogate(key.charAt(i + 1)))
             {
                 // A well-formed pair is one code point above U+FFFF, and XML carries all of those.
-                i++;
+                i += 2;
                 continue;
             }
             if (!isXmlCharacter(current))
             {
                 return i;
             }
+            i++;
         }
         return -1;
     }

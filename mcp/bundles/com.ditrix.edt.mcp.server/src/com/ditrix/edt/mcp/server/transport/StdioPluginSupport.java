@@ -175,14 +175,19 @@ public final class StdioPluginSupport
                     {
                         String name = file.getFileName().toString();
                         if (!name.matches(RUNTIME_NAME_PATTERN) || name.equals(current) || name.equals(previous)) { continue; }
-                        try { PrivatePaths.verifyFile(file); delete.delete(file); }
-                        catch (IOException e)
-                        { Log.debug("Cannot remove obsolete stdio runtime " + name + " (" + e.getClass().getSimpleName() + ")"); }
+                        deleteObsoleteRuntime(file, name, delete);
                     }
                 }
             }
             catch (IOException | java.nio.file.DirectoryIteratorException e)
             { Log.debug("Cannot enumerate obsolete stdio runtimes (" + e.getClass().getSimpleName() + ")"); }
+        }
+
+        private static void deleteObsoleteRuntime(Path file, String name, RuntimeDelete delete)
+        {
+            try { PrivatePaths.verifyFile(file); delete.delete(file); }
+            catch (IOException e)
+            { Log.debug("Cannot remove obsolete stdio runtime " + name + " (" + e.getClass().getSimpleName() + ")"); }
         }
     }
 }
