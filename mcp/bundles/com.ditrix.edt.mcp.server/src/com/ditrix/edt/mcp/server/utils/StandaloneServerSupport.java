@@ -900,7 +900,7 @@ public final class StandaloneServerSupport
         {
             return moduleOrThrow(app);
         }
-        catch (Throwable t)
+        catch (Throwable t) // NOSONAR a failed reflective read is logged and treated as no module
         {
             Log.error("standalone-server: IServerApplication.getModule() refl failed", t); //$NON-NLS-1$
             return null;

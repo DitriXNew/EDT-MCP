@@ -290,7 +290,7 @@ public final class BmActivityReader implements BmActivity.Reader
         {
             throw e;
         }
-        catch (Throwable e)
+        catch (Throwable e) // NOSONAR VirtualMachineError is rethrown above; an optional hint must never fail the answer
         {
             return text;
         }

@@ -204,7 +204,7 @@ public final class QueryValidationJobs implements AutoCloseable
                             submitted = true;
                             break;
                         }
-                        catch (RuntimeException | Error e)
+                        catch (RuntimeException | Error e) // NOSONAR clean up, then rethrow the same failure
                         {
                             admitted.remove(task);
                             notifyAll();

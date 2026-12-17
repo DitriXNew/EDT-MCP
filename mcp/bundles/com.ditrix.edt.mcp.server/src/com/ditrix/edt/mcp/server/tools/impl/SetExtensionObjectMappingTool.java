@@ -339,13 +339,13 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
             {
                 platform.report();
             }
-            catch (RuntimeException | Error ignored)
+            catch (RuntimeException | Error ignored) // NOSONAR optional diagnostics cannot undo a verified mutation
             {
                 // Optional diagnostics cannot undo a verified mutation or replace its result.
             }
             return response(request, plan, action);
         }
-        catch (RuntimeException | Error failure)
+        catch (RuntimeException | Error failure) // NOSONAR a failure after a recorded write must be reported as such
         {
             String detail = PlatformFailures.describe(failure);
             if (failure instanceof AdoptedMappingWriter.UncertainWriteException)
@@ -575,7 +575,7 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
             String observed = scope.hasRecordedWriteOrExport() ? result : markPlainRefusal(result);
             return super.awaitDiskExport(params, observed, scope);
         }
-        catch (RuntimeException | Error failure)
+        catch (RuntimeException | Error failure) // NOSONAR a failure after a recorded write must be reported as such
         {
             String message = "Could not finish mapping export: " + PlatformFailures.describe(failure) //$NON-NLS-1$
                 + ". Inspect the project and preview again."; //$NON-NLS-1$

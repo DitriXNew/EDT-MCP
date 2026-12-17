@@ -336,7 +336,7 @@ public class Activator extends AbstractUIPlugin implements PluginContext, EdtAcc
             publishBridge(context);
             start.run();
             if (publishHost) { semanticHost.get().publish(context); }
-        } catch (RuntimeException | Error e) {
+        } catch (RuntimeException | Error e) { // NOSONAR roll back the partial start, then rethrow
             rollbackSemanticBridge(e);
             throw e;
         }
@@ -345,9 +345,9 @@ public class Activator extends AbstractUIPlugin implements PluginContext, EdtAcc
     private void rollbackSemanticBridge(Throwable failure)
     {
         try { closeHeadlessLifetime(); }
-        catch (RuntimeException | Error cleanup) { if (cleanup != failure) { failure.addSuppressed(cleanup); } }
+        catch (RuntimeException | Error cleanup) { if (cleanup != failure) { failure.addSuppressed(cleanup); } } // NOSONAR keep the cleanup failure as suppressed on the original one
         try { unregisterBridge(); }
-        catch (RuntimeException | Error cleanup) { if (cleanup != failure) { failure.addSuppressed(cleanup); } }
+        catch (RuntimeException | Error cleanup) { if (cleanup != failure) { failure.addSuppressed(cleanup); } } // NOSONAR keep the cleanup failure as suppressed on the original one
     }
 
     public com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService getSemanticSearchService()

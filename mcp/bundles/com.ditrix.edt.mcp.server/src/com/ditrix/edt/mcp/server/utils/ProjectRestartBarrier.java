@@ -116,7 +116,7 @@ public final class ProjectRestartBarrier implements AutoCloseable
         {
             waiter = waiterFactory.get();
         }
-        catch (RuntimeException | Error e)
+        catch (RuntimeException | Error e) // NOSONAR close the signal, then rethrow the same failure
         {
             closeQuietly(signal, e);
             throw e;

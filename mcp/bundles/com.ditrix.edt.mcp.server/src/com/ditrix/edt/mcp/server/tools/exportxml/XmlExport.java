@@ -103,7 +103,7 @@ public final class XmlExport
             PlatformFailures.restoreInterrupt(e);
             return state.finish(e);
         }
-        catch (Error e)
+        catch (Error e) // NOSONAR after entry an Error leaves the outcome unknown; before entry it is rethrown
         {
             // After entry an Error (e.g. a LinkageError from the native call) leaves the outcome unknown like any
             // other failure; before entry it keeps propagating as it always did.

@@ -149,7 +149,7 @@ final class StandaloneStart
                 "Starting standalone server: " + configName, launchMode, infobaseName, //$NON-NLS-1$
                 serverName, portPolicy, timeoutMs, cleanupCapMs, claimCleanup, claimHandoff);
         }
-        catch (RuntimeException | Error failure)
+        catch (RuntimeException | Error failure) // NOSONAR undo the partial start, then rethrow the same failure
         {
             if (startClaim != null)
             {

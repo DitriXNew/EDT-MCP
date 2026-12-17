@@ -118,7 +118,7 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
             owner.new Startup().start(command);
             return owner;
         }
-        catch (RuntimeException | Error e)
+        catch (RuntimeException | Error e) // NOSONAR clean up the half-started client, then rethrow
         {
             try { owner.close(); }
             catch (RuntimeException cleanup) { e.addSuppressed(cleanup); }

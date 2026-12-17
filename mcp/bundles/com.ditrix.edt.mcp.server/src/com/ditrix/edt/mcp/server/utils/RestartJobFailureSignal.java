@@ -437,7 +437,7 @@ public class RestartJobFailureSignal implements AutoCloseable
         {
             trackQueued();
         }
-        catch (RuntimeException | Error e)
+        catch (RuntimeException | Error e) // NOSONAR clean up, then rethrow the same failure
         {
             // The caller never receives this signal and so cannot close it: unregister the listener here.
             manager.removeJobChangeListener(listener);
