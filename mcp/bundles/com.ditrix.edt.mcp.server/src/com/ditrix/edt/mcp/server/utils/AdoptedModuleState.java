@@ -1150,7 +1150,7 @@ public final class AdoptedModuleState
         }
         catch (RuntimeException e)
         {
-            Log.error("Could not set the module state of '" + address.ownerFqn //$NON-NLS-1$
+            Refusals.log("Could not set the module state of '" + address.ownerFqn //$NON-NLS-1$
                 + "' to Extended after writing " + projectRelativePath, e); //$NON-NLS-1$
             return Result.unexpected(contextOf(address, projectRelativePath, project, probe),
                 PlatformFailures.describe(e));

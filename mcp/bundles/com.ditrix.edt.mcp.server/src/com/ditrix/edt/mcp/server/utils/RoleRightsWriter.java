@@ -410,7 +410,7 @@ public final class RoleRightsWriter
             // message itself is built by applyFailure - a pure helper, because apply() resolves EDT
             // services and so cannot be reached headless, and the scrubbing it performs has to stay
             // pinnable by a unit test.
-            Log.error("Failed to apply role rights to " + roleName, e); //$NON-NLS-1$
+            Refusals.log("Failed to apply role rights to " + roleName, e); //$NON-NLS-1$
             String failure = applyFailure(roleName, e);
             String error = ctx.hasWritten() ? reportPartialApplication(failure, ctx.appliedRights,
                 ctx.appliedTemplates, ctx.appliedRoleProperties) : failure;

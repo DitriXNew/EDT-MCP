@@ -18,7 +18,6 @@ import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
 
-import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
@@ -326,7 +325,7 @@ public final class ReferenceMembershipWriter
             }
             catch (RuntimeException e)
             {
-                Log.error("Failed to modify " + kind.memberLabel + " list for " //$NON-NLS-1$ //$NON-NLS-2$
+                Refusals.log("Failed to modify " + kind.memberLabel + " list for " //$NON-NLS-1$ //$NON-NLS-2$
                     + topName, e);
                 return Result.failed(ToolResult.error("Failed to modify the " + kind.memberLabel //$NON-NLS-1$
                     + " list: " + e.getMessage()).toJson()); //$NON-NLS-1$
