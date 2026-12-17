@@ -471,7 +471,8 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                 if (deadline != null && !slot.alive()) {
                     throw new IOException("Query sidecar exited during the request");
                 }
-                String trigger = finalEmbedding ? (forQuery ? QUERY_2 : "embedding") : "canary";
+                String trigger = "canary";
+                if (finalEmbedding) { trigger = forQuery ? QUERY_2 : "embedding"; }
                 Boolean explicit = download.get();
                 if (explicit != null && !forQuery) { trigger += explicit ? " (explicit indexing)" : " (automatic refresh)"; }
                 var process = deadline == null ? connect(slot, forQuery, stop, trigger) : slot.process.get();
@@ -540,6 +541,12 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         return processFailure(slot, stop, e, countFailures, false);
     }
 
+    /** What the next indexing launch changes after a failed session: CPU, a smaller DirectML batch, or nothing. */
+    private String nextLaunchNote(boolean fallback, boolean shrink) {
+        if (fallback) { return "; the next indexing launch uses CPU"; }
+        return shrink ? "; the next indexing launch uses DirectML batch " + bulkBatch : "";
+    }
+
     // inferring: the failure came from a document or query embedding on a validated session, never from a launch or canary.
     private IOException processFailure(Slot slot, BooleanSupplier stop, IOException e, boolean countFailures, boolean inferring) {
         if (e instanceof SidecarProtocol.RemoteError remote && TOKENIZE_FAILED.equals(remote.code())) {
@@ -560,8 +567,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             // A missing model is reported in the status; a refused call repeats the failure that opened the breaker.
             if (!(e instanceof ModelStore.ModelUnavailable) && !(e instanceof BreakerOpen)) {
                 warn((slot == query ? QUERY_2 : "indexing") + " session failed on " + (failedOnDirectML ? "DirectML" : "CPU")
-                    + ": " + reason + (fallback ? "; the next indexing launch uses CPU"
-                        : shrink ? "; the next indexing launch uses DirectML batch " + bulkBatch : ""));
+                    + ": " + reason + nextLaunchNote(fallback, shrink));
             }
             if (shrink) {
                 // Like the CPU fallback: no partial vectors, and the retry does not count toward the breaker.
@@ -894,7 +900,8 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         }
         String phase() {
             var child = process.get();
-            return child == null ? "not resident" : child.alive() ? "resident" : "exited";
+            if (child == null) { return "not resident"; }
+            return child.alive() ? "resident" : "exited";
         }
         void close() {
             pending = null;

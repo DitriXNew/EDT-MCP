@@ -130,7 +130,7 @@ final class FolderCorpus {
                     @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
                         if (stopping.getAsBoolean()) { return FileVisitResult.TERMINATE; }
                         try {
-                            String reason = excluded(dir) ? "hidden or excluded directory" : linked(dir, attrs) ? "linked directory" : null;
+                            String reason = walkRefusal(dir, attrs);
                             if (reason == null) {
                                 // An indexed folder itself is never ignored: a +: line beats a -: line above it.
                                 if (dir.equals(folder) || rules.ignoredBy(folder, dir, true) == null) { return FileVisitResult.CONTINUE; }
@@ -145,7 +145,8 @@ final class FolderCorpus {
                     }
                     @Override public FileVisitResult visitFileFailed(Path path, IOException e) { return failed(path, e); }
                     @Override public FileVisitResult postVisitDirectory(Path dir, IOException e) {
-                        return e == null ? (stopping.getAsBoolean() ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE) : failed(dir, e);
+                        if (e != null) { return failed(dir, e); }
+                        return stopping.getAsBoolean() ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE;
                     }
                     @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
                         if (stopping.getAsBoolean()) { return FileVisitResult.TERMINATE; }
@@ -241,6 +242,11 @@ final class FolderCorpus {
     private static boolean excluded(Path dir) throws IOException {
         String name = dir.getFileName() == null ? "" : dir.getFileName().toString();
         return name.startsWith(".") || name.equalsIgnoreCase("node_modules") || Files.isHidden(dir);
+    }
+    /** Why the walk does not enter a directory: hidden or excluded, or linked; null when it does. */
+    private static String walkRefusal(Path dir, BasicFileAttributes attrs) throws IOException {
+        if (excluded(dir)) { return "hidden or excluded directory"; }
+        return linked(dir, attrs) ? "linked directory" : null;
     }
     static boolean linked(Path path, BasicFileAttributes attrs) throws IOException {
         return attrs.isSymbolicLink() || attrs.isOther() &&

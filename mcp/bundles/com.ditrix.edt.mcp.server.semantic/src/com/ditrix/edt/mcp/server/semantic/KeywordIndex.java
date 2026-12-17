@@ -706,9 +706,12 @@ final class KeywordIndex
                         request.visibility(), request.includeDeprecated(), allowed, request.limit(), request.offset(), request.hybrid(),
                         request.top());
                 }
-                Page page = !request.sources().isEmpty()
-                    ? search(reader, request, projects, changed ? null : vector, hybrid, excluded)
-                    : new Page(0, List.of());
+                Page page;
+                if (request.sources().isEmpty()) {
+                    page = new Page(0, List.of());
+                } else {
+                    page = search(reader, request, projects, changed ? null : vector, hybrid, excluded);
+                }
                 return new SearchSnapshot(manifest, page, changed);
             }
         }
@@ -780,12 +783,7 @@ final class KeywordIndex
                     : "hybrid: " + rank("keyword", keywordRank.get(doc)) + ", " + rank("meaning", denseRank.get(doc));
                 appendHit(searcher, ranked.get(i), false, useHybrid ? "RRF" : "KNN", results, similarity.get(doc), match, spans.get(doc));
             }
-            String dropped = !request.hybrid() || useHybrid ? null
-                : excluded != null ? "find similar ranks by meaning only"
-                : !hybrid ? "no selected project's code script"
-                    + (request.sources().stream().anyMatch(source -> source != Source.methods) ? " or folder language" : "")
-                    + " matches the query script " + queryScript(request.query()) + "; write the query in the code language for keyword ranking"
-                : "no keyword-eligible documents in the selected filters";
+            String dropped = droppedHybridReason(request, useHybrid, excluded, hybrid);
             return new Page(pins + ranked.size(), results, useHybrid ? "Hybrid (RRF)" : "Dense (KNN)", dropped);
         }
         if (excludedDoc >= 0) {
@@ -853,6 +851,28 @@ final class KeywordIndex
         var ranks = new java.util.HashMap<Integer, Integer>();
         for (int i = 0; i < ranking.length; i++) { ranks.putIfAbsent(ranking[i].doc, i + 1); }
         return ranks;
+    }
+
+    /** Why a requested keyword fusion was not used, or null when it was used or not requested. */
+    private static String droppedHybridReason(SearchRequest request, boolean useHybrid, MethodDocument excluded, boolean hybrid) {
+        if (!request.hybrid() || useHybrid) { return null; }
+        if (excluded != null) { return "find similar ranks by meaning only"; }
+        if (hybrid) { return "no keyword-eligible documents in the selected filters"; }
+        String folders = request.sources().stream().anyMatch(source -> source != Source.methods) ? " or folder language" : "";
+        return "no selected project's code script" + folders
+            + " matches the query script " + queryScript(request.query()) + "; write the query in the code language for keyword ranking";
+    }
+
+    /** The export note of an API-region method; other visibilities already say it. */
+    private static String exportNote(String visibility, Document doc) {
+        if (!visibility.endsWith("Api")) { return ""; }
+        return Boolean.parseBoolean(doc.get(EXPORTED)) ? "; exported" : "; non-exported";
+    }
+
+    /** How a method hit was matched: pinned by exact name, its hybrid ranks, or its score in the given mode. */
+    private static String matchNote(boolean pinned, String match, String mode, float score) {
+        if (pinned) { return "; exact-name match"; }
+        return match != null ? "; " + match : "; " + mode + " score: " + score;
     }
 
     private static String rank(String ranking, Integer rank) {
@@ -964,9 +984,9 @@ final class KeywordIndex
             String visibility = doc.get(VISIBILITY);
             // exported/private already say it; only an API-region method needs its Export flag.
             String text = doc.get(CALL_PATH) + "; " + doc.get("kind") + "; " + visibility
-                + (!visibility.endsWith("Api") ? "" : Boolean.parseBoolean(doc.get(EXPORTED)) ? "; exported" : "; non-exported")
+                + exportNote(visibility, doc)
                 + (doc.get(REGIONS).isBlank() ? "" : "; regions: " + doc.get(REGIONS))
-                + (pinned ? "; exact-name match" : match != null ? "; " + match : "; " + mode + " score: " + score.score)
+                + matchNote(pinned, match, mode, score.score)
                 + (similarity == null ? "" : "; KNN score: " + similarity) + "\n" + excerpt(doc.get(DESCRIPTION));
             hits.add(new MethodHit(location,
                 doc.get("name"), number(doc,ORDINAL), doc.get("hash"), Boolean.parseBoolean(doc.get(DUPLICATE)),

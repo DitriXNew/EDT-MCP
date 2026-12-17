@@ -754,8 +754,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 for (var entry : folders.entrySet()) {
                     Source source = entry.getKey();
                     FolderPrior publishedPrior = folderPrior(source, job.projectNames, previousManifest, priorText);
-                    FolderPrior checkpointPrior = resume
-                        ? folderPrior(source, job.projectNames, saved, resumedText == null ? priorText : resumedText) : null;
+                    var checkpointText = resumedText == null ? priorText : resumedText;
+                    FolderPrior checkpointPrior = resume ? folderPrior(source, job.projectNames, saved, checkpointText) : null;
                     for (var file : entry.getValue().files()) {
                         if (job.stopping()) { break; }
                         String address = file.address();
@@ -778,9 +778,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         // A stamp hit needs actual stored chunks, not just a manifest entry.
                         // Stable failures are retried only on their own stamp change or explicit start.
                         var content = chunks != null ? new FolderCorpus.Content(prior.data().get(hashKey), "", "")
-                            : matchingStamp && job.automatic && !oldProblem.isEmpty() && !FolderCorpus.transientProblem(oldProblem)
-                                ? new FolderCorpus.Content("", "", oldProblem)
-                                : FolderCorpus.read(file, beforeRead, afterRead, folderOpener);
+                            : readOrKeepFailure(file, matchingStamp && job.automatic, oldProblem, beforeRead, afterRead);
                         long count;
                         if (!content.problem().isEmpty()) {
                             job.progress(SKIPPED_2 + file.file() + ": " + content.problem());
@@ -977,6 +975,15 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         String version = saved.data().get(FOLDER_CHUNKER_VERSION);
         if (version == null || !folderConfig(source, projectNames, version).equals(saved.data().get(source + CONFIG))) { return null; }
         return new FolderPrior(saved.data(), text, FolderChunker.VERSION.equals(version));
+    }
+
+    /** Reads a folder file, or keeps its stable (not transient) failure when an automatic run sees the same stamp. */
+    private FolderCorpus.Content readOrKeepFailure(FolderCorpus.FileEntry file, boolean unchangedAutomatic, String oldProblem,
+        FolderCorpus.Checks beforeRead, FolderCorpus.Checks afterRead) throws IOException {
+        if (unchangedAutomatic && !oldProblem.isEmpty() && !FolderCorpus.transientProblem(oldProblem)) {
+            return new FolderCorpus.Content("", "", oldProblem);
+        }
+        return FolderCorpus.read(file, beforeRead, afterRead, folderOpener);
     }
 
     private KeywordIndex.PriorText.Restored restoreFolder(KeywordIndex.Build build, FolderPrior prior, FolderCorpus.FileEntry file,
@@ -1223,8 +1230,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             for (int i = 0; i < batch.size(); i++) {
                 var method = batch.get(i);
                 var old = reused.get(i);
-                float[] vector = old != null ? old.vector() : result == null ? null : result.vectors().get(embeddedIndex);
-                String key = old != null ? old.cacheKey() : result == null ? null : result.keys().get(embeddedIndex);
+                float[] vector = old != null ? old.vector() : embeddedVector(result, embeddedIndex);
+                String key = old != null ? old.cacheKey() : embeddedKey(result, embeddedIndex);
                 boolean rejected = old == null && result != null && vector == null;
                 if (old == null) { embeddedIndex++; }
                 if (rejected) {
@@ -1251,6 +1258,16 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         return true;
     }
 
+    /** The vector embedded at index in a batch, or null when the batch was not embedded. */
+    private static float[] embeddedVector(VectorSession.Batch result, int index) {
+        return result == null ? null : result.vectors().get(index);
+    }
+
+    /** The cache key of the vector embedded at index in a batch, or null when the batch was not embedded. */
+    private static String embeddedKey(VectorSession.Batch result, int index) {
+        return result == null ? null : result.keys().get(index);
+    }
+
     private static void recordVectorReason(Map<String, String> manifest, Job job) {
         if (job.vectorError != null) {
             manifest.put(VECTOR_REASON, job.vectorError);
@@ -1275,7 +1292,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         manifest.put(SKIPPED_3, Integer.toString(skipped));
         manifest.put(COMPLETE, Boolean.toString(complete));
         if (complete) { manifest.put(INDEXED_AT, Long.toString(System.currentTimeMillis())); }
-        manifest.put(REASON, job.stopping() ? job.stopReason : skipped > 0 ? "Some modules were unavailable or partially extracted" : "");
+        manifest.put(REASON, checkpointReason(job, skipped));
         for (Source source : List.of(Source.documentation, Source.tests)) { recountFiles(manifest, source); }
         build.checkpoint(manifest);
         if (published) {
@@ -1283,6 +1300,12 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             queryProblems.remove(job.base);
         }
         job.progress("Checkpoint: " + processed + "/" + manifest.get(TOTAL) + " modules; " + job.phaseMessage());
+    }
+
+    /** Why a checkpoint is partial: the job's stop reason, unavailable modules, or empty. */
+    private static String checkpointReason(Job job, int skipped) {
+        if (job.stopping()) { return job.stopReason; }
+        return skipped > 0 ? "Some modules were unavailable or partially extracted" : "";
     }
 
     boolean configuredFolderFile(String extension, Path file, String project) {
@@ -1365,9 +1388,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (sourceCount(data, source, FILES) == 0) {
             long other = sourceCount(data, source, "otherKind");
             selection += "No " + (source == Source.documentation ? ".md/.markdown" : ".feature") + " files found in " + configured
-                + (other > 0 ? "; they hold " + other + (source == Source.documentation ? " .feature" : " Markdown")
-                    + (other == 1 ? " file" : " files") + ": the documentation and test folders settings look swapped. "
-                    : "; check that the " + label + " folders setting names the right folders. ");
+                + noFilesHint(source, other, label);
         }
         return new SourceCoverage(source, configured.toString(), sourceCount(data, source, INDEXED), pending,
             oversized + decode + sourceCount(data, source, RETRY) + sourceCount(data, source, "stableProblems")
@@ -1379,6 +1400,12 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 + "; retained files in incomplete subtrees: " + sourceCount(data, source, "retainedFiles")
                 + "; processed files: " + (sourceCount(data, source, PROCESSED) - sourceCount(data, source, "retainedFiles")) + "; pending files: " + pending
             + "; indexed chunks: " + sourceCount(data, source, INDEXED));
+    }
+    /** Why a folder source found no files: its folders hold the other kind of file, or the setting names the wrong folders. */
+    private static String noFilesHint(Source source, long other, String label) {
+        if (other <= 0) { return "; check that the " + label + " folders setting names the right folders. "; }
+        return "; they hold " + other + (source == Source.documentation ? " .feature" : " Markdown")
+            + (other == 1 ? " file" : " files") + ": the documentation and test folders settings look swapped. ";
     }
     void refreshFolders() {
         String base = WORKSPACE;
@@ -1529,9 +1556,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             var indexed = indexedProjects(manifest);
             var unknown = new java.util.TreeSet<>(request.projects());
             unknown.removeAll(indexed);
-            if (!unknown.isEmpty()) { throw new IllegalArgumentException(indexed.isEmpty() && (manifest == null || manifest.count() == 0)
-                ? "Nothing is indexed yet: call semantic_index action=start"
-                : "Unknown projects " + unknown + (indexed.isEmpty() ? "; no projects indexed; omit projects for the whole workspace" : "; indexed projects: " + indexed)); }
+            if (!unknown.isEmpty()) { throw new IllegalArgumentException(unknownProjectsMessage(unknown, indexed, manifest)); }
             for (Source source : List.of(Source.documentation, Source.tests)) {
                 if (!configuredFolders(source).isEmpty() && manifest != null) {
                     String expected = expectedFolderConfig(source, projectNames, manifest.data());
@@ -1616,6 +1641,13 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             }
         } catch (IOException e) { throw new IllegalStateException(UNREADABLE, e); }
         return new SearchResult(coverage(manifest, job, request, projectNames, route), page.total(), page.hits());
+    }
+
+    /** Why a search that names projects the index does not hold is refused. */
+    private static String unknownProjectsMessage(Set<String> unknown, Set<String> indexed, KeywordIndex.Manifest manifest) {
+        if (indexed.isEmpty() && (manifest == null || manifest.count() == 0)) { return "Nothing is indexed yet: call semantic_index action=start"; }
+        return "Unknown projects " + unknown
+            + (indexed.isEmpty() ? "; no projects indexed; omit projects for the whole workspace" : "; indexed projects: " + indexed);
     }
 
     private MethodDocument resolveSelection(Location selection) {
@@ -1730,10 +1762,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
         boolean refreshing = running && job.automatic && complete && !job.clear && job.followUp.get() == null
             && changedSettings.isEmpty() && !membershipChanged;
-        var readiness = running && !refreshing ? Readiness.indexing
-            : !settings.enabled() ? Readiness.stopped
-            : complete && changedSettings.isEmpty() && !loading ? Readiness.ready
-            : manifest == null && (job == null || !job.modified) ? Readiness.notIndexed : Readiness.stopped;
+        var readiness = running && !refreshing ? Readiness.indexing : idleReadiness(complete, changedSettings, loading, manifest, job);
         String detail = "Snapshot of open workspace projects; method coverage counts methods indexed and modules pending/skipped; folder coverage counts chunks and files.";
         if (request != null && !request.sources().contains(Source.methods)) { detail += " Not selected by sources."; }
         if (request != null && request.sources().contains(Source.methods) && ("DEFAULT".equals(scope) && request.moduleKinds().contains(ModuleKind.form)
@@ -1790,28 +1819,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 || job.download && SIDECAR_MODEL_PREPARATION_PENDING.equals(jobVectorError));
         String providerUnavailable = vectors == null || route != null || preparingBuiltin
             ? null : vectors.provider.unavailableReason();
-        String vectorReason = providerUnavailable != null ? providerUnavailable
-            : vectors != null && !data.containsKey(VECTOR_IDENTITY) ? "Not indexed with vectors; start indexing"
-                + (data.containsKey(VECTOR_REASON) && !persistedVectorUnavailable(data)
-                    ? "; last attempt: " + data.get(VECTOR_REASON) : "")
-            : data.getOrDefault(VECTOR_REASON, data.containsKey(VECTOR_IDENTITY) ? "Checkpointed" : "Not indexed");
-        String mode = route != null ? route
-            : preparingBuiltin ? "Keyword-only (BM25) while the running job prepares the built-in engine"
-            : providerUnavailable != null ? KEYWORD_ONLY_BM_25 + providerUnavailable
-            : vectors == null ? KEYWORD_ONLY_BM_25 + providerReason
-            : !data.containsKey(VECTOR_IDENTITY) ? runningVectorJob
-                ? jobVectorError == null ? "Keyword-only (BM25) until the running job publishes vectors"
-                    : "Keyword-only (BM25) while indexing is running: " + jobVectorError
-                : KEYWORD_ONLY_BM_25 + vectorReason
-            : queryProblems.containsKey(WORKSPACE) ? queryProblems.get(WORKSPACE)
-            : data.containsKey(VECTOR_REASON) && Long.parseLong(data.getOrDefault(VECTOR_COUNT, "0")) == 0
-                ? KEYWORD_ONLY_BM_25 + vectorReason
-            : data.containsKey(VECTOR_IDENTITY) && !HALF_16.equals(data.get(VECTOR_STORAGE))
-                ? "Keyword-only (BM25): vector storage format changed; reindex"
-            : data.containsKey(VECTOR_IDENTITY) && !data.get(VECTOR_IDENTITY).startsWith(vectors.identity + ":")
-                ? "Keyword-only (BM25): vector generation belongs to another provider identity"
-            : Long.parseLong(data.getOrDefault(VECTOR_COUNT, "0")) > 0 ? "Vector generation available; dense, hybrid on request"
-            : "Keyword-only (BM25): no vector generation ready";
+        String vectorReason = vectorStateReason(providerUnavailable, data);
+        String mode = searchMode(route, preparingBuiltin, providerUnavailable, runningVectorJob, jobVectorError, vectorReason, data);
         // A tokenizer rejection is final and reported on its own; it must not keep the index "incomplete".
         long withVectors = Long.parseLong(data.getOrDefault(VECTOR_COUNT, "0"));
         long rejected = Long.parseLong(data.getOrDefault(KeywordIndex.TOKENIZER_REJECTED, "0"));
@@ -1829,14 +1838,17 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             mode += QUERY_SCRIPT + script + CODE_SCRIPT + codeScript
                 + "; requested route " + (request.hybrid() && java.util.Arrays.asList(codeScript.split(",")).contains(script) ? "hybrid" : "dense");
         }
-        String message = settings.enabled() ? mode + ". "
-            + (refreshing ? "Automatic refresh in progress; published generation remains available. " : "")
-            + (running && request == null ? job.liveVectorCoverage() : "")
-            + (manifest == null ? "" : "Generation " + data.get(GENERATION) + "; "
-                + (total == 0 ? 100 : processed * 100 / total) + "% modules processed; "
-                + data.getOrDefault(VECTOR_COUNT, "0") + "/" + manifest.count() + (sourceCount(data, Source.documentation, INDEXED) + sourceCount(data, Source.tests, INDEXED) == 0 ? " methods" : " documents") + " have vectors; published snapshot" + (running ? ". " : ", start indexing to refresh. "))
-            + tokenizerSummary(Long.parseLong(data.getOrDefault(KeywordIndex.TOKENIZER_REJECTED, "0")))
-            + reason : "Semantic search disabled by EDT_MCP_SEMANTIC_ENABLED.";
+        String message;
+        if (settings.enabled()) {
+            message = mode + ". "
+                + (refreshing ? "Automatic refresh in progress; published generation remains available. " : "")
+                + (running && request == null ? job.liveVectorCoverage() : "")
+                + generationSummary(manifest, data, total, processed, running)
+                + tokenizerSummary(Long.parseLong(data.getOrDefault(KeywordIndex.TOKENIZER_REJECTED, "0")))
+                + reason;
+        } else {
+            message = "Semantic search disabled by EDT_MCP_SEMANTIC_ENABLED.";
+        }
         String providerStatus = vectors != null ? vectors.provider.status() : settings.providerKind();
         if (vectors == null && "builtin".equals(settings.providerKind())) {
             providerStatus = "builtin; model " + ProviderDescriptor.USER2.model() + "; revision " + ModelStore.REVISION
@@ -1845,9 +1857,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         message += " Provider: " + providerStatus + ".";
         if (request == null) { message += " " + settings.status() + "."; }
         if (!settings.problems().isEmpty()) { message += " Settings: " + String.join("; ", settings.problems()); }
-        PhaseProgress keyword = running
-            ? job.phase() : new PhaseProgress(readiness.name(), null, readiness == Readiness.ready ? 0L : null,
-                readiness == Readiness.ready ? 0L : null);
+        PhaseProgress keyword = running ? job.phase() : idlePhase(readiness);
         if (refreshing && stopReason == null) {
             keyword = new PhaseProgress("Automatic refresh: " + keyword.state(), keyword.documentsPerSecond(),
                 keyword.estimatedRemainingDocuments(), keyword.etaSeconds(), null, null, keyword.percent());
@@ -1855,19 +1865,93 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         // A finished (DONE) job is not the coverage job, but its preparation failure still stands.
         Job last = latestJob(WORKSPACE);
         String vectorFailure = last == null ? null : last.vectorFailure;
-        String problem = jobState == State.FAILED ? "Latest job failed: " + job.error
-            : vectorFailure != null ? vectorFailure
-            : !running && data.containsKey(VECTOR_REASON) && !persistedVectorUnavailable(data) ? data.get(VECTOR_REASON)
-            : null;
+        String problem = coverageProblem(jobState, job, vectorFailure, running, data);
         var freshness = freshness(manifest, data, job, running, readiness, changedSettings, membershipChanged, loading, complete);
         return new Coverage(readiness, List.of(
             new SourceCoverage(Source.methods, scope, manifest == null ? 0 : Math.max(0, manifest.count() - sourceCount(data, Source.documentation, INDEXED) - sourceCount(data, Source.tests, INDEXED)),
                 Math.max(0, total - processed), skipped, detail),
             folderCoverage(data, Source.documentation, loading ? null : projectNames, request),
             folderCoverage(data, Source.tests, loading ? null : projectNames, request)), message, languages, keyword, running ? job.vectorPhase()
-                    : vectors == null ? unavailable : new PhaseProgress(
-                        vectorReason, null, null, null, Long.parseLong(data.getOrDefault(EMBEDDED, "0")),
-                        Long.parseLong(data.getOrDefault(CACHE_HITS, "0"))), problem, freshness);
+                    : idleVectorPhase(vectorReason, data), problem, freshness);
+    }
+
+    /** The readiness when no job is indexing: stopped when disabled, ready when current, else not indexed or stopped. */
+    private Readiness idleReadiness(boolean complete, List<String> changedSettings, boolean loading, KeywordIndex.Manifest manifest, Job job) {
+        if (!settings.enabled()) { return Readiness.stopped; }
+        if (complete && changedSettings.isEmpty() && !loading) { return Readiness.ready; }
+        return manifest == null && (job == null || !job.modified) ? Readiness.notIndexed : Readiness.stopped;
+    }
+
+    /** Why the published index has no usable vectors: the provider's reason, a missing vector pass, or the recorded reason. */
+    private String vectorStateReason(String providerUnavailable, Map<String, String> data) {
+        if (providerUnavailable != null) { return providerUnavailable; }
+        if (vectors != null && !data.containsKey(VECTOR_IDENTITY)) {
+            return "Not indexed with vectors; start indexing"
+                + (data.containsKey(VECTOR_REASON) && !persistedVectorUnavailable(data) ? "; last attempt: " + data.get(VECTOR_REASON) : "");
+        }
+        return data.getOrDefault(VECTOR_REASON, data.containsKey(VECTOR_IDENTITY) ? "Checkpointed" : "Not indexed");
+    }
+
+    /** The search mode: the given route, keyword-only with its cause, or the state of the published vector generation. */
+    private String searchMode(String route, boolean preparingBuiltin, String providerUnavailable, boolean runningVectorJob,
+        String jobVectorError, String vectorReason, Map<String, String> data) {
+        if (route != null) { return route; }
+        if (preparingBuiltin) { return "Keyword-only (BM25) while the running job prepares the built-in engine"; }
+        if (providerUnavailable != null) { return KEYWORD_ONLY_BM_25 + providerUnavailable; }
+        if (vectors == null) { return KEYWORD_ONLY_BM_25 + providerReason; }
+        if (!data.containsKey(VECTOR_IDENTITY)) { return unpublishedVectorMode(runningVectorJob, jobVectorError, vectorReason); }
+        return publishedVectorMode(vectorReason, data);
+    }
+
+    /** The search mode while no vector generation is published: waiting for the running job, or keyword-only for its reason. */
+    private static String unpublishedVectorMode(boolean runningVectorJob, String jobVectorError, String vectorReason) {
+        if (!runningVectorJob) { return KEYWORD_ONLY_BM_25 + vectorReason; }
+        return jobVectorError == null ? "Keyword-only (BM25) until the running job publishes vectors"
+            : "Keyword-only (BM25) while indexing is running: " + jobVectorError;
+    }
+
+    /** The search mode over a published vector generation: unusable for its cause, or available. */
+    private String publishedVectorMode(String vectorReason, Map<String, String> data) {
+        if (queryProblems.containsKey(WORKSPACE)) { return queryProblems.get(WORKSPACE); }
+        if (data.containsKey(VECTOR_REASON) && Long.parseLong(data.getOrDefault(VECTOR_COUNT, "0")) == 0) {
+            return KEYWORD_ONLY_BM_25 + vectorReason;
+        }
+        if (data.containsKey(VECTOR_IDENTITY) && !HALF_16.equals(data.get(VECTOR_STORAGE))) {
+            return "Keyword-only (BM25): vector storage format changed; reindex";
+        }
+        if (data.containsKey(VECTOR_IDENTITY) && !data.get(VECTOR_IDENTITY).startsWith(vectors.identity + ":")) {
+            return "Keyword-only (BM25): vector generation belongs to another provider identity";
+        }
+        return Long.parseLong(data.getOrDefault(VECTOR_COUNT, "0")) > 0 ? "Vector generation available; dense, hybrid on request"
+            : "Keyword-only (BM25): no vector generation ready";
+    }
+
+    /** The published generation's module and vector progress, or empty when nothing is published. */
+    private static String generationSummary(KeywordIndex.Manifest manifest, Map<String, String> data, long total, long processed,
+        boolean running) {
+        if (manifest == null) { return ""; }
+        return "Generation " + data.get(GENERATION) + "; "
+            + (total == 0 ? 100 : processed * 100 / total) + "% modules processed; "
+            + data.getOrDefault(VECTOR_COUNT, "0") + "/" + manifest.count() + (sourceCount(data, Source.documentation, INDEXED) + sourceCount(data, Source.tests, INDEXED) == 0 ? " methods" : " documents") + " have vectors; published snapshot" + (running ? ". " : ", start indexing to refresh. ");
+    }
+
+    /** The keyword phase when no job is running: the readiness, with nothing remaining once ready. */
+    private static PhaseProgress idlePhase(Readiness readiness) {
+        return new PhaseProgress(readiness.name(), null, readiness == Readiness.ready ? 0L : null, readiness == Readiness.ready ? 0L : null);
+    }
+
+    /** The problem the coverage reports: a failed job, a vector preparation failure, or a recorded vector problem. */
+    private static String coverageProblem(State jobState, Job job, String vectorFailure, boolean running, Map<String, String> data) {
+        if (jobState == State.FAILED) { return "Latest job failed: " + job.error; }
+        if (vectorFailure != null) { return vectorFailure; }
+        return !running && data.containsKey(VECTOR_REASON) && !persistedVectorUnavailable(data) ? data.get(VECTOR_REASON) : null;
+    }
+
+    /** The vector phase when no job is running: unavailable without a provider, else the published counts. */
+    private PhaseProgress idleVectorPhase(String vectorReason, Map<String, String> data) {
+        if (vectors == null) { return unavailable; }
+        return new PhaseProgress(vectorReason, null, null, null, Long.parseLong(data.getOrDefault(EMBEDDED, "0")),
+            Long.parseLong(data.getOrDefault(CACHE_HITS, "0")));
     }
 
     private Freshness freshness(KeywordIndex.Manifest manifest, Map<String, String> data, Job job, boolean running,
@@ -1890,7 +1974,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         // An older complete generation stays published when the latest pass fails or is cancelled.
         else if (job != null && job.state != State.DONE) {
             reasons.add("the latest pass, job " + job.id + ", did not finish"
-                + (job.stopReason != null ? ": " + job.stopReason : job.error != null ? ": " + job.error : ""));
+                + jobCause(job));
         }
         if (data.containsKey(DETAILS_PROBLEM)) { reasons.add(data.get(DETAILS_PROBLEM)); }
         if (Long.parseLong(data.getOrDefault(SKIPPED_3, "0")) > Long.parseLong(data.getOrDefault("partialExtraction", "0"))) {
@@ -1939,11 +2023,27 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             publishing = !changed && job.state == State.RUNNING && job.publicationIrrevocable;
         }
         fireChanged();
-        return new Cancellation(changed ? Outcome.TERMINATION_REQUESTED : publishing ? Outcome.ALREADY_COMMITTED : Outcome.ALREADY_TERMINAL,
-            job.snapshot(), changed ? (job.clear ? "Clear cancellation requested; a completed clear is not undone."
-                : "Stopping after the current module and checkpointing.")
-                : publishing ? "Generation publication can no longer be cancelled; the job stops right after it."
-                : "Job already finished.");
+        return new Cancellation(cancelOutcome(changed, publishing), job.snapshot(), cancelMessage(job, changed, publishing));
+    }
+
+    /** The outcome of a cancel request: stop requested, too late during publication, or already finished. */
+    private static Outcome cancelOutcome(boolean changed, boolean publishing) {
+        if (changed) { return Outcome.TERMINATION_REQUESTED; }
+        return publishing ? Outcome.ALREADY_COMMITTED : Outcome.ALREADY_TERMINAL;
+    }
+
+    /** What a cancel request tells the caller, matching its outcome. */
+    private static String cancelMessage(Job job, boolean changed, boolean publishing) {
+        if (changed) {
+            return job.clear ? "Clear cancellation requested; a completed clear is not undone." : "Stopping after the current module and checkpointing.";
+        }
+        return publishing ? "Generation publication can no longer be cancelled; the job stops right after it." : "Job already finished.";
+    }
+
+    /** A finished job's stop reason or error after a colon; empty when it has neither. */
+    private static String jobCause(Job job) {
+        if (job.stopReason != null) { return ": " + job.stopReason; }
+        return job.error != null ? ": " + job.error : "";
     }
 
     private synchronized void drain()
@@ -2052,8 +2152,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         PhaseProgress phase()
         {
             var current = rate.get();
-            var phase = current == null ? new PhaseProgress(clear ? "Clearing" : "Warming up (enumerating modules)", null, null, null)
-                : current.snapshot();
+            String startState = clear ? "Clearing" : "Warming up (enumerating modules)";
+            var phase = current == null ? new PhaseProgress(startState, null, null, null) : current.snapshot();
             return stopping() ? new PhaseProgress("Stopping", phase.documentsPerSecond(),
                 phase.estimatedRemainingDocuments(), null, null, null, phase.percent()) : phase;
         }
@@ -2068,8 +2168,13 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             var phase = currentVectorRate.embeddingSnapshot(remaining);
             var errorProgress = currentError == null ? null : errorPhase(currentError);
             return new PhaseProgress(errorProgress == null ? phase.state() : errorProgress.state(),
-                phase.documentsPerSecond(), remaining, stopping() ? null : errorProgress == null ? phase.etaSeconds() : errorProgress.etaSeconds(),
-                embedded.get(), cacheHits.get(), phase.percent());
+                phase.documentsPerSecond(), remaining, reportedEta(phase, errorProgress), embedded.get(), cacheHits.get(), phase.percent());
+        }
+
+        /** The ETA to report: none once stopping, else the error phase's or the embedding phase's. */
+        private Long reportedEta(PhaseProgress phase, PhaseProgress errorProgress) {
+            if (stopping()) { return null; }
+            return errorProgress == null ? phase.etaSeconds() : errorProgress.etaSeconds();
         }
 
         String liveVectorCoverage() {
@@ -2152,11 +2257,18 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             }
             return new Snapshot(id, "semantic_index", state, started, completed,
                 (completed == 0 ? System.currentTimeMillis() : completed) - started, entries,
-                state == State.DONE ? (clear ? "Index cleared" : "Index checkpointed"
-                    + (tokenizerRejected.get() == 0 ? "" : "; " + tokenizerSummary(tokenizerRejected.get()).strip()))
-                    : state == State.CANCELLED ? stopReason + ". Committed checkpoints remain searchable." : null,
+                resultMessage(),
                 error, clear ? "Cancel clearing the workspace index" + " before it begins; a completed clear is not undone."
                     : "Stop indexing the workspace" + " after the current module; committed checkpoints remain searchable.");
+        }
+
+        /** A finished job's summary: cleared, or checkpointed with its tokenizer note, or cancelled; null otherwise. */
+        private String resultMessage() {
+            if (state == State.DONE) {
+                if (clear) { return "Index cleared"; }
+                return "Index checkpointed" + (tokenizerRejected.get() == 0 ? "" : "; " + tokenizerSummary(tokenizerRejected.get()).strip());
+            }
+            return state == State.CANCELLED ? stopReason + ". Committed checkpoints remain searchable." : null;
         }
     }
 }

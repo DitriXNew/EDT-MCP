@@ -226,9 +226,18 @@ final class SemanticUi {
     static java.util.function.Function<String, java.net.URL> iconLocator = SemanticUi::bundleIconUrl;
     private static java.net.URL bundleIconUrl(String key) {
         boolean md = key.startsWith("md/"), bsl = key.startsWith("bsl/");
-        var bundle = md ? Platform.getBundle(MD_ICONS) : bsl ? Platform.getBundle(BSL_ICONS)
-            : org.osgi.framework.FrameworkUtil.getBundle(SemanticUi.class);
-        String path = md ? "icons/obj16/" + key.substring(3) + ".png" : bsl ? "icons/" + key.substring(4) + ".png" : key;
+        org.osgi.framework.Bundle bundle;
+        String path;
+        if (md) {
+            bundle = Platform.getBundle(MD_ICONS);
+            path = "icons/obj16/" + key.substring(3) + ".png";
+        } else if (bsl) {
+            bundle = Platform.getBundle(BSL_ICONS);
+            path = "icons/" + key.substring(4) + ".png";
+        } else {
+            bundle = org.osgi.framework.FrameworkUtil.getBundle(SemanticUi.class);
+            path = key;
+        }
         return bundle == null ? null : org.eclipse.core.runtime.FileLocator.find(bundle, new org.eclipse.core.runtime.Path(path));
     }
     // The index head says "private" for a plain non-exported method and "non-exported" for one in an API region.
@@ -356,8 +365,7 @@ final class SemanticUi {
         }
         String file = FolderRules.separators(hit.location().path());
         file = file.substring(file.lastIndexOf('/') + 1);
-        String title = hit instanceof DocumentationHit documentation ? String.join(" > ", documentation.headings())
-            : hit instanceof TestHit test ? test.feature() + " > " + test.scenario() : "";
+        String title = hitTitle(hit);
         return List.of(text(hit.source().name()), file, title.isBlank() ? file : title);
     }
     // Hits per source and per module kind, keyed by the filter's message key.
@@ -482,13 +490,17 @@ final class SemanticUi {
             + (lines[0].contains("; non-exported") ? " [" + text("nonExported") + "]" : "")
             + (method.deprecated() ? " [" + text("deprecated") + "]" : "");
     }
+    // A documentation hit's heading path or a test hit's feature and scenario; empty for other hits.
+    private static String hitTitle(Hit hit) {
+        if (hit instanceof DocumentationHit documentation) { return String.join(" > ", documentation.headings()); }
+        return hit instanceof TestHit test ? test.feature() + " > " + test.scenario() : "";
+    }
     static String hitLabel(Hit hit) {
         if (hit instanceof MethodHit method) {
             String[] lines = method.text().split("\\R", 3);
             return lines[0].split(";", 2)[0] + hitSuffix(method);
         }
-        String title = hit instanceof DocumentationHit documentation ? String.join(" > ", documentation.headings())
-            : hit instanceof TestHit test ? test.feature() + " > " + test.scenario() : "";
+        String title = hitTitle(hit);
         return "[" + text(hit.source().name()) + "] " + title + " — " + hit.location().path();
     }
 }

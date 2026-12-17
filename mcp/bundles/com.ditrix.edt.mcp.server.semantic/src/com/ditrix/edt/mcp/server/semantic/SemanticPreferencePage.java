@@ -501,6 +501,11 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         refreshWarnings(inherited);
         super.performDefaults();
     }
+    /** The provider kind the radio buttons select. */
+    private String selectedProvider() {
+        if (openai.getSelection()) { return OPENAI; }
+        return none.getSelection() ? "none" : BUILTIN;
+    }
     private void rememberChoice(Map<String, String> values, String id, String value, String fallback) {
         if (stored.containsKey(SemanticPreferences.PREFIX + id) || !value.equals(fallback)) { values.put(id, value); }
     }
@@ -518,7 +523,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         });
         if (!local.getSelection()) { values.remove(MODEL_DIR); }
         else if (!values.containsKey(MODEL_DIR) && !inherited.environment().containsKey(SemanticPreferences.PREFIX + MODEL_DIR)) { setErrorMessage(text("folderRequired")); return false; }
-        rememberChoice(values, PROVIDER, openai.getSelection() ? OPENAI : none.getSelection() ? "none" : BUILTIN, inherited.providerKind());
+        rememberChoice(values, PROVIDER, selectedProvider(), inherited.providerKind());
         rememberChoice(values, DEVICE, device.getText(), inherited.device());
         rememberChoice(values, SCOPES, List.of(SemanticSettings.SCOPE_DEFAULT, "exported", "all").get(scope.getSelectionIndex()),
             inherited.scope().name().toLowerCase(Locale.ROOT));
