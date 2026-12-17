@@ -343,7 +343,7 @@ public final class HeadlessLifetime implements AutoCloseable
             try { task.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS); }
             catch (TimeoutException e) {
                 try { Log.warning("Lifetime callback timed out; leaving it running."); }
-                catch (RuntimeException | Error ignored) { /* Continue draining. */ } // NOSONAR a failed callback must not strand the drain
+                catch (RuntimeException | Error ignored) { /* Continue draining. */ } // NOSONAR a logging failure must not strand the drain
             }
             catch (ExecutionException e) { reportDrainFailure("Lifetime callback failed", e); }
             catch (InterruptedException e) {

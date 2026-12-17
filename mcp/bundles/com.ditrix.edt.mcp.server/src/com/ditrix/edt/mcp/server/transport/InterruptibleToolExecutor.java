@@ -447,7 +447,7 @@ public class InterruptibleToolExecutor
                 }
                 worker.start();
             }
-            catch (RuntimeException | Error e) // NOSONAR give back what was taken, then rethrow the same failure
+            catch (RuntimeException | Error e) // NOSONAR end the execution as its worker would have, then rethrow
             {
                 // No worker will end this execution: end it here, the way the worker would have, so that
                 // nothing stays open on the call.

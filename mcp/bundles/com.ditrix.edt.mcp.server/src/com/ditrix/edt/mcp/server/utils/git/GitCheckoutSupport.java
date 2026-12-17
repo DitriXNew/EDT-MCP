@@ -349,7 +349,7 @@ public final class GitCheckoutSupport
         {
             return body.get();
         }
-        catch (RuntimeException | Error e) // NOSONAR clean up, then rethrow the same failure
+        catch (RuntimeException | Error e) // NOSONAR pin the reload verdict, then rethrow the same failure
         {
             reload.pin();
             throw e;

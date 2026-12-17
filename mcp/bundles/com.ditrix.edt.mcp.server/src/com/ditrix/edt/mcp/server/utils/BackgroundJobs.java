@@ -1537,7 +1537,7 @@ public final class BackgroundJobs implements AutoCloseable
             {
                 release.run();
             }
-            catch (RuntimeException | Error e) // NOSONAR the slot is released in finally and the failure is rethrown after it
+            catch (RuntimeException | Error e) // NOSONAR the slot is marked released in finally; a runtime failure is logged, an Error is rethrown
             {
                 failure = e;
             }

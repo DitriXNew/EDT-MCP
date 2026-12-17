@@ -267,7 +267,7 @@ final class MetadataWriteJobs
         {
             return tool.finishAnswer(params, tool.executeGated(params, run));
         }
-        catch (RuntimeException | Error e) // NOSONAR rethrows VirtualMachineError, reports any other failure as the tool's answer
+        catch (RuntimeException | Error e) // NOSONAR before the handoff a VirtualMachineError is rethrown; after it every failure is an unknown-outcome answer
         {
             if (!committed.get())
             {
