@@ -309,6 +309,18 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
             }
             finally { if (interrupted) { Thread.currentThread().interrupt(); } }
         }
+
+        private static String diagnostic(String stderr)
+        {
+            // PowerShell's default error renderer includes source excerpts (and the embedded launch command).
+            // Allow only complete, fixed diagnostics and numeric codes, never free-form provider text.
+            String text = stderr.lines().map(String::strip).filter(line ->
+                line.equals("Access denied") || line.equals("WMI policy denied") //$NON-NLS-1$ //$NON-NLS-2$
+                    || line.matches("WMI Create failed: [1-9]\\d{0,9}") //$NON-NLS-1$
+                    || line.matches("WMI provider failed \\(HRESULT -?\\d{1,10}\\)")) //$NON-NLS-1$
+                .distinct().limit(8).collect(java.util.stream.Collectors.joining("; ")); //$NON-NLS-1$
+            return text.isEmpty() ? "no safe provider diagnostics" : text; //$NON-NLS-1$
+        }
     }
 
     private static String utf8(byte[] bytes) throws IOException
@@ -343,18 +355,6 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
             thread = new Thread(result, name);
             thread.setDaemon(true);
         }
-    }
-
-    private static String diagnostic(String stderr)
-    {
-        // PowerShell's default error renderer includes source excerpts (and the embedded launch command).
-        // Allow only complete, fixed diagnostics and numeric codes, never free-form provider text.
-        String text = stderr.lines().map(String::strip).filter(line ->
-            line.equals("Access denied") || line.equals("WMI policy denied") //$NON-NLS-1$ //$NON-NLS-2$
-                || line.matches("WMI Create failed: [1-9]\\d{0,9}") //$NON-NLS-1$
-                || line.matches("WMI provider failed \\(HRESULT -?\\d{1,10}\\)")) //$NON-NLS-1$
-            .distinct().limit(8).collect(java.util.stream.Collectors.joining("; ")); //$NON-NLS-1$
-        return text.isEmpty() ? "no safe provider diagnostics" : text; //$NON-NLS-1$
     }
 
     @Override public String notReadyMessage()

@@ -509,18 +509,18 @@ public final class QueryValidationJobs implements AutoCloseable
                 completedAtMs, TimeUnit.NANOSECONDS.toMillis(elapsed), progress, null, null, null, null,
                 !exited, false);
         }
-    }
 
-    private void trimCompleted()
-    {
-        long completed = detached.values().stream().filter(Task::finished).count();
-        var entries = detached.values().iterator();
-        while (completed > maxCompleted && entries.hasNext())
+        private void trimCompleted()
         {
-            if (entries.next().finished())
+            long completed = detached.values().stream().filter(Task::finished).count();
+            var entries = detached.values().iterator();
+            while (completed > maxCompleted && entries.hasNext())
             {
-                entries.remove();
-                completed--;
+                if (entries.next().finished())
+                {
+                    entries.remove();
+                    completed--;
+                }
             }
         }
     }

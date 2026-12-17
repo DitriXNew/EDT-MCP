@@ -818,25 +818,25 @@ public final class BinaryToXmlConverter
             InfobaseReferenceFactory.named(infobase, "EDT-MCP import"); //$NON-NLS-1$
             return infobase;
         }
-    }
 
-    /**
-     * Runs one designer command and fails on a non-zero exit code with the designer's log, as EDT's
-     * own executor does. An interrupt kills the process.
-     */
-    private static void runDesigner(List<String> command, Path log) throws Exception
-    {
-        Process process = new ProcessBuilder(command).start();
-        ExternalProcess.Result result = ExternalProcess.await(process, TimeUnit.MINUTES.toMillis(10),
-            child -> child.getOutputStream().close());
-        if (result.timedOut())
+        /**
+         * Runs one designer command and fails on a non-zero exit code with the designer's log, as EDT's
+         * own executor does. An interrupt kills the process.
+         */
+        private static void runDesigner(List<String> command, Path log) throws Exception
         {
-            throw new IOException("1C:Enterprise timed out after 10 minutes: " + readLog(log)); //$NON-NLS-1$
-        }
-        if (result.exitCode() != 0)
-        {
-            throw new IOException("1C:Enterprise exited with code " + result.exitCode() + ": " //$NON-NLS-1$ //$NON-NLS-2$
-                + readLog(log));
+            Process process = new ProcessBuilder(command).start();
+            ExternalProcess.Result result = ExternalProcess.await(process, TimeUnit.MINUTES.toMillis(10),
+                child -> child.getOutputStream().close());
+            if (result.timedOut())
+            {
+                throw new IOException("1C:Enterprise timed out after 10 minutes: " + readLog(log)); //$NON-NLS-1$
+            }
+            if (result.exitCode() != 0)
+            {
+                throw new IOException("1C:Enterprise exited with code " + result.exitCode() + ": " //$NON-NLS-1$ //$NON-NLS-2$
+                    + readLog(log));
+            }
         }
     }
 

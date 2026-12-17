@@ -233,15 +233,6 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
             isExtensionProject);
     }
 
-    /**
-     * Parses the {@code properties} array into the supported {@link Props}, refusing any other name -
-     * the parse of every kind but a subsystem.
-     */
-    private String parseProperties(List<JsonObject> properties, Props out, MdNameNormalizer.Report normReport)
-    {
-        return parseProperties(properties, out, normReport, false);
-    }
-
     public String parseProperties(List<JsonObject> properties, Props out,
         MdNameNormalizer.Report normReport, boolean writerAccepted)
     {
@@ -255,7 +246,7 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
 
     /**
      * Immutable description of a successfully created mdclass node, grouping the success-result
-     * inputs so {@link #success(SuccessInfo, String)} takes one holder instead of a long argument list.
+     * inputs so {@link Session#success(SuccessInfo, String)} takes one holder instead of a long argument list.
      */
     static final class SuccessInfo
     {
@@ -288,11 +279,6 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
             this.typeSpecific = typeSpecific;
             this.normReport = normReport;
         }
-    }
-
-    private String success(SuccessInfo info, String templateFilePath)
-    {
-        return CreationResult.success(info, templateFilePath);
     }
 
     /**
@@ -493,9 +479,13 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
             return parseProperties(properties, props, report, writer);
         }
 
+        /**
+         * Parses the {@code properties} array into the supported {@link Props}, refusing any other name -
+         * the parse of every kind but a subsystem.
+         */
         String parse(List<JsonObject> properties, Props props, MdNameNormalizer.Report report)
         {
-            return parseProperties(properties, props, report);
+            return parseProperties(properties, props, report, false);
         }
 
         String created(SuccessInfo info)
@@ -526,6 +516,11 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
         static String failure(Exception exception)
         {
             return unwrapCauseMessage(exception);
+        }
+
+        private static String success(SuccessInfo info, String templateFilePath)
+        {
+            return CreationResult.success(info, templateFilePath);
         }
     }
 

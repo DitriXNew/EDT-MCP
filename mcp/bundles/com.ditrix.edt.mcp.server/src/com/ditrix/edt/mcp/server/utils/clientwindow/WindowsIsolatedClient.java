@@ -299,36 +299,6 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
         }
     }
 
-    private void closeWhenDetached(HANDLE owned, List<Thread> attached)
-    {
-        Thread closer = new Thread(() -> {
-            // The closer is the handle's only owner, so an interrupt must not abandon it.
-            boolean interrupted = false;
-            try
-            {
-                for (Thread worker : attached)
-                {
-                    while (worker.isAlive())
-                    {
-                        try { worker.join(); }
-                        catch (InterruptedException e) { interrupted = true; }
-                    }
-                }
-            }
-            finally
-            {
-                if (interrupted) { Thread.currentThread().interrupt(); }
-            }
-            if (!desktops.CloseDesktop(owned))
-            {
-                Log.warning("CloseDesktop failed after the inspection workers exited (Windows error " //$NON-NLS-1$
-                    + Native.getLastError() + ")."); //$NON-NLS-1$
-            }
-        }, "EDT-MCP isolated desktop closer"); //$NON-NLS-1$
-        closer.setDaemon(true);
-        closer.start();
-    }
-
     /** Runs on the client monitor, preserving later cleanup failures as suppressed exceptions. */
     private final class Release
     {
@@ -419,6 +389,36 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
             if (first == null) { return next; }
             first.addSuppressed(next);
             return first;
+        }
+
+        private void closeWhenDetached(HANDLE owned, List<Thread> attached)
+        {
+            Thread closer = new Thread(() -> {
+                // The closer is the handle's only owner, so an interrupt must not abandon it.
+                boolean interrupted = false;
+                try
+                {
+                    for (Thread worker : attached)
+                    {
+                        while (worker.isAlive())
+                        {
+                            try { worker.join(); }
+                            catch (InterruptedException e) { interrupted = true; }
+                        }
+                    }
+                }
+                finally
+                {
+                    if (interrupted) { Thread.currentThread().interrupt(); }
+                }
+                if (!desktops.CloseDesktop(owned))
+                {
+                    Log.warning("CloseDesktop failed after the inspection workers exited (Windows error " //$NON-NLS-1$
+                        + Native.getLastError() + ")."); //$NON-NLS-1$
+                }
+            }, "EDT-MCP isolated desktop closer"); //$NON-NLS-1$
+            closer.setDaemon(true);
+            closer.start();
         }
     }
 }

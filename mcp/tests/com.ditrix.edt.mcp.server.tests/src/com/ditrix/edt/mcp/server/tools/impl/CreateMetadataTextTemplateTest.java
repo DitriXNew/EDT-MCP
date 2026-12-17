@@ -219,9 +219,9 @@ public class CreateMetadataTextTemplateTest
         property.addProperty("name", "templateType");
         property.addProperty("value", value);
         Method parse = CreateMetadataService.class.getDeclaredMethod("parseProperties", List.class,
-            CreateMetadataTool.Props.class, MdNameNormalizer.Report.class);
+            CreateMetadataTool.Props.class, MdNameNormalizer.Report.class, boolean.class);
         parse.setAccessible(true);
         return (String)parse.invoke(new CreateMetadataTool(), List.of(property), props,
-            new MdNameNormalizer.Report(true));
+            new MdNameNormalizer.Report(true), false);
     }
 }

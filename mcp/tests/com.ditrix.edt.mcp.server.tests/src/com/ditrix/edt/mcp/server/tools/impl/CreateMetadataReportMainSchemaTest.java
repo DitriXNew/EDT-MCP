@@ -229,12 +229,12 @@ public class CreateMetadataReportMainSchemaTest
         property.addProperty("name", "type"); //$NON-NLS-1$ //$NON-NLS-2$
         property.addProperty("value", "DataCompositionSchema"); //$NON-NLS-1$ //$NON-NLS-2$
         Method parse = CreateMetadataService.class.getDeclaredMethod("parseProperties", List.class,
-            CreateMetadataTool.Props.class, MdNameNormalizer.Report.class);
+            CreateMetadataTool.Props.class, MdNameNormalizer.Report.class, boolean.class);
         parse.setAccessible(true);
         CreateMetadataTool.Props templateProps = new CreateMetadataTool.Props();
         templateProps.templateTarget = true;
         String error = (String)parse.invoke(new CreateMetadataTool(), List.of(property),
-            templateProps, new MdNameNormalizer.Report(true));
+            templateProps, new MdNameNormalizer.Report(true), false);
         assertNotNull(error);
         assertTrue(error, error.contains("create it with properties:[{name:'templateType', value:'DataCompositionSchema'}]"));
         assertTrue(error, error.contains("setAsDefault=true"));
@@ -246,10 +246,10 @@ public class CreateMetadataReportMainSchemaTest
         property.addProperty("name", "type"); //$NON-NLS-1$ //$NON-NLS-2$
         property.addProperty("value", "Color"); //$NON-NLS-1$ //$NON-NLS-2$
         Method parse = CreateMetadataService.class.getDeclaredMethod("parseProperties", List.class,
-            CreateMetadataTool.Props.class, MdNameNormalizer.Report.class);
+            CreateMetadataTool.Props.class, MdNameNormalizer.Report.class, boolean.class);
         parse.setAccessible(true);
         String error = (String)parse.invoke(new CreateMetadataTool(), List.of(property),
-            new CreateMetadataTool.Props(), new MdNameNormalizer.Report(true));
+            new CreateMetadataTool.Props(), new MdNameNormalizer.Report(true), false);
         assertNotNull(error);
         assertTrue(error, error.contains("Property 'type' is not supported yet in create_metadata"));
         assertFalse(error, error.contains("templateType', value"));

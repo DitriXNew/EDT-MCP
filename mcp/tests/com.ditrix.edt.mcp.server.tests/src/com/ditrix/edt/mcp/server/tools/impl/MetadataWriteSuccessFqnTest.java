@@ -48,14 +48,15 @@ public class MetadataWriteSuccessFqnTest
         Class<?> infoType = Class.forName(CreateMetadataService.class.getName() + "$SuccessInfo");
         Constructor<?> constructor = infoType.getDeclaredConstructors()[0];
         constructor.setAccessible(true);
-        Method success = CreateMetadataService.class.getDeclaredMethod("success", infoType, String.class);
+        Class<?> sessionType = Class.forName(CreateMetadataService.class.getName() + "$Session");
+        Method success = sessionType.getDeclaredMethod("success", infoType, String.class);
         success.setAccessible(true);
         for (String address : memberAddresses())
         {
             Object info = constructor.newInstance(address, MdClassPackage.Literals.CATALOG_ATTRIBUTE,
                 "Форма", true, new CreateMetadataTool.Props(), null, null, false, null,
                 new MdNameNormalizer.Report(false));
-            JsonObject result = parse((String)success.invoke(new CreateMetadataTool(), info, null));
+            JsonObject result = parse((String)success.invoke(null, info, null));
             assertEquals(MEMBER, result.get("fqn").getAsString());
             assertEquals("Created " + MEMBER, result.get("message").getAsString());
             assertEquals("Форма", result.get("name").getAsString());

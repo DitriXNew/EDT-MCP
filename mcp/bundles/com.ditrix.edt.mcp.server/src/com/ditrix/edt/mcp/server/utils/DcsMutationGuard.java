@@ -101,6 +101,22 @@ public final class DcsMutationGuard
             return ". Remove or relocate those nodes in the DCS designer, or replace a narrower " //$NON-NLS-1$
                 + "fully modelled node."; //$NON-NLS-1$
         }
+
+        /**
+         * The way out of a parameter-value refusal. The lossless XML channel replaces a bare
+         * DataCompositionSchema root only, so it is named only when the scanned root is a schema; a
+         * form's conditional appearance and a dynamic list have no such channel.
+         */
+        private static String parameterWayOut(boolean schemaRoot)
+        {
+            return ". Use action='update' on those items \u2014 it keeps every member the body does not name" //$NON-NLS-1$
+                + (schemaRoot
+                    ? " \u2014 or carry the whole schema through the lossless XML channel (action='replace', " //$NON-NLS-1$
+                        + "type='schema', body={xml:...} on the bare schema root)" //$NON-NLS-1$
+                    : "") //$NON-NLS-1$
+                + "; otherwise remove or relocate those nodes in the DCS designer, or replace a narrower " //$NON-NLS-1$
+                + "fully modelled node."; //$NON-NLS-1$
+        }
     }
 
     /** The way out of a template refusal: a patch that keeps the stored value, or the XML channel. */
@@ -108,22 +124,6 @@ public final class DcsMutationGuard
         + "that template with action='update' and body.cells (it keeps every stored value it does not " //$NON-NLS-1$
         + "name), or carry the whole schema through the lossless XML channel (action='replace', " //$NON-NLS-1$
         + "type='schema', body={xml:...} on the bare schema root)."; //$NON-NLS-1$
-
-    /**
-     * The way out of a parameter-value refusal. The lossless XML channel replaces a bare
-     * DataCompositionSchema root only, so it is named only when the scanned root is a schema; a
-     * form's conditional appearance and a dynamic list have no such channel.
-     */
-    private static String parameterWayOut(boolean schemaRoot)
-    {
-        return ". Use action='update' on those items \u2014 it keeps every member the body does not name" //$NON-NLS-1$
-            + (schemaRoot
-                ? " \u2014 or carry the whole schema through the lossless XML channel (action='replace', " //$NON-NLS-1$
-                    + "type='schema', body={xml:...} on the bare schema root)" //$NON-NLS-1$
-                : "") //$NON-NLS-1$
-            + "; otherwise remove or relocate those nodes in the DCS designer, or replace a narrower " //$NON-NLS-1$
-            + "fully modelled node."; //$NON-NLS-1$
-    }
 
     /** Refuses identity removal/rename while canonical referring nodes still exist. */
     public static String referenceError(EObject root, DcsAddress target, String kind,

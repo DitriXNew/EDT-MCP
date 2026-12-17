@@ -529,6 +529,18 @@ public final class ProjectMarkerDiff
             }
             return all;
         }
+
+        private static List<Entry> sorted(List<Entry> entries)
+        {
+            List<Entry> copy = new ArrayList<>(entries);
+            copy.sort(ENTRY_ORDER);
+            return copy;
+        }
+
+        private static long nowMs()
+        {
+            return System.nanoTime() / 1_000_000L;
+        }
     }
 
     private ProjectMarkerDiff()
@@ -542,18 +554,6 @@ public final class ProjectMarkerDiff
         .thenComparingInt(e -> e.line == null ? Integer.MAX_VALUE : e.line.intValue())
         .thenComparing(e -> e.checkId)
         .thenComparing(e -> e.message);
-
-    private static List<Entry> sorted(List<Entry> entries)
-    {
-        List<Entry> copy = new ArrayList<>(entries);
-        copy.sort(ENTRY_ORDER);
-        return copy;
-    }
-
-    private static long nowMs()
-    {
-        return System.nanoTime() / 1_000_000L;
-    }
 
     /**
      * The sentence the agent reads.

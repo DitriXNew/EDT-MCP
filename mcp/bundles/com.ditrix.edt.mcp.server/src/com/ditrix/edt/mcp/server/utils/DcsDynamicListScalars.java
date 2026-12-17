@@ -157,28 +157,27 @@ final class DcsDynamicListScalars
             return bool(body, member, path);
         }
 
-    }
-
-    private static <T extends Enum<T> & Enumerator> T resolveEnum(String token, T[] values)
-    {
-        for (T value : values)
+        private static <T extends Enum<T> & Enumerator> T resolveEnum(String token, T[] values)
         {
-            if (value.getLiteral().equalsIgnoreCase(token) || value.getName().equalsIgnoreCase(token)
-                || value.name().equalsIgnoreCase(token))
+            for (T value : values)
             {
-                return value;
+                if (value.getLiteral().equalsIgnoreCase(token) || value.getName().equalsIgnoreCase(token)
+                    || value.name().equalsIgnoreCase(token))
+                {
+                    return value;
+                }
             }
+            return null;
         }
-        return null;
-    }
 
-    private static <T extends Enum<T> & Enumerator> String enumError(String member, String bad,
-        T[] values)
-    {
-        List<String> allowed = new ArrayList<>();
-        for (T value : values) allowed.add(value.getLiteral());
-        return "Enum value '" + bad + "' for dynamic-list '" + member //$NON-NLS-1$ //$NON-NLS-2$
-            + "' is invalid. Use one of the platform literals: " + String.join(", ", allowed) + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        private static <T extends Enum<T> & Enumerator> String enumError(String member, String bad,
+            T[] values)
+        {
+            List<String> allowed = new ArrayList<>();
+            for (T value : values) allowed.add(value.getLiteral());
+            return "Enum value '" + bad + "' for dynamic-list '" + member //$NON-NLS-1$ //$NON-NLS-2$
+                + "' is invalid. Use one of the platform literals: " + String.join(", ", allowed) + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
     }
 
     static final class ScalarResult

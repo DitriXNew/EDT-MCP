@@ -2103,29 +2103,6 @@ public final class ProjectStateChecker
         return name;
     }
 
-    private static List<IProject> getOpenNatureProjects(List<String> natureIds)
-    {
-        List<IProject> result = new ArrayList<>();
-        for (IProject candidate : ProjectContext.allProjects())
-        {
-            if (!candidate.exists() || !candidate.isOpen())
-            {
-                continue;
-            }
-            Boolean matchingNature = ProjectContext.hasAnyNature(candidate, natureIds);
-            if (matchingNature == null)
-            {
-                throw new IllegalStateException(
-                    "Could not read project nature for: " + candidate.getName()); //$NON-NLS-1$
-            }
-            if (matchingNature.booleanValue())
-            {
-                result.add(candidate);
-            }
-        }
-        return result;
-    }
-
     private static String participantBuildingError(IProject base, IProject participant)
     {
         return PROJECT_2 + participant.getName() + "' extends '" + base.getName() //$NON-NLS-1$
@@ -2344,6 +2321,29 @@ public final class ProjectStateChecker
                 }
             }
         };
+
+        private static List<IProject> getOpenNatureProjects(List<String> natureIds)
+        {
+            List<IProject> result = new ArrayList<>();
+            for (IProject candidate : ProjectContext.allProjects())
+            {
+                if (!candidate.exists() || !candidate.isOpen())
+                {
+                    continue;
+                }
+                Boolean matchingNature = ProjectContext.hasAnyNature(candidate, natureIds);
+                if (matchingNature == null)
+                {
+                    throw new IllegalStateException(
+                        "Could not read project nature for: " + candidate.getName()); //$NON-NLS-1$
+                }
+                if (matchingNature.booleanValue())
+                {
+                    result.add(candidate);
+                }
+            }
+            return result;
+        }
     }
 
     /**
