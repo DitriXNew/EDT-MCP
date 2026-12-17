@@ -271,9 +271,20 @@ public final class DcsChartReferences
             this.resolver = resolver;
             // A NUL-led marker cannot collide with a field path such as a literal '#none'.
             // A literal schema path keeps its own key; only spellings the resolver aliases share one.
-            this.key = reference.role + '\n' + (reference.field == null ? '\u0000' + marker
-                : resolver.schema.isSchemaPath(reference.field) ? lower(reference.field)
-                    : canonical(reference.field));
+            String fieldKey;
+            if (reference.field == null)
+            {
+                fieldKey = '\u0000' + marker;
+            }
+            else if (resolver.schema.isSchemaPath(reference.field))
+            {
+                fieldKey = lower(reference.field);
+            }
+            else
+            {
+                fieldKey = canonical(reference.field);
+            }
+            this.key = reference.role + '\n' + fieldKey;
         }
     }
 

@@ -83,8 +83,19 @@ final class DcsChartRefusal
 
     private static void appendProblem(StringBuilder message, Problem problem, int i)
     {
-        String role = ROLE_MEASURE.equals(problem.reference.role) ? "measure" //$NON-NLS-1$
-            : ROLE_POINTS.equals(problem.reference.role) ? "point" : "series"; //$NON-NLS-1$ //$NON-NLS-2$
+        String role;
+        if (ROLE_MEASURE.equals(problem.reference.role))
+        {
+            role = "measure"; //$NON-NLS-1$
+        }
+        else if (ROLE_POINTS.equals(problem.reference.role))
+        {
+            role = "point"; //$NON-NLS-1$
+        }
+        else
+        {
+            role = "series"; //$NON-NLS-1$
+        }
         message.append(i == 0 ? "" : " ").append(role); //$NON-NLS-1$ //$NON-NLS-2$
         if (problem.reference.field != null)
         {

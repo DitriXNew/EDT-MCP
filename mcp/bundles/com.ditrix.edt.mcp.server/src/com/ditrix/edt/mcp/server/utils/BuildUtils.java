@@ -488,9 +488,21 @@ public final class BuildUtils
      */
     static BuildWatch watchJobFamilies(IJobManager manager, List<Object> families)
     {
-        return watchJobFamilies(manager, families, (job, result) -> result == null ? BuildOutcome.UNATTRIBUTED
-            : result.matches(IStatus.ERROR | IStatus.CANCEL) ? BuildOutcome.FAILED
-                : result.isOK() ? BuildOutcome.SUCCEEDED : BuildOutcome.UNATTRIBUTED, false);
+        return watchJobFamilies(manager, families, (job, result) -> familyOutcome(result), false);
+    }
+
+    /** The outcome of a watched family's job by its result alone: an error or a cancel fails, only OK succeeds. */
+    private static BuildOutcome familyOutcome(IStatus result)
+    {
+        if (result == null)
+        {
+            return BuildOutcome.UNATTRIBUTED;
+        }
+        if (result.matches(IStatus.ERROR | IStatus.CANCEL))
+        {
+            return BuildOutcome.FAILED;
+        }
+        return result.isOK() ? BuildOutcome.SUCCEEDED : BuildOutcome.UNATTRIBUTED;
     }
 
     /** The classifier describes one target project; success clears that project's failure across Jobs. */

@@ -799,9 +799,7 @@ public final class AdoptedPropertyRouter
                 case AdoptedTypeComposition.STRING:
                     return spellLength(AdoptedTypeComposition.STRING, stringLength, stringFixed);
                 case AdoptedTypeComposition.NUMBER:
-                    return numberPrecision == null ? AdoptedTypeComposition.NUMBER
-                        : AdoptedTypeComposition.NUMBER + "(" + numberPrecision + ", " + numberScale //$NON-NLS-1$ //$NON-NLS-2$
-                            + (Boolean.TRUE.equals(numberNonNegative) ? ", nonNegative" : "") + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    return spellNumber(numberPrecision, numberScale, numberNonNegative);
                 case AdoptedTypeComposition.DATE:
                     return dateFractions == null ? AdoptedTypeComposition.DATE : AdoptedTypeComposition.DATE + "(" + dateFractions.getName() + ")"; //$NON-NLS-1$ //$NON-NLS-2$
                 case AdoptedTypeComposition.BINARY:
@@ -813,8 +811,22 @@ public final class AdoptedPropertyRouter
 
         private static String spellLength(String name, Integer length, Boolean fixed)
         {
-            return length == null ? name
-                : name + "(" + length + (Boolean.TRUE.equals(fixed) ? ", fixed" : "") + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            if (length == null)
+            {
+                return name;
+            }
+            return name + "(" + length + (Boolean.TRUE.equals(fixed) ? ", fixed" : "") + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+
+        /** How a Number stands with the given precision, scale and sign qualifiers, for a message. */
+        private static String spellNumber(Integer precision, Integer scale, Boolean nonNegative)
+        {
+            if (precision == null)
+            {
+                return AdoptedTypeComposition.NUMBER;
+            }
+            return AdoptedTypeComposition.NUMBER + "(" + precision + ", " + scale //$NON-NLS-1$ //$NON-NLS-2$
+                + (Boolean.TRUE.equals(nonNegative) ? ", nonNegative" : "") + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
 
         @Override

@@ -80,10 +80,23 @@ public record AdoptedMappingPlan(String operation, AdoptedMappingPlan.Context co
     {
         UUID base = baseIndex.get(ref.fqn());
         UUID effective = NONE.equals(ref.state()) ? null : ref.rawLink();
-        String link = !context.baseAvailable() ? "baseUnavailable" : base == null //$NON-NLS-1$
-            ? "missing" //$NON-NLS-1$
-            : effective == null ? "matchedByName" : effective.equals(base) ? "linked" //$NON-NLS-1$ //$NON-NLS-2$
-                : "uuidDiffers"; //$NON-NLS-1$
+        String link;
+        if (!context.baseAvailable())
+        {
+            link = "baseUnavailable"; //$NON-NLS-1$
+        }
+        else if (base == null)
+        {
+            link = "missing"; //$NON-NLS-1$
+        }
+        else if (effective == null)
+        {
+            link = "matchedByName"; //$NON-NLS-1$
+        }
+        else
+        {
+            link = effective.equals(base) ? "linked" : "uuidDiffers"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
         String to = DISABLE.equals(operation) ? NONE : CHECKED;
         boolean offered = ref.stateAvailable() && (DISABLE.equals(operation) || ref.checkedOffered());
         return describeOffer(operation, ref, base, link, to, offered);
@@ -91,12 +104,27 @@ public record AdoptedMappingPlan(String operation, AdoptedMappingPlan.Context co
 
     private static Row describeOffer(String operation, Ref ref, UUID base, String link, String to, boolean offered)
     {
-        String reason = !offered ? "stateNotOffered" //$NON-NLS-1$
-            : RELINK.equals(operation) && base == null ? "missingInBase" : null; //$NON-NLS-1$
+        String reason;
+        if (!offered)
+        {
+            reason = "stateNotOffered"; //$NON-NLS-1$
+        }
+        else
+        {
+            reason = RELINK.equals(operation) && base == null ? "missingInBase" : null; //$NON-NLS-1$
+        }
         boolean changes = reason == null && (!to.equals(ref.state())
             || RELINK.equals(operation) && !Objects.equals(ref.rawLink(), base));
-        return new Row(ref, base, link, to, reason != null ? "skip" : changes ? "change" //$NON-NLS-1$ //$NON-NLS-2$
-            : "unchanged", reason); //$NON-NLS-1$
+        String outcome;
+        if (reason != null)
+        {
+            outcome = "skip"; //$NON-NLS-1$
+        }
+        else
+        {
+            outcome = changes ? "change" : "unchanged"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return new Row(ref, base, link, to, outcome, reason);
     }
 
     public int changedCount()

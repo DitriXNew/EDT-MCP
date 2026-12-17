@@ -85,8 +85,15 @@ final class FormModelNamespaceChecks
             String name = nameOf(member);
             // The label names the NAMESPACE; the path has to be an address a caller can paste
             // back, and only the element itself knows its kind token.
-            String path = itemPaths ? FormValidationTree.pathOf(member)
-                : kindLabel + "." + (name.isEmpty() ? "(unnamed)" : name); //$NON-NLS-1$ //$NON-NLS-2$
+            String path;
+            if (itemPaths)
+            {
+                path = FormValidationTree.pathOf(member);
+            }
+            else
+            {
+                path = kindLabel + "." + (name.isEmpty() ? "(unnamed)" : name); //$NON-NLS-1$ //$NON-NLS-2$
+            }
             if (FormMemberKinds.isOrInherits(member.eClass(), ECLASS_FORM_ATTRIBUTE)
                 || FormMemberKinds.isOrInherits(member.eClass(), ECLASS_FORM_ATTRIBUTE_COLUMN))
             {

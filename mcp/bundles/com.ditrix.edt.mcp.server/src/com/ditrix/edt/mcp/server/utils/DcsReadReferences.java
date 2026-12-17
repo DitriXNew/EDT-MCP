@@ -112,10 +112,19 @@ final class DcsReadReferences
         }
         if ("dataSource".equals(kind)) //$NON-NLS-1$
         {
-            String dataSource = object instanceof DataCompositionSchemaDataSetQuery
-                ? ((DataCompositionSchemaDataSetQuery)object).getDataSource()
-                : object instanceof DataCompositionSchemaDataSetObject
-                    ? ((DataCompositionSchemaDataSetObject)object).getDataSource() : null;
+            String dataSource;
+            if (object instanceof DataCompositionSchemaDataSetQuery)
+            {
+                dataSource = ((DataCompositionSchemaDataSetQuery)object).getDataSource();
+            }
+            else if (object instanceof DataCompositionSchemaDataSetObject)
+            {
+                dataSource = ((DataCompositionSchemaDataSetObject)object).getDataSource();
+            }
+            else
+            {
+                dataSource = null;
+            }
             if (DcsExpressionReferences.sameIdentity(identity, dataSource))
             {
                 result.add(address);

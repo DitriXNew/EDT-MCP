@@ -1320,7 +1320,11 @@ public final class ApplicationSupport
             {
                 return reselected;
             }
-            return state == null ? null : notReadyRefusal(requestedProject, baseNeeded ? fresh : null, state);
+            if (state == null)
+            {
+                return null;
+            }
+            return notReadyRefusal(requestedProject, baseNeeded ? fresh : null, state);
         }
 
         /** The reads of the re-check: the owner, then - for an owner that still resolves - the selection rule. */

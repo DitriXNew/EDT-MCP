@@ -48,8 +48,11 @@ final class DcsReadPresentation
 
     static String itemKind(Object value)
     {
-        return value instanceof EObject ? ((EObject)value).eClass().getName()
-            : value == null ? "null" : value.getClass().getSimpleName(); //$NON-NLS-1$
+        if (value instanceof EObject)
+        {
+            return ((EObject)value).eClass().getName();
+        }
+        return value == null ? "null" : value.getClass().getSimpleName(); //$NON-NLS-1$
     }
 
     static String presentationFeature(EObject owner, String featureName, String language)
@@ -66,8 +69,19 @@ final class DcsReadPresentation
         String neutral = stringFeature(presentation, "value"); //$NON-NLS-1$
         EObject local = asEObject(featureValue(presentation, "localValue")); //$NON-NLS-1$
         Object content = featureValue(local, "content"); //$NON-NLS-1$
-        Object map = content instanceof Map<?, ?> ? content
-            : content instanceof EObject ? featureValue((EObject)content, "map") : null; //$NON-NLS-1$
+        Object map;
+        if (content instanceof Map<?, ?>)
+        {
+            map = content;
+        }
+        else if (content instanceof EObject)
+        {
+            map = featureValue((EObject)content, "map"); //$NON-NLS-1$
+        }
+        else
+        {
+            map = null;
+        }
         if (map instanceof Map<?, ?>)
         {
             String localized = localizedText((Map<?, ?>)map, language);

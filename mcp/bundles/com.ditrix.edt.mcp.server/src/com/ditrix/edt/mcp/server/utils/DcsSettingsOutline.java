@@ -73,11 +73,20 @@ final class DcsSettingsOutline
 
     static void appendWritableValue(StringBuilder result, EObject object, String address)
     {
-        com.google.gson.JsonElement body = object instanceof DataCompositionAppearance
-            ? DcsAppearanceBody.appearanceBody((DataCompositionAppearance)object)
-            : object instanceof com._1c.g5.v8.dt.mcore.LineValue
-                || object instanceof com._1c.g5.v8.dt.mcore.StandardPeriodValue
-                    ? DcsSettingsValues.valueSpec((Value)object) : null;
+        com.google.gson.JsonElement body;
+        if (object instanceof DataCompositionAppearance)
+        {
+            body = DcsAppearanceBody.appearanceBody((DataCompositionAppearance)object);
+        }
+        else if (object instanceof com._1c.g5.v8.dt.mcore.LineValue
+            || object instanceof com._1c.g5.v8.dt.mcore.StandardPeriodValue)
+        {
+            body = DcsSettingsValues.valueSpec((Value)object);
+        }
+        else
+        {
+            body = null;
+        }
         if (body != null) result.append("\nWritable value at `").append(address)
             .append("`:\n\n```json\n").append(body).append("\n```\n");
     }

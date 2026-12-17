@@ -57,9 +57,23 @@ final class DcsSettingsValueWriter
     {
         if (raw != null && raw.isJsonPrimitive())
         {
-            String kind = expected instanceof BooleanValue ? "boolean" //$NON-NLS-1$
-                : expected instanceof NumberValue ? "number" //$NON-NLS-1$
-                : expected instanceof DateValue ? "date" : "string"; //$NON-NLS-1$ //$NON-NLS-2$
+            String kind;
+            if (expected instanceof BooleanValue)
+            {
+                kind = "boolean"; //$NON-NLS-1$
+            }
+            else if (expected instanceof NumberValue)
+            {
+                kind = "number"; //$NON-NLS-1$
+            }
+            else if (expected instanceof DateValue)
+            {
+                kind = "date"; //$NON-NLS-1$
+            }
+            else
+            {
+                kind = "string"; //$NON-NLS-1$
+            }
             JsonObject spec = new JsonObject();
             spec.addProperty(ScalarValueCodec.KEY_KIND, kind);
             spec.add(ScalarValueCodec.KEY_VALUE, raw);

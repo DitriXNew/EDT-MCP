@@ -365,8 +365,11 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
     {
         MetadataScope scope = MetadataScope.ofConfiguration(root);
         ConfigurationRoot.Resolution configuration = ConfigurationRoot.resolve(scope, fqn);
-        return configuration == null ? MetadataNodeResolver.resolveUniqueAddress(scope, fqn, true)
-            : configuration.node == null ? null : configuration.node.object;
+        if (configuration == null)
+        {
+            return MetadataNodeResolver.resolveUniqueAddress(scope, fqn, true);
+        }
+        return configuration.node == null ? null : configuration.node.object;
     }
 
     static Snapshot snapshot(Configuration root, List<String> selectors, IMdPropertyTypeProvider types,
@@ -410,6 +413,20 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
             List.copyOf(refs.values()));
     }
 
+    /** The address an adopted object is mapped under: the root, a subsystem's whole chain, or its metadata address. */
+    private static String adoptedAddress(MdObject object)
+    {
+        if (object instanceof Configuration)
+        {
+            return ROOT;
+        }
+        if (object instanceof Subsystem subsystem)
+        {
+            return SubsystemUtils.confirmedChainFqn(subsystem);
+        }
+        return MetadataNodeResolver.addressOf(object);
+    }
+
     private static void walk(MdObject object, Map<String, Ref> refs, Set<MdObject> seen,
         IMdPropertyTypeProvider types, Version version, Function<MdObject, String> fileOwner)
     {
@@ -419,8 +436,7 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
         }
         if (ExtensionServices.isAdopted(object))
         {
-            String fqn = object instanceof Configuration ? ROOT : object instanceof Subsystem subsystem
-                ? SubsystemUtils.confirmedChainFqn(subsystem) : MetadataNodeResolver.addressOf(object);
+            String fqn = adoptedAddress(object);
             if (fqn == null)
             {
                 throw new IllegalStateException("An adopted object has no metadata address; inspect it " //$NON-NLS-1$

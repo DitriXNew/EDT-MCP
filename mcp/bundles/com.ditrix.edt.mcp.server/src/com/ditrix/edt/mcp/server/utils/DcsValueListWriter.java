@@ -52,8 +52,20 @@ final class DcsValueListWriter
         Integer highest = items.value;
         IntResult lastId = optionalInt(body, KEY_LAST_ID, at);
         if (lastId.error != null) return ValueResult.failure(lastId.error);
-        list.setLastId(lastId.value != null ? lastId.value.intValue()
-            : highest == null ? -1 : highest.intValue());
+        int last;
+        if (lastId.value != null)
+        {
+            last = lastId.value.intValue();
+        }
+        else if (highest == null)
+        {
+            last = -1;
+        }
+        else
+        {
+            last = highest.intValue();
+        }
+        list.setLastId(last);
         return ValueResult.success(list);
     }
 

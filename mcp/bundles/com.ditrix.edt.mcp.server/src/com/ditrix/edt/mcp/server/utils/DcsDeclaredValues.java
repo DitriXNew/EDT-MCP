@@ -112,9 +112,19 @@ final class DcsDeclaredValues
         for (TypeItem type : declared.getTypes())
         {
             String name = type.getName();
-            String normalized = name == null && type.eIsProxy()
-                ? EcoreUtil.getURI(type).toString().toLowerCase(java.util.Locale.ROOT)
-                : name == null ? "" : name.toLowerCase(java.util.Locale.ROOT); //$NON-NLS-1$
+            String normalized;
+            if (name == null && type.eIsProxy())
+            {
+                normalized = EcoreUtil.getURI(type).toString().toLowerCase(java.util.Locale.ROOT);
+            }
+            else if (name == null)
+            {
+                normalized = ""; //$NON-NLS-1$
+            }
+            else
+            {
+                normalized = name.toLowerCase(java.util.Locale.ROOT);
+            }
             result.add(normalized);
             if (normalized.endsWith("/standardperiod") || normalized.endsWith("#standardperiod")
                 || normalized.equals("стандартныйпериод") || isStandardPeriod(type)) result.add("standardperiod");

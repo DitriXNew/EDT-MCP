@@ -65,8 +65,15 @@ final class BslPathLookup
                     .collect(java.util.stream.Collectors.joining(", ")) //$NON-NLS-1$
                 + ". Create the intended module in EDT, then pass its absolute file path."); //$NON-NLS-1$
         }
-        IFile target = sourceTarget != null ? sourceTarget
-            : creationTargets.isEmpty() ? null : creationTargets.get(0);
+        IFile target;
+        if (sourceTarget != null)
+        {
+            target = sourceTarget;
+        }
+        else
+        {
+            target = creationTargets.isEmpty() ? null : creationTargets.get(0);
+        }
         if (target != null)
         {
             Log.info(RESOLVED_MODULE_PATH_IGNORING_CASE + modulePath

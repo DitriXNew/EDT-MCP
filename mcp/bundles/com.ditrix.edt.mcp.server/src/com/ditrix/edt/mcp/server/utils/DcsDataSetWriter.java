@@ -137,8 +137,19 @@ final class DcsDataSetWriter
     private static String ensureSourceName(DataCompositionSchema schema, String requested,
         String defaultSourceName)
     {
-        String result = requested != null ? requested
-            : defaultSourceName != null ? defaultSourceName : DEFAULT_DATA_SOURCE_NAME;
+        String result;
+        if (requested != null)
+        {
+            result = requested;
+        }
+        else if (defaultSourceName != null)
+        {
+            result = defaultSourceName;
+        }
+        else
+        {
+            result = DEFAULT_DATA_SOURCE_NAME;
+        }
         ensureDataSource(schema, result, LOCAL_SOURCE_TYPE);
         return result;
     }
