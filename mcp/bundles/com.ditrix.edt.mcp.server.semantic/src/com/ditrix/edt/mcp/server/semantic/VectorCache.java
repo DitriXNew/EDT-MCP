@@ -724,13 +724,7 @@ final class VectorCache {
                     boolean complete = true;
                     if (!compacted.isEmpty()) { stamp(); }
                     for (var pack : compacted) {
-                        if (!Files.exists(pack.source()) || Files.size(pack.source()) != pack.originalLength()) { complete = false; continue; }
-                        try {
-                            Files.move(pack.temp(), pack.source(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                        } catch (AccessDeniedException e) { complete = false; continue; } // Another process may hold a Windows read handle.
-                        syncDirectory(pack.source().getParent());
-                        indexes.remove(pack.source());
-                        removed += pack.removed();
+                        if (replacePack(pack)) { removed += pack.removed(); } else { complete = false; }
                     }
                     if (automatic && complete) {
                         Path marker = root.resolve(LAST_PRUNE);
@@ -746,32 +740,46 @@ final class VectorCache {
         }
     }
 
+    // Moves a compacted pack over its source when the source is unchanged; false when the source is left as it is.
+    private boolean replacePack(Compacted pack) throws IOException {
+        if (!Files.exists(pack.source()) || Files.size(pack.source()) != pack.originalLength()) { return false; }
+        try {
+            Files.move(pack.temp(), pack.source(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AccessDeniedException e) { return false; } // Another process may hold a Windows read handle.
+        syncDirectory(pack.source().getParent());
+        indexes.remove(pack.source());
+        return true;
+    }
+
     private static Set<String> references(List<Path> workspaces) throws IOException {
         Set<String> referenced = new HashSet<>();
         for (Path workspace : workspaces) {
             try (var children = Files.list(workspace)) {
-                for (Path path : children.toList()) {
-                    // isDirectory alone silently hides an inaccessible child.
-                    if (!Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class).isDirectory()) { continue; }
-                    try (var directory = new NIOFSDirectory(path)) {
-                        if (!DirectoryReader.indexExists(directory)) { continue; }
-                        try (var reader = DirectoryReader.open(directory)) {
-                            for (var leaf : reader.leaves()) {
-                                var live = leaf.reader().getLiveDocs();
-                                var fields = leaf.reader().storedFields();
-                                for (int i = 0; i < leaf.reader().maxDoc(); i++) {
-                                    if (live == null || live.get(i)) {
-                                        String key = fields.document(i, Set.of("vectorKey")).get("vectorKey");
-                                        if (key != null) { referenced.add(key); }
-                                    }
-                                }
-                            }
+                for (Path path : children.toList()) { addReferences(path, referenced); }
+            }
+        }
+        return referenced;
+    }
+
+    // Adds the vector keys that a workspace child's index references; a child that holds no index adds none.
+    private static void addReferences(Path path, Set<String> referenced) throws IOException {
+        // isDirectory alone silently hides an inaccessible child.
+        if (!Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class).isDirectory()) { return; }
+        try (var directory = new NIOFSDirectory(path)) {
+            if (!DirectoryReader.indexExists(directory)) { return; }
+            try (var reader = DirectoryReader.open(directory)) {
+                for (var leaf : reader.leaves()) {
+                    var live = leaf.reader().getLiveDocs();
+                    var fields = leaf.reader().storedFields();
+                    for (int i = 0; i < leaf.reader().maxDoc(); i++) {
+                        if (live == null || live.get(i)) {
+                            String key = fields.document(i, Set.of("vectorKey")).get("vectorKey");
+                            if (key != null) { referenced.add(key); }
                         }
                     }
                 }
             }
         }
-        return referenced;
     }
 
     void exportTo(String id, Path file) throws IOException {
@@ -835,6 +843,18 @@ final class VectorCache {
         }
     }
 
+    // Reads an entry's vector and normalizes it; null, with the entry consumed, when its dimension differs or it is invalid.
+    private static float[] readVector(DataInputStream in, int length, int dim) throws IOException {
+        if (length != dim) { in.skipNBytes(4L * length); return null; }
+        float[] v = new float[length];
+        for (int j = 0; j < length; j++) { v[j] = in.readFloat(); }
+        try {
+            double norm = EmbeddingProvider.validate(v, dim);
+            for (int j = 0; j < v.length; j++) { v[j] /= norm; }
+        } catch (IOException e) { return null; }
+        return v;
+    }
+
     private ImportResult importVerified(String id, Path file, int dim) throws IOException {
         Header expected = header(id);
         try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
@@ -849,14 +869,8 @@ final class VectorCache {
                 String key = in.readUTF();
                 int length = in.readInt();
                 if (length < 0) { throw new IOException("Invalid cache entry dimension"); }
-                if (length != dim) { in.skipNBytes(4L * length); skipped++; continue; }
-                float[] v = new float[length];
-                for (int j = 0; j < length; j++) { v[j] = in.readFloat(); }
-                try {
-                    double norm = EmbeddingProvider.validate(v, dim);
-                    for (int j = 0; j < v.length; j++) { v[j] /= norm; }
-                } catch (IOException e) { skipped++; continue; }
-                if (!hash(key)) { skipped++; continue; }
+                float[] v = readVector(in, length, dim);
+                if (v == null || !hash(key)) { skipped++; continue; }
                 batch.put(key, v); imported++;
                 if (batch.size() >= 256) { put(id, expected.epoch(), batch); batch.clear(); }
             }

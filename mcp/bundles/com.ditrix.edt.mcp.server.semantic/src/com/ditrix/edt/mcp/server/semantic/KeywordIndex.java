@@ -132,24 +132,28 @@ final class KeywordIndex
                 .map(p -> p.getFileName().toString()).filter(n -> n.matches("[a-f0-9]{64}(\\.pending)?"))
                 .map(n -> n.replace(".pending", "")).distinct().toList();
             for (String name : names) {
-                if (name.equals(keep)) { continue; }
-                var index = new KeywordIndex(root.resolve(name));
-                var staged = index.staging();
-                try {
-                    if (!directChild(root, index.path) || !directChild(root, staged.path)) { continue; }
-                    // Only a directory proven to hold one of our indexes (a manifest with "base") is ever cleared.
-                    if (!legacyIndex(index.path) && !legacyIndex(staged.path)) { continue; }
-                    boolean publishedAbsent = !Files.exists(index.path, java.nio.file.LinkOption.NOFOLLOW_LINKS);
-                    boolean clearedPublished, clearedPending;
-                    try (var lock = index.new ProjectLock()) {
-                        clearedPublished = clearLegacy(index.path, false);
-                        clearedPending = clearLegacy(staged.path, true);
-                    }
-                    if (clearedPending || clearedPublished && emptyPending(staged.path)) { removeEmptyIndexDirectory(staged.path); }
-                    if (clearedPublished || publishedAbsent) { removeEmptyIndexDirectory(index.path); }
-                } catch (IOException | RuntimeException ignored) { /* Best effort: this index is left for the next pass. */ }
+                if (!name.equals(keep)) { cleanLegacyIndex(root, name); }
             }
         } catch (IOException ignored) { /* Best effort. */ }
+    }
+
+    /** Clears the legacy index named {@code name} under root and its pending copy; best effort. */
+    private static void cleanLegacyIndex(Path root, String name) {
+        var index = new KeywordIndex(root.resolve(name));
+        var staged = index.staging();
+        try {
+            if (!directChild(root, index.path) || !directChild(root, staged.path)) { return; }
+            // Only a directory proven to hold one of our indexes (a manifest with "base") is ever cleared.
+            if (!legacyIndex(index.path) && !legacyIndex(staged.path)) { return; }
+            boolean publishedAbsent = !Files.exists(index.path, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            boolean clearedPublished, clearedPending;
+            try (var lock = index.new ProjectLock()) {
+                clearedPublished = clearLegacy(index.path, false);
+                clearedPending = clearLegacy(staged.path, true);
+            }
+            if (clearedPending || clearedPublished && emptyPending(staged.path)) { removeEmptyIndexDirectory(staged.path); }
+            if (clearedPublished || publishedAbsent) { removeEmptyIndexDirectory(index.path); }
+        } catch (IOException | RuntimeException ignored) { /* Best effort: this index is left for the next pass. */ }
     }
 
     private static boolean clearLegacy(Path path, boolean staging) throws IOException {
@@ -460,44 +464,54 @@ final class KeywordIndex
                         var locator = fields.document(i, Set.of(PROJECT, "path", SOURCE));
                         if (locator.get(SOURCE) != null && !Source.methods.name().equals(locator.get(SOURCE))) {
                             String address = locator.get(SOURCE) + ":" + locator.get("path");
-                            if (!modules.contains(address)) { continue; }
-                            var old = fields.document(i);
-                            var chunk = GSON.fromJson(old.get(FOLDER_DOCUMENT), TextDocument.class);
-                            var doc = document(chunk);
-                            if (retainVectors && old.get(VECTOR_KEY) != null && values.advanceExact(i)) {
-                                doc.add(new BinaryDocValuesField(HALF_VECTOR, BytesRef.deepCopyOf(values.binaryValue())));
-                                stored(doc, VECTOR_KEY, old.get(VECTOR_KEY));
-                                writer.addDocument(doc);
-                            } else { pending.add(chunk); }
-                            continue;
+                            if (modules.contains(address)) { restoreChunk(fields.document(i), values, i, retainVectors, pending); }
+                        } else {
+                            String address = locator.get(PROJECT) + "/" + locator.get("path");
+                            if (modules.contains(address)) {
+                                restoreMethod(fields.document(i), values, i, retainVectors, scope, pending, fillMissingVectors);
+                            }
                         }
-                        String address = locator.get(PROJECT) + "/" + locator.get("path");
-                        if (!modules.contains(address)) { continue; }
-                        var old = fields.document(i);
-                        var method = new MethodDocument(old.get(PROJECT), old.get("path"), old.get("name"),
-                            number(old, ORDINAL), Boolean.parseBoolean(old.get(DUPLICATE)), old.get(CALL_PATH),
-                            old.get("words"), old.get(SIGNATURE_2), old.get(DESCRIPTION), old.get("parameters"),
-                            old.get("returns"), ModuleKind.valueOf(old.get("kind")), Boolean.parseBoolean(old.get(EXPORTED)),
-                            Boolean.parseBoolean(old.get(DEPRECATED)), old.get(REGIONS).isEmpty() ? List.of()
-                                : List.of(old.get(REGIONS).split(" > ")), number(old, START), number(old, "end"),
-                            old.get("hash"), old.get(LANGUAGE));
-                        if (!scope.includes(method)) { continue; }
-                        var doc = document(method, "");
-                        doc.removeFields(META_HASH);
-                        stored(doc, META_HASH, old.get(META_HASH));
-                        if (retainVectors && old.get(VECTOR_KEY) != null && values.advanceExact(i)) {
-                            doc.add(new BinaryDocValuesField(HALF_VECTOR, BytesRef.deepCopyOf(values.binaryValue())));
-                            stored(doc, VECTOR_KEY, old.get(VECTOR_KEY));
-                        }
-                        else if (fillMissingVectors && !"true".equals(old.get(TOKENIZER_REJECTED))) {
-                            pending.add(method);
-                            continue;
-                        }
-                        if (retainVectors && "true".equals(old.get(TOKENIZER_REJECTED))) { indexed(doc, TOKENIZER_REJECTED, "true", true); }
-                        writer.addDocument(doc);
                     }
                 }
             }
+        }
+
+        /** Restores a folder chunk with its vector when kept, else queues it for embedding. */
+        private void restoreChunk(Document old, org.apache.lucene.index.BinaryDocValues values, int i, boolean retainVectors,
+            List<IndexedDocument> pending) throws IOException {
+            var chunk = GSON.fromJson(old.get(FOLDER_DOCUMENT), TextDocument.class);
+            var doc = document(chunk);
+            if (retainVectors && old.get(VECTOR_KEY) != null && values.advanceExact(i)) {
+                doc.add(new BinaryDocValuesField(HALF_VECTOR, BytesRef.deepCopyOf(values.binaryValue())));
+                stored(doc, VECTOR_KEY, old.get(VECTOR_KEY));
+                writer.addDocument(doc);
+            } else { pending.add(chunk); }
+        }
+
+        /** Restores a method in scope from its stored fields, with its vector when kept; a method missing one may be queued instead. */
+        private void restoreMethod(Document old, org.apache.lucene.index.BinaryDocValues values, int i, boolean retainVectors,
+            SemanticSettings.Scope scope, List<IndexedDocument> pending, boolean fillMissingVectors) throws IOException {
+            var method = new MethodDocument(old.get(PROJECT), old.get("path"), old.get("name"),
+                number(old, ORDINAL), Boolean.parseBoolean(old.get(DUPLICATE)), old.get(CALL_PATH),
+                old.get("words"), old.get(SIGNATURE_2), old.get(DESCRIPTION), old.get("parameters"),
+                old.get("returns"), ModuleKind.valueOf(old.get("kind")), Boolean.parseBoolean(old.get(EXPORTED)),
+                Boolean.parseBoolean(old.get(DEPRECATED)), old.get(REGIONS).isEmpty() ? List.of()
+                    : List.of(old.get(REGIONS).split(" > ")), number(old, START), number(old, "end"),
+                old.get("hash"), old.get(LANGUAGE));
+            if (!scope.includes(method)) { return; }
+            var doc = document(method, "");
+            doc.removeFields(META_HASH);
+            stored(doc, META_HASH, old.get(META_HASH));
+            if (retainVectors && old.get(VECTOR_KEY) != null && values.advanceExact(i)) {
+                doc.add(new BinaryDocValuesField(HALF_VECTOR, BytesRef.deepCopyOf(values.binaryValue())));
+                stored(doc, VECTOR_KEY, old.get(VECTOR_KEY));
+            }
+            else if (fillMissingVectors && !"true".equals(old.get(TOKENIZER_REJECTED))) {
+                pending.add(method);
+                return;
+            }
+            if (retainVectors && "true".equals(old.get(TOKENIZER_REJECTED))) { indexed(doc, TOKENIZER_REJECTED, "true", true); }
+            writer.addDocument(doc);
         }
 
         long tokenizerRejectedCount() throws IOException {

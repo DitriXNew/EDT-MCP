@@ -671,8 +671,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 for (var entry : projects.entrySet()) {
                     var project = entry.getKey();
                     var modules = entry.getValue();
-                    for (String path : modules.paths()) {
-                        if (job.stopping()) { break; }
+                    // Stops before the next module once the job is stopping.
+                    for (var paths = modules.paths().iterator(); paths.hasNext() && !job.stopping();) {
+                        String path = paths.next();
                         if (!effectiveSettings().scope().includes(MethodExtractor.kind(path))) { continue; }
                         long added = 0;
                         var address = new ModuleAddress(project, path);
@@ -684,64 +685,64 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             job.rate.get().resume(countKey, Long.parseLong(manifest.getOrDefault(countKey, "0")));
                             IndexRate currentVectorRate = job.vectorRate.get();
                             if (currentVectorRate != null) { currentVectorRate.resume(1, 0); job.vectorModules++; }
-                            continue;
-                        }
-                        String problem = null;
-                        try {
-                            var fingerprint = host.moduleFingerprint(project, path);
-                            if (fingerprint != null) {
-                                manifest.put(key, fingerprint.sourceBytesHash() + ":" + fingerprint.metadataHash());
-                            }
-                            var module = loadModuleForRebuild(project, path);
-                            if (fingerprint != null && module != null
-                                && (!fingerprint.sourceTextHash().equals(MethodExtractor.sourceHash(module))
-                                    || !fingerprint.equals(host.moduleFingerprint(project, path)))) {
-                                module = null;
-                                manifest.remove(key);
-                            }
-                            if (module == null) {
-                                problem = "Saved module unavailable or changed during load";
-                            } else {
-                                var incomplete = new ArrayList<String>();
-                                var methods = MethodExtractor.extract(project, path, modules.codeLanguage(), modules.oldCommentFormat(),
-                                    module, incomplete::add);
+                        } else {
+                            String problem = null;
+                            try {
+                                var fingerprint = host.moduleFingerprint(project, path);
                                 if (fingerprint != null) {
-                                    fingerprints.put(address, fingerprint);
-                                    recent.put(address, fingerprint);
+                                    manifest.put(key, fingerprint.sourceBytesHash() + ":" + fingerprint.metadataHash());
                                 }
-                                if (!incomplete.isEmpty()) { problem = String.join("; ", incomplete); }
-                                for (var method : methods) {
-                                    if (effectiveSettings().scope().includes(method)) { pending.add(method); added++; }
+                                var module = loadModuleForRebuild(project, path);
+                                if (fingerprint != null && module != null
+                                    && (!fingerprint.sourceTextHash().equals(MethodExtractor.sourceHash(module))
+                                        || !fingerprint.equals(host.moduleFingerprint(project, path)))) {
+                                    module = null;
+                                    manifest.remove(key);
                                 }
+                                if (module == null) {
+                                    problem = "Saved module unavailable or changed during load";
+                                } else {
+                                    var incomplete = new ArrayList<String>();
+                                    var methods = MethodExtractor.extract(project, path, modules.codeLanguage(), modules.oldCommentFormat(),
+                                        module, incomplete::add);
+                                    if (fingerprint != null) {
+                                        fingerprints.put(address, fingerprint);
+                                        recent.put(address, fingerprint);
+                                    }
+                                    if (!incomplete.isEmpty()) { problem = String.join("; ", incomplete); }
+                                    for (var method : methods) {
+                                        if (effectiveSettings().scope().includes(method)) { pending.add(method); added++; }
+                                    }
+                                }
+                            } catch (RuntimeException e) {
+                                problem = e.toString();
                             }
-                        } catch (RuntimeException e) {
-                            problem = e.toString();
-                        }
-                        if (problem != null) {
-                            skipped++;
-                            manifest.remove(key);
-                            if (added > 0) { problem = "Partial extraction (" + added + " methods indexed): " + problem; }
-                            manifest.put(KeywordIndex.SKIPPED + project + "/" + path, problem);
-                            job.progress((added == 0 ? SKIPPED_2 : "Coverage warning for ") + project + "/" + path + ": " + problem);
-                        }
-                        manifest.putIfAbsent(key, UNVERIFIED);
-                        manifest.put(KeywordIndex.DOCS + project + "/" + path, Long.toString(added));
-                        job.rate.get().moduleCompleted(KeywordIndex.DOCS + project + "/" + path, added);
+                            if (problem != null) {
+                                skipped++;
+                                manifest.remove(key);
+                                if (added > 0) { problem = "Partial extraction (" + added + " methods indexed): " + problem; }
+                                manifest.put(KeywordIndex.SKIPPED + project + "/" + path, problem);
+                                job.progress((added == 0 ? SKIPPED_2 : "Coverage warning for ") + project + "/" + path + ": " + problem);
+                            }
+                            manifest.putIfAbsent(key, UNVERIFIED);
+                            manifest.put(KeywordIndex.DOCS + project + "/" + path, Long.toString(added));
+                            job.rate.get().moduleCompleted(KeywordIndex.DOCS + project + "/" + path, added);
 
-                        processed++;
-                        // Publish a small initial sample for first-use latency, then amortize fsync.
-                        boolean due = (!existing && !resume && processed == 16) || processed - lastProcessed >= CHECKPOINT_MODULES
-                            || clock.getAsLong() - lastCheckpoint >= CHECKPOINT_MS;
-                        if (!job.stopping() && (due || pending.size() >= 256)) {
-                            if (remote != null) {
-                                spool(remote, pending, job);
-                            } else if (!flush(build, pending, manifest, job, processed)) { return; }
-                            if (due && remote == null) {
-                                skipped += markChanged(recent, fingerprints, build, manifest, job);
-                                checkpoint(build, manifest, job, processed, skipped, false, !existing);
-                                recent.clear();
-                                lastCheckpoint = clock.getAsLong();
-                                lastProcessed = processed;
+                            processed++;
+                            // Publish a small initial sample for first-use latency, then amortize fsync.
+                            boolean due = (!existing && !resume && processed == 16) || processed - lastProcessed >= CHECKPOINT_MODULES
+                                || clock.getAsLong() - lastCheckpoint >= CHECKPOINT_MS;
+                            if (!job.stopping() && (due || pending.size() >= 256)) {
+                                if (remote != null) {
+                                    spool(remote, pending, job);
+                                } else if (!flush(build, pending, manifest, job, processed)) { return; }
+                                if (due && remote == null) {
+                                    skipped += markChanged(recent, fingerprints, build, manifest, job);
+                                    checkpoint(build, manifest, job, processed, skipped, false, !existing);
+                                    recent.clear();
+                                    lastCheckpoint = clock.getAsLong();
+                                    lastProcessed = processed;
+                                }
                             }
                         }
                     }
@@ -858,17 +859,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                     for (var entry : folders.entrySet()) {
                         for (var file : entry.getValue().files()) {
                             if (job.stopping()) { break; }
-                            String address = file.address();
-                            if (!manifest.getOrDefault(FILE_PROBLEM + address, "").isEmpty()) { continue; }
-                            String problem = finalChecks.recheck(file);
-                            if (!problem.isEmpty()) {
-                                build.deleteModules(Set.of(address));
-                                long count = restoreFolder(build, filePriors.get(address), file, manifest, pending).chunks();
-                                manifest.put(FILE_PROBLEM + address, problem);
-                                manifest.put(FILE_DOCS + address, Long.toString(count));
-                                manifest.remove(KeywordIndex.FILE_HASH + address);
-                                job.progress(SKIPPED_2 + file.file() + ": " + problem);
-                            }
+                            recheckFolderFile(file, finalChecks, build, manifest, filePriors, pending, job);
                         }
                         finishFolderRetry(job, entry.getKey(), entry.getValue(), previousManifest, manifest);
                     }
@@ -945,19 +936,25 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         for (var project : projects.entrySet()) {
             if (!java.util.Objects.equals(saved.data().get(MODULES + project.getKey()), next.get(MODULES + project.getKey()))) { continue; }
             for (String path : project.getValue().paths()) {
-                String address = project.getKey() + "/" + path;
-                if (!saved.data().containsKey(KeywordIndex.DOCS + address)) { continue; }
-                String value = saved.data().get(KeywordIndex.FINGERPRINT + address);
-                boolean skipped = saved.data().containsKey(KeywordIndex.SKIPPED + project.getKey() + "/" + path);
-                if (value == null && !skipped) { continue; }
-                if (skipped || UNVERIFIED.equals(value)) { continue; }
-                SemanticHost.ModuleFingerprint current;
-                try { current = host.moduleFingerprint(project.getKey(), path); }
-                catch (RuntimeException e) { current = null; }
-                if (current != null && value.equals(current.sourceBytesHash() + ":" + current.metadataHash())) {
-                    fingerprints.put(new ModuleAddress(project.getKey(), path), current);
-                }
+                verifyReusableModule(saved, project.getKey(), path, fingerprints);
             }
+        }
+    }
+
+    /** Keeps a module's current fingerprint when it still matches the verified one the saved index recorded. */
+    private void verifyReusableModule(KeywordIndex.Manifest saved, String project, String path,
+        Map<ModuleAddress, SemanticHost.ModuleFingerprint> fingerprints) {
+        String address = project + "/" + path;
+        if (!saved.data().containsKey(KeywordIndex.DOCS + address)) { return; }
+        String value = saved.data().get(KeywordIndex.FINGERPRINT + address);
+        boolean skipped = saved.data().containsKey(KeywordIndex.SKIPPED + project + "/" + path);
+        if (value == null && !skipped) { return; }
+        if (skipped || UNVERIFIED.equals(value)) { return; }
+        SemanticHost.ModuleFingerprint current;
+        try { current = host.moduleFingerprint(project, path); }
+        catch (RuntimeException e) { current = null; }
+        if (current != null && value.equals(current.sourceBytesHash() + ":" + current.metadataHash())) {
+            fingerprints.put(new ModuleAddress(project, path), current);
         }
     }
 
@@ -990,6 +987,22 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         Map<String, String> manifest, List<IndexedDocument> pending) throws IOException {
         return prior == null ? new KeywordIndex.PriorText.Restored(0, 0) : prior.text().restore(build, file, prior.sameChunker() && java.util.Objects.equals(
             prior.data().get(VECTOR_IDENTITY), manifest.get(VECTOR_IDENTITY)), pending);
+    }
+
+    /** Rechecks a folder file that was read without a problem; one that changed since is restored from its prior and recorded. */
+    private void recheckFolderFile(FolderCorpus.FileEntry file, FolderCorpus.Checks finalChecks, KeywordIndex.Build build,
+        Map<String, String> manifest, Map<String, FolderPrior> filePriors, List<IndexedDocument> pending, Job job) throws IOException {
+        String address = file.address();
+        if (!manifest.getOrDefault(FILE_PROBLEM + address, "").isEmpty()) { return; }
+        String problem = finalChecks.recheck(file);
+        if (!problem.isEmpty()) {
+            build.deleteModules(Set.of(address));
+            long count = restoreFolder(build, filePriors.get(address), file, manifest, pending).chunks();
+            manifest.put(FILE_PROBLEM + address, problem);
+            manifest.put(FILE_DOCS + address, Long.toString(count));
+            manifest.remove(KeywordIndex.FILE_HASH + address);
+            job.progress(SKIPPED_2 + file.file() + ": " + problem);
+        }
     }
 
     private void finishFolderRetry(Job job, Source source, FolderCorpus.Scan scan, KeywordIndex.Manifest previous,
@@ -1418,37 +1431,44 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             var manifest = index(base).summary();
             if (manifest == null) { return; }
             for (Source source : List.of(Source.documentation, Source.tests)) {
-                var configured = configuredFolders(source);
-                var scan = FolderCorpus.scan(host, projectNames, source, configured, () -> folderRefreshStopping(base), folderWalker);
-                if (folderRefreshStopping(base)) { break; }
-                boolean changed = !scan.stamp().equals(manifest.data().get(source + STAMP))
-                    || !configured.isEmpty() && !folderConfig(source, projectNames).equals(manifest.data().get(source + CONFIG));
-                boolean retry = !manifest.data().getOrDefault(source + RETRY_SET,
-                    sourceCount(manifest.data(), source, RETRY) > 0 ? "legacy" : "").isEmpty();
-                boolean exhausted = Boolean.parseBoolean(manifest.data().get(source + ":retryExhausted"));
-                boolean settled = Boolean.parseBoolean(manifest.data().get(source + RETRY_SETTLED_CANDIDATE));
-                // Older exhausted manifests already have both observations:
-                // the attempted per-file stamps and the adopted end-walk stamp.
-                if (!changed && retry && exhausted && !manifest.data().containsKey(source + RETRY_SETTLED_CANDIDATE)) {
-                    var details = index(base).manifest();
-                    settled = details != null && retryStampMoved(scan, details.data());
-                }
-                if (changed || retry && (!exhausted || settled)) {
-                    synchronized (this) {
-                        if (folderRefreshStopping(base)) { break; }
-                        long now = clock.getAsLong();
-                        Long last = lastFolderRefresh.get(base);
-                        if (last == null || now - last >= FOLDER_REFRESH_INTERVAL_MS) {
-                            enqueue(projectNames, false, true, false);
-                            lastFolderRefresh.put(base, now);
-                        }
-                    }
-                    break;
-                }
+                if (refreshFolderSource(base, source, projectNames, manifest)) { break; }
             }
         } catch (IOException | RuntimeException e) {
             // Leave the published snapshot intact. Retry at the next interval.
         }
+    }
+
+    /** Queues a folder refresh when this source's folders changed or wait for a retry; true when the pass ends here. */
+    private boolean refreshFolderSource(String base, Source source, List<String> projectNames, KeywordIndex.Manifest manifest)
+        throws IOException {
+        var configured = configuredFolders(source);
+        var scan = FolderCorpus.scan(host, projectNames, source, configured, () -> folderRefreshStopping(base), folderWalker);
+        if (folderRefreshStopping(base)) { return true; }
+        boolean changed = !scan.stamp().equals(manifest.data().get(source + STAMP))
+            || !configured.isEmpty() && !folderConfig(source, projectNames).equals(manifest.data().get(source + CONFIG));
+        boolean retry = !manifest.data().getOrDefault(source + RETRY_SET,
+            sourceCount(manifest.data(), source, RETRY) > 0 ? "legacy" : "").isEmpty();
+        boolean exhausted = Boolean.parseBoolean(manifest.data().get(source + ":retryExhausted"));
+        boolean settled = Boolean.parseBoolean(manifest.data().get(source + RETRY_SETTLED_CANDIDATE));
+        // Older exhausted manifests already have both observations:
+        // the attempted per-file stamps and the adopted end-walk stamp.
+        if (!changed && retry && exhausted && !manifest.data().containsKey(source + RETRY_SETTLED_CANDIDATE)) {
+            var details = index(base).manifest();
+            settled = details != null && retryStampMoved(scan, details.data());
+        }
+        if (changed || retry && (!exhausted || settled)) {
+            synchronized (this) {
+                if (folderRefreshStopping(base)) { return true; }
+                long now = clock.getAsLong();
+                Long last = lastFolderRefresh.get(base);
+                if (last == null || now - last >= FOLDER_REFRESH_INTERVAL_MS) {
+                    enqueue(projectNames, false, true, false);
+                    lastFolderRefresh.put(base, now);
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     private synchronized boolean folderRefreshStopping(String base) {
