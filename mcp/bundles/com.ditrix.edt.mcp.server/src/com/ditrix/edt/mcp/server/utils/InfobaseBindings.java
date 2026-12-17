@@ -34,7 +34,6 @@ import com.google.gson.JsonParser;
  * Explicit setDefault wins for the target project's default. */
 public final class InfobaseBindings
 {
-    private static final String SUCCESS = "success"; //$NON-NLS-1$
     private static final String MUTATION_PENDING = "mutationPending"; //$NON-NLS-1$
     private static final String OBSERVED_APPLICATION_ID = "observedApplicationId"; //$NON-NLS-1$
 
@@ -223,7 +222,7 @@ public final class InfobaseBindings
             {
                 expected = null;
             }
-            else if (setDefault && json.get(SUCCESS).getAsBoolean()
+            else if (setDefault && json.get(ToolResult.KEY_SUCCESS).getAsBoolean()
                 && projectName.equals(project.getName()) && changedId != null)
             {
                 expected = changedId;
@@ -278,7 +277,7 @@ public final class InfobaseBindings
             CredentialWriteControl admission)
     {
         String changedId = text(json, McpKeys.APPLICATION_ID);
-        boolean succeeded = json.get(SUCCESS).getAsBoolean();
+        boolean succeeded = json.get(ToolResult.KEY_SUCCESS).getAsBoolean();
         var preserved = new ArrayList<Object>();
         var restored = new ArrayList<Object>();
         var unrestored = new ArrayList<Object>();
@@ -509,7 +508,7 @@ public final class InfobaseBindings
     private boolean isDeletionTarget(JsonObject json, String operationProject, String bindingProject, String id,
             boolean deleting)
     {
-        if (!deleting || id == null || !json.get(SUCCESS).getAsBoolean() || !"deleted".equals(text(json, "action"))) { return false; } //$NON-NLS-1$ //$NON-NLS-2$
+        if (!deleting || id == null || !json.get(ToolResult.KEY_SUCCESS).getAsBoolean() || !"deleted".equals(text(json, "action"))) { return false; } //$NON-NLS-1$ //$NON-NLS-2$
         if (Objects.equals(operationProject, bindingProject) && id.equals(text(json, McpKeys.APPLICATION_ID))) { return true; }
         UUID registration = registrations.get(new ApplicationKey(bindingProject, id));
         return booleanField(json, "deleteRegistration") && json.get("deleteRegistration").getAsBoolean() //$NON-NLS-1$ //$NON-NLS-2$
@@ -525,7 +524,7 @@ public final class InfobaseBindings
             if (parsed.isJsonObject()) { json = parsed.getAsJsonObject(); }
         }
         catch (RuntimeException invalid) { /* Normalize the result and still recover captured bindings. */ }
-        boolean valid = booleanField(json, SUCCESS);
+        boolean valid = booleanField(json, ToolResult.KEY_SUCCESS);
         if (json.has(MUTATION_PENDING) && !booleanField(json, MUTATION_PENDING)) { valid = false; }
         for (String key : List.of("action", McpKeys.APPLICATION_ID, "registrationId", McpKeys.ERROR)) //$NON-NLS-1$ //$NON-NLS-2$
         {
@@ -542,7 +541,7 @@ public final class InfobaseBindings
             + "list_configurations before retrying. Binding recovery is reported below."); //$NON-NLS-1$
         for (var entry : json.entrySet())
         {
-            if (!SUCCESS.equals(entry.getKey()) && !McpKeys.ERROR.equals(entry.getKey()))
+            if (!ToolResult.KEY_SUCCESS.equals(entry.getKey()) && !McpKeys.ERROR.equals(entry.getKey()))
             {
                 error.put(entry.getKey(), entry.getValue());
             }
@@ -641,7 +640,7 @@ public final class InfobaseBindings
                 result.put("operationError", json.get(McpKeys.ERROR)); //$NON-NLS-1$
             }
             String originalError = text(json, McpKeys.ERROR);
-            result.put(SUCCESS, false).put(McpKeys.ERROR,
+            result.put(ToolResult.KEY_SUCCESS, false).put(McpKeys.ERROR,
                 (originalError == null ? "" : originalError + " ") //$NON-NLS-1$ //$NON-NLS-2$
                     + "Application defaults or launch bindings remain unrestored or uncleared; see unrestoredBindings. " //$NON-NLS-1$
                     + "Review those bindings in EDT's Applications/Run Configurations before launching or retrying; keep newer intentional choices."); //$NON-NLS-1$

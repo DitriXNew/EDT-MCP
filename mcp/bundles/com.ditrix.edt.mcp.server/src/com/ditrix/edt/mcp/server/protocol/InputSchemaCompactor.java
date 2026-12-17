@@ -53,8 +53,6 @@ import com.google.gson.JsonObject;
  */
 public final class InputSchemaCompactor
 {
-    private static final String PROJECT_NAME_2 = "projectName"; //$NON-NLS-1$
-    private static final String LIMIT = "limit"; //$NON-NLS-1$
     private static final String OFFSET = "offset"; //$NON-NLS-1$
     private static final String RESPONSE_FORMAT = "responseFormat"; //$NON-NLS-1$
     private static final String EXPECTED_HASH = "expectedHash"; //$NON-NLS-1$
@@ -149,10 +147,10 @@ public final class InputSchemaCompactor
     {
         Map<String, Set<String>> keep = new HashMap<>();
         // Routing is required when the job belongs to a non-donor Multi-EDT backend.
-        keep.put("get_job_status", asSet(PROJECT_NAME_2));
-        keep.put("cancel_job", asSet(PROJECT_NAME_2));
+        keep.put("get_job_status", asSet(McpKeys.PROJECT_NAME));
+        keep.put("cancel_job", asSet(McpKeys.PROJECT_NAME));
         // Scope and defaults are not implied by the parameter types.
-        keep.put("semantic_search", asSet("projects", "moduleKinds", "visibility", "includeDeprecated", "hybrid", "sources", "top", LIMIT));
+        keep.put("semantic_search", asSet("projects", "moduleKinds", "visibility", "includeDeprecated", "hybrid", "sources", "top", McpKeys.LIMIT));
         keep.put("semantic_index", asSet("action"));
         // Opt-in scope, regex exclusion and byte-limit incompleteness are not structural.
         keep.put("search_in_code", asSet("includeTextTemplates")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -161,7 +159,7 @@ public final class InputSchemaCompactor
         // Successful XML publication replaces the whole destination, including obsolete files.
         keep.put("export_configuration_to_xml", asSet("outputPath")); //$NON-NLS-1$ //$NON-NLS-2$
         // Mode-specific requirements, selection semantics and defaults are not structural in these schemas.
-        keep.put("get_profiling_results", asSet("mode", "measurementId", "top", "minFrequency", LIMIT, OFFSET,
+        keep.put("get_profiling_results", asSet("mode", "measurementId", "top", "minFrequency", McpKeys.LIMIT, OFFSET,
             "baseId", "comparedId", RESPONSE_FORMAT, "applicationId"));
         keep.put("manage_profiling_results", asSet("mode", "measurementId", "exportPath", "exportFormat", "importPath"));
         keep.put("manage_tech_log", asSet("mode", "location", "outputPath"));
@@ -307,7 +305,7 @@ public final class InputSchemaCompactor
         // Same late-completion trap as rename_metadata_object.timeout: on expiry the call
         // reports a timeout, but EDT keeps rebuilding - "failed" here does NOT mean the
         // project is untouched, and a retry lands on top of a clean still in flight.
-        keep.put("clean_project", asSet(PROJECT_NAME_2, "timeout")); //$NON-NLS-1$ //$NON-NLS-2$
+        keep.put("clean_project", asSet(McpKeys.PROJECT_NAME, "timeout")); //$NON-NLS-1$ //$NON-NLS-2$
         // responseFormat defaults to 'concise', which condenses the answer down to headers
         // and member names - exactly the signatures, parameters and return types a caller
         // asking for an API usually wants. The default is the lossy mode, and only this
@@ -400,7 +398,7 @@ public final class InputSchemaCompactor
             "serverCall", "privileged", "returnValuesReuse", KEY_PROPERTIES)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         keep.put("modify_metadata", asSet(NORMALIZE_YO, KEY_PROPERTIES, "rights", "templates", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "roleProperties", "content", "commands")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        keep.put("template_content", asSet("method", "fqn", "template", "areaName", OFFSET, LIMIT)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        keep.put("template_content", asSet("method", "fqn", "template", "areaName", OFFSET, McpKeys.LIMIT)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         // A CONDITIONAL protocol the schema cannot express: expectedHash carries the
         // preview's contentHash and becomes REQUIRED once confirm=true is paired with a
         // non-empty disableIndices. Without it the selective confirm is simply rejected.
@@ -413,7 +411,7 @@ public final class InputSchemaCompactor
         // Omission covers the entire extension; confirmation requires the full-plan token.
         keep.put("set_extension_object_mapping", //$NON-NLS-1$
             asSet("objectFqns", CONFIRM, EXPECTED_HASH, //$NON-NLS-1$
-                OFFSET, LIMIT));
+                OFFSET, McpKeys.LIMIT));
         keep.put("delete_metadata", asSet(EXPECTED_HASH)); //$NON-NLS-1$
         // An OPTIONAL parameter whose omission widens the blast radius to the whole
         // workspace: without projectName, clean_project rebuilds EVERY EDT project and
