@@ -18,6 +18,7 @@ import org.eclipse.core.runtime.IStatus;
 import org.eclipse.debug.core.DebugException;
 import org.eclipse.emf.common.util.WrappedException;
 
+import com._1c.g5.v8.bm.core.BmLockWaitTimeoutException;
 import com.e1c.g5.dt.applications.ApplicationException;
 
 /**
@@ -235,6 +236,28 @@ public final class PlatformFailures
         IllegalStateException access = transparent(failure, IllegalStateException.class);
         StackTraceElement[] trace = access == null ? null : access.getStackTrace();
         return trace != null && trace.length > 0 && BM_GARBAGE_DELEGATE.equals(trace[0].getClassName());
+    }
+
+    /**
+     * The BM lock-wait timeout this failure is or carries as a cause, recognised by type; a bounded walk of
+     * {@code getCause()} through any wrapper.
+     *
+     * @param failure the failure to inspect, possibly null
+     * @return the timeout, or {@code null} when the chain holds none
+     */
+    public static BmLockWaitTimeoutException lockWaitTimeout(Throwable failure)
+    {
+        Throwable current = failure;
+        for (int depth = 0; current != null && depth < MAX_CAUSE_CHAIN_DEPTH; depth++)
+        {
+            if (current instanceof BmLockWaitTimeoutException timeout)
+            {
+                return timeout;
+            }
+            Throwable cause = current.getCause();
+            current = cause == current ? null : cause;
+        }
+        return null;
     }
 
     /** The first NPE reached through the shared bounded transparent-wrapper walk. */

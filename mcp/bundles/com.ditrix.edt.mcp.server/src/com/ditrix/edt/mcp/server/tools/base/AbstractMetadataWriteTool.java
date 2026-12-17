@@ -329,11 +329,19 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      * whether the run was cancelled, and the hold a bounded hand-off takes (a job retains its project reservation
      * until the UI work really ends, even when the bounded wait for it ends first; {@code null}: none).
      * {@link #DIRECT} is the synchronous call: no wait, the hand-off always allowed, nothing held.
+     * {@code precededByCommit}: an earlier step of the same batch already committed.
      */
     record WriteRun(long readyWaitMs, BooleanSupplier beforeHandOff, BooleanSupplier cancelled,
-        Supplier<Runnable> handOffHold, BatchConsentGrant consentGrant)
+        Supplier<Runnable> handOffHold, BatchConsentGrant consentGrant, boolean precededByCommit)
     {
         static final WriteRun DIRECT = new WriteRun(0L, () -> true, () -> false, () -> null, null);
+
+        /** A run that follows no committed step. */
+        WriteRun(long readyWaitMs, BooleanSupplier beforeHandOff, BooleanSupplier cancelled,
+            Supplier<Runnable> handOffHold, BatchConsentGrant consentGrant)
+        {
+            this(readyWaitMs, beforeHandOff, cancelled, handOffHold, consentGrant, false);
+        }
 
         /** A run without a batch consent: the tool's own gate asks. */
         WriteRun(long readyWaitMs, BooleanSupplier beforeHandOff, BooleanSupplier cancelled,
@@ -445,6 +453,10 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     {
         WriteScope scope = new WriteScope();
         scope.setConsentGrant(run.consentGrant());
+        if (run.precededByCommit())
+        {
+            scope.setPrecededByCommit();
+        }
         return scope;
     }
 

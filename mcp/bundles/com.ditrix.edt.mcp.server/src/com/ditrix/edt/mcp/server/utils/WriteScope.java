@@ -127,6 +127,9 @@ public final class WriteScope
 
     private boolean queuedNothing;
 
+    // An earlier step of the same batch committed before this call began.
+    private boolean precededByCommit;
+
     // Set by a call that changes no model state, so its export submission is not a commit.
     private volatile boolean exportOnly;
 
@@ -184,6 +187,39 @@ public final class WriteScope
     public void setConsentGrant(BatchConsentGrant grant)
     {
         this.consentGrant = grant;
+    }
+
+    /**
+     * States that an earlier step of the same batch committed before this call began; set once, before the scope
+     * is bound.
+     */
+    public void setPrecededByCommit()
+    {
+        this.precededByCommit = true;
+    }
+
+    /** What a call has changed so far, for an answer that must not claim more than is proven. */
+    public enum Progress
+    {
+        /** Nothing committed, exported, cascaded or handed to an opaque writer. */
+        NOTHING,
+        /** Something may have changed. */
+        SOMETHING,
+        /** No write call is bound to this thread, so nothing is known. */
+        UNKNOWN
+    }
+
+    /** @return what the call bound to this thread has changed so far */
+    public static Progress currentProgress()
+    {
+        WriteScope scope = BOUND.get();
+        if (scope == null)
+        {
+            return Progress.UNKNOWN;
+        }
+        boolean changed = scope.precededByCommit || scope.hasRecordedWriteOrExport() || !scope.written.isEmpty()
+            || !scope.cascadedInto.isEmpty() || scope.undeterminableFallback.get() != null;
+        return changed ? Progress.SOMETHING : Progress.NOTHING;
     }
 
     /**
