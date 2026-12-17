@@ -27,6 +27,11 @@ import com.google.gson.JsonObject;
 /** Private, per-workspace discovery. All record replacement/removal holds the same OS file lock. */
 public final class EndpointRegistry
 {
+    private static final String WINDOWS = "Windows";
+    private static final String REQUESTED = "requested";
+    private static final String PROCESS = "process";
+    private static final String START_TIME = "startTime";
+
     public static final int IPC_VERSION = 1;
     private static final Gson JSON = new Gson();
     private final Path directory;
@@ -57,9 +62,9 @@ public final class EndpointRegistry
 
     public static Path userPath(String os, java.util.Map<String, String> environment, Path home) throws IOException
     {
-        String base = environment.get(os.startsWith("Windows") ? "LOCALAPPDATA" : "XDG_RUNTIME_DIR");
-        if (base != null && !base.isBlank()) { return Path.of(base).resolve(os.startsWith("Windows") ? "EDT-MCP" : "edt-mcp"); }
-        if (os.startsWith("Windows")) { throw new IOException("LOCALAPPDATA is required on Windows"); }
+        String base = environment.get(os.startsWith(WINDOWS) ? "LOCALAPPDATA" : "XDG_RUNTIME_DIR");
+        if (base != null && !base.isBlank()) { return Path.of(base).resolve(os.startsWith(WINDOWS) ? "EDT-MCP" : "edt-mcp"); }
+        if (os.startsWith(WINDOWS)) { throw new IOException("LOCALAPPDATA is required on Windows"); }
         base = environment.get("XDG_STATE_HOME");
         return (base != null && !base.isBlank() ? Path.of(base) : home.resolve(".local/state")).resolve("edt-mcp");
     }
@@ -74,7 +79,7 @@ public final class EndpointRegistry
         try
         {
             String identity = workspace.toRealPath().toString();
-            if (System.getProperty("os.name").startsWith("Windows")) { identity = identity.toLowerCase(java.util.Locale.ROOT); }
+            if (System.getProperty("os.name").startsWith(WINDOWS)) { identity = identity.toLowerCase(java.util.Locale.ROOT); }
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(identity.getBytes(StandardCharsets.UTF_8))).substring(0, 24);
         }
@@ -220,22 +225,22 @@ public final class EndpointRegistry
         Instant requested = null;
         try
         {
-            if (parsed.has("requested") && parsed.get("requested").isJsonPrimitive()
-                && parsed.getAsJsonPrimitive("requested").isString())
+            if (parsed.has(REQUESTED) && parsed.get(REQUESTED).isJsonPrimitive()
+                && parsed.getAsJsonPrimitive(REQUESTED).isString())
             {
-                requested = Instant.parse(parsed.get("requested").getAsString());
+                requested = Instant.parse(parsed.get(REQUESTED).getAsString());
             }
         }
         catch (RuntimeException e) { requested = null; }
-        JsonObject process = parsed.has("process") && parsed.get("process").isJsonObject()
-            ? parsed.getAsJsonObject("process") : null;
+        JsonObject process = parsed.has(PROCESS) && parsed.get(PROCESS).isJsonObject()
+            ? parsed.getAsJsonObject(PROCESS) : null;
         if (process == null) { return new StartupClaim(requested, null, null); }
         // Strict shapes: Gson coerces, so a pid written as a string or a fractional number would
         // otherwise match a live process and hold every occupancy answer at unknown.
         Long pid = exactPid(process);
-        String start = process.has("startTime") && process.get("startTime").isJsonPrimitive()
-            && process.getAsJsonPrimitive("startTime").isString()
-            ? process.get("startTime").getAsString() : null;
+        String start = process.has(START_TIME) && process.get(START_TIME).isJsonPrimitive()
+            && process.getAsJsonPrimitive(START_TIME).isString()
+            ? process.get(START_TIME).getAsString() : null;
         return new StartupClaim(requested, pid, start);
     }
 

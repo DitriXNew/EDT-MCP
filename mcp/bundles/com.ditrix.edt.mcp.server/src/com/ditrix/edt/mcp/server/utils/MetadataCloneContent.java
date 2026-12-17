@@ -18,6 +18,9 @@ public enum MetadataCloneContent
 {
     TEXT, BINARY;
 
+    /** The manifest key that records a resource's content policy. */
+    private static final String CONTENT_KIND = "contentKind";
+
     /** Pictures stay opaque even when their extension is textual (SVG) or looks like a module. */
     public static MetadataCloneContent classify(String path, String resourceKey)
     {
@@ -41,15 +44,15 @@ public enum MetadataCloneContent
 
     public void put(JsonObject resource)
     {
-        resource.addProperty("contentKind", name());
+        resource.addProperty(CONTENT_KIND, name());
     }
 
     /** Older recovery manifests use the same policy, rather than a second extension filter. */
     public static MetadataCloneContent of(JsonObject resource)
     {
-        if (resource.has("contentKind"))
+        if (resource.has(CONTENT_KIND))
         {
-            return valueOf(resource.get("contentKind").getAsString());
+            return valueOf(resource.get(CONTENT_KIND).getAsString());
         }
         return classify(resource.get("file").getAsString(),
             resource.has("pictureContent") && resource.get("pictureContent").getAsBoolean() ? "@picture" : null);

@@ -27,6 +27,16 @@ import com.ditrix.edt.mcp.server.utils.ProfilingSessionRegistry;
 /** Select, summarize, page and compare persisted EDT measurements. */
 public class GetProfilingResultsTool implements IMcpTool
 {
+    private static final String SUMMARY = "summary";
+    private static final String LINES = "lines";
+    private static final String CALLERS = "callers";
+    private static final String COMPARE = "compare";
+    private static final String MIN_FREQUENCY = "minFrequency";
+    private static final String OFFSET = "offset";
+    private static final String RESPONSE_FORMAT = "responseFormat";
+    private static final String CONCISE = "concise";
+    private static final String DETAILED = "detailed";
+
     public static final String NAME = "get_profiling_results";
 
     @Override public String getName() { return NAME; }
@@ -38,18 +48,18 @@ public class GetProfilingResultsTool implements IMcpTool
     @Override public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .enumProperty("mode", "Default: summary. callers: the lines calling methodFilter.", "summary", "list", "lines",
-                "callers", "compare")
+            .enumProperty("mode", "Default: summary. callers: the lines calling methodFilter.", SUMMARY, "list", LINES,
+                CALLERS, COMPARE)
             .stringProperty("measurementId", "Measurement UUID; default: latest by session date. Use mode=list.")
             .integerProperty("top", "Summary/compare top size: 1..20, default 10.")
             .stringProperty("moduleFilter", "Case-insensitive module substring.")
             .stringProperty("methodFilter", "Case-insensitive method substring; for callers, the called method's name.")
-            .integerProperty("minFrequency", "Minimum line calls: 0..2147483647, default 1.")
+            .integerProperty(MIN_FREQUENCY, "Minimum line calls: 0..2147483647, default 1.")
             .integerProperty(McpKeys.LIMIT, "Page size: 1..100, default 50 (list/lines/compare lines).")
-            .integerProperty("offset", "Page offset: nonnegative integer, default 0.")
+            .integerProperty(OFFSET, "Page offset: nonnegative integer, default 0.")
             .stringProperty("baseId", "Required for compare; measurement UUID from mode=list.")
             .stringProperty("comparedId", "Compared UUID; default: measurementId or latest.")
-            .enumProperty("responseFormat", "Lines only: concise (default) omits method/source columns.", "concise", "detailed")
+            .enumProperty(RESPONSE_FORMAT, "Lines only: concise (default) omits method/source columns.", CONCISE, DETAILED)
             .stringProperty(McpKeys.APPLICATION_ID, "Selects the active-profiling flag only, not the measurement.")
             .build();
     }
@@ -58,24 +68,24 @@ public class GetProfilingResultsTool implements IMcpTool
     {
         try
         {
-            String mode = choice(JsonUtils.extractStringArgument(params, "mode"), "mode", "summary", "summary", "list", "lines",
-                "callers", "compare");
+            String mode = choice(JsonUtils.extractStringArgument(params, "mode"), "mode", SUMMARY, SUMMARY, "list", LINES,
+                CALLERS, COMPARE);
             String measurementId = JsonUtils.extractStringArgument(params, "measurementId");
             int top = integer(JsonUtils.extractStringArgument(params, "top"), "top", 10, 1, 20);
             String module = JsonUtils.extractStringArgument(params, "moduleFilter");
             String method = JsonUtils.extractStringArgument(params, "methodFilter");
-            int frequency = integer(JsonUtils.extractStringArgument(params, "minFrequency"), "minFrequency", 1, 0, Integer.MAX_VALUE);
+            int frequency = integer(JsonUtils.extractStringArgument(params, MIN_FREQUENCY), MIN_FREQUENCY, 1, 0, Integer.MAX_VALUE);
             int limit = Pagination.clampLimit(integer(JsonUtils.extractStringArgument(params, McpKeys.LIMIT), McpKeys.LIMIT, 50, 1, 100), 100);
-            int offset = integer(JsonUtils.extractStringArgument(params, "offset"), "offset", 0, 0, Integer.MAX_VALUE);
+            int offset = integer(JsonUtils.extractStringArgument(params, OFFSET), OFFSET, 0, 0, Integer.MAX_VALUE);
             String baseId = JsonUtils.extractStringArgument(params, "baseId");
             String comparedId = JsonUtils.extractStringArgument(params, "comparedId");
-            String response = choice(JsonUtils.extractStringArgument(params, "responseFormat"), "responseFormat", "concise", "concise", "detailed");
+            String response = choice(JsonUtils.extractStringArgument(params, RESPONSE_FORMAT), RESPONSE_FORMAT, CONCISE, CONCISE, DETAILED);
             String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
-            if (mode.equals("compare") && (baseId == null || baseId.isBlank()))
+            if (mode.equals(COMPARE) && (baseId == null || baseId.isBlank()))
             {
                 throw new IllegalArgumentException("baseId is required for compare. Use mode=list to choose a measurement UUID.");
             }
-            if (mode.equals("callers") && (method == null || method.isBlank()))
+            if (mode.equals(CALLERS) && (method == null || method.isBlank()))
             {
                 throw new IllegalArgumentException("methodFilter is required for callers: pass the name of the called "
                     + "method, e.g. FillCheckProcessing.");
@@ -90,13 +100,13 @@ public class GetProfilingResultsTool implements IMcpTool
                 return (measurementId == null ? "" : ProfilingReport.identity(ProfilingSupport.select(results, measurementId)))
                     + ProfilingReport.measurements(results, offset, limit) + state;
             }
-            if (results.isEmpty() && measurementId == null && !mode.equals("compare"))
+            if (results.isEmpty() && measurementId == null && !mode.equals(COMPARE))
             {
                 return "Measurement: none. Time unit: ms.\n\nNo profiling results available. "
                     + "Use manage_profiling_results mode=import or start_profiling before executing BSL.\n\n" + state;
             }
-            IProfilingResult result = ProfilingSupport.select(results, mode.equals("compare") && comparedId != null ? comparedId : measurementId);
-            if (mode.equals("compare"))
+            IProfilingResult result = ProfilingSupport.select(results, mode.equals(COMPARE) && comparedId != null ? comparedId : measurementId);
+            if (mode.equals(COMPARE))
             {
                 ICompareService compare = compareService();
                 IProfilingResult base = ProfilingSupport.select(results, baseId);
@@ -104,16 +114,16 @@ public class GetProfilingResultsTool implements IMcpTool
             }
             List<ProfilingReport.Row> all = ProfilingReport.rows(result);
             List<ProfilingReport.Row> selected = ProfilingReport.filter(all, module, method, frequency);
-            if (mode.equals("callers"))
+            if (mode.equals(CALLERS))
             {
                 return ProfilingReport.callers(result, all, module, method, frequency, offset, limit) + state;
             }
-            if (mode.equals("lines"))
+            if (mode.equals(LINES))
             {
                 List<ProfilingReport.Row> shown = ProfilingReport.page(ProfilingReport.byPure(selected), offset, limit);
                 return ProfilingReport.identity(result) + ProfilingReport.unresolvedNotice(all) + "Lines sorted by pure time.\n\n"
                     + ProfilingReport.pageCount(offset, shown.size(), selected.size())
-                    + ProfilingReport.lineTable(shown, response.equals("detailed")) + state;
+                    + ProfilingReport.lineTable(shown, response.equals(DETAILED)) + state;
             }
             return ProfilingReport.summary(result, all, selected, top) + state;
         }

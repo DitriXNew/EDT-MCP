@@ -53,6 +53,14 @@ import com.google.gson.JsonObject;
  */
 public final class InputSchemaCompactor
 {
+    private static final String PROJECT_NAME_2 = "projectName"; //$NON-NLS-1$
+    private static final String LIMIT = "limit"; //$NON-NLS-1$
+    private static final String OFFSET = "offset"; //$NON-NLS-1$
+    private static final String RESPONSE_FORMAT = "responseFormat"; //$NON-NLS-1$
+    private static final String EXPECTED_HASH = "expectedHash"; //$NON-NLS-1$
+    private static final String CONFIRM = "confirm"; //$NON-NLS-1$
+    private static final String NORMALIZE_YO = "normalizeYo"; //$NON-NLS-1$
+
     /** JSON Schema {@code "description"} key. */
     private static final String KEY_DESCRIPTION = "description"; //$NON-NLS-1$
 
@@ -88,10 +96,10 @@ public final class InputSchemaCompactor
      * shape the prose already gives; the check refuses a wrong shape either way.
      */
     static final Map<String, Set<String>> MEMBERS_CHECKED_ON_SERVER = Map.of(
-        "modify_metadata", asSet("properties", "rights", "templates", "roleProperties", "content", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        "modify_metadata", asSet(KEY_PROPERTIES, "rights", "templates", "roleProperties", "content", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             "commands"), //$NON-NLS-1$
         "template_content", asSet("template"), //$NON-NLS-1$ //$NON-NLS-2$
-        "create_metadata", asSet("properties"), //$NON-NLS-1$ //$NON-NLS-2$
+        "create_metadata", asSet(KEY_PROPERTIES), //$NON-NLS-1$
         "merge_rules", asSet("decisions"), //$NON-NLS-1$ //$NON-NLS-2$
         "business_process_route_map", asSet("points", "connections")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
@@ -141,10 +149,10 @@ public final class InputSchemaCompactor
     {
         Map<String, Set<String>> keep = new HashMap<>();
         // Routing is required when the job belongs to a non-donor Multi-EDT backend.
-        keep.put("get_job_status", asSet("projectName"));
-        keep.put("cancel_job", asSet("projectName"));
+        keep.put("get_job_status", asSet(PROJECT_NAME_2));
+        keep.put("cancel_job", asSet(PROJECT_NAME_2));
         // Scope and defaults are not implied by the parameter types.
-        keep.put("semantic_search", asSet("projects", "moduleKinds", "visibility", "includeDeprecated", "hybrid", "sources", "top", "limit"));
+        keep.put("semantic_search", asSet("projects", "moduleKinds", "visibility", "includeDeprecated", "hybrid", "sources", "top", LIMIT));
         keep.put("semantic_index", asSet("action"));
         // Opt-in scope, regex exclusion and byte-limit incompleteness are not structural.
         keep.put("search_in_code", asSet("includeTextTemplates")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -153,8 +161,8 @@ public final class InputSchemaCompactor
         // Successful XML publication replaces the whole destination, including obsolete files.
         keep.put("export_configuration_to_xml", asSet("outputPath")); //$NON-NLS-1$ //$NON-NLS-2$
         // Mode-specific requirements, selection semantics and defaults are not structural in these schemas.
-        keep.put("get_profiling_results", asSet("mode", "measurementId", "top", "minFrequency", "limit", "offset",
-            "baseId", "comparedId", "responseFormat", "applicationId"));
+        keep.put("get_profiling_results", asSet("mode", "measurementId", "top", "minFrequency", LIMIT, OFFSET,
+            "baseId", "comparedId", RESPONSE_FORMAT, "applicationId"));
         keep.put("manage_profiling_results", asSet("mode", "measurementId", "exportPath", "exportFormat", "importPath"));
         keep.put("manage_tech_log", asSet("mode", "location", "outputPath"));
         keep.put("stop_profiling", asSet("name"));
@@ -198,7 +206,7 @@ public final class InputSchemaCompactor
         // them. Same conditional shape as mode->oldSource, one step further out.
         // fromModulePath / methodNames (#978): source is not 'required' any more, and only these say what replaces
         // it, which modes a copy runs in, and that deleteMethods takes the names too.
-        keep.put("write_module_source", asSet("expectedHash", "mode", "oldSource", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        keep.put("write_module_source", asSet(EXPECTED_HASH, "mode", "oldSource", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "methodName", "formName", "commandName", "fromModulePath", "methodNames")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         // The enum cannot express either fact: md is the default, and xml is legal only for
         // action=get + type=schema + a bare root. Without this one clause a schema-valid
@@ -267,11 +275,11 @@ public final class InputSchemaCompactor
         // Defaults and conditional selectors cannot be expressed by this schema builder. Keeping
         // them prevents a compacted terminate call from losing its target and confirmation rules.
         keep.put("infobase_sessions", //$NON-NLS-1$
-            asSet(McpKeys.APPLICATION_ID, McpKeys.ACTION, "sessionId", "all", "confirm")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            asSet(McpKeys.APPLICATION_ID, McpKeys.ACTION, "sessionId", "all", CONFIRM)); //$NON-NLS-1$ //$NON-NLS-2$
         // The default action, the default application, the preview-then-confirm rule and the
         // start-only port answer live only in this prose.
         keep.put("standalone_server", //$NON-NLS-1$
-            asSet(McpKeys.APPLICATION_ID, McpKeys.ACTION, "confirm", //$NON-NLS-1$
+            asSet(McpKeys.APPLICATION_ID, McpKeys.ACTION, CONFIRM,
                 "standaloneServerPortConflict")); //$NON-NLS-1$
         // includeBodies=true returns the recorded request/response JSON VERBATIM, and that
         // path is deliberately not redacted (the redactor only sees the outer tool). The
@@ -299,17 +307,17 @@ public final class InputSchemaCompactor
         // Same late-completion trap as rename_metadata_object.timeout: on expiry the call
         // reports a timeout, but EDT keeps rebuilding - "failed" here does NOT mean the
         // project is untouched, and a retry lands on top of a clean still in flight.
-        keep.put("clean_project", asSet("projectName", "timeout")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        keep.put("clean_project", asSet(PROJECT_NAME_2, "timeout")); //$NON-NLS-1$ //$NON-NLS-2$
         // responseFormat defaults to 'concise', which condenses the answer down to headers
         // and member names - exactly the signatures, parameters and return types a caller
         // asking for an API usually wants. The default is the lossy mode, and only this
         // prose says so.
-        keep.put("get_platform_documentation", asSet("responseFormat")); //$NON-NLS-1$ //$NON-NLS-2$
+        keep.put("get_platform_documentation", asSet(RESPONSE_FORMAT)); //$NON-NLS-1$
         // Same lossy default, same consequence: concise drops the Parameters and
         // Description columns, so a caller asking for a module's API gets method names
         // and structure - and cannot tell that the signatures were dropped rather than
         // absent. includeComments=true does not bring them back.
-        keep.put("get_module_structure", asSet("responseFormat")); //$NON-NLS-1$ //$NON-NLS-2$
+        keep.put("get_module_structure", asSet(RESPONSE_FORMAT)); //$NON-NLS-1$
         // A CONDITIONAL requirement the schema cannot state: with the advertised
         // EDT-relative modulePath ('CommonModules/Foo/Module.bsl') the call is rejected
         // unless projectName is also given. Compacted, projectName reads as independently
@@ -338,7 +346,7 @@ public final class InputSchemaCompactor
         // prose a caller cannot know that a requested root Name may be stored differently.
         keep.put("create_project", asSet("scriptVariant", //$NON-NLS-1$ //$NON-NLS-2$
             "keepMappingToExtendedConfigurationObjectsByIDs", //$NON-NLS-1$
-            "version", "baseProjectName", "externalObject", "normalizeYo", McpKeys.LOCATION)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "version", "baseProjectName", "externalObject", NORMALIZE_YO, McpKeys.LOCATION)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // baseProjectName is REQUIRED for a .cfe, optional for .epf/.erf and refused for a .cf - a
         // requirement conditional on the file extension, which the schema cannot state.
         keep.put("import_project_from_file", asSet("baseProjectName", McpKeys.LOCATION)); //$NON-NLS-1$ //$NON-NLS-2$
@@ -388,11 +396,11 @@ public final class InputSchemaCompactor
         // The payload parameters below declare their members, so they are no longer opaque payloads;
         // their prose carries the conditional requirements and state-changing rules the schema cannot
         // express (which names a kind takes, defaults, re-add semantics, the hash guard).
-        keep.put("create_metadata", asSet("insertPosition", "normalizeYo", "commonModuleKind", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "serverCall", "privileged", "returnValuesReuse", "properties")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        keep.put("modify_metadata", asSet("normalizeYo", "properties", "rights", "templates", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        keep.put("create_metadata", asSet("insertPosition", NORMALIZE_YO, "commonModuleKind", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "serverCall", "privileged", "returnValuesReuse", KEY_PROPERTIES)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        keep.put("modify_metadata", asSet(NORMALIZE_YO, KEY_PROPERTIES, "rights", "templates", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "roleProperties", "content", "commands")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        keep.put("template_content", asSet("method", "fqn", "template", "areaName", "offset", "limit")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+        keep.put("template_content", asSet("method", "fqn", "template", "areaName", OFFSET, LIMIT)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         // A CONDITIONAL protocol the schema cannot express: expectedHash carries the
         // preview's contentHash and becomes REQUIRED once confirm=true is paired with a
         // non-empty disableIndices. Without it the selective confirm is simply rejected.
@@ -400,13 +408,13 @@ public final class InputSchemaCompactor
         // cannot be preempted and MAY STILL COMPLETE afterwards. Without this a caller reads
         // "failed" and retries - or starts editing - while the first rename is still mutating.
         keep.put("rename_metadata_object", //$NON-NLS-1$
-            asSet("expectedHash", "timeout", "waitSeconds", "textOccurrences")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            asSet(EXPECTED_HASH, "timeout", "waitSeconds", "textOccurrences")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // Omitting this token authorizes the current form-attribute scope, not the earlier preview.
         // Omission covers the entire extension; confirmation requires the full-plan token.
         keep.put("set_extension_object_mapping", //$NON-NLS-1$
-            asSet("objectFqns", "confirm", "expectedHash", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                "offset", "limit")); //$NON-NLS-1$ //$NON-NLS-2$
-        keep.put("delete_metadata", asSet("expectedHash")); //$NON-NLS-1$ //$NON-NLS-2$
+            asSet("objectFqns", CONFIRM, EXPECTED_HASH, //$NON-NLS-1$
+                OFFSET, LIMIT));
+        keep.put("delete_metadata", asSet(EXPECTED_HASH)); //$NON-NLS-1$
         // An OPTIONAL parameter whose omission widens the blast radius to the whole
         // workspace: without projectName, clean_project rebuilds EVERY EDT project and
         // discards unsaved in-memory edits in all of them. "Optional" reads as "safe to

@@ -79,6 +79,10 @@ import com.e1c.g5.v8.dt.check.ICheckScheduler;
  */
 public class RevalidateObjectsTool implements IMcpTool
 {
+    private static final String WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+    private static final String JOB_ID = "jobId"; //$NON-NLS-1$
+    private static final String STATUS = "status"; //$NON-NLS-1$
+
     public static final String NAME = "revalidate_objects"; //$NON-NLS-1$
 
     /** Input param: list of object FQNs to revalidate (empty = full project). */
@@ -123,7 +127,7 @@ public class RevalidateObjectsTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME, "EDT project name (required)", true) //$NON-NLS-1$
             .stringArrayProperty(KEY_OBJECTS, "FQNs to revalidate (e.g. ['Document.SalesOrder']). Russian type names supported (e.g. 'Документ.ПродажаТоваров'). Empty array = full project revalidation") //$NON-NLS-1$
-            .integerProperty("waitSeconds", //$NON-NLS-1$
+            .integerProperty(WAIT_SECONDS,
                 "Per-call wait, default 20, integer 0..45; expiry does not cancel revalidation", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();
     }
@@ -137,11 +141,11 @@ public class RevalidateObjectsTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, "waitSeconds", //$NON-NLS-1$
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, WAIT_SECONDS,
             DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         if (waitSeconds == null)
         {
-            return BackgroundJobPolling.waitSecondsError("waitSeconds", params.get("waitSeconds"), //$NON-NLS-1$ //$NON-NLS-2$
+            return BackgroundJobPolling.waitSecondsError(WAIT_SECONDS, params.get(WAIT_SECONDS),
                 DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
@@ -160,7 +164,7 @@ public class RevalidateObjectsTool implements IMcpTool
             {
                 return ToolResult.error("Project '" + projectName + "' already has an active project job. " //$NON-NLS-1$ //$NON-NLS-2$
                     + "Poll get_job_status with this jobId; no second revalidation was started.") //$NON-NLS-1$
-                    .put("jobId", submission.job().getId()).toJson(); //$NON-NLS-1$
+                    .put(JOB_ID, submission.job().getId()).toJson();
             }
             JobSnapshot latest = owner.await(submission.job().getId(), waitSeconds);
             if (latest == null)
@@ -180,11 +184,11 @@ public class RevalidateObjectsTool implements IMcpTool
             {
                 return ToolResult.error("Revalidation was cancelled before EDT handoff. " //$NON-NLS-1$
                     + "No validation was submitted; retry revalidate_objects if needed.") //$NON-NLS-1$
-                    .put("jobId", latest.getId()).toJson(); //$NON-NLS-1$
+                    .put(JOB_ID, latest.getId()).toJson();
             }
             // Keep both successful branches Markdown; the job identity is round-trippable front matter.
-            return FrontMatter.create().put("tool", NAME).put("status", "running") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                .put("jobId", latest.getId()).wrapContent( //$NON-NLS-1$
+            return FrontMatter.create().put("tool", NAME).put(STATUS, "running") //$NON-NLS-1$ //$NON-NLS-2$
+                .put(JOB_ID, latest.getId()).wrapContent(
                     "Poll get_job_status with this jobId. Revalidation continues independently of this call.\n\n" //$NON-NLS-1$
                         + BackgroundJobRenderer.render(latest));
         }
@@ -305,7 +309,7 @@ public class RevalidateObjectsTool implements IMcpTool
                         checkBudget(monitor);
                         result = FrontMatter.create()
                             .put("tool", NAME) //$NON-NLS-1$
-                            .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
+                            .put(STATUS, "success") //$NON-NLS-1$
                             .put("project", projectName) //$NON-NLS-1$
                             .put("mode", "full") //$NON-NLS-1$ //$NON-NLS-2$
                             .wrapContent("# Full project revalidation completed\n\n" //$NON-NLS-1$
@@ -495,7 +499,7 @@ public class RevalidateObjectsTool implements IMcpTool
         // MarkdownUtils table builder, which escapes every cell.
         FrontMatter fm = FrontMatter.create()
             .put("tool", NAME) //$NON-NLS-1$
-            .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
+            .put(STATUS, "success") //$NON-NLS-1$
             .put("project", projectName) //$NON-NLS-1$
             .put("mode", MODE_OBJECTS) //$NON-NLS-1$
             .put("objectsRequested", objectFqns.size()) //$NON-NLS-1$

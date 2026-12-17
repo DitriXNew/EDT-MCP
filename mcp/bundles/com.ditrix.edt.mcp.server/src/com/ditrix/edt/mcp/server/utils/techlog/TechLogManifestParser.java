@@ -17,6 +17,10 @@ import com.google.gson.JsonObject;
 
 final class TechLogManifestParser
 {
+    private static final String STATUS = "status";
+    private static final String STOP_TIME = "stopTime";
+    private static final String PROFILE = "profile";
+
     private TechLogManifestParser() { }
 
     private static final Set<String> STATUSES = Set.of("prepared", "config-written", "stopped");
@@ -26,15 +30,15 @@ final class TechLogManifestParser
         try
         {
             if (!hasIdentity(m)) return null;
-            String status = string(m, "status");
+            String status = string(m, STATUS);
             Instant start = Instant.parse(string(m, "startTime")), stop = null;
-            if (m.has("stopTime"))
+            if (m.has(STOP_TIME))
             {
-                if (string(m, "stopTime") == null)
+                if (string(m, STOP_TIME) == null)
                 {
                     return null;
                 }
-                stop = Instant.parse(string(m, "stopTime"));
+                stop = Instant.parse(string(m, STOP_TIME));
             }
             if ("stopped".equals(status) != (stop != null)) return null;
             Options options = options(m, location);
@@ -48,10 +52,10 @@ final class TechLogManifestParser
 
     private static boolean hasIdentity(JsonObject m)
     {
-        for (String key : List.of("id", "profile", "startTime", "targetConfigPath", "backupPath", "location",
-            "originalHash", "writtenHash", "status"))
+        for (String key : List.of("id", PROFILE, "startTime", "targetConfigPath", "backupPath", "location",
+            "originalHash", "writtenHash", STATUS))
             if (string(m, key) == null) return false;
-        return string(m, "id").matches(ID) && STATUSES.contains(string(m, "status"))
+        return string(m, "id").matches(ID) && STATUSES.contains(string(m, STATUS))
             && bool(m, "originalExisted") != null && bool(m, "createdDirectory") != null;
     }
 
@@ -60,9 +64,9 @@ final class TechLogManifestParser
         if (!(m.get("overrides") instanceof JsonObject o)) return null;
         List<String> extra = catalogNames(o.get("extraEvents")), events = strings(m.get("events"));
         Integer threshold = integer(o, "thresholdMs"), history = integer(o, "historyHours"), rotation = integer(o, "rotationMb");
-        if (TechLogKnowledge.key("profiles", string(m, "profile")) == null || extra == null || events == null
+        if (TechLogKnowledge.key("profiles", string(m, PROFILE)) == null || extra == null || events == null
             || !validOverrides(o, threshold, history, rotation)) return null;
-        Options options = new Options(string(m, "profile"), location.toAbsolutePath(), threshold, extra,
+        Options options = new Options(string(m, PROFILE), location.toAbsolutePath(), threshold, extra,
             string(o, "infobase"), bool(o, "plans"), bool(o, "dbmsLocks"), history, rotation);
         return events.equals(options.events()) ? options : null;
     }

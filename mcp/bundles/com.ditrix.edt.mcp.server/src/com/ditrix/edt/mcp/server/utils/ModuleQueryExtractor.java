@@ -33,6 +33,9 @@ import com._1c.g5.v8.dt.bsl.model.StringLiteral;
 /** Extracts standalone query literals from a detached parse of stored BSL text. */
 public final class ModuleQueryExtractor
 {
+    private static final String COLUMN = "column"; //$NON-NLS-1$
+    private static final String OFFSET = "offset"; //$NON-NLS-1$
+
     private static final Pattern SELECT = Pattern.compile(
         "(?iu)^(?:SELECT|\u0412\u042b\u0411\u0420\u0410\u0422\u042c)(?![\\p{L}\\p{N}_])");
     private static final Pattern STRUCTURE = Pattern.compile(
@@ -145,7 +148,7 @@ public final class ModuleQueryExtractor
             Map<String, Object> value = new LinkedHashMap<>();
             value.put("method", method);
             value.put("line", lineAt(source, offset));
-            value.put("column", columnAt(source, offset));
+            value.put(COLUMN, columnAt(source, offset));
             return value;
         }
 
@@ -153,23 +156,23 @@ public final class ModuleQueryExtractor
         public Map<String, Object> mapIssue(Map<String, Object> issue)
         {
             Map<String, Object> value = new LinkedHashMap<>(issue);
-            int queryOffset = number(issue.get("offset"), -1);
+            int queryOffset = number(issue.get(OFFSET), -1);
             int line = number(issue.get("line"), -1);
-            int column = number(issue.get("column"), 1);
+            int column = number(issue.get(COLUMN), 1);
             if (line > 0) value.put("queryLine", line);
-            if (issue.containsKey("column")) value.put("queryColumn", column);
+            if (issue.containsKey(COLUMN)) value.put("queryColumn", column);
             if (queryOffset >= 0) value.put("queryOffset", queryOffset);
             else if (line > 0) queryOffset = offsetAt(queryText, line, column);
             value.remove("line");
-            value.remove("column");
-            value.remove("offset");
+            value.remove(COLUMN);
+            value.remove(OFFSET);
             var mapped = queryOffset < 0 ? null : text.getLocation(queryOffset);
             if (mapped != null)
             {
                 int moduleOffset = offset + mapped.getSecond();
                 value.put("line", lineAt(source, moduleOffset));
-                value.put("column", columnAt(source, moduleOffset));
-                value.put("offset", moduleOffset);
+                value.put(COLUMN, columnAt(source, moduleOffset));
+                value.put(OFFSET, moduleOffset);
             }
             return value;
         }
