@@ -23,6 +23,10 @@ import com.google.gson.JsonElement;
 /** Matches a ValueSpec to its declared schema type for both writing and round-trip checks. */
 final class DcsDeclaredValues
 {
+    private static final String STRING = "string"; //$NON-NLS-1$
+    private static final String NUMBER = "number"; //$NON-NLS-1$
+    private static final String BOOLEAN = "boolean"; //$NON-NLS-1$
+
     private DcsDeclaredValues() {}
 
     static ValueBuildResult declaredValue(JsonElement raw, TypeDescription declared,
@@ -67,8 +71,8 @@ final class DcsDeclaredValues
         boolean allowed = declaredTypeNames(declared).contains(canonical);
         if (!allowed)
         {
-            allowed = "string".equals(canonical) && declared.getStringQualifiers() != null //$NON-NLS-1$
-                || "number".equals(canonical) && declared.getNumberQualifiers() != null //$NON-NLS-1$
+            allowed = STRING.equals(canonical) && declared.getStringQualifiers() != null
+                || NUMBER.equals(canonical) && declared.getNumberQualifiers() != null
                 || "date".equals(canonical) && declared.getDateQualifiers() != null; //$NON-NLS-1$
         }
         if (!allowed) return null;
@@ -79,9 +83,9 @@ final class DcsDeclaredValues
     {
         switch (canonical)
         {
-            case "string": return McoreFactory.eINSTANCE.createStringValue(); //$NON-NLS-1$
-            case "number": return McoreFactory.eINSTANCE.createNumberValue(); //$NON-NLS-1$
-            case "boolean": return McoreFactory.eINSTANCE.createBooleanValue(); //$NON-NLS-1$
+            case STRING: return McoreFactory.eINSTANCE.createStringValue();
+            case NUMBER: return McoreFactory.eINSTANCE.createNumberValue();
+            case BOOLEAN: return McoreFactory.eINSTANCE.createBooleanValue();
             case "date": return McoreFactory.eINSTANCE.createDateValue(); //$NON-NLS-1$
             case "null": return McoreFactory.eINSTANCE.createNullValue(); //$NON-NLS-1$
             case "standardperiod": return McoreFactory.eINSTANCE.createStandardPeriodValue(); //$NON-NLS-1$
@@ -121,9 +125,9 @@ final class DcsDeclaredValues
 
     private static void addPrimitiveTypes(String normalized, Set<String> result)
     {
-        if (normalized.contains("string")) result.add("string"); //$NON-NLS-1$ //$NON-NLS-2$
-        if (normalized.contains("number") || normalized.contains("decimal")) result.add("number"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        if (normalized.contains("boolean")) result.add("boolean"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (normalized.contains(STRING)) result.add(STRING);
+        if (normalized.contains(NUMBER) || normalized.contains("decimal")) result.add(NUMBER); //$NON-NLS-1$
+        if (normalized.contains(BOOLEAN)) result.add(BOOLEAN);
         if (normalized.contains("date")) result.add("date"); //$NON-NLS-1$ //$NON-NLS-2$
         if (normalized.contains("null") || normalized.contains("undefined")) result.add("null"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }

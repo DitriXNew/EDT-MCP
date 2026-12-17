@@ -39,6 +39,9 @@ import com.google.gson.JsonObject;
 /** Edits ordered fields and period bounds for groupings and axis groups. */
 final class DcsGroupFieldWriter
 {
+    private static final String GROUP_TYPE = "groupType"; //$NON-NLS-1$
+    private static final String PERIOD_ADDITION_TYPE = "periodAdditionType"; //$NON-NLS-1$
+
     private DcsGroupFieldWriter() {}
 
     static String applyGroupFieldsPath(GroupingSettingsAccess owner, List<String> path,
@@ -147,8 +150,8 @@ final class DcsGroupFieldWriter
 
     private static String applyGroupField(DataCompositionGroupField field, JsonObject body, String path)
     {
-        String members = JsonUtils.unknownMemberError(body, path, KEY_FIELD, KEY_USE, "groupType", //$NON-NLS-1$
-            "periodAdditionType", "periodAdditionBegin", "periodAdditionEnd"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String members = JsonUtils.unknownMemberError(body, path, KEY_FIELD, KEY_USE, GROUP_TYPE,
+            PERIOD_ADDITION_TYPE, "periodAdditionBegin", "periodAdditionEnd"); //$NON-NLS-1$ //$NON-NLS-2$
         if (members != null)
         {
             return members;
@@ -171,9 +174,9 @@ final class DcsGroupFieldWriter
             }
             field.setUse(value.booleanValue());
         }
-        if (body.has("groupType")) //$NON-NLS-1$
+        if (body.has(GROUP_TYPE))
         {
-            EnumResult<DataCompositionGroupType> value = enumValue(body, "groupType", path, //$NON-NLS-1$
+            EnumResult<DataCompositionGroupType> value = enumValue(body, GROUP_TYPE, path,
                 DataCompositionGroupType.values());
             if (value.error != null)
             {
@@ -187,10 +190,10 @@ final class DcsGroupFieldWriter
     private static String applyPeriodAddition(DataCompositionGroupField field, JsonObject body,
         String path)
     {
-        if (body.has("periodAdditionType")) //$NON-NLS-1$
+        if (body.has(PERIOD_ADDITION_TYPE))
         {
             EnumResult<DataCompositionPeriodAdditionType> value = enumValue(body,
-                "periodAdditionType", path, DataCompositionPeriodAdditionType.values()); //$NON-NLS-1$
+                PERIOD_ADDITION_TYPE, path, DataCompositionPeriodAdditionType.values());
             if (value.error != null)
             {
                 return value.error;

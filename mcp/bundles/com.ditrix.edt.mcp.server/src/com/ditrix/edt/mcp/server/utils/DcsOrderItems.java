@@ -99,7 +99,7 @@ final class DcsOrderItems
         {
             return applyAutoOrder(item, body, path);
         }
-        String members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_FIELD, "orderType", KEY_USE, //$NON-NLS-1$
+        String members = JsonUtils.unknownMemberError(body, path, KEY_KIND, KEY_FIELD, DcsWriter.KEY_ORDER_TYPE, KEY_USE,
             KEY_VIEW_MODE);
         if (members != null)
         {
@@ -170,9 +170,9 @@ final class DcsOrderItems
             }
             order.setField(field.value);
         }
-        if (body.has("orderType")) //$NON-NLS-1$
+        if (body.has(DcsWriter.KEY_ORDER_TYPE))
         {
-            EnumResult<DataCompositionSortDirection> direction = enumValue(body, "orderType", //$NON-NLS-1$
+            EnumResult<DataCompositionSortDirection> direction = enumValue(body, DcsWriter.KEY_ORDER_TYPE,
                 path, DataCompositionSortDirection.values());
             if (direction.error != null)
             {

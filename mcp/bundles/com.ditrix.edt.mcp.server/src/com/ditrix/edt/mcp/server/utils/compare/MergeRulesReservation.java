@@ -22,6 +22,8 @@ import java.util.function.BooleanSupplier;
 /** Verifies the destination immediately before publication and releases only reservations still owned. */
 final class MergeRulesReservation
 {
+    private static final String NOTHING_WAS_WRITTEN = "Nothing was written: "; //$NON-NLS-1$
+
     private MergeRulesReservation()
     {
     }
@@ -43,7 +45,7 @@ final class MergeRulesReservation
     {
         if (stillVerified != null && !stillVerified.getAsBoolean())
         {
-            throw new IOException("Nothing was written: " + resolved //$NON-NLS-1$
+            throw new IOException(NOTHING_WAS_WRITTEN + resolved
                 + " stopped being the file this write was authorized against while the " //$NON-NLS-1$
                 + "replacement was being prepared, so installing it would discard whatever was " //$NON-NLS-1$
                 + "saved to it since."); //$NON-NLS-1$
@@ -72,13 +74,13 @@ final class MergeRulesReservation
         }
         catch (IOException gone)
         {
-            throw new IOException("Nothing was written: " + resolved //$NON-NLS-1$
+            throw new IOException(NOTHING_WAS_WRITTEN + resolved
                 + " could no longer be read when the replacement was about to be installed, so " //$NON-NLS-1$
                 + "this write cannot tell that it would replace the file it verified.", gone); //$NON-NLS-1$
         }
         if (!isTheFileRead(expected, present))
         {
-            throw new IOException("Nothing was written: " + resolved //$NON-NLS-1$
+            throw new IOException(NOTHING_WAS_WRITTEN + resolved
                 + " changed between the last verification and the replacement - what is on that " //$NON-NLS-1$
                 + "path now is not the file this write was authorized against, and replacing it " //$NON-NLS-1$
                 + "would discard whatever was saved to it since."); //$NON-NLS-1$

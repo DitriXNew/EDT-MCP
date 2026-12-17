@@ -40,6 +40,11 @@ import java.util.regex.Pattern;
  */
 public final class BslSyntaxChecker
 {
+    private static final String OPEN_I = "open:I"; //$NON-NLS-1$
+    private static final String MID_I = "mid:I"; //$NON-NLS-1$
+    private static final String CLOSE_I = "close:I"; //$NON-NLS-1$
+    private static final String AT_LINE = " at line "; //$NON-NLS-1$
+
     private BslSyntaxChecker()
     {
         // utility class
@@ -309,14 +314,14 @@ public final class BslSyntaxChecker
         Map.entry("\u043E\u0431\u043B\u0430\u0441\u0442\u044C", "open:R"),
         Map.entry("endregion", "close:R"),
         Map.entry("\u043A\u043E\u043D\u0435\u0446\u043E\u0431\u043B\u0430\u0441\u0442\u0438", "close:R"),
-        Map.entry("if", "open:I"),
-        Map.entry("\u0435\u0441\u043B\u0438", "open:I"),
-        Map.entry("elsif", "mid:I"),
-        Map.entry("\u0438\u043D\u0430\u0447\u0435\u0435\u0441\u043B\u0438", "mid:I"),
-        Map.entry("else", "mid:I"),
-        Map.entry("\u0438\u043D\u0430\u0447\u0435", "mid:I"),
-        Map.entry("endif", "close:I"),
-        Map.entry("\u043A\u043E\u043D\u0435\u0446\u0435\u0441\u043B\u0438", "close:I")); //$NON-NLS-1$
+        Map.entry("if", OPEN_I),
+        Map.entry("\u0435\u0441\u043B\u0438", OPEN_I),
+        Map.entry("elsif", MID_I),
+        Map.entry("\u0438\u043D\u0430\u0447\u0435\u0435\u0441\u043B\u0438", MID_I),
+        Map.entry("else", MID_I),
+        Map.entry("\u0438\u043D\u0430\u0447\u0435", MID_I),
+        Map.entry("endif", CLOSE_I),
+        Map.entry("\u043A\u043E\u043D\u0435\u0446\u0435\u0441\u043B\u0438", CLOSE_I)); //$NON-NLS-1$
 
     /**
      * Finds the first #Region / #If pair that overlaps instead of nesting. The platform's
@@ -353,7 +358,7 @@ public final class BslSyntaxChecker
             String[] top = open.peek();
             if (top != null && !top[0].equals(block))
             {
-                return "#" + word + " at line " + line + " is not in the innermost block: " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return "#" + word + AT_LINE + line + " is not in the innermost block: " //$NON-NLS-1$ //$NON-NLS-2$
                     + top[1] + " opened at line " + top[2] + " is still open"; //$NON-NLS-1$ //$NON-NLS-2$
             }
             if (top != null && kind.startsWith("close:")) //$NON-NLS-1$
@@ -383,12 +388,12 @@ public final class BslSyntaxChecker
             String code = masked.get(i);
             String kind = isPreprocessorDirective(code)
                 ? DIRECTIVE_KINDS.get(directiveWord(code).toLowerCase(Locale.ROOT)) : null;
-            if ("close:I".equals(kind) && !conditionals.isEmpty()) //$NON-NLS-1$
+            if (CLOSE_I.equals(kind) && !conditionals.isEmpty())
             {
                 conditionals.pop();
             }
             open[i] = conditionals.isEmpty() ? 0 : conditionals.peek();
-            if ("open:I".equals(kind)) //$NON-NLS-1$
+            if (OPEN_I.equals(kind))
             {
                 conditionals.push(i + 1);
             }
@@ -418,12 +423,12 @@ public final class BslSyntaxChecker
             String code = masked.get(i);
             String kind = isPreprocessorDirective(code)
                 ? DIRECTIVE_KINDS.get(directiveWord(code).toLowerCase(Locale.ROOT)) : null;
-            if ("close:I".equals(kind) && !conditionals.isEmpty()) //$NON-NLS-1$
+            if (CLOSE_I.equals(kind) && !conditionals.isEmpty())
             {
                 conditionals.pop();
                 current = flatten(conditionals);
             }
-            else if ("mid:I".equals(kind) && !conditionals.isEmpty()) //$NON-NLS-1$
+            else if (MID_I.equals(kind) && !conditionals.isEmpty())
             {
                 int[] block = conditionals.peek();
                 // An #ElsIf or a second #Else after the block's #Else is malformed: no new arm is granted, so what
@@ -439,7 +444,7 @@ public final class BslSyntaxChecker
                 current = flatten(conditionals);
             }
             paths[i] = current;
-            if ("open:I".equals(kind)) //$NON-NLS-1$
+            if (OPEN_I.equals(kind))
             {
                 conditionals.push(new int[] {i + 1, 0, 0});
                 current = flatten(conditionals);
@@ -703,14 +708,14 @@ public final class BslSyntaxChecker
     {
         if (stack.isEmpty())
         {
-            errors.add("Unexpected " + keyword + " at line " + lineNum //$NON-NLS-1$ //$NON-NLS-2$
+            errors.add("Unexpected " + keyword + AT_LINE + lineNum //$NON-NLS-1$
                 + " (no matching opening keyword)"); //$NON-NLS-1$
             return;
         }
         String[] top = stack.pop();
         if (!top[0].equals(expectedTag))
         {
-            errors.add("Mismatched " + keyword + " at line " + lineNum //$NON-NLS-1$ //$NON-NLS-2$
+            errors.add("Mismatched " + keyword + AT_LINE + lineNum //$NON-NLS-1$
                 + ", expected closing for " + tagToKeyword(top[0]) //$NON-NLS-1$
                 + " from line " + top[1]); //$NON-NLS-1$
         }

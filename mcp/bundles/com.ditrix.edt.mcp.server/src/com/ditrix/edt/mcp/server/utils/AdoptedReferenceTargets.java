@@ -43,6 +43,9 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesRes
  */
 public final class AdoptedReferenceTargets
 {
+    private static final String EXTENSION = "extension '"; //$NON-NLS-1$
+    private static final String UNKNOWN = "<unknown>"; //$NON-NLS-1$
+
     private AdoptedReferenceTargets()
     {
         // Utility class.
@@ -149,7 +152,7 @@ public final class AdoptedReferenceTargets
             }
             catch (RuntimeException e)
             {
-                firstFailure = firstFailure(firstFailure, "extension '" + extensionName //$NON-NLS-1$
+                firstFailure = firstFailure(firstFailure, EXTENSION + extensionName
                     + "' model lookup failed: " + e.getClass().getSimpleName()); //$NON-NLS-1$
                 continue;
             }
@@ -190,13 +193,13 @@ public final class AdoptedReferenceTargets
                 if (!extensionResult.complete)
                 {
                     firstFailure = firstFailure(firstFailure,
-                        "extension '" + extensionName + "': " //$NON-NLS-1$ //$NON-NLS-2$
+                        EXTENSION + extensionName + "': " //$NON-NLS-1$
                             + extensionResult.failureReason);
                 }
             }
             catch (RuntimeException e)
             {
-                firstFailure = firstFailure(firstFailure, "extension '" + extensionName //$NON-NLS-1$
+                firstFailure = firstFailure(firstFailure, EXTENSION + extensionName
                     + "' lookup failed: " + e.getClass().getSimpleName()); //$NON-NLS-1$
             }
         }
@@ -263,16 +266,16 @@ public final class AdoptedReferenceTargets
     {
         if (project == null)
         {
-            return "<unknown>"; //$NON-NLS-1$
+            return UNKNOWN;
         }
         try
         {
             String name = project.getName();
-            return name != null ? name : "<unknown>"; //$NON-NLS-1$
+            return name != null ? name : UNKNOWN;
         }
         catch (RuntimeException e)
         {
-            return "<unknown>"; //$NON-NLS-1$
+            return UNKNOWN;
         }
     }
 

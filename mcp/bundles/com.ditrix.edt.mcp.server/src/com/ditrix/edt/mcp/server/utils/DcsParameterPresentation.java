@@ -29,6 +29,8 @@ import com.google.gson.JsonPrimitive;
 /** Converts localized text, colors and fonts to the declared settings parameter type. */
 final class DcsParameterPresentation
 {
+    private static final String PARAMETER_AT = "Parameter at '"; //$NON-NLS-1$
+
     private DcsParameterPresentation() {}
 
     private static ValueResult parseLocalizedParameter(JsonElement raw,
@@ -62,12 +64,12 @@ final class DcsParameterPresentation
         DcsPresentationParser.LanguageContext languages, String path)
     {
         JsonObject spec = raw instanceof JsonObject object ? object : null;
-        if (spec != null && spec.has(KEY_KIND) && spec.has("value")) //$NON-NLS-1$
+        if (spec != null && spec.has(KEY_KIND) && spec.has(DcsWriter.KEY_VALUE))
         {
             ValueResult supplied = DcsSettingsValueWriter.value(raw, path);
             if (supplied.error != null) return supplied;
             if (!(supplied.value instanceof StringValue))
-                return ValueResult.failure("Parameter at '" + path + "' expects LocalString, but got " //$NON-NLS-1$ //$NON-NLS-2$
+                return ValueResult.failure(PARAMETER_AT + path + "' expects LocalString, but got " //$NON-NLS-1$
                     + supplied.value.eClass().getName()
                     + ". Pass a string, {kind:'string',value:'text'}, or {languageCode:text}."); //$NON-NLS-1$
             return DcsSettingsValueWriter.typedParameterValue(new JsonPrimitive(((StringValue)supplied.value).getValue()),
@@ -89,12 +91,12 @@ final class DcsParameterPresentation
         if (raw != null && raw.isJsonObject() && raw.getAsJsonObject().has(KEY_KIND))
         {
             JsonObject spec = raw.getAsJsonObject();
-            String error = JsonUtils.unknownMemberError(spec, path, KEY_KIND, "value"); //$NON-NLS-1$
+            String error = JsonUtils.unknownMemberError(spec, path, KEY_KIND, DcsWriter.KEY_VALUE);
             if (error != null) return ValueResult.failure(error);
-            if (!kind.equals(DcsSchemaJson.stringMember(spec, KEY_KIND)) || !spec.has("value")) //$NON-NLS-1$
-                return ValueResult.failure("Parameter at '" + path + "' expects kind='" //$NON-NLS-1$ //$NON-NLS-2$
+            if (!kind.equals(DcsSchemaJson.stringMember(spec, KEY_KIND)) || !spec.has(DcsWriter.KEY_VALUE))
+                return ValueResult.failure(PARAMETER_AT + path + "' expects kind='" //$NON-NLS-1$
                     + kind + "' with a value. Use the matching appearance value kind."); //$NON-NLS-1$
-            raw = spec.get("value"); //$NON-NLS-1$
+            raw = spec.get(DcsWriter.KEY_VALUE);
         }
         return buildStyle(raw, kind, expected, path);
     }
@@ -115,7 +117,7 @@ final class DcsParameterPresentation
         }
         if (expected instanceof ColorValue != built.value instanceof ColorValue)
         {
-            return ValueResult.failure("Parameter at '" + path + "' expects " //$NON-NLS-1$ //$NON-NLS-2$
+            return ValueResult.failure(PARAMETER_AT + path + "' expects " //$NON-NLS-1$
                 + (expected instanceof ColorValue ? "a color" : "a font") //$NON-NLS-1$ //$NON-NLS-2$
                 + ". Pass the matching {color:...} or {font:...} object."); //$NON-NLS-1$
         }

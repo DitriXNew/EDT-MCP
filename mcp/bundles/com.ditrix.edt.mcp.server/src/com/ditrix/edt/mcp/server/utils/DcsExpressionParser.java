@@ -26,6 +26,8 @@ import com.google.gson.JsonObject;
 /** Validates expressions for calculated and total fields, including updates that omit them. */
 final class DcsExpressionParser
 {
+    private static final String NEEDS_A_NON_EMPTY = ") needs a non-empty '"; //$NON-NLS-1$
+
     private DcsExpressionParser() {}
 
     private static final String ERR_CALCULATED_FIELD = "A calculated field ("; //$NON-NLS-1$
@@ -74,7 +76,7 @@ final class DcsExpressionParser
         String dataPath = nonEmptyString(entry, KEY_DATA_PATH);
         if (dataPath == null)
         {
-            return ERR_CALCULATED_FIELD + where + ") needs a non-empty '" + KEY_DATA_PATH + "'."; //$NON-NLS-1$ //$NON-NLS-2$
+            return ERR_CALCULATED_FIELD + where + NEEDS_A_NON_EMPTY + KEY_DATA_PATH + "'."; //$NON-NLS-1$
         }
         String error = calculatedExpressionError(entry, where, dataPath, dataSetValidation);
         if (error != null) return error;
@@ -142,13 +144,13 @@ final class DcsExpressionParser
         String dataPath = nonEmptyString(entry, KEY_DATA_PATH);
         if (dataPath == null)
         {
-            return ERR_TOTAL_FIELD + where + ") needs a non-empty '" + KEY_DATA_PATH + "'."; //$NON-NLS-1$ //$NON-NLS-2$
+            return ERR_TOTAL_FIELD + where + NEEDS_A_NON_EMPTY + KEY_DATA_PATH + "'."; //$NON-NLS-1$
         }
         String expression = nonEmptyString(entry, KEY_EXPRESSION);
         if (expression == null && (entry.has(KEY_EXPRESSION)
             || !canOmitExpression(dataSetValidation, KEY_TOTAL_FIELDS, dataPath)))
         {
-            return ERR_TOTAL_FIELD + where + ") needs a non-empty '" + KEY_EXPRESSION + "'."; //$NON-NLS-1$ //$NON-NLS-2$
+            return ERR_TOTAL_FIELD + where + NEEDS_A_NON_EMPTY + KEY_EXPRESSION + "'."; //$NON-NLS-1$
         }
         List<String> groups = stringArray(entry, KEY_GROUPS);
         if (entry.has(KEY_GROUPS) && groups == null)

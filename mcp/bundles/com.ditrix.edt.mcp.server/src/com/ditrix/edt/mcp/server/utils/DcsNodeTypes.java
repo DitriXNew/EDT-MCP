@@ -51,11 +51,11 @@ final class DcsNodeTypes
         {
             return TYPE_DYNAMIC_LIST;
         }
-        if ("dataSet".equals(ownerType) && FEATURE_QUERY.equals(node.collection)) //$NON-NLS-1$
+        if (DcsSchemaWriter.TYPE_DATA_SET.equals(ownerType) && FEATURE_QUERY.equals(node.collection))
         {
-            return "dataSet"; //$NON-NLS-1$
+            return DcsSchemaWriter.TYPE_DATA_SET;
         }
-        return "userSettings"; //$NON-NLS-1$
+        return DcsSettingsWriter.TYPE_USER_SETTINGS;
     }
 
     static String typeOf(EObject object, EObject owner)
@@ -89,7 +89,7 @@ final class DcsNodeTypes
         }
         if (object instanceof DataSet)
         {
-            return "dataSet"; //$NON-NLS-1$
+            return DcsSchemaWriter.TYPE_DATA_SET;
         }
         if (object instanceof DataCompositionSchemaDataSetFieldFolder)
         {
@@ -101,7 +101,7 @@ final class DcsNodeTypes
         }
         if (object instanceof DataCompositionSettings)
         {
-            return "userSettings"; //$NON-NLS-1$
+            return DcsSettingsWriter.TYPE_USER_SETTINGS;
         }
         return schemaTypeName(name);
     }
@@ -187,7 +187,7 @@ final class DcsNodeTypes
 
     private static final Map<String, String> COLLECTION_TYPES = Map.ofEntries(
         Map.entry("dataSources", "dataSource"), //$NON-NLS-1$ //$NON-NLS-2$
-        Map.entry("dataSets", "dataSet"), //$NON-NLS-1$ //$NON-NLS-2$
+        Map.entry("dataSets", DcsSchemaWriter.TYPE_DATA_SET), //$NON-NLS-1$
         Map.entry("dataSetLinks", TYPE_SCHEMA), //$NON-NLS-1$
         Map.entry(DcsTemplateProjection.TEMPLATES, TYPE_SCHEMA),
         Map.entry(DcsTemplateProjection.GROUP_TEMPLATES, TYPE_SCHEMA),
@@ -197,10 +197,10 @@ final class DcsNodeTypes
         Map.entry("calculatedFields", "calculatedField"), //$NON-NLS-1$ //$NON-NLS-2$
         Map.entry("totalFields", "totalField"), //$NON-NLS-1$ //$NON-NLS-2$
         Map.entry(FEATURE_VARIANTS, "variant"), //$NON-NLS-1$
-        Map.entry("additionalProperties", "userSettings")); //$NON-NLS-1$ //$NON-NLS-2$
+        Map.entry("additionalProperties", DcsSettingsWriter.TYPE_USER_SETTINGS)); //$NON-NLS-1$
 
     private static String collectionType(String collection)
     {
-        return collection == null ? "userSettings" : COLLECTION_TYPES.get(collection); //$NON-NLS-1$
+        return collection == null ? DcsSettingsWriter.TYPE_USER_SETTINGS : COLLECTION_TYPES.get(collection);
     }
 }

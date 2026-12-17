@@ -29,6 +29,8 @@ import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter.Routed;
 /** Checks the owner and platform capabilities before planning a defined type or command type update. */
 final class AdoptedDefinedTypes
 {
+    private static final String OF = "' of "; //$NON-NLS-1$
+
     private AdoptedDefinedTypes()
     {
     }
@@ -57,7 +59,7 @@ final class AdoptedDefinedTypes
         }
         if (change.feature == AdoptedPropertyRouter.COMMAND_PARAMETER_TYPE && version.isLessThan(Version.V8_3_25))
         {
-            return Routed.refuse("'" + property + "' of " + fqn + " was not written: an extension for platform "
+            return Routed.refuse("'" + property + OF + fqn + " was not written: an extension for platform "
                 + version + " can only check '" + property + "' against the base configuration"
                 + AdoptedWriteRefusals.named(base) + ". Adding parameter types requires platform 8.3.25 or later."
                 + AdoptedWriteRefusals.NOTHING_CHANGED);
@@ -79,7 +81,7 @@ final class AdoptedDefinedTypes
             {
                 return Routed.refuse(AdoptedPropertyRules.otherTypeRefusal(request, change.feature, base, types));
             }
-            return Routed.refuse("'" + property + "' of " + fqn + " was not written: " + fqn + " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return Routed.refuse("'" + property + OF + fqn + " was not written: " + fqn + " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + "configuration" + AdoptedWriteRefusals.named(base) + ", and EDT lets an extension for platform " + version //$NON-NLS-1$ //$NON-NLS-2$
                 + " only check a defined type's types against the base, not add any; adding types needs " //$NON-NLS-1$
                 + "platform 8.3.20 or later (the extension project's platform version). Change the type in the " //$NON-NLS-1$
@@ -87,7 +89,7 @@ final class AdoptedDefinedTypes
         }
         if (!(change.value instanceof TypeDescription))
         {
-            return Routed.refuse("'" + property + "' of " + fqn + " was not written: the value is not a type." //$NON-NLS-1$ //$NON-NLS-2$
+            return Routed.refuse("'" + property + OF + fqn + " was not written: the value is not a type." //$NON-NLS-1$ //$NON-NLS-2$
                 + AdoptedWriteRefusals.NOTHING_CHANGED);
         }
         return AdoptedDefinedTypePlan.planDefinedType(request, change.feature, env, base,

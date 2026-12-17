@@ -25,6 +25,8 @@ import com.google.gson.JsonObject;
 /** Validates each input parameter before attaching its values to the detached result. */
 final class DcsInputParameters
 {
+    private static final String INPUT_PARAMETER_AT = "Input parameter at '"; //$NON-NLS-1$
+
     private DcsInputParameters() {}
 
     static InputParametersResult inputParameters(JsonElement raw,
@@ -56,19 +58,19 @@ final class DcsInputParameters
         DcsPresentationParser.LanguageContext languages, InputParameters result)
     {
         if (element == null || !element.isJsonObject())
-            return "Input parameter at '" + itemPath //$NON-NLS-1$
+            return INPUT_PARAMETER_AT + itemPath
                 + "' must be an object."; //$NON-NLS-1$
         JsonObject item = element.getAsJsonObject();
         String unknown = JsonUtils.unknownMemberError(item, itemPath, KEY_PARAMETER, KEY_VALUES, KEY_USE);
         if (unknown != null) return unknown;
         if (!item.has(KEY_PARAMETER))
-            return "Input parameter at '" + itemPath //$NON-NLS-1$
+            return INPUT_PARAMETER_AT + itemPath
                 + "' needs a parameter ValueSpec."; //$NON-NLS-1$
         DcsSettingsWriter.ValueResult parameter = DcsSettingsValues.buildValue(
             item.get(KEY_PARAMETER), itemPath + "." + KEY_PARAMETER); //$NON-NLS-1$
         if (parameter.error != null) return parameter.error;
         if (!(parameter.value instanceof DataCompositionParameter))
-            return "Input parameter at '" + itemPath //$NON-NLS-1$
+            return INPUT_PARAMETER_AT + itemPath
                 + ".parameter' must use kind='parameter'."; //$NON-NLS-1$
         return appendValues(item, itemPath, languages, result, (DataCompositionParameter)parameter.value);
     }

@@ -28,6 +28,7 @@ import com.google.gson.JsonObject;
 /** Plans form appearance and dynamic list settings changes. */
 final class DcsListSettings
 {
+
     private DcsListSettings() {}
 
     static SettingsResult planFormConditionalAppearanceScoped(
@@ -78,7 +79,7 @@ final class DcsListSettings
         }
 
         List<String> segments = new ArrayList<>(address.segments());
-        if (!segments.isEmpty() && "listSettings".equals(segments.get(0))) //$NON-NLS-1$
+        if (!segments.isEmpty() && DcsFormTargetsResolver.FEATURE_LIST_SETTINGS.equals(segments.get(0)))
         {
             segments.remove(0);
         }
@@ -99,16 +100,17 @@ final class DcsListSettings
             return SettingsResult.failure("type='dynamicList' targets the bare form-attribute " //$NON-NLS-1$
                 + "root; got '" + address + "'. Remove the '#/...' fragment."); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        String members = JsonUtils.unknownMemberError(body, "dynamic-list settings body", "listSettings"); //$NON-NLS-1$ //$NON-NLS-2$
+        String members = JsonUtils.unknownMemberError(body, "dynamic-list settings body", //$NON-NLS-1$
+            DcsFormTargetsResolver.FEATURE_LIST_SETTINGS);
         if (members != null)
         {
             return SettingsResult.failure(members);
         }
-        if (!body.has("listSettings")) //$NON-NLS-1$
+        if (!body.has(DcsFormTargetsResolver.FEATURE_LIST_SETTINGS))
         {
             return SettingsResult.success(copy(current), false);
         }
-        JsonObject settingsBody = object(body, "listSettings", "dynamic-list settings body"); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject settingsBody = object(body, DcsFormTargetsResolver.FEATURE_LIST_SETTINGS, "dynamic-list settings body"); //$NON-NLS-1$
         return settingsBody == null ? SettingsResult.failure(parseScratch().objectError)
             : dynamicListResult(current, DcsSettingsChanges.planAddressedSettings(current, Collections.emptyList(), action,
                 TYPE_USER_SETTINGS, settingsBody, languages, version, address,

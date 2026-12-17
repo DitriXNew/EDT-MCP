@@ -11,6 +11,11 @@ import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter.BaseRead;
 /** Explains which base, platform or adoption condition prevented the change. */
 final class AdoptedWriteRefusals
 {
+    private static final String OF = "' of "; //$NON-NLS-1$
+    private static final String WAS_NOT_WRITTEN = " was not written: "; //$NON-NLS-1$
+    private static final String IS_ADOPTED_FROM_THE_BASE = " is adopted from the base " //$NON-NLS-1$
+            + "configuration"; //$NON-NLS-1$
+
     private AdoptedWriteRefusals()
     {
     }
@@ -31,15 +36,13 @@ final class AdoptedWriteRefusals
 
     static String unknownVersionRefusal(String property, String fqn, String base)
     {
-        return "'" + property + "' of " + fqn + " was not written: " + fqn + " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            + "configuration" + named(base) + ", and the extension project's platform version, which decides what an " //$NON-NLS-1$ //$NON-NLS-2$
+        return "'" + property + OF + fqn + WAS_NOT_WRITTEN + fqn + IS_ADOPTED_FROM_THE_BASE + named(base) + ", and the extension project's platform version, which decides what an " //$NON-NLS-1$ //$NON-NLS-2$
             + "extension may change, is not known yet; " + LIST_PROJECTS_READY + "." + NOTHING_CHANGED; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     static String noBlockRefusal(String property, String fqn, String base)
     {
-        return "'" + property + "' of " + fqn + " was not written: " + fqn + " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            + "configuration" + named(base) + " but has no extension block of its kind, which EDT creates when it " //$NON-NLS-1$ //$NON-NLS-2$
+        return "'" + property + OF + fqn + WAS_NOT_WRITTEN + fqn + IS_ADOPTED_FROM_THE_BASE + named(base) + " but has no extension block of its kind, which EDT creates when it " //$NON-NLS-1$ //$NON-NLS-2$
             + "adopts an object and in which an extension keeps the '" + property + "' it changes; adopt the " //$NON-NLS-1$ //$NON-NLS-2$
             + "object again in EDT." + NOTHING_CHANGED; //$NON-NLS-1$
     }
@@ -50,20 +53,19 @@ final class AdoptedWriteRefusals
      */
     static String changedRefusal(String property, String fqn, String what)
     {
-        return "'" + property + "' of " + fqn + " was not written: " + what + " changed while the call waited; " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        return "'" + property + OF + fqn + WAS_NOT_WRITTEN + what + " changed while the call waited; " //$NON-NLS-1$ //$NON-NLS-2$
             + "retry the call." + NOTHING_CHANGED; //$NON-NLS-1$
     }
 
     static String serviceRefusal(String property, String fqn, String service, String base)
     {
-        return "'" + property + "' of " + fqn + " was not written: " + fqn + " is adopted from the base " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            + "configuration" + named(base) + ", and EDT's " + service + " service, which decides how an extension " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return "'" + property + OF + fqn + WAS_NOT_WRITTEN + fqn + IS_ADOPTED_FROM_THE_BASE + named(base) + ", and EDT's " + service + " service, which decides how an extension " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "changes it, is not available; " + LIST_PROJECTS_READY + "." + NOTHING_CHANGED; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     static String baseRefusal(BaseRead read, String property, String fqn, String base)
     {
-        String head = "'" + property + "' of " + fqn + " was not written: "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String head = "'" + property + OF + fqn + WAS_NOT_WRITTEN; //$NON-NLS-1$
         switch (read.status)
         {
             case FOUND:

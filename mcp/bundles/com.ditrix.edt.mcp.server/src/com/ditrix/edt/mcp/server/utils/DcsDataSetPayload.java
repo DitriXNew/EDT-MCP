@@ -36,7 +36,7 @@ final class DcsDataSetPayload
         {
             return addressedDataSet(schema, request, path, dataSetValidation);
         }
-        KeyResult keyed = DcsSchemaKeys.naturalKey(request, "dataSets", KEY_NAME); //$NON-NLS-1$
+        KeyResult keyed = DcsSchemaKeys.naturalKey(request, DcsWriter.KEY_DATA_SETS, KEY_NAME);
         if (keyed.error != null)
         {
             return PayloadResult.failure(keyed.error);
@@ -44,7 +44,7 @@ final class DcsDataSetPayload
         DataSet existing = findDataSet(schema, keyed.key);
         if (ACTION_UPDATE.equals(request.action) && existing == null)
         {
-            return PayloadResult.failure(missing(request, keyed.key, keys(schema, "dataSets", null))); //$NON-NLS-1$
+            return PayloadResult.failure(missing(request, keyed.key, keys(schema, DcsWriter.KEY_DATA_SETS, null)));
         }
         if (ACTION_UPDATE.equals(request.action))
         {
@@ -55,7 +55,7 @@ final class DcsDataSetPayload
         JsonObject entry = request.body.deepCopy();
         entry.addProperty(KEY_NAME, keyed.key);
         String error = DcsDataSetDefaults.normalizeDataSet(entry, existing, keyed.key, dataSetValidation);
-        return error == null ? PayloadResult.success(DcsSchemaPayload.wrap("dataSets", entry)) //$NON-NLS-1$
+        return error == null ? PayloadResult.success(DcsSchemaPayload.wrap(DcsWriter.KEY_DATA_SETS, entry))
             : PayloadResult.failure(error);
     }
 
@@ -106,7 +106,7 @@ final class DcsDataSetPayload
             error = DcsDataSetDefaults.normalizeDataSet(dataSet, root, root.getName(), dataSetValidation);
             if (error != null) return PayloadResult.failure(error);
         }
-        return PayloadResult.success(DcsSchemaPayload.wrap("dataSets", dataSet)); //$NON-NLS-1$
+        return PayloadResult.success(DcsSchemaPayload.wrap(DcsWriter.KEY_DATA_SETS, dataSet));
     }
 
     static JsonObject nestedDataSetPayload(List<DataSet> parents, JsonObject leaf)
