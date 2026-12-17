@@ -18,7 +18,7 @@ final class PinnedDownload {
     private final String mirror, title, label, hint;
     private final HttpClient http;
     PinnedDownload(String mirror, HttpClient http, String title, String hint) {
-        this.mirror = mirror.replaceAll("(?<!/)/+$", ""); this.http = http;
+        this.mirror = mirror.replaceAll("(?<!/)/+$", ""); this.http = http; // NOSONAR one mirror URL setting, bounded length
         this.title = title; this.label = title.toLowerCase(java.util.Locale.ROOT); this.hint = hint;
     }
     @FunctionalInterface interface Action { void run() throws IOException; }

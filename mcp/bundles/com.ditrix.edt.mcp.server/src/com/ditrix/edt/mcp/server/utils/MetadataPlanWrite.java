@@ -20,7 +20,7 @@ final class MetadataPlanWrite
     }
 
     static TypeChangeDefaults.Reset applyFormDataPath(PreparedChange change, EObject target,
-        IBmTransaction tx)
+        IBmTransaction tx) // NOSONAR method-reference target of PreparedChange.Write
     {
         FormDataPathPlanner.applyDataPathChange(MetadataScalarPreparation.formOf(target), target,
             (FormElementWriter.DataPathPlan)change.scalarValue);
@@ -29,7 +29,7 @@ final class MetadataPlanWrite
 
     @SuppressWarnings("unchecked")
     static TypeChangeDefaults.Reset applyUseAlways(PreparedChange change, EObject target,
-        IBmTransaction tx)
+        IBmTransaction tx) // NOSONAR method-reference target of PreparedChange.Write
     {
         if (!(target instanceof FormAttribute))
         {
@@ -41,7 +41,7 @@ final class MetadataPlanWrite
     }
 
     static TypeChangeDefaults.Reset applyExcludedCommands(PreparedChange change, EObject target,
-        IBmTransaction tx)
+        IBmTransaction tx) // NOSONAR method-reference target of PreparedChange.Write
     {
         ((ExcludedCommandsSupport.Plan)change.scalarValue).apply(target, change.feature);
         return TypeChangeDefaults.Reset.NONE;
@@ -63,7 +63,7 @@ final class MetadataPlanWrite
 
     @SuppressWarnings("unchecked")
     static TypeChangeDefaults.Reset applyFieldList(PreparedChange change, EObject target,
-        IBmTransaction tx)
+        IBmTransaction tx) // NOSONAR method-reference target of PreparedChange.Write
     {
         // Proxies by field id on the re-fetched top object, through change notifications
         // (no eSetDeliver bracket - see FieldReferences.replace).

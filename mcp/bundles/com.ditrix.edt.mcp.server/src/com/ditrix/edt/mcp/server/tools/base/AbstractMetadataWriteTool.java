@@ -708,7 +708,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             return executeOnUiThread(params, call);
         }
 
-        public String afterExport(Map<String, String> params, String result)
+        public String afterExport(Map<String, String> params, String result) // NOSONAR overridable hook: subclasses read params
         {
             return result;
         }
@@ -915,7 +915,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     }
 
     /** Allows a tool with multiple request modes to opt into the shared marker report per call. */
-    protected boolean reportsWrittenObjectMarkers(Map<String, String> params)
+    protected boolean reportsWrittenObjectMarkers(Map<String, String> params) // NOSONAR overridable hook: subclasses read params
     {
         return reportsWrittenObjectMarkers();
     }
@@ -1077,7 +1077,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     }
 
     protected String refreshAfterExportAwait(Map<String, String> params, String result,
-        boolean drainEstablished, WriteScope scope)
+        boolean drainEstablished, WriteScope scope) // NOSONAR overridable hook: subclasses read scope
     {
         return refreshAfterExportAwait(params, result, drainEstablished);
     }

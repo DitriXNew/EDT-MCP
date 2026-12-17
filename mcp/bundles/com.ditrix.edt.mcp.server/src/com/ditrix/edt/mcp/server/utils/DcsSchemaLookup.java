@@ -76,7 +76,7 @@ final class DcsSchemaLookup
                 DataSet dataSet = findDataSet(schema, parent);
                 if (dataSet != null) return DcsSchemaFields.fieldKeys(dataSet);
             }
-            default -> { }
+            default -> { /* any other collection has no keys */ }
         }
         return result;
     }

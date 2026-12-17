@@ -25,7 +25,7 @@ import com.google.gson.JsonParser;
 record TechLogRecovery(Path target, Path state)
 {
     /** The capture manifest is a second durable recovery receipt if the config-side record was lost. */
-    JsonObject recoverOrphan() throws Exception
+    JsonObject recoverOrphan() throws IOException, ParserConfigurationException, SAXException
     {
         String current = decode(Files.readAllBytes(target));
         var begin = Pattern.compile("<!-- " + MARKER + " BEGIN (" + ID + ") -->").matcher(current);

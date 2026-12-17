@@ -37,8 +37,8 @@ final class XdtoPropertyChange
 {
     private static final String LOWER_BOUND = "lowerBound"; //$NON-NLS-1$
     private static final String UPPER_BOUND = "upperBound"; //$NON-NLS-1$
-    private static final String NILLABLE = "nillable"; //$NON-NLS-1$
-    private static final String FIXED = "fixed"; //$NON-NLS-1$
+    private static final String NILLABLE_KEY = "nillable"; //$NON-NLS-1$
+    private static final String FIXED_KEY = "fixed"; //$NON-NLS-1$
     private static final String DEFAULT = "default"; //$NON-NLS-1$
 
     /**
@@ -51,7 +51,7 @@ final class XdtoPropertyChange
      * even exists). A future increment can reintroduce it with real target-existence validation.
      */
     private static final Set<String> PROPERTY_PROPS =
-        setOf("type", LOWER_BOUND, UPPER_BOUND, NILLABLE, FIXED, DEFAULT); //$NON-NLS-1$
+        setOf("type", LOWER_BOUND, UPPER_BOUND, NILLABLE_KEY, FIXED_KEY, DEFAULT); //$NON-NLS-1$
 
     private final Map<String, JsonElement> values;
     private QName typeQName;
@@ -141,18 +141,18 @@ final class XdtoPropertyChange
 
     private Result parseFlags()
     {
-        if (values.containsKey(NILLABLE))
+        if (values.containsKey(NILLABLE_KEY))
         {
-            nillable = boolProp(values, NILLABLE);
+            nillable = boolProp(values, NILLABLE_KEY);
             if (nillable == null)
             {
                 return Result.failed(ToolResult.error("Property 'nillable' must be a boolean (true/false).") //$NON-NLS-1$
                     .toJson());
             }
         }
-        if (values.containsKey(FIXED))
+        if (values.containsKey(FIXED_KEY))
         {
-            fixed = boolProp(values, FIXED);
+            fixed = boolProp(values, FIXED_KEY);
             if (fixed == null)
             {
                 return Result.failed(
@@ -219,12 +219,12 @@ final class XdtoPropertyChange
         if (nillable != null)
         {
             property.setNillable(nillable.booleanValue());
-            applied.add(NILLABLE);
+            applied.add(NILLABLE_KEY);
         }
         if (fixed != null)
         {
             property.setFixed(fixed.booleanValue());
-            applied.add(FIXED);
+            applied.add(FIXED_KEY);
         }
         if (values.containsKey(DEFAULT))
         {

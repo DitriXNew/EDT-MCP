@@ -33,7 +33,7 @@ final class WorkmateCompatibility
      * @param sessionClass installed conversation-session class
      * @return the matching public constructor, or {@code null}
      */
-    static Constructor<?> findConversationRequestConstructor(Class<?> requestClass,
+    static Constructor<?> findConversationRequestConstructor(Class<?> requestClass, // NOSONAR loaded reflectively, real type unknown at compile time
         Class<?> sessionClass)
     {
         return projectConstructor(requestClass, String.class, sessionClass, boolean.class,
@@ -48,7 +48,7 @@ final class WorkmateCompatibility
      * @param documentClass installed document class
      * @return the matching public constructor, or {@code null}
      */
-    static Constructor<?> findAiContextConstructor(Class<?> contextClass, Class<?> documentClass)
+    static Constructor<?> findAiContextConstructor(Class<?> contextClass, Class<?> documentClass) // NOSONAR reflective Workmate type, unknown at compile time
     {
         return projectConstructor(contextClass, int.class, String.class, int.class, String.class,
             String.class, int.class, String.class, String.class, int.class, int.class, documentClass,

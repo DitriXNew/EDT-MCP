@@ -235,12 +235,12 @@ public final class StdioBootstrap implements AutoCloseable
                 return new EndpointRegistry(EndpointRegistry.privateDirectory(EndpointRegistry.userDirectory().resolve("ipc")), workspace);
             };
             try (var bootstrap = new StdioBootstrap(registries, new WindowsEdtStarter(install, workspace, configuration, headlessRequested(args)),
-                System.out, catalog, headlessRequested(args), deliveryMode))
+                System.out, catalog, headlessRequested(args), deliveryMode)) // NOSONAR stdout is the MCP protocol channel
             {
                 serveStdin(bootstrap);
             }
         }
-        catch (Exception e) { System.err.println("EDT MCP bootstrap: " + e.getMessage()); System.exit(1); }
+        catch (Exception e) { System.err.println("EDT MCP bootstrap: " + e.getMessage()); System.exit(1); } // NOSONAR stderr is the only log here
     }
 
     /** Resolves the -install path, naming the fix when it is missing or unreadable. */
@@ -742,7 +742,7 @@ public final class StdioBootstrap implements AutoCloseable
         {
             owed.decrementAndGet();
             undecide(reply.id());
-            System.err.println("EDT MCP bridge: a request stays unanswered: the bridge is closed");
+            System.err.println("EDT MCP bridge: a request stays unanswered: the bridge is closed"); // NOSONAR stderr is the bridge's only log
         }
     }
 
@@ -782,7 +782,7 @@ public final class StdioBootstrap implements AutoCloseable
         try { send(sent, first); }
         catch (IOException e)
         {
-            System.err.println("EDT MCP bridge: a request stays unanswered: the client's channel failed: " + e.getMessage());
+            System.err.println("EDT MCP bridge: a request stays unanswered: the client's channel failed: " + e.getMessage()); // NOSONAR stderr is the only log
             throw e;
         }
     }
@@ -864,7 +864,7 @@ public final class StdioBootstrap implements AutoCloseable
     {
         AtomicBoolean launching = new AtomicBoolean();
         boolean released = false;
-        try
+        try // NOSONAR the finally settles the attach state; the socket is closed per path
         {
             LaunchFailure previous = launchFailure.get();
             if (previous != null && nanoTime.getAsLong() - previous.recordedAt()
@@ -1093,7 +1093,7 @@ public final class StdioBootstrap implements AutoCloseable
         if (!whileClientTakes(millis -> answering.awaitTermination(millis, TimeUnit.MILLISECONDS)))
         {
             int left = answering.shutdownNow().size();
-            System.err.println("EDT MCP bridge: the client took no frame for " + CLIENT_STALL_MS + " ms; " + left
+            System.err.println("EDT MCP bridge: the client took no frame for " + CLIENT_STALL_MS + " ms; " + left // NOSONAR stderr is the only log
                 + " more answers stay unanswered");
         }
     }

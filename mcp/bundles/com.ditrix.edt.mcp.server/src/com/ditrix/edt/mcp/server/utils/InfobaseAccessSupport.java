@@ -242,7 +242,7 @@ public final class InfobaseAccessSupport
         AtomicBoolean writeCommitted = new AtomicBoolean();
         CredentialWriteControl writeAllowed = new CredentialWriteControl();
         BoundedJob.Result bounded;
-        try
+        try // NOSONAR writeAllowed is still read after close, so it outlives the try
         {
             bounded = BoundedJob.runWithCancellation("Store infobase credentials: " + target, //$NON-NLS-1$
                 timeoutMs, monitor -> {

@@ -461,8 +461,8 @@ public final class ApplicationSupport
         }
         // A caller that arrives ALREADY interrupted must still RUN the read and leave still
         // interrupted. Read off org.eclipse.core.jobs 3.15.700 as shipped with EDT 2026.2:
-        // Semaphore.acquire(long) opens with `if (Thread.interrupted()) throw new
-        // InterruptedException()`, and JobManager.join rethrows that only when
+        // Semaphore.acquire(long) first throws InterruptedException whenever Thread.interrupted
+        // reports a pending interrupt, and JobManager.join rethrows that only when
         // LockManager.canBlock() — with a UILockListener installed that is true on every thread
         // but the UI one, while a runtime whose listener answers false (the headless test runtime
         // is one) swallows it and waits out the deadline instead, because the semaphore has by

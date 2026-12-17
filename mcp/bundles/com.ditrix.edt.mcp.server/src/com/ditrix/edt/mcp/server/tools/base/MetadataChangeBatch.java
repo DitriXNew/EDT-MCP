@@ -36,7 +36,7 @@ import com.google.gson.JsonParser;
  */
 public final class MetadataChangeBatch
 {
-    private static final String OPERATIONS = "operations["; //$NON-NLS-1$
+    private static final String OPERATION_PREFIX = "operations["; //$NON-NLS-1$
 
     /** The most steps one batch may hold. */
     public static final int MAX_STEPS = 50;
@@ -143,7 +143,7 @@ public final class MetadataChangeBatch
         int before = errors.size();
         if (!element.isJsonObject())
         {
-            errors.add(error(index, INVALID_ARGUMENT, OPERATIONS + index + "] must be an object {action, ...}.")); //$NON-NLS-1$
+            errors.add(error(index, INVALID_ARGUMENT, OPERATION_PREFIX + index + "] must be an object {action, ...}.")); //$NON-NLS-1$
             return null;
         }
         JsonObject sent = element.getAsJsonObject();
@@ -152,7 +152,7 @@ public final class MetadataChangeBatch
         String toolName = action == null ? null : TOOL_BY_ACTION.get(action);
         if (toolName == null)
         {
-            errors.add(error(index, UNSUPPORTED_STEP, OPERATIONS + index + "].action '" + action //$NON-NLS-1$
+            errors.add(error(index, UNSUPPORTED_STEP, OPERATION_PREFIX + index + "].action '" + action //$NON-NLS-1$
                 + "' is not supported: use create, modify or delete. " + ("rename".equals(action) //$NON-NLS-1$ //$NON-NLS-2$
                     ? "Rename is not part of a batch: call rename_metadata_object separately, then send the rest " //$NON-NLS-1$
                         + "as a new batch." : McpConstants.NOTHING_RAN))); //$NON-NLS-1$ //$NON-NLS-2$
@@ -167,7 +167,7 @@ public final class MetadataChangeBatch
             }
             if (BATCH_KEYS.contains(entry.getKey()))
             {
-                errors.add(error(index, FORBIDDEN_STEP_KEY, OPERATIONS + index + "] carries '" + entry.getKey() //$NON-NLS-1$
+                errors.add(error(index, FORBIDDEN_STEP_KEY, OPERATION_PREFIX + index + "] carries '" + entry.getKey() //$NON-NLS-1$
                     + "', which belongs to the whole batch: pass it once at the top level of " //$NON-NLS-1$
                     + "apply_metadata_changes, not in a step.")); //$NON-NLS-1$
             }
@@ -179,7 +179,7 @@ public final class MetadataChangeBatch
         IMcpTool tool = lookup.apply(toolName);
         if (!(tool instanceof AbstractMetadataWriteTool writer) || !enabled.test(toolName))
         {
-            errors.add(error(index, TOOL_DISABLED, OPERATIONS + index + "] needs " + toolName //$NON-NLS-1$
+            errors.add(error(index, TOOL_DISABLED, OPERATION_PREFIX + index + "] needs " + toolName //$NON-NLS-1$
                 + ", which is switched off or not available in this EDT. " + McpConstants.NOTHING_RAN)); //$NON-NLS-1$
             return null;
         }
@@ -215,7 +215,7 @@ public final class MetadataChangeBatch
 
     private static String prefix(int index, String toolName)
     {
-        return OPERATIONS + index + "] (" + toolName + "): "; //$NON-NLS-1$ //$NON-NLS-2$
+        return OPERATION_PREFIX + index + "] (" + toolName + "): "; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** The text of a tool's JSON refusal, or the text itself. */

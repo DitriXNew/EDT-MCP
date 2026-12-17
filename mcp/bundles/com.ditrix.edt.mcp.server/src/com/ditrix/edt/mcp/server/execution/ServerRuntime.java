@@ -87,7 +87,7 @@ public interface ServerRuntime
 
     void deliverLater(ActiveToolCall call);
 
-    ScheduledFuture<?> scheduleDeadline(Runnable task, long delayMillis);
+    ScheduledFuture<?> scheduleDeadline(Runnable task, long delayMillis); // NOSONAR mirrors ScheduledExecutorService.schedule(Runnable)
 
     boolean interruptToolCall(ActiveToolCall call, UserSignal signal);
 

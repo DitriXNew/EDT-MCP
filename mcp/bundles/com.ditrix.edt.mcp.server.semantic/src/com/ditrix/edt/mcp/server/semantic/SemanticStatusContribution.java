@@ -10,7 +10,7 @@ import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
 public final class SemanticStatusContribution extends WorkbenchWindowControlContribution {
     private List<StatusWatcher.Row> rows = List.of();
-    private StatusWatcher watcher;
+    private StatusWatcher watcher; // NOSONAR read later by the mouse listener and the popup menu
     @Override protected Control createControl(Composite parent) {
         return build(parent, org.eclipse.ui.PlatformUI.isWorkbenchRunning());
     }

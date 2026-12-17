@@ -826,7 +826,7 @@ public class EdtServices
      * @return the accessible constructor
      * @throws ReflectiveOperationException when this EDT no longer has it
      */
-    public static Constructor<?> deleteItemCollectorConstructor() throws ReflectiveOperationException
+    public static Constructor<?> deleteItemCollectorConstructor() throws ReflectiveOperationException // NOSONAR reflective EDT type, unknown at compile time
     {
         Class<?> collectorClass = Class.forName(DELETE_ITEM_COLLECTOR_CLASS, false,
             FormAttributeManagementService.class.getClassLoader());

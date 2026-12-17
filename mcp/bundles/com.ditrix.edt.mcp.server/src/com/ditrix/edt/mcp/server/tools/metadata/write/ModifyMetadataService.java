@@ -392,23 +392,23 @@ public abstract class ModifyMetadataService extends AbstractMetadataWriteTool
 
         MetadataScope preparationScope()
         {
-            return ModifyMetadataService.preparationScope(context);
+            return AbstractMetadataWriteTool.preparationScope(context);
         }
 
         MetadataScope transactionScope(IBmTransaction tx)
         {
-            return ModifyMetadataService.transactionScope(context, tx);
+            return AbstractMetadataWriteTool.transactionScope(context, tx);
         }
 
         static <T> T readPreparation(IProject project, java.util.function.Supplier<T> work)
         {
-            return ModifyMetadataService.readPreparation(project, work);
+            return AbstractMetadataWriteTool.readPreparation(project, work);
         }
 
         static String prepareWrite(IProject project,
             java.util.function.Supplier<java.util.function.Supplier<String>> preparation)
         {
-            return ModifyMetadataService.prepareWrite(project, preparation);
+            return AbstractMetadataWriteTool.prepareWrite(project, preparation);
         }
 
         static String failureMessage(Exception failure)

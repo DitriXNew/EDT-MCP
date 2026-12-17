@@ -1967,7 +1967,7 @@ public final class StandaloneServerStateRecovery
                 + "' could not be claimed: " + recoveryLockFailure(acquisition) //$NON-NLS-1$
                 + ". Check debug_status before retrying launch."); //$NON-NLS-1$
         }
-        try
+        try // NOSONAR releases a lock acquired with a timeout above, not a resource
         {
             // An explicit stop's hold refuses outright: returning null would read as "another
             // start owns it" and let the caller proceed without a claim.

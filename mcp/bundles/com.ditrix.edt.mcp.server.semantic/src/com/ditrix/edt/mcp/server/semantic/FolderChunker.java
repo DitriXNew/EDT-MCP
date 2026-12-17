@@ -12,8 +12,8 @@ final class FolderChunker {
     static final String VERSION = "7";
     static final int BUDGET = 768;
     private static final Pattern TOKEN = Pattern.compile("[\\p{L}\\p{M}\\p{N}_]{1,24}|[^\\s]");
-    private static final Pattern HEADING = Pattern.compile("^ {0,3}(#{1,3})[ \\t]+(.+?)\\s*$");
-    private static final Pattern FENCE = Pattern.compile("^ {0,3}(`{3,}|~{3,}).*");
+    private static final Pattern HEADING = Pattern.compile("^ {0,3}(#{1,3})[ \\t]+(.+?)\\s*$"); // NOSONAR input is one Markdown line, bounded length
+    private static final Pattern FENCE = Pattern.compile("^ {0,3}(`{3,}+|~{3,}+).*");
     private static final Pattern THEMATIC_BREAK = Pattern.compile(" {0,3}([-*_])(?:[ \t]*+\\1){2,}+[ \t]*");
     private static final String FEATURE = "Feature|Business Need|Ability|\\u0424\\u0443\\u043d\\u043a\\u0446\\u0438\\u044f|\\u0424\\u0443\\u043d\\u043a\\u0446\\u0438\\u043e\\u043d\\u0430\\u043b\\u044c\\u043d\\u043e\\u0441\\u0442\\u044c|\\u0424\\u0438\\u0447\\u0430|\\u0424\\u0443\\u043d\\u043a\\u0446\\u0438\\u043e\\u043d\\u0430\\u043b|\\u0421\\u0432\\u043e\\u0439\\u0441\\u0442\\u0432\\u043e";
     private static final String RULE = "Rule|\\u041f\\u0440\\u0430\\u0432\\u0438\\u043b\\u043e";
@@ -25,7 +25,7 @@ final class FolderChunker {
     private static final Pattern STEP = Pattern.compile("^\\s*(?:(?:Given|When|Then|And|But|\\*|"
         + "\\u0414\\u0430\\u043d\\u043e|\\u041a\\u043e\\u0433\\u0434\\u0430|\\u0422\\u043e\\u0433\\u0434\\u0430|"
         + "\\u0418|\\u041d\\u043e|\\u0414\\u043e\\u043f\\u0443\\u0441\\u0442\\u0438\\u043c|"
-        + "\\u041f\\u0443\\u0441\\u0442\\u044c|\\u0415\\u0441\\u043b\\u0438|\\u0422\\u043e|\\u0417\\u0430\\u0442\\u0435\\u043c|\\u0422\\u0430\\u043a\\u0436\\u0435|\\u041a \\u0442\\u043e\\u043c\\u0443 \\u0436\\u0435|\\u0410|\\u0418\\u043d\\u0430\\u0447\\u0435)\\s+|"
+        + "\\u041f\\u0443\\u0441\\u0442\\u044c|\\u0415\\u0441\\u043b\\u0438|\\u0422\\u043e|\\u0417\\u0430\\u0442\\u0435\\u043c|\\u0422\\u0430\\u043a\\u0436\\u0435|\\u041a \\u0442\\u043e\\u043c\\u0443 \\u0436\\u0435|\\u0410|\\u0418\\u043d\\u0430\\u0447\\u0435)\\s++|"
         + "(?:Examples|Scenarios|\\u041f\\u0440\\u0438\\u043c\\u0435\\u0440\\u044b|\\u0417\\u043d\\u0430\\u0447\\u0435\\u043d\\u0438\\u044f)\\s*:).*");
     private static Pattern title(String keywords, String dialect) {
         var choices = java.util.Arrays.stream(keywords.split("\\|"))
@@ -148,7 +148,7 @@ final class FolderChunker {
             // lines. A thematic break after it is not a setext underline.
             if (fence == null) {
                 if (lines[i].isBlank() || atx || thematic || lines[i].strip().matches("[-=]+")) { listParagraph = false; }
-                else if (lines[i].matches(" {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+.*")) { listParagraph = true; }
+                else if (lines[i].matches(" {0,3}(?:[-+*]|\\d{1,9}[.)])[ \t].*")) { listParagraph = true; }
             }
             boolean setext = !atx && !thematic && !listParagraph && !lines[i].isBlank() && !lines[i].startsWith("    ") && !lines[i].startsWith("\t") && !lines[i].stripLeading().startsWith("#")
                 && !lines[i].strip().matches("[-=]+") && i + 1 < lines.length
@@ -158,7 +158,7 @@ final class FolderChunker {
                 int depth = atx ? heading.group(1).length() : setextDepth(lines[i + 1]);
                 while (depths.get(depths.size() - 1) >= depth) { chain.remove(chain.size() - 1); depths.remove(depths.size() - 1); }
                 depths.add(depth);
-                chain.add(atx ? heading.group(2).replaceFirst("\\s+#+\\s*$", "").strip() : lines[i].strip());
+                chain.add(atx ? heading.group(2).replaceFirst("\\s+#+\\s*$", "").strip() : lines[i].strip()); // NOSONAR one heading line, bounded length
                 section = i;
                 listParagraph = false;
                 if (setext) { i++; }
@@ -179,8 +179,8 @@ final class FolderChunker {
             if (lines[i].equals("---") || lines[i].equals("...")) { return key ? i + 1 : 0; }
             // Before the first key a "#" line reads as a heading: keep the block as Markdown.
             if (lines[i].isBlank() || key && (lines[i].stripLeading().startsWith("#")
-                || lines[i].startsWith(" ") || lines[i].startsWith("\t") || lines[i].matches("-[ \t]+.*"))) { continue; }
-            if (!lines[i].matches("[\\p{L}\\p{N}_.-]+:(?:[ \t]+.*)?")) { return 0; }
+                || lines[i].startsWith(" ") || lines[i].startsWith("\t") || lines[i].matches("-[ \t].*"))) { continue; }
+            if (!lines[i].matches("[\\p{L}\\p{N}_.-]+:(?:[ \t].*)?")) { return 0; }
             key = true;
         }
         return 0;
@@ -282,7 +282,7 @@ final class FolderChunker {
             switch (title.kind()) {
                 case FEATURE -> { featureHeader = block(lines, outline.boundaries()[t], descriptionEnd(lines, title.line(), end)); ruleHeader = ""; }
                 case RULE -> ruleHeader = block(lines, outline.boundaries()[t], descriptionEnd(lines, title.line(), end));
-                default -> { }
+                default -> { /* a background or scenario title adds no header */ }
             }
         }
         var parts = new ArrayList<String>();

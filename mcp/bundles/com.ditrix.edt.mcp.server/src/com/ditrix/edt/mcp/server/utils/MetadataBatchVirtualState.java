@@ -56,7 +56,7 @@ public final class MetadataBatchVirtualState
      * @param modelHas whether the real model holds an FQN (canonical English): {@code TRUE}, {@code FALSE}, or
      *            {@code null} when it cannot tell
      */
-    public MetadataBatchVirtualState(Function<String, Boolean> modelHas)
+    public MetadataBatchVirtualState(Function<String, Boolean> modelHas) // NOSONAR tri-state: null when the model cannot tell
     {
         this((fqn, yo) -> modelHas.apply(fqn));
     }

@@ -17,8 +17,8 @@ import com.google.gson.JsonParser;
 /** Immutable, detached facts captured once at commit; no later response can overwrite this inventory. */
 public final class CommittedCloneInventory
 {
-    private static final String RESOURCES = "resources";
-    private static final String WARNING = "warning";
+    private static final String KEY_RESOURCES = "resources";
+    private static final String KEY_WARNING = "warning";
     private static final String VERIFIED = "verified";
 
     private final String fqn;
@@ -32,8 +32,8 @@ public final class CommittedCloneInventory
         fqn = committed.has("fqn") ? committed.get("fqn").getAsString() : null;
         fqns = fqn == null ? List.copyOf(committed.getAsJsonObject("cloneModelHashes").keySet()) : List.of(fqn);
         objects = fqn == null ? GsonProvider.toJson(committed.getAsJsonArray("objects")) : null;
-        resources = GsonProvider.toJson(committed.getAsJsonArray(RESOURCES));
-        warning = committed.has(WARNING) ? committed.get(WARNING).getAsString() : null;
+        resources = GsonProvider.toJson(committed.getAsJsonArray(KEY_RESOURCES));
+        warning = committed.has(KEY_WARNING) ? committed.get(KEY_WARNING).getAsString() : null;
     }
 
     public static CommittedCloneInventory capture(String committed)
@@ -77,11 +77,11 @@ public final class CommittedCloneInventory
             result.add("objects", JsonParser.parseString(objects));
         }
         JsonArray manifest = JsonParser.parseString(resources).getAsJsonArray();
-        if (!error && result.has(RESOURCES) && result.get(RESOURCES).isJsonArray())
+        if (!error && result.has(KEY_RESOURCES) && result.get(KEY_RESOURCES).isJsonArray())
         {
             // Keep verification observations without allowing a callback to drop or replace expected files.
             Set<String> verifiedFiles = new HashSet<>();
-            for (JsonElement observed : result.getAsJsonArray(RESOURCES))
+            for (JsonElement observed : result.getAsJsonArray(KEY_RESOURCES))
             {
                 if (!observed.isJsonObject()) continue;
                 JsonObject verified = observed.getAsJsonObject();
@@ -103,13 +103,13 @@ public final class CommittedCloneInventory
                 }
             }
         }
-        result.add(RESOURCES, manifest);
+        result.add(KEY_RESOURCES, manifest);
         if (error)
         {
             result.remove("mutationOutcomeUnknown");
             result.addProperty("mutationCommitted", true);
             result.addProperty("persisted", false);
-            if (warning != null) result.addProperty(WARNING, warning);
+            if (warning != null) result.addProperty(KEY_WARNING, warning);
             String reason = result.has(McpKeys.ERROR) && result.get(McpKeys.ERROR).isJsonPrimitive()
                 ? result.get(McpKeys.ERROR).getAsString() : "Clone verification did not complete.";
             result.addProperty(McpKeys.ERROR, reason

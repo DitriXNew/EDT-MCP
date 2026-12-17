@@ -144,7 +144,7 @@ final class EngineRuleAuthority
         // be a second liveness question, and the two can disagree.
         ComparisonSessionRegistry.Lease lease = registry.lookup().lease(id);
         boolean handedOver = false;
-        try
+        try // NOSONAR the lease is closed only when not handed to the authority
         {
             ComparisonProcessHandle handle = lease.handle();
             if (handle == null)

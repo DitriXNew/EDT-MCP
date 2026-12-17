@@ -511,7 +511,7 @@ public final class ProjectLifecycle
      * restart: {@code FALSE} gives a definite no, anything else leaves it unknown. Only the UI-thread listing
      * passes the scan, and the UI-thread caller gate; the writers' ordinary re-check never scans here.
      */
-    static Snapshot readOnUiThread(IProject project, Platform platform, Supplier<Boolean> anyUnderway)
+    static Snapshot readOnUiThread(IProject project, Platform platform, Supplier<Boolean> anyUnderway) // NOSONAR tri-state: null is unknown
     {
         if (project == null || !platform.existsAndOpen(project)
             || !Boolean.TRUE.equals(platform.dtProjectRegistered(project)))
@@ -567,7 +567,7 @@ public final class ProjectLifecycle
     }
 
     /** A supplier that reads its source on the first call only (a {@code null} answer is kept too). */
-    private static Supplier<Boolean> memoized(Supplier<Boolean> source)
+    private static Supplier<Boolean> memoized(Supplier<Boolean> source) // NOSONAR tri-state: a null answer is kept too
     {
         Boolean[] value = new Boolean[1];
         boolean[] done = new boolean[1];

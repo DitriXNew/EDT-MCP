@@ -776,7 +776,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                     Runnable release;
                     try { release = sidecarStore == null ? () -> {} : sidecarStore.acquireUse(); }
                     catch (IOException e) { throw new ModelStore.ModelUnavailable(e.getMessage(), e); }
-                    try {
+                    try { // NOSONAR the lease is released only when not handed to the process
                         if (sidecarStore != null) {
                             try { sidecarStore.ensure(false, stop, s -> state = s); }
                             catch (IOException e) { throw new ModelStore.ModelUnavailable(e.getMessage(), e); }

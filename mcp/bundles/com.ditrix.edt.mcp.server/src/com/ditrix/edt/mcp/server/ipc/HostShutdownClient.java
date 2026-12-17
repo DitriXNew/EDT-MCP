@@ -99,7 +99,7 @@ public final class HostShutdownClient
 
     public static void main(String[] args)
     {
-        System.exit(run(args, System.err));
+        System.exit(run(args, System.err)); // NOSONAR standalone CLI: stderr is its only output channel
     }
 
     /**
@@ -302,7 +302,7 @@ public final class HostShutdownClient
             var awaitingDecision = new java.util.concurrent.atomic.AtomicBoolean(true);
             var decisionTimeout = closer.schedule(() -> {
                 if (awaitingDecision.getAndSet(false)) {
-                    try { channel.close(); } catch (IOException ignored) { }
+                    try { channel.close(); } catch (IOException ignored) { /* best effort: the read reports the timeout */ }
                 }
             }, Math.max(0, decisionDeadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             socket.connect(UnixDomainSocketAddress.of(endpoint.socket()));
@@ -336,7 +336,7 @@ public final class HostShutdownClient
             {
                 // Accepted: the exit budget starts now, so the option means what it documents.
                 long exitDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0, timeoutMillis));
-                closer.schedule(() -> { try { channel.close(); } catch (IOException ignored) { } },
+                closer.schedule(() -> { try { channel.close(); } catch (IOException ignored) { /* best effort: the read reports the timeout */ } },
                     Math.max(0, exitDeadline - System.nanoTime()), TimeUnit.NANOSECONDS);
                 // The cleanup result is the host's own verdict and it arrives before the process
                 // goes. A process that exits after a failed save must not read as a clean stop, or

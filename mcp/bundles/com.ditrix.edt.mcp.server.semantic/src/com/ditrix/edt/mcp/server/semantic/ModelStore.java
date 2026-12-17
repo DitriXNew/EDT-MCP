@@ -75,7 +75,7 @@ final class ModelStore {
 
     ModelStore(Path directory, boolean supplied, String mirror, HttpClient http, List<Asset> assets) {
         this.directory = directory.toAbsolutePath(); this.supplied = supplied;
-        this.mirrorUrl = mirror.replaceAll("(?<!/)/+$", ""); this.http = http;
+        this.mirrorUrl = mirror.replaceAll("(?<!/)/+$", ""); this.http = http; // NOSONAR one mirror URL setting, bounded length
         this.bundleAssets = List.copyOf(assets);
     }
 

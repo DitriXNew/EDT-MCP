@@ -90,7 +90,7 @@ public final class LinuxIsolatedClient implements IsolatedClientLauncher
         Thread reader = new Thread(number, "EDT-MCP Xvfb display allocation");
         reader.setDaemon(true);
         reader.start();
-        try
+        try // NOSONAR the finally cancels the reader and kills Xvfb unless handed over
         {
             long deadline = System.nanoTime() + readinessMillis * 1_000_000;
             int displayNumber = number.get(readinessMillis, java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -132,7 +132,7 @@ public final class LinuxIsolatedClient implements IsolatedClientLauncher
             commands.require(XWININFO, "x11-utils (or xwininfo), for isolated window listing");
             String output = commands.checked(List.of(XWININFO, "-display", display, "-root", "-children"));
             List<WindowController.Window> result = new ArrayList<>();
-            java.util.regex.Matcher window = java.util.regex.Pattern.compile(
+            java.util.regex.Matcher window = java.util.regex.Pattern.compile( // NOSONAR xwininfo output of one private display, bounded
                 "(?m)^\\s+(0x[0-9a-fA-F]+) (?:\"(.*)\"|\\(has no name\\)):\\s+\\((.*)\\).*$").matcher(output);
             while (window.find())
             {

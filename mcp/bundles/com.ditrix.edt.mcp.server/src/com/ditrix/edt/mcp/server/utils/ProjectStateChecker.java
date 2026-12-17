@@ -287,7 +287,7 @@ public final class ProjectStateChecker
     /** Snapshot classification; expensive platform facts are consulted only where needed. */
     static ProjectStateResult classifyContext(boolean exists, boolean isOpen,
         boolean managerAvailable, boolean dtProjectPresent, Supplier<Boolean> bmNature,
-        Supplier<Boolean> started, BooleanSupplier restartJobPending,
+        Supplier<Boolean> started, BooleanSupplier restartJobPending, // NOSONAR tri-state: null means unreadable
         Supplier<ProjectStateResult> derivedData)
     {
         if (!exists)
@@ -318,7 +318,7 @@ public final class ProjectStateChecker
             verdict.getMessage(), STARTING_CONTEXT);
     }
 
-    private static ProjectStateResult classifyProjectNature(boolean managerAvailable, boolean dtProjectPresent, Supplier<Boolean> bmNature,
+    private static ProjectStateResult classifyProjectNature(boolean managerAvailable, boolean dtProjectPresent, Supplier<Boolean> bmNature, // NOSONAR tri-state
         BooleanSupplier restartJobPending)
     {
         Boolean nature = bmNature.get();
