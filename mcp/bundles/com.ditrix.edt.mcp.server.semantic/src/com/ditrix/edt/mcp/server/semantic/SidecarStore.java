@@ -13,6 +13,9 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.archivers.zip.ZipFile;
 
 final class SidecarStore {
+    private static final String INVALID = ".invalid-";
+    private static final String UNSAFE_ARCHIVE_ENTRY = "Unsafe archive entry: ";
+
     static final String UNPUBLISHED_SIDECAR_RELEASE_TAG = "UNPUBLISHED";
     static final String SIDECAR_RELEASE_TAG = "semantic-sidecar-rcore-0.1.0";
     static final String VERSION = "0.1.0";
@@ -278,7 +281,7 @@ final class SidecarStore {
                     Files.writeString(stage.resolve(RECEIPT), receipt(hashes), StandardOpenOption.CREATE_NEW);
                     // Never publish a partly extracted directory. Move a corrupt old installation out of the way.
                     if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
-                        Path retired = directory.resolveSibling(directory.getFileName() + ".invalid-" + UUID.randomUUID());
+                        Path retired = directory.resolveSibling(directory.getFileName() + INVALID + UUID.randomUUID());
                         retryMove(() -> Files.move(directory, retired, StandardCopyOption.ATOMIC_MOVE));
                         try { retryMove(() -> Files.move(stage, directory, StandardCopyOption.ATOMIC_MOVE)); }
                         catch (IOException e) {
@@ -325,7 +328,7 @@ final class SidecarStore {
             for (Path child : paths.toList()) {
                 if (!Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) { continue; }
                 String name = child.getFileName().toString();
-                if (name.startsWith(".sidecar-") || name.startsWith(".invalid-")
+                if (name.startsWith(".sidecar-") || name.startsWith(INVALID)
                     || name.matches("(win32|linux)-x86_64\\.invalid-.+")) {
                     bestEffortDelete(child, progress);
                 } else if (oldVersions && name.matches(SEMVER)
@@ -354,7 +357,7 @@ final class SidecarStore {
                     if (exclusive == null) { throw new IOException("Version is in use"); }
                     // Retire atomically, then delete; never unlink individual
                     // DLLs from a still-published version directory.
-                    Path retired = version.resolveSibling(".invalid-" + UUID.randomUUID());
+                    Path retired = version.resolveSibling(INVALID + UUID.randomUUID());
                     Files.move(version, retired, StandardCopyOption.ATOMIC_MOVE);
                     bestEffortDelete(retired, progress);
                 }
@@ -392,15 +395,15 @@ final class SidecarStore {
     private static Path entry(Path root, String name) throws IOException {
         // Disallow aliases (including Windows drive paths, ADS, backslashes and trailing spaces/dots).
         if (name.endsWith("/")) { name = name.substring(0, name.length()-1); }
-        if (name.isEmpty() || !name.matches("[A-Za-z0-9._/-]+")) { throw new IOException("Unsafe archive entry: " + name); }
+        if (name.isEmpty() || !name.matches("[A-Za-z0-9._/-]+")) { throw new IOException(UNSAFE_ARCHIVE_ENTRY + name); }
         for (String part : name.split("/", -1)) {
             if (part.isEmpty() || part.equals(".") || part.endsWith(".") || part.equalsIgnoreCase(RECEIPT)
                 || part.matches("(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?")) {
-                throw new IOException("Unsafe archive entry: " + name);
+                throw new IOException(UNSAFE_ARCHIVE_ENTRY + name);
             }
         }
         Path result = root.resolve(name).normalize();
-        if (!result.startsWith(root)) { throw new IOException("Unsafe archive entry: " + name); }
+        if (!result.startsWith(root)) { throw new IOException(UNSAFE_ARCHIVE_ENTRY + name); }
         return result;
     }
 

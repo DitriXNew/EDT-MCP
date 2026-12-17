@@ -5,6 +5,11 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
 final class UiState {
+    private static final String DOWNLOADING = "downloading";
+    private static final String STOPPING = "Stopping";
+    private static final String INDEXING = "indexing";
+    private static final String STOPPED = "stopped";
+
     // Parsed from KeywordSearchService.folderCoverage's detail.
     private static final java.util.regex.Pattern MATCHING_FILES = java.util.regex.Pattern.compile("; matching files: (\\d+);");
     private static final java.util.regex.Pattern IGNORED = java.util.regex.Pattern.compile("; ignored by -: lines: (\\d+);");
@@ -32,12 +37,12 @@ final class UiState {
     static String state(Coverage coverage) {
         if (coverage.problem() != null || coverage.message().contains("breaker open")) { return text("error"); }
         if (coverage.readiness() == Readiness.stopped && coverage.message().contains("Settings changed:")) { return text("incomplete"); }
-        if (coverage.message().contains("downloading")) { return text("downloading"); }
+        if (coverage.message().contains(DOWNLOADING)) { return text(DOWNLOADING); }
         if (coverage.keywordProgress() != null && (coverage.keywordProgress().state().startsWith("Warming up")
             || coverage.keywordProgress().state().equals("Clearing") || coverage.keywordProgress().percent() != null)
-            && !"Stopping".equals(coverage.keywordProgress().state())) { return text("indexing"); }
+            && !STOPPING.equals(coverage.keywordProgress().state())) { return text(INDEXING); }
         if (coverage.message().contains("Latest job ") || coverage.keywordProgress() != null
-            && "Stopping".equals(coverage.keywordProgress().state())) { return text("stopped"); }
+            && STOPPING.equals(coverage.keywordProgress().state())) { return text(STOPPED); }
         if (coverage.readiness() == Readiness.ready && incomplete(coverage)) { return text("incomplete"); }
         if (coverage.readiness() == Readiness.ready && coverage.message().startsWith("Keyword-only")) {
             return text("keywordOnly");
@@ -51,7 +56,7 @@ final class UiState {
     }
     static String shortState(Coverage c) {
         String label = state(c);
-        if (label.equals(text("downloading"))) {
+        if (label.equals(text(DOWNLOADING))) {
             var match = java.util.regex.Pattern.compile("downloading[^;]*?\\b(\\d+)/(\\d+) bytes").matcher(c.message());
             if (match.find()) {
                 long total = Long.parseLong(match.group(2));
@@ -65,10 +70,10 @@ final class UiState {
     static String phase(PhaseProgress p) {
         if (p == null) { return text("unknown"); }
         String state = switch (p.state()) {
-            case "Indexing", "indexing" -> text("indexing");
+            case "Indexing", INDEXING -> text(INDEXING);
             case "ready", "Checkpointed" -> text("ready");
             case "notIndexed", "Not indexed" -> text("notIndexed");
-            case "stopped", "Stopping" -> text("stopped");
+            case STOPPED, STOPPING -> text(STOPPED);
             case "Warming up", "Warming up (enumerating modules)" -> text("warmingPhase");
             case "Embedding" -> text("embedding");
             case "Checkpointing" -> text("checkpointing");

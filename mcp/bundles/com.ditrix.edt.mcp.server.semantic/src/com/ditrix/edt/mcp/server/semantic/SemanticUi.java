@@ -19,6 +19,10 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
 final class SemanticUi {
+    private static final String TITLE = "title";
+    private static final String DOWNLOAD_TITLE = "downloadTitle";
+    private static final String PREVIEW_UNAVAILABLE = "previewUnavailable";
+
     static final String VIEW = SemanticPreferences.ID + ".view";
     static final ExecutorService WORK = Executors.newCachedThreadPool(r -> {
         var t = new Thread(r, "Semantic UI worker"); t.setDaemon(true); return t;
@@ -60,7 +64,7 @@ final class SemanticUi {
             try { operation.run(); }
             catch (Exception e) {
                 display.asyncExec(() -> {
-                    if (!owner.isDisposed()) { MessageDialog.openError(owner.getShell(), text("title"), String.valueOf(e.getMessage())); }
+                    if (!owner.isDisposed()) { MessageDialog.openError(owner.getShell(), text(TITLE), String.valueOf(e.getMessage())); }
                 });
             }
         });
@@ -74,7 +78,7 @@ final class SemanticUi {
         if (plan.empty() || !PlatformUI.isWorkbenchRunning()) { service.start(rebuild, false); return; }
         var display = PlatformUI.getWorkbench().getDisplay();
         int[] choice = {org.eclipse.swt.SWT.DEFAULT};
-        display.syncExec(() -> choice[0] = new MessageDialog(display.getActiveShell(), text("downloadTitle"), null,
+        display.syncExec(() -> choice[0] = new MessageDialog(display.getActiveShell(), text(DOWNLOAD_TITLE), null,
             UiState.downloadMessage(plan), MessageDialog.QUESTION, 0, text("downloadAccept"), text("downloadChoose"),
             text("downloadSkip")).open());
         // The folder is used after a restart, under the device setting saved now; probe adapters off the UI thread.
@@ -107,11 +111,11 @@ final class SemanticUi {
         if (sidecar != null) { prefs.put("SIDECAR_DIR", sidecar); }
         try { prefs.flush(); }
         catch (org.osgi.service.prefs.BackingStoreException e) {
-            MessageDialog.openError(shell, text("downloadTitle"), String.valueOf(e.getMessage()));
+            MessageDialog.openError(shell, text(DOWNLOAD_TITLE), String.valueOf(e.getMessage()));
             return;
         }
         service.fireChanged();
-        offerRestart(shell, text("downloadTitle"), text("foldersSaved"));
+        offerRestart(shell, text(DOWNLOAD_TITLE), text("foldersSaved"));
     }
     static void offerRestart(Shell shell, String title, String message) {
         if (new MessageDialog(shell, title, null, message, MessageDialog.QUESTION, 0,
@@ -123,13 +127,13 @@ final class SemanticUi {
     private static String chooseFolder(Shell shell, String message, Function<Path, String> problem) {
         while (true) {
             var dialog = new DirectoryDialog(shell);
-            dialog.setText(text("downloadTitle"));
+            dialog.setText(text(DOWNLOAD_TITLE));
             dialog.setMessage(message);
             String chosen = dialog.open();
             if (chosen == null) { return null; }
             String why = problem.apply(Path.of(chosen));
             if (why == null) { return chosen; }
-            if (!MessageDialog.openQuestion(shell, text("downloadTitle"), text("folderUnfit", chosen, why))) { return null; }
+            if (!MessageDialog.openQuestion(shell, text(DOWNLOAD_TITLE), text("folderUnfit", chosen, why))) { return null; }
         }
     }
     static void clearCache(Control owner, Runnable refreshed) {
@@ -158,7 +162,7 @@ final class SemanticUi {
             view.setFocus();
             return view;
         } catch (PartInitException e) {
-            MessageDialog.openError(window.getShell(), text("title"), e.getMessage());
+            MessageDialog.openError(window.getShell(), text(TITLE), e.getMessage());
             return null;
         }
     }
@@ -170,11 +174,11 @@ final class SemanticUi {
         if (!(hit instanceof MethodHit)) { return hit.text(); }
         var location = hit.location();
         var file = file(location);
-        if (!file.exists()) { return text("previewUnavailable") + "\n" + hit.text(); }
+        if (!file.exists()) { return text(PREVIEW_UNAVAILABLE) + "\n" + hit.text(); }
         try (var in = file.getContents()) {
             var lines = new String(in.readAllBytes(), java.nio.charset.Charset.forName(file.getCharset())).lines().toList();
             int from = Math.max(0, location.startLine() - 1);
-            if (from >= lines.size() || location.endLine() > lines.size()) { return text("previewUnavailable") + "\n" + hit.text(); }
+            if (from >= lines.size() || location.endLine() > lines.size()) { return text(PREVIEW_UNAVAILABLE) + "\n" + hit.text(); }
             return String.join("\n", lines.subList(withHeader(lines, from), Math.min(lines.size(), location.endLine())));
         }
     }
@@ -192,7 +196,7 @@ final class SemanticUi {
                 }
             }
         } catch (java.io.IOException | SecurityException unavailable) { /* Show the indexed text. */ }
-        return text("previewUnavailable") + "\n" + hit.text();
+        return text(PREVIEW_UNAVAILABLE) + "\n" + hit.text();
     }
     // The method's comment and annotations directly above its declaration.
     static int withHeader(List<String> lines, int from) {
@@ -457,9 +461,9 @@ final class SemanticUi {
                 FolderCorpus.FileEntry entry;
                 // A moved or deleted file must not surface as a bare path in the error.
                 try { entry = FolderCorpus.checkedFile(hit.source(), path); }
-                catch (java.io.IOException gone) { throw new java.io.IOException(text("previewUnavailable"), gone); }
+                catch (java.io.IOException gone) { throw new java.io.IOException(text(PREVIEW_UNAVAILABLE), gone); }
                 if (entry == null) {
-                    throw new java.io.IOException(text("previewUnavailable"));
+                    throw new java.io.IOException(text(PREVIEW_UNAVAILABLE));
                 }
                 editor = IDE.openEditor(window.getActivePage(), entry.file().toUri(), "org.eclipse.ui.DefaultTextEditor", true);
             }
@@ -470,7 +474,7 @@ final class SemanticUi {
                     textEditor.selectAndReveal(document.getLineOffset(line), 0);
                 }
             }
-        } catch (Exception e) { MessageDialog.openError(window.getShell(), text("title"), e.getMessage()); }
+        } catch (Exception e) { MessageDialog.openError(window.getShell(), text(TITLE), e.getMessage()); }
     }
     private static String hitSuffix(MethodHit method) {
         String[] lines = method.text().split("\\R", 3);

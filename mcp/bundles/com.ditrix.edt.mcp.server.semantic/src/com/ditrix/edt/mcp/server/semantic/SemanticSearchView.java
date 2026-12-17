@@ -17,6 +17,8 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
 public final class SemanticSearchView extends ViewPart {
+    private static final String QUERY_HINT = "queryHint";
+
     private Text query;
     private StyledText preview;
     ToolItem copyCall, copyPath, copyInfo, showAll, hybrid;
@@ -134,7 +136,7 @@ public final class SemanticSearchView extends ViewPart {
         parent.setLayout(new GridLayout(2, false));
         query = new Text(parent, SWT.SEARCH | SWT.ICON_CANCEL);
         query.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-        query.setMessage(text("queryHint"));
+        query.setMessage(text(QUERY_HINT));
         var modeBar = new ToolBar(parent, SWT.FLAT | SWT.HORIZONTAL);
         hybrid = new ToolItem(modeBar, SWT.CHECK);
         hybrid.setImage(image("icons/opt-hybrid.png"));
@@ -274,7 +276,7 @@ public final class SemanticSearchView extends ViewPart {
     void resetSearch() {
         debounce.reset();
         similarLocation = null;
-        query.setMessage(text("queryHint"));
+        query.setMessage(text(QUERY_HINT));
         if (queryTask != null) { SemanticUi.cancelSearch(queryTask); queryTask = null; }
         if (previewTask != null) { previewTask.cancel(true); }
         previewGeneration++;
@@ -293,7 +295,7 @@ public final class SemanticSearchView extends ViewPart {
     }
     private void schedule(String value, boolean selection) {
         similarLocation = null;
-        query.setMessage(text("queryHint"));
+        query.setMessage(text(QUERY_HINT));
         if (queryTask != null) { SemanticUi.cancelSearch(queryTask); queryTask = null; }
         if (!selection && value.strip().length() < 3) {
             if (previewTask != null) { previewTask.cancel(true); }
@@ -363,7 +365,7 @@ public final class SemanticSearchView extends ViewPart {
         debounce.reset();
         similarLocation = comment == null ? location : null;
         setQuery(comment == null ? "" : comment);
-        query.setMessage(comment == null ? text("similar") : text("queryHint"));
+        query.setMessage(comment == null ? text("similar") : text(QUERY_HINT));
         execute(debounce.generation(), similarLocation);
     }
     // With no results the preview area shows the project's state in one line, so an empty view explains itself.

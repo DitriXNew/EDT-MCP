@@ -11,6 +11,8 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source;
 
 /** Enumerate fully before publication. No paths originate in a tool request. */
 final class FolderCorpus {
+    private static final String FILE_CHANGED_DURING_INDEXING = "file changed during indexing";
+
     static final int MAX_BYTES = 2 * 1024 * 1024;
     /** A .feature keeps only its titles and comments, so a large file costs a read, not index size. */
     static final int MAX_FEATURE_BYTES = 32 * 1024 * 1024;
@@ -323,14 +325,14 @@ final class FolderCorpus {
                     return "entry changed to excluded or linked path";
                 }
                 if (actual.size() != entry.size() || !actual.lastModifiedTime().equals(entry.mtime())) {
-                    return "file changed during indexing";
+                    return FILE_CHANGED_DURING_INDEXING;
                 }
                 return "";
             } catch (IOException | SecurityException e) { return cause(e); }
         }
     }
     static boolean transientProblem(String problem) {
-        return problem.startsWith("file changed during indexing") || problem.startsWith("entry changed to ")
+        return problem.startsWith(FILE_CHANGED_DURING_INDEXING) || problem.startsWith("entry changed to ")
             || problem.startsWith("NoSuchFileException") || problem.startsWith("sharing or lock violation: ");
     }
     static boolean policyRejection(String problem) {
@@ -358,7 +360,7 @@ final class FolderCorpus {
         } catch (IOException | SecurityException e) { return new Content("", "", cause(e)); }
         problem = after.recheck(entry);
         if (!problem.isEmpty()) { return new Content("", "", problem); }
-        if (bytes.length != entry.size()) { return new Content("", "", "file changed during indexing"); }
+        if (bytes.length != entry.size()) { return new Content("", "", FILE_CHANGED_DURING_INDEXING); }
         if (bytes.length > 0) {
             boolean allNul = true;
             for (byte b : bytes) {
