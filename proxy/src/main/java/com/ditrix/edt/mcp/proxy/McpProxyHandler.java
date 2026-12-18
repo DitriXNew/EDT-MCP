@@ -552,25 +552,25 @@ public final class McpProxyHandler implements HttpHandler
     private boolean dispatch(HttpExchange exchange, String rawBody, JsonRpc.Message message, DeliveryMode mode)
         throws IOException
     {
-        boolean entered = message.valid() && !McpWire.METHOD_INITIALIZE.equals(message.method())
-            && sessions.enter(sessionId(exchange), mode) != null;
+        String[] entered = new String[1];
         boolean handedOver = false;
         try
         {
-            handedOver = dispatchMessage(exchange, rawBody, message, mode);
+            handedOver = dispatchMessage(exchange, rawBody, message, mode, entered);
             return handedOver;
         }
         finally
         {
-            if (entered && !handedOver)
+            if (entered[0] != null && !handedOver)
             {
-                sessions.leave(sessionId(exchange));
+                sessions.leave(entered[0]);
             }
         }
     }
 
-    private boolean dispatchMessage(HttpExchange exchange, String rawBody, JsonRpc.Message message, DeliveryMode mode)
-        throws IOException
+    /** @param entered receives the session counted in flight, if any */
+    private boolean dispatchMessage(HttpExchange exchange, String rawBody, JsonRpc.Message message, DeliveryMode mode,
+        String[] entered) throws IOException
     {
         Object requestId = message.id();
         if (!message.valid())
@@ -591,7 +591,11 @@ public final class McpProxyHandler implements HttpHandler
         // The session first: a closed one must get its 404 - a retry after a 503 could not revive it.
         String clientSession = isInitialize ? null : sessionId(exchange);
         Boolean sessionCapability = isInitialize ? null
-            : sessions.capabilityOf(clientSession, mode);
+            : sessions.enter(clientSession, mode);
+        if (sessionCapability != null)
+        {
+            entered[0] = clientSession;
+        }
         if (!isInitialize && !requireValidSession(exchange, requestId, sessionCapability))
         {
             return false;
