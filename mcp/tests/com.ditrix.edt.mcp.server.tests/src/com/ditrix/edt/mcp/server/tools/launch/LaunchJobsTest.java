@@ -28,6 +28,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.launch.ClientLaunchResult.AlreadyRunningContext;
 import com.ditrix.edt.mcp.server.utils.ApplicationUpdateJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
@@ -288,6 +289,127 @@ public class LaunchJobsTest
             release.countDown();
         }
         assertEquals(BackgroundJobs.Status.DONE, BackgroundJobs.shared().await(jobId, 10_000L).getStatus());
+    }
+
+    /** #1080: a lease taken by another operation between the caller's release and the job's re-take. */
+    @Test(timeout = 60_000)
+    public void aLeaseTakenByAnotherOperationKeepsTheRestartOutcome() throws Exception
+    {
+        for (RestartTermination.State state : RestartTermination.State.values())
+        {
+            String project = "LaunchJobs_" + UUID.randomUUID(); //$NON-NLS-1$
+            String app = "app"; //$NON-NLS-1$
+            LaunchOperation held = LaunchLifecycleUtils.tryLaunchOperation(project, app);
+            assertNull(held.error());
+            CountDownLatch retaking = new CountDownLatch(1);
+            CountDownLatch competitorHolds = new CountDownLatch(1);
+            CountDownLatch competitorRelease = new CountDownLatch(1);
+            Thread competitor = new Thread(() -> {
+                await(retaking);
+                try (LaunchOperation other = LaunchLifecycleUtils.tryLaunchOperation(project, app))
+                {
+                    assertNull(other.error());
+                    competitorHolds.countDown();
+                    await(competitorRelease);
+                }
+            });
+            competitor.start();
+            AtomicBoolean dispatched = new AtomicBoolean();
+            try
+            {
+                String answer = LaunchJobs.run(jobs, updates, held, new LaunchJobs.Lease(project, app, () -> {
+                    retaking.countDown();
+                    await(competitorHolds);
+                    return LaunchLifecycleUtils.tryLaunchOperation(project, app);
+                }), false, state, "Cfg", 30, operation -> { //$NON-NLS-1$
+                    dispatched.set(true);
+                    return DONE;
+                });
+                JsonObject json = JsonParser.parseString(answer).getAsJsonObject();
+                assertTrue(answer, ToolResult.isErrorPayload(answer));
+                assertFalse("a refused lease dispatches nothing", dispatched.get()); //$NON-NLS-1$
+                assertTrue(answer, answer.contains("Wait for that operation to finish and retry launch.")); //$NON-NLS-1$
+                assertFalse(answer, answer.contains("Failed to launch")); //$NON-NLS-1$
+                assertRestartMarkers(state, answer, json);
+            }
+            finally
+            {
+                competitorRelease.countDown();
+                competitor.join(10_000);
+            }
+        }
+    }
+
+    /** #1080: a launch cancelled while queued keeps the restart's outcome in its job record. */
+    @Test(timeout = 120_000)
+    public void aLaunchCancelledWhileQueuedKeepsTheRestartOutcomeInItsRecord() throws Exception
+    {
+        for (boolean updating : new boolean[] {false, true})
+        {
+            for (RestartTermination.State state : RestartTermination.State.values())
+            {
+                CountDownLatch occupied = new CountDownLatch(2);
+                CountDownLatch release = new CountDownLatch(1);
+                for (int i = 0; i < 2; i++)
+                {
+                    jobs.start("test_busy", Long.MAX_VALUE, "busy", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                        occupied.countDown();
+                        await(release);
+                        return DONE;
+                    });
+                }
+                try
+                {
+                    assertTrue(occupied.await(10, TimeUnit.SECONDS));
+                    AtomicBoolean dispatched = new AtomicBoolean();
+                    String project = "Q_" + UUID.randomUUID(); //$NON-NLS-1$
+                    String pending = LaunchJobs.run(jobs, updates, null, lease(project, "app"), updating, state, "Cfg", //$NON-NLS-1$ //$NON-NLS-2$
+                        0, held -> {
+                            dispatched.set(true);
+                            return DONE;
+                        });
+                    String id = JsonParser.parseString(pending).getAsJsonObject().get("jobId").getAsString(); //$NON-NLS-1$
+                    assertEquals(BackgroundJobs.CancellationOutcome.CANCELLED, jobs.cancel(id).getOutcome());
+                    release.countDown();
+                    JobSnapshot cancelled = jobs.await(id, 10_000L);
+                    assertEquals(BackgroundJobs.Status.CANCELLED, cancelled.getStatus());
+                    assertFalse(dispatched.get());
+
+                    String recorded = String.valueOf(cancelled.getResult());
+                    String polled = BackgroundJobRenderer.render(cancelled);
+                    assertTrue(polled, polled.contains(recorded));
+                    assertTrue(recorded, recorded.contains("cancel_job stopped the launch job of 'Cfg'")); //$NON-NLS-1$
+                    assertRestartMarkers(state, recorded, JsonParser.parseString(recorded).getAsJsonObject());
+                    assertEquals(id, JsonParser.parseString(recorded).getAsJsonObject().get("jobId").getAsString()); //$NON-NLS-1$
+                }
+                finally
+                {
+                    release.countDown();
+                }
+            }
+        }
+    }
+
+    private static void assertRestartMarkers(RestartTermination.State state, String answer, JsonObject json)
+    {
+        switch (state)
+        {
+        case CONFIRMED:
+            assertTrue(answer, json.get(ToolResult.KEY_MUTATION_COMMITTED).getAsBoolean());
+            assertFalse(answer, json.has(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN));
+            assertTrue(answer, answer.contains("restartIfRunning=true already terminated the running session of 'Cfg'")); //$NON-NLS-1$
+            break;
+        case UNCONFIRMED:
+            assertTrue(answer, json.get(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN).getAsBoolean());
+            assertFalse(answer, json.has(ToolResult.KEY_MUTATION_COMMITTED));
+            assertTrue(answer, answer.contains("but its end was not confirmed")); //$NON-NLS-1$
+            break;
+        default:
+            assertFalse(answer, json.has(ToolResult.KEY_MUTATION_COMMITTED));
+            assertFalse(answer, json.has(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN));
+            assertFalse(answer, answer.contains("restartIfRunning")); //$NON-NLS-1$
+            break;
+        }
     }
 
     @Test

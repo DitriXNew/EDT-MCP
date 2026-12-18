@@ -1041,6 +1041,27 @@ public final class BackgroundJobs implements AutoCloseable
     }
 
     /**
+     * Records what a cancellation of {@code jobId} that wins before the commit publishes as its result, for an owner
+     * whose call already changed something before the job (the generic text would say nothing was handed over).
+     * A cancellation that already won takes it too. Does nothing for an unknown id.
+     *
+     * @param jobId job identifier
+     * @param answer the owner's answer for such a cancellation
+     */
+    public void uncommittedCancellationAnswer(String jobId, Object answer)
+    {
+        JobRecord record;
+        synchronized (jobsLock)
+        {
+            record = jobs.get(jobId);
+        }
+        if (record != null)
+        {
+            record.uncommittedCancellationAnswer(answer);
+        }
+    }
+
+    /**
      * Requests cancellation through the same commit handshake used by deadlines.
      * <p>
      * The decision is atomic with {@link ProgressReporter#tryCommit()}: either cancellation
@@ -1389,6 +1410,8 @@ public final class BackgroundJobs implements AutoCloseable
         private boolean cancellationRequested;
         private CancellationOutcome cancellationOutcome;
         private Object cancellationResult;
+        /** The owner's answer for a cancellation that wins before the commit, or {@code null} for the generic one. */
+        private Object uncommittedCancellationAnswer;
         private String cancellationDetail;
         /** Terminal worker outcome held until an owner cancellation attempt is published. */
         private PendingTerminalOutcome pendingTerminalOutcome;
@@ -1464,6 +1487,21 @@ public final class BackgroundJobs implements AutoCloseable
         synchronized boolean isCancellationRequested()
         {
             return cancellationRequested;
+        }
+
+        /** See {@link BackgroundJobs#uncommittedCancellationAnswer}; also fills a cancellation that already won. */
+        synchronized void uncommittedCancellationAnswer(Object answer)
+        {
+            uncommittedCancellationAnswer = answer;
+            if (cancellationRequested && cancellationOutcome == CancellationOutcome.CANCELLED
+                && cancellationResult == null)
+            {
+                cancellationResult = answer;
+                if (status == Status.CANCELLED && result == null)
+                {
+                    result = answer;
+                }
+            }
         }
 
         /** See {@link ProgressReporter#cancellationResult}: fills a committed cancellation's missing result. */
@@ -1716,6 +1754,7 @@ public final class BackgroundJobs implements AutoCloseable
                 "Cancellation requested before the owning tool handed the work over.")); //$NON-NLS-1$
             cancellationRequested = true;
             cancellationOutcome = CancellationOutcome.CANCELLED;
+            cancellationResult = uncommittedCancellationAnswer;
             return new CancellationAttempt(CancellationOutcome.CANCELLED, null);
         }
 

@@ -147,6 +147,8 @@ final class LaunchJobs
             }
             released.countDown();
         }
+        // A cancellation before the commit answers with the restart's outcome in the job record too (#1080).
+        jobs.uncommittedCancellationAnswer(job.getId(), cancelled(job.getId(), configName, restarted));
         return render(BackgroundJobPolling.await(jobs, job.getId(), waitSeconds), configName, updating, restarted);
     }
 
@@ -168,8 +170,15 @@ final class LaunchJobs
                 + "running session of '" + configName + "', but its end was not confirmed: it may still be running " //$NON-NLS-1$ //$NON-NLS-2$
                 + "and hold the infobase. No new client was launched; check debug_status before launching again."); //$NON-NLS-1$
         default:
-            return ToolResult.error(reason + " " + unrestartedTail); //$NON-NLS-1$
+            return ToolResult.error(unrestartedTail.isEmpty() ? reason : reason + " " + unrestartedTail); //$NON-NLS-1$
         }
+    }
+
+    private static String cancelled(String jobId, String configName, RestartTermination.State restarted)
+    {
+        return notLaunched("cancel_job stopped the launch job of '" + configName + "' before EDT had the launch.", //$NON-NLS-1$ //$NON-NLS-2$
+            McpConstants.NOTHING_RAN_RETRY_IS_SAFE, restarted, configName)
+            .put(LaunchTool.KEY_JOB_ID, jobId).toJson();
     }
 
     private static String dispatchAfterRelease(CountDownLatch released, Lease lease,
@@ -187,7 +196,14 @@ final class LaunchJobs
         }
         try
         {
-            return dispatch.apply(lease.acquire().get());
+            LaunchOperation operation = lease.acquire().get();
+            if (operation != null && operation.error() != null)
+            {
+                // Another operation took the target between the caller's release and this job's re-take.
+                operation.close();
+                return notLaunched(operation.error(), "", restarted, configName).toJson(); //$NON-NLS-1$
+            }
+            return dispatch.apply(operation);
         }
         catch (RuntimeException e)
         {
@@ -214,9 +230,7 @@ final class LaunchJobs
         case FAILED:
             return BackgroundJobPolling.failedAnswer(latest);
         case CANCELLED:
-            return notLaunched("cancel_job stopped the launch job of '" + configName + "' before EDT had the launch.", //$NON-NLS-1$ //$NON-NLS-2$
-                McpConstants.NOTHING_RAN_RETRY_IS_SAFE, restarted, configName)
-                .put(LaunchTool.KEY_JOB_ID, latest.getId()).toJson();
+            return cancelled(latest.getId(), configName, restarted);
         default:
             String started = updating
                 ? "EDT loads the configuration into the infobase, then starts the client of '" //$NON-NLS-1$
