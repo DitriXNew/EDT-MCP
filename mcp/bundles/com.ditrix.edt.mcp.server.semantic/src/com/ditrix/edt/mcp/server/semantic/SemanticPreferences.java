@@ -25,6 +25,7 @@ final class SemanticPreferences {
     static final String SIDECAR_MIRROR = "SIDECAR_MIRROR";
     static final String REMOTE_DIRTY_CAP = "REMOTE_DIRTY_CAP";
     static final String BATCH_SIZE = "BATCH_SIZE";
+    static final String REMOTE_PARALLELISM = "REMOTE_PARALLELISM";
     static final String QUERY_TIMEOUT_SECONDS = "QUERY_TIMEOUT_SECONDS";
     static final String TIMEOUT_SECONDS = "TIMEOUT_SECONDS";
     static final String MODEL = "MODEL";
@@ -41,7 +42,7 @@ final class SemanticPreferences {
     static final String TEST_DIRS = "TEST_DIRS";
     static final String MIN_RELATIVE_SCORE = "MIN_RELATIVE_SCORE";
     static final List<String> KEYS = List.of(PROVIDER, URL, MODEL, QUERY_TEMPLATE, DOCUMENT_TEMPLATE,
-        CHAIN, OUTPUT_DIM, TRUNCATE_DIM, REVISION, TIMEOUT_SECONDS, MODEL_DIR, SIDECAR_DIR, DEVICE, GPU_BATCH, SCOPES, DOC_DIRS, TEST_DIRS, BULK_SESSIONS, INTRA_THREADS, MIN_RELATIVE_SCORE);
+        CHAIN, OUTPUT_DIM, TRUNCATE_DIM, REVISION, TIMEOUT_SECONDS, REMOTE_PARALLELISM, MODEL_DIR, SIDECAR_DIR, DEVICE, GPU_BATCH, SCOPES, DOC_DIRS, TEST_DIRS, BULK_SESSIONS, INTRA_THREADS, MIN_RELATIVE_SCORE);
     static Preferences node() { return InstanceScope.INSTANCE.getNode(ID); }
     static Map<String, String> load(Preferences preferences) {
         var mapped = new HashMap<String, String>();

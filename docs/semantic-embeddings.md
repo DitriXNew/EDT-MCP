@@ -232,6 +232,7 @@ source by `semantic_index action=status`.
 | `EDT_MCP_SEMANTIC_MODEL_MIRROR` | `-Dedt.mcp.semantic.modelMirror` | Pinned model release URL (semantic-model-user2-1c-onnx-int8-1.0.0; -fp16-1.0.0 for the GPU graph) |
 | `EDT_MCP_SEMANTIC_REMOTE_DIRTY_CAP` | `-Dedt.mcp.semantic.remoteDirtyCap` | 500 |
 | `EDT_MCP_SEMANTIC_BATCH_SIZE` | `-Dedt.mcp.semantic.batchSize` | 64 (OpenAI-compatible provider) |
+| `EDT_MCP_SEMANTIC_REMOTE_PARALLELISM` | `-Dedt.mcp.semantic.remoteParallelism` | 1 (1–32); concurrent indexing requests of the OpenAI-compatible provider; 1 sends batches one by one |
 | `EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS` | `-Dedt.mcp.semantic.queryTimeoutSeconds` | 3 (1–30 seconds); one built-in query budget, separate validation and embedding budgets for OpenAI-compatible endpoints |
 | `EDT_MCP_SEMANTIC_TIMEOUT_SECONDS` | `-Dedt.mcp.semantic.timeoutSeconds` | 10 + texts per request (OpenAI-compatible provider) |
 | `EDT_MCP_SEMANTIC_MODEL` | `-Dedt.mcp.semantic.model` | `PruhaNLP/USER2-1C-code` |
@@ -265,7 +266,16 @@ set `EDT_MCP_SEMANTIC_OUTPUT_DIM` to the model's output dimension. Untruncated v
 above 1024 dimensions are refused; truncate only if the model supports it.
 `EDT_MCP_SEMANTIC_BATCH_SIZE` defaults to 64 (maximum 256). Set `EDT_MCP_SEMANTIC_TIMEOUT_SECONDS` to override the per-request timeout
 (1–3600 seconds; default 10 + number of texts in the request). Indexing timeouts and transient HTTP
-failures have bounded retries. Built-in searches use one query budget for slot acquisition, canaries and embedding. A cold start continues in the background; searches
+failures have bounded retries.
+`EDT_MCP_SEMANTIC_REMOTE_PARALLELISM` (default 1, at most 32) sends that many indexing batches to the
+endpoint at once; vectors keep the input order, and one failed batch fails the whole call and cancels
+the requests still in flight. With more than one, HTTP 429 and 5xx answers are retried up to six times
+per batch with doubling backoff (at most 30 s a wait), honour `Retry-After` (seconds or an HTTP date)
+by pausing every new request, and halve the parallel requests; each run of successes as long as the
+current limit restores one. A `Retry-After` above 60 s ends the run as rate limited instead of sleeping.
+Stopping indexing cancels the requests in flight and any pause. Search queries never join the indexing
+requests. Status shows the effective value and its source, and a limit reduced by rate limiting.
+Built-in searches use one query budget for slot acquisition, canaries and embedding. A cold start continues in the background; searches
 poll startup for at most 200 ms and return keyword-only results. The next query
 uses a fresh budget. OpenAI-compatible searches use separate validation and
 embedding budgets (validation is once per generation).

@@ -23,6 +23,8 @@ interface EmbeddingProvider {
     default List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws IOException { return embed(texts, role); }
     default Runnable beginRun(java.util.function.BooleanSupplier cancelled, boolean download) { return beginRun(cancelled); }
     default boolean remote() { return false; }
+    // How many provider batches one bulk call may embed concurrently; the indexer sizes its chunks by it.
+    default int bulkFanOut() { return 1; }
     // A lifecycle lease shares the deadline across validation and embedding.
     // HTTP providers use separate budgets for the validation and embedding phases.
     default boolean queryLifecycleLease() { return false; }
