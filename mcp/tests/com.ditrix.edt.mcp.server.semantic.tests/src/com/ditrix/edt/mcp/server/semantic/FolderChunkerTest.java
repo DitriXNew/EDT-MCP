@@ -398,4 +398,22 @@ public class FolderChunkerTest {
             assertTrue(chunks.get(0).text().contains(item+"\n---"));
         }
     }
+
+    @Test public void atxHeadingsKeepTheirTitlesAndClosingHashesGo() {
+        assertEquals(new FolderChunker.AtxHeading(2, "Setup"), FolderChunker.atxHeading("   ## Setup ##  "));
+        assertEquals(new FolderChunker.AtxHeading(1, "C#"), FolderChunker.atxHeading("# C#"));
+        assertEquals(new FolderChunker.AtxHeading(1, "a #b"), FolderChunker.atxHeading("#\ta #b #"));
+        assertEquals(new FolderChunker.AtxHeading(1, ""), FolderChunker.atxHeading("#  "));
+        assertNull(FolderChunker.atxHeading("# "));
+        assertNull(FolderChunker.atxHeading("#Title"));
+        assertNull(FolderChunker.atxHeading("#### Deep"));
+        assertNull(FolderChunker.atxHeading("    # Code"));
+    }
+
+    @Test(timeout = 10_000) public void aLongHeadingLineIsReadInLinearTime() {
+        String line = "# a" + " ".repeat(200_000) + "x";
+        assertEquals(new FolderChunker.AtxHeading(1, "a" + " ".repeat(200_000) + "x"), FolderChunker.atxHeading(line));
+        String closed = "# a" + " ".repeat(200_000) + "x" + " ".repeat(200_000) + "#";
+        assertEquals("a" + " ".repeat(200_000) + "x", FolderChunker.atxHeading(closed).title());
+    }
 }

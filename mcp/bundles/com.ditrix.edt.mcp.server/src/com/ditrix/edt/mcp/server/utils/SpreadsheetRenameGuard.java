@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 
@@ -417,14 +418,14 @@ public final class SpreadsheetRenameGuard
             new ByteArrayInputStream(input.readNBytes(MAX_HEADER_BYTES)));
         try
         {
-            if (xml.nextTag() != XMLStreamReader.START_ELEMENT || !element(xml, "document") //$NON-NLS-1$
-                || xml.nextTag() != XMLStreamReader.START_ELEMENT || !element(xml, "languageSettings")) //$NON-NLS-1$
+            if (xml.nextTag() != XMLStreamConstants.START_ELEMENT || !element(xml, "document") //$NON-NLS-1$
+                || xml.nextTag() != XMLStreamConstants.START_ELEMENT || !element(xml, "languageSettings")) //$NON-NLS-1$
             {
                 throw new XMLStreamException("Unrecognized spreadsheet language header"); //$NON-NLS-1$
             }
             Set<LanguageKey> visited = new HashSet<>();
             Map<LanguageKey, String> possibleLoss = new LinkedHashMap<>();
-            while (xml.nextTag() == XMLStreamReader.START_ELEMENT)
+            while (xml.nextTag() == XMLStreamConstants.START_ELEMENT)
             {
                 if (element(xml, "currentLanguage") || element(xml, "defaultLanguage")) //$NON-NLS-1$ //$NON-NLS-2$
                 {
@@ -438,7 +439,7 @@ public final class SpreadsheetRenameGuard
                 String id = null;
                 String code = null;
                 String description = null;
-                while (xml.nextTag() == XMLStreamReader.START_ELEMENT)
+                while (xml.nextTag() == XMLStreamConstants.START_ELEMENT)
                 {
                     if (element(xml, "id") && id == null) //$NON-NLS-1$
                     {

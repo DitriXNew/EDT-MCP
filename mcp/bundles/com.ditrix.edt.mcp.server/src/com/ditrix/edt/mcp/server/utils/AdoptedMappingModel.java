@@ -39,7 +39,7 @@ import com.ditrix.edt.mcp.server.utils.AdoptedMappingPlan.Row;
 /** EDT boundary for a mapping call. Every snapshot contains data only, including file owners. */
 public final class AdoptedMappingModel implements AdoptedMappingWriter.Environment, AutoCloseable
 {
-    private static final String PROJECT = "Project '"; //$NON-NLS-1$
+    private static final String PROJECT_PREFIX = "Project '"; //$NON-NLS-1$
 
     private static final String ROOT = "Configuration"; //$NON-NLS-1$
     private static final String PROPERTY = "extendedConfigurationObject"; //$NON-NLS-1$
@@ -119,7 +119,7 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
         }
         if (!open)
         {
-            throw new IllegalArgumentException(PROJECT + name
+            throw new IllegalArgumentException(PROJECT_PREFIX + name
                 + "' is closed. Open it in EDT first."); //$NON-NLS-1$
         }
     }
@@ -128,7 +128,7 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
     {
         if (external || unknown || !extension)
         {
-            throw new IllegalArgumentException(PROJECT + name
+            throw new IllegalArgumentException(PROJECT_PREFIX + name
                 + "' is not a classified extension. Use list_projects to select an extension project."); //$NON-NLS-1$
         }
     }
@@ -154,7 +154,7 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
     {
         if (refusal != null)
         {
-            throw new IllegalStateException(PROJECT + name + "': " + refusal //$NON-NLS-1$
+            throw new IllegalStateException(PROJECT_PREFIX + name + "': " + refusal //$NON-NLS-1$
                 + ". Retry once EDT is ready."); //$NON-NLS-1$
         }
     }

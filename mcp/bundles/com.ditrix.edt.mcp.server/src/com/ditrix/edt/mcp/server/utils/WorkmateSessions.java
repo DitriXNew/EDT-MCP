@@ -151,7 +151,7 @@ final class WorkmateSessions
         try
         {
             Field closedField = session.getClass().getDeclaredField("isClosed");
-            closedField.setAccessible(true);
+            closedField.setAccessible(true); // NOSONAR Workmate exposes no public API for the closed state
             Object closed = closedField.get(session);
             if (closed instanceof AtomicBoolean flag) return flag.get();
             throw new IllegalStateException("isClosed is not an AtomicBoolean");

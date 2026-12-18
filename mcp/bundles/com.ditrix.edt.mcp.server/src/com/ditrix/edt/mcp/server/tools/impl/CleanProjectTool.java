@@ -2868,7 +2868,7 @@ public class CleanProjectTool implements IMcpTool
                 try
                 {
                     java.lang.reflect.Field field = type.getDeclaredField(name);
-                    field.setAccessible(true);
+                    field.setAccessible(true); // NOSONAR EDT exposes no public API for its restart queue
                     return field.get(owner);
                 }
                 catch (NoSuchFieldException e)

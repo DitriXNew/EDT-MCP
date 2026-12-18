@@ -323,7 +323,7 @@ public class RestartJobFailureSignal implements AutoCloseable
         try
         {
             var field = ProjectRestartJob.class.getDeclaredField("projects"); //$NON-NLS-1$
-            field.setAccessible(true);
+            field.setAccessible(true); // NOSONAR EDT exposes no public API for the restart job's projects
             return field.get(job) instanceof Map<?, ?> requests ? requests : null;
         }
         catch (ReflectiveOperationException | RuntimeException e)

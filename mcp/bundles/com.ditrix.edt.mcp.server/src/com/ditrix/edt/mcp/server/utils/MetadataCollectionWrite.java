@@ -25,7 +25,7 @@ final class MetadataCollectionWrite
 
     @SuppressWarnings("unchecked")
     static TypeChangeDefaults.Reset applyLocalized(PreparedChange change, EObject target,
-        IBmTransaction tx)
+        IBmTransaction tx) // NOSONAR method-reference target of PreparedChange.Write
     {
         Object map = target.eGet(change.feature);
         if (!(map instanceof EMap))
@@ -62,7 +62,7 @@ final class MetadataCollectionWrite
 
     @SuppressWarnings("unchecked")
     static TypeChangeDefaults.Reset applyManyEnum(PreparedChange change, EObject target,
-        IBmTransaction tx)
+        IBmTransaction tx) // NOSONAR method-reference target of PreparedChange.Write
     {
         // Replace the whole attribute list; every element was resolved to this feature's
         // enum instance during preparation, before the write transaction opened.

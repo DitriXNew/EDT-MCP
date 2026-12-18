@@ -187,7 +187,7 @@ public final class CandidateModules
                         }
                     }
                     case PREFILTER_NOT_EXAMINED -> scan.cutShort = true;
-                    default -> { }
+                    default -> { /* a file without the name is simply not a candidate */ }
                 }
             }
         }

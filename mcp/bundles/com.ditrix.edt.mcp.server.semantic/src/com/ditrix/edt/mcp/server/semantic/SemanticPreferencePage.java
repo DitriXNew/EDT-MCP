@@ -47,7 +47,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     private Button builtin, openai, none, local;
     private Combo scope, device;
     private Text key;
-    private Label cache, warningLabel;
+    private Label cache, warningLabel; // NOSONAR widgets updated later by refresh and refreshWarnings
     Label gpu;
     private Map<String, String> env;
     private Composite root, builtinGroup, openaiGroup;
@@ -55,11 +55,10 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     private CTabItem engineTab, connectionTab;
     IndexingStatusPanel status;
     private String originalKey, indexingBaseline;
-    private String nativeProblem;
-    private Map<String, String> stored, effective;
+    private Map<String, String> stored;
     private SemanticSettings inherited;
     private org.osgi.service.prefs.Preferences preferences;
-    @FunctionalInterface interface KeyWriter { void write(String key) throws Exception; }
+    @FunctionalInterface interface KeyWriter { void write(String key) throws Exception; } // NOSONAR storage throws StorageException and IOException
     private KeyWriter keyWriter;
     // Asked when a save needs an EDT restart; null (widget tests) asks nothing.
     java.util.function.Consumer<String> restartPrompt;
@@ -100,9 +99,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         stored = SemanticPreferences.load(prefs);
         var settings = SemanticSettings.from(env, SemanticPreferences.explicit(stored));
         inherited = SemanticSettings.from(env);
-        effective = settings.environment();
+        var effective = settings.environment();
         var values = stored;
-        nativeProblem = problem;
         // Tabs; a provider's own tab exists only while that provider is selected.
         // CTabFolder, not the native TabFolder: the dark theme styles it (the native one paints white).
         tabs = new CTabFolder(root, SWT.BORDER | SWT.TOP);
@@ -113,9 +111,9 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         tab(text("generalTab"), generalPage).setToolTipText(text("generalTabTip"));
         tabs.setSelection(0);
         var provider = group(generalPage, "provider");
-        builtin = radio(provider, BUILTIN); builtin.setEnabled(nativeProblem.isEmpty());
+        builtin = radio(provider, BUILTIN); builtin.setEnabled(problem.isEmpty());
         openai = radio(provider, OPENAI); none = radio(provider, "none");
-        if (!nativeProblem.isEmpty()) { new Label(provider, SWT.WRAP).setText(nativeProblem); }
+        if (!problem.isEmpty()) { new Label(provider, SWT.WRAP).setText(problem); }
         switch (settings.providerKind()) {
             case OPENAI -> openai.setSelection(true);
             case "none" -> none.setSelection(true);
@@ -430,13 +428,13 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     String inheritedTip(String id, String hint, SemanticSettings validated) {
         String purpose = text(id + "Tip");
         if (hint == null || hint.isEmpty()) { return purpose; }
-        String key = SemanticPreferences.PREFIX + id;
+        String preferenceKey = SemanticPreferences.PREFIX + id;
         var values = validated.environment();
         boolean knownDimension = id.equals(OUTPUT_DIM) && java.util.stream.Stream.of(ProviderDescriptor.USER2, ProviderDescriptor.E5)
             .anyMatch(d -> d.model().equals(values.getOrDefault(SemanticPreferences.PREFIX + MODEL, ProviderDescriptor.USER2.model())));
-        String source = validated.sources().get(key);
-        boolean fromEnv = !knownDimension && hint.equals(values.get(key)) && source != null && !source.startsWith("plugin preference ");
-        return purpose + "\n\n" + (fromEnv ? text("inheritedFromEnv", key, hint) : text("inheritedDefault", hint));
+        String source = validated.sources().get(preferenceKey);
+        boolean fromEnv = !knownDimension && hint.equals(values.get(preferenceKey)) && source != null && !source.startsWith("plugin preference ");
+        return purpose + "\n\n" + (fromEnv ? text("inheritedFromEnv", preferenceKey, hint) : text("inheritedDefault", hint));
     }
     private void refresh() {
         var service = SemanticUi.service();
@@ -444,10 +442,10 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         var display = root.getDisplay();
         SemanticUi.async(root, () -> {
             try {
-                var status = service.cacheStatus();
+                var cacheStatus = service.cacheStatus();
                 display.asyncExec(() -> {
                     if (!cache.isDisposed()) {
-                        cache.setText(text("cacheSize", status.vectorBytes() / 1048576.0, status.registeredWorkspaces()));
+                        cache.setText(text("cacheSize", cacheStatus.vectorBytes() / 1048576.0, cacheStatus.registeredWorkspaces()));
                         cache.getParent().layout();
                     }
                 });

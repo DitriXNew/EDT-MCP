@@ -47,12 +47,12 @@ public final class SemanticSearchView extends ViewPart {
     private final Map<String, Image> images = new HashMap<>();
     private final Map<Source, Image> icons = new EnumMap<>(Source.class);
     private boolean denseRoute;
-    private java.util.List<Hit> results = java.util.List.of(), found = java.util.List.of();
+    private java.util.List<Hit> results = java.util.List.of(), found = java.util.List.of(); // NOSONAR read by listeners between searches
     private java.util.List<StatusWatcher.Row> status = java.util.List.of();
     private DebouncedQuery debounce;
     private Future<?> queryTask, previewTask;
     private long previewGeneration;
-    private boolean programmatic;
+    private boolean programmatic; // NOSONAR guard read by the query modify listener
     private volatile boolean disposed;
     private Location similarLocation;
     private ISelectionListener selectionListener;

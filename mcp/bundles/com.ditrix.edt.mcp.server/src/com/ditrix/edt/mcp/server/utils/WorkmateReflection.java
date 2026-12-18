@@ -37,7 +37,7 @@ final class WorkmateReflection
         }
     }
 
-    static Constructor<?> requireConstructor(Class<?> type, String displayName,
+    static Constructor<?> requireConstructor(Class<?> type, String displayName, // NOSONAR loaded reflectively, real type unknown at compile time
         Class<?>... parameterTypes) throws GatewayException
     {
         try
@@ -56,7 +56,7 @@ final class WorkmateReflection
         try
         {
             Field field = type.getDeclaredField(name);
-            field.setAccessible(true);
+            field.setAccessible(true); // NOSONAR Workmate exposes no public API for this state
             return field;
         }
         catch (NoSuchFieldException | RuntimeException e)
@@ -73,7 +73,7 @@ final class WorkmateReflection
         Field field = requirePublicField(type, name);
         try
         {
-            field.set(target, value);
+            field.set(target, value); // NOSONAR Workmate model classes are known only reflectively
         }
         catch (IllegalAccessException | IllegalArgumentException e)
         {

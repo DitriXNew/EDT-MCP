@@ -13,7 +13,7 @@ import org.apache.lucene.store.NIOFSDirectory;
 
 final class VectorCache {
     private static final String HEADER = "header";
-    private static final String S_0_1_9_0_9 = "0|[1-9][0-9]*";
+    private static final String S_0_1_9_0_9 = "0|[1-9]\\d*";
     private static final String REGISTRY = "registry";
     private static final String LAST_PRUNE = "last-prune";
 
@@ -412,7 +412,7 @@ final class VectorCache {
         // Import verification runs outside the cache lock; leave recent transfers alone.
         long cutoff = System.currentTimeMillis() - Duration.ofDays(1).toMillis();
         try (var paths = Files.list(root)) {
-            for (Path path : paths.filter(p -> p.getFileName().toString().matches("import-[0-9]+\\.tmp")).toList()) {
+            for (Path path : paths.filter(p -> p.getFileName().toString().matches("import-\\d+\\.tmp")).toList()) {
                 try {
                     if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
                         && Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toMillis() < cutoff) {
@@ -426,7 +426,7 @@ final class VectorCache {
     private static void cleanTemps(Path dir) throws IOException {
         if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) { return; }
         try (var paths = Files.list(dir)) {
-            for (Path p : paths.filter(p -> p.getFileName().toString().matches("write-[0-9]+\\.tmp")).toList()) {
+            for (Path p : paths.filter(p -> p.getFileName().toString().matches("write-\\d+\\.tmp")).toList()) {
                 Files.deleteIfExists(p);
             }
         }

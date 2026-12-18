@@ -146,7 +146,7 @@ public final class DcsSettingsPath
     }
 
     static String resolvedSettingsTypeError(EObject target, List<String> path,
-        String action, String type, String targetAddress)
+        String action, String type, String targetAddress) // NOSONAR DCS callers thread the address through; dropping it cascades
     {
         String renderedPath = path.isEmpty() ? "settings root" : String.join("/", path); //$NON-NLS-1$ //$NON-NLS-2$
         String actualType = DcsReadProjection.typeOf(target, target.eContainer());

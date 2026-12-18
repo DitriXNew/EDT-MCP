@@ -131,7 +131,7 @@ public final class ProfilingSupport
             try
             {
                 Field field = type.getDeclaredField("targets"); //$NON-NLS-1$
-                field.setAccessible(true);
+                field.setAccessible(true); // NOSONAR EDT keeps the session id only in a private map
                 if (!(field.get(service) instanceof Map<?, ?> targets)) { break; }
                 for (Map.Entry<?, ?> entry : new ArrayList<>(targets.entrySet()))
                 {
@@ -164,7 +164,7 @@ public final class ProfilingSupport
             try
             {
                 Field field = type.getDeclaredField("states"); //$NON-NLS-1$
-                field.setAccessible(true);
+                field.setAccessible(true); // NOSONAR EDT exposes no public API for the profiling state
                 if (!(field.get(service) instanceof Map<?, ?> states)) { return unknownState("not a map"); }
                 Object state = states.get(profile);
                 return state != null && "ENABLED".equals(String.valueOf(state)); //$NON-NLS-1$

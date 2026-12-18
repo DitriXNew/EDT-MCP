@@ -367,7 +367,7 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
 
     @Override public boolean supportsStartup() { return wmi.supported; }
 
-    public static StartupCoordinator.Started createDetached(List<String> command, Path workingDirectory) throws Exception
+    public static StartupCoordinator.Started createDetached(List<String> command, Path workingDirectory) throws IOException
     { return createDetached(command, workingDirectory, false, new WmiProbe()); }
 
     private static StartupCoordinator.Started createDetached(List<String> command, Path workingDirectory,

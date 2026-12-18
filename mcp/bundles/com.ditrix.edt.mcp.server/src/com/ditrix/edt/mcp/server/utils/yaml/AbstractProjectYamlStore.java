@@ -50,7 +50,7 @@ public abstract class AbstractProjectYamlStore<S> {
     protected abstract S copy(S storage);
     public abstract String dump(S storage);
 
-    protected boolean omitEmpty(S storage) {
+    protected boolean omitEmpty(S storage) { // NOSONAR overridable hook: subclasses inspect storage
         return false;
     }
 

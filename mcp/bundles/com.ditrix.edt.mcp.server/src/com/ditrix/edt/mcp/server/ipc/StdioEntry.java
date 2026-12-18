@@ -41,7 +41,7 @@ public final class StdioEntry
         }
         catch (Exception e)
         {
-            System.err.println("EDT MCP entry: " + String.valueOf(e.getMessage()).replace('\r', ' ').replace('\n', ' '));
+            System.err.println("EDT MCP entry: " + String.valueOf(e.getMessage()).replace('\r', ' ').replace('\n', ' ')); // NOSONAR stderr is the only log
             System.exit(1);
         }
     }

@@ -89,7 +89,7 @@ public class ExportSupport
     }
 
     /** Test seam: applies one access copy to staging. */
-    protected void copyAccess(String attribute, AccessCopy copy) throws IOException
+    protected void copyAccess(String attribute, AccessCopy copy) throws IOException // NOSONAR test seam: overrides read attribute
     {
         copy.run();
     }

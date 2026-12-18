@@ -90,6 +90,6 @@ final class StatusWatcher implements AutoCloseable {
     @Override public void close() {
         closed = true;
         if (!display.isDisposed()) { display.timerExec(-1, timer); }
-        if (registration != null) { try { registration.close(); } catch (Exception ignored) {} }
+        if (registration != null) { try { registration.close(); } catch (Exception ignored) { /* best effort: the watcher is closing anyway */ } }
     }
 }

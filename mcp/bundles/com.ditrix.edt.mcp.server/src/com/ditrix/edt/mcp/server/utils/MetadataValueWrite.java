@@ -18,7 +18,7 @@ final class MetadataValueWrite
     }
 
     static TypeChangeDefaults.Reset applyStyleValue(PreparedChange change, EObject target,
-        IBmTransaction tx)
+        IBmTransaction tx) // NOSONAR method-reference target of PreparedChange.Write
     {
         // Keep the style item's `type` consistent with the value it now holds (Color / Font),
         // then set the freshly-built (detached) mcore Value as its containment `value`.
