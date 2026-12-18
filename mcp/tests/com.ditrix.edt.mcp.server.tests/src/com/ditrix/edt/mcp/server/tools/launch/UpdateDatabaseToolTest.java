@@ -199,6 +199,33 @@ public class UpdateDatabaseToolTest
     }
 
     @Test
+    public void aRefusalNamesTheToolThatOwnsTheRunningUpdate() throws Exception
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        try (BackgroundJobs jobs = new BackgroundJobs(8, 2))
+        {
+            ApplicationUpdateJobs updates = new ApplicationUpdateJobs(jobs);
+            ApplicationUpdateJobs.Submission launch = updates.start(LaunchTool.NAME, "accepted", "project", "app", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                () -> {
+                    awaitJobRelease(release);
+                    return "{}"; //$NON-NLS-1$
+                }, List.of("project")); //$NON-NLS-1$
+            String refusal = new UpdateDatabaseTool(jobs, updates).startUpdateJob("project", "app", 0, () -> { //$NON-NLS-1$ //$NON-NLS-2$
+                throw new AssertionError("Duplicate update ran"); //$NON-NLS-1$
+            });
+            JsonObject json = JsonParser.parseString(refusal).getAsJsonObject();
+            assertFalse(refusal, json.get("success").getAsBoolean()); //$NON-NLS-1$
+            assertEquals(launch.job().getId(), json.get("jobId").getAsString()); //$NON-NLS-1$
+            assertTrue(refusal, refusal.contains("already has a running launch job '" + launch.job().getId() + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(refusal, refusal.contains("update_database job")); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+        }
+    }
+
+    @Test
     public void pendingUpdateCompletesWithOriginalFailureNotesAndRejectsDuplicate() throws Exception
     {
         CountDownLatch entered = new CountDownLatch(1);
@@ -221,6 +248,7 @@ public class UpdateDatabaseToolTest
             });
             assertFalse(JsonParser.parseString(duplicate).getAsJsonObject().get("success").getAsBoolean());
             assertTrue(duplicate.contains(jobId));
+            assertTrue(duplicate, duplicate.contains("already has a running update_database job '" + jobId + "'")); //$NON-NLS-1$ //$NON-NLS-2$
             assertEquals(BackgroundJobs.CancellationOutcome.ALREADY_COMMITTED,
                 jobs.cancel(jobId).getOutcome());
             assertEquals(BackgroundJobs.Status.RUNNING, jobs.get(jobId).getStatus());

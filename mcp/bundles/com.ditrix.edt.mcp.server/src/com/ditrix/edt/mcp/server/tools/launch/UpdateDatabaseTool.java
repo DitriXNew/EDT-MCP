@@ -902,9 +902,11 @@ public class UpdateDatabaseTool implements IMcpTool
             }
             if (!submission.admitted())
             {
+                // The running update may be a launch that loads the configuration first: name its own tool.
                 return ToolResult.error("Application '" + applicationId + "' already has a running " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "update_database job '" + submission.job().getId() //$NON-NLS-1$
-                    + "'. Poll get_job_status with that jobId; no second update was started.") //$NON-NLS-1$
+                    + submission.job().getOwningTool() + " job '" + submission.job().getId() //$NON-NLS-1$
+                    + "' that loads the configuration into the infobase. Poll get_job_status with that jobId; " //$NON-NLS-1$
+                    + "no second update was started.") //$NON-NLS-1$
                     .put(JOB_ID, submission.job().getId()).toJson();
             }
             JobSnapshot latest = BackgroundJobPolling.await(jobs, submission.job().getId(), waitSeconds);
