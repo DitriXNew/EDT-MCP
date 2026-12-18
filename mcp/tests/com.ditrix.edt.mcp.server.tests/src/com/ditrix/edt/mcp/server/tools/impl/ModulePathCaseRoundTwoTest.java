@@ -52,10 +52,6 @@ import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
-import org.eclipse.emf.common.util.BasicEList;
-import org.eclipse.emf.common.util.URI;
-import org.eclipse.emf.ecore.resource.Resource;
-import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.swt.widgets.Display;
 import org.junit.After;
 import org.junit.Before;
@@ -75,6 +71,7 @@ import com.ditrix.edt.mcp.server.utils.MethodReferenceValidator;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.RefusalsTestAccess;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
+import com.ditrix.edt.mcp.server.utils.MockLocations;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -417,80 +414,32 @@ public class ModulePathCaseRoundTwoTest
         String response = new ReadModuleSourceTool().execute(params(Map.of()));
         assertTrue(response, response.contains("module: " + CANONICAL + "\n"));
         assertFalse(response, response.contains(REQUEST));
-
-        // Displaying a canonical relative path must not redirect an absolute
-        // selector's model lookup to an identically named module in src/.
-        IFile alternative = tree.module("source/" + CANONICAL, "// alternate source root\n");
-        IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
-        when(root.findFilesForLocationURI(any(java.net.URI.class))).thenReturn(new IFile[] { alternative });
-        BmAwareResourceSetProvider provider = mock(BmAwareResourceSetProvider.class);
-        ResourceSet model = mock(ResourceSet.class);
-        Resource resource = mock(Resource.class);
-        when(resource.getContents()).thenReturn(new BasicEList<>());
-        when(model.getResource(any(URI.class), anyBoolean())).thenReturn(resource);
-        when(provider.get(tree.project)).thenReturn(model);
-        when(Activator.getDefault().getResourceSetProvider()).thenReturn(provider);
-        Map<String, String> absolute = params(Map.of());
-        absolute.put("modulePath", "C:/case550/Module.bsl");
-        String selected = new ReadModuleSourceTool().execute(absolute);
-        assertTrue(selected, selected.contains("// alternate source root"));
-        assertTrue(selected, selected.contains("module: " + CANONICAL + "\n"));
-        verify(model).getResource(URI.createPlatformResourceURI(
-            "/CaseFixture/source/" + CANONICAL, true), true);
     }
 
     @Test
-    public void absoluteSourceFooterReadsTheSelectedFilesBmModel() throws Exception
+    public void absoluteModulePathIsRefusedWithoutLoadingAnyModel() throws Exception
     {
-        IFile selected = tree.module("source/" + CANONICAL, "// selected foreign module\n");
-        IProject foreign = mock(IProject.class);
-        when(foreign.getName()).thenReturn("Foreign");
-        when(foreign.exists()).thenReturn(true);
-        when(foreign.isOpen()).thenReturn(true);
-        when(ResourcesPlugin.getWorkspace().getRoot().getProject("Foreign")).thenReturn(foreign);
-        when(selected.getProject()).thenReturn(foreign);
-        when(selected.getFullPath()).thenReturn(new Path("/Foreign/source/" + CANONICAL));
-        when(ResourcesPlugin.getWorkspace().getRoot().findFilesForLocationURI(any(java.net.URI.class)))
-            .thenReturn(new IFile[] {selected});
-        var managers = mock(com._1c.g5.v8.dt.core.platform.IBmModelManager.class);
-        when(Activator.getDefault().getBmModelManager()).thenReturn(managers);
-        AtomicReference<IProject> activeModel = new AtomicReference<>();
-        for (IProject project : new IProject[] {tree.project, foreign})
-        {
-            var bm = mock(com._1c.g5.v8.bm.integration.IBmModel.class);
-            when(managers.getModel(project)).thenReturn(bm);
-            when(bm.executeReadonlyTask(any())).thenAnswer(inv -> {
-                activeModel.set(project);
-                try { return ((com._1c.g5.v8.bm.integration.IBmTask<?>)inv.getArgument(0)).execute(null, null); }
-                finally { activeModel.set(null); }
-            });
-        }
+        tree.module("source/" + CANONICAL, "// selected foreign module\n");
         var provider = mock(BmAwareResourceSetProvider.class);
-        var set = mock(ResourceSet.class);
-        var resource = mock(Resource.class);
-        when(provider.get(foreign)).thenReturn(set);
         when(Activator.getDefault().getResourceSetProvider()).thenReturn(provider);
-        when(resource.getContents()).thenReturn(new BasicEList<>());
-        when(set.getResource(any(URI.class), anyBoolean())).thenAnswer(inv -> {
-            assertSame("The footer must use the selected file's model", foreign, activeModel.get());
-            return resource;
-        });
-        Map<String, String> arguments = params(Map.of());
-        arguments.put("modulePath", "C:/case550/foreign/Module.bsl");
-        // A path alone must not switch projects or load the foreign model.
-        String refused = new ReadModuleSourceTool().execute(arguments);
-        JsonObject error = JsonParser.parseString(refused).getAsJsonObject();
-        assertFalse(refused, error.get("success").getAsBoolean());
-        assertEquals("Module 'C:/case550/foreign/Module.bsl' not found in this project. Use list_modules.",
-            error.get("error").getAsString());
-        assertFalse(refused, refused.contains("// selected foreign module"));
-        verify(set, org.mockito.Mockito.never()).getResource(any(URI.class), anyBoolean());
-
-        // With the owning project explicitly selected, the footer still uses its BM read.
-        arguments.put("projectName", "Foreign");
-        String response = new ReadModuleSourceTool().execute(arguments);
-        assertTrue(response, response.contains("// selected foreign module"));
-        verify(set).getResource(URI.createPlatformResourceURI("/Foreign/source/" + CANONICAL, true), true);
+        for (String project : new String[] {null, "Foreign"})
+        {
+            Map<String, String> arguments = params(Map.of());
+            arguments.put("modulePath", "C:/case550/foreign/Module.bsl");
+            if (project != null)
+            {
+                arguments.put("projectName", project);
+            }
+            String refused = new ReadModuleSourceTool().execute(arguments);
+            JsonObject error = JsonParser.parseString(refused).getAsJsonObject();
+            assertFalse(refused, error.get("success").getAsBoolean());
+            assertTrue(refused, error.get("error").getAsString().contains("'C:/case550/foreign/Module.bsl'"));
+            assertTrue(refused, error.get("error").getAsString().contains("list_modules"));
+            assertFalse(refused, refused.contains("// selected foreign module"));
+        }
+        org.mockito.Mockito.verifyZeroInteractions(provider);
+        verify(ResourcesPlugin.getWorkspace().getRoot(), org.mockito.Mockito.never())
+            .findFilesForLocationURI(any(java.net.URI.class));
     }
 
     @Test
@@ -608,7 +557,7 @@ public class ModulePathCaseRoundTwoTest
     /** Resource handles are case sensitive even when the host filesystem is not. */
     private static final class Tree
     {
-        final IProject project = mock(IProject.class);
+        final IProject project = MockLocations.stub(mock(IProject.class));
         final Map<String, IFolder> folders = new HashMap<>();
         final Map<String, IFile> files = new HashMap<>();
         final Map<IFile, AtomicReference<byte[]>> contents = new HashMap<>();
@@ -638,7 +587,7 @@ public class ModulePathCaseRoundTwoTest
             if (folders.containsKey(path)) { return folders.get(path); }
             IPath relative = new Path(path);
             IContainer parent = relative.segmentCount() == 1 ? project : folder(relative.removeLastSegments(1).toString());
-            IFolder folder = mock(IFolder.class);
+            IFolder folder = MockLocations.stub(mock(IFolder.class));
             when(folder.getName()).thenReturn(relative.lastSegment());
             when(folder.getType()).thenReturn(IResource.FOLDER);
             when(folder.exists()).thenReturn(true);
@@ -655,7 +604,7 @@ public class ModulePathCaseRoundTwoTest
         {
             if (files.containsKey(path)) { return files.get(path); }
             IPath relative = new Path(path);
-            IFile file = mock(IFile.class);
+            IFile file = MockLocations.stub(mock(IFile.class));
             AtomicReference<byte[]> bytes = new AtomicReference<>();
             when(file.getName()).thenReturn(relative.lastSegment());
             when(file.getCharset()).thenReturn("UTF-8");

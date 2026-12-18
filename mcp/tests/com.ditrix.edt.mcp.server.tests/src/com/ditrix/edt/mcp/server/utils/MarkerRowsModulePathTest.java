@@ -500,7 +500,7 @@ public class MarkerRowsModulePathTest
         when(project.members()).thenReturn(new IResource[0]);
         for (String modulePath : modulePaths)
         {
-            IFile file = mock(IFile.class);
+            IFile file = MockLocations.stub(mock(IFile.class));
             when(file.exists()).thenReturn(true);
             when(file.getProjectRelativePath()).thenReturn(new Path("src/" + modulePath)); //$NON-NLS-1$
             when(file.getFullPath()).thenReturn(new Path("/" + name + "/src/" + modulePath)); //$NON-NLS-1$ //$NON-NLS-2$
@@ -511,7 +511,7 @@ public class MarkerRowsModulePathTest
 
     private static IProject project(String name, boolean exists)
     {
-        IProject project = mock(IProject.class);
+        IProject project = MockLocations.stub(mock(IProject.class), "/" + name); //$NON-NLS-1$
         when(project.getName()).thenReturn(name);
         when(project.exists()).thenReturn(exists);
         when(project.isOpen()).thenReturn(exists);

@@ -111,4 +111,20 @@ public class GetTemplateScreenshotToolTest
         String result = new GetTemplateScreenshotTool().execute(params);
         assertTrue(result.contains("templatePath is required")); //$NON-NLS-1$
     }
+
+    @Test
+    public void testTemplatePathPartsMustBeNamesNotPaths()
+    {
+        for (String bad : new String[] { "CommonTemplate.../../x", "CommonTemplate.a/b", "Catalog.P.Template.C:x", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "CommonTemplate..", "CommonTemplate.a\\b" }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("templatePath", bad); //$NON-NLS-1$
+            String result = new GetTemplateScreenshotTool().execute(params);
+            assertTrue(result, result.contains("is not a template FQN")); //$NON-NLS-1$
+            String fileName = new GetTemplateScreenshotTool().getResultFileName(params);
+            assertTrue(fileName, fileName.matches("[^/\\\\:]+\\.png")); //$NON-NLS-1$
+        }
+    }
 }

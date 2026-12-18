@@ -34,6 +34,7 @@ import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
+import com.ditrix.edt.mcp.server.utils.MockLocations;
 
 /**
  * Tests for {@link GoToDefinitionTool}.
@@ -248,8 +249,8 @@ public class GoToDefinitionToolTest
 
     private static IProject projectWithSource(String name, String path, String source) throws Exception
     {
-        IProject project = mock(IProject.class);
-        IFile file = mock(IFile.class);
+        IProject project = MockLocations.stub(mock(IProject.class), "/" + name);
+        IFile file = MockLocations.stub(mock(IFile.class), "/" + name + "/src/" + path);
         when(project.getName()).thenReturn(name);
         when(project.getFile(new Path("src/" + path))).thenReturn(file);
         when(file.exists()).thenReturn(true);
@@ -259,7 +260,7 @@ public class GoToDefinitionToolTest
     }
 
     @Test
-    public void anUnmappedAbsoluteModulePathIsAnActionableError() throws Exception
+    public void anAbsoluteModulePathIsRefusedByItsSpellingBeforeAnyLookup() throws Exception
     {
         String path = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"),
             "Unmapped-" + java.util.UUID.randomUUID() + ".bsl").toAbsolutePath().toString();
@@ -267,13 +268,21 @@ public class GoToDefinitionToolTest
             org.eclipse.core.resources.IProject.class, String.class, String.class, String.class,
             boolean.class, String.class);
         resolve.setAccessible(true);
-        String result = (String)resolve.invoke(new GoToDefinitionTool((p, module) -> null),
-            null, "P", path, "Missing", false, null);
-        var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
-        assertFalse(error.get("success").getAsBoolean());
-        String message = error.get("error").getAsString();
-        assertTrue(message, message.contains(path));
-        assertTrue(message, message.contains("list_modules"));
+        IProject project = mock(IProject.class);
+        try
+        {
+            resolve.invoke(new GoToDefinitionTool((p, module) -> null), project, "P", path, "Missing", false, null);
+            org.junit.Assert.fail("an absolute modulePath must be refused");
+        }
+        catch (java.lang.reflect.InvocationTargetException e)
+        {
+            assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof IllegalArgumentException);
+            String message = e.getCause().getMessage();
+            assertTrue(message, message.contains(path));
+            assertTrue(message, message.contains("must be relative"));
+            assertTrue(message, message.contains("list_modules"));
+        }
+        org.mockito.Mockito.verifyZeroInteractions(project);
     }
 
     @Test
@@ -282,8 +291,9 @@ public class GoToDefinitionToolTest
         var module = com._1c.g5.v8.dt.bsl.model.BslFactory.eINSTANCE.createModule();
         var sibling = com._1c.g5.v8.dt.bsl.model.BslFactory.eINSTANCE.createProcedure();
         sibling.setName("AvailableSibling"); module.getMethods().add(sibling);
-        var project = org.mockito.Mockito.mock(org.eclipse.core.resources.IProject.class);
-        var file = org.mockito.Mockito.mock(org.eclipse.core.resources.IFile.class);
+        var project = MockLocations.stub(org.mockito.Mockito.mock(org.eclipse.core.resources.IProject.class), "/P");
+        var file = MockLocations.stub(org.mockito.Mockito.mock(org.eclipse.core.resources.IFile.class),
+            "/P/src/CommonModules/Calc/Module.bsl");
         org.mockito.Mockito.when(project.getFile(new org.eclipse.core.runtime.Path("src/CommonModules/Calc/Module.bsl")))
             .thenReturn(file);
         org.mockito.Mockito.when(file.exists()).thenReturn(true);

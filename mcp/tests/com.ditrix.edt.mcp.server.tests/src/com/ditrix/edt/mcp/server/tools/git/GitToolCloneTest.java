@@ -27,10 +27,12 @@ import java.util.stream.Stream;
 
 import org.junit.After;
 import org.junit.Assume;
+import org.junit.Rule;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.tools.git.GitCommand.CommandRejectedException;
 import com.ditrix.edt.mcp.server.tools.impl.GitTool;
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.git.GitCloneStaging;
@@ -47,6 +49,9 @@ import com.google.gson.JsonParser;
 public class GitToolCloneTest
 {
     private static final String URL = "https://example.com/team/repo.git"; //$NON-NLS-1$
+
+    @Rule
+    public final AllowedRootsFixture roots = new AllowedRootsFixture();
 
     private final List<Path> folders = new ArrayList<>();
 

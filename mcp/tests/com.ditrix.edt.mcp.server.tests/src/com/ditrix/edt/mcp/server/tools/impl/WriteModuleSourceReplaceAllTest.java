@@ -57,6 +57,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
+import com.ditrix.edt.mcp.server.utils.MockLocations;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
@@ -677,7 +678,7 @@ public class WriteModuleSourceReplaceAllTest
     /** An in-memory resource tree (from {@link ModulePathCaseRoundTwoTest}): files keep the exact bytes written. */
     private static final class Tree
     {
-        final IProject project = mock(IProject.class);
+        final IProject project = MockLocations.stub(mock(IProject.class));
         final IWorkspace workspace;
         final IProjectDescription description = mock(IProjectDescription.class);
         final Map<String, IFolder> folders = new HashMap<>();
@@ -711,7 +712,7 @@ public class WriteModuleSourceReplaceAllTest
             if (folders.containsKey(path)) { return folders.get(path); }
             IPath relative = new Path(path);
             IContainer parent = relative.segmentCount() == 1 ? project : folder(relative.removeLastSegments(1).toString());
-            IFolder folder = mock(IFolder.class);
+            IFolder folder = MockLocations.stub(mock(IFolder.class));
             when(folder.getName()).thenReturn(relative.lastSegment());
             when(folder.getType()).thenReturn(IResource.FOLDER);
             when(folder.exists()).thenReturn(true);
@@ -728,7 +729,7 @@ public class WriteModuleSourceReplaceAllTest
         {
             if (files.containsKey(path)) { return files.get(path); }
             IPath relative = new Path(path);
-            IFile file = mock(IFile.class);
+            IFile file = MockLocations.stub(mock(IFile.class));
             AtomicReference<byte[]> bytes = new AtomicReference<>();
             when(file.getName()).thenReturn(relative.lastSegment());
             when(file.getCharset()).thenReturn("UTF-8"); //$NON-NLS-1$

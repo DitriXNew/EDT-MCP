@@ -355,4 +355,18 @@ public class MetadataPathResolverTest
             MetadataPathResolver.resolveTopObjectMdoPath("Подсистема.Родитель.Подсистема.Дочь"));
     }
 
+    @Test
+    public void testNamesThatAreNotSingleSegmentsResolveToNothing()
+    {
+        for (String fqn : new String[] { "Catalog.../../x.Forms.F", "Catalog.P.Forms.a/b", "Catalog.P.Forms.a\\b", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "Catalog.C:x.Forms.F", "CommonForm.a/../../b", "Catalog.P.Forms..", "CommonForm.F\u0000" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            assertNull(fqn, MetadataPathResolver.resolveFormFilePath(fqn));
+            assertNull(fqn, MetadataPathResolver.resolveFormModulePath(fqn));
+        }
+        for (String fqn : new String[] { "Catalog.a/b", "Catalog.C:x", "Catalog...", "Catalog.a\\b" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            assertNull(fqn, MetadataPathResolver.resolveTopObjectMdoPath(fqn));
+        }
+    }
 }

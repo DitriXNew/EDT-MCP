@@ -888,8 +888,8 @@ public class BslModuleUtilsTest
     @Test
     public void testResolveModuleFileUsesSrcWhenPresent()
     {
-        IProject project = mock(IProject.class);
-        IFile srcFile = mock(IFile.class);
+        IProject project = MockLocations.stub(mock(IProject.class), "/P"); //$NON-NLS-1$
+        IFile srcFile = MockLocations.stub(mock(IFile.class), "/P/src/CommonModules/Foo/Module.bsl"); //$NON-NLS-1$
         when(project.getFile(any(IPath.class))).thenReturn(srcFile);
         when(srcFile.exists()).thenReturn(true);
 
@@ -901,15 +901,15 @@ public class BslModuleUtilsTest
     @Test
     public void testResolveModuleFileFallsBackToOtherTopLevelFolder() throws Exception
     {
-        IProject project = mock(IProject.class);
-        IFile srcFile = mock(IFile.class);
+        IProject project = MockLocations.stub(mock(IProject.class), "/P"); //$NON-NLS-1$
+        IFile srcFile = MockLocations.stub(mock(IFile.class), "/P/src/CommonModules/Foo/Module.bsl"); //$NON-NLS-1$
         when(project.getFile(any(IPath.class))).thenReturn(srcFile);
         when(srcFile.exists()).thenReturn(false);
 
         IFolder otherFolder = mock(IFolder.class);
         when(otherFolder.getType()).thenReturn(IResource.FOLDER);
         when(otherFolder.getName()).thenReturn("source"); //$NON-NLS-1$
-        IFile candidate = mock(IFile.class);
+        IFile candidate = MockLocations.stub(mock(IFile.class), "/P/source/CommonModules/Foo/Module.bsl"); //$NON-NLS-1$
         when(otherFolder.getFile(any(IPath.class))).thenReturn(candidate);
         when(candidate.exists()).thenReturn(true);
         when(project.members()).thenReturn(new IResource[] {otherFolder});
@@ -922,8 +922,8 @@ public class BslModuleUtilsTest
     @Test
     public void testResolveModuleFileReturnsSrcHandleWhenNotFoundAnywhere() throws Exception
     {
-        IProject project = mock(IProject.class);
-        IFile srcFile = mock(IFile.class);
+        IProject project = MockLocations.stub(mock(IProject.class), "/P"); //$NON-NLS-1$
+        IFile srcFile = MockLocations.stub(mock(IFile.class), "/P/src/CommonModules/Foo/Module.bsl"); //$NON-NLS-1$
         when(project.getFile(any(IPath.class))).thenReturn(srcFile);
         when(srcFile.exists()).thenReturn(false);
         when(project.members()).thenReturn(new IResource[0]);
@@ -931,6 +931,26 @@ public class BslModuleUtilsTest
         IFile result = BslModuleFiles.resolveModuleFile(project, "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$
 
         assertSame("must return the conventional src/ handle when nothing matches", srcFile, result); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testResolveModuleFileRefusesAFileWhoseLocationCannotBeVerified()
+    {
+        // No local location (a non-local file system or an unreadable description): fail closed.
+        IProject project = MockLocations.stub(mock(IProject.class), "/P"); //$NON-NLS-1$
+        IFile srcFile = mock(IFile.class);
+        when(project.getFile(any(IPath.class))).thenReturn(srcFile);
+        when(srcFile.exists()).thenReturn(true);
+        when(project.getName()).thenReturn("P"); //$NON-NLS-1$
+        try
+        {
+            BslModuleFiles.resolveModuleFile(project, "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$
+            org.junit.Assert.fail("a file whose location cannot be verified must be refused"); //$NON-NLS-1$
+        }
+        catch (IllegalArgumentException expected)
+        {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("resolves outside project 'P'")); //$NON-NLS-1$
+        }
     }
 
     @Test
@@ -947,23 +967,20 @@ public class BslModuleUtilsTest
     }
 
     @Test
-    public void testResolveModuleFileAbsolutePathNotInWorkspaceIsNull()
+    public void testResolveModuleFileRefusesAbsolutePathsEvenWithoutAProject()
     {
-        // an absolute path takes the workspace-lookup branch; a path that maps to no
-        // workspace file yields an empty result array → null (no project access needed)
-        IFile result = BslModuleFiles.resolveModuleFile(
-            null, "C:\\nonexistent\\path\\does\\not\\exist\\Module.bsl"); //$NON-NLS-1$
-        assertNull(result);
-    }
-
-    @Test
-    public void testResolveModuleFileAbsolutePathWithNullProjectIsNull()
-    {
-        // the absolute-path branch is taken BEFORE the project null-check, so a null
-        // project is tolerated when the path is absolute
-        IFile result = BslModuleFiles.resolveModuleFile(
-            null, "/var/tmp/missing/Module.bsl"); //$NON-NLS-1$
-        assertNull(result);
+        for (String path : new String[] {"C:\\nonexistent\\Module.bsl", "/var/tmp/missing/Module.bsl"}) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            try
+            {
+                BslModuleFiles.resolveModuleFile(null, path);
+                org.junit.Assert.fail(path);
+            }
+            catch (IllegalArgumentException expected)
+            {
+                assertTrue(Refusals.messageOf(expected), Refusals.messageOf(expected).contains(path));
+            }
+        }
     }
 
     @Test
@@ -1390,12 +1407,11 @@ public class BslModuleUtilsTest
         assertTrue("the space must be escaped: " + uri, uri.toString().contains("My%20Project")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    @Test
-    public void testLoadModuleOfAnAbsolutePathOutsideTheWorkspaceIsNull()
+    @Test(expected = IllegalArgumentException.class)
+    public void testLoadModuleOfAnAbsolutePathIsRefused()
     {
-        // The resolver finds nothing for this absolute path, so there is no file to load - the
-        // load answers null instead of fabricating <project>/src/<absolute path>.
-        assertNull(BslModuleModels.loadModule((IProject) null, "C:\\nonexistent\\path\\Module.bsl")); //$NON-NLS-1$
+        // An absolute path is refused by its spelling instead of being looked up in the workspace.
+        BslModuleModels.loadModule((IProject) null, "C:\\nonexistent\\path\\Module.bsl"); //$NON-NLS-1$
     }
 
     // ========== isExportDeclaration ==========
@@ -1563,15 +1579,22 @@ public class BslModuleUtilsTest
     }
 
     @Test
-    public void absoluteLookupIsScopedEvenWhenTheFirstMatchBelongsToAnotherProject()
+    public void absoluteAndNetworkPathsAreRefusedBeforeAnyProjectLookup()
     {
         IProject project = mock(IProject.class);
-        IFile foreign = mock(IFile.class);
-        when(foreign.getProject()).thenReturn(mock(IProject.class));
-        IFile own = mock(IFile.class);
-        when(own.getProject()).thenReturn(project);
-        assertNull(BslModuleFiles.moduleInProject(project, new IFile[] {foreign}));
-        assertSame(own, BslModuleFiles.moduleInProject(project, new IFile[] {foreign, own}));
-        assertSame(foreign, BslModuleFiles.moduleInProject(null, new IFile[] {foreign}));
+        for (String path : new String[] {"C:/case550/Module.bsl", "\\\\192.0.2.1\\share\\Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+            "CommonModules/Calc/Module.bsl:extra.bsl"}) //$NON-NLS-1$
+        {
+            try
+            {
+                BslModuleFiles.resolveModuleFile(project, path);
+                org.junit.Assert.fail(path);
+            }
+            catch (IllegalArgumentException expected)
+            {
+                assertTrue(Refusals.messageOf(expected), Refusals.messageOf(expected).contains("list_modules")); //$NON-NLS-1$
+            }
+        }
+        org.mockito.Mockito.verifyZeroInteractions(project);
     }
 }

@@ -460,24 +460,27 @@ public class ReadModuleSourceToolTest
     }
 
     @Test
-    public void absoluteLookupReadsOnlyTheRequestedProject() throws Exception
+    public void modulePathIsReadOnlyRelativeToTheRequestedProject() throws Exception
     {
         try (var own = SearchFixtureProject.create(); var other = SearchFixtureProject.create())
         {
             var tool = new ReadModuleSourceTool();
             for (String name : List.of("Calc", "\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435"))
             {
-                String module = "src/CommonModules/" + name + "/Module.bsl";
+                String relative = "CommonModules/" + name + "/Module.bsl";
+                String module = "src/" + relative;
                 String local = own.file(module, "LocalMarker").getLocation().toOSString();
                 String foreign = other.file(module, "ForeignMarker").getLocation().toOSString();
-                String success = tool.execute(Map.of("projectName", own.name(), "modulePath", local));
+                String success = tool.execute(Map.of("projectName", own.name(), "modulePath", relative));
                 assertTrue(success, success.contains("LocalMarker"));
-                for (String path : List.of(foreign, foreign + ".missing.bsl", "../" + module, "Configuration.mdo"))
+                for (String path : List.of(local, foreign, foreign + ".missing.bsl", "../" + module,
+                    "../" + other.name() + "/" + module, "Configuration.mdo"))
                 {
                     String result = tool.execute(Map.of("projectName", own.name(), "modulePath", path));
                     assertTrue(result, result.contains("\"success\":false"));
                     assertTrue(result, result.contains("list_modules"));
                     assertFalse(result, result.contains("ForeignMarker"));
+                    assertFalse(result, result.contains("LocalMarker"));
                 }
             }
         }
