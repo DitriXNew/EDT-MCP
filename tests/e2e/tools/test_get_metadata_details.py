@@ -319,7 +319,9 @@ _FOUR_SPELLINGS = (
 
 
 def _main_heading(text):
-    return next((line for line in text.splitlines() if line.startswith("## ")), None)
+    # The object's own heading: the first one after the report title (a form renders "# Form Structure: ...").
+    headings = [line for line in text.splitlines() if line.startswith("#")]
+    return headings[1] if len(headings) > 1 else None
 
 
 @e2e_test(tool="get_metadata_details", kind="read")
