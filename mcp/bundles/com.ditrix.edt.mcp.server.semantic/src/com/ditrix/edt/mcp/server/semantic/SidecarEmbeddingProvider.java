@@ -28,7 +28,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     private static final long BREAKER_WINDOW = Duration.ofMinutes(5).toMillis();
     private final List<String> command;
     private final SidecarStore sidecarStore;
-    private final String device;
+    private final String configuredDevice;
     private final int gpuBatch;
     // Halved after each DirectML inference failure, for the rest of the EDT session; guarded by the bulk lock.
     private final AtomicInteger bulkBatch = new AtomicInteger();
@@ -103,7 +103,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         int intraThreads, Duration idle, Consumer<String> log, Consumer<String> launchLog, LongSupplier clock,
         LongSupplier nanoClock, SidecarStore sidecarStore, String device, int gpuBatch, Duration bulkRequestTimeout) throws IOException {
         this.bulkRequestTimeout = bulkRequestTimeout;
-        this.sidecarStore = sidecarStore; this.device = device; this.gpuBatch = gpuBatch; this.bulkBatch.set(gpuBatch);
+        this.sidecarStore = sidecarStore; this.configuredDevice = device; this.gpuBatch = gpuBatch; this.bulkBatch.set(gpuBatch);
         this.nanoClock = nanoClock;
         this.command = List.copyOf(command); this.windows = windows; this.store = store;
         this.sessions = sessions; this.intraThreads = intraThreads; this.idle = idle; this.log = log; this.launchLog = launchLog; this.clock = clock;
@@ -561,7 +561,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             || e instanceof SidecarProtocol.RemoteError remote && "embed_failed".equals(remote.code());
         // A validated DirectML session first retries with a smaller batch: memory pressure fails large batches.
         boolean shrink = inferring && slot == bulk && slot.directML && bulkBatch.get() > 1 && inference;
-        boolean fallback = !shrink && slot == bulk && (slot.directML || slot.autoConfiguring) && "auto".equals(device) && inference;
+        boolean fallback = !shrink && slot == bulk && (slot.directML || slot.autoConfiguring) && "auto".equals(configuredDevice) && inference;
         boolean failedOnDirectML = slot.directML; // close() resets it
         slot.close();
         if (slot == query) { querySlow = ""; }
@@ -600,7 +600,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         var resident = slot.process.get();
         if (resident != null && resident.alive()) { return resident; }
         if (resident != null) {
-            boolean fallback = slot == bulk && slot.directML && "auto".equals(device);
+            boolean fallback = slot == bulk && slot.directML && "auto".equals(configuredDevice);
             slot.close();
             // Speculation exempts its own launch failure, not the crash of
             // an already resident process discovered by that launch.
@@ -616,7 +616,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         slot.process.set(spawn(stop, forQuery ? QUERY_2 : "bulk", trigger));
         int pool = forQuery ? 1 : sessions;
         int threads = forQuery ? Math.min(2, Runtime.getRuntime().availableProcessors()) : intraThreads;
-        String requested = forQuery || !runtimeFallback.isEmpty() ? "cpu" : device;
+        String requested = forQuery || !runtimeFallback.isEmpty() ? "cpu" : configuredDevice;
         int batch = "cpu".equals(requested) ? 1 : bulkBatch.get();
         // Until validated, auto may be running DirectML: its crash or timeout is a fallback, not a strike.
         slot.autoConfiguring = slot == bulk && windows && "auto".equals(requested);
@@ -661,7 +661,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             launchLog.accept(String.format(Locale.ROOT, "DirectML/CPU canary min cosine %.9f", min));
             if (min < EmbeddingProvider.CANARY_COSINE) {
                 String reason = String.format(Locale.ROOT, "DirectML vectors deviate from CPU (cosine %.9f)", min);
-                if (!"auto".equals(device)) {
+                if (!"auto".equals(configuredDevice)) {
                     bulkRefusal = reason + "; set device=auto or cpu";
                     throw new BulkRefused(bulkRefusal);
                 }

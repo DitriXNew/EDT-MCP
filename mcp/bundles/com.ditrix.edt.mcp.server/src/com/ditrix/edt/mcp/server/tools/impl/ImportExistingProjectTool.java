@@ -90,6 +90,9 @@ public class ImportExistingProjectTool implements IMcpTool
     private static final String KEY_STATUS = "status"; //$NON-NLS-1$
     private static final String KEY_PROJECT_REGISTERED = "projectRegistered"; //$NON-NLS-1$
 
+    /** Opening of the answers that name the project. */
+    private static final String PROJECT_QUOTE = "Project '"; //$NON-NLS-1$
+
     /** What cancel_job does to this tool's job, shown in its preview. */
     static final String CANCEL_PREVIEW = "Cancelling before the project is registered leaves the workspace " //$NON-NLS-1$
         + "unchanged. Once it is registered, cancel_job stops only this job's wait for EDT to start it: the " //$NON-NLS-1$
@@ -554,7 +557,7 @@ public class ImportExistingProjectTool implements IMcpTool
             }
             if (state.get() == BEFORE_REGISTRATION)
             {
-                return CommittedCancellation.notStopped("Project '" + request.folder.name() //$NON-NLS-1$
+                return CommittedCancellation.notStopped(PROJECT_QUOTE + request.folder.name()
                     + "' is being registered right now, which cannot be recalled. Poll get_job_status; once it " //$NON-NLS-1$
                     + "reports the project registered, cancel_job stops the wait for its start."); //$NON-NLS-1$
             }
@@ -587,10 +590,10 @@ public class ImportExistingProjectTool implements IMcpTool
                 {
                     return null; // the same project, closed: registering it again just opens it
                 }
-                return ToolResult.error("Project '" + name + "' is already imported from " + folder.path() //$NON-NLS-1$ //$NON-NLS-2$
+                return ToolResult.error(PROJECT_QUOTE + name + "' is already imported from " + folder.path() //$NON-NLS-1$
                     + " (" + stateOf(existing, lifecycle) + "). Nothing to do; do not import it again.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            String exact = "Project '" + name + "' already exists in the workspace" //$NON-NLS-1$ //$NON-NLS-2$
+            String exact = PROJECT_QUOTE + name + "' already exists in the workspace" //$NON-NLS-1$
                 + (existing.getLocation() == null ? "" : ", located at " + existing.getLocation().toOSString()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + ", so " + folder.path() + " cannot be imported under the same name. " + NO_RENAME_ADVICE; //$NON-NLS-1$ //$NON-NLS-2$
             return ToolResult.error(ImportConfigurationFromXmlTool.existingProjectMessage(name, existing, exact,
@@ -702,7 +705,7 @@ public class ImportExistingProjectTool implements IMcpTool
     {
         FrontMatter fm = FrontMatter.create()
             .put("tool", NAME) //$NON-NLS-1$
-            .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
+            .put(KEY_STATUS, "success") //$NON-NLS-1$
             .put(McpKeys.PROJECT, folder.name())
             .put(KEY_LOCATION, folder.path().toString())
             .put(KEY_KIND, folder.kind().label());

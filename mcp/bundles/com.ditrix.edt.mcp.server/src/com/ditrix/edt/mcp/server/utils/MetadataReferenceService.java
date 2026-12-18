@@ -222,7 +222,7 @@ public class MetadataReferenceService
         {
             return "Cannot resolve objectFqn '" + objectFqn + "'. " + unknownType + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
-        if (objectFqn.split("\\.").length > 2) //$NON-NLS-1$
+        if (objectFqn.split("\\.").length > 2) //$NON-NLS-1$ // NOSONAR objectFqn is never null (a required argument)
         {
             return "Object not found: " + objectFqn + ". " //$NON-NLS-1$ //$NON-NLS-2$
                 + "find_references only supports top-level metadata objects " //$NON-NLS-1$

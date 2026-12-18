@@ -238,12 +238,12 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
     {
         if (module == null || !BslMethodRecovery.isParseUnverified(module.eResource()))
         {
-            return null;
+            return null; // NOSONAR null (not empty) means keep the model's methods
         }
         BslMethodRecovery.TextScan text = BslMethodRecovery.scan(lines);
         if (!text.addressable())
         {
-            return null;
+            return null; // NOSONAR null (not empty) means keep the model's methods
         }
         List<Method> models = new ArrayList<>(module.allMethods());
         List<SourceMethod> methods = new ArrayList<>();

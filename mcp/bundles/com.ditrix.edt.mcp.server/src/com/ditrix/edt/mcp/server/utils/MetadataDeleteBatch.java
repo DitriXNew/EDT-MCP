@@ -25,6 +25,7 @@ import com.google.gson.JsonParser;
 public final class MetadataDeleteBatch
 {
     private static final String FORCE = "force";
+    private static final String CONFIRM = "confirm"; //$NON-NLS-1$
     private static final String UNSUPPORTED_BATCH = "unsupportedBatch";
     private static final String OPERATION_INDEX = "operationIndex";
     private static final String REASON = "reason";
@@ -36,7 +37,7 @@ public final class MetadataDeleteBatch
     public static final int MAX_OPERATIONS = 100;
     /** The argument that runs a delete as a background job without a readiness wait (#1080). */
     public static final String JOB_BY_DEFAULT_WHEN = "confirm=true"; //$NON-NLS-1$
-    private static final Set<String> KEYS = Set.of("projectName", OPERATIONS, ATOMIC, "confirm", FORCE, WriteReadinessWait.KEY,
+    private static final Set<String> KEYS = Set.of("projectName", OPERATIONS, ATOMIC, CONFIRM, FORCE, WriteReadinessWait.KEY,
         WriteReadinessWait.KEY_WAIT_SECONDS);
 
     public final List<Operation> deletions = new ArrayList<>();
@@ -78,7 +79,7 @@ public final class MetadataDeleteBatch
         {
             batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "Provide a non-empty projectName.");
         }
-        for (String key : List.of(ATOMIC, "confirm", FORCE))
+        for (String key : List.of(ATOMIC, CONFIRM, FORCE))
         {
             if (params.containsKey(key) && !"true".equals(params.get(key)) && !"false".equals(params.get(key)))
             {
@@ -92,7 +93,7 @@ public final class MetadataDeleteBatch
         }
         String waitSecondsError = WriteReadinessWait.waitSecondsInvalidMessage(params,
             MetadataCascadeBudget.MAX_READY_WAIT_SECONDS, JOB_BY_DEFAULT_WHEN,
-            JsonUtils.extractBooleanArgument(params, "confirm", false)); //$NON-NLS-1$
+            JsonUtils.extractBooleanArgument(params, CONFIRM, false));
         if (waitError == null && waitSecondsError != null)
         {
             batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, waitSecondsError);

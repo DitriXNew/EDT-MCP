@@ -581,7 +581,7 @@ public final class ExchangePlanContentWriter
             return ToolResult.error("Cannot resolve content entry '" + fqn + "'. " + unknownType + ".").toJson(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         String norm = MetadataTypeUtils.normalizeFqn(fqn);
-        String[] parts = norm.split("\\."); //$NON-NLS-1$
+        String[] parts = norm.split("\\."); //$NON-NLS-1$ // NOSONAR fqn is never null here (planEntry refuses an empty one)
         String suggestion = ""; //$NON-NLS-1$
         if (parts.length >= 2)
         {

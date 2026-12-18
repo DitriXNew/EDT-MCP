@@ -44,7 +44,7 @@ final class YaxunitRunKey
     {
         try
         {
-            MessageDigest md = MessageDigest.getInstance("SHA-1"); //$NON-NLS-1$
+            MessageDigest md = MessageDigest.getInstance("SHA-1"); //$NON-NLS-1$ // NOSONAR not a security use: a stable run and report-directory key
             byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder();
             for (byte b : digest)
@@ -257,7 +257,7 @@ final class YaxunitRunKey
     {
         try
         {
-            MessageDigest md = MessageDigest.getInstance("SHA-1"); //$NON-NLS-1$
+            MessageDigest md = MessageDigest.getInstance("SHA-1"); //$NON-NLS-1$ // NOSONAR not a security use: a stable run and report-directory key
             byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder();
             for (int i = 0; i < 6 && i < digest.length; i++)

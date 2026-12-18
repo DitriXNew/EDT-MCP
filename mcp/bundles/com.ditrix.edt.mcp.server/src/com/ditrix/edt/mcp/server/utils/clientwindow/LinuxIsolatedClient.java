@@ -31,7 +31,7 @@ public final class LinuxIsolatedClient implements IsolatedClientLauncher
             @Override public Process startDisplay() throws Exception
             {
                 // Xvfb reserves a free display atomically and writes its number to this private pipe.
-                return new ProcessBuilder("Xvfb", "-displayfd", "1", "-screen", "0", "1920x1080x24", "-nolisten", "tcp")
+                return new ProcessBuilder("Xvfb", "-displayfd", "1", "-screen", "0", "1920x1080x24", "-nolisten", "tcp") // NOSONAR Xvfb is looked up on the user's own EDT PATH, as require() checks
                     .redirectError(ProcessBuilder.Redirect.DISCARD).start();
             }
             @Override public boolean acceptsConnections(int number)

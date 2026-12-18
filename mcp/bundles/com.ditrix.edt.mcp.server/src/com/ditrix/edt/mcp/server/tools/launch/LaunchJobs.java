@@ -46,6 +46,9 @@ final class LaunchJobs
     private static final String ACCEPTED =
         "Accepted the launch. Once EDT has the launch, cancel_job cannot stop it; it is left to finish."; //$NON-NLS-1$
 
+    /** Opening of the job's failure answers, followed by the configuration name. */
+    private static final String LAUNCH_JOB_OF = "The launch job of '"; //$NON-NLS-1$
+
     private LaunchJobs()
     {
     }
@@ -169,7 +172,7 @@ final class LaunchJobs
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            return RestartTermination.notLaunched("The launch job of '" + configName + "' was interrupted while waiting for its lease.", //$NON-NLS-1$ //$NON-NLS-2$
+            return RestartTermination.notLaunched(LAUNCH_JOB_OF + configName + "' was interrupted while waiting for its lease.", //$NON-NLS-1$
                 McpConstants.NOTHING_RAN_RETRY_IS_SAFE, restarted, configName).toJson();
         }
         try
@@ -186,7 +189,7 @@ final class LaunchJobs
         catch (RuntimeException e)
         {
             Log.error("launch: the launch job of " + configName + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
-            return ToolResult.errorWithUnknownMutationOutcome("The launch job of '" + configName + "' failed: " //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.errorWithUnknownMutationOutcome(LAUNCH_JOB_OF + configName + "' failed: " //$NON-NLS-1$
                 + PlatformFailures.describe(e) + ". " + McpConstants.OUTCOME_UNKNOWN_NO_TOOL //$NON-NLS-1$
                 + " Check debug_status before launching again.").toJson(); //$NON-NLS-1$
         }
@@ -197,7 +200,7 @@ final class LaunchJobs
     {
         if (latest == null)
         {
-            return ToolResult.errorWithUnknownMutationOutcome("The launch job of '" + configName //$NON-NLS-1$
+            return ToolResult.errorWithUnknownMutationOutcome(LAUNCH_JOB_OF + configName
                 + "' is no longer available. " + McpConstants.OUTCOME_UNKNOWN_NO_TOOL //$NON-NLS-1$
                 + " Check debug_status before launching again.").toJson(); //$NON-NLS-1$
         }
