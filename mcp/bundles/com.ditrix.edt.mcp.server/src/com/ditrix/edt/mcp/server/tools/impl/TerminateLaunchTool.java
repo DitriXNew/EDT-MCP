@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongSupplier;
 
 import org.eclipse.debug.core.DebugException;
 import org.eclipse.debug.core.ILaunch;
@@ -75,7 +76,7 @@ public class TerminateLaunchTool implements IMcpTool
     private static final int MAX_TIMEOUT_SECONDS = 120;
 
     /** Extra grace given to force-terminate after the polite window expires. */
-    private static final int FORCE_GRACE_MS = 3000;
+    static final int FORCE_GRACE_MS = 3000;
 
     /** Result codes (also written into the Markdown response). */
     private static final String R_TERMINATED = "terminated"; //$NON-NLS-1$
@@ -87,11 +88,22 @@ public class TerminateLaunchTool implements IMcpTool
     private static final String R_STILL_STARTING = "still_starting"; //$NON-NLS-1$
     private static final String R_NOT_REACHED = "not_reached"; //$NON-NLS-1$
 
+    /** The floor of an all=true call's total bound: the client answer budget less the answer's slack. */
+    static final long ALL_MIN_TOTAL_BOUND_MS = ServerTiming.CLIENT_ANSWER_BUDGET_MS - ToolWaitBudget.PHASE_SLACK_MS;
+
     /**
-     * The one bound of an all=true call over every launch: the shared tool wait less the answer's slack. A launch
-     * whose turn comes after it is reported as still running, with nothing sent to it.
+     * The one bound of an all=true call over every launch: what one launch with the same {@code timeout} may take,
+     * but at least {@link #ALL_MIN_TOTAL_BOUND_MS}. A launch whose turn comes after it is reported as still running,
+     * with nothing sent to it.
+     *
+     * @param timeoutMs the per-launch polite wait
+     * @param force whether a timed-out launch is force-terminated (its grace is part of one launch's time)
+     * @return the bound of the whole call
      */
-    static final long ALL_TOTAL_BOUND_MS = ServerTiming.MAX_TOOL_WAIT_SECONDS * 1000L - ToolWaitBudget.PHASE_SLACK_MS;
+    static long allTotalBoundMs(long timeoutMs, boolean force)
+    {
+        return Math.max(timeoutMs + (force ? FORCE_GRACE_MS : 0L), ALL_MIN_TOTAL_BOUND_MS);
+    }
 
     /** Input key: deprecated alias of the 'timeout' wait window in seconds. */
     private static final String KEY_TIMEOUT_SECONDS = "timeoutSeconds"; //$NON-NLS-1$
@@ -273,8 +285,9 @@ public class TerminateLaunchTool implements IMcpTool
                     includeAttach);
             }
 
-            List<TerminationResult> results = terminateTargets(launchManager, targets,
-                timeoutSeconds * 1000L, force, all ? ALL_TOTAL_BOUND_MS : 0L);
+            long timeoutMs = timeoutSeconds * 1000L;
+            List<TerminationResult> results = terminateTargets(launchManager, targets, timeoutMs, force,
+                all ? allTotalBoundMs(timeoutMs, force) : 0L);
 
             return renderResults(results, configName, projectName, applicationId, all,
                 includeAttach);
@@ -586,14 +599,28 @@ public class TerminateLaunchTool implements IMcpTool
     static List<TerminationResult> terminateTargets(ILaunchManager launchManager, List<ILaunch> targets,
             long timeoutMs, boolean force, long totalBoundMs)
     {
-        long deadline = System.nanoTime() + totalBoundMs * 1_000_000L;
+        return terminateTargets(targets, timeoutMs, force, totalBoundMs, () -> System.nanoTime() / 1_000_000L,
+            (launch, waitMs) -> terminateOne(launchManager, launch, waitMs, force));
+    }
+
+    /** Ends one launch within the wait it is granted. */
+    interface Terminator
+    {
+        TerminationResult terminate(ILaunch launch, long waitMs);
+    }
+
+    /** {@link #terminateTargets(ILaunchManager, List, long, boolean, long)} with its clock and terminator injected. */
+    static List<TerminationResult> terminateTargets(List<ILaunch> targets, long timeoutMs, boolean force,
+            long totalBoundMs, LongSupplier nowMs, Terminator terminator)
+    {
+        long deadlineMs = nowMs.getAsLong() + totalBoundMs;
         List<TerminationResult> results = new ArrayList<>();
         for (ILaunch launch : targets)
         {
             long waitMs = timeoutMs;
             if (totalBoundMs > 0L)
             {
-                long remainingMs = (deadline - System.nanoTime()) / 1_000_000L;
+                long remainingMs = deadlineMs - nowMs.getAsLong();
                 waitMs = Math.min(timeoutMs, remainingMs - (force ? FORCE_GRACE_MS : 0L));
                 if (waitMs <= 0L && !launch.isTerminated())
                 {
@@ -601,7 +628,7 @@ public class TerminateLaunchTool implements IMcpTool
                     continue;
                 }
             }
-            TerminationResult result = terminateOne(launchManager, launch, Math.max(1L, waitMs), force);
+            TerminationResult result = terminator.terminate(launch, Math.max(1L, waitMs));
             if (waitMs < timeoutMs && R_TIMEOUT.equals(result.code))
             {
                 result.note = (result.note == null ? "" : result.note + " ") //$NON-NLS-1$ //$NON-NLS-2$
