@@ -1,6 +1,6 @@
 # export_configuration_to_xml
 
-Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. After commit, cancel_job returns alreadyCommitted. Owner deadline prevents new retry/publication; an in-flight native call may continue, then its unpublished staging is discarded. Publication already in flight may complete; published output is not rolled back.
+Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. After commit, cancel_job returns alreadyCommitted. Owner deadline prevents new retry/publication; an in-flight native call may continue, then its unpublished staging is discarded. Publication already in flight may complete; published output is not rolled back. An external-objects project needs a new or empty outputPath and writes one ExternalDataProcessors|ExternalReports/<Name>.xml root per object, no Configuration.xml.
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -13,7 +13,7 @@ Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_
 Exports an EDT configuration project to 1C XML source files, equivalent to **Export → Configuration to XML Files** / `DumpConfigToFiles`.
 
 ## Parameters
-- `projectName` (required): an existing configuration project; a closed project is opened by EDT. The owner resolves it before preparing files.
+- `projectName` (required): an existing configuration, extension or external-objects project; a closed project is opened by EDT. The owner resolves it before preparing files.
 - `outputPath` (required): a new or empty directory, or a previous XML export; its contents are fully replaced on success. Relative paths are normalized to absolute. Use a fresh path to keep an earlier export. Refused before EDT handoff: the workspace root or a folder containing it, anything inside the workspace `.metadata`, a project folder or a folder containing one, and the home directory itself. A subfolder inside the workspace or a project is allowed. A populated destination is replaced only when it is a previous export: it holds a regular top-level `Configuration.xml`, no top-level entry is a symbolic link or junction, and every other top-level entry is a 1C XML export name (`Configuration.xml`, `ConfigDumpInfo.xml`, `Ext`, metadata-type folders), is written by the new export, or is an OS metadata file (`.DS_Store`, `Thumbs.db`, `desktop.ini`). Anything else (`.git`, README, CI files, a link, no `Configuration.xml`) refuses publication and keeps the old content. Only top-level entries are checked; links inside the old export are removed, never followed.
 - `waitSeconds`: per-call wait, default 20, integer 0..45. Zero returns immediately; expiry does not cancel export.
 
@@ -22,9 +22,9 @@ If unfinished within `waitSeconds`, returns Markdown with `status: running` and 
 
 Project admission is shared with `revalidate_objects`. Destination admission excludes equal, ancestor and descendant paths across projects, resolving symlinks in existing path prefixes. Unrelated destination branches can run concurrently. A conflict returns the existing jobId. Both resources stay reserved until the owner and its platform job end, including native work surviving an owner timeout. Terminal status alone does not prove resources are free.
 
-External-object projects require a new or completely empty destination: they lack the Configuration.xml marker used to recognize a safe previous export. Successful export writes at least one object root XML directly under ExternalDataProcessors or ExternalReports, not Configuration.xml. Use build_external_objects for binary artifacts.
+External-object projects require a new or completely empty destination: they lack the Configuration.xml marker used to recognize a safe previous export. Their expected roots come from the project's model: one `ExternalDataProcessors/<Name>.xml` or `ExternalReports/<Name>.xml` per object; no Configuration.xml is written or required. A project without objects is refused before EDT handoff. Success requires every expected root; a partial export is refused naming the missing roots, and nothing is published. A project EDT has not started yet has its roots read after EDT starts it. Use build_external_objects for binary artifacts.
 
-Success has front matter containing tool, status, project and `outputPath`. For configurations, it requires a new regular `Configuration.xml` in this attempt's staging directory and successful atomic publication of that directory. An `outsideWorkspace` flag/note warns about paths outside the workspace without rejecting them.
+Success has front matter containing tool, status, project and `outputPath`. For configurations and extensions, it requires a new regular `Configuration.xml` in this attempt's staging directory; for external objects, every expected root as a regular file there. Both then require successful atomic publication of that directory. An external-objects success lists its `Root files`. An `outsideWorkspace` flag/note warns about paths outside the workspace without rejecting them.
 
 ## Staging and retry
 Each attempt writes to its own staging directory beside `outputPath`; previous output stays intact until publication. If EDT returns without a root (for example after `clean_project`), the owner pauses, waits up to 20 s for project readiness, then retries once in fresh staging. A root appearing during the wait completes the first attempt. A non-file root is refused without retry. Failed attempts cannot contaminate successful output.

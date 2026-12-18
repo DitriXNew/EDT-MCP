@@ -363,7 +363,7 @@ public class ExportConfigurationToXmlToolTest
         {
             attempt.externalObjects = true;
             String answer = attempt.execute();
-            assertTrue(answer, answer.contains("ExternalDataProcessors or ExternalReports")); //$NON-NLS-1$
+            assertTrue(answer, answer.contains("root files ExternalDataProcessors/Probe.xml in")); //$NON-NLS-1$
             assertEquals(2, attempt.api.calls);
             assertFalse(Files.exists(attempt.output.resolve("ExternalReports"))); //$NON-NLS-1$
         }
@@ -376,11 +376,141 @@ public class ExportConfigurationToXmlToolTest
         {
             attempt.externalObjects = true;
             String answer = attempt.execute();
-            assertTrue(answer, answer.contains("ExternalDataProcessors or ExternalReports")); //$NON-NLS-1$
-            assertFalse(answer, answer.contains("DataProcessors or Reports")); //$NON-NLS-1$
+            assertTrue(answer, answer.contains("root files ExternalDataProcessors/Probe.xml in")); //$NON-NLS-1$
             assertEquals(2, attempt.api.calls);
             assertFalse(Files.exists(attempt.output.resolve("DataProcessors"))); //$NON-NLS-1$
             assertFalse(Files.exists(attempt.output.resolve("Reports"))); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testExternalObjectExportProvesEveryModelRoot() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.EXTERNAL_BOTH))
+        {
+            attempt.externalObjects = true;
+            attempt.rootAnswers = List.of(List.of("ExternalDataProcessors/Probe.xml", "ExternalReports/Probe.xml")); //$NON-NLS-1$ //$NON-NLS-2$
+            String answer = attempt.execute();
+            assertTrue(answer, answer.contains("status: success")); //$NON-NLS-1$
+            assertTrue(answer, answer.contains("# External objects exported to XML files")); //$NON-NLS-1$
+            assertTrue(answer, answer.contains("- Root files: ExternalDataProcessors/Probe.xml, ExternalReports/Probe.xml")); //$NON-NLS-1$
+            assertTrue(Files.isRegularFile(attempt.output.resolve("ExternalReports/Probe.xml"))); //$NON-NLS-1$
+            assertFalse(Files.exists(attempt.output.resolve("Configuration.xml"))); //$NON-NLS-1$
+            assertEquals(1, attempt.api.calls);
+        }
+    }
+
+    @Test
+    public void testPartialExternalObjectExportIsRefusedNamingTheMissingRoot() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.EXTERNAL_PROCESSOR))
+        {
+            attempt.externalObjects = true;
+            attempt.rootAnswers = List.of(List.of("ExternalDataProcessors/Probe.xml", "ExternalReports/Sales.xml")); //$NON-NLS-1$ //$NON-NLS-2$
+            String answer = attempt.execute();
+            String message = JsonParser.parseString(answer).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+            assertTrue(message, message.contains("only partly: 1 of 2 root files are missing (ExternalReports/Sales.xml)")); //$NON-NLS-1$
+            assertFalse(message, message.contains("ExternalDataProcessors/Probe.xml")); //$NON-NLS-1$
+            assertTrue(message, message.contains(McpConstants.EXPORT_NOT_PUBLISHED));
+            assertEquals(1, attempt.api.calls);
+            assertEquals(List.of(), List.of(attempt.output.toFile().list()));
+        }
+    }
+
+    @Test
+    public void testEmptyExternalObjectExportIsRefusedAfterRetry() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.NOTHING))
+        {
+            attempt.externalObjects = true;
+            attempt.rootAnswers = List.of(List.of("ExternalDataProcessors/Probe.xml")); //$NON-NLS-1$
+            String message = JsonParser.parseString(attempt.execute()).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+            assertTrue(message, message.contains("EDT returned without writing root files ExternalDataProcessors/Probe.xml")); //$NON-NLS-1$
+            assertEquals(2, attempt.api.calls);
+            assertEquals(List.of(), List.of(attempt.output.toFile().list()));
+        }
+    }
+
+    @Test
+    public void testExternalObjectsProjectWithoutObjectsIsRefusedBeforeNativeCall() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.NOTHING))
+        {
+            attempt.externalObjects = true;
+            attempt.rootAnswers = List.of(List.of());
+            String message = JsonParser.parseString(attempt.execute()).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+            assertTrue(message, message.contains("holds no external data processors or reports")); //$NON-NLS-1$
+            assertTrue(message, message.contains("create_metadata")); //$NON-NLS-1$
+            assertTrue(message, message.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+            assertEquals(0, attempt.api.calls);
+            assertEquals(List.of(), List.of(attempt.output.toFile().list()));
+        }
+    }
+
+    @Test
+    public void testUnreadableExternalRootsAreRefusedBeforeNativeCall() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.EXTERNAL_PROCESSOR))
+        {
+            attempt.externalObjects = true;
+            attempt.rootFailure = new IllegalStateException("Could not read the external data processors"); //$NON-NLS-1$
+            String message = JsonParser.parseString(attempt.execute()).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+            assertTrue(message, message.startsWith("Could not read the external data processors")); //$NON-NLS-1$
+            assertTrue(message, message.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+            assertEquals(0, attempt.api.calls);
+        }
+    }
+
+    @Test
+    public void testUnstartedExternalObjectsProjectReadsItsRootsAfterHandoff() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.EXTERNAL_PROCESSOR))
+        {
+            List<List<String>> answers = new ArrayList<>();
+            answers.add(null);
+            answers.add(List.of("ExternalDataProcessors/Probe.xml")); //$NON-NLS-1$
+            attempt.externalObjects = true;
+            attempt.rootAnswers = answers;
+            String answer = attempt.execute();
+            assertTrue(answer, answer.contains("status: success")); //$NON-NLS-1$
+            assertEquals(2, attempt.rootReads);
+            assertEquals(1, attempt.api.calls);
+        }
+    }
+
+    @Test
+    public void testExternalObjectsProjectStillUnstartedAfterHandoffIsNotPublished() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.EXTERNAL_PROCESSOR))
+        {
+            List<List<String>> answers = new ArrayList<>();
+            answers.add(null);
+            attempt.externalObjects = true;
+            attempt.rootAnswers = answers;
+            String message = JsonParser.parseString(attempt.execute()).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+            assertTrue(message, message.contains("EDT has not started")); //$NON-NLS-1$
+            assertTrue(message, message.contains(McpConstants.EXPORT_NOT_PUBLISHED));
+            assertEquals(1, attempt.api.calls);
+            assertEquals(List.of(), List.of(attempt.output.toFile().list()));
+        }
+    }
+
+    @Test
+    public void testConfigurationExportKeepsConfigurationXmlContract() throws Exception
+    {
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.EXTERNAL_PROCESSOR))
+        {
+            String message = JsonParser.parseString(attempt.execute()).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+            assertTrue(message, message.contains("Configuration.xml")); //$NON-NLS-1$
+            assertEquals(0, attempt.rootReads);
+            assertEquals(2, attempt.api.calls);
+        }
+        try (ExportAttempt attempt = new ExportAttempt(ExportMode.ROOT_FILE))
+        {
+            String answer = attempt.execute();
+            assertTrue(answer, answer.contains("# Configuration exported to XML files")); //$NON-NLS-1$
+            assertFalse(answer, answer.contains("Root files")); //$NON-NLS-1$
+            assertEquals(0, attempt.rootReads);
         }
     }
 
@@ -425,7 +555,7 @@ public class ExportConfigurationToXmlToolTest
     private enum ExportMode
     {
         NOTHING, CHILD_XML, ROOT_DIRECTORY, NESTED_ROOT, ROOT_FILE, EXTERNAL_PROCESSOR, EXTERNAL_REPORT,
-        NESTED_EXTERNAL_XML, CONFIGURATION_METADATA_XML
+        NESTED_EXTERNAL_XML, CONFIGURATION_METADATA_XML, EXTERNAL_BOTH
     }
 
     /** A normally returning CLI boundary with real output files, including its silent no-op case. */
@@ -471,6 +601,12 @@ public class ExportConfigurationToXmlToolTest
                 Files.writeString(Files.createDirectories(output.resolve("Reports")).resolve("Probe.xml"), //$NON-NLS-1$ //$NON-NLS-2$
                     "<Metadata/>"); //$NON-NLS-1$
                 break;
+            case EXTERNAL_BOTH:
+                Files.writeString(Files.createDirectories(output.resolve("ExternalDataProcessors")).resolve("Probe.xml"), //$NON-NLS-1$ //$NON-NLS-2$
+                    "<Metadata/>"); //$NON-NLS-1$
+                Files.writeString(Files.createDirectories(output.resolve("ExternalReports")).resolve("Probe.xml"), //$NON-NLS-1$ //$NON-NLS-2$
+                    "<Metadata/>"); //$NON-NLS-1$
+                break;
             case EXTERNAL_PROCESSOR, EXTERNAL_REPORT, NESTED_EXTERNAL_XML:
                 String folder = switch (mode)
                 {
@@ -501,6 +637,10 @@ public class ExportConfigurationToXmlToolTest
         boolean pauseCompletes = true;
         boolean externalObjects;
         boolean useRealProjectClassification;
+        /** Successive answers of the model's external roots; the last one repeats. Null entry = not started. */
+        List<List<String>> rootAnswers;
+        RuntimeException rootFailure;
+        int rootReads;
 
         ExportAttempt(ExportMode... modes) throws Exception
         {
@@ -509,6 +649,8 @@ public class ExportConfigurationToXmlToolTest
             output = Files.createTempDirectory("export-root-probe-");
             api = new ExportApiProbe(modes);
             api.events = events;
+            rootAnswers = List.of(List.of(modes[0] == ExportMode.EXTERNAL_REPORT
+                ? "ExternalReports/Probe.xml" : "ExternalDataProcessors/Probe.xml")); //$NON-NLS-1$ //$NON-NLS-2$
 
         }
 
@@ -521,6 +663,17 @@ public class ExportConfigurationToXmlToolTest
                     protected boolean requireProject(String name)
                     {
                         return useRealProjectClassification ? super.requireProject(name) : externalObjects;
+                    }
+
+                    @Override
+                    protected List<String> externalRoots(String name)
+                    {
+                        rootReads++;
+                        if (rootFailure != null)
+                        {
+                            throw rootFailure;
+                        }
+                        return rootAnswers.get(Math.min(rootReads, rootAnswers.size()) - 1);
                     }
 
                     @Override
