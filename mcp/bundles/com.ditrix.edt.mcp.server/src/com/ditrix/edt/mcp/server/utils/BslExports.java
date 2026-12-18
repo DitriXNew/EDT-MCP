@@ -15,6 +15,11 @@ import java.util.regex.Pattern;
 
 public final class BslExports
 {
+    /** A 0-based line and column in a module. */
+    public record Position(int line, int column)
+    {
+    }
+
     private BslExports()
     {
     }
@@ -58,11 +63,39 @@ public final class BslExports
             return false;
         }
         int last = Math.min(lastLine, maskedLines.size() - 1);
-        return exportAfterParameterList(maskedLines, declarationLine, opener, last);
+        Position close = closingParenthesis(maskedLines, declarationLine, opener, last);
+        return close != null && exportModifierEnd(maskedLines, close.line(), close.column() + 1, last) != null;
     }
 
-    private static boolean exportAfterParameterList(List<String> maskedLines, int declarationLine,
-        Matcher opener, int last)
+    /**
+     * Where the declaration on {@code declarationLine} ends: just past its parameter list's closing
+     * parenthesis, or past the export modifier when it carries one. Same walk as {@link #isExportDeclaration}.
+     *
+     * @return the 0-based line and exclusive column, or {@code null} when the line is no
+     *     declaration or its parameter list does not close by {@code lastLine}
+     */
+    public static Position declarationEnd(List<String> maskedLines, int declarationLine, int lastLine)
+    {
+        if (maskedLines == null || declarationLine < 0 || declarationLine >= maskedLines.size())
+        {
+            return null;
+        }
+        Matcher opener = METHOD_START_PATTERN.matcher(maskedLines.get(declarationLine));
+        if (!opener.find())
+        {
+            return null;
+        }
+        int last = Math.min(lastLine, maskedLines.size() - 1);
+        Position close = closingParenthesis(maskedLines, declarationLine, opener, last);
+        if (close == null)
+        {
+            return null;
+        }
+        Position export = exportModifierEnd(maskedLines, close.line(), close.column() + 1, last);
+        return export != null ? export : new Position(close.line(), close.column() + 1);
+    }
+
+    private static Position closingParenthesis(List<String> maskedLines, int declarationLine, Matcher opener, int last)
     {
         int depth = 1;
         int from = opener.start(2);
@@ -78,23 +111,26 @@ public final class BslExports
                 }
                 else if (ch == ')' && --depth == 0)
                 {
-                    return startsWithExportModifier(maskedLines, line, i + 1, last);
+                    return new Position(line, i);
                 }
             }
         }
-        return false;
+        return null;
     }
 
-    /** Whether the first token at or after {@code (line, from)}, within {@code last}, is Export. */
-    private static boolean startsWithExportModifier(List<String> maskedLines, int line, int from, int last)
+    /** The exclusive end of the export modifier when it is the first token at or after {@code (line, from)}. */
+    private static Position exportModifierEnd(List<String> maskedLines, int line, int from, int last)
     {
         int at = line;
+        int offset = from;
         String rest = maskedLines.get(at).substring(from);
         while (rest.isBlank() && at < last)
         {
             at++;
+            offset = 0;
             rest = maskedLines.get(at);
         }
-        return LEADING_EXPORT_MODIFIER_PATTERN.matcher(rest).find();
+        Matcher export = LEADING_EXPORT_MODIFIER_PATTERN.matcher(rest);
+        return export.find() ? new Position(at, offset + export.end()) : null;
     }
 }

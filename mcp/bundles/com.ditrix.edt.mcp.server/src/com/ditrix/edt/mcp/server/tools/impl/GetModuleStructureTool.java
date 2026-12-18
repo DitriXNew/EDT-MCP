@@ -201,7 +201,10 @@ public class GetModuleStructureTool implements IMcpTool
         List<MethodInfo> methods = collectMethods(modelMethods, regions, includeComments, sourceLines);
         BslMethodRecovery.TextScan text = sourceLines == null ? null : BslMethodRecovery.scan(sourceLines);
         BslMethodRecovery.SyntaxIssue syntax = BslMethodRecovery.firstSyntaxIssue(module.eResource());
-        boolean recovered = text != null && recoverMethods(methods, text);
+        boolean corrected = text != null
+            && correctEndLines(methods, text, BslMethodRecovery.isParseUnverified(module.eResource()));
+        List<String> recoveredInterception = new ArrayList<>();
+        boolean recovered = text != null && recoverMethods(methods, text, recoveredInterception);
 
         // Collect variables if requested
         List<VariableInfo> variables = includeVariables ? collectVariables(module, regions) : null;
@@ -232,7 +235,7 @@ public class GetModuleStructureTool implements IMcpTool
         // Format output
         StringBuilder sb = new StringBuilder();
         sb.append("## Module Structure: ").append(modulePath).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        if (syntax != null || recovered)
+        if (syntax != null || recovered || corrected)
         {
             sb.append("> **Incomplete EDT parse.** EDT model methods: ").append(modelMethods.size()) //$NON-NLS-1$
                 .append(". Saved text declarations: ").append(text == null ? "unavailable" : text.spans().size()) //$NON-NLS-1$ //$NON-NLS-2$
@@ -287,7 +290,8 @@ public class GetModuleStructureTool implements IMcpTool
 
         // Extension interception: list every link between this module's methods and
         // extension interceptors (either direction). Best-effort; omitted when none.
-        String interception = InterceptionUtils.moduleFooter(module);
+        String interception = InterceptionUtils.withSavedTextLinks(InterceptionUtils.moduleFooter(module),
+            recoveredInterception);
         if (interception != null)
         {
             sb.append(interception);
@@ -649,7 +653,27 @@ public class GetModuleStructureTool implements IMcpTool
         return methods;
     }
 
-    private static boolean recoverMethods(List<MethodInfo> methods, BslMethodRecovery.TextScan text)
+    /** Gives a model method the end line of its saved text when a syntax error ended EDT's node early. */
+    private static boolean correctEndLines(List<MethodInfo> methods, BslMethodRecovery.TextScan text,
+        boolean parseIncomplete)
+    {
+        boolean corrected = false;
+        for (MethodInfo method : methods)
+        {
+            BslModuleUtils.MethodSpan span = text.correctedSpan(parseIncomplete, method.name, method.startLine,
+                method.endLine);
+            if (span != null)
+            {
+                method.endLine = span.endLine + 1;
+                method.recovered = " _(end line from saved text)_"; //$NON-NLS-1$
+                corrected = true;
+            }
+        }
+        return corrected;
+    }
+
+    private static boolean recoverMethods(List<MethodInfo> methods, BslMethodRecovery.TextScan text,
+        List<String> interception)
     {
         Map<String, List<Integer>> modelStarts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (MethodInfo method : methods)
@@ -659,15 +683,7 @@ public class GetModuleStructureTool implements IMcpTool
                 modelStarts.computeIfAbsent(method.name, name -> new ArrayList<>()).add(method.startLine);
             }
         }
-        List<BslModuleUtils.MethodSpan> missing = new ArrayList<>();
-        for (BslModuleUtils.MethodSpan span : text.spans())
-        {
-            List<Integer> starts = modelStarts.getOrDefault(span.name, List.of());
-            if (starts.stream().noneMatch(line -> line >= span.startLine + 1 && line <= span.declarationLine + 1))
-            {
-                missing.add(span);
-            }
-        }
+        List<BslModuleUtils.MethodSpan> missing = text.missing(modelStarts);
         if (missing.isEmpty())
         {
             return false;
@@ -679,8 +695,20 @@ public class GetModuleStructureTool implements IMcpTool
             info.name = span.name;
             info.isFunction = span.isFunction;
             info.isExport = text.exported(span);
-            info.startLine = span.declarationLine + 1;
+            info.startLine = text.firstCodeLine(span) + 1;
             info.endLine = span.endLine + 1;
+            List<BslMethodRecovery.Annotation> annotations = text.annotations(span);
+            info.executionContext = annotations.isEmpty() ? null
+                : annotations.stream().map(a -> "&" + a.name()).collect(Collectors.joining(", ")); //$NON-NLS-1$ //$NON-NLS-2$
+            for (BslMethodRecovery.Annotation annotation : annotations)
+            {
+                if (annotation.interception())
+                {
+                    interception.add("`" + span.name + "` -> intercepts core method `" //$NON-NLS-1$ //$NON-NLS-2$
+                        + (annotation.value() == null || annotation.value().isEmpty() ? "?" : annotation.value()) //$NON-NLS-1$
+                        + "` via `&" + annotation.name() + "` (read from saved text; EDT did not resolve it)"); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+            }
             info.region = recoveredRegions.get(span.declarationLine);
             info.recovered = span.complete ? " _(recovered from text)_" //$NON-NLS-1$
                 : " _(recovered from text, missing terminator)_"; //$NON-NLS-1$

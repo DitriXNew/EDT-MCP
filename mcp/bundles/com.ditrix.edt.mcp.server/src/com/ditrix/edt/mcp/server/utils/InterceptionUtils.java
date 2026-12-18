@@ -282,6 +282,27 @@ public final class InterceptionUtils
     }
 
     /** Assembles the {@code ## Extension interception} markdown section from collected lines. */
+    /**
+     * The module footer with links read from saved text for methods EDT's model does not hold.
+     *
+     * @param footer the {@link #moduleFooter} section, or {@code null}
+     * @param links one line per saved-text link, possibly empty
+     * @return the combined section, or {@code null} when both are empty
+     */
+    public static String withSavedTextLinks(String footer, List<String> links)
+    {
+        if (links.isEmpty())
+        {
+            return footer;
+        }
+        StringBuilder sb = new StringBuilder(footer == null ? buildFooterSection(Set.of()) : footer);
+        for (String link : links)
+        {
+            sb.append("- ").append(link).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return sb.toString();
+    }
+
     private static String buildFooterSection(Set<String> lines)
     {
         StringBuilder sb = new StringBuilder();

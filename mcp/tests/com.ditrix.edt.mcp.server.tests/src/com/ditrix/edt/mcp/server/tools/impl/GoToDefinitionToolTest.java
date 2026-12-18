@@ -143,6 +143,27 @@ public class GoToDefinitionToolTest
         assertTrue(result, result.contains("Return 42;"));
     }
 
+    @Test
+    public void aMethodEdtEndsAtAnExtensionMarkerIsShownToItsTerminator() throws Exception
+    {
+        String path = "CommonModules/Calc/Module.bsl";
+        var parser = new BslStandaloneSetup().createInjectorAndDoEMFRegistration().getInstance(IParser.class);
+        for (var lines : java.util.List.of(com.ditrix.edt.mcp.server.utils.BslTestModules.RUSSIAN_MARKERS,
+            com.ditrix.edt.mcp.server.utils.BslTestModules.ENGLISH_MARKERS))
+        {
+            String source = String.join("\n", lines) + "\n";
+            Module module = parseModule(parser, "Extension", path, source);
+            IProject project = projectWithSource("Extension", path, source);
+            var tool = new GoToDefinitionTool((p, modulePath) -> module, (p, m, lookup) -> null);
+            String name = com.ditrix.edt.mcp.server.utils.BslMethodRecovery.scan(lines).spans().get(0).name;
+
+            String result = tool.resolveMethodInModule(project, "Extension", path, name, true, null);
+            assertTrue(result, result.contains("endLine: 12\n"));
+            assertTrue(result, result.contains(lines.get(11) + "\n```"));
+            assertTrue(result, result.contains("EDT's parse of the module is incomplete"));
+        }
+    }
+
     private static Module parseModule(IParser parser, String project, String path, String source)
     {
         Module module = (Module)parser.parse(new StringReader(source)).getRootASTElement();

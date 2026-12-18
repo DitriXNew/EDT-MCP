@@ -7,11 +7,15 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -68,6 +72,16 @@ public final class BslMethodRecovery
         return first == null ? null : new SyntaxIssue(first.getLine(), first.getMessage());
     }
 
+    /** An ampersand annotation read from saved text: its name, unquoted argument, and whether it intercepts. */
+    public record Annotation(String name, String value, boolean interception)
+    {
+    }
+
+    /** {@code &Name} with an optional parenthesised argument, read on masked text. */
+    private static final Pattern ANNOTATION = Pattern.compile(
+        "&\\s*([\\p{L}_][\\p{L}\\p{N}_]*)(?:\\s*\\(([^)]*)\\))?", //$NON-NLS-1$
+        Pattern.UNICODE_CASE);
+
     public record TextScan(List<String> lines, List<String> masked, List<MethodSpan> spans)
     {
         public MethodSpan find(String name)
@@ -100,6 +114,138 @@ public final class BslMethodRecovery
         public Map<Integer, String> regions(List<MethodSpan> recovered)
         {
             return BslRegions.findMethodRegions(masked, recovered);
+        }
+
+        /** The span declaring {@code name} whose preamble or declaration line holds the model's 1-based start. */
+        public MethodSpan matching(String name, int modelStartLine)
+        {
+            for (MethodSpan span : spans)
+            {
+                if (name != null && span.name.equalsIgnoreCase(name) && modelStartLine >= span.startLine + 1
+                    && modelStartLine <= span.declarationLine + 1)
+                {
+                    return span;
+                }
+            }
+            return null;
+        }
+
+        /**
+         * The saved-text span to report instead of a model method's, or {@code null} to keep the model's: only
+         * when EDT's parse is incomplete and the text closes the method on another line (a syntax error inside
+         * the body, such as an extension marker within an expression, ends EDT's method node early).
+         *
+         * @param parseIncomplete {@link BslMethodRecovery#isParseUnverified} of the module's resource
+         */
+        public MethodSpan correctedSpan(boolean parseIncomplete, String name, int modelStartLine, int modelEndLine)
+        {
+            if (!parseIncomplete)
+            {
+                return null;
+            }
+            MethodSpan span = matching(name, modelStartLine);
+            return span != null && span.complete && span.endLine + 1 != modelEndLine ? span : null;
+        }
+
+        /** Saved-text declarations no model method accounts for, by {@link #matching}'s rule. */
+        public List<MethodSpan> missing(Map<String, List<Integer>> modelStartsByName)
+        {
+            Map<String, List<Integer>> starts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            starts.putAll(modelStartsByName);
+            List<MethodSpan> missing = new ArrayList<>();
+            for (MethodSpan span : spans)
+            {
+                List<Integer> lines = starts.getOrDefault(span.name, List.of());
+                if (lines.stream().noneMatch(line -> line >= span.startLine + 1 && line <= span.declarationLine + 1))
+                {
+                    missing.add(span);
+                }
+            }
+            return missing;
+        }
+
+        /** The 0-based line EDT's method node would start on: the first annotation, else the declaration. */
+        public int firstCodeLine(MethodSpan span)
+        {
+            for (int line = span.startLine; line < span.declarationLine; line++)
+            {
+                if (!masked.get(line).isBlank())
+                {
+                    return line;
+                }
+            }
+            return span.declarationLine;
+        }
+
+        /** The ampersand annotations above the declaration, in source order. */
+        public List<Annotation> annotations(MethodSpan span)
+        {
+            List<Annotation> annotations = new ArrayList<>();
+            for (int line = span.startLine; line < span.declarationLine; line++)
+            {
+                Matcher matcher = ANNOTATION.matcher(masked.get(line));
+                while (matcher.find())
+                {
+                    String value = matcher.group(2) == null ? null
+                        : lines.get(line).substring(matcher.start(2), matcher.end(2)).replace("\"", "").trim(); //$NON-NLS-1$ //$NON-NLS-2$
+                    annotations.add(new Annotation(matcher.group(1), value,
+                        BslMethodTransfer.INTERCEPTION_ANNOTATION.matcher(matcher.group()).lookingAt()));
+                }
+            }
+            return annotations;
+        }
+
+        /**
+         * The declaration as one line: from the method keyword (or its async modifier) through the parameter list
+         * and the export modifier, comments dropped and whitespace outside literals collapsed to one space.
+         *
+         * @return the signature, or {@code null} when the parameter list does not close inside the span
+         */
+        public String signature(MethodSpan span)
+        {
+            BslExports.Position end = BslExports.declarationEnd(masked, span.declarationLine, span.endLine);
+            if (end == null)
+            {
+                return null;
+            }
+            int first = firstCodeLine(span);
+            while (first < span.declarationLine && masked.get(first).trim().startsWith("&")) //$NON-NLS-1$
+            {
+                first++;
+            }
+            StringBuilder raw = new StringBuilder();
+            for (int line = first; line <= end.line(); line++)
+            {
+                String source = lines.get(line);
+                int to = line == end.line() ? end.column() : source.length();
+                if (line > first)
+                {
+                    raw.append('\n');
+                }
+                raw.append(source, 0, Math.min(to, source.length()));
+            }
+            String text = raw.toString();
+            BitSet literal = BslLiteralScanner.protectedCharacters(text);
+            StringBuilder signature = new StringBuilder();
+            boolean gap = false;
+            boolean comment = false;
+            for (int i = 0; i < text.length(); i++)
+            {
+                char ch = text.charAt(i);
+                comment = ch != '\n' && (comment || !literal.get(i) && text.startsWith("//", i)); //$NON-NLS-1$
+                if (comment || !literal.get(i) && Character.isWhitespace(ch))
+                {
+                    gap = signature.length() > 0;
+                    continue;
+                }
+                if (gap)
+                {
+                    signature.append(' ');
+                    gap = false;
+                }
+                signature.append(ch);
+            }
+            return signature.toString();
         }
 
         public List<String> availableNames(List<String> modelNames)
