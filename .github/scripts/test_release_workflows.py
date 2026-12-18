@@ -341,12 +341,14 @@ class MavenRetryTests(unittest.TestCase):
         self.assertIn("-U", invocations[2])
 
     def test_real_failures_are_not_retried(self):
+        # Alone, and mixed into the transient log: every line must match to retry.
         for log in (self.NON_PARSEABLE_LOG, self.MISSING_ARTIFACT_LOG):
-            with self.subTest(log=log.strip()):
-                result, invocations = self.run_retry(log)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(len(invocations), 1)
-                self.assertIn("not retrying", result.stdout + result.stderr)
+            for mixed in (log, self.TYCHO_LOG + log):
+                with self.subTest(log=mixed.strip()):
+                    result, invocations = self.run_retry(mixed)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(len(invocations), 1)
+                    self.assertIn("not retrying", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
