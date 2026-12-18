@@ -23,6 +23,7 @@ import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.MODEL_MIRRO
 import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.SIDECAR_MIRROR;
 import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.REMOTE_DIRTY_CAP;
 import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.BATCH_SIZE;
+import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.REMOTE_PARALLELISM;
 import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.QUERY_TIMEOUT_SECONDS;
 import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.TIMEOUT_SECONDS;
 import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.MODEL;
@@ -51,13 +52,13 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
     private static final String PROPERTY_PREFIX = "edt.mcp.semantic.";
     private static final List<String> NAMES = List.of(ENABLED, SCOPES, MAX_RUN_MINUTES, PROVIDER,
         BULK_SESSIONS, INTRA_THREADS, IDLE_MINUTES, MODEL_DIR, SIDECAR_DIR, DEVICE, GPU_BATCH, MODEL_MIRROR, SIDECAR_MIRROR, REMOTE_DIRTY_CAP,
-        BATCH_SIZE, QUERY_TIMEOUT_SECONDS, TIMEOUT_SECONDS, MODEL, CACHE_DIR, URL,
+        BATCH_SIZE, REMOTE_PARALLELISM, QUERY_TIMEOUT_SECONDS, TIMEOUT_SECONDS, MODEL, CACHE_DIR, URL,
         OUTPUT_DIM, TRUNCATE_DIM, REVISION, API_KEY, QUERY_TEMPLATE, DOCUMENT_TEMPLATE, CHAIN, DOC_DIRS, TEST_DIRS, MIN_RELATIVE_SCORE);
 
     // Read live by the running service; every other setting is bound when EDT starts.
     private static final Set<String> LIVE = Set.of(SCOPES, DOC_DIRS, TEST_DIRS, MIN_RELATIVE_SCORE);
     private static final Set<String> OPENAI_PREFERENCES = Set.of(URL, MODEL, QUERY_TEMPLATE, DOCUMENT_TEMPLATE,
-        CHAIN, OUTPUT_DIM, TRUNCATE_DIM, REVISION, TIMEOUT_SECONDS);
+        CHAIN, OUTPUT_DIM, TRUNCATE_DIM, REVISION, TIMEOUT_SECONDS, REMOTE_PARALLELISM);
 
     record Problem(String message, boolean preference) {}
     /** The values the service binds at startup: a change to any of them applies only after an EDT restart. */
@@ -78,6 +79,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
             bound.put(INTRA_THREADS, Integer.toString(intraThreads()));
             bound.put(IDLE_MINUTES, Long.toString(idleTimeout().toMinutes()));
             bound.put(BATCH_SIZE, Integer.toString(embeddingBatchSize()));
+            bound.put(REMOTE_PARALLELISM, Integer.toString(remoteParallelism()));
             bound.put(QUERY_TIMEOUT_SECONDS, Long.toString(queryTimeout().toSeconds()));
             bound.put(REMOTE_DIRTY_CAP, Integer.toString(remoteDirtyCap()));
         } catch (NumberFormatException e) { /* An invalid value stays raw; validation reports it. */ }
@@ -103,6 +105,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         var overrides = new java.util.TreeMap<>(sources);
         return "Device: " + device() + " (" + source(DEVICE) + "); GPU batch: " + gpuBatch() + " (" + source(GPU_BATCH) + "); Bulk sessions x intra threads: " + bulkSessions() + " x " + intraThreads()
             + " (" + source(BULK_SESSIONS) + ", " + source(INTRA_THREADS) + ")"
+            + ("openai".equals(providerKind()) ? "; Remote parallel requests: " + remoteParallelism() + " (" + source(REMOTE_PARALLELISM) + ")" : "")
             + (overrides.isEmpty() ? "" : "; non-default setting sources: "
                 + String.join(", ", overrides.entrySet().stream()
                     .map(e -> e.getKey() + " (" + e.getValue() + ")").toList()));
@@ -125,6 +128,8 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
     Duration idleTimeout() { return Duration.ofMinutes(Integer.parseInt(environment.getOrDefault(PREFIX + IDLE_MINUTES, "10"))); }
     int remoteDirtyCap() { return Integer.parseInt(environment.getOrDefault(PREFIX + REMOTE_DIRTY_CAP, "500")); }
     int embeddingBatchSize() { return Integer.parseInt(environment.getOrDefault(PREFIX + BATCH_SIZE, "64")); }
+    /** Concurrent bulk-indexing requests of the OpenAI-compatible provider; 1 sends them one by one. */
+    int remoteParallelism() { return Integer.parseInt(environment.getOrDefault(PREFIX + REMOTE_PARALLELISM, "1")); }
     Duration embeddingTimeout() { return embeddingTimeout(embeddingBatchSize()); }
     Duration embeddingTimeout(int textCount) {
         return Duration.ofSeconds(Integer.parseInt(environment.getOrDefault(PREFIX + TIMEOUT_SECONDS,
@@ -234,6 +239,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         }
         validate(values, sources, problems, REMOTE_DIRTY_CAP, "non-negative integer", v -> Integer.parseInt(v) >= 0);
         validate(values, sources, problems, BATCH_SIZE, "integer 1..256", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 256);
+        validate(values, sources, problems, REMOTE_PARALLELISM, "integer 1..32", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 32);
         validate(values, sources, problems, QUERY_TIMEOUT_SECONDS, "integer 1..30", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 30);
         validate(values, sources, problems, TIMEOUT_SECONDS, "integer 1..3600", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 3600);
         validate(values, sources, problems, MODEL, "non-empty model identifier", v -> !v.isBlank());

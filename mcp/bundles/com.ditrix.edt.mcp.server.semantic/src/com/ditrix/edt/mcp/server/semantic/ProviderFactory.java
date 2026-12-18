@@ -50,7 +50,8 @@ final class ProviderFactory {
             return new Selection(new OpenAiEmbeddingProvider(descriptor,
                 env.getOrDefault("EDT_MCP_SEMANTIC_URL", "http://localhost:1234/v1"), key,
                 settings.embeddingBatchSize(),
-                builder.build(), settings.embeddingTimeout(), !settings.hasEmbeddingTimeoutOverride(), Thread::sleep), "");
+                builder.build(), settings.embeddingTimeout(), !settings.hasEmbeddingTimeoutOverride(), Thread::sleep,
+                settings.remoteParallelism()), "");
         } catch (ProxyConfigurationException e) {
             return new Selection(null, e.getMessage());
         } catch (Exception | LinkageError e) {

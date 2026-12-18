@@ -21,6 +21,7 @@ import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.SIDECAR_DIR
 import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.DEVICE;
 import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.GPU_BATCH;
 import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.TIMEOUT_SECONDS;
+import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.REMOTE_PARALLELISM;
 import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.MODEL;
 import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.URL;
 import static com.ditrix.edt.mcp.server.semantic.SemanticPreferences.OUTPUT_DIM;
@@ -158,7 +159,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         originalKey = savedKey;
         if (savedKey != null) { key.setText(savedKey); }
         else { setErrorMessage(text(SECURE_ERROR)); }
-        for (String id : List.of(MODEL, TIMEOUT_SECONDS, QUERY_TEMPLATE, DOCUMENT_TEMPLATE, CHAIN,
+        for (String id : List.of(MODEL, TIMEOUT_SECONDS, REMOTE_PARALLELISM, QUERY_TEMPLATE, DOCUMENT_TEMPLATE, CHAIN,
             OUTPUT_DIM, TRUNCATE_DIM, REVISION)) {
             field(openaiGroup, id, hint(id, inherited), values, false);
         }
@@ -262,6 +263,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     static String hint(String id, SemanticSettings settings) {
         return switch (id) {
             case TIMEOUT_SECONDS -> Long.toString(settings.embeddingTimeout().toSeconds());
+            case REMOTE_PARALLELISM -> Integer.toString(settings.remoteParallelism());
             case GPU_BATCH -> Integer.toString(settings.gpuBatch());
             case MIN_RELATIVE_SCORE -> Integer.toString(settings.minRelativeScore());
             case BULK_SESSIONS -> Integer.toString(settings.bulkSessions());
