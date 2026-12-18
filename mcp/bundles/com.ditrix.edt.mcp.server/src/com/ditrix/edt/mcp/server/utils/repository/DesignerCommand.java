@@ -308,7 +308,8 @@ public final class DesignerCommand
         {
             throw new IllegalArgumentException(what + " is not set."); //$NON-NLS-1$
         }
-        for (int i = 0; i < value.length(); i++)
+        int i = 0;
+        while (i < value.length())
         {
             char c = value.charAt(i);
             if (Character.getType(c) == Character.CONTROL || c == '\u2028' || c == '\u2029')
@@ -316,8 +317,9 @@ public final class DesignerCommand
                 throw new IllegalArgumentException(what + " holds a line break or another control character; the " //$NON-NLS-1$
                     + "Designer parameter file is one line, so remove it."); //$NON-NLS-1$
             }
-            if (Character.isHighSurrogate(c) ? i + 1 >= value.length() || !Character.isLowSurrogate(value.charAt(++i))
-                : Character.isLowSurrogate(c))
+            boolean high = Character.isHighSurrogate(c);
+            boolean pair = high && i + 1 < value.length() && Character.isLowSurrogate(value.charAt(i + 1));
+            if ((high && !pair) || Character.isLowSurrogate(c))
             {
                 throw new IllegalArgumentException(what + " holds an unpaired surrogate character, which cannot be " //$NON-NLS-1$
                     + "written as UTF-8; remove it."); //$NON-NLS-1$
@@ -327,6 +329,7 @@ public final class DesignerCommand
                 throw new IllegalArgumentException(what + " holds a double quote, which the Designer parameter file " //$NON-NLS-1$
                     + "cannot carry yet; remove it."); //$NON-NLS-1$
             }
+            i += pair ? 2 : 1;
         }
         return value;
     }

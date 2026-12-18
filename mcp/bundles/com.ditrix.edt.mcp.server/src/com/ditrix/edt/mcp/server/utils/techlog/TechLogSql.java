@@ -37,7 +37,8 @@ final class TechLogSql
         StringBuilder out = new StringBuilder(Math.min(sql.length(), 1 << 16));
         Map<String, String> tables = new LinkedHashMap<>();
         int last = 0;
-        for (int at = 0; at < sql.length();)
+        int at = 0;
+        while (at < sql.length())
         {
             int end = quotedEnd(sql, at);
             if (end == NOT_QUOTED && tokenMayStart(sql, at) && matcher.region(at, sql.length()).lookingAt())
@@ -124,7 +125,8 @@ final class TechLogSql
     {
         StringBuilder out = new StringBuilder(s.length());
         int n = s.length();
-        for (int i = 0; i < n;)
+        int i = 0;
+        while (i < n)
         {
             char c = s.charAt(i);
             int end = switch (c)

@@ -88,7 +88,8 @@ final class QueryFunctionDepth
         int depth = 0;
         int maximum = 0;
         String identifier = null;
-        for (int i = 0; i < text.length();)
+        int i = 0;
+        while (i < text.length())
         {
             char c = text.charAt(i);
             if (Character.isWhitespace(c)) i++;

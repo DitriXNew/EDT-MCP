@@ -84,7 +84,8 @@ final class GitCloneGrammar
     {
         List<Integer> operands = new ArrayList<>();
         boolean endOfOptions = false;
-        for (int i = 0; i < args.size(); i++)
+        int i = 0;
+        while (i < args.size())
         {
             String token = args.get(i);
             if (endOfOptions || !token.startsWith("-") || "-".equals(token)) //$NON-NLS-1$ //$NON-NLS-2$
@@ -99,6 +100,7 @@ final class GitCloneGrammar
             {
                 i = token.startsWith("--") ? checkLongOption(token, args, i) : checkCloneCluster(token, args, i); //$NON-NLS-1$
             }
+            i++;
         }
         if (operands.size() != 2)
         {

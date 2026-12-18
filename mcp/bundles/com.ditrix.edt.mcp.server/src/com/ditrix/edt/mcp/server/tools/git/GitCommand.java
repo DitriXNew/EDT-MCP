@@ -308,7 +308,8 @@ public final class GitCommand
         List<String> tokens = new ArrayList<>();
         StringBuilder current = new StringBuilder();
         boolean inToken = false;
-        for (int i = 0; i < command.length(); i++)
+        int i = 0;
+        while (i < command.length())
         {
             char c = command.charAt(i);
             if (c == '\'' || c == '"')
@@ -337,6 +338,7 @@ public final class GitCommand
                 current.append(c);
                 inToken = true;
             }
+            i++;
         }
         if (inToken)
         {

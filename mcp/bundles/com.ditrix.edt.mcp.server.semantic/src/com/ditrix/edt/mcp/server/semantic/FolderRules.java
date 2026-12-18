@@ -57,12 +57,15 @@ final class FolderRules {
     static List<String> split(String stored) {
         var out = new ArrayList<String>();
         String[] parts = stored.split(Pattern.quote(java.io.File.pathSeparator), -1);
-        for (int i = 0; i < parts.length; i++) {
+        int i = 0;
+        while (i < parts.length) {
             String part = parts[i].strip();
             if ((part.equals("+") || part.equals("-")) && i + 1 < parts.length && ":".equals(java.io.File.pathSeparator)) {
-                part = part + ":" + parts[++i].strip();
+                i++;
+                part = part + ":" + parts[i].strip();
             }
             if (!part.isEmpty()) { out.add(part); }
+            i++;
         }
         return out;
     }
@@ -130,7 +133,8 @@ final class FolderRules {
     static String regex(String glob, boolean escapes) {
         var out = new StringBuilder();
         int n = glob.length();
-        for (int i = 0; i < n;) {
+        int i = 0;
+        while (i < n) {
             char c = glob.charAt(i);
             if (escapes && c == '\\' && i + 1 < n) {
                 out.append(Pattern.quote(String.valueOf(glob.charAt(i + 1))));
@@ -179,12 +183,19 @@ final class FolderRules {
     }
 
     private static void appendClassMembers(StringBuilder out, String glob, int start, int close, boolean escapes) {
-        for (int k = start; k < close; k++) {
+        int k = start;
+        while (k < close) {
             char m = glob.charAt(k);
             // An escaped member is a literal, so an escaped '-' is never a range.
-            if (escapes && m == '\\' && k + 1 < close) { m = glob.charAt(++k); out.append(Character.isLetterOrDigit(m) ? String.valueOf(m) : "\\" + m); continue; }
-            boolean range = m == '-' && k > start && k + 1 < close;
-            out.append(range || Character.isLetterOrDigit(m) ? String.valueOf(m) : "\\" + m);
+            if (escapes && m == '\\' && k + 1 < close) {
+                k++;
+                m = glob.charAt(k);
+                out.append(Character.isLetterOrDigit(m) ? String.valueOf(m) : "\\" + m);
+            } else {
+                boolean range = m == '-' && k > start && k + 1 < close;
+                out.append(range || Character.isLetterOrDigit(m) ? String.valueOf(m) : "\\" + m);
+            }
+            k++;
         }
     }
 

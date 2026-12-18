@@ -1109,7 +1109,8 @@ public final class StdioBootstrap implements AutoCloseable
     {
         try
         {
-            for (long seen = written.get(); !ended.within(CLIENT_STALL_MS);)
+            long seen = written.get();
+            while (!ended.within(CLIENT_STALL_MS))
             {
                 long now = written.get();
                 if (now == seen) { return false; }
