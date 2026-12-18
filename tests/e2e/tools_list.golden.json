@@ -4836,7 +4836,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Start a 1C application in EDT debug (default) or run mode. An already-running session is NOT relaunched - the call short-circuits with alreadyRunning:true; restartIfRunning=true instead TERMINATES that live session first. Parameters and examples: get_tool_guide('launch').",
+    "description": "Start a 1C application in EDT debug (default) or run mode. An already-running session is NOT relaunched - the call short-circuits with alreadyRunning:true; restartIfRunning=true instead TERMINATES that live session first. Headless EDT or windowMode=isolated: returns a jobId when not finished within waitSeconds; poll get_job_status. Parameters and examples: get_tool_guide('launch').",
     "inputSchema": {
       "properties": {
         "applicationId": {
@@ -4895,6 +4895,11 @@
           "description": "Default true: runs the configuration->DB update before launching and auto-confirms its modal; false skips it, and the platform may then show that modal (answer it with edt_dialog). Ignored for Attach. A standalone server never updates on this route and refuses true: run update_database.",
           "type": "boolean"
         },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
+        },
         "windowMode": {
           "default": "normal",
           "enum": [
@@ -4944,6 +4949,9 @@
           "type": "string"
         },
         "externalObjectProjectName": {
+          "type": "string"
+        },
+        "jobId": {
           "type": "string"
         },
         "launchConfiguration": {
@@ -6241,7 +6249,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Run YAXUnit tests as a named background job and return a JUnit Markdown report. The start call waits up to `timeout` (default and maximum 45s): a short run returns the report in that call, otherwise Pending returns a jobId to poll with get_job_status. Address a known run by jobId, NOT by repeating the arguments - a repeated start attaches only while that job is still running, and otherwise launches a second run. Parameters and examples: get_tool_guide('run_yaxunit_tests').",
+    "description": "Run YAXUnit tests as a named background job and return a JUnit Markdown report. The start call waits up to `waitSeconds` (default and maximum 45s): a short run returns the report in that call, otherwise Pending returns a jobId to poll with get_job_status. Address a known run by jobId, NOT by repeating the arguments - a repeated start attaches only while that job is still running, and otherwise launches a second run. Parameters and examples: get_tool_guide('run_yaxunit_tests').",
     "inputSchema": {
       "properties": {
         "applicationId": {
@@ -6301,6 +6309,11 @@
         },
         "updateScope": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [],

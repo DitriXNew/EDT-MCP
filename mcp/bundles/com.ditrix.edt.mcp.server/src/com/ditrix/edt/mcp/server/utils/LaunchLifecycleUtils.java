@@ -546,7 +546,9 @@ public final class LaunchLifecycleUtils
         LaunchLock lock = lockFor(projectName, applicationId);
         boolean reentrant = lock.isHeldByCurrentThread();
         Acquisition acquisition = lock.tryAcquire(LAUNCH_LOCK_TIMEOUT_MS, null);
-        String jobId = ApplicationUpdateJobs.shared().runningJobId(projectName, applicationId);
+        // A launch that runs as the target's update job holds the target itself.
+        String jobId = ApplicationUpdateJobs.isRunningOnCurrentThread(projectName, applicationId) ? null
+            : ApplicationUpdateJobs.shared().runningJobId(projectName, applicationId);
         String update = jobId == null ? "" : "update_database job " + jobId
             + " is loading the configuration into this infobase; poll get_job_status and launch after it finishes.";
         if (!acquisition.acquired())

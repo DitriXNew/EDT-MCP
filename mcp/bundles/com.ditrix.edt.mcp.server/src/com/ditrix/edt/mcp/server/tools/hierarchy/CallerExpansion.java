@@ -29,6 +29,7 @@ import com.ditrix.edt.mcp.server.tools.hierarchy.CandidateModules.CandidateScan;
 import com.ditrix.edt.mcp.server.utils.BslCallPreparation;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
+import com.ditrix.edt.mcp.server.utils.ServerTiming;
 
 /** Expands one caller graph frontier into ordered edges. */
 public final class CallerExpansion
@@ -40,18 +41,16 @@ public final class CallerExpansion
     /**
      * Wall-clock ceiling (ms) on caller searches at every depth, including native type inference.
      *
-     * <p>Same reasoning, and the same number, as {@code RunYaxunitTestsTool.MAX_TIMEOUT_SECONDS}: an
-     * MCP client cuts a call at its own transport timeout - around 60 seconds for the clients this
-     * server is driven by - so a walk allowed to run past that does not return a longer answer, it
-     * returns nothing the caller ever sees. Stopping at 45 s yields a labelled partial answer, which
-     * is strictly more information than a transport error.
+     * <p>{@link ServerTiming#CLIENT_ANSWER_BUDGET_MS}: a walk allowed to run past it returns nothing the caller
+     * ever sees, while stopping there yields a labelled partial answer. The deadline is checked between modules,
+     * so a walk may overrun it by one module.
      *
      * <p>The budget covers the WHOLE call, not just the walk: the clock starts before the root is
      * resolved, so a root retry after an EDT context restart (750 ms pause, up to 10 s settle, a
      * second resolution) is paid out of these 45 s and the gap below the transport timeout stays
      * intact. See {@link #transitiveDeadlineNanos(long)}.
      */
-    public static final long TRANSITIVE_TIME_BUDGET_MS = 45_000L;
+    public static final long TRANSITIVE_TIME_BUDGET_MS = ServerTiming.CLIENT_ANSWER_BUDGET_MS;
 
     /**
      * The {@link System#nanoTime()} instant at which a caller search must stop, counted from the

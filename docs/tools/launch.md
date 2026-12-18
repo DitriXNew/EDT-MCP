@@ -1,6 +1,6 @@
 # launch
 
-Start a 1C application in EDT debug (default) or run mode. An already-running session is NOT relaunched - the call short-circuits with alreadyRunning:true; restartIfRunning=true instead TERMINATES that live session first. Parameters and examples: get_tool_guide('launch').
+Start a 1C application in EDT debug (default) or run mode. An already-running session is NOT relaunched - the call short-circuits with alreadyRunning:true; restartIfRunning=true instead TERMINATES that live session first. Headless EDT or windowMode=isolated: returns a jobId when not finished within waitSeconds; poll get_job_status. Parameters and examples: get_tool_guide('launch').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -20,6 +20,7 @@ Start a 1C application in EDT debug (default) or run mode. An already-running se
 | automatedTestingMode | — | string (one of: TESTCLIENT, TESTMANAGER) | Native EDT testing mode; runtime-client configurations only. |
 | automatedTestingPort | — | integer | TESTCLIENT only: port 1..65535; omitted uses the saved port or EDT default 1538. |
 | restartIfRunning | — | boolean | Default false: a running matching session is not relaunched (alreadyRunning:true). true TERMINATES it without a prompt, then relaunches. |
+| waitSeconds | — | integer | Headless EDT or windowMode=isolated: seconds to wait before returning a jobId; defaults to 20, accepts 0 to 45. A windowed launch returns at once. |
 
 ## Guide
 Starts a 1C client in debug (default) or run mode, or a named standalone server through EDT.
@@ -50,6 +51,10 @@ Use `mode="run"` for EDT's green Run button, or `debug` for breakpoints and step
 Linux adjustment needs `xdotool`, `wmctrl`, `xprop` and (for monitors) `xrandr`; isolation needs `xvfb` and `setsid`. macOS window adjustment needs EDT's Accessibility/Automation permission in System Settings > Privacy & Security.
 
 Adjustment polls up to 20 seconds, catches a replacement main window, and reads back the state. Check `windowModeApplied` and `windowModeReason`: an adjustment failure leaves EDT's successful launch running. Isolation failures are errors. `debug_status` reports mode, PID and isolated windows (title/class), or an explicit unavailable reason. `terminate_launch` and plugin shutdown clean up owned processes and desktop/display resources. Debug isolation uses EDT's attach session and its returned debug-server URL; testing and `/Execute` arguments are preserved. Isolation waits for preparation; normal launches return immediately.
+
+## Job mode (headless EDT, isolated window)
+
+Without a workbench (headless EDT) EDT's launch delegate runs on the calling thread, database update included, and `windowMode=isolated` waits for the pre-launch preparation; both run as a job. The call waits up to `waitSeconds` (default 20, 0 to 45). A launch that finishes within it answers exactly as before. Otherwise the answer carries `jobId` and `status: "running"`, and its `message` says what was started: the configuration-to-infobase update and the client start, or the client start alone. `get_job_status` with that `jobId` returns the same answer the call would have. Do not call `launch` again while the job runs; a launch that updates first is the application's update job, so a second launch or `update_database` is refused and names it. `cancel_job` stops it only before EDT has the launch. A windowed launch in the other window modes returns `launching` at once and ignores `waitSeconds`.
 
 ## Parameter details
 

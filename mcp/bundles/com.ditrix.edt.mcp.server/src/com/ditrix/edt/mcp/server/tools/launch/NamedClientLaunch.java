@@ -41,9 +41,13 @@ final class NamedClientLaunch
                 LaunchConfigUtils.getApplicationIdFor(config));
         }
 
-        LaunchOperation acquire()
+        String delegateId()
         {
-            String id = LaunchApplications.resolveDelegateApplicationId(config, project);
+            return LaunchApplications.resolveDelegateApplicationId(config, project);
+        }
+
+        LaunchOperation acquire(String id)
+        {
             if (attach && (id == null || project == null || project.isBlank())) { return null; }
             return LaunchLifecycleUtils.tryLaunchOperation(project, id);
         }
@@ -108,7 +112,8 @@ final class NamedClientLaunch
 
     private static String launchNamedClient(NamedTarget target, LaunchOptions options)
     {
-        LaunchOperation operation = target.acquire();
+        String leaseId = target.delegateId();
+        LaunchOperation operation = target.acquire(leaseId);
         try
         {
             if (operation != null && operation.error() != null)
@@ -128,7 +133,9 @@ final class NamedClientLaunch
                 target.project(), target.applicationId());
             LaunchOperation dispatchOperation = operation;
             operation = null;
-            return dispatchClient(dispatchOperation, applied.config, target.attach(), options, watch,
+            return dispatchClient(dispatchOperation,
+                new LaunchJobs.Lease(target.project(), leaseId, () -> target.acquire(leaseId)),
+                applied.config, target.attach(), options, watch,
                 () -> ClientLaunchResult.buildLaunchSuccess(applied.config, target.typeId(), target.attach(),
                     target.project(), target.applicationId(), options.overrides(), options.prepared(), options.mode()));
         }
@@ -152,8 +159,22 @@ final class NamedClientLaunch
         return ClientLaunchSessions.handleDelegateDuplicateSession(target.config(), target.project(), false, target.typeId(), restartIfRunning);
     }
 
-    /** Takes ownership of the operation. Window adjustment and response formatting run after release. */
-    static String dispatchClient(LaunchOperation operation, ILaunchConfiguration config, boolean attach,
+    /**
+     * Takes ownership of the operation. Window adjustment and response formatting run after release. A dispatch
+     * that holds the caller until the client is up runs as a job under the same lease, re-taken by the job.
+     */
+    static String dispatchClient(LaunchOperation operation, LaunchJobs.Lease lease, ILaunchConfiguration config,
+        boolean attach, LaunchOptions options, boolean watchDialogs, Supplier<String> success)
+    {
+        if (LaunchJobs.synchronous(options.windowRequest()))
+        {
+            return LaunchJobs.run(operation, lease, !attach && options.updateBeforeLaunch(), config.getName(),
+                options.waitSeconds(), held -> dispatchClient(held, config, attach, options, watchDialogs, success));
+        }
+        return dispatchClient(operation, config, attach, options, watchDialogs, success);
+    }
+
+    private static String dispatchClient(LaunchOperation operation, ILaunchConfiguration config, boolean attach,
         LaunchOptions options, boolean watchDialogs, Supplier<String> success)
     {
         // Attach neither updates the DB nor starts a server. Leave both modal matchers unarmed
