@@ -13,6 +13,7 @@ import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EcorePackage;
+import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.junit.Test;
 
@@ -49,6 +50,14 @@ public class MetadataReferenceServiceScanOutcomeNoteTest
     private static IBmObject plainTarget()
     {
         IBmObject target = mock(IBmObject.class);
+        when(target.eClass()).thenReturn(EcorePackage.Literals.EOBJECT);
+        return target;
+    }
+
+    /** EcoreUtil.getURI casts a container-less object to InternalEObject, so the BSL step completes. */
+    private static IBmObject eObjectTarget()
+    {
+        IBmObject target = mock(IBmObject.class, withSettings().extraInterfaces(InternalEObject.class));
         when(target.eClass()).thenReturn(EcorePackage.Literals.EOBJECT);
         return target;
     }
@@ -122,20 +131,60 @@ public class MetadataReferenceServiceScanOutcomeNoteTest
     }
 
     /**
-     * No extension project means no adopted copy can exist: the augmentation's refusal (it checks
-     * readiness first, and ExternalObjects is building) stays incomplete for the strict caller but
-     * costs the report nothing.
+     * No extension project means no adopted copy can exist, but a building project may not have indexed
+     * its manager references yet: the report names the unready project, not the adopted copies.
      */
     @Test
-    public void aScopeWithoutExtensionsKeepsTheReportFreeOfTheNote() throws Exception
+    public void aNotReadyScopeWithoutExtensionsStillRendersTheIndexNote() throws Exception
     {
         ReferenceCollector collector = collector(plainTarget());
         SearchDependenciesResult snapshot = notReadyWithoutExtensions();
-        assertNull(collector.captureScanGap(snapshot));
+        assertNotNull(collector.captureScanGap(snapshot));
 
         collector.recordAdoptedTargetsOutcome(false, snapshot);
 
         assertFalse("the strict result stays incomplete", collector.isBslScanComplete());
+        String report = MetadataReferenceService.formatOutput(FQN, collector);
+        assertTrue(report, report.startsWith(HEADER
+            + "**Scan incomplete:** search-scope project(s) still not ready: ExternalObjects (building). "
+            + MetadataReferenceServiceScanGapTest.INDEXED_AFTER_CHECKS));
+        assertFalse(report, report.contains("Adopted copies"));
+    }
+
+    /** The production BSL step: checks disabled means a ready, complete scan still says the index is partial. */
+    @Test
+    public void disabledProjectChecksRenderTheIndexNoteOnAReadyScope() throws Exception
+    {
+        IBmObject target = eObjectTarget();
+        ReferenceCollector collector = collector(target);
+        IResourceServiceProvider provider = mock(IResourceServiceProvider.class);
+        BslReferenceSearch search = new BslReferenceSearch(provider, new RecordingReferenceFinder());
+        SearchDependenciesResult snapshot = readyWithExtension();
+
+        collector.collectBslReferences(target, () -> search, project -> snapshot, () -> true);
+
+        assertTrue("the strict result is unaffected", collector.isBslScanComplete());
+        assertEquals(HEADER + MetadataReferenceService.checksDisabledScanNote(FQN) + "\n\n" + NO_REFERENCES,
+            MetadataReferenceService.formatOutput(FQN, collector));
+        assertEquals("**Scan incomplete:** EDT runs with project checks disabled (-DdisableProjectChecks). "
+            + MetadataReferenceServiceScanGapTest.INDEXED_AFTER_CHECKS + ", so BSL references to "
+            + "CommonModule.Calc may be missing and the count above may be low. "
+            + "Use search_in_code for a literal search of the object name.",
+            MetadataReferenceService.checksDisabledScanNote(FQN));
+    }
+
+    @Test
+    public void enabledProjectChecksOnAReadyScopeRenderNoNote() throws Exception
+    {
+        IBmObject target = eObjectTarget();
+        ReferenceCollector collector = collector(target);
+        IResourceServiceProvider provider = mock(IResourceServiceProvider.class);
+        BslReferenceSearch search = new BslReferenceSearch(provider, new RecordingReferenceFinder());
+        SearchDependenciesResult snapshot = readyWithExtension();
+
+        collector.collectBslReferences(target, () -> search, project -> snapshot, () -> false);
+
+        assertTrue(collector.isBslScanComplete());
         assertEquals(HEADER + NO_REFERENCES, MetadataReferenceService.formatOutput(FQN, collector));
     }
 
