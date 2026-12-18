@@ -6205,7 +6205,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Run YAXUnit tests as a named background job and return a JUnit Markdown report. The start call waits up to `timeout` (default and maximum 45s): a short run returns the report in that call, otherwise Pending returns a jobId to poll with get_job_status. Address a known run by jobId, NOT by repeating the arguments - a repeated start attaches only while that job is still running, and otherwise launches a second run. Parameters and examples: get_tool_guide('run_yaxunit_tests').",
+    "description": "Run YAXUnit tests as a named background job and return a JUnit Markdown report. The start call waits up to `waitSeconds` (default and maximum 45s): a short run returns the report in that call, otherwise Pending returns a jobId to poll with get_job_status. Address a known run by jobId, NOT by repeating the arguments - a repeated start attaches only while that job is still running, and otherwise launches a second run. Parameters and examples: get_tool_guide('run_yaxunit_tests').",
     "inputSchema": {
       "properties": {
         "applicationId": {
@@ -6265,6 +6265,11 @@
         },
         "updateScope": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [],

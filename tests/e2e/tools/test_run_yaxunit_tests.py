@@ -151,7 +151,7 @@ def test_live_changed_configuration_module_is_current_on_first_run():
         assert_ok(readback, "read back the changed model")
         assert_contains(readback.text, new, "the model contains the new expression")
         arguments = dict(launch, tests="tests_SampleTests.CallsBaseConfigCalcModule",
-                         updateBeforeLaunch=True, updateScope="configuration", timeout=45)
+                         updateBeforeLaunch=True, updateScope="configuration", waitSeconds=45)
         for attempt in range(2):
             result = follow_pending(call("run_yaxunit_tests", arguments),
                                     "first changed run" if attempt == 0 else "unchanged repeat")
@@ -374,7 +374,7 @@ def test_live_nonexistent_cyrillic_module_reports_zero_match_warning():
         wait_until_no_running_launch(config_name=LIVE_LAUNCH_CONFIG, timeout=60)
         wait_for_project_ready(timeout=180)
         result = follow_pending(call("run_yaxunit_tests", dict(
-            launch, modules=[missing_module], timeout=45)), "zero-match Cyrillic filter")
+            launch, modules=[missing_module], waitSeconds=45)), "zero-match Cyrillic filter")
         assert_ok(result, "an empty filter match is a warning, not an error")
         counts = parse_yaxunit_counts(result.text)
         assert counts.get("total") == 0, counts
@@ -453,7 +453,8 @@ def test_live_debug_rerun_after_client_termination_preserves_standalone_server()
 @e2e_test(tool="run_yaxunit_tests", kind="read")
 def test_timeout_above_the_ceiling_is_clamped_not_rejected():
     """`timeout: 240` — the exact value from the #357 report — must be ACCEPTED and
-    quietly clamped to MAX_TIMEOUT_SECONDS, not rejected.
+    quietly clamped to MAX_TIMEOUT_SECONDS, not rejected. `timeout` is now the deprecated
+    alias of `waitSeconds` and keeps this rule while it is accepted.
 
     The tool cannot honour a window longer than the MCP transport lives, so the
     ceiling is real; but turning an over-large value into an error would break every
@@ -479,6 +480,29 @@ def test_timeout_above_the_ceiling_is_clamped_not_rejected():
         "an over-large timeout must be clamped SILENTLY, not rejected: " + err
     )
     assert_no_diff("a rejected launch must not touch the project on disk")
+
+
+@e2e_test(tool="run_yaxunit_tests", kind="read")
+def test_wait_seconds_is_validated_like_every_job_mode_tool():
+    """waitSeconds is the family's wait parameter: 0..45, anything else is refused before any launch,
+    naming the parameter, the value and the range - unlike the deprecated `timeout`, which is clamped."""
+    bad_cfg = "NoSuchLaunchConfig_Wait_e2e"
+    r = call("run_yaxunit_tests", {"launchConfigurationName": bad_cfg, "waitSeconds": 46})
+    err = assert_error(r, "out-of-range waitSeconds")
+    assert_error_quality(err, names=["waitSeconds", "46"], suggests=["0 to 45"],
+                         ctx="out-of-range waitSeconds names the parameter, the value and the range")
+    assert bad_cfg not in err, "waitSeconds must be refused before the configuration lookup: " + err
+    assert_no_diff("a refused start must not touch the project on disk")
+
+
+@e2e_test(tool="run_yaxunit_tests", kind="read")
+def test_wait_seconds_contradicting_its_deprecated_alias_is_refused():
+    r = call("run_yaxunit_tests", {"launchConfigurationName": "NoSuchLaunchConfig_Alias_e2e",
+                                   "waitSeconds": 7, "timeout": 8})
+    err = assert_error(r, "waitSeconds and timeout disagree")
+    assert_error_quality(err, names=["waitSeconds", "timeout"], suggests=["Pass waitSeconds only"],
+                         ctx="two different waits are refused instead of silently picking one")
+    assert_no_diff("a refused start must not touch the project on disk")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -587,7 +611,7 @@ def test_debug_mode_names_the_project_and_application_missing_a_launch_configura
 def test_debug_mode_resolves_named_configuration_with_or_without_timeout():
     """Both start-call wait settings must reach the named configuration resolver."""
     name = "NoSuchDebugConfig_e2e"
-    for wait in ({}, {"timeout": 1}):
+    for wait in ({}, {"waitSeconds": 1}, {"timeout": 1}):
         result = call("run_yaxunit_tests", {"debug": True, "launchConfigurationName": name, **wait})
         error = assert_error(result, "missing named debug launch configuration")
         assert_error_quality(error, names=["Launch configuration not found", name],

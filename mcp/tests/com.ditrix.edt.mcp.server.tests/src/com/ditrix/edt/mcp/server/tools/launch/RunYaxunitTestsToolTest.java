@@ -43,6 +43,7 @@ import org.eclipse.debug.core.ILaunchManager;
 import org.junit.Test;
 import org.mockito.Mockito;
 
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.impl.JobToolTestAccess;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -897,6 +898,39 @@ public class RunYaxunitTestsToolTest
             RunYaxunitTestsTool.clampTimeout(0));
         assertTrue("the ceiling must sit BELOW the ~60s transport limit it exists to respect",
             RunYaxunitTestsTool.MAX_TIMEOUT_SECONDS < 60);
+    }
+
+    @Test
+    public void testWaitSecondsIsTheFamilyParameterAndTimeoutItsDeprecatedAlias()
+    {
+        assertEquals(Integer.valueOf(RunYaxunitTestsTool.MAX_TIMEOUT_SECONDS),
+            RunYaxunitTestsTool.waitSeconds(Map.of()));
+        assertEquals(Integer.valueOf(0), RunYaxunitTestsTool.waitSeconds(Map.of("waitSeconds", "0"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(Integer.valueOf(10), RunYaxunitTestsTool.waitSeconds(Map.of("waitSeconds", "10.0"))); //$NON-NLS-1$ //$NON-NLS-2$
+        // The old name keeps its old rule for one release: clamped, never refused.
+        assertEquals(Integer.valueOf(RunYaxunitTestsTool.MAX_TIMEOUT_SECONDS),
+            RunYaxunitTestsTool.waitSeconds(Map.of("timeout", "240"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(Integer.valueOf(1), RunYaxunitTestsTool.waitSeconds(Map.of("timeout", "0"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(Integer.valueOf(7),
+            RunYaxunitTestsTool.waitSeconds(Map.of("waitSeconds", "7", "timeout", "7"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals(null, RunYaxunitTestsTool.waitSeconds(Map.of("waitSeconds", "46"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(null, RunYaxunitTestsTool.waitSeconds(Map.of("waitSeconds", "7", "timeout", "8"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    @Test
+    public void testAnInvalidWaitSecondsIsRefusedBeforeAnythingRuns()
+    {
+        String answer = new RunYaxunitTestsTool().execute(Map.of("waitSeconds", "46")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(answer, ToolResult.isErrorPayload(answer));
+        assertTrue(answer, answer.contains("waitSeconds must be an integer from 0 to 45, but was '46'")); //$NON-NLS-1$
+        String contradiction = new RunYaxunitTestsTool().execute(
+            Map.of("waitSeconds", "7", "timeout", "8")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue(contradiction, ToolResult.isErrorPayload(contradiction));
+        assertTrue(contradiction, contradiction.contains("Pass waitSeconds only")); //$NON-NLS-1$
+        String schema = new RunYaxunitTestsTool().getInputSchema();
+        assertTrue(schema, schema.contains("\"waitSeconds\"")); //$NON-NLS-1$
+        assertTrue(schema, schema.contains("Deprecated alias of waitSeconds")); //$NON-NLS-1$
+        assertTrue(new RunYaxunitTestsTool().getDescription().contains("`waitSeconds`")); //$NON-NLS-1$
     }
 
     @Test
