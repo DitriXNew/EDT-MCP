@@ -225,7 +225,7 @@ waits behind bulk requests.
 ### info / shutdown
 
 `{"id":3,"method":"info"}` returns
-`{"protocol":1,"version":"0.1.0","fastembed":true,"directml":true,"model":{...}}`
+`{"protocol":1,"version":"0.1.1","fastembed":true,"directml":true,"model":{...}}`
 where `model` is the configure result or null and `directml` reports compiled
 support, not device availability. `{"id":4,"method":"shutdown"}` returns
 `{"shutdown":true}` and terminates.

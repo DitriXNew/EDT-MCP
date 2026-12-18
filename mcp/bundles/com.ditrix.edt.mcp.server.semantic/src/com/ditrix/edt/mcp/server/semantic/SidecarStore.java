@@ -17,13 +17,13 @@ final class SidecarStore {
     private static final String UNSAFE_ARCHIVE_ENTRY = "Unsafe archive entry: ";
 
     static final String UNPUBLISHED_SIDECAR_RELEASE_TAG = "UNPUBLISHED";
-    static final String SIDECAR_RELEASE_TAG = "semantic-sidecar-rcore-0.1.0";
-    static final String VERSION = "0.1.0";
+    static final String SIDECAR_RELEASE_TAG = "semantic-sidecar-rcore-0.1.1";
+    static final String VERSION = "0.1.1";
     // BUILD-INFO commit of the pinned artifacts (distinct from the later pins commit).
-    static final String SIDECAR_BUILD_COMMIT = "e52d9ae113b5b32b020d39111e7aeddb988643f0";
+    static final String SIDECAR_BUILD_COMMIT = "a0127e9d65fe80d0bf7319b6cfc54d68ccbb9498";
     static final List<ModelStore.Asset> ASSETS = List.of(
-        new ModelStore.Asset("rcore-sidecar-windows-x86_64.zip", 18028871, "43374cfb484560360d1bc778606f3fd56f81963a89039aced453489d6eb6a82c"),
-        new ModelStore.Asset("rcore-sidecar-linux-x86_64.tar.gz", 17705134, "e6b957fd148163499d77875805febc93bd37f50b5a11a69d6752bf338eb10f20"));
+        new ModelStore.Asset("rcore-sidecar-windows-x86_64.zip", 18029868, "ad1b15570ad29a7b2b77d98e9daebbd8274cc122e5e4b8f1199486fe8b3bad84"),
+        new ModelStore.Asset("rcore-sidecar-linux-x86_64.tar.gz", 17705590, "b5222e8716441cfcb5b5b1b77f035e80dc9c338b1c892a350b22beaa33435d69"));
     private final Path directory;
     private final boolean supplied, windows;
     private final String tag, mirror;

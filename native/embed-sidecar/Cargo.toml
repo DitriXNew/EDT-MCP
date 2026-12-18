@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 [package]
 name = "rcore-sidecar"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Offline embedding process for EDT-MCP"
 license = "AGPL-3.0-or-later"
