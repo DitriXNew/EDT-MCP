@@ -37,6 +37,8 @@ public final class HeadlessReadFixture implements AutoCloseable
     public final java.util.List<Thread> readThreads = new java.util.ArrayList<>();
     /** The BM read depth at every module parse of {@link #callWindowed}. */
     public final java.util.List<Integer> parseDepths = new java.util.ArrayList<>();
+    /** Runs inside every module parse of {@link #callWindowed}, after it is recorded. */
+    public volatile Runnable onParse = () -> { };
     /** UI-thread dispatches (syncExec and asyncExec) of the last {@link #callWindowed}. */
     public int uiDispatches;
 
@@ -142,6 +144,7 @@ public final class HeadlessReadFixture implements AutoCloseable
         when(resource.getContents()).thenReturn(new org.eclipse.emf.common.util.BasicEList<>());
         when(set.getResource(any(org.eclipse.emf.common.util.URI.class), anyBoolean())).thenAnswer(inv -> {
             parseDepths.add(depth);
+            onParse.run();
             return resource;
         });
         when(provider.get(files.project())).thenReturn(set);

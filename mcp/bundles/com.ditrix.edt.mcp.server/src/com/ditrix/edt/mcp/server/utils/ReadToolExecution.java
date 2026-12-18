@@ -13,12 +13,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
 
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /** Shared host dispatch and BM read boundary; UI linkage stays in the windowed branch. */
@@ -101,6 +103,66 @@ public final class ReadToolExecution
             throw Refusals.state("The call was cancelled while it waited for a free BSL parse slot " //$NON-NLS-1$
                 + "(other calls are parsing large modules). Retry the call."); //$NON-NLS-1$
         }
+        return holdingParseSlot(slots, work);
+    }
+
+    /**
+     * {@link #parseOnHost(IProject, String, Supplier)} for an optional enrichment the answer can do
+     * without: the parse runs in a background job and the caller stops waiting at {@code deadline},
+     * the wait for a parse slot included. Abandoned work takes no slot after the deadline, or ends its
+     * parse and then releases the slot and its BM read.
+     *
+     * @return the value, or {@code null} when it was not ready by the deadline
+     */
+    public static <T> T parseOnHostBy(IProject project, String taskName, BoundedJob.Deadline deadline,
+        Supplier<T> work)
+    {
+        return parseBy(PARSE_SLOTS, taskName, deadline, () -> readOnHost(project, taskName, work));
+    }
+
+    /** Seam of {@link #parseOnHostBy} with the slots injected; a failure of {@code work} is rethrown. */
+    static <T> T parseBy(Semaphore slots, String taskName, BoundedJob.Deadline deadline, Supplier<T> work)
+    {
+        AtomicReference<T> value = new AtomicReference<>();
+        BoundedJob.Result result = BoundedJob.runWithDeadline(taskName, deadline,
+            monitor -> value.set(withParseSlotBy(slots, deadline, work)), null);
+        if (result.getOutcome() != BoundedJob.Outcome.COMPLETED)
+        {
+            Log.warning(taskName + ": the optional parse was not ready in time (" //$NON-NLS-1$
+                + result.getOutcome() + "); answering without it"); //$NON-NLS-1$
+            return null;
+        }
+        if (result.getFailure() instanceof RuntimeException failure)
+        {
+            throw failure;
+        }
+        return value.get();
+    }
+
+    /** On a fresh job worker: waits for a slot only until {@code deadline}; past it the work does not run. */
+    private static <T> T withParseSlotBy(Semaphore slots, BoundedJob.Deadline deadline, Supplier<T> work)
+    {
+        try
+        {
+            if (!slots.tryAcquire(deadline.remainingMs(), TimeUnit.MILLISECONDS))
+            {
+                return null;
+            }
+        }
+        catch (InterruptedException e) // NOSONAR the job ends here; a pooled Job worker must not keep the flag
+        {
+            return null;
+        }
+        if (!deadline.admit())
+        {
+            slots.release();
+            return null;
+        }
+        return holdingParseSlot(slots, work);
+    }
+
+    private static <T> T holdingParseSlot(Semaphore slots, Supplier<T> work)
+    {
         Semaphore previous = HELD_PARSE_SLOT.get();
         HELD_PARSE_SLOT.set(slots);
         try

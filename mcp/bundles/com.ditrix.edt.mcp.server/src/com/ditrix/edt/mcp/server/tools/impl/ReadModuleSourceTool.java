@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import java.util.Locale;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -23,6 +24,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
@@ -56,7 +58,11 @@ public class ReadModuleSourceTool implements IMcpTool
         String read(IFile file) throws Exception; // NOSONAR test seam over a platform read that throws unrelated checked exceptions
     }
 
+    /** How long the read waits for the optional interception footer before it answers without it. */
+    private static final long INTERCEPTION_FOOTER_TIMEOUT_MS = 3_000L;
+
     private final TextReader textReader;
+    private final Supplier<BoundedJob.Deadline> footerDeadline;
 
     public ReadModuleSourceTool()
     {
@@ -65,7 +71,14 @@ public class ReadModuleSourceTool implements IMcpTool
 
     ReadModuleSourceTool(TextReader textReader)
     {
+        this(textReader, () -> new BoundedJob.Deadline(INTERCEPTION_FOOTER_TIMEOUT_MS));
+    }
+
+    /** Seam: a test injects the footer's deadline with its own clock. */
+    ReadModuleSourceTool(TextReader textReader, Supplier<BoundedJob.Deadline> footerDeadline)
+    {
         this.textReader = textReader;
+        this.footerDeadline = footerDeadline;
     }
 
     @Override
@@ -280,10 +293,11 @@ public class ReadModuleSourceTool implements IMcpTool
     }
 
     /**
-     * Optional windowed enrichment for the file already selected by the caller. It parses the
-     * module on the calling thread inside a BM read and a heavy-parse slot; a failure only omits it.
+     * Optional windowed enrichment for the file already selected by the caller. It parses the module
+     * inside a BM read and a heavy-parse slot, bounded by the footer deadline; a failure or a late
+     * footer only omits it.
      */
-    private static String interceptionFooter(IFile file)
+    private String interceptionFooter(IFile file)
     {
         if (HostKind.current() == HostKind.HEADLESS)
         {
@@ -291,7 +305,7 @@ public class ReadModuleSourceTool implements IMcpTool
         }
         try
         {
-            return ReadToolExecution.parseOnHost(file.getProject(), NAME,
+            return ReadToolExecution.parseOnHostBy(file.getProject(), NAME, footerDeadline.get(),
                 () -> InterceptionUtils.moduleFooter(BslModuleModels.loadModule(file)));
         }
         catch (RuntimeException e)

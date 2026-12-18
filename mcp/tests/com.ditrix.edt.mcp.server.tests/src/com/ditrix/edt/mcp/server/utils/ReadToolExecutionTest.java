@@ -206,6 +206,53 @@ public class ReadToolExecutionTest
         assertEquals(1, slots.availablePermits());
     }
 
+    @Test(timeout = 30_000) public void boundedParseAnswersInTimeHoldingASlotAndRethrowsAFailure()
+    {
+        var slots = new java.util.concurrent.Semaphore(1, true);
+        assertEquals("footer", ReadToolExecution.parseBy(slots, "bounded parse", new BoundedJob.Deadline(60_000), () -> {
+            assertEquals(0, slots.availablePermits());
+            return "footer";
+        }));
+        assertEquals(1, slots.availablePermits());
+        var failure = new IllegalStateException("parse failed");
+        assertSame(failure, assertThrows(IllegalStateException.class, () ->
+            ReadToolExecution.parseBy(slots, "bounded parse", new BoundedJob.Deadline(60_000), () -> { throw failure; })));
+        assertEquals(1, slots.availablePermits());
+    }
+
+    @Test(timeout = 30_000) public void boundedParseGivesUpWhileEverySlotIsHeldAndNeverRunsTheWork() throws Exception
+    {
+        var slots = new java.util.concurrent.Semaphore(1, true);
+        slots.acquire();
+        var ran = new java.util.concurrent.atomic.AtomicBoolean();
+        assertNull(ReadToolExecution.parseBy(slots, "bounded parse", new BoundedJob.Deadline(50), () -> {
+            ran.set(true);
+            return "late";
+        }));
+        slots.release();
+        assertTrue(slots.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS));
+        assertFalse("work that missed its deadline must not run once a slot frees", ran.get());
+    }
+
+    @Test(timeout = 30_000) public void abandonedBoundedParseReleasesItsSlotWhenItsParseEnds() throws Exception
+    {
+        var slots = new java.util.concurrent.Semaphore(1, true);
+        var now = new java.util.concurrent.atomic.AtomicLong();
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var worker = new java.util.concurrent.atomic.AtomicReference<Thread>();
+        assertNull(ReadToolExecution.parseBy(slots, "bounded parse", new BoundedJob.Deadline(50, now::get), () -> {
+            worker.set(Thread.currentThread());
+            now.set(java.util.concurrent.TimeUnit.MINUTES.toNanos(1));
+            try { release.await(); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            return "late";
+        }));
+        assertNotSame(Thread.currentThread(), worker.get());
+        assertEquals("the abandoned parse still holds its slot", 0, slots.availablePermits());
+        release.countDown();
+        assertTrue(slots.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS));
+    }
+
     @Test public void parseSlotIsReleasedWhenTheParseIsInterrupted()
     {
         var slots = new java.util.concurrent.Semaphore(1, true);

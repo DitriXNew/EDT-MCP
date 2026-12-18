@@ -512,7 +512,7 @@ public class ReadModuleSourceToolTest
     }
 
     @Test
-    public void windowedFooterParsesOnTheCallingThreadInsideABmRead() throws Exception
+    public void windowedFooterParsesOffTheUiThreadInsideABmRead() throws Exception
     {
         try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
         {
@@ -521,7 +521,43 @@ public class ReadModuleSourceToolTest
                 String result = fixture.callWindowed(new ReadModuleSourceTool(),
                     Map.of("modulePath", "CommonModules/" + name + "/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 assertTrue(result, result.contains("totalLines")); //$NON-NLS-1$
-                fixture.assertWindowedReadsStayedOnCaller(true);
+                assertEquals("UI-thread dispatches", 0, fixture.uiDispatches); //$NON-NLS-1$
+                assertFalse("no module parse ran", fixture.parseDepths.isEmpty()); //$NON-NLS-1$
+                assertFalse("a parse ran outside a BM read: " + fixture.parseDepths, //$NON-NLS-1$
+                    fixture.parseDepths.contains(0));
+            }
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void windowedReadAnswersWithoutTheFooterWhileItsParseIsHeld() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            var now = new java.util.concurrent.atomic.AtomicLong();
+            var release = new java.util.concurrent.CountDownLatch(1);
+            var parseEnded = new java.util.concurrent.atomic.AtomicBoolean();
+            fixture.onParse = () -> {
+                // The footer's time is up only once its parse holds: the caller cannot give up earlier.
+                now.set(java.util.concurrent.TimeUnit.MINUTES.toNanos(1));
+                try { release.await(10, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                parseEnded.set(true);
+            };
+            var tool = new ReadModuleSourceTool(com.ditrix.edt.mcp.server.utils.BslModuleText::readFileText,
+                () -> new com.ditrix.edt.mcp.server.utils.BoundedJob.Deadline(50, now::get));
+            try
+            {
+                String result = fixture.callWindowed(tool,
+                    Map.of("modulePath", "CommonModules/\u041a\u043e\u0434/Module.bsl")); //$NON-NLS-1$
+                assertFalse("the read waited for the held footer parse", parseEnded.get()); //$NON-NLS-1$
+                assertTrue(result, result.contains("totalLines: 3")); //$NON-NLS-1$
+                assertTrue(result, result.contains("\u0424\u0443\u043d\u043a\u0446\u0438\u044f \u041c\u0430\u0440\u043a\u0435\u0440() \u042d\u043a\u0441\u043f\u043e\u0440\u0442")); //$NON-NLS-1$
+                assertFalse("the footer parse never started", fixture.parseDepths.isEmpty()); //$NON-NLS-1$
+            }
+            finally
+            {
+                release.countDown();
             }
         }
     }
