@@ -73,5 +73,43 @@ class DeleteJobFollowTest(unittest.TestCase):
         self.assertEqual(1, posts.call_count)
 
 
+
+def _golden_delete_schema():
+    path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "tools_list.golden.json")
+    with open(path, encoding="utf-8") as handle:
+        golden = json.load(handle)
+    tools = golden["tools"] if isinstance(golden, dict) else golden
+    return next(tool["outputSchema"] for tool in tools if tool["name"] == "delete_metadata")
+
+
+class DeleteJobFollowSchemaTest(unittest.TestCase):
+    """The followed final answer is held to delete_metadata's output schema, as an inline answer is (no mock)."""
+
+    def setUp(self):
+        H._OUTPUT_SCHEMAS = None
+        self.addCleanup(setattr, H, "_OUTPUT_SCHEMAS", None)
+        self.tools_list = {"result": {"tools": [{"name": "delete_metadata", "outputSchema": _golden_delete_schema()},
+                                                {"name": "get_job_status", "outputSchema": None}]}}
+
+    def _follow(self, done):
+        replies = [raw(PENDING), status("done", "\n## Result\n\n" + json.dumps(done))]
+
+        def post(method, params):
+            return self.tools_list if method == "tools/list" else replies.pop(0)
+
+        with mock.patch.object(H, "_post", side_effect=post):
+            return H.call("delete_metadata", {"projectName": "P", "fqn": "Catalog.C", "confirm": True})
+
+    def test_a_followed_answer_that_breaks_the_schema_is_rejected(self):
+        with self.assertRaises(AssertionError) as caught:
+            self._follow({"success": "not a boolean", "action": "executed"})
+        self.assertIn("delete_metadata structuredContent $[\"success\"]", str(caught.exception))
+
+    def test_a_followed_answer_that_meets_the_schema_is_returned_as_a_direct_call_would(self):
+        result = self._follow(DONE)
+        self.assertEqual(DONE, result.structured)
+        self.assertEqual(DONE, result.result["structuredContent"])
+        self.assertFalse(result.is_error)
+
 if __name__ == "__main__":
     unittest.main()

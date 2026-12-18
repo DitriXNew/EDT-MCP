@@ -934,10 +934,11 @@ def call(tool, arguments):
             _BUILDING_REFUSALS_SEEN.append(result.error_text())
         if not building or time.time() >= deadline:
             if _runs_as_job_by_default(tool, arguments):
-                # The pending answer is validated as sent; the outcome recorded is the job's final one.
+                # The pending answer and the job's final one are both validated; the outcome recorded is the final one.
                 _validate_tool_output(tool, result)
                 result = follow_pending(result, tool)
                 _record_outcome(tool, arguments, result.is_error, result.structured)
+                _validate_tool_output(tool, result)
                 return result
             _record_outcome(tool, arguments, result.is_error, result.structured)
             _validate_tool_output(tool, result)
@@ -1028,7 +1029,9 @@ def follow_pending(result, ctx=""):
                 payload = None
             finished = _text_result(domain, is_error=isinstance(payload, dict) and payload.get("success") is False)
             if json_pending and isinstance(payload, dict):
-                finished.structured = payload  # a JSON tool's answer is its structuredContent
+                # A JSON tool's answer is its structuredContent, carried as a direct call's Result carries it.
+                finished.structured = payload
+                finished.result["structuredContent"] = payload
             return finished
         if state == "failed" and _JOB_ERROR_MARKER in status.text:
             failed = _text_result(status.text.split(_JOB_ERROR_MARKER, 1)[1], is_error=True)
@@ -1039,6 +1042,7 @@ def follow_pending(result, ctx=""):
                     parsed = None
                 if isinstance(parsed, dict):
                     failed.structured = parsed
+                    failed.result["structuredContent"] = parsed
             # The mutation markers live in the job's summary table, not in its Error text.
             failed.job_error_markers = _JOB_MARKER_RE.findall(status.text)
             return failed
