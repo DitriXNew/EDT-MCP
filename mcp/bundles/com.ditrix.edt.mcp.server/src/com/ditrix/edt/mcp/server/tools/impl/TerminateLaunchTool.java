@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.LaunchSessionLookup;
 import com.ditrix.edt.mcp.server.utils.LaunchTermination;
 import java.util.Locale;
@@ -599,7 +600,7 @@ public class TerminateLaunchTool implements IMcpTool
     static List<TerminationResult> terminateTargets(ILaunchManager launchManager, List<ILaunch> targets,
             long timeoutMs, boolean force, long totalBoundMs)
     {
-        return terminateTargets(targets, timeoutMs, force, totalBoundMs, () -> System.nanoTime() / 1_000_000L,
+        return terminateTargets(targets, timeoutMs, force, totalBoundMs, System::nanoTime,
             (launch, waitMs) -> terminateOne(launchManager, launch, waitMs, force));
     }
 
@@ -611,17 +612,16 @@ public class TerminateLaunchTool implements IMcpTool
 
     /** {@link #terminateTargets(ILaunchManager, List, long, boolean, long)} with its clock and terminator injected. */
     static List<TerminationResult> terminateTargets(List<ILaunch> targets, long timeoutMs, boolean force,
-            long totalBoundMs, LongSupplier nowMs, Terminator terminator)
+            long totalBoundMs, LongSupplier nanoTime, Terminator terminator)
     {
-        long deadlineMs = nowMs.getAsLong() + totalBoundMs;
+        BoundedJob.Deadline total = totalBoundMs > 0L ? new BoundedJob.Deadline(totalBoundMs, nanoTime) : null;
         List<TerminationResult> results = new ArrayList<>();
         for (ILaunch launch : targets)
         {
             long waitMs = timeoutMs;
-            if (totalBoundMs > 0L)
+            if (total != null)
             {
-                long remainingMs = deadlineMs - nowMs.getAsLong();
-                waitMs = Math.min(timeoutMs, remainingMs - (force ? FORCE_GRACE_MS : 0L));
+                waitMs = Math.min(timeoutMs, total.remainingMs() - (force ? FORCE_GRACE_MS : 0L));
                 if (waitMs <= 0L && !launch.isTerminated())
                 {
                     results.add(notReached(launch, totalBoundMs));

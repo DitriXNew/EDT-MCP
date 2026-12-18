@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.debug.core.ILaunch;
 import org.junit.Test;
@@ -57,7 +58,8 @@ public class TerminateLaunchToolTotalBoundTest
 
         List<TerminateLaunchTool.TerminationResult> run(List<ILaunch> targets, long timeoutMs, long totalBoundMs)
         {
-            return TerminateLaunchTool.terminateTargets(targets, timeoutMs, force, totalBoundMs, () -> nowMs, this);
+            return TerminateLaunchTool.terminateTargets(targets, timeoutMs, force, totalBoundMs,
+                () -> TimeUnit.MILLISECONDS.toNanos(nowMs), this);
         }
     }
 
