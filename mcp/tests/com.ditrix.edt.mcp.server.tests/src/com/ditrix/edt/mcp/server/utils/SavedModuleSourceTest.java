@@ -116,6 +116,60 @@ public class SavedModuleSourceTest
         }
     }
 
+    @Test(timeout = 60_000) public void anOutOfSyncModuleIsReadFromDiskWhileAnotherThreadHoldsTheWorkspaceRule() throws Exception
+    {
+        try (var project = SearchFixtureProject.create())
+        {
+            var file = project.file("src/CommonModules/" + MODULES[1] + "/Module.bsl", SAVED); //$NON-NLS-1$ //$NON-NLS-2$
+            String onDisk = "Procedure OnDisk()\nEndProcedure\n"; //$NON-NLS-1$
+            java.io.File local = file.getLocation().toFile();
+            java.nio.file.Files.writeString(local.toPath(), onDisk);
+            assertTrue(local.setLastModified(local.lastModified() + 10_000));
+            assertFalse(file.isSynchronized(org.eclipse.core.resources.IResource.DEPTH_ZERO));
+            URI uri = URI.createPlatformResourceURI(file.getFullPath().toString(), true);
+            var editor = new EditorBuffer(uri);
+            var root = org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot();
+            var jobs = org.eclipse.core.runtime.jobs.Job.getJobManager();
+            var held = new java.util.concurrent.CountDownLatch(1);
+            var done = new java.util.concurrent.CountDownLatch(1);
+            // Stands for a metadata writer: it holds the workspace root rule and waits for the BM read to end.
+            Thread writer = new Thread(() -> {
+                jobs.beginRule(root, null);
+                try
+                {
+                    held.countDown();
+                    done.await(30, java.util.concurrent.TimeUnit.SECONDS);
+                }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                finally { jobs.endRule(root); }
+            });
+            writer.start();
+            held.await();
+            try
+            {
+                var task = new java.util.concurrent.FutureTask<String>(() -> {
+                    String[] parsed = new String[1];
+                    SavedModuleSource.noteUnsavedEditors(() -> {
+                        ResourceSet set = editorAwareSet(editor);
+                        SavedModuleSource.readSavedText(set);
+                        try { parsed[0] = read(set, uri); }
+                        catch (Exception e) { throw new IllegalStateException(e); }
+                        return "answer"; //$NON-NLS-1$
+                    }, editor::hasContent);
+                    return parsed[0];
+                });
+                new Thread(task).start();
+                assertEquals("the read must not wait for the workspace rule", onDisk, //$NON-NLS-1$
+                    task.get(10, java.util.concurrent.TimeUnit.SECONDS));
+            }
+            finally
+            {
+                done.countDown();
+                writer.join();
+            }
+        }
+    }
+
     @Test public void aNoteJoinsAnEarlierNoteOfAJsonAnswer()
     {
         String answer = ToolResult.success().put(ToolResult.KEY_NOTE, "First.").toJson(); //$NON-NLS-1$

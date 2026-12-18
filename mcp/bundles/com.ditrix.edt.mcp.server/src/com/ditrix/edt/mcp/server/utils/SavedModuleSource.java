@@ -13,7 +13,6 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
-import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.emf.common.util.URI;
@@ -153,9 +152,9 @@ public final class SavedModuleSource
     }
 
     /**
-     * Reads BSL modules from the workspace file the way EDT's platform handler does (refreshing a file
-     * that is out of sync first) instead of from an editor's unsaved buffer; every other operation, and
-     * every other URI, goes to the handler the set used before.
+     * Reads BSL modules from the file on disk instead of from an editor's unsaved buffer, without
+     * refreshing the workspace; every other operation, and every other URI, goes to the handler the set
+     * used before.
      */
     static final class SavedTextHandler
         implements URIHandler
@@ -186,11 +185,9 @@ public final class SavedModuleSource
             IFile file = ProjectContext.workspaceFile(new Path(path));
             try
             {
-                if (!file.isSynchronized(IResource.DEPTH_ZERO))
-                {
-                    file.refreshLocal(IResource.DEPTH_ZERO, null);
-                }
-                return file.getContents();
+                // force=true reads the bytes on disk even when the resource is out of sync, without a
+                // refresh: that would take a scheduling rule inside the BM read, which writers enter holding one.
+                return file.getContents(true);
             }
             catch (CoreException e)
             {
