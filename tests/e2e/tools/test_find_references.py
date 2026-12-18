@@ -541,3 +541,25 @@ def test_scan_of_a_scope_without_extensions_right_after_clean_is_complete_or_say
     assert_contains(settled.text, "CommonModules/tests_SampleTests/Module.bsl", "the BSL caller is listed")
     assert_not_contains(settled.text, "**Scan incomplete:**", "a ready scope has no incomplete-scan note")
     assert_no_diff("clean and reference scans must preserve the base fixture")
+
+
+@e2e_test(tool="find_references", kind="write-metadata")
+def test_scheduled_job_method_name_is_a_reference_to_its_common_module():
+    """#1368: ScheduledJob.methodName is a string, not a BM cross-reference. A job bound to
+    CommonModule.Calc.Add is listed next to Calc's three references; a job bound to nothing is not."""
+    bound_job, idle_job = "E2EFindRefsJob1368", "E2EFindRefsIdle1368"
+    for job in (bound_job, idle_job):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "ScheduledJob." + job}),
+                  "create ScheduledJob." + job)
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": "ScheduledJob." + bound_job,
+                                       "properties": [{"name": "methodName", "value": "CommonModule.Calc.Add"}]}),
+              "bind the job to Calc.Add")
+    wait_for_project_ready()
+    r = call("find_references", {"projectName": PROJECT, "objectFqn": "CommonModule.Calc"})
+    assert_ok(r, "find_references on CommonModule.Calc with a bound scheduled job")
+    assert_contains(r.text, "**Total references found:** 4", "Calc's 3 references plus the job")
+    assert_contains(r.text, "- ScheduledJob." + bound_job + " - Method name\n",
+                    "the bound job is a metadata reference to the module")
+    assert_contains(r.text, "TestConfiguration.tests/CommonModules/tests_SampleTests/Module.bsl",
+                    "the existing BSL reference is unchanged")
+    assert_not_contains(r.text, idle_job, "a job with no method name references nothing")

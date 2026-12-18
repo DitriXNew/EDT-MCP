@@ -47,6 +47,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.EventSubscription;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
+import com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob;
 import com._1c.g5.v8.dt.metadata.mdclass.util.MdClassUtil;
 import com._1c.g5.v8.dt.metadata.mdtype.MdType;
 import com._1c.g5.v8.dt.metadata.mdtype.MdTypeSet;
@@ -939,10 +940,11 @@ public class MetadataReferenceService
                 collectMetadataReferences(engine);
             }
 
-            // 5. EventSubscription.handler is a string, not an indexed BM cross-reference.
+            // 5. EventSubscription.handler and ScheduledJob.methodName are strings, not indexed BM
+            // cross-references.
             if (!stopped() && sourceConfiguration != null && targetAsMdObject instanceof CommonModule module)
             {
-                collectEventSubscriptionHandlers(module);
+                collectStringMethodBindings(module);
             }
 
             // 6. Collect BSL code references - applies to ANY IBmObject. MdObject targets add their
@@ -1005,7 +1007,7 @@ public class MetadataReferenceService
             return true;
         }
 
-        private void collectEventSubscriptionHandlers(CommonModule module)
+        private void collectStringMethodBindings(CommonModule module)
         {
             // Do not infer same-named modules in a different project from a string.
             String moduleName = module.getName();
@@ -1015,19 +1017,32 @@ public class MetadataReferenceService
                 {
                     return;
                 }
-                String handler = subscription.getHandler();
-                if (handler == null || handler.isBlank())
+                addStringMethodBinding(moduleName, subscription, subscription.getHandler(), "Handler"); //$NON-NLS-1$
+            }
+            for (ScheduledJob job : sourceConfiguration.getScheduledJobs())
+            {
+                if (capReached())
                 {
-                    continue;
+                    return;
                 }
-                var parsed = MethodReferenceValidator.parse(handler, "handler", //$NON-NLS-1$
-                    "'CommonModule.Module.Method'", "CommonModule.Calc.Handle"); //$NON-NLS-1$ //$NON-NLS-2$
-                if (parsed.error == null && !parsed.methodName.isBlank()
-                    && parsed.moduleName.equalsIgnoreCase(moduleName) && subscription instanceof IBmObject source)
-                {
-                    addReference(new ReferenceInfo(getCategoryFromObject(source),
-                        "EventSubscription." + subscription.getName(), "Handler", source)); //$NON-NLS-1$ //$NON-NLS-2$
-                }
+                addStringMethodBinding(moduleName, job, job.getMethodName(), "Method name"); //$NON-NLS-1$
+            }
+        }
+
+        /** Adds {@code owner} when its string {@code value} names a method of {@code moduleName}. */
+        private void addStringMethodBinding(String moduleName, MdObject owner, String value, String feature)
+        {
+            if (value == null || value.isBlank())
+            {
+                return;
+            }
+            var parsed = MethodReferenceValidator.parse(value, feature,
+                "'CommonModule.Module.Method'", "CommonModule.Calc.Handle"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (parsed.error == null && !parsed.methodName.isBlank()
+                && parsed.moduleName.equalsIgnoreCase(moduleName) && owner instanceof IBmObject source)
+            {
+                addReference(new ReferenceInfo(getCategoryFromObject(source),
+                    owner.eClass().getName() + "." + owner.getName(), feature, source)); //$NON-NLS-1$
             }
         }
 
