@@ -96,16 +96,17 @@ final class TechLogSql
             char c = s.charAt(i);
             if (c == close)
             {
-                if (i + 1 < n && s.charAt(i + 1) == close) { lastDoubled = i; i += 2; continue; }
-                return i + 1;
+                if (i + 1 >= n || s.charAt(i + 1) != close) { return i + 1; }
+                lastDoubled = i;
+                i += 2;
             }
-            if (backslashEscapes && c == '\\')
+            else if (backslashEscapes && c == '\\')
             {
                 // '\\.' - the dot does not match a line terminator.
-                if (canEscape(s, i)) { i += 2; continue; }
-                break;
+                if (!canEscape(s, i)) { break; }
+                i += 2;
             }
-            i++;
+            else { i++; }
         }
         return lastDoubled < 0 ? -1 : lastDoubled + 1;
     }

@@ -964,16 +964,8 @@ public final class StdioBootstrap implements AutoCloseable
                 Pending call = null;
                 if (value.has(McpKeys.ID))
                 {
-                    // Only the bridge's own string keys name a request of this client: an answer under any other
-                    // id - "id":null for a message EDT could not read - answers none of them.
-                    JsonElement key = value.get(McpKeys.ID);
-                    Pending seen = isString(key) ? pending.get(key.getAsString()) : null;
-                    if (seen == null) { continue; }
-                    // Decided before it leaves pending, so a repeat of its id is refused in between and until its
-                    // answer is written.
-                    decide(seen.id());
-                    call = pending.remove(key.getAsString(), seen) ? seen : null;
-                    if (call == null || call.owner() != socket) { undecide(seen.id()); continue; }
+                    call = claim(value.get(McpKeys.ID), socket);
+                    if (call == null) { continue; }
                     value.add(McpKeys.ID, call.id());
                 }
                 String answer = value.toString();
@@ -988,6 +980,21 @@ public final class StdioBootstrap implements AutoCloseable
         }
         catch (Exception e) { /* Disconnect reports the uncertain outcome once per outstanding request. */ }
         finally { disconnected(socket); replies.remove(Thread.currentThread()); }
+    }
+
+    /** The request of this client on {@code socket} that an answer's id names, taken out of pending; null when none. */
+    private Pending claim(JsonElement key, JsonFrames.Socket socket)
+    {
+        // Only the bridge's own string keys name a request of this client: an answer under any other
+        // id - "id":null for a message EDT could not read - answers none of them.
+        Pending seen = isString(key) ? pending.get(key.getAsString()) : null;
+        if (seen == null) { return null; }
+        // Decided before it leaves pending, so a repeat of its id is refused in between and until its
+        // answer is written.
+        decide(seen.id());
+        Pending call = pending.remove(key.getAsString(), seen) ? seen : null;
+        if (call == null || call.owner() != socket) { undecide(seen.id()); return null; }
+        return call;
     }
 
     /**

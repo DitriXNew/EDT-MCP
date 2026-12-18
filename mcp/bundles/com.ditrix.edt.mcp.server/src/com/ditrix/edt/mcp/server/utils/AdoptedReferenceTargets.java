@@ -145,21 +145,23 @@ public final class AdoptedReferenceTargets
         for (IProject extension : extensionProjects)
         {
             String extensionName = projectName(extension);
-            BmModelResolver.Resolution model;
+            BmModelResolver.Resolution model = null;
+            String unavailable = null;
             try
             {
                 model = BmModelResolver.resolve(extension);
             }
             catch (RuntimeException e)
             {
-                firstFailure = firstFailure(firstFailure, EXTENSION + extensionName
-                    + "' model lookup failed: " + e.getClass().getSimpleName()); //$NON-NLS-1$
-                continue;
+                unavailable = EXTENSION + extensionName + "' model lookup failed: " + e.getClass().getSimpleName(); //$NON-NLS-1$
             }
-            if (!model.isAvailable())
+            if (unavailable == null && !model.isAvailable())
             {
-                firstFailure = firstFailure(firstFailure,
-                    "BM model is unavailable for extension '" + extensionName + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+                unavailable = "BM model is unavailable for extension '" + extensionName + "'"; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            if (unavailable != null)
+            {
+                firstFailure = firstFailure(firstFailure, unavailable);
                 continue;
             }
 

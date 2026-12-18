@@ -161,44 +161,53 @@ public final class BmActivityVerdict
         for (Transaction transaction : snapshot.transactions())
         {
             ThreadFacts owner = transaction.thread();
-            if (!transaction.heldThroughSample() || !isStable(owner))
+            Verdict cycle = transaction.heldThroughSample() && isStable(owner)
+                ? ownerCycle(owner, closedByWaiter, ui, parked, gateOperation) : null;
+            if (cycle != null)
             {
-                continue;
+                return cycle;
             }
-            if (isParkedOnServiceOperation(owner))
-            {
-                return cycle(TRANSACTION_OWNER + describe(owner) + " is itself waiting in " //$NON-NLS-1$
-                    + frameWith(owner, GATE_BEGIN_SERVICE) + " for all transactions to end, including its own."); //$NON-NLS-1$
-            }
-            if (!closedByWaiter)
-            {
-                continue;
-            }
-            if (isParkedOnGate(owner))
-            {
-                return cycle(TRANSACTION_OWNER + describe(owner) + " is parked in " //$NON-NLS-1$
-                    + frameWith(owner, GATE_BEGIN_TRANSACTION) + BEHIND + gateOperation
-                    + ", which waits for that owner's own transaction."); //$NON-NLS-1$
-            }
-            if ("RUNNABLE".equals(owner.state())) //$NON-NLS-1$
-            {
-                continue;
-            }
-            if (ui != null && isWaitingOnUi(owner) && parked.contains(Long.valueOf(ui.id())))
-            {
-                return cycle(TRANSACTION_OWNER + describe(owner) + " waits in " + frameWith(owner, SYNC_EXEC) //$NON-NLS-1$
-                    + " for the UI thread, and the UI thread " + describe(ui) + " is parked in " //$NON-NLS-1$ //$NON-NLS-2$
-                    + frameWith(ui, GATE_BEGIN_TRANSACTION) + BEHIND + gateOperation
-                    + ", which waits for that owner's transaction."); //$NON-NLS-1$
-            }
-            Long holder = owner.lockOwnerId();
-            if (holder != null && parked.contains(holder) && !isWaitingOnUi(owner))
-            {
-                return cycle(TRANSACTION_OWNER + describe(owner) + " is blocked on a monitor owned by thread " //$NON-NLS-1$
-                    + owner.lockOwnerName() + " (id " + holder + "), which is parked in " //$NON-NLS-1$ //$NON-NLS-2$
-                    + GATE_BEGIN_TRANSACTION + BEHIND + gateOperation
-                    + ", which waits for that owner's transaction."); //$NON-NLS-1$
-            }
+        }
+        return null;
+    }
+
+    /** The cycle that closes through the owner of a transaction held through the sample, or {@code null}. */
+    private static Verdict ownerCycle(ThreadFacts owner, boolean closedByWaiter, ThreadFacts ui, Set<Long> parked,
+        String gateOperation)
+    {
+        if (isParkedOnServiceOperation(owner))
+        {
+            return cycle(TRANSACTION_OWNER + describe(owner) + " is itself waiting in " //$NON-NLS-1$
+                + frameWith(owner, GATE_BEGIN_SERVICE) + " for all transactions to end, including its own."); //$NON-NLS-1$
+        }
+        if (!closedByWaiter)
+        {
+            return null;
+        }
+        if (isParkedOnGate(owner))
+        {
+            return cycle(TRANSACTION_OWNER + describe(owner) + " is parked in " //$NON-NLS-1$
+                + frameWith(owner, GATE_BEGIN_TRANSACTION) + BEHIND + gateOperation
+                + ", which waits for that owner's own transaction."); //$NON-NLS-1$
+        }
+        if ("RUNNABLE".equals(owner.state())) //$NON-NLS-1$
+        {
+            return null;
+        }
+        if (ui != null && isWaitingOnUi(owner) && parked.contains(Long.valueOf(ui.id())))
+        {
+            return cycle(TRANSACTION_OWNER + describe(owner) + " waits in " + frameWith(owner, SYNC_EXEC) //$NON-NLS-1$
+                + " for the UI thread, and the UI thread " + describe(ui) + " is parked in " //$NON-NLS-1$ //$NON-NLS-2$
+                + frameWith(ui, GATE_BEGIN_TRANSACTION) + BEHIND + gateOperation
+                + ", which waits for that owner's transaction."); //$NON-NLS-1$
+        }
+        Long holder = owner.lockOwnerId();
+        if (holder != null && parked.contains(holder) && !isWaitingOnUi(owner))
+        {
+            return cycle(TRANSACTION_OWNER + describe(owner) + " is blocked on a monitor owned by thread " //$NON-NLS-1$
+                + owner.lockOwnerName() + " (id " + holder + "), which is parked in " //$NON-NLS-1$ //$NON-NLS-2$
+                + GATE_BEGIN_TRANSACTION + BEHIND + gateOperation
+                + ", which waits for that owner's transaction."); //$NON-NLS-1$
         }
         return null;
     }

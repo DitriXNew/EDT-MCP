@@ -131,17 +131,19 @@ public final class FormBatchDelete
             boolean handler = FormKindTokens.isHandlerToken(op.ref.kindToken);
             EObject target = FormMemberTarget.resolveFormTarget(formModel, op.ref, handler);
             targets.add(target);
-            if (target == null)
+            if (target == null || target instanceof AbstractFormAttribute)
             {
-                batch.error(op.index, "invalidNow", JsonParser.parseString(FormMemberTarget.formMemberNotFound(op.ref, handler,
-                    FormMemberTarget.formTargetAdvice(formModel, op.ref, handler, op.fqn, version)))
-                    .getAsJsonObject().get("error").getAsString());
-                continue;
-            }
-            if (target instanceof AbstractFormAttribute)
-            {
-                batch.error(op.index, "unsupportedBatch", "Target '" + op.fqn
-                    + "' is an attribute/column. Use a separate delete_metadata call.");
+                if (target == null)
+                {
+                    batch.error(op.index, "invalidNow", JsonParser.parseString(FormMemberTarget.formMemberNotFound(op.ref, handler, //$NON-NLS-1$
+                        FormMemberTarget.formTargetAdvice(formModel, op.ref, handler, op.fqn, version)))
+                        .getAsJsonObject().get("error").getAsString()); //$NON-NLS-1$
+                }
+                else
+                {
+                    batch.error(op.index, "unsupportedBatch", "Target '" + op.fqn //$NON-NLS-1$ //$NON-NLS-2$
+                        + "' is an attribute/column. Use a separate delete_metadata call."); //$NON-NLS-1$
+                }
                 continue;
             }
             Map<String, Object> item = new java.util.LinkedHashMap<>();

@@ -750,17 +750,19 @@ public final class InfobaseSessionSupport
             if (colon < 0)
             {
                 currentMalformed = true;
-                continue;
             }
-            String key = line.substring(0, colon).trim();
-            String value = line.substring(colon + 1).trim();
-            if (SESSION.equals(key) && current.containsKey(SESSION))
+            else
             {
-                unreadableBlocks += addSession(current, currentMalformed, sessions);
-                current.clear();
-                currentMalformed = false;
+                String key = line.substring(0, colon).trim();
+                String value = line.substring(colon + 1).trim();
+                if (SESSION.equals(key) && current.containsKey(SESSION))
+                {
+                    unreadableBlocks += addSession(current, currentMalformed, sessions);
+                    current.clear();
+                    currentMalformed = false;
+                }
+                current.put(key, value);
             }
-            current.put(key, value);
         }
         unreadableBlocks += addSession(current, currentMalformed, sessions);
         return new ParsedSessions(sessions, unreadableBlocks, outputBeyondPrompt);

@@ -1695,15 +1695,11 @@ public class MetadataReferenceService
             do
             {
                 path.addFirst(new PathSegment((EObject) parent, ref));
-                if (parent.bmIsTop())
-                {
-                    break;
-                }
-                // Guard against a self-containing / cyclic eContainer graph (issue #293 P2) with an
-                // IDENTITY visited-set: stop on a true cycle rather than loop forever holding the
-                // caller's read transaction open (render whatever path was gathered, never throw),
-                // while every FINITE chain renders in full exactly as HEAD did.
-                if (!visited.add((EObject) parent))
+                // The path ends at the top object. Below it, guard against a self-containing / cyclic
+                // eContainer graph (issue #293 P2) with an IDENTITY visited-set: stop on a true cycle rather
+                // than loop forever holding the caller's read transaction open (render whatever path was
+                // gathered, never throw), while every FINITE chain renders in full exactly as HEAD did.
+                if (parent.bmIsTop() || !visited.add((EObject) parent))
                 {
                     break;
                 }

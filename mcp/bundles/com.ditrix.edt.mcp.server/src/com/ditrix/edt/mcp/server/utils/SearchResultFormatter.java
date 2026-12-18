@@ -213,19 +213,19 @@ public final class SearchResultFormatter
         // A resource walk need not produce the same order across calls. Page by display path.
         for (Map.Entry<String, Integer> entry : new TreeMap<>(search.getMatchCountByFile()).entrySet())
         {
-            if (index++ < offset)
+            if (index++ >= offset)
             {
-                continue;
-            }
-            String row = fileRow(entry, search);
-            if (row.length() > FILES_PAGE_BUDGET - sb.length())
-            {
-                break;
-            }
-            sb.append(row);
-            if (++shown == limit)
-            {
-                break;
+                String row = fileRow(entry, search);
+                boolean fits = row.length() <= FILES_PAGE_BUDGET - sb.length();
+                if (fits)
+                {
+                    sb.append(row);
+                    shown++;
+                }
+                if (!fits || shown == limit)
+                {
+                    break;
+                }
             }
         }
         if (shown == 0)

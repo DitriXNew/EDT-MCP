@@ -67,20 +67,19 @@ final class ProblemMarkers
                     continue;
                 }
                 int index = context.matchCount[0]++;
-                if (index < context.offset || errors.size() >= context.limit)
+                if (index >= context.offset && errors.size() < context.limit)
                 {
-                    continue;
+                    // The row is built from THIS decision, never from a second filter pass: the presentation and
+                    // the check-repository lookup are best-effort, so a rerun could reject the marker that was just
+                    // counted and given this page position, and the next marker would take its place.
+                    // A placeholder location is only COUNTED once the row is really rendered: the size budget may
+                    // move the tail of this page to the next one (see appendProblemsPage), so the row carries the flag.
+                    int[] placeholder = new int[1];
+                    ErrorInfo row = MarkerRows.buildRow(marker, match, context.checkRepository, context.fixRepository,
+                        placeholder, true, ErrorInfo::new);
+                    row.presentationUnresolved = placeholder[0] > 0;
+                    errors.add(row);
                 }
-                // The row is built from THIS decision, never from a second filter pass: the presentation and
-                // the check-repository lookup are best-effort, so a rerun could reject the marker that was just
-                // counted and given this page position, and the next marker would take its place.
-                // A placeholder location is only COUNTED once the row is really rendered: the size budget may move
-                // the tail of this page to the next one (see appendProblemsPage), so the row carries the flag.
-                int[] placeholder = new int[1];
-                ErrorInfo row = MarkerRows.buildRow(marker, match, context.checkRepository, context.fixRepository,
-                    placeholder, true, ErrorInfo::new);
-                row.presentationUnresolved = placeholder[0] > 0;
-                errors.add(row);
             }
         });
         return errors;

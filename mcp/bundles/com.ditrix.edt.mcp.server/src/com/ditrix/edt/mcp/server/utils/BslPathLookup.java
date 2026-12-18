@@ -94,11 +94,8 @@ final class BslPathLookup
         IFile matched = null;
         for (IResource member : sourceFolders)
         {
-            if (!alternativeFolder(member))
-            {
-                continue;
-            }
-            IFile candidate = findIgnoringCase((IFolder) member, relativePath, modulePath);
+            IFile candidate = alternativeFolder(member)
+                ? findIgnoringCase((IFolder) member, relativePath, modulePath) : null;
             if (candidate == null)
             {
                 continue;
@@ -109,16 +106,18 @@ final class BslPathLookup
                 {
                     creationTargets.add(candidate);
                 }
-                continue;
             }
-            if (matched != null && !matched.equals(candidate))
+            else if (matched != null && !matched.equals(candidate))
             {
                 throw Refusals.argument(AMBIGUOUS_MODULE_PATH + modulePath
                     + "': matching files exist at '" + matched.getFullPath() //$NON-NLS-1$
                     + "' and '" + candidate.getFullPath() //$NON-NLS-1$
                     + "'. Pass an absolute file path to select the intended module."); //$NON-NLS-1$
             }
-            matched = candidate;
+            else
+            {
+                matched = candidate;
+            }
         }
         return matched;
     }

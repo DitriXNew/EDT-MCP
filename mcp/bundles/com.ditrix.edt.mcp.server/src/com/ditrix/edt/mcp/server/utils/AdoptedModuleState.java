@@ -1349,14 +1349,10 @@ public final class AdoptedModuleState
         if (mdoPath != null && line != null)
         {
             long pause = MDO_POLL_FIRST_MS;
-            while (true)
+            long left = deadline - env.currentTimeMillis();
+            // Once the budget is spent no read starts with nothing left - the first one included.
+            while (left > 0)
             {
-                long left = deadline - env.currentTimeMillis();
-                if (left <= 0)
-                {
-                    // The budget is spent: no read starts with nothing left - the first one included.
-                    break;
-                }
                 seen = env.readStateLine(project, mdoPath, line, left);
                 if (seen == LineOnDisk.PRESENT)
                 {
@@ -1368,6 +1364,7 @@ public final class AdoptedModuleState
                     break;
                 }
                 pause = Math.min(pause * 2, MDO_POLL_MAX_MS);
+                left = deadline - env.currentTimeMillis();
             }
         }
         return confirmSettledExport(queue, seen);

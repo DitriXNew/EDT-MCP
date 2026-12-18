@@ -509,21 +509,25 @@ public class EdtDialogs
             return new JsonArray();
         }
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
-        while (undecided().isEmpty())
+        boolean waiting = true;
+        while (waiting && undecided().isEmpty())
         {
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0)
             {
-                break;
+                waiting = false;
             }
-            try
+            else
             {
-                TimeUnit.NANOSECONDS.timedWait(this, remaining);
-            }
-            catch (InterruptedException e)
-            {
-                Thread.currentThread().interrupt();
-                break;
+                try
+                {
+                    TimeUnit.NANOSECONDS.timedWait(this, remaining);
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                    waiting = false;
+                }
             }
         }
         return cachedDialogs();

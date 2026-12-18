@@ -122,9 +122,11 @@ public class GetTechLogTool implements IMcpTool
                 {
                     if (present(event) && !e.name().equalsIgnoreCase(event) || e.durationUs() < minDuration * 1000L
                         || present(session) && !e.session().equals(session) || e.end().isBefore(lower) || e.end().isAfter(upper)) continue;
-                    if (present(contains) && !TechLogReader.get(reads.read(e.pointer()), property)
-                        .toLowerCase(java.util.Locale.ROOT).contains(contains.toLowerCase(java.util.Locale.ROOT))) continue;
-                    matches.add(e);
+                    if (!present(contains) || TechLogReader.get(reads.read(e.pointer()), property)
+                        .toLowerCase(java.util.Locale.ROOT).contains(contains.toLowerCase(java.util.Locale.ROOT)))
+                    {
+                        matches.add(e);
+                    }
                 }
                 return header + TechLogEventTable.renderEvents(matches, limit, offset, reads);
             }
