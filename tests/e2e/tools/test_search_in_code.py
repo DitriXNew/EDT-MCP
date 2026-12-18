@@ -40,7 +40,9 @@ Real execute() error paths targeted by the negative matrix (SearchInCodeTool.jav
 """
 
 import re
+import threading
 import time
+import uuid
 
 from pathlib import Path
 
@@ -63,6 +65,13 @@ from harness import (
     wait_for_project_ready,
     CALL_TIMEOUT,
     E2ECallTimeout,
+    close_raw_session,
+    open_raw_session,
+    quietly,
+    raw_request,
+    raw_tool_call,
+    rpc_message,
+    wait_until,
 )
 
 
@@ -785,3 +794,58 @@ def test_oversized_regex_is_rejected_before_scanning():
     error = assert_error(result, "regex length")
     assert_error_quality(error, names=["2000"], suggests=["isRegex=false"])
     assert_no_diff("oversized regex must not touch the fixture")
+
+
+def _running_search_jobs():
+    status = call("get_server_status", {})
+    assert_ok(status, "get_server_status, to see the running search jobs")
+    return [job.get("jobId") for job in (status.structured or {}).get("runningJobs") or []
+            if job.get("tool") == "search_in_code"]
+
+
+@e2e_test(tool="search_in_code", kind="write-metadata")
+def test_a_client_cancellation_during_the_inline_wait_cancels_the_search_job():
+    """#1370: the client never got the job id, so cancelling the call cancels its job as cancel_job does."""
+    module = "E2ESlowSearch1370"
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + module}),
+              "create the module the slow regex scans")
+    assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": "CommonModules/%s/Module.bsl" % module,
+                                           "mode": "replace", "source": "// " + "a" * 28 + "\nProcedure P() Export\nEndProcedure\n"}),
+              "write the line the regex backtracks on until its 5 s budget")
+    wait_for_project_ready()
+    assert not _running_search_jobs(), "the test needs no other search job running"
+    request_id = "e2e-1370-" + uuid.uuid4().hex
+    sessions, outcome, jobs = [], {}, []
+
+    def run_call():
+        try:
+            answer = raw_tool_call(request_id, "search_in_code",
+                                   {"projectName": PROJECT, "query": "(.*a){12}x", "isRegex": True,
+                                    "fileMask": module, "waitSeconds": 25}, session=own, timeout=60)
+            outcome["status"], outcome["body"] = answer.status, answer.text
+        except Exception as e:  # noqa: BLE001 - reported below
+            outcome["error"] = repr(e)
+
+    def search_job_started():
+        jobs[:] = _running_search_jobs()
+        return bool(jobs)
+
+    caller = threading.Thread(target=run_call, name="e2e-1370-search", daemon=True)
+    try:
+        own = open_raw_session("e2e-search-cancellation", opened=sessions)
+        caller.start()
+        wait_until("the search job to run", search_job_started, 4)
+        raw_request(rpc_message("notifications/cancelled", {"requestId": request_id, "reason": "e2e #1370"}),
+                    session=own)
+        caller.join(10)
+        assert not caller.is_alive() and outcome.get("body") == "", \
+            "the cancelled call ends with no response: %r" % (outcome,)
+        wait_until("the cancelled search job to leave runningJobs", lambda: jobs[0] not in _running_search_jobs(), 3)
+        status = call("get_job_status", {"jobId": jobs[0], "waitSeconds": 10})
+        assert_ok(status, "read the cancelled search job")
+        assert_contains(status.text, "| status | cancelled |",
+                        "the job is cancelled, not run out to its regex budget")
+    finally:
+        quietly(lambda: caller.join(30))
+        for session in sessions:
+            quietly(lambda session=session: close_raw_session(session))
