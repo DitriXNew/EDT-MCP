@@ -37,7 +37,7 @@ public class PlainTextEndpointIT extends ProxyRoutingIT.TwoEdts
     public void aPlainTextSessionIsServedByTheEdtsPlainTextEndpoint() throws Exception
     {
         McpTestClient plain = connect(PLAIN);
-        JsonObject answer = plain.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(PROJECT_A));
+        JsonObject answer = plain.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(ProxyRoutingIT.PROJECT_A));
 
         JsonObject payload = Json.parseObject(text(answer));
         assertNotNull("the whole payload is the text: " + answer, payload);
@@ -51,7 +51,7 @@ public class PlainTextEndpointIT extends ProxyRoutingIT.TwoEdts
     public void aStructuredSessionKeepsTheDefaultEndpoint() throws Exception
     {
         McpTestClient structured = connect(STRUCTURED);
-        JsonObject answer = structured.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(PROJECT_A));
+        JsonObject answer = structured.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(ProxyRoutingIT.PROJECT_A));
 
         assertEquals("port " + backendA.getPort(), text(answer)); //$NON-NLS-1$
         assertEquals(List.of(STRUCTURED), endpoints(backendA, FakeBackend.TOOL_ECHO_PORT));
@@ -63,8 +63,8 @@ public class PlainTextEndpointIT extends ProxyRoutingIT.TwoEdts
     {
         McpTestClient plain = connect(PLAIN);
         McpTestClient structured = connect(STRUCTURED);
-        plain.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(PROJECT_A));
-        structured.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(PROJECT_A));
+        plain.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(ProxyRoutingIT.PROJECT_A));
+        structured.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(ProxyRoutingIT.PROJECT_A));
 
         List<FakeBackend.ToolCall> calls = backendA.toolCalls(FakeBackend.TOOL_ECHO_PORT);
         assertEquals(PLAIN, calls.get(0).endpoint());
@@ -74,11 +74,11 @@ public class PlainTextEndpointIT extends ProxyRoutingIT.TwoEdts
         // A session is unknown on the other endpoint, as on the plugin.
         McpTestClient crossed = new McpTestClient(proxy.port(), null, STRUCTURED);
         crossed.useSession(plain.sessionId());
-        assertEquals(404, crossed.send(McpTestClient.toolCallRequest(9, FakeBackend.TOOL_ECHO_PORT, PROJECT_A))
+        assertEquals(404, crossed.send(McpTestClient.toolCallRequest(9, FakeBackend.TOOL_ECHO_PORT, ProxyRoutingIT.PROJECT_A))
             .statusCode());
         McpTestClient crossedBack = new McpTestClient(proxy.port(), null, PLAIN);
         crossedBack.useSession(structured.sessionId());
-        assertEquals(404, crossedBack.send(McpTestClient.toolCallRequest(9, FakeBackend.TOOL_ECHO_PORT, PROJECT_A))
+        assertEquals(404, crossedBack.send(McpTestClient.toolCallRequest(9, FakeBackend.TOOL_ECHO_PORT, ProxyRoutingIT.PROJECT_A))
             .statusCode());
         assertEquals("nothing reached an EDT", 2, backendA.toolCalls(FakeBackend.TOOL_ECHO_PORT).size());
     }
@@ -87,13 +87,13 @@ public class PlainTextEndpointIT extends ProxyRoutingIT.TwoEdts
     public void aDeleteClosesOnlyASessionOfItsOwnEndpoint() throws Exception
     {
         McpTestClient plain = connect(PLAIN);
-        plain.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(PROJECT_A));
+        plain.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(ProxyRoutingIT.PROJECT_A));
 
         McpTestClient crossed = new McpTestClient(proxy.port(), null, STRUCTURED);
         crossed.useSession(plain.sessionId());
         assertEquals(200, crossed.delete().statusCode());
         assertTrue("no EDT session was closed: " + backendA.deleteEndpoints(), backendA.deleteEndpoints().isEmpty());
-        assertFalse(isError(plain.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(PROJECT_A))));
+        assertFalse(isError(plain.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(ProxyRoutingIT.PROJECT_A))));
 
         assertEquals(200, plain.delete().statusCode());
         Poller.waitUntil("the EDT session is deleted", () -> !backendA.deletedSessions().isEmpty());
@@ -105,7 +105,7 @@ public class PlainTextEndpointIT extends ProxyRoutingIT.TwoEdts
     {
         McpTestClient plain = connect(PLAIN);
         CompletableFuture<HttpResponse<String>> call =
-            plain.sendAsync(McpTestClient.toolCallRequest(7, FakeBackend.TOOL_WAIT_FOR_CANCEL, PROJECT_B));
+            plain.sendAsync(McpTestClient.toolCallRequest(7, FakeBackend.TOOL_WAIT_FOR_CANCEL, ProxyRoutingIT.PROJECT_B));
         Poller.waitUntil("backend B runs the call", () -> backendB.waitingCalls() == 1);
 
         assertEquals(202, plain.send(McpTestClient.cancellationRequest(7)).statusCode());
@@ -120,7 +120,7 @@ public class PlainTextEndpointIT extends ProxyRoutingIT.TwoEdts
         backendA.setWorkspacePath("/work/a"); //$NON-NLS-1$
         McpTestClient plain = connect(PLAIN);
         plain.callTool(ProjectRouter.TOOL_ROUTER_REFRESH, null);
-        JsonObject args = McpTestClient.projectArgs(PROJECT_A);
+        JsonObject args = McpTestClient.projectArgs(ProxyRoutingIT.PROJECT_A);
         args.addProperty(WorkspaceRouting.WORKSPACE_PATH, "/work/a"); //$NON-NLS-1$
 
         JsonObject answer = plain.callTool(FakeBackend.TOOL_ECHO_PORT, args);
@@ -152,7 +152,7 @@ public class PlainTextEndpointIT extends ProxyRoutingIT.TwoEdts
         JsonObject item = table.getAsJsonObject(McpWire.KEY_RESULT).getAsJsonArray(McpWire.KEY_CONTENT).get(0)
             .getAsJsonObject();
         assertEquals("a text block, not a resource: " + table, McpWire.TYPE_TEXT, item.get(McpWire.KEY_TYPE).getAsString());
-        assertTrue(item.get(McpWire.KEY_TEXT).getAsString().contains(PROJECT_B));
+        assertTrue(item.get(McpWire.KEY_TEXT).getAsString().contains(ProxyRoutingIT.PROJECT_B));
 
         JsonObject format = new JsonObject();
         format.addProperty("format", "json"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -178,7 +178,7 @@ public class PlainTextEndpointIT extends ProxyRoutingIT.TwoEdts
         assertNull(status.getAsJsonObject(McpWire.KEY_RESULT).get(McpWire.KEY_STRUCTURED_CONTENT));
         assertNotNull(Json.parseObject(text(status)));
 
-        JsonObject echoed = plain.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(PROJECT_A));
+        JsonObject echoed = plain.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(ProxyRoutingIT.PROJECT_A));
         assertNull(echoed.getAsJsonObject(McpWire.KEY_RESULT).get(McpWire.KEY_STRUCTURED_CONTENT));
         assertEquals(backendA.getPort(), Json.parseObject(text(echoed)).get("port").getAsInt()); //$NON-NLS-1$
     }
@@ -187,13 +187,13 @@ public class PlainTextEndpointIT extends ProxyRoutingIT.TwoEdts
     public void anUnknownSubPathIsServedAsTheDefaultEndpointLikeThePlugin() throws Exception
     {
         McpTestClient other = connect("/mcp/other"); //$NON-NLS-1$
-        JsonObject answer = other.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(PROJECT_A));
+        JsonObject answer = other.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(ProxyRoutingIT.PROJECT_A));
 
         assertEquals("port " + backendA.getPort(), text(answer)); //$NON-NLS-1$
         assertEquals(List.of(STRUCTURED), endpoints(backendA, FakeBackend.TOOL_ECHO_PORT));
         McpTestClient onDefault = new McpTestClient(proxy.port(), null, STRUCTURED);
         onDefault.useSession(other.sessionId());
-        assertFalse(isError(onDefault.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(PROJECT_A))));
+        assertFalse(isError(onDefault.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(ProxyRoutingIT.PROJECT_A))));
     }
 
     private McpTestClient connect(String path) throws Exception
