@@ -207,9 +207,8 @@ class ReleaseSelectionTests(unittest.TestCase):
             # Git Bash does not normalize Windows paths supplied in environment
             # variables. Convert before dirname/PATH, and verify the fake gh is
             # selected so offline tests can never accidentally call live GitHub.
-            env = dict(os.environ, FIXTURE=str(fixture), GH_EXIT=str(gh_exit),
-                       GITHUB_REPOSITORY="test/repo")
-            env.pop("BASH_ENV", None)
+            env = stub_env(FIXTURE=str(fixture), GH_EXIT=str(gh_exit),
+                           GITHUB_REPOSITORY="test/repo")
             result = subprocess.run(["bash", "-c",
                 'set -e; if command -v cygpath >/dev/null; then '
                 'export FIXTURE="$(cygpath -u "$FIXTURE")"; fi; '
@@ -258,6 +257,12 @@ class ReleaseSelectionTests(unittest.TestCase):
         self.assertIn("Failed to fetch all GitHub release pages", result.stderr)
 
 
+def stub_env(**extra):
+    """A minimal environment for a stubbed run: nothing inherited can swap the stub."""
+    keep = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "HOME", "MSYSTEM")
+    return {**{k: os.environ[k] for k in keep if k in os.environ}, **extra}
+
+
 class MavenRetryTests(unittest.TestCase):
     """The Maven retry wrapper must retry only unambiguously transient diagnostics."""
     RETRY = ROOT / ".github/scripts/mvn-retry.sh"
@@ -287,7 +292,7 @@ class MavenRetryTests(unittest.TestCase):
         "jar:5.0.4 in central (https://repo.maven.apache.org/maven2)\n"
     )
 
-    def run_retry(self, log, fail_through=3):
+    def run_retry(self, log, fail_through=3, extra_env=None):
         """Run the real script with a stub mvn; return (CompletedProcess, invocations)."""
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
@@ -304,13 +309,11 @@ class MavenRetryTests(unittest.TestCase):
                 'exit 0\n',
                 encoding="utf-8", newline="\n")
             stub.chmod(0o755)
-            env = dict(os.environ,
-                       MVN_RETRY_SLEEP_SECONDS="0",
-                       MVN_STUB_LOG=str(stub_log),
-                       MVN_ARGS_LOG=str(args_log),
-                       MVN_FAIL_THROUGH=str(fail_through))
-            # A startup file would run again in the nested bash, after the stub check.
-            env.pop("BASH_ENV", None)
+            env = stub_env(MVN_RETRY_SLEEP_SECONDS="0",
+                           MVN_STUB_LOG=str(stub_log),
+                           MVN_ARGS_LOG=str(args_log),
+                           MVN_FAIL_THROUGH=str(fail_through),
+                           **(extra_env or {}))
             # Git Bash does not normalize Windows paths from environment
             # variables. Convert before PATH, and verify the stub is selected so
             # an offline test can never call a real Maven installation.
@@ -359,6 +362,11 @@ class MavenRetryTests(unittest.TestCase):
                 'export PATH="$d:$PATH"\n', encoding="utf-8", newline="\n")
             inherited = {"BASH_ENV": startup.as_posix(), "DECOY_DIR": decoy_dir.as_posix(),
                          "DECOY_CALLED": called.as_posix()}
+            # Control: handed to the run directly, the startup file must reach the decoy.
+            self.run_retry(self.TYCHO_LOG, extra_env=inherited)
+            if not called.exists():
+                self.skipTest("this bash ignores BASH_ENV, so the swap cannot be staged")
+            called.unlink()
             with unittest.mock.patch.dict(os.environ, inherited):
                 result, invocations = self.run_retry(self.TYCHO_LOG)
             self.assertFalse(called.exists(), result.stdout + result.stderr)
