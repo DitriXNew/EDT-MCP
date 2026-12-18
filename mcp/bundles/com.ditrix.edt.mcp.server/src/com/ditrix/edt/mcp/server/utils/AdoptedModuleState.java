@@ -505,18 +505,18 @@ public final class AdoptedModuleState
      *
      * @param project the project
      * @param projectRelativePath the file
-     * @return the bytes, or {@code null} when the file has no location or cannot be read
+     * @return the bytes, or none when the file has no location or cannot be read (both read as UNREADABLE)
      */
     private static byte[] mdoBytes(IProject project, String projectRelativePath)
     {
         try
         {
             IPath location = project.getFile(new Path(projectRelativePath)).getLocation();
-            return location == null ? null : Files.readAllBytes(location.toFile().toPath());
+            return location == null ? new byte[0] : Files.readAllBytes(location.toFile().toPath());
         }
         catch (IOException | RuntimeException e) // NOSONAR an unreadable file is an answer (not confirmed), not a crash
         {
-            return null;
+            return new byte[0];
         }
     }
 

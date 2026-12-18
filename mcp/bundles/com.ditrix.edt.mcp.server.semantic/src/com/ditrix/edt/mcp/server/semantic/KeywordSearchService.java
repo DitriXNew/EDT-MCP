@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
@@ -805,7 +806,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             && file.stamp().equals(prior.data().get(stampKey));
                         List<TextDocument> chunks = null;
                         if (job.automatic && matchingStamp && oldProblem.isEmpty()) {
-                            chunks = prior.chunks(file);
+                            chunks = prior.chunks(file).orElse(null);
                         }
                         // A stamp hit needs actual stored chunks, not just a manifest entry.
                         // Stable failures are retried only on their own stamp change or explicit start.
@@ -831,7 +832,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         } else {
                             if (chunks == null && prior != null && prior.sameChunker()
                                 && content.hash().equals(prior.data().get(hashKey))) {
-                                chunks = prior.chunks(file);
+                                chunks = prior.chunks(file).orElse(null);
                             }
                             if (chunks != null && inCheckpoint && content.hash().equals(manifest.get(hashKey))) {
                                 count = chunks.size();
@@ -990,10 +991,10 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     }
 
     private record FolderPrior(Map<String, String> data, KeywordIndex.PriorText text, boolean sameChunker) {
-        List<TextDocument> chunks(FolderCorpus.FileEntry file) throws IOException {
-            if (!data.containsKey(KeywordIndex.FILE_HASH + file.address())) { return null; }
-            var chunks = text.chunks(file);
-            return chunks != null && chunks.size() == Long.parseLong(data.get(FILE_DOCS + file.address())) ? chunks : null;
+        /** The file's stored chunks when its manifest entry and their count still match; empty when they cannot be reused. */
+        Optional<List<TextDocument>> chunks(FolderCorpus.FileEntry file) throws IOException {
+            if (!data.containsKey(KeywordIndex.FILE_HASH + file.address())) { return Optional.empty(); }
+            return text.chunks(file).filter(stored -> stored.size() == Long.parseLong(data.get(FILE_DOCS + file.address())));
         }
     }
 
@@ -1663,7 +1664,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         synchronized (ioLock) {
                             var fresh = index.summary();
                             if (fresh != null && java.util.Objects.equals(fresh.data().get(GENERATION), manifest.data().get(GENERATION))) {
-                                queryVector = index.storedVector(selected);
+                                queryVector = index.storedVector(selected).orElse(null);
                             }
                         }
                         String generation = manifest.data().get(VECTOR_IDENTITY);
@@ -1772,7 +1773,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 
     private List<String> liveProjects() {
         try { return host.workspaceProjects(); }
-        catch (IllegalStateException loading) { return null; }
+        catch (IllegalStateException loading) { return null; } // NOSONAR null = project set undetermined (still loading), distinct from no projects
     }
 
     private static Set<String> indexedProjects(KeywordIndex.Manifest manifest) {

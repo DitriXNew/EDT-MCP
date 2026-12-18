@@ -11,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.miscellaneous.PerFieldAnalyzerWrapper;
@@ -334,18 +335,19 @@ final class KeywordIndex
             catch (IOException | RuntimeException e) { directory.close(); throw e; }
             searcher = new IndexSearcher(reader);
         }
-        List<TextDocument> chunks(FolderCorpus.FileEntry entry) throws IOException {
+        /** The file's stored chunks (possibly none); empty when a stored chunk is missing or belongs elsewhere. */
+        Optional<List<TextDocument>> chunks(FolderCorpus.FileEntry entry) throws IOException {
             var query = new TermQuery(new Term(MODULE, entry.address()));
             int count = searcher.count(query);
             var result = new ArrayList<TextDocument>(count);
             for (var hit : searcher.search(query, Math.max(1, count)).scoreDocs) {
                 String json = searcher.storedFields().document(hit.doc, Set.of(FOLDER_DOCUMENT)).get(FOLDER_DOCUMENT);
-                if (json == null) { return null; }
+                if (json == null) { return Optional.empty(); }
                 var document = GSON.fromJson(json, TextDocument.class);
-                if (!document.folder().equals(entry.folder().toString()) || !document.project().equals(entry.project())) { return null; }
+                if (!document.folder().equals(entry.folder().toString()) || !document.project().equals(entry.project())) { return Optional.empty(); }
                 result.add(document);
             }
-            return result;
+            return Optional.of(result);
         }
         /** Restore the actual snapshot, even when the current writer has replaced
          * a resumed checkpoint. A term lookup avoids scanning all method docs. */
@@ -650,10 +652,10 @@ final class KeywordIndex
         return search(request, projects, vector, hybrid, null);
     }
 
-    float[] storedVector(MethodDocument method) throws IOException {
-        if (!Files.isDirectory(path)) { return null; }
+    Optional<float[]> storedVector(MethodDocument method) throws IOException {
+        if (!Files.isDirectory(path)) { return Optional.empty(); }
         try (var directory = new NIOFSDirectory(path)) {
-            if (!DirectoryReader.indexExists(directory)) { return null; }
+            if (!DirectoryReader.indexExists(directory)) { return Optional.empty(); }
             try (var reader = DirectoryReader.open(directory)) {
                 var searcher = new IndexSearcher(reader);
                 var module = new TermQuery(new Term(MODULE, method.project() + "/" + method.path()));
@@ -667,12 +669,12 @@ final class KeywordIndex
                     var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
                     if (values.advanceExact(candidate.doc - leaf.docBase)) {
                         var bytes = values.binaryValue();
-                        return HalfVector.decode(java.util.Arrays.copyOfRange(bytes.bytes, bytes.offset, bytes.offset + bytes.length));
+                        return Optional.of(HalfVector.decode(java.util.Arrays.copyOfRange(bytes.bytes, bytes.offset, bytes.offset + bytes.length)));
                     }
                 }
             }
         }
-        return null;
+        return Optional.empty();
     }
 
     Page search(SearchRequest request, Set<String> projects, float[] vector, boolean hybrid, MethodDocument excluded) throws IOException {
