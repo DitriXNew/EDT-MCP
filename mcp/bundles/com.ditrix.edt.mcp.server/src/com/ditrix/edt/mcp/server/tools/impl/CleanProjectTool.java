@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
+import java.util.function.LongUnaryOperator;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -94,6 +95,12 @@ public class CleanProjectTool implements IMcpTool
 
     /** One platform reader, retained across calls until a stuck read and its cleanup actually end. */
     private static final BoundedProbe PLATFORM = new BoundedProbe("clean_project platform observations"); //$NON-NLS-1$
+
+    /**
+     * The real time a platform step may take for a live budget: the budget itself. Only a test whose budget runs on a
+     * synthetic clock ({@link RestartSupport#nanoTime}) widens it, so a busy machine cannot spend that budget.
+     */
+    private static volatile LongUnaryOperator realTimeAllowance = LongUnaryOperator.identity();
 
     /** Shared by all calls; held by the recovery worker until its platform work actually ends. */
     private static final ReentrantLock RECOVERY_LOCK = new ReentrantLock();
@@ -622,11 +629,11 @@ public class CleanProjectTool implements IMcpTool
         CleanReport report = new CleanReport(collection, scope);
         LongSupplier remaining = () -> remainingMs(deadline, support);
         // The synthetic clock seam can only shorten the real caller deadline, never extend it.
-        long realDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(remaining.getAsLong());
+        long realDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(realTimeMs(remaining.getAsLong()));
         LongSupplier budget = () -> Math.min(remaining.getAsLong(), realRemainingMs(realDeadline));
         try
         {
-            PLATFORM.call(budget.getAsLong(), () -> {
+            PLATFORM.call(realTimeMs(budget.getAsLong()), () -> {
                 // The job evidence is filtered by the scope's names: name the targets before it listens.
                 scope.admit(collection.projectsToClean);
                 scope.failure.set(support.watchFailures(scope));
@@ -1041,7 +1048,7 @@ public class CleanProjectTool implements IMcpTool
         private static List<RestartSnapshot> snapshotsWithin(RestartScope scope, RestartSupport support,
             long timeoutMs)
         {
-            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(realTimeMs(timeoutMs));
             List<RestartSnapshot> read = List.of();
             for (int round = 0; round < SCOPE_READ_ROUNDS; round++)
             {
@@ -1075,9 +1082,9 @@ public class CleanProjectTool implements IMcpTool
             {
                 return ""; //$NON-NLS-1$
             }
-            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(realTimeMs(timeoutMs));
             AtomicReference<String> admissionNote = new AtomicReference<>(""); //$NON-NLS-1$
-            BoundedJob.Result result = BoundedJob.run(NAME + ": recover dependent projects", timeoutMs, //$NON-NLS-1$
+            BoundedJob.Result result = BoundedJob.run(NAME + ": recover dependent projects", realTimeMs(timeoutMs), //$NON-NLS-1$
                 monitor -> admissionNote.set(recoverWithAdmission(projects, deadline, monitor, support, scope)),
                 hooks.retainSlot().get());
             if (result.getOutcome() == BoundedJob.Outcome.COMPLETED && result.getFailure() == null)
@@ -1303,11 +1310,28 @@ public class CleanProjectTool implements IMcpTool
         return Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadline - support.nanoTime()));
     }
 
+    /** The real time a platform step may take for {@code budgetMs} ({@link #realTimeAllowance}); none when spent. */
+    private static long realTimeMs(long budgetMs)
+    {
+        return budgetMs <= 0 ? budgetMs : realTimeAllowance.applyAsLong(budgetMs);
+    }
+
+    /**
+     * Widens {@link #realTimeAllowance} and answers the one it replaces - for a test on a synthetic clock, which puts
+     * the original back afterwards.
+     */
+    static LongUnaryOperator useRealTimeAllowance(LongUnaryOperator allowance)
+    {
+        LongUnaryOperator previous = realTimeAllowance;
+        realTimeAllowance = allowance;
+        return previous;
+    }
+
     private static <T> T probe(long timeoutMs, Supplier<T> read, T unknown)
     {
         try
         {
-            return PLATFORM.call(timeoutMs, read);
+            return PLATFORM.call(realTimeMs(timeoutMs), read);
         }
         catch (TimeoutException e)
         {
@@ -2945,7 +2969,7 @@ public class CleanProjectTool implements IMcpTool
         {
             return notStartedError(info.name, timeoutMs);
         }
-        BoundedJob.Result result = BoundedJob.run(NAME + ": clean build " + info.name, timeoutMs, //$NON-NLS-1$
+        BoundedJob.Result result = BoundedJob.run(NAME + ": clean build " + info.name, realTimeMs(timeoutMs), //$NON-NLS-1$
             monitor -> action.clean(info, monitor), hooks.retainSlot().get());
 
         switch (result.getOutcome())
