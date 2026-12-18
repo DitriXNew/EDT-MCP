@@ -31,6 +31,15 @@ branch is created/modified -- not just that the tool CLAIMS an error (anti-cheat
 
 Every test below asserts assert_no_diff(): a rejected call must never touch the
 fixture (and never touch the plugin repo's branch list).
+
+JOB MODE (#1080)
+----------------
+With checkout=true the branch is created in the call and only the checkout and the
+attach after it run as a job (waitSeconds, then jobId + get_job_status). No branch is
+ever created here, so the job-mode tests prove only that waitSeconds is validated
+first and that a refusal with checkout=true and waitSeconds=0 still answers inline
+(never a jobId). The job itself is covered by the unit tests GitCheckoutJobsTest and
+GitBranchJobModeTest.
 """
 
 from harness import (
@@ -112,4 +121,46 @@ def test_branch_already_exists_errors_without_creating_anything():
             "already-existing name (findRef pre-check must fire before any mutation); "
             "before=%r after=%r" % (branches_before, branches_after))
 
+    assert_no_diff("a rejected call must not touch the fixture or the plugin repo's branches")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# JOB MODE (#1080) -- still CI-safe: no branch is ever created
+# ──────────────────────────────────────────────────────────────────────────────
+
+@e2e_test(tool="create_git_branch", kind="action")
+def test_out_of_range_wait_seconds_is_refused_before_anything_runs():
+    """waitSeconds is validated first (0..45): an out-of-range value names the
+    parameter, the value and the range, and no branch is created."""
+    branches_before = _git("branch", "--list").stdout
+    r = call("create_git_branch", {"projectName": PROJECT, "branch": "cgb_wait_zzz",
+                                   "checkout": True, "waitSeconds": 46})
+    err = assert_error(r, "out-of-range waitSeconds")
+    assert_error_quality(err, names=["waitSeconds", "46"], suggests=["0 to 45"],
+                         ctx="out-of-range waitSeconds names the parameter, the value and the range")
+    if _git("branch", "--list").stdout != branches_before:
+        raise AssertionError("a refused create must not create a branch")
+    assert_no_diff("a rejected call must not touch the fixture")
+
+
+@e2e_test(tool="create_git_branch", kind="action")
+def test_checkout_with_wait_seconds_zero_still_refuses_an_existing_branch_inline():
+    """checkout=true with waitSeconds=0: the already-exists pre-check runs in the
+    call, so the refusal comes back in the same answer, with no jobId, and nothing
+    is created or checked out."""
+    current = _git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    if not current or current == "HEAD":
+        raise E2ESkip("plugin repo is on a detached HEAD (CI checkout); the "
+                      "already-exists path needs a named branch")
+    branches_before = _git("branch", "--list").stdout
+
+    r = call("create_git_branch", {"projectName": PROJECT, "branch": current,
+                                   "checkout": True, "waitSeconds": 0})
+    err = assert_error(r, "existing branch with checkout and waitSeconds=0")
+    assert_error_quality(err, names=[current], suggests=["switch_git_branch"],
+                         ctx="already-exists error names the branch and steers to switch_git_branch")
+    if isinstance(r.structured, dict) and r.structured.get("jobId"):
+        raise AssertionError("a refused create must not hand back a jobId: %r" % r.structured)
+    if _git("branch", "--list").stdout != branches_before:
+        raise AssertionError("a refused create must not create or modify a branch")
     assert_no_diff("a rejected call must not touch the fixture or the plugin repo's branches")

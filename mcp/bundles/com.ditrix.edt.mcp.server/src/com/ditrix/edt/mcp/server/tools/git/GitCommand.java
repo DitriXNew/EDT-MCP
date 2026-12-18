@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
+import com.ditrix.edt.mcp.server.utils.git.GitJobAnswer;
+
 
 /** A parsed and validated git invocation. No repository is opened until validation succeeds. */
 public final class GitCommand
@@ -64,10 +66,10 @@ public final class GitCommand
     public static final String KEY_DIRECTORY = "directory"; //$NON-NLS-1$
 
     /** The result key of the background job a clone runs in. */
-    public static final String KEY_JOB_ID = "jobId"; //$NON-NLS-1$
+    public static final String KEY_JOB_ID = GitJobAnswer.KEY_JOB_ID;
 
     /** The result key of that job's state: {@code running}, {@code done}, {@code failed}, {@code cancelled}. */
-    public static final String KEY_STATUS = "status"; //$NON-NLS-1$
+    public static final String KEY_STATUS = GitJobAnswer.KEY_STATUS;
 
     /** The result key of what EDT's git integration cannot use in a fresh clone. */
     public static final String KEY_WARNINGS = "warnings"; //$NON-NLS-1$
@@ -76,7 +78,7 @@ public final class GitCommand
     public static final String KEY_CLEANED_UP = "cleanedUp"; //$NON-NLS-1$
 
     /** The result key that carries what to do after a successful {@code init}. */
-    public static final String KEY_NEXT_STEP = "nextStep"; //$NON-NLS-1$
+    public static final String KEY_NEXT_STEP = GitJobAnswer.KEY_NEXT_STEP;
 
     /**
      * Subcommands whose {@code -s} is the short spelling of {@code --strategy} (a PROGRAM name).

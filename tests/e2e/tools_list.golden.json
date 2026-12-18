@@ -1074,7 +1074,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Start isolated work on a new Git branch for an EDT project. Parameters and examples: get_tool_guide('create_git_branch').",
+    "description": "Start isolated work on a new Git branch for an EDT project. With checkout, returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('create_git_branch').",
     "inputSchema": {
       "properties": {
         "applicationId": {
@@ -1084,7 +1084,7 @@
           "type": "string"
         },
         "checkout": {
-          "description": "Check out the new branch immediately after creating it (bounded background Job, up to 120 s). Default FALSE - the branch is created and the working tree STAYS on the current branch, so later edits land there unless you pass true.",
+          "description": "Check out the new branch immediately after creating it (a background job, see waitSeconds). Default FALSE - the branch is created and the working tree STAYS on the current branch, so later edits land there unless you pass true.",
           "type": "boolean"
         },
         "projectName": {
@@ -1095,6 +1095,11 @@
         },
         "startPoint": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -1118,10 +1123,19 @@
         "created": {
           "type": "boolean"
         },
+        "jobId": {
+          "type": "string"
+        },
         "message": {
           "type": "string"
         },
+        "nextStep": {
+          "type": "string"
+        },
         "startPoint": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {
@@ -7545,7 +7559,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Change the active version of an EDT project through Git branch checkout. Parameters and examples: get_tool_guide('switch_git_branch').",
+    "description": "Change the active version of an EDT project through Git branch checkout. Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('switch_git_branch').",
     "inputSchema": {
       "properties": {
         "branch": {
@@ -7553,6 +7567,11 @@
         },
         "projectName": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -7570,10 +7589,19 @@
         "branch": {
           "type": "string"
         },
+        "jobId": {
+          "type": "string"
+        },
         "message": {
           "type": "string"
         },
+        "nextStep": {
+          "type": "string"
+        },
         "previousBranch": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {

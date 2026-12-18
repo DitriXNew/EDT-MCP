@@ -27,12 +27,16 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationMan
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
+import com.ditrix.edt.mcp.server.utils.git.GitCheckoutJobs;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutNotes;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
+import com.ditrix.edt.mcp.server.utils.git.GitJobAnswer;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
 
 /**
@@ -53,7 +57,7 @@ import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
  * the association manager's already-resolved bindings - so it needs no
  * infobase-connection bookkeeping (no auth-dialog activity marking).</li>
  * </ul>
- * The checkout itself runs via {@link GitCheckoutSupport#checkout(IProject, Repository, String)}
+ * The checkout itself runs via {@link GitCheckoutSupport#checkout(IProject, Repository, String, GitCheckoutSupport.CheckoutSteps)}
  * - a bounded (120 s) background {@code Job}, never on the UI thread (issue #281
  * phase 2 extracted the Job/refresh mechanics there so {@code create_git_branch}'s
  * optional checkout can share it). After a successful checkout, the SAME Job
@@ -73,6 +77,9 @@ import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
  * ({@link GitCheckoutNotes#awaitModelReload}); a project still loading when the wait
  * ends is named in {@code message} - the metadata-write gate refuses writes into it
  * meanwhile, so a write cannot land in the model the reload is about to replace (#922).
+ * <p>
+ * The pre-checks answer in the call; the lock wait, the checkout, the refresh and the reload wait run as a job
+ * ({@link GitCheckoutJobs}, #1080) that answers within {@code waitSeconds} or hands back its {@code jobId}.
  */
 public class SwitchGitBranchTool implements IMcpTool
 {
@@ -98,6 +105,9 @@ public class SwitchGitBranchTool implements IMcpTool
     /** Common prefix of every {@link #mapCheckoutResult} error message. */
     private static final String CHECKOUT_OF = "Checkout of '"; //$NON-NLS-1$
 
+    /** Input param: the per-call wait for the job. */
+    private static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
     @Override
     public String getName()
     {
@@ -107,7 +117,8 @@ public class SwitchGitBranchTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Change the active version of an EDT project through Git branch checkout. Parameters and " //$NON-NLS-1$
+        return "Change the active version of an EDT project through Git branch checkout. Returns a jobId when " //$NON-NLS-1$
+            + "not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and " //$NON-NLS-1$
             + "examples: get_tool_guide('switch_git_branch')."; //$NON-NLS-1$
     }
 
@@ -122,6 +133,9 @@ public class SwitchGitBranchTool implements IMcpTool
                 + "ref ('refs/heads/feature/x'). A remote-tracking ref (e.g. 'origin/feature/x') is " //$NON-NLS-1$
                 + "rejected - create a local branch first.", //$NON-NLS-1$
                 true)
+            .integerProperty(KEY_WAIT_SECONDS,
+                "Per-call wait, default 20, integer 0..45; expiry does not cancel the switch", 0, //$NON-NLS-1$
+                GitCheckoutJobs.MAX_WAIT_SECONDS)
             .build();
     }
 
@@ -129,7 +143,7 @@ public class SwitchGitBranchTool implements IMcpTool
     public String getOutputSchema()
     {
         return JsonSchemaBuilder.object()
-            .booleanProperty("success", "Whether the switch succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .booleanProperty("success", "Whether the switch succeeded; true while its job still runs", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(KEY_PREVIOUS_BRANCH, "The branch (or detached-HEAD commit) checked out BEFORE the switch.") //$NON-NLS-1$
             .stringProperty(KEY_BRANCH, "The branch now checked out.") //$NON-NLS-1$
             .objectProperty(KEY_BINDINGS,
@@ -140,6 +154,12 @@ public class SwitchGitBranchTool implements IMcpTool
                 + "loading the new branch into a project's model within the wait: a short warning naming " //$NON-NLS-1$
                 + "the projects whose model may still show the previous branch. The switch itself still " //$NON-NLS-1$
                 + "succeeded (success stays true).") //$NON-NLS-1$
+            .stringProperty(GitJobAnswer.KEY_JOB_ID,
+                "The background job's id; while status is running, poll get_job_status with it.") //$NON-NLS-1$
+            .stringProperty(GitJobAnswer.KEY_STATUS,
+                "The job's status: running, done, failed or cancelled.") //$NON-NLS-1$
+            .stringProperty(GitJobAnswer.KEY_NEXT_STEP,
+                "Present while the job runs: the stage it reached and what to do next.") //$NON-NLS-1$
             .build();
     }
 
@@ -152,6 +172,13 @@ public class SwitchGitBranchTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS,
+            GitCheckoutJobs.DEFAULT_WAIT_SECONDS, GitCheckoutJobs.MAX_WAIT_SECONDS);
+        if (waitSeconds == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS, params.get(KEY_WAIT_SECONDS),
+                GitCheckoutJobs.DEFAULT_WAIT_SECONDS, GitCheckoutJobs.MAX_WAIT_SECONDS);
+        }
         String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, KEY_BRANCH);
         if (err != null)
         {
@@ -168,7 +195,7 @@ public class SwitchGitBranchTool implements IMcpTool
 
         try
         {
-            return switchBranch(resolution.project(), resolution.repository(), branch);
+            return switchBranch(resolution.project(), resolution.repository(), branch, waitSeconds.intValue());
         }
         catch (Exception e) // NOSONAR unattended-safety: no exception may escape the tool (CLAUDE.md #8)
         {
@@ -182,7 +209,7 @@ public class SwitchGitBranchTool implements IMcpTool
         }
     }
 
-    private String switchBranch(IProject project, Repository repo, String branch) throws Exception
+    private String switchBranch(IProject project, Repository repo, String branch, int waitSeconds) throws Exception
     {
         // --- pre-checks (before ANY mutation) ---
 
@@ -230,17 +257,85 @@ public class SwitchGitBranchTool implements IMcpTool
                 + "before switching branches. (Untracked files alone do not block a switch.)").toJson(); //$NON-NLS-1$
         }
 
-        // --- execute the checkout via the shared bounded-Job helper (never on the UI thread) ---
+        // --- the checkout and what follows it run as a job (#1080) ---
 
-        return checkoutBranch(project, repo, refName, previousShort);
+        return startJob(project.getName(), refName, previousShort, waitSeconds);
+    }
+
+    /** Hands the checkout to a job; the job resolves the repository again, since it may outlive this call. */
+    private String startJob(String projectName, String refName, String previousShort, int waitSeconds)
+    {
+        String targetShort = refName.substring(REFS_HEADS.length());
+        GitCheckoutJobs.Call call = jobCall(projectName, previousShort, targetShort);
+        return GitCheckoutJobs.run(GitCheckoutJobs.admission(call,
+            GitCheckoutJobs.nothingChanged(NAME, "the job budget ran out before the checkout was scheduled")), //$NON-NLS-1$
+            call, refreshingStage(targetShort), waitSeconds,
+            steps -> runJob(projectName, refName, previousShort, steps),
+            reason -> GitCheckoutJobs.nothingChanged(NAME, reason));
+    }
+
+    /** What the job of switching {@code projectName} to {@code targetShort} says besides its answer. Package-visible for tests. */
+    static GitCheckoutJobs.Call jobCall(String projectName, String previousShort, String targetShort)
+    {
+        Map<String, Object> identity = new LinkedHashMap<>();
+        identity.put(KEY_PREVIOUS_BRANCH, previousShort);
+        identity.put(KEY_BRANCH, targetShort);
+        return new GitCheckoutJobs.Call(NAME, projectName,
+            "Switching '" + projectName + "' from '" + previousShort + "' to '" + targetShort + "': waiting for the " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                + "branch-binding lock (up to " + BranchBindingLock.WAIT_SECONDS + " s). Until the checkout is " //$NON-NLS-1$ //$NON-NLS-2$
+                + "scheduled the working tree is untouched.", //$NON-NLS-1$
+            ToolResult.error("The switch to '" + targetShort + "' was cancelled while it waited for the " //$NON-NLS-1$ //$NON-NLS-2$
+                + "branch-binding lock: the checkout was never scheduled, the working tree was not touched and the " //$NON-NLS-1$
+                + "repository is still on '" + previousShort + "'.").toJson(), //$NON-NLS-1$
+            "The switch_git_branch job to '" + targetShort + "' is no longer available. " //$NON-NLS-1$ //$NON-NLS-2$
+                + McpConstants.OUTCOME_UNKNOWN_NO_TOOL + " " + GitCheckoutJobs.WHAT_TO_CHECK, //$NON-NLS-1$
+            identity);
+    }
+
+    /** The progress line once the checkout ended and the workspace refresh starts. */
+    static String refreshingStage(String targetShort)
+    {
+        return "The checkout of '" + targetShort + "' ended; the repository's projects are being refreshed (up to " //$NON-NLS-1$ //$NON-NLS-2$
+            + GitCheckoutSupport.REFRESH_TIMEOUT_SECONDS + " s), then EDT loads the branch into their models (up to " //$NON-NLS-1$
+            + GitCheckoutNotes.MODEL_RELOAD_WAIT_SECONDS + " s)."; //$NON-NLS-1$
+    }
+
+    /** The job's work: the repository is resolved again on the job's own thread and closed by it. */
+    private String runJob(String projectName, String refName, String previousShort, GitCheckoutJobs.Steps steps)
+    {
+        GitRepositoryResolver.Resolution resolution = GitRepositoryResolver.resolve(projectName);
+        if (!resolution.ok())
+        {
+            return resolution.errorJson();
+        }
+        try
+        {
+            return checkoutBranch(resolution.project(), resolution.repository(), refName, previousShort, steps);
+        }
+        catch (Exception e) // NOSONAR unattended-safety: no exception may escape the job
+        {
+            Log.error("switch_git_branch: failed for project '" + projectName + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
+            String error = "Failed to switch branch: " + e.getMessage(); //$NON-NLS-1$
+            return steps.committed() ? ToolResult.errorWithUnknownMutationOutcome(error + " " //$NON-NLS-1$
+                + GitCheckoutJobs.WHAT_TO_CHECK).toJson() : ToolResult.error(error).toJson();
+        }
+        finally
+        {
+            resolution.closeIfOwned();
+        }
     }
 
     private String checkoutBranch(IProject project, Repository repo,
-        String refName, String previousShort) throws Exception
+        String refName, String previousShort, GitCheckoutJobs.Steps steps)
     {
         String targetShort = refName.substring(REFS_HEADS.length());
-        GitCheckoutSupport.CheckoutOutcome outcome = GitCheckoutSupport.checkout(project, repo, refName);
+        GitCheckoutSupport.CheckoutOutcome outcome = GitCheckoutSupport.checkout(project, repo, refName, steps);
 
+        if (outcome.abandoned())
+        {
+            // cancel_job or the job budget won before the checkout was scheduled; the registry has answered.
+            return null;
+        }
         if (outcome.busy())
         {
             return ToolResult.error("Did not switch to branch '" + targetShort + "': " //$NON-NLS-1$ //$NON-NLS-2$
@@ -248,19 +343,23 @@ public class SwitchGitBranchTool implements IMcpTool
         }
         if (outcome.timedOut())
         {
-            return ToolResult.error("Switching to branch '" + targetShort + "' timed out after " //$NON-NLS-1$ //$NON-NLS-2$
-                + GitCheckoutSupport.CHECKOUT_TIMEOUT_SECONDS
-                + " seconds. Check the repository state before retrying.").toJson(); //$NON-NLS-1$
+            return timedOutError(targetShort);
         }
         if (outcome.interrupted())
         {
-            return ToolResult.error("Switching branch was interrupted.").toJson(); //$NON-NLS-1$
+            return steps.committed()
+                ? ToolResult.errorWithUnknownMutationOutcome("Switching branch was interrupted after the checkout " //$NON-NLS-1$
+                    + "was scheduled. " + GitCheckoutJobs.WHAT_TO_CHECK).toJson() //$NON-NLS-1$
+                : ToolResult.error("Switching branch was interrupted while it waited for the branch-binding lock; " //$NON-NLS-1$
+                    + "the working tree was not touched.").toJson(); //$NON-NLS-1$
         }
         if (outcome.jobError() != null)
         {
             Log.error("switch_git_branch: checkout failed for branch '" + targetShort + "'", //$NON-NLS-1$ //$NON-NLS-2$
                 outcome.jobError());
-            return ToolResult.error("Checkout failed: " + outcome.jobError().getMessage()).toJson(); //$NON-NLS-1$
+            return ToolResult.errorWithUnknownMutationOutcome("Checkout failed: " + outcome.jobError().getMessage() //$NON-NLS-1$
+                + ". The checkout may have rewritten part of the working tree. " + GitCheckoutJobs.WHAT_TO_CHECK) //$NON-NLS-1$
+                .toJson();
         }
 
         // #922: answer only once EDT has loaded the new branch into the models of the refreshed projects (bounded),
@@ -269,6 +368,8 @@ public class SwitchGitBranchTool implements IMcpTool
         // NONDELETED moved HEAD too (some paths could not be removed): the models reload all the same (#922).
         if (outcome.result() != null && GitCheckoutSupport.changesBranch(outcome.result().getStatus()))
         {
+            steps.reached("Checked out '" + targetShort + "' and refreshed the workspace; waiting for EDT to load " //$NON-NLS-1$ //$NON-NLS-2$
+                + "it into the models (up to " + GitCheckoutNotes.MODEL_RELOAD_WAIT_SECONDS + " s)."); //$NON-NLS-1$ //$NON-NLS-2$
             note = GitCheckoutNotes.joinNotes(note, GitCheckoutNotes.awaitModelReload(outcome));
             // The wait runs outside BranchBindingLock: another branch change may have checked out something else
             // meanwhile, and the answer must not claim a branch the repository is no longer on.
@@ -282,29 +383,41 @@ public class SwitchGitBranchTool implements IMcpTool
     }
 
     /**
+     * The answer for a checkout that outlived its wait: it was asked to stop, may still finish, and a late finish is
+     * still refreshed. Package-visible for tests.
+     */
+    static String timedOutError(String targetShort)
+    {
+        return ToolResult.errorWithUnknownMutationOutcome("Switching to branch '" + targetShort + "' timed out after " //$NON-NLS-1$ //$NON-NLS-2$
+            + GitCheckoutSupport.CHECKOUT_TIMEOUT_SECONDS + " seconds; the checkout was asked to stop but may still be " //$NON-NLS-1$
+            + "finishing, and a late finish is still refreshed into the workspace. " + GitCheckoutJobs.WHAT_TO_CHECK //$NON-NLS-1$
+            + " Check them before switching again.").toJson(); //$NON-NLS-1$
+    }
+
+    /**
      * The answer when the repository left the switched-to branch while the call waited for EDT's reload (#922).
-     * Package-visible for tests.
+     * The checkout itself happened. Package-visible for tests.
      */
     static String movedAwayError(String targetShort, String now)
     {
         if (GitCheckoutSupport.UNREADABLE.equals(now))
         {
-            return ToolResult.error("Switched to branch '" + targetShort + "', but after waiting for EDT to load it " //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.errorAfterMutation("Switched to branch '" + targetShort + "', but after waiting for EDT to load it " //$NON-NLS-1$ //$NON-NLS-2$
                 + "the repository's current branch could not be read, so it is not confirmed to be on '" //$NON-NLS-1$
                 + targetShort + "'. Check list_git_branches before relying on it.").toJson(); //$NON-NLS-1$
         }
-        return ToolResult.error("Switched to branch '" + targetShort + "', but while this call waited for EDT to " //$NON-NLS-1$ //$NON-NLS-2$
+        return ToolResult.errorAfterMutation("Switched to branch '" + targetShort + "', but while this call waited for EDT to " //$NON-NLS-1$ //$NON-NLS-2$
             + "load it another checkout moved the repository to '" + now + "'; it is on '" + now //$NON-NLS-1$ //$NON-NLS-2$
             + "' now, not on '" + targetShort + "'. Check list_git_branches and switch again if needed.") //$NON-NLS-1$ //$NON-NLS-2$
             .toJson();
     }
 
-    private String mapCheckoutResult(CheckoutResult result, IProject project, String previousShort,
+    static String mapCheckoutResult(CheckoutResult result, IProject project, String previousShort,
         String targetShort, String refreshWarning)
     {
         if (result == null)
         {
-            return ToolResult.error(CHECKOUT_OF + targetShort + "' failed (no checkout result). The " //$NON-NLS-1$
+            return ToolResult.errorWithUnknownMutationOutcome(CHECKOUT_OF + targetShort + "' failed (no checkout result). The " //$NON-NLS-1$
                 + "working tree may be left on the ORIGINAL branch '" + previousShort + "'.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
         switch (result.getStatus())
@@ -330,11 +443,11 @@ public class SwitchGitBranchTool implements IMcpTool
                     + "conflicts; the working tree was left on the ORIGINAL branch '" + previousShort //$NON-NLS-1$
                     + "'. Conflicting paths: " + joinBounded(result.getConflictList())).toJson(); //$NON-NLS-1$
             case NONDELETED:
-                return ToolResult.error(CHECKOUT_OF + targetShort + "' succeeded, but some files " //$NON-NLS-1$
+                return ToolResult.errorAfterMutation(CHECKOUT_OF + targetShort + "' succeeded, but some files " //$NON-NLS-1$
                     + "could not be deleted (likely locked or dirty): " //$NON-NLS-1$
                     + joinBounded(result.getUndeletedList())).toJson(); //$NON-NLS-1$
             default:
-                return ToolResult.error(CHECKOUT_OF + targetShort + "' failed (status: " + result.getStatus() //$NON-NLS-1$
+                return ToolResult.errorWithUnknownMutationOutcome(CHECKOUT_OF + targetShort + "' failed (status: " + result.getStatus() //$NON-NLS-1$
                     + "). The working tree may be left on the ORIGINAL branch '" + previousShort //$NON-NLS-1$
                     + "'.").toJson(); //$NON-NLS-1$
         }

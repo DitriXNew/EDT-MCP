@@ -126,7 +126,8 @@ public class GitCheckoutSupportTest
         Thread checkout = new Thread(() -> {
             try
             {
-                outcome.set(GitCheckoutSupport.checkout(null, null, "refs/heads/feature/x")); //$NON-NLS-1$
+                outcome.set(GitCheckoutSupport.checkout(null, null, "refs/heads/feature/x", //$NON-NLS-1$
+                    GitCheckoutSupport.CheckoutSteps.NONE));
             }
             catch (RuntimeException e)
             {

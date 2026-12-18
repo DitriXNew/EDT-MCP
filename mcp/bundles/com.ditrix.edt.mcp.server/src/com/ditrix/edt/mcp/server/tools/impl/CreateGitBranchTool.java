@@ -34,15 +34,19 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationSett
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.InfobaseAccessSupport;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
 import com.ditrix.edt.mcp.server.utils.BranchContexts;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutNotes;
+import com.ditrix.edt.mcp.server.utils.git.GitCheckoutJobs;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
+import com.ditrix.edt.mcp.server.utils.git.GitJobAnswer;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
@@ -64,6 +68,10 @@ import com.e1c.g5.dt.applications.IApplicationManager;
  * reversible (delete it, or simply never use it), and never opens or
  * authenticates against a 1C infobase, so it needs no infobase-connection
  * bookkeeping ({@link #connectsToInfobase()} stays the default {@code false}).
+ * <p>
+ * With {@code checkout=true} the branch is created in the call, and the checkout and the attach after it run as a
+ * job ({@link GitCheckoutJobs}, #1080) that answers within {@code waitSeconds} or hands back its {@code jobId};
+ * without a checkout the call stays synchronous.
  */
 public class CreateGitBranchTool implements IMcpTool
 {
@@ -105,6 +113,19 @@ public class CreateGitBranchTool implements IMcpTool
     /** Common prefix of every {@link #performCheckout} warning. */
     private static final String CHECKOUT_OF_NEW_BRANCH = "Checkout of the newly created branch '"; //$NON-NLS-1$
 
+    /** Input param: the per-call wait for the checkout job. */
+    private static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
+    /** How a checkout of the new branch ended. */
+    private enum CheckoutState
+    {
+        CHECKED_OUT, NOT_CHECKED_OUT,
+        /** cancel_job or the job budget won before the checkout was scheduled. */
+        ABANDONED,
+        /** The lock wait was interrupted: nothing was scheduled, and nothing may follow (a cancel may have won). */
+        INTERRUPTED_BEFORE_CHECKOUT
+    }
+
     @Override
     public String getName()
     {
@@ -114,8 +135,9 @@ public class CreateGitBranchTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Start isolated work on a new Git branch for an EDT project. Parameters and examples: " //$NON-NLS-1$
-            + "get_tool_guide('create_git_branch')."; //$NON-NLS-1$
+        return "Start isolated work on a new Git branch for an EDT project. With checkout, returns a jobId when " //$NON-NLS-1$
+            + "not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and " //$NON-NLS-1$
+            + "examples: get_tool_guide('create_git_branch')."; //$NON-NLS-1$
     }
 
     @Override
@@ -130,8 +152,8 @@ public class CreateGitBranchTool implements IMcpTool
                 "Existing branch, ref, or commit to start the new branch from. Optional; defaults " //$NON-NLS-1$
                 + "to the current HEAD.") //$NON-NLS-1$
             .booleanProperty(KEY_CHECKOUT,
-                "Check out the new branch immediately after creating it (bounded background Job, " //$NON-NLS-1$
-                + "up to 120 s). Default FALSE - the branch is created and the working tree STAYS " //$NON-NLS-1$
+                "Check out the new branch immediately after creating it (a background job, see " //$NON-NLS-1$
+                + "waitSeconds). Default FALSE - the branch is created and the working tree STAYS " //$NON-NLS-1$
                 + "on the current branch, so later edits land there unless you pass true.") //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
                 "Optional: application id from get_applications to attach to the new branch's " //$NON-NLS-1$
@@ -139,6 +161,9 @@ public class CreateGitBranchTool implements IMcpTool
             .booleanProperty(KEY_SET_DEFAULT,
                 "Only with applicationId: also make it the DEFAULT infobase for the new branch's " //$NON-NLS-1$
                 + "context. Default false.") //$NON-NLS-1$
+            .integerProperty(KEY_WAIT_SECONDS,
+                "With checkout only: per-call wait, default 20, integer 0..45; expiry does not cancel the checkout", 0, //$NON-NLS-1$
+                GitCheckoutJobs.MAX_WAIT_SECONDS)
             .build();
     }
 
@@ -160,6 +185,12 @@ public class CreateGitBranchTool implements IMcpTool
                 "Present only when checkout or the infobase binding did not fully succeed, or EDT had " //$NON-NLS-1$
                 + "not finished loading the checked-out branch into a project's model within the wait: a " //$NON-NLS-1$
                 + "short warning. The branch itself was still created (success stays true).") //$NON-NLS-1$
+            .stringProperty(GitJobAnswer.KEY_JOB_ID,
+                "The background job's id; while status is running, poll get_job_status with it.") //$NON-NLS-1$
+            .stringProperty(GitJobAnswer.KEY_STATUS,
+                "The job's status: running, done, failed or cancelled.") //$NON-NLS-1$
+            .stringProperty(GitJobAnswer.KEY_NEXT_STEP,
+                "Present while the job runs: the stage it reached and what to do next.") //$NON-NLS-1$
             .build();
     }
 
@@ -172,6 +203,13 @@ public class CreateGitBranchTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS,
+            GitCheckoutJobs.DEFAULT_WAIT_SECONDS, GitCheckoutJobs.MAX_WAIT_SECONDS);
+        if (waitSeconds == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS, params.get(KEY_WAIT_SECONDS),
+                GitCheckoutJobs.DEFAULT_WAIT_SECONDS, GitCheckoutJobs.MAX_WAIT_SECONDS);
+        }
         String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, KEY_BRANCH);
         if (err != null)
         {
@@ -192,8 +230,8 @@ public class CreateGitBranchTool implements IMcpTool
 
         try
         {
-            return createBranch(resolution.project(), resolution.repository(), branch, startPoint, checkout,
-                applicationId, setDefault);
+            return createBranch(resolution.project(), resolution.repository(), branch, startPoint,
+                checkout ? Integer.valueOf(waitSeconds.intValue()) : null, applicationId, setDefault);
         }
         catch (Exception e) // NOSONAR unattended-safety: no exception may escape the tool (CLAUDE.md #8)
         {
@@ -207,8 +245,9 @@ public class CreateGitBranchTool implements IMcpTool
         }
     }
 
+    /** @param checkoutWait the job wait when the new branch is to be checked out, {@code null} for no checkout */
     private String createBranch(IProject project, Repository repo, String branch, String startPoint,
-        boolean checkout, String applicationId, boolean setDefault) throws Exception
+        Integer checkoutWait, String applicationId, boolean setDefault) throws Exception
     {
         // --- pre-check (before ANY mutation) ---
 
@@ -252,22 +291,39 @@ public class CreateGitBranchTool implements IMcpTool
 
         // --- the branch now exists: everything below is reported honestly, never as a total failure ---
 
-        List<String> warnings = new ArrayList<>();
-        boolean checkedOut = checkout && performCheckout(project, repo, branch, warnings);
-
-        ToolResult ok = ToolResult.success()
-            .put(KEY_BRANCH, branch)
-            .put(KEY_CREATED, true)
-            .put(KEY_START_POINT, hasStartPoint ? startPoint : HEAD_LITERAL);
-
-        if (applicationId != null && !applicationId.isEmpty())
+        String usedStartPoint = hasStartPoint ? startPoint : HEAD_LITERAL;
+        // The binding goes on the ref JGit actually created (refs/heads/<name>), the key EDT reads.
+        String createdRef = created != null ? created.getName() : BranchContexts.REFS_HEADS + branch;
+        Created made = new Created(project, branch, usedStartPoint, createdRef, applicationId, setDefault);
+        if (checkoutWait == null)
         {
-            // The binding goes on the ref JGit actually created (refs/heads/<name>), the key EDT reads.
-            String createdRef = created != null ? created.getName() : BranchContexts.REFS_HEADS + branch;
-            bindApplication(project, branch, createdRef, applicationId, setDefault, ok, warnings);
+            return finish(made, repo, false, new ArrayList<>());
+        }
+        return startCheckoutJob(made, checkoutWait.intValue());
+    }
+
+    /** The branch this call created, and what the call does with it next. */
+    private record Created(IProject project, String branch, String startPoint, String createdRef,
+        String applicationId, boolean setDefault)
+    {
+        boolean attaches()
+        {
+            return applicationId != null && !applicationId.isEmpty();
+        }
+    }
+
+    /** The attach after the optional checkout, and the answer: the same on the synchronous path and in the job. */
+    private static String finish(Created made, Repository repo, boolean checkedOutNow, List<String> warnings)
+    {
+        boolean checkedOut = checkedOutNow;
+        ToolResult ok = createdAnswer(made.branch(), made.startPoint());
+        if (made.attaches())
+        {
+            bindApplication(made.project(), made.branch(), made.createdRef(), made.applicationId(), made.setDefault(),
+                ok, warnings);
             // The binding may wait for BranchBindingLock while another checkout moves the repository (#922).
-            checkedOut = checkedOut
-                && stillCheckedOut(repo, branch, "while this call attached the application", warnings); //$NON-NLS-1$
+            checkedOut = checkedOut && repo != null
+                && stillCheckedOut(repo, made.branch(), "while this call attached the application", warnings); //$NON-NLS-1$
         }
         ok.put(KEY_CHECKED_OUT, checkedOut);
 
@@ -278,33 +334,156 @@ public class CreateGitBranchTool implements IMcpTool
         return ok.toJson();
     }
 
+    private static ToolResult createdAnswer(String branch, String startPoint)
+    {
+        return ToolResult.success()
+            .put(KEY_BRANCH, branch)
+            .put(KEY_CREATED, true)
+            .put(KEY_START_POINT, startPoint);
+    }
+
+    /** Hands the checkout of the new branch, and the attach after it, to a job (#1080). */
+    private static String startCheckoutJob(Created made, int waitSeconds)
+    {
+        String projectName = made.project().getName();
+        GitCheckoutJobs.Call call = jobCall(projectName, made.branch(), made.startPoint(), made.applicationId());
+        String notCheckedOut = notCheckedOutError(made.branch(), made.startPoint(), made.applicationId(),
+            "the job budget ran out while its checkout waited for the branch-binding lock"); //$NON-NLS-1$
+        return GitCheckoutJobs.run(GitCheckoutJobs.admission(call, notCheckedOut), call,
+            SwitchGitBranchTool.refreshingStage(made.branch()), waitSeconds,
+            steps -> runJob(made, steps),
+            reason -> notCheckedOutError(made.branch(), made.startPoint(), made.applicationId(),
+                "its checkout job could not be queued: " + reason)); //$NON-NLS-1$
+    }
+
+    /** What the checkout job of a new branch says besides its answer. Package-visible for tests. */
+    static GitCheckoutJobs.Call jobCall(String projectName, String branch, String startPoint, String applicationId)
+    {
+        Map<String, Object> identity = new LinkedHashMap<>();
+        identity.put(KEY_BRANCH, branch);
+        identity.put(KEY_CREATED, Boolean.TRUE);
+        identity.put(KEY_START_POINT, startPoint);
+        return new GitCheckoutJobs.Call(NAME, projectName,
+            BRANCH + branch + "' was created from '" + startPoint + "'. Its checkout waits for the branch-binding " //$NON-NLS-1$ //$NON-NLS-2$
+                + "lock (up to " + BranchBindingLock.WAIT_SECONDS + " s); until the checkout is scheduled the working " //$NON-NLS-1$ //$NON-NLS-2$
+                + "tree is untouched.", //$NON-NLS-1$
+            notCheckedOutError(branch, startPoint, applicationId,
+                "its job was cancelled while the checkout waited for the branch-binding lock"), //$NON-NLS-1$
+            BRANCH + branch + "' was created from '" + startPoint + "', but the job checking it out is no longer " //$NON-NLS-1$ //$NON-NLS-2$
+                + "available. " + McpConstants.OUTCOME_UNKNOWN_NO_TOOL + " " + GitCheckoutJobs.WHAT_TO_CHECK //$NON-NLS-1$ //$NON-NLS-2$
+                + " The branch does NOT need to be created again.", //$NON-NLS-1$
+            identity);
+    }
+
+    /**
+     * The answer when the branch was created but its checkout was never scheduled: the creation committed, the
+     * checkout and the attach did not happen. Package-visible for tests.
+     */
+    static String notCheckedOutError(String branch, String startPoint, String applicationId, String why)
+    {
+        boolean attaches = applicationId != null && !applicationId.isEmpty();
+        return ToolResult.errorAfterMutation(BRANCH + branch + "' was created from '" + startPoint + "', but " + why //$NON-NLS-1$ //$NON-NLS-2$
+            + ": the branch is not checked out and the working tree was not touched" //$NON-NLS-1$
+            + (attaches ? ", and application '" + applicationId + "' was not attached" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + ". Check it out with switch_git_branch" //$NON-NLS-1$
+            + (attaches ? " and attach the application with set_branch_infobase" : "") //$NON-NLS-1$ //$NON-NLS-2$
+            + "; the branch does NOT need to be created again.") //$NON-NLS-1$
+            .put(KEY_BRANCH, branch).put(KEY_CREATED, true).put(KEY_START_POINT, startPoint)
+            .put(KEY_CHECKED_OUT, false).toJson();
+    }
+
+    private static String errorText(String errorJson)
+    {
+        com.google.gson.JsonElement error = com.google.gson.JsonParser.parseString(errorJson).getAsJsonObject()
+            .get(ToolResult.KEY_ERROR);
+        return error != null && error.isJsonPrimitive() ? error.getAsString() : errorJson;
+    }
+
+    /** The job's work: the repository is resolved again on the job's own thread and closed by it. */
+    private static String runJob(Created made, GitCheckoutJobs.Steps steps)
+    {
+        List<String> warnings = new ArrayList<>();
+        GitRepositoryResolver.Resolution resolution = GitRepositoryResolver.resolve(made.project().getName());
+        if (!resolution.ok())
+        {
+            warnings.add(CHECKOUT_OF_NEW_BRANCH + made.branch() + "' was skipped: the repository could not " //$NON-NLS-1$
+                + "be resolved again (" + errorText(resolution.errorJson()) //$NON-NLS-1$
+                + "); check it out with switch_git_branch."); //$NON-NLS-1$
+            return finish(made, null, false, warnings);
+        }
+        try
+        {
+            CheckoutState state = performCheckout(made.project(), resolution.repository(), made.branch(), warnings,
+                steps);
+            if (state == CheckoutState.ABANDONED)
+            {
+                // cancel_job or the job budget won before the checkout was scheduled; the registry has answered.
+                return null;
+            }
+            if (state == CheckoutState.INTERRUPTED_BEFORE_CHECKOUT)
+            {
+                return notCheckedOutError(made.branch(), made.startPoint(), made.applicationId(),
+                    "its job was interrupted while the checkout waited for the branch-binding lock"); //$NON-NLS-1$
+            }
+            if (made.attaches())
+            {
+                steps.reached("The checkout step ended; attaching application '" + made.applicationId() //$NON-NLS-1$
+                    + "' to branch '" + made.branch() + "' (it waits for the branch-binding lock up to " //$NON-NLS-1$ //$NON-NLS-2$
+                    + BranchBindingLock.WAIT_SECONDS + " s)."); //$NON-NLS-1$
+            }
+            return finish(made, resolution.repository(), state == CheckoutState.CHECKED_OUT, warnings);
+        }
+        catch (RuntimeException e) // NOSONAR unattended-safety: no exception may escape the job
+        {
+            Log.error("create_git_branch: checkout job failed for branch '" + made.branch() + "'", e); //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.errorAfterMutation(BRANCH + made.branch() + "' was created, but its checkout job " //$NON-NLS-1$
+                + "failed: " + e.getMessage() + ". " + (steps.committed() //$NON-NLS-1$ //$NON-NLS-2$
+                    ? "The checkout may have rewritten part of the working tree. " + GitCheckoutJobs.WHAT_TO_CHECK //$NON-NLS-1$
+                    : "The working tree was not touched; check it out with switch_git_branch.")) //$NON-NLS-1$
+                .put(KEY_BRANCH, made.branch()).put(KEY_CREATED, true).toJson();
+        }
+        finally
+        {
+            resolution.closeIfOwned();
+        }
+    }
+
     /**
      * Runs the shared bounded checkout ({@link GitCheckoutSupport}) for the
      * newly created branch. A non-OK outcome never fails the call - the branch
      * already exists - it is recorded as a warning and {@code false} is
      * returned.
      */
-    private static boolean performCheckout(IProject project, Repository repo, String branch, List<String> warnings)
+    private static CheckoutState performCheckout(IProject project, Repository repo, String branch,
+        List<String> warnings, GitCheckoutJobs.Steps steps)
     {
         String fullRef = BranchContexts.REFS_HEADS + branch;
-        GitCheckoutSupport.CheckoutOutcome outcome = GitCheckoutSupport.checkout(project, repo, fullRef);
+        GitCheckoutSupport.CheckoutOutcome outcome = GitCheckoutSupport.checkout(project, repo, fullRef, steps);
 
+        if (outcome.abandoned())
+        {
+            return CheckoutState.ABANDONED;
+        }
         if (outcome.busy())
         {
             warnings.add(CHECKOUT_OF_NEW_BRANCH + branch + "' did not run: " + BranchBindingLock.busyReason() //$NON-NLS-1$
                 + "; the branch was created but is not checked out - check it out with switch_git_branch."); //$NON-NLS-1$
-            return false;
+            return CheckoutState.NOT_CHECKED_OUT;
         }
         if (outcome.timedOut())
         {
             warnings.add(timedOutCheckoutWarning(branch));
-            return false;
+            return CheckoutState.NOT_CHECKED_OUT;
         }
         if (outcome.interrupted())
         {
+            if (!steps.committed())
+            {
+                return CheckoutState.INTERRUPTED_BEFORE_CHECKOUT;
+            }
             warnings.add(CHECKOUT_OF_NEW_BRANCH + branch + "' was interrupted; the " //$NON-NLS-1$
                 + "branch was created but is not checked out."); //$NON-NLS-1$
-            return false;
+            return CheckoutState.NOT_CHECKED_OUT;
         }
         if (outcome.jobError() != null)
         {
@@ -312,7 +491,7 @@ public class CreateGitBranchTool implements IMcpTool
                 outcome.jobError());
             warnings.add(CHECKOUT_OF_NEW_BRANCH + branch + "' failed: " //$NON-NLS-1$
                 + outcome.jobError().getMessage() + "; the branch was created but is not checked out."); //$NON-NLS-1$
-            return false;
+            return CheckoutState.NOT_CHECKED_OUT;
         }
 
         CheckoutResult result = outcome.result();
@@ -326,6 +505,8 @@ public class CreateGitBranchTool implements IMcpTool
                     + "not be deleted (likely locked or dirty): " + SwitchGitBranchTool.joinBounded( //$NON-NLS-1$
                         result.getUndeletedList()) + "."); //$NON-NLS-1$
             }
+            steps.reached("Checked out '" + branch + "' and refreshed the workspace; waiting for EDT to load it " //$NON-NLS-1$ //$NON-NLS-2$
+                + "into the models (up to " + GitCheckoutNotes.MODEL_RELOAD_WAIT_SECONDS + " s)."); //$NON-NLS-1$ //$NON-NLS-2$
             String note = GitCheckoutNotes.joinNotes(outcome.refreshWarning(),
                 GitCheckoutNotes.awaitModelReload(outcome));
             if (note != null)
@@ -333,11 +514,12 @@ public class CreateGitBranchTool implements IMcpTool
                 warnings.add(note);
             }
             // The reload wait runs outside BranchBindingLock (#922): another checkout may have moved the repository.
-            return stillCheckedOut(repo, branch, "while this call waited for EDT to load it", warnings); //$NON-NLS-1$
+            return stillCheckedOut(repo, branch, "while this call waited for EDT to load it", warnings) //$NON-NLS-1$
+                ? CheckoutState.CHECKED_OUT : CheckoutState.NOT_CHECKED_OUT;
         }
         warnings.add(CHECKOUT_OF_NEW_BRANCH + branch + "' did not complete cleanly " //$NON-NLS-1$
             + "(status: " + status + "); the branch was created but is not checked out."); //$NON-NLS-1$ //$NON-NLS-2$
-        return false;
+        return CheckoutState.NOT_CHECKED_OUT;
     }
 
     /**
