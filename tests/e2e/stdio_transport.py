@@ -39,7 +39,7 @@ def main():
         offline = first.request("tools/list", identity="offline")["result"]["tools"]
         assert offline, "Bundled catalog is empty"
         projects = checked(first, "list_projects", {"format": "json"}, "first-call")
-        assert workspace == Path(projects.structured["workspacePath"]).resolve(strict=True), "Attached to the wrong workspace"
+        assert projects.structured["workspace"] == H.workspace_id(str(workspace)), "Attached to the wrong workspace"
         assert H.PROJECT in [p["name"] for p in projects.structured["projects"]], "Fixture project missing"
         live = first.request("tools/list", identity="live")["result"]["tools"]
         assert sorted(t["name"] for t in live) == sorted(t["name"] for t in http_tools), "HTTP/stdio catalog mismatch"

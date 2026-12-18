@@ -1188,14 +1188,14 @@ public class ProxyCancellationIT extends ProxyRoutingIT.TwoEdts
 
     private void selectWorkspaceOfBackendA()
     {
-        backendA.setWorkspacePath(WORKSPACE_A);
+        backendA.setWorkspace(WORKSPACE_A);
         proxy.registry().refresh();
     }
 
     private static JsonObject workspaceArgs()
     {
         JsonObject arguments = projectArgs(PROJECT_A);
-        arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, WORKSPACE_A);
+        arguments.addProperty(WorkspaceRouting.WORKSPACE, WORKSPACE_A);
         return arguments;
     }
 

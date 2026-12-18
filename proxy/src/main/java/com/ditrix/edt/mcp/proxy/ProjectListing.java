@@ -301,10 +301,10 @@ final class ProjectListing
         return names;
     }
 
-    /** @return the workspace path the backend reported with its listing, or {@code null} */
-    String workspacePath()
+    /** @return the workspace id the backend reported, or derived from its folder; {@code null} if neither */
+    String workspace()
     {
-        return WorkspaceRouting.workspacePath(payload);
+        return WorkspaceRouting.reported(payload);
     }
 
     private static JsonObject machinePayload(JsonObject result)

@@ -72,6 +72,18 @@ public class MirroredSourcesTest
     }
 
     @Test
+    public void workspaceIdIsThePluginsWorkspaceId() throws IOException
+    {
+        assertMirrors(PLUGIN_MAIN.resolve("protocol/WorkspaceId.java"), PROXY_MAIN.resolve("WorkspaceId.java")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void workspaceIdIsPinnedByThePluginsVectors() throws IOException
+    {
+        assertMirrors(PLUGIN_TEST.resolve("protocol/WorkspaceIdTest.java"), PROXY_TEST.resolve("WorkspaceIdTest.java")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
     public void cancellationSlotsIsPinnedByThePluginsCases() throws IOException
     {
         assertMirrors(PLUGIN_TEST.resolve("execution/CancellationSlotsTest.java"), //$NON-NLS-1$
@@ -245,7 +257,7 @@ public class MirroredSourcesTest
         { PROXY_MAIN.resolve("ProjectListing.java"), "FORMAT_JSON", PLUGIN_LIST_PROJECTS, "FORMAT_JSON" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_WIRE, "KEY_SUCCESS", PLUGIN_MAIN.resolve("protocol/ToolResult.java"), "KEY_SUCCESS" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_WIRE, "KEY_PROJECTS", PLUGIN_LIST_PROJECTS, "KEY_PROJECTS" }, //$NON-NLS-1$ //$NON-NLS-2$
-        { PROXY_MAIN.resolve("WorkspaceRouting.java"), "WORKSPACE_PATH", PLUGIN_LIST_PROJECTS, "KEY_WORKSPACE_PATH" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        { PROXY_MAIN.resolve("WorkspaceRouting.java"), "WORKSPACE", PLUGIN_LIST_PROJECTS, "KEY_WORKSPACE" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_WIRE, "KEY_NAME", PLUGIN_LIST_PROJECTS, "KEY_NAME" }, //$NON-NLS-1$ //$NON-NLS-2$
         { PROXY_MAIN.resolve("FanOut.java"), "KEY_STATE", PLUGIN_LIST_PROJECTS, "KEY_STATE" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_MAIN.resolve("FanOut.java"), "KEY_OPEN", PLUGIN_LIST_PROJECTS, "KEY_OPEN" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

@@ -18,6 +18,7 @@ import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.protocol.WorkspaceId;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
@@ -47,7 +48,7 @@ public class ListProjectsTool implements IMcpTool
 
     // The members of the json payload the multi-EDT proxy reads; its MirroredSourcesTest pins them.
     private static final String KEY_PROJECTS = "projects"; //$NON-NLS-1$
-    private static final String KEY_WORKSPACE_PATH = "workspacePath"; //$NON-NLS-1$
+    private static final String KEY_WORKSPACE = "workspace"; //$NON-NLS-1$
     private static final String KEY_NAME = "name"; //$NON-NLS-1$
     private static final String KEY_STATE = "state"; //$NON-NLS-1$
     private static final String KEY_OPEN = "open"; //$NON-NLS-1$
@@ -151,7 +152,7 @@ public class ListProjectsTool implements IMcpTool
                 rows.add(row);
             }
             return ToolResult.success().put(KEY_PROJECTS, rows)
-                .put(KEY_WORKSPACE_PATH, ProjectContext.workspaceLocation().toOSString()).toJson();
+                .put(KEY_WORKSPACE, WorkspaceId.of(ProjectContext.workspaceLocation().toOSString())).toJson();
         }
         catch (Exception e)
         {

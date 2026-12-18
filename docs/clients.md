@@ -205,7 +205,7 @@ under `MirroredSourcesTest`), it means:
 - **The outcome is unknown** (`McpConstants.OUTCOME_UNKNOWN_SEE_HISTORY`): the operation may still be running, may
   have finished or may have failed, and a write may already have committed. Verify the state of the project before
   repeating a tool that writes. `get_mcp_history` shows the call and how it ended only if history recorded it;
-  through the proxy, pass it the `workspacePath` the error names - or, when the proxy does not know that EDT's
+  through the proxy, pass it the `workspace` id the error names - or, when the proxy does not know that EDT's
   workspace yet, the one `router_status` shows for it once that EDT reports it.
 - A request other than a tool call runs no tool: where its outcome is unknown - over the stdio bridge and through the
   proxy - its answer says what happened and then only that (`McpConstants.OUTCOME_UNKNOWN_NO_TOOL`), nothing of a
@@ -219,7 +219,7 @@ An HTTPS reverse proxy must forward only `/mcp` (and optionally `/health`), neve
 
 Running more than one EDT instance at once? [`edt-mcp-proxy`](../proxy/) is a standalone router that exposes a single, stable MCP endpoint on `:8764` and forwards each call to the right EDT-MCP instance by `projectName`, discovering live instances in the background. It ships as `edt-mcp-proxy-<version>.jar` alongside the plugin archive in every [release](https://github.com/DitriXNew/EDT-MCP/releases). See [proxy/README.md](../proxy/README.md) for setup, CLI options and configuration.
 
-For duplicate project names, the proxy reports `workspacePath` in `list_projects` and
+For duplicate project names, the proxy reports a `workspace` id in `list_projects` and
 `router_status`; pass that exact value alongside `projectName` to select the intended
 workspace. Backend ports and starting the proxy still require the documented setup;
 automatic port fallback and automatic proxy startup are pending the migration and

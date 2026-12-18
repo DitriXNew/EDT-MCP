@@ -831,15 +831,15 @@ public class ProxyStopIT extends ProxyRoutingIT.TwoEdts
     /**
      * Forwards a call to {@code edt} for a client it has no session for yet, on this thread.
      *
-     * @param workspacePath the workspace the EDT must confirm first, or {@code null}
+     * @param workspace the workspace the EDT must confirm first, or {@code null}
      * @return what the forward threw, or its answer when it threw nothing
      */
-    private static Object forwardForANewClient(Backend edt, String workspacePath)
+    private static Object forwardForANewClient(Backend edt, String workspace)
     {
         try
         {
             return edt.forward(McpTestClient.toolCallRequest(17, FakeBackend.TOOL_ECHO_PORT, ProxyRoutingIT.PROJECT_B),
-                null, workspacePath, null, new Backend.Client("test-client", () -> true)); //$NON-NLS-1$
+                null, workspace, null, new Backend.Client("test-client", () -> true)); //$NON-NLS-1$
         }
         catch (Exception e)
         {

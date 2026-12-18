@@ -20,7 +20,7 @@ Find existing BSL methods by meaning (also project documentation and Gherkin tes
 ## Usage
 
 Requires optional semantic-search in EDT 2026.2+. Filter by `projects` (array or comma-separated names); omit or pass [] for the workspace.
-With a multi-EDT proxy, select the workspace via `workspacePath`.
+With a multi-EDT proxy, select the workspace via `workspace`.
 Check coverage for partial results and unsupported scopes.
 
 ## Ranking and scope

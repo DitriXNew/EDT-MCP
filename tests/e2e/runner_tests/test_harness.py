@@ -1357,6 +1357,38 @@ class WorkspaceLocatorTest(unittest.TestCase):
                 isdir.call_args_list,
                 "the escaped pipe must be restored inside the Path cell before probing it")
 
+    def test_a_workspace_id_is_no_location_and_the_failure_names_the_variable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".metadata"))
+            listing = HARNESS.Result({"result": {
+                "content": [{"type": "text", "text": "| Name | State | Open | EDT Project | Natures | Reason |"}],
+                "structuredContent": {"workspace": "ws~0001", "workspacePath": tmp, "projects": []}}})
+            with mock.patch.dict(os.environ, {}, clear=False), \
+                    mock.patch.object(HARNESS, "call", return_value=listing):
+                os.environ.pop("EDT_MCP_EDT_WORKSPACE", None)
+                self.assertIsNone(HARNESS._workspace_dir())
+                with self.assertRaises(AssertionError) as raised:
+                    HARNESS.default_project_dir("Base")
+            self.assertIn("set EDT_MCP_EDT_WORKSPACE", str(raised.exception))
+            with mock.patch.dict(os.environ, {"EDT_MCP_EDT_WORKSPACE": tmp}):
+                self.assertEqual(os.path.join(tmp, "Base"), HARNESS.default_project_dir("Base"))
+
+
+class WorkspaceIdTest(unittest.TestCase):
+    """The harness derives the id list_projects reports exactly as the plugin and the proxy do."""
+
+    VECTORS = os.path.join(os.path.dirname(__file__), "..", "..", "..", "mcp", "tests",
+                           "com.ditrix.edt.mcp.server.tests", "src", "com", "ditrix", "edt", "mcp", "server",
+                           "protocol", "WorkspaceIdTest.java")
+
+    def test_every_vector_of_the_plugin_has_its_id(self):
+        with open(self.VECTORS, encoding="utf-8") as source:
+            rows = re.findall(r'\{ "((?:[^"\\]|\\.)*)", "([^"]*)" \}', source.read())
+        self.assertGreaterEqual(len(rows), 5, "the plugin's vector table was not found")
+        for location, expected in rows:
+            location = location.replace("\\\\", "\\")
+            self.assertEqual(expected, HARNESS.workspace_id(location), location)
+
 
 class EvidenceLogTailTest(unittest.TestCase):
     """The evidence block must not be able to change the reset outcome, and that is EXECUTED here.

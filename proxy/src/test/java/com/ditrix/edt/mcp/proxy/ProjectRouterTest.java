@@ -238,7 +238,7 @@ public class ProjectRouterTest
             ProjectRouter.RouteResult.Kind.ERROR, result.kind);
         assertTrue(result.message(true), result.message(true).contains("8766") //$NON-NLS-1$
             && result.message(true).contains(McpWire.UNANSWERED_PROJECT_LISTING) //$NON-NLS-1$
-            && result.message(true).contains(WorkspaceRouting.WORKSPACE_PATH)); //$NON-NLS-1$
+            && result.message(true).contains(WorkspaceRouting.WORKSPACE)); //$NON-NLS-1$
         McpTestClient.assertNotSent(result.message(true), true);
         assertTrue("waiting may help, and it is advised in the words of every routing refusal it may help: " //$NON-NLS-1$
             + result.message(true), result.message(true).endsWith(ProjectRouter.WAIT_FOR_EDT));
@@ -260,7 +260,7 @@ public class ProjectRouterTest
             ProjectRouter.RouteResult refused =
                 router.route(McpWire.METHOD_TOOLS_CALL, toolCall("1", "some_tool", projectArgs("Alpha"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             JsonObject scoped = projectArgs("Alpha"); //$NON-NLS-1$ //$NON-NLS-2$
-            scoped.addProperty(WorkspaceRouting.WORKSPACE_PATH, "/work/a"); //$NON-NLS-1$
+            scoped.addProperty(WorkspaceRouting.WORKSPACE, "/work/a"); //$NON-NLS-1$
             ProjectRouter.RouteResult selected = router.route(McpWire.METHOD_TOOLS_CALL, toolCall("1", "some_tool", scoped)); //$NON-NLS-1$
 
             assertEquals(cause[0] + ": the other EDT may hold a project of that name too", //$NON-NLS-1$
@@ -268,7 +268,7 @@ public class ProjectRouterTest
             assertTrue(cause[0] + ": " + refused.message(true), refused.message(true).contains(Backend.label(8766)) //$NON-NLS-1$
                 && refused.message(true).contains(cause[1])
                 && refused.message(true).contains(McpWire.NOTHING_RAN)
-                && refused.message(true).contains(WorkspaceRouting.WORKSPACE_PATH)); //$NON-NLS-1$
+                && refused.message(true).contains(WorkspaceRouting.WORKSPACE)); //$NON-NLS-1$
             assertFalse(cause[0] + ": waiting does not help: " + refused.message(true), //$NON-NLS-1$
                 refused.message(true).contains(McpWire.RETRY_SAME_CALL));
             assertSame(cause[0] + ": a named workspace still routes", owner, selected.backend); //$NON-NLS-1$
@@ -360,7 +360,7 @@ public class ProjectRouterTest
         Backend second = backend(8766);
         registry.installStateForTest(List.of(first, second), Map.of(), Map.of(), Map.of(8765, "/work/a", 8766, "/work/b")); //$NON-NLS-1$ //$NON-NLS-2$
         JsonObject arguments = new JsonObject();
-        arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, "/work/b"); //$NON-NLS-1$
+        arguments.addProperty(WorkspaceRouting.WORKSPACE, "/work/b"); //$NON-NLS-1$
 
         ProjectRouter.RouteResult result = new ProjectRouter(registry)
             .route(McpWire.METHOD_TOOLS_CALL, toolCall("1", ProjectRouter.TOOL_LIST_PROJECTS, arguments));
@@ -375,7 +375,7 @@ public class ProjectRouterTest
         Backend owner = backend(8765);
         ProjectRouter router = routerWithASilentBackendNextTo(owner);
         JsonObject arguments = projectArgs("Alpha"); //$NON-NLS-1$ //$NON-NLS-2$
-        arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, "/work/a"); //$NON-NLS-1$
+        arguments.addProperty(WorkspaceRouting.WORKSPACE, "/work/a"); //$NON-NLS-1$
 
         ProjectRouter.RouteResult result = router.route(McpWire.METHOD_TOOLS_CALL, toolCall("1", "some_tool", arguments)); //$NON-NLS-1$
 

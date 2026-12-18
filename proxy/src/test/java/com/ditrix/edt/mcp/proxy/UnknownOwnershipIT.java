@@ -88,7 +88,7 @@ public class UnknownOwnershipIT
                 + FakeBackend.BUSY_WHY));
         assertTrue("it says the proxy did not send it, in the words every such refusal uses: " + refused, //$NON-NLS-1$
             refused.contains(McpWire.NOT_SENT));
-        assertTrue("and what to do: " + refused, refused.contains(WorkspaceRouting.WORKSPACE_PATH)); //$NON-NLS-1$
+        assertTrue("and what to do: " + refused, refused.contains(WorkspaceRouting.WORKSPACE)); //$NON-NLS-1$
     }
 
     @Test
@@ -201,13 +201,13 @@ public class UnknownOwnershipIT
 
         String refused = call(FakeBackend.TOOL_ECHO_PORT, project(SHARED));
         JsonObject scoped = project(SHARED);
-        scoped.addProperty(WorkspaceRouting.WORKSPACE_PATH, WORKSPACE_A);
+        scoped.addProperty(WorkspaceRouting.WORKSPACE, WORKSPACE_A);
         String routed = call(FakeBackend.TOOL_ECHO_PORT, scoped);
         String listing = call(ProjectRouter.TOOL_LIST_PROJECTS, new JsonObject());
 
         assertTrue("B may hold the project too: " + refused, McpTestClient.isToolError(refused)); //$NON-NLS-1$
         assertTrue("it says what to do: " + refused, refused.contains("update the plugin") //$NON-NLS-1$ //$NON-NLS-2$
-            && refused.contains(WorkspaceRouting.WORKSPACE_PATH)); //$NON-NLS-1$
+            && refused.contains(WorkspaceRouting.WORKSPACE)); //$NON-NLS-1$
         assertFalse("a named workspace still routes: " + routed, McpTestClient.isToolError(routed)); //$NON-NLS-1$
         assertEquals(1, backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).size());
         assertTrue("the listing names the EDT whose projects it lacks: " + listing, //$NON-NLS-1$
@@ -254,7 +254,7 @@ public class UnknownOwnershipIT
         {
             call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
             JsonObject arguments = project(SHARED);
-            arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, WORKSPACE_B);
+            arguments.addProperty(WorkspaceRouting.WORKSPACE, WORKSPACE_B);
             answer = call(FakeBackend.TOOL_ECHO_PORT, arguments);
         }
         finally
@@ -281,7 +281,7 @@ public class UnknownOwnershipIT
                 status.contains(WORKSPACE_B));
 
             JsonObject arguments = project(SHARED);
-            arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, WORKSPACE_B);
+            arguments.addProperty(WorkspaceRouting.WORKSPACE, WORKSPACE_B);
             String refused = call(FakeBackend.TOOL_ECHO_PORT, arguments);
 
             assertTrue(incomplete + ": " + refused, McpTestClient.isToolError(refused));
@@ -306,7 +306,7 @@ public class UnknownOwnershipIT
             backendB.listProjectsAnswers(FakeBackend.ListProjects.valueOf(each[0]));
             int scans = proxy.registry().scanCount();
             JsonObject arguments = project(SHARED);
-            arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, WORKSPACE_B);
+            arguments.addProperty(WorkspaceRouting.WORKSPACE, WORKSPACE_B);
 
             String refused = call(FakeBackend.TOOL_ECHO_PORT, arguments);
 
@@ -332,11 +332,11 @@ public class UnknownOwnershipIT
             // B's health probe times out: it stays live, its projects unknown, with the workspace it reported.
             call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
             // Another EDT now answers on B's port, in another workspace.
-            backendB.setWorkspacePath("C:/workspaces/other"); //$NON-NLS-1$
+            backendB.setWorkspace("C:/workspaces/other"); //$NON-NLS-1$
             backendB.invalidateSessions();
             int scans = proxy.registry().scanCount();
             JsonObject arguments = project(SHARED);
-            arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, WORKSPACE_B);
+            arguments.addProperty(WorkspaceRouting.WORKSPACE, WORKSPACE_B);
 
             refused = call(FakeBackend.TOOL_ECHO_PORT, arguments);
 
@@ -348,7 +348,7 @@ public class UnknownOwnershipIT
             release.close();
         }
         assertTrue(refused, McpTestClient.isToolError(refused));
-        assertTrue("the mismatch is said: " + refused, refused.contains("no longer confirms workspacePath")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the mismatch is said: " + refused, refused.contains("no longer confirms workspace")); //$NON-NLS-1$ //$NON-NLS-2$
         McpTestClient.assertNotSent(refused, false);
         assertTrue("the call was not sent", backendB.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).isEmpty()); //$NON-NLS-1$
     }
@@ -376,7 +376,7 @@ public class UnknownOwnershipIT
         call(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
 
         JsonObject arguments = project(SHARED);
-        arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, WORKSPACE_A);
+        arguments.addProperty(WorkspaceRouting.WORKSPACE, WORKSPACE_A);
         String answer = call(FakeBackend.TOOL_ECHO_PORT, arguments);
 
         assertFalse(answer, McpTestClient.isToolError(answer)); //$NON-NLS-1$
@@ -522,7 +522,7 @@ public class UnknownOwnershipIT
     private static FakeBackend backend(int port, String workspace)
     {
         FakeBackend backend = new FakeBackend(port, List.of(SHARED));
-        backend.setWorkspacePath(workspace);
+        backend.setWorkspace(workspace);
         return backend;
     }
 

@@ -1197,7 +1197,7 @@ public final class Backend
      * @param rawBody the raw JSON-RPC request body to forward unchanged
      * @param acceptHeader the {@code Accept} header to send; {@code null} or blank falls back to the default
      *            {@code application/json, text/event-stream}
-     * @param workspacePath the workspace the backend must confirm first, or {@code null}
+     * @param workspace the workspace the backend must confirm first, or {@code null}
      * @param dispatch the observer, or {@code null}
      * @param client the client, or {@code null} for the shared session
      * @return the backend's HTTP response with a streaming body
@@ -1205,10 +1205,10 @@ public final class Backend
      *             and no session is opened or reopened
      * @throws OutcomeUnknownException when the request was handed to the backend and no response came back
      */
-    HttpResponse<InputStream> forward(String rawBody, String acceptHeader, String workspacePath, Dispatch dispatch,
+    HttpResponse<InputStream> forward(String rawBody, String acceptHeader, String workspace, Dispatch dispatch,
         Client client) throws IOException, InterruptedException
     {
-        return relayed(sendWithStaleSessionRetry(rawBody, acceptHeader, timeoutSeconds, workspacePath, dispatch,
+        return relayed(sendWithStaleSessionRetry(rawBody, acceptHeader, timeoutSeconds, workspace, dispatch,
             client));
     }
 
@@ -1420,7 +1420,7 @@ public final class Backend
     }
 
     private HttpResponse<InputStream> sendWithStaleSessionRetry(String rawBody, String acceptHeader,
-        int requestTimeoutSeconds, String workspacePath, Dispatch dispatch, Client client)
+        int requestTimeoutSeconds, String workspace, Dispatch dispatch, Client client)
         throws IOException, InterruptedException
     {
         String accept = acceptHeader == null || acceptHeader.isBlank() ? ACCEPT_JSON_AND_SSE : acceptHeader;
@@ -1428,7 +1428,7 @@ public final class Backend
         ClientSession owner = client == null ? null : acquireClientSession(client);
         try
         {
-            return sendAttempts(rawBody, accept, requestTimeoutSeconds, workspacePath, dispatch, client, owner);
+            return sendAttempts(rawBody, accept, requestTimeoutSeconds, workspace, dispatch, client, owner);
         }
         finally
         {
@@ -1440,7 +1440,7 @@ public final class Backend
     }
 
     private HttpResponse<InputStream> sendAttempts(String rawBody, String accept,
-        int requestTimeoutSeconds, String workspacePath, Dispatch dispatch, Client client, ClientSession owner)
+        int requestTimeoutSeconds, String workspace, Dispatch dispatch, Client client, ClientSession owner)
         throws IOException, InterruptedException
     {
         SessionState state = owner == null ? shared : owner.state;
@@ -1458,7 +1458,7 @@ public final class Backend
             // Nor does a proxy that stops: a session it opens now, it would never close.
             stopBeforeSend();
             String session = state.ensure();
-            if (workspacePath != null && !verifyWorkspace(session, state.mode(), workspacePath))
+            if (workspace != null && !verifyWorkspace(session, state.mode(), workspace))
             {
                 state.invalidateIfCurrent(session);
                 continue;
@@ -1486,7 +1486,7 @@ public final class Backend
             return response;
         }
         throw new WorkspaceMismatchException(McpWire.notSent(label(port)
-            + " kept changing sessions while verifying workspacePath '" + workspacePath + "'", true) //$NON-NLS-1$ //$NON-NLS-2$
+            + " kept changing sessions while verifying workspace '" + workspace + "'", true) //$NON-NLS-1$ //$NON-NLS-2$
             + " Call " + ProjectRouter.TOOL_ROUTER_REFRESH + " first."); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -1548,7 +1548,7 @@ public final class Backend
     {
         if (session == null)
         {
-            throw new WorkspaceMismatchException(McpWire.notSent("Cannot verify workspacePath '" + expected //$NON-NLS-1$
+            throw new WorkspaceMismatchException(McpWire.notSent("Cannot verify workspace '" + expected //$NON-NLS-1$
                 + "' on the " + label(port) + ", which issues no session", false) //$NON-NLS-1$ //$NON-NLS-2$
                 + " Update its EDT-MCP plugin and call " + ProjectRouter.TOOL_ROUTER_REFRESH + "."); //$NON-NLS-1$ //$NON-NLS-2$
         }
@@ -1587,10 +1587,10 @@ public final class Backend
             throw new WorkspaceUnconfirmedException(McpWire.notSent(
                 label(port) + WORKSPACE_UNCONFIRMED + ": it " + unknown.text(), !listing.answered())); //$NON-NLS-1$
         }
-        String actual = listing.workspacePath();
+        String actual = listing.workspace();
         if (!expected.equals(actual))
         {
-            throw new WorkspaceMismatchException(McpWire.notSent(label(port) + " no longer confirms workspacePath '" //$NON-NLS-1$
+            throw new WorkspaceMismatchException(McpWire.notSent(label(port) + " no longer confirms workspace '" //$NON-NLS-1$
                 + expected + "' (reported: " + actual + ")", false) + " Call " + ProjectRouter.TOOL_ROUTER_REFRESH //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + " and select the workspace again."); //$NON-NLS-1$
         }
@@ -1756,10 +1756,10 @@ public final class Backend
      * scan) and by the fan-out path.
      *
      * @param timeoutSecondsOverride the per-call timeout in seconds; {@code <= 0} for this backend's own
-     * @param workspacePath the workspace the backend must confirm first, or {@code null}
+     * @param workspace the workspace the backend must confirm first, or {@code null}
      * @return the decoded answer
      */
-    ProjectListing listProjects(int timeoutSecondsOverride, String workspacePath)
+    ProjectListing listProjects(int timeoutSecondsOverride, String workspace)
         throws IOException, InterruptedException
     {
         int effectiveTimeoutSeconds = timeoutSecondsOverride > 0 ? timeoutSecondsOverride : timeoutSeconds;
@@ -1768,7 +1768,7 @@ public final class Backend
         try
         {
             return readListing(sendWithStaleSessionRetry(listingRequest(id), null, effectiveTimeoutSeconds,
-                workspacePath, sent, null));
+                workspace, sent, null));
         }
         catch (OutcomeUnknownException e)
         {

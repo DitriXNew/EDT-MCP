@@ -12,7 +12,7 @@ The proxy is a plain Java process (no Eclipse, no OSGi). It talks to EDT-MCP ser
 over their normal `/mcp` endpoint using the same MCP Streamable HTTP wire contract.
 Current plugins report their workspace identity in `list_projects(format=json)`.
 In a mixed-version fleet, a call that names only a project is refused while an EDT whose plugin is too old to
-list its projects for routing is running - pass `workspacePath` to select the EDT yourself.
+list its projects for routing is running - pass `workspace` to select the EDT yourself.
 
 Workspace routing and hot-plug are supported. Backend ports and proxy startup still
 use the configuration below. Automatic port fallback and plugin-managed proxy
@@ -210,7 +210,7 @@ warnings identifying the rejected ports. JSON results include a `warnings` array
 warning. A selected EDT that returns an empty project list still counts as a successful
 response. If no usable project list is available, the call remains an error with the
 authentication diagnostics. Other EDT instances remain directly routable through the
-proxy; select an accessible `workspacePath` to list only that workspace.
+proxy; select an accessible `workspace` to list only that workspace.
 
 ## Security
 
@@ -303,10 +303,10 @@ gets no answer - a timeout, a broken connection, a refused request (an HTTP fail
 JSON-RPC error), a tool error such as `EDT did not start list_projects: ...` - stays
 registered (it still serves unscoped calls and fan-out), but its projects are **unknown**, not
 "none": `router_status` lists it under `unansweredBackends` until a later scan gets an answer,
-and project-only routing is held back meanwhile (see the rules below); it keeps the `workspacePath`
+and project-only routing is held back meanwhile (see the rules below); it keeps the `workspace`
 it reported last. The projects of a backend whose list was cut by the output size cap
 (`truncatedBackends`) or whose plugin gives no machine list (`unsupportedBackends`) are unknown as
-well, and hold back project-only routing the same way; such a backend keeps no `workspacePath`, because
+well, and hold back project-only routing the same way; such a backend keeps no `workspace`, because
 the proxy reads the workspace from that same list. `router_status` says, per backend, why its
 projects are unknown (`projectsUnknownReasons`). A live backend whose
 `/health` probe times out, or answers `200` with a JSON object whose `status` is one EDT reports
@@ -329,16 +329,16 @@ proxy's credentials is reported with its `authenticationError` and holds up noth
    the call is routed to the backend that owns that project:
    - owned by exactly one backend → forwarded there - unless the projects of another live backend
      are unknown (see Discovery): it may hold a project of that name too, so the call is refused,
-     not sent, and the error names that backend and why; pass `workspacePath`. Only when every such
+     not sent, and the error names that backend and why; pass `workspace`. Only when every such
      backend said nothing in time does the error add that repeating the call shortly may help;
    - owned by **more than one** backend → error naming the ports that hold the
-     duplicate and their `workspacePath` values; pass the chosen workspace explicitly;
+     duplicate and their workspace ids; pass the chosen workspace explicitly;
    - **unknown** → the proxy rescans **once** immediately (the hot-plug path: the AI
      agent may have just started that EDT) and retries the lookup; if still unknown it
      returns an actionable error listing the live backends with their projects and
      suggesting a later retry or a `router_refresh` call. A proxy that is stopping rescans nothing: the call is
      told so, that it was not sent and that nothing ran.
-4. **`workspacePath` supplied** — restricts routing to that exact workspace, with or
+4. **`workspace` supplied** — restricts routing to that exact workspace, with or
    without `projectName`. A missing workspace triggers one immediate rescan, then an
    actionable error (a stopping proxy answers as above). An invalid or blank selector is refused. A selector never falls
    back to another workspace. `list_projects` with this selector lists only that workspace. A
@@ -351,7 +351,7 @@ proxy's credentials is reported with its `authenticationError` and holds up noth
    the call errors, naming the scan range.
 
 Routed responses are forwarded **byte-for-byte** (except the existing structured-content
-opt-out). Requests without `workspacePath` are also unchanged; the proxy consumes that
+opt-out). Requests without `workspace` are also unchanged; the proxy consumes that
 selector before sending a selected request to the backend. It verifies the workspace
 in the same backend MCP session before forwarding, including after a stale-session
 retry, so a replacement EDT on the same port cannot receive a call for another workspace.
@@ -363,24 +363,30 @@ only ever see the proxy's own `Mcp-Session-Id`.
 ### Duplicate project names
 
 `list_projects` shows a **Workspace** column, and each project in its JSON response
-has `workspacePath` when the backend reports it. `router_status.backends` also carries
-the path, including for empty workspaces. Project rows name no project folder; the
+has `workspace` when the backend reports it. `router_status.backends` also carries
+it, including for empty workspaces. Project rows name no project folder; the
 proxy drops the `path` an older plugin still reports.
 
-The proxy adds an optional `workspacePath` string to backend tool schemas in
-`tools/list`. Copy the path exactly from discovery; no path normalization or directory
-name guessing is applied. For example, these are distinct calls through the same proxy:
+A workspace is named by an id that says nothing about where it lives: the last segment of
+its folder, `~`, and the first four hex digits of the SHA-256 of the folder's full
+location (case-folded on Windows), such as `ERP-task-1~1c47`. The plugin reports it; for
+an older plugin that reports its folder as `workspacePath` instead, the proxy derives the
+same id from that folder and never shows the folder itself.
+
+The proxy adds an optional `workspace` string to backend tool schemas in
+`tools/list`. Copy the id exactly from discovery. For example, these are distinct calls
+through the same proxy:
 
 ```json
-{"name":"get_configuration_properties","arguments":{"projectName":"ERP","workspacePath":"C:\\Work\\ERP-task-1"}}
-{"name":"get_configuration_properties","arguments":{"projectName":"ERP","workspacePath":"C:\\Work\\ERP-task-2"}}
+{"name":"get_configuration_properties","arguments":{"projectName":"ERP","workspace":"ERP-task-1~1c47"}}
+{"name":"get_configuration_properties","arguments":{"projectName":"ERP","workspace":"ERP-task-2~52df"}}
 ```
 
 If both copies report the same workspace, routing remains ambiguous and the proxy
-refuses the call. If an older plugin does not report `workspacePath`, update that
+refuses the call. If an older plugin reports no workspace at all, update that
 plugin before selecting it this way. A unique project name continues to work without
 the additional argument - except while the projects of another live EDT are unknown (see
-Discovery): then the call needs `workspacePath`.
+Discovery): then the call needs `workspace`.
 
 ### Other MCP methods
 
@@ -480,7 +486,7 @@ Discovery): then the call needs `workspacePath`.
 
 Two extra tools are injected into `tools/list` (both take no parameters):
 
-- **`router_status`** — returns the proxy port, the live backends with their workspace paths and projects,
+- **`router_status`** — returns the proxy port, the live backends with their workspace ids and projects,
   detected duplicate project names, the backends whose projects cannot be routed and why
   (`unsupportedBackends`, `truncatedBackends`, `unansweredBackends`, and the reason for each port in
   `projectsUnknownReasons`), the last refresh timestamp, and
@@ -543,9 +549,9 @@ If it fails **after** the call was handed over - no answer within `--timeout`, t
 connection breaking, the answer breaking off, the proxy stopping while it waits - the error says the
 request was sent to that EDT and what happened, then that
 [the outcome is unknown](../docs/clients.md#nothing-ran-or-the-outcome-is-unknown)
-(`McpWire.OUTCOME_UNKNOWN_SEE_HISTORY`). The text names that EDT's `workspacePath` to pass to
+(`McpWire.OUTCOME_UNKNOWN_SEE_HISTORY`). The text names that EDT's workspace id to pass to
 `get_mcp_history` - through the proxy, that tool goes to the EDT its
-`workspacePath` selects - or, when the proxy does not know it, points to `router_status`. The
+`workspace` selects - or, when the proxy does not know it, points to `router_status`. The
 same holds for a backend that ends a call nobody cancelled with an empty `202` - a plugin older
 than the one that answers such a call itself when its MCP server stops does so on a server
 stop. A timeout alone does not make the proxy rescan (a busy EDT is not

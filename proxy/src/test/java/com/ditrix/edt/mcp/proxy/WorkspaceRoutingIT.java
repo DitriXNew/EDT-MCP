@@ -27,8 +27,9 @@ public class WorkspaceRoutingIT
     @Rule
     public final Timeout timeout = Timeout.seconds(60);
 
-    private static final String FIRST = "C:\\Work\\ERP-task-1";
-    private static final String SECOND = "C:\\Work\\ERP-task-2";
+    private static final String SECOND_FOLDER = "C:\\Work\\ERP-task-2";
+    private static final String FIRST = WorkspaceId.of("C:\\Work\\ERP-task-1");
+    private static final String SECOND = WorkspaceId.of(SECOND_FOLDER);
     private int[] ports;
     private FakeBackend first;
     private FakeBackend second;
@@ -49,8 +50,8 @@ public class WorkspaceRoutingIT
         second = started.get(1);
         third = started.get(2);
         ports = new int[] {first.getPort(), second.getPort(), third.getPort()};
-        first.setWorkspacePath(FIRST);
-        second.setWorkspacePath(SECOND);
+        first.setWorkspace(FIRST);
+        second.setWorkspace(SECOND);
         proxy = new ProxyFixture(ports[0], ports[2], 1);
         proxy.start(third::stop);
         client = new McpTestClient(proxy.port());
@@ -79,12 +80,12 @@ public class WorkspaceRoutingIT
         JsonObject ambiguous = client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("ERP"));
         assertTrue(isToolError(ambiguous));
         String message = errorText(ambiguous);
-        assertTrue(message, message.contains(WorkspaceRouting.WORKSPACE_PATH));
+        assertTrue(message, message.contains(WorkspaceRouting.WORKSPACE));
         assertTrue(message, message.contains(FIRST));
         assertTrue(message, message.contains(SECOND));
         assertPort(ports[0], client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("ERP", FIRST)));
         assertPort(ports[1], client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("ERP", SECOND)));
-        assertFalse(second.lastToolArguments().has(WorkspaceRouting.WORKSPACE_PATH));
+        assertFalse(second.lastToolArguments().has(WorkspaceRouting.WORKSPACE));
         assertEquals("ERP", second.lastToolArguments().get("projectName").getAsString());
         assertPort(ports[0], client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("Unique")));
     }
@@ -100,7 +101,7 @@ public class WorkspaceRoutingIT
         assertPort(ports[1], client.callTool(FakeBackend.TOOL_ECHO_PORT, args));
 
         JsonObject received = second.lastToolArguments();
-        assertFalse(received.has(WorkspaceRouting.WORKSPACE_PATH));
+        assertFalse(received.has(WorkspaceRouting.WORKSPACE));
         assertEquals("an explicit null is an argument too: " + received, properties, //$NON-NLS-1$
             received.getAsJsonObject("properties")); //$NON-NLS-1$
     }
@@ -110,20 +111,47 @@ public class WorkspaceRoutingIT
     {
         JsonArray backends = structuredContent(client.callTool(ProjectRouter.TOOL_ROUTER_STATUS, new JsonObject()))
             .getAsJsonArray("backends");
-        assertEquals(FIRST, backends.get(0).getAsJsonObject().get(WorkspaceRouting.WORKSPACE_PATH).getAsString());
-        assertEquals(SECOND, backends.get(1).getAsJsonObject().get(WorkspaceRouting.WORKSPACE_PATH).getAsString());
+        assertEquals(FIRST, backends.get(0).getAsJsonObject().get(WorkspaceRouting.WORKSPACE).getAsString());
+        assertEquals(SECOND, backends.get(1).getAsJsonObject().get(WorkspaceRouting.WORKSPACE).getAsString());
         JsonObject args = new JsonObject();
         args.addProperty("format", "json");
         JsonObject list = structuredContent(client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, args));
-        assertFalse("a merged list cannot claim the first backend's workspace", list.has(WorkspaceRouting.WORKSPACE_PATH));
+        assertFalse("a merged list cannot claim the first backend's workspace", list.has(WorkspaceRouting.WORKSPACE));
         JsonArray projects = list.getAsJsonArray("projects");
         assertEquals(3, projects.size());
-        assertEquals(FIRST, projects.get(0).getAsJsonObject().get(WorkspaceRouting.WORKSPACE_PATH).getAsString());
-        assertEquals(SECOND, projects.get(2).getAsJsonObject().get(WorkspaceRouting.WORKSPACE_PATH).getAsString());
+        assertEquals(FIRST, projects.get(0).getAsJsonObject().get(WorkspaceRouting.WORKSPACE).getAsString());
+        assertEquals(SECOND, projects.get(2).getAsJsonObject().get(WorkspaceRouting.WORKSPACE).getAsString());
         String human = client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, new JsonObject()).toString();
         assertTrue(human, human.contains("Workspace"));
         assertTrue(human, human.contains("ERP-task-1"));
         assertTrue(human, human.contains("ERP-task-2"));
+    }
+
+    @Test
+    public void anOlderPluginIsSelectedByTheIdOfItsFolderWhichNoAnswerNames() throws Exception
+    {
+        // The second EDT runs a plugin that reports its workspace folder rather than an id.
+        second.setWorkspace(null);
+        second.setLegacyWorkspacePath(SECOND_FOLDER);
+        client.callTool(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+
+        JsonObject status = client.callTool(ProjectRouter.TOOL_ROUTER_STATUS, new JsonObject());
+        assertEquals(SECOND, structuredContent(status).getAsJsonArray("backends").get(1).getAsJsonObject()
+            .get(WorkspaceRouting.WORKSPACE).getAsString());
+        JsonObject ambiguous = client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("ERP"));
+        assertTrue(errorText(ambiguous), errorText(ambiguous).contains(SECOND));
+        assertPort(ports[1], client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("ERP", SECOND)));
+        JsonObject json = new JsonObject();
+        json.addProperty("format", "json"); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject list = client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, json);
+        assertEquals(SECOND, structuredContent(list).getAsJsonArray("projects").get(2).getAsJsonObject()
+            .get(WorkspaceRouting.WORKSPACE).getAsString());
+        for (JsonObject answer : List.of(status, ambiguous, list,
+            client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, new JsonObject())))
+        {
+            String text = answer.toString().replace("\\\\", "\\"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(text, text.contains(SECOND_FOLDER));
+        }
     }
 
     @Test
@@ -136,12 +164,12 @@ public class WorkspaceRoutingIT
             JsonObject schema = tool.getAsJsonObject("inputSchema");
             if (tool.get("name").getAsString().startsWith("router_"))
             {
-                assertFalse(schema.getAsJsonObject("properties").has(WorkspaceRouting.WORKSPACE_PATH));
+                assertFalse(schema.getAsJsonObject("properties").has(WorkspaceRouting.WORKSPACE));
             }
             else
             {
                 assertEquals("string", schema.getAsJsonObject("properties")
-                    .getAsJsonObject(WorkspaceRouting.WORKSPACE_PATH).get("type").getAsString());
+                    .getAsJsonObject(WorkspaceRouting.WORKSPACE).get("type").getAsString());
             }
         }
         String injected = RouterTools.injectIntoToolsList(list.toString());
@@ -161,10 +189,10 @@ public class WorkspaceRoutingIT
             new JsonObject(), com.google.gson.JsonNull.INSTANCE, new com.google.gson.JsonPrimitive(" ")))
         {
             JsonObject args = projectArgs("Unique");
-            args.add(WorkspaceRouting.WORKSPACE_PATH, invalid);
+            args.add(WorkspaceRouting.WORKSPACE, invalid);
             JsonObject failure = client.callTool(FakeBackend.TOOL_ECHO_PORT, args);
             assertTrue(failure.toString(), isToolError(failure));
-            assertTrue(errorText(failure), errorText(failure).contains(WorkspaceRouting.WORKSPACE_PATH));
+            assertTrue(errorText(failure), errorText(failure).contains(WorkspaceRouting.WORKSPACE));
         }
     }
 
@@ -172,13 +200,13 @@ public class WorkspaceRoutingIT
     public void workspaceCanScopeUnscopedCallsAndProjectLists() throws Exception
     {
         JsonObject args = new JsonObject();
-        args.addProperty(WorkspaceRouting.WORKSPACE_PATH, SECOND);
+        args.addProperty(WorkspaceRouting.WORKSPACE, SECOND);
         assertPort(ports[1], client.callTool(FakeBackend.TOOL_ECHO_PORT, args));
         args.addProperty("format", "json");
         JsonArray projects = structuredContent(client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, args)).getAsJsonArray("projects");
         assertEquals(1, projects.size());
         assertEquals("ERP", projects.get(0).getAsJsonObject().get("name").getAsString());
-        assertEquals(SECOND, projects.get(0).getAsJsonObject().get(WorkspaceRouting.WORKSPACE_PATH).getAsString());
+        assertEquals(SECOND, projects.get(0).getAsJsonObject().get(WorkspaceRouting.WORKSPACE).getAsString());
     }
 
     @Test
@@ -187,13 +215,13 @@ public class WorkspaceRoutingIT
         assertPort(ports[1], client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("ERP", SECOND)));
         second.stop();
         second = new FakeBackend(ports[1], List.of("ERP"));
-        second.setWorkspacePath("C:\\Work\\Other");
+        second.setWorkspace("Other~0003");
         second.invalidateSessions();
         second.start();
         int scans = proxy.registry().scanCount();
         JsonObject failure = client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("ERP", SECOND));
         assertTrue(failure.toString(), isToolError(failure));
-        assertTrue(errorText(failure), errorText(failure).contains("no longer confirms workspacePath"));
+        assertTrue(errorText(failure), errorText(failure).contains("no longer confirms workspace"));
         McpTestClient.assertNotSent(errorText(failure), false);
         assertEquals("an EDT that names another workspace is rescanned", scans + 1, proxy.registry().scanCount()); //$NON-NLS-1$
         assertFalse("only discovery may reach the replacement", second.lastToolArguments().has("projectName"));
@@ -208,7 +236,7 @@ public class WorkspaceRoutingIT
         assertTrue(isToolError(client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("ERP", SECOND))));
         first.stop();
         first = new FakeBackend(ports[0], List.of("ERP"));
-        first.setWorkspacePath(SECOND);
+        first.setWorkspace(SECOND);
         first.invalidateSessions();
         first.start();
         assertPort(ports[0], client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("ERP", SECOND)));
@@ -218,7 +246,7 @@ public class WorkspaceRoutingIT
     public void workspaceChangeBetweenVerificationAndCallCannotReplayIntoAnotherCopy() throws Exception
     {
         second.afterNextListProjects(() -> {
-            second.setWorkspacePath("C:\\Work\\Replacement");
+            second.setWorkspace("Replacement~0004");
             second.invalidateSessions();
         });
         JsonObject failure = client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("ERP", SECOND));
@@ -314,10 +342,10 @@ public class WorkspaceRoutingIT
     @Test
     public void duplicateWorkspaceIdentitiesAndLegacyBackendsFailClosed() throws Exception
     {
-        second.setWorkspacePath(FIRST);
+        second.setWorkspace(FIRST);
         client.callTool(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
         assertTrue(isToolError(client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("ERP", FIRST))));
-        second.setWorkspacePath(null);
+        second.setWorkspace(null);
         client.callTool(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
         JsonObject ambiguous = client.callTool(FakeBackend.TOOL_ECHO_PORT, projectArgs("ERP"));
         assertTrue(isToolError(ambiguous));
@@ -331,16 +359,16 @@ public class WorkspaceRoutingIT
     {
         scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
         proxy.startPeriodicRefresh(scheduler);
-        third.setWorkspacePath("/work/third");
+        third.setWorkspace("third~0005");
         third.start();
         awaitBackendCount(3);
-        assertPort(ports[2], client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("Third", "/work/third")));
+        assertPort(ports[2], client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("Third", "third~0005")));
         third.stop();
         awaitBackendCount(2);
         third.start();
         third.invalidateSessions();
         awaitBackendCount(3);
-        assertPort(ports[2], client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("Third", "/work/third")));
+        assertPort(ports[2], client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("Third", "third~0005")));
     }
 
     private void awaitBackendCount(int count) throws Exception
@@ -367,7 +395,7 @@ public class WorkspaceRoutingIT
     private static JsonObject scoped(String project, String workspace)
     {
         JsonObject args = projectArgs(project);
-        args.addProperty(WorkspaceRouting.WORKSPACE_PATH, workspace);
+        args.addProperty(WorkspaceRouting.WORKSPACE, workspace);
         return args;
     }
 

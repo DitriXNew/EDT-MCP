@@ -18,6 +18,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.junit.Rule;
 import org.junit.Test;
@@ -25,6 +26,7 @@ import org.junit.rules.TemporaryFolder;
 
 import com.ditrix.edt.mcp.server.utils.LocationLeakAssert;
 
+import com.ditrix.edt.mcp.server.protocol.WorkspaceId;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -73,12 +75,16 @@ public class ListProjectsToolTest
     }
 
     @Test
-    public void testMachineListReportsActualWorkspaceEvenWithoutProjects()
+    public void testMachineListReportsTheWorkspaceIdButNotItsLocation()
     {
-        JsonObject result = JsonParser.parseString(ListProjectsTool.listProjectsJson()).getAsJsonObject();
+        String json = ListProjectsTool.listProjectsJson();
+        JsonObject result = JsonParser.parseString(json).getAsJsonObject();
         assertTrue(result.toString(), result.get("success").getAsBoolean());
-        assertEquals(ResourcesPlugin.getWorkspace().getRoot().getLocation().toOSString(),
-            result.get("workspacePath").getAsString());
+        IPath root = ResourcesPlugin.getWorkspace().getRoot().getLocation();
+        assertEquals(WorkspaceId.of(root.toOSString()), result.get("workspace").getAsString());
+        assertTrue(result.get("workspace").getAsString().startsWith(root.lastSegment() + "~")); //$NON-NLS-1$
+        assertFalse(result.has("workspacePath")); //$NON-NLS-1$
+        LocationLeakAssert.assertNoLocation(json, root.toOSString());
         assertTrue(result.get("projects").isJsonArray());
     }
 

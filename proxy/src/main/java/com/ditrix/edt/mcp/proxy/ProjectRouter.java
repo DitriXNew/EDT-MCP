@@ -12,7 +12,7 @@ import com.google.gson.JsonObject;
 
 /**
  * Decides where one {@code tools/call} request goes: a specific backend (scoped by the
- * {@code projectName}/{@code project} and optional {@code workspacePath}), the {@code list_projects} fan-out, the
+ * {@code projectName}/{@code project} and optional {@code workspace}), the {@code list_projects} fan-out, the
  * proxy's own router tools, or an actionable error.
  * <p>
  * The hot-plug path lives here: a project MISS triggers ONE synchronous registry rescan
@@ -109,7 +109,7 @@ public final class ProjectRouter
             {
                 return RouteResult.error(selectorError);
             }
-            String workspace = WorkspaceRouting.workspacePath(WorkspaceRouting.arguments(requestJson));
+            String workspace = WorkspaceRouting.workspace(WorkspaceRouting.arguments(requestJson));
             String toolName = toolName(requestJson);
             if (TOOL_ROUTER_STATUS.equals(toolName) || TOOL_ROUTER_REFRESH.equals(toolName))
             {
@@ -166,12 +166,12 @@ public final class ProjectRouter
         }
         return RouteResult.refused((project == null ? "No running EDT instance matches" //$NON-NLS-1$
             : NO_EDT_SERVES_PROJECT + " '" + project + "'") //$NON-NLS-1$ //$NON-NLS-2$
-            + (workspace == null ? "" : " in workspacePath '" + workspace + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + (workspace == null ? "" : " in workspace '" + workspace + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + ". Live EDTs: " + describeLiveBackends(views) //$NON-NLS-1$
             + describeUnknownBackends(views)
             + describeAuthenticationFailures(views)
-            + (workspace == null ? "" : ". Pass a workspacePath " + WorkspaceRouting.WHERE_TO_COPY //$NON-NLS-1$ //$NON-NLS-2$
-                + "; update plugins that do not report workspacePath"), //$NON-NLS-1$
+            + (workspace == null ? "" : ". Pass a workspace id " + WorkspaceRouting.WHERE_TO_COPY //$NON-NLS-1$ //$NON-NLS-2$
+                + "; update plugins that report no workspace"), //$NON-NLS-1$
             true, WAIT_FOR_EDT);
     }
 
@@ -242,11 +242,11 @@ public final class ProjectRouter
             return RouteResult.refused("Project/workspace '" + (project == null ? workspace : project) //$NON-NLS-1$
                 + "' is served by more than one EDT instance (ports " //$NON-NLS-1$
                 + joinPorts(BackendRegistry.portsOf(candidates)) + "). Routing is ambiguous", false, //$NON-NLS-1$
-                "Set a workspacePath " + WorkspaceRouting.WHERE_TO_COPY + ": " //$NON-NLS-1$ //$NON-NLS-2$
-                + candidates.stream().map(view -> Backend.label(view.backend().getPort()) + " workspacePath=" //$NON-NLS-1$
-                    + (view.workspacePath() == null ? "<unavailable; update this EDT-MCP plugin>" //$NON-NLS-1$
-                        : view.workspacePath())).toList()
-                + ". If copies share a workspacePath, close the duplicate EDT and call " + TOOL_ROUTER_REFRESH + "."); //$NON-NLS-1$ //$NON-NLS-2$
+                "Set a workspace id " + WorkspaceRouting.WHERE_TO_COPY + ": " //$NON-NLS-1$ //$NON-NLS-2$
+                + candidates.stream().map(view -> Backend.label(view.backend().getPort()) + " workspace=" //$NON-NLS-1$
+                    + (view.workspace() == null ? "<unavailable; update this EDT-MCP plugin>" //$NON-NLS-1$
+                        : view.workspace())).toList()
+                + ". If copies share a workspace id, close the duplicate EDT and call " + TOOL_ROUTER_REFRESH + "."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (candidates.isEmpty())
         {
@@ -263,7 +263,7 @@ public final class ProjectRouter
             return RouteResult.refused("Project '" + project + "' is served by the " + Backend.label(known) //$NON-NLS-1$ //$NON-NLS-2$
                 + ", but the projects of another live EDT are unknown: " + whyProjectsUnknown(unknown) //$NON-NLS-1$
                 + ". The proxy cannot tell whether it holds a project of that name too", waitingMayHelp, //$NON-NLS-1$
-                "Name the workspace with a workspacePath " + WorkspaceRouting.WHERE_TO_COPY //$NON-NLS-1$
+                "Name the workspace with its id " + WorkspaceRouting.WHERE_TO_COPY //$NON-NLS-1$
                 + " to select the EDT yourself." + (waitingMayHelp ? " " + WAIT_FOR_EDT : "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         return RouteResult.backend(candidates.get(0).backend());
@@ -350,7 +350,7 @@ public final class ProjectRouter
 
         /**
          * The target backend: always set for {@link Kind#BACKEND}; for {@link Kind#FAN_OUT_LIST_PROJECTS} the one
-         * backend a {@code workspacePath} selected, or {@code null} to list every live backend.
+         * backend a {@code workspace} selected, or {@code null} to list every live backend.
          */
         public final Backend backend;
 

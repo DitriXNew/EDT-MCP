@@ -30,7 +30,7 @@ Column meaning (from `ListProjectsTool` + `ProjectStateChecker`):
 - **Natures** — short (last dotted segment) names of up to the first 3 natures; a 4th+ shows as `...+N`. `-` when closed or none.
 - **Reason** — the state explanation, escaped for the table and always the last column; empty for `ready`. A context that stays not started needs close/reopen in EDT or `delete_project` and re-import. A registered context that EDT has not finished starting keeps its derived-data state (`ready`, `building` or `unknown`); only when that is not `ready` does the reason add the starting-context sentence. Starting contexts and pending workspace restart jobs call for polling `list_projects` until `ready`.
 
-With `format="json"`, `structuredContent` contains `{"workspacePath", "projects":[{"name", "state", "reason"?, "open", "edtProject"?, "natures", "lifecycle"}]}`; no row names a project folder. The optional string `reason` is present only for non-ready rows and contains the raw state explanation; ready rows omit it.
+With `format="json"`, `structuredContent` contains `{"workspace", "projects":[{"name", "state", "reason"?, "open", "edtProject"?, "natures", "lifecycle"}]}`; `workspace` is an id (folder name, `~`, a short hash), and no row names a folder. The optional string `reason` is present only for non-ready rows and contains the raw state explanation; ready rows omit it.
 
 When the workspace has no projects the body is `*No projects found.*` under the same header.
 

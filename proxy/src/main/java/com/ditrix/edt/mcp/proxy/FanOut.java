@@ -200,8 +200,8 @@ public final class FanOut
      * Builds the machine payload a {@code format=json} call returns, {@code {"success": true, "warnings": [...],
      * ..., "projects": [...]}}: the one object both channels carry - {@code structuredContent}, and the text a client
      * that cannot accept it reads. The success flag is the one a direct call carries, even when the donating envelope
-     * came without {@code structuredContent}; the donor's other members are kept, but not its {@code workspacePath},
-     * which names one EDT of several.
+     * came without {@code structuredContent}; the donor's other members are kept, but not its {@code workspace} -
+     * which names one EDT of several - nor the folder an older plugin reports.
      *
      * @param donor the donating envelope's {@code structuredContent}, or {@code null}
      * @param mergedProjects the merged projects array
@@ -218,7 +218,8 @@ public final class FanOut
         {
             donor.entrySet().stream()
                 .filter(member -> !payload.has(member.getKey()) && !McpWire.KEY_PROJECTS.equals(member.getKey())
-                    && !WorkspaceRouting.WORKSPACE_PATH.equals(member.getKey()))
+                    && !WorkspaceRouting.WORKSPACE.equals(member.getKey())
+                    && !WorkspaceRouting.LEGACY_WORKSPACE_PATH.equals(member.getKey()))
                 .forEach(member -> payload.add(member.getKey(), member.getValue()));
         }
         payload.add(McpWire.KEY_PROJECTS, mergedProjects);
@@ -285,7 +286,7 @@ public final class FanOut
         }
         // Point the caller at something it can actually use: the machine list is present in THIS
         // response only when format=json was requested; a markdown caller must re-ask for it.
-        String notice = truncationNotice(markdown.length(), "pass a " + WorkspaceRouting.WORKSPACE_PATH //$NON-NLS-1$
+        String notice = truncationNotice(markdown.length(), "pass a " + WorkspaceRouting.WORKSPACE + " id" //$NON-NLS-1$ //$NON-NLS-2$
             + " to list the projects of one EDT, or " + (jsonFormat ? "read the full list from structuredContent.projects." //$NON-NLS-1$ //$NON-NLS-2$
                 : "format='json' for the full list.")); //$NON-NLS-1$
         int keep = Math.max(0, MAX_CONTENT_CHARS - notice.length());
@@ -360,7 +361,7 @@ public final class FanOut
                 .append(" | ").append(boolCell(p, KEY_OPEN)) //$NON-NLS-1$
                 .append(" | ").append(edtCell(p)) //$NON-NLS-1$
                 .append(" | ").append(cell(Json.str(p, KEY_NATURES))) //$NON-NLS-1$
-                .append(" | ").append(cell(WorkspaceRouting.workspacePath(p))) //$NON-NLS-1$
+                .append(" | ").append(cell(WorkspaceRouting.workspace(p))) //$NON-NLS-1$
                 .append(" |\n"); //$NON-NLS-1$
         }
         return md.toString();
@@ -420,7 +421,7 @@ public final class FanOut
     private static void appendStructuredProjects(ProjectListing listing, JsonArray mergedProjects)
     {
         JsonArray projects = listing.projects();
-        String workspace = listing.workspacePath();
+        String workspace = listing.workspace();
         for (JsonElement project : projects)
         {
             JsonElement copy = project.deepCopy();
@@ -429,10 +430,11 @@ public final class FanOut
                 JsonObject row = copy.getAsJsonObject();
                 // An older plugin still reports each project's folder; the merged list names none.
                 row.remove(KEY_LEGACY_PROJECT_PATH);
-                row.remove(WorkspaceRouting.WORKSPACE_PATH);
+                row.remove(WorkspaceRouting.WORKSPACE);
+                row.remove(WorkspaceRouting.LEGACY_WORKSPACE_PATH);
                 if (workspace != null)
                 {
-                    row.addProperty(WorkspaceRouting.WORKSPACE_PATH, workspace);
+                    row.addProperty(WorkspaceRouting.WORKSPACE, workspace);
                 }
             }
             mergedProjects.add(copy);

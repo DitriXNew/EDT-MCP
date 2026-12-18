@@ -2002,9 +2002,10 @@ def wait_for_server(timeout=60):
 def _workspace_dir(list_projects_markdown=None):
     """Locate the EDT workspace marked by a .metadata directory.
 
-    Explicit env wins. Otherwise the workspacePath of list_projects(format=json); answers name no
-    project folder, so an older plugin's Path column is the last source: each project's ancestors
-    are walked looking for .metadata, Eclipse's workspace marker. Locating a workspace does not imply a readable log:
+    EDT_MCP_EDT_WORKSPACE is the source: answers name neither the workspace folder (list_projects
+    reports only a workspace id) nor a project folder. Without it, only an older plugin's Path
+    column is left: each project's ancestors are walked looking for .metadata, Eclipse's workspace
+    marker. Locating a workspace does not imply a readable log:
     readers report unavailable sources, and any caller that certifies log contents must check that
     it read at least one itself. A missing current .log is accepted here so its rotated backups
     remain reachable. Returns None when the workspace cannot be found - callers decide whether
@@ -2022,11 +2023,7 @@ def _workspace_dir(list_projects_markdown=None):
     if list_projects_markdown is not None:
         text = list_projects_markdown
     else:
-        listing = call("list_projects", {"format": "json"})
-        reported = (listing.structured or {}).get("workspacePath")
-        if isinstance(reported, str) and os.path.isdir(os.path.join(reported, ".metadata")):
-            return reported
-        text = listing.text or ""
+        text = call("list_projects", {}).text or ""
     return _workspace_from_legacy_paths(text)
 
 
@@ -2034,7 +2031,7 @@ def default_project_dir(project):
     """The folder EDT gives a project created or imported without a location: <workspace>/<name>.
 
     Answers name no project folder, so a test that must look at a created project's files derives
-    it from the workspace (EDT_MCP_EDT_WORKSPACE, else list_projects' workspacePath)."""
+    it from the workspace (EDT_MCP_EDT_WORKSPACE)."""
     workspace = _workspace_dir()
     if workspace is None:
         raise AssertionError("EDT workspace not found; set EDT_MCP_EDT_WORKSPACE to the -data directory")
@@ -3598,6 +3595,22 @@ def assert_contains(haystack, needle, ctx=""):
 def assert_not_contains(haystack, needle, ctx=""):
     if needle in (haystack or ""):
         _fail("expected text to NOT contain %r [%s]: %s" % (needle, ctx, (haystack or "")[:300]))
+
+
+def workspace_id(location):
+    """The id list_projects names a workspace by - the plugin's WorkspaceId, pinned by its vectors."""
+    path = location.strip()
+    if "\\" in path or re.match(r"[A-Za-z]:", path):
+        path = path.replace("/", "\\").lower()
+    shown = location.strip()
+    while len(path) > 1 and path[-1] in "/\\":
+        path = path[:-1]
+    while len(shown) > 1 and shown[-1] in "/\\":
+        shown = shown[:-1]
+    segment = re.split(r"[/\\]", shown)[-1]
+    if not segment or re.fullmatch(r"[A-Za-z]:", segment):
+        segment = "workspace"
+    return segment + "~" + hashlib.sha256(path.encode("utf-8")).hexdigest()[:4]
 
 
 def location_spellings(location):
