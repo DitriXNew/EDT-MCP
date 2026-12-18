@@ -231,6 +231,75 @@ public class ProxyCancellationIT extends ProxyRoutingIT.TwoEdts
     }
 
     @Test
+    public void aSessionReclaimedAsIdleHasItsBackendSessionDeletedAndALiveOneKeepsItsOwn() throws Exception
+    {
+        McpTestClient idle = connect();
+        assertEquals(200, idle.send(echoCall(1, PROJECT_A)).statusCode());
+        String idleOnA = backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).get(0);
+        proxy.sessionClockAhead.set(Duration.ofHours(2).toNanos());
+        McpTestClient live = connect();
+        assertEquals(200, live.send(echoCall(1, PROJECT_A)).statusCode());
+        String liveOnA = backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).get(1);
+        fillTheSessionCap();
+
+        try (FakeBackend.RequestGate held = backendA.holdDeletes())
+        {
+            long started = System.nanoTime();
+            connect();
+            assertTrue("the admission that reclaims does not wait for an EDT that holds the DELETE", //$NON-NLS-1$
+                Duration.ofNanos(System.nanoTime() - started).toMillis() < Backend.DELETE_ATTEMPT_MILLIS / 2);
+            assertTrue("the DELETE is under way", held.entered.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
+        }
+
+        Poller.waitUntil("backend A gets the DELETE of the reclaimed client's session", //$NON-NLS-1$
+            () -> backendA.deletedSessions().contains(idleOnA));
+        assertFalse("a live client's backend session is kept", backendA.deletedSessions().contains(liveOnA)); //$NON-NLS-1$
+        assertEquals("the live client keeps its backend session", 200, live.send(echoCall(2, PROJECT_A)).statusCode()); //$NON-NLS-1$
+        assertEquals(liveOnA, backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).get(2));
+    }
+
+    @Test
+    public void aSessionWithACallInFlightIsNotReclaimedAndBecomesReclaimableOnceItEnds() throws Exception
+    {
+        McpTestClient busy = connect();
+        assertEquals(200, busy.send(echoCall(1, PROJECT_A)).statusCode());
+        String busyOnA = backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).get(0);
+        CompletableFuture<HttpResponse<String>> held;
+        try (FakeBackend.RequestGate gate = backendA.pauseNextRequest())
+        {
+            held = busy.sendAsync(echoCall(2, PROJECT_A));
+            assertTrue("the call is held at the EDT", gate.entered.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
+            // Idle by the clock: last touched two hours ago, but its call is still under way.
+            proxy.sessionClockAhead.set(Duration.ofHours(2).toNanos());
+            fillTheSessionCap();
+
+            String refused = new McpTestClient(proxy.port()).send(McpTestClient.initializeRequest(new JsonObject())).body();
+            assertTrue("nothing is reclaimable, so the cap refuses: " + refused, //$NON-NLS-1$
+                refused.contains(String.format(java.util.Locale.ROOT, McpWire.REFUSAL_SESSION_LIMIT, SessionManager.MAX_SESSIONS)));
+            assertTrue("the busy session's backend session is not deleted", backendA.deletedSessions().isEmpty()); //$NON-NLS-1$
+        }
+        HttpResponse<String> answer = held.get(5, TimeUnit.SECONDS);
+        assertEquals(200, answer.statusCode());
+        assertTrue("the held call completes normally: " + answer.body(), //$NON-NLS-1$
+            answer.body().contains("\"result\"") && !McpTestClient.isToolError(answer.body())); //$NON-NLS-1$
+
+        // Its idle time starts when the call ends.
+        proxy.sessionClockAhead.set(Duration.ofHours(4).toNanos());
+        connect();
+        Poller.waitUntil("the session became reclaimable once its call ended", //$NON-NLS-1$
+            () -> backendA.deletedSessions().contains(busyOnA));
+    }
+
+    /** Opens sessions until the proxy holds as many as it admits; they are not idle. */
+    private void fillTheSessionCap()
+    {
+        while (proxy.activeSessions() < SessionManager.MAX_SESSIONS)
+        {
+            proxy.sessions().create();
+        }
+    }
+
+    @Test
     public void closesPastTheirLaneAreAnsweredWithoutWaitingAndTheirEdtStillGetsTheDelete() throws Exception
     {
         List<McpTestClient> clients = new java.util.ArrayList<>();

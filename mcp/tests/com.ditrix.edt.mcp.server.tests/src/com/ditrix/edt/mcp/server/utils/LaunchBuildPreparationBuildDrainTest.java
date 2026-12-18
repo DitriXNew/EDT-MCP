@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -19,6 +20,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -98,6 +101,7 @@ public class LaunchBuildPreparationBuildDrainTest
     {
         plugin.set(null, previousPlugin);
         PreLaunchChangeTracker.resetForTest();
+        BuildUtils.forgetExportWaits();
     }
 
     private static IProject openProject()
@@ -238,5 +242,47 @@ public class LaunchBuildPreparationBuildDrainTest
         LaunchBuildPreparation.recomputeAndSettleIfDirty(List.of(openProject()), phase -> { },
             ms -> BuildUtils.awaitJobFamilies(Job.getJobManager(), List.of(family), Math.min(ms, 300L)));
         verify(derivedData).waitAllComputations(anyLong());
+    }
+
+    @Test(timeout = 60_000)
+    public void theSettleJoinsAnOutstandingDerivedDataWaitInsteadOfAskingThePlatformAgain() throws Exception
+    {
+        // #1361: the settle waits for the project's derived data within its own bound, joining a wait already out
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(derivedData.waitAllComputations(anyLong())).thenAnswer(call -> {
+            entered.countDown();
+            assertTrue(release.await(30, TimeUnit.SECONDS));
+            return true;
+        });
+        IProject project = openProject();
+        // The earlier wait's clock stands still, so it holds the project's slot until released, however late it starts.
+        Thread earlier = new Thread(() -> BuildUtils.derivedDataStateJoining(PROJECT_NAME, () -> derivedData, 30_000L,
+            () -> 0L), "earlier wait"); //$NON-NLS-1$
+        earlier.start();
+        CountDownLatch joined = new CountDownLatch(1);
+        Consumer<String> previous = BuildUtils.observeDerivedDataJoins(name -> {
+            joined.countDown();
+            release.countDown();
+        });
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        try
+        {
+            assertTrue("the earlier wait is in the platform", entered.await(30, TimeUnit.SECONDS)); //$NON-NLS-1$
+            LaunchBuildPreparation.recomputeAndSettleIfDirty(List.of(project), phase -> { }, ms -> BuildWait.DRAINED);
+        }
+        catch (Throwable e)
+        {
+            failure.set(e);
+        }
+        finally
+        {
+            release.countDown();
+            earlier.join(TimeUnit.SECONDS.toMillis(30));
+            BuildUtils.observeDerivedDataJoins(previous);
+        }
+        assertNull("the settle completed on the joined answer", failure.get()); //$NON-NLS-1$
+        assertEquals("the settle joined the outstanding wait", 0L, joined.getCount()); //$NON-NLS-1$
+        verify(derivedData, times(1)).waitAllComputations(anyLong());
     }
 }

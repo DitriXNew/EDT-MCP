@@ -150,7 +150,9 @@ final class ClientLaunchSessions
             // Cancelling a start interrupts EDT's infobase synchronization and leaves an error dialog.
             if (StartingLaunches.startJobActive(session.launch))
             {
-                return ToolResult.error(StartingClientLaunch.stillStartingRefusal(StartingLaunches.phase(session.launch))).toJson();
+                // Nothing launched; an earlier stop of this call still counts.
+                return RestartTermination.notLaunched(ToolResult.error(StartingClientLaunch.stillStartingRefusal(
+                    StartingLaunches.phase(session.launch))).toJson(), terminated.state(), target(ctx, applicationId));
             }
             // The start ended without a client (or is foreign): remove what is left of it.
             Log.info("launch restartIfRunning: removing a launch whose start ended without a client: " //$NON-NLS-1$
@@ -159,7 +161,9 @@ final class ClientLaunchSessions
             String refusal = StartingClientLaunch.cancelStartingLaunch(session.launch, applicationId, StartingClientLaunch.CANCEL_WAIT_MS);
             if (refusal != null)
             {
-                return ToolResult.error(refusal).toJson();
+                // The cancel may have stopped the old start, never launched a new one: the stop stays unconfirmed.
+                return RestartTermination.notLaunched(ToolResult.error(refusal).toJson(), terminated.state(),
+                    target(ctx, applicationId));
             }
             terminated.ended(true);
         }
@@ -171,6 +175,11 @@ final class ClientLaunchSessions
             terminated.ended(LaunchTermination.terminateExistingLaunchAndWait(session.launch, applicationId));
         }
         return null;
+    }
+
+    private static String target(AlreadyRunningContext ctx, String applicationId)
+    {
+        return ctx.launchConfiguration != null ? ctx.launchConfiguration : applicationId;
     }
 
     /**

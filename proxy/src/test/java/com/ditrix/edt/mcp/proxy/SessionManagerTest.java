@@ -45,6 +45,78 @@ public class SessionManagerTest
     }
 
     @Test
+    public void aReclaimedSessionIsReportedOutsideTheMonitorAndAFailingListenerDoesNotFailAdmission()
+        throws Exception
+    {
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+        SessionManager sessions = new SessionManager(clock::get);
+        String idle = sessions.create(true, DeliveryMode.PLAIN_TEXT);
+        while (sessions.activeCount() < SessionManager.MAX_SESSIONS)
+        {
+            sessions.create();
+        }
+        clock.set(java.time.Duration.ofHours(1).toNanos());
+        java.util.List<String> reported = new java.util.ArrayList<>();
+        sessions.onReclaim((id, mode) -> {
+            reported.add(id + " " + mode); //$NON-NLS-1$
+            if (!id.equals(idle))
+            {
+                return;
+            }
+            // Another thread can use the manager meanwhile: the listener does not hold its monitor.
+            java.util.concurrent.CompletableFuture<Integer> other =
+                java.util.concurrent.CompletableFuture.supplyAsync(sessions::activeCount);
+            try
+            {
+                other.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            catch (Exception e)
+            {
+                throw new IllegalStateException(e);
+            }
+            throw new IllegalStateException("an EDT failed"); //$NON-NLS-1$
+        });
+
+        org.junit.Assert.assertNotNull("admitted although the listener failed", sessions.create()); //$NON-NLS-1$
+        org.junit.Assert.assertEquals(SessionManager.MAX_SESSIONS, reported.size());
+        org.junit.Assert.assertTrue(reported.contains(idle + " " + DeliveryMode.PLAIN_TEXT)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aSessionWithARequestInFlightIsNotIdleAndItsIdleTimeStartsWhenTheRequestEnds()
+    {
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+        SessionManager sessions = new SessionManager(clock::get);
+        String busy = sessions.create();
+        org.junit.Assert.assertEquals(Boolean.TRUE, sessions.enter(busy, DeliveryMode.STRUCTURED));
+        org.junit.Assert.assertEquals(Boolean.TRUE, sessions.enter(busy, DeliveryMode.STRUCTURED));
+        fill(sessions);
+        java.util.List<String> reclaimed = new java.util.ArrayList<>();
+        sessions.onReclaim((id, mode) -> reclaimed.add(id));
+        clock.set(java.time.Duration.ofHours(2).toNanos());
+
+        org.junit.Assert.assertNotNull(sessions.create());
+        org.junit.Assert.assertEquals("every idle session but the busy one", SessionManager.MAX_SESSIONS - 1, reclaimed.size()); //$NON-NLS-1$
+        org.junit.Assert.assertFalse(reclaimed.contains(busy));
+        sessions.leave(busy);
+        sessions.leave(busy);
+        fill(sessions);
+        clock.set(java.time.Duration.ofHours(2).toNanos() + java.time.Duration.ofMinutes(59).toNanos());
+        org.junit.Assert.assertNull("idle for 59 minutes since its last request ended", sessions.create()); //$NON-NLS-1$
+        clock.set(java.time.Duration.ofHours(3).toNanos());
+        org.junit.Assert.assertNotNull(sessions.create());
+        org.junit.Assert.assertTrue(reclaimed.contains(busy));
+    }
+
+    private static void fill(SessionManager sessions)
+    {
+        while (sessions.activeCount() < SessionManager.MAX_SESSIONS)
+        {
+            sessions.create();
+        }
+    }
+
+    @Test
     public void testCreateIssuesAValidSession()
     {
         SessionManager sessions = new SessionManager();

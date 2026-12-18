@@ -212,19 +212,53 @@ public final class LifecycleWaiter
     public static boolean waitForQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs,
         BooleanSupplier abort)
     {
-        return awaitQuiescence(pending, timeoutMs, quietMs, Math.min(REPROBE_MS, Math.max(1L, quietMs / 3)), abort);
+        return waitForQuiescence(pending, timeoutMs, quietMs, abort, QuietClock.SYSTEM);
+    }
+
+    /** {@link #waitForQuiescence(BooleanSupplier, long, long, BooleanSupplier)} measured and paced on {@code clock}. */
+    public static boolean waitForQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs,
+        BooleanSupplier abort, QuietClock clock)
+    {
+        return awaitQuiescence(pending, timeoutMs, quietMs, Math.min(REPROBE_MS, Math.max(1L, quietMs / 3)), abort,
+            clock);
     }
 
     /** {@link #waitForQuiescence} with the poll interval given; package-visible for tests. */
     static boolean awaitQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs, long pollMs)
     {
-        return awaitQuiescence(pending, timeoutMs, quietMs, pollMs, () -> false);
+        return awaitQuiescence(pending, timeoutMs, quietMs, pollMs, () -> false, QuietClock.SYSTEM);
+    }
+
+    /** The time a quiescence wait is measured and paced on; a test steps it instead of sleeping. */
+    public interface QuietClock
+    {
+        /** The monotonic system clock and a real sleep. */
+        QuietClock SYSTEM = new QuietClock()
+        {
+            @Override
+            public long nanoTime()
+            {
+                return System.nanoTime();
+            }
+
+            @Override
+            public void sleep(long ms) throws InterruptedException
+            {
+                Thread.sleep(ms);
+            }
+        };
+
+        /** @return a monotonic reading in nanoseconds */
+        long nanoTime();
+
+        /** Waits {@code ms} milliseconds between two probes. */
+        void sleep(long ms) throws InterruptedException;
     }
 
     private static boolean awaitQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs, long pollMs,
-        BooleanSupplier abort)
+        BooleanSupplier abort, QuietClock clock)
     {
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
+        long deadline = clock.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
         long quietNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0L, quietMs));
         long quietSince = -1L;
         try
@@ -240,7 +274,7 @@ public final class LifecycleWaiter
                 {
                     return false;
                 }
-                long now = System.nanoTime();
+                long now = clock.nanoTime();
                 if (hasPending)
                 {
                     quietSince = -1L;
@@ -261,7 +295,7 @@ public final class LifecycleWaiter
                     Log.info("Timeout waiting for the project to become ready (restart or build still pending)"); //$NON-NLS-1$
                     return false;
                 }
-                Thread.sleep(Math.max(1L, Math.min(pollMs, TimeUnit.NANOSECONDS.toMillis(deadline - now) + 1)));
+                clock.sleep(Math.max(1L, Math.min(pollMs, TimeUnit.NANOSECONDS.toMillis(deadline - now) + 1)));
             }
         }
         catch (InterruptedException e)

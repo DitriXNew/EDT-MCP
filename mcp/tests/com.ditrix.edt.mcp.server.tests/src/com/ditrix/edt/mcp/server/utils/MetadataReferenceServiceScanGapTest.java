@@ -27,9 +27,12 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesRes
 public class MetadataReferenceServiceScanGapTest
 {
     private static final String FQN = "CommonModule.Calc";
+    static final String INDEXED_AFTER_CHECKS = "Manager and Metadata references (such as Catalogs.<Name>) "
+        + "reach the BSL code index only after EDT checks a module";
     static final String NOT_READY = "**Scan incomplete:** search-scope project(s) still not ready: "
         + "ExternalObjects (building). Adopted copies of CommonModule.Calc in TestConfiguration.tests "
-        + "were not searched, so the count above may be low. Wait for list_projects to report them 'ready' and retry.";
+        + "were not searched. " + INDEXED_AFTER_CHECKS + ", so the count above may be low. "
+        + "Wait for list_projects to report them 'ready' and retry.";
 
     private static IProject project(String name)
     {
@@ -92,8 +95,9 @@ public class MetadataReferenceServiceScanGapTest
             snapshot(readiness, "TestConfiguration.tests", "Second.tests"));
         assertEquals("**Scan incomplete:** search-scope project(s) still not ready: "
             + "ExternalObjects (building), SecondExternal (not_available). Adopted copies of "
-            + "CommonModule.Calc in TestConfiguration.tests, Second.tests were not searched, so the count above "
-            + "may be low. Wait for list_projects to report them 'ready' and retry.",
+            + "CommonModule.Calc in TestConfiguration.tests, Second.tests were not searched. "
+            + INDEXED_AFTER_CHECKS + ", so the count above may be low. "
+            + "Wait for list_projects to report them 'ready' and retry.",
             MetadataReferenceService.incompleteScanNote(FQN, gap));
     }
 
@@ -143,11 +147,30 @@ public class MetadataReferenceServiceScanGapTest
             List.of(new ReferenceInfo("BSL modules", "A.bsl", 1)), null).contains("**Scan incomplete:**"));
     }
 
+    /** A project that is not ready may still lack indexed manager references, with or without extensions. */
     @Test
-    public void noExtensionsMeanNoAdoptedTargetGapEvenIfExternalObjectsAreBuilding() throws Exception
+    public void aNotReadyScopeWithoutExtensionsIsStillAGapAboutTheIndex() throws Exception
     {
-        assertNull(ScanGap.of("TestConfiguration", snapshot(readiness())));
-        assertNotNull(gap());
+        ScanGap gap = ScanGap.of("TestConfiguration", snapshot(readiness()));
+        assertNotNull(gap);
+        assertEquals(ScanGap.Kind.NOT_READY, gap.kind);
+        assertTrue(gap.extensionNames.isEmpty());
+        assertEquals("**Scan incomplete:** search-scope project(s) still not ready: ExternalObjects (building). "
+            + INDEXED_AFTER_CHECKS + ", so the count above may be low. "
+            + "Wait for list_projects to report them 'ready' and retry.",
+            MetadataReferenceService.incompleteScanNote(FQN, gap));
+    }
+
+    @Test
+    public void theTargetProjectItselfNotReadyIsAGap() throws Exception
+    {
+        Map<String, ProjectState> readiness = new LinkedHashMap<>();
+        readiness.put("TestConfiguration", ProjectState.BUILDING);
+        ScanGap gap = ScanGap.of("TestConfiguration", snapshot(readiness));
+        assertNotNull(gap);
+        assertTrue(MetadataReferenceService.incompleteScanNote(FQN, gap)
+            .startsWith("**Scan incomplete:** search-scope project(s) still not ready: TestConfiguration (building). "
+                + INDEXED_AFTER_CHECKS));
     }
 
     @Test

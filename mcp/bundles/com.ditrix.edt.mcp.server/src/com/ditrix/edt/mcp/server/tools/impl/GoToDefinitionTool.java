@@ -406,6 +406,11 @@ public class GoToDefinitionTool implements IMcpTool
     {
         BslMethodRecovery.TextScan text = BslMethodRecovery.scanSavedModule(baseProject, baseModulePath);
         var span = text == null ? null : text.find(methodName);
+        String unbounded = span == null && text != null ? text.unbounded(methodName, baseModulePath) : null;
+        if (unbounded != null)
+        {
+            return new MethodLookup(ToolResult.error(unbounded).toJson(), List.of());
+        }
         if (span == null)
         {
             return new MethodLookup(null, text == null ? List.of() : text.names());
@@ -432,6 +437,11 @@ public class GoToDefinitionTool implements IMcpTool
         {
             return new MethodLookup(formatTextDefinition(projectName, modulePath, includeSource,
                 qualifiedPrefix, text, span, base, BslMethodRecovery.recoveredSpanNotice(span)), List.of());
+        }
+        String unbounded = text == null ? null : text.unbounded(methodName, modulePath);
+        if (unbounded != null)
+        {
+            return new MethodLookup(ToolResult.error(unbounded).toJson(), List.of());
         }
         return new MethodLookup(null, text == null ? modelNames : text.availableNames(modelNames));
     }
@@ -575,6 +585,11 @@ public class GoToDefinitionTool implements IMcpTool
         {
             var text = BslMethodRecovery.scan(BslModuleText.readFileLines(file));
             var span = text.find(methodName);
+            String unbounded = span == null ? text.unbounded(methodName, modulePath) : null;
+            if (unbounded != null)
+            {
+                return ToolResult.error(unbounded).toJson();
+            }
             if (span == null)
             {
                 return ToolResult.error(BslMethodDescription.buildTextMethodNotFoundResponse(

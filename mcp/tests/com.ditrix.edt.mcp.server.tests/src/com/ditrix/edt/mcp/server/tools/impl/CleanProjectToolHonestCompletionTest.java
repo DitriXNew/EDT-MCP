@@ -18,6 +18,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
@@ -41,6 +43,21 @@ import com.google.gson.JsonParser;
 /** Deterministic #1106 matrix: latch outcomes are evidence, never the final completion verdict. */
 public class CleanProjectToolHonestCompletionTest
 {
+    /** Real time a platform step may take here: the budgets run on {@link Platform#now}, not on the machine. */
+    private static final long REAL_TIME_MS = 60_000L;
+
+    private java.util.function.LongUnaryOperator realTime;
+
+    @Before public void budgetsRunOnTheSyntheticClock()
+    {
+        realTime = CleanProjectTool.useRealTimeAllowance(ms -> Math.max(ms, REAL_TIME_MS));
+    }
+
+    @After public void restoreRealTime()
+    {
+        CleanProjectTool.useRealTimeAllowance(realTime);
+    }
+
     private static ProjectCleanInfo info(String name)
     {
         IProject resource = mock(IProject.class);
@@ -370,6 +387,35 @@ public class CleanProjectToolHonestCompletionTest
             result.getAsJsonArray("dependentsStillBuilding").get(0).getAsString());
         assertEquals("[]", result.getAsJsonArray("notRestarted").toString());
         assertTrue(result.get("restartJobsFinished").getAsBoolean());
+    }
+
+    @Test public void aSlowPlatformReadDoesNotSpendTheSyntheticBudget()
+    {
+        // A busy machine: the first restart-queue read takes longer in real time than the whole 300 ms budget.
+        // Only the synthetic clock spends the budget, so the answer is the derived-data refusal, as without the delay.
+        Platform platform = new Platform();
+        AtomicLong generation = new AtomicLong();
+        when(platform.siblingWaiter.lifecycleEvents()).thenAnswer(call -> generation.get());
+        AtomicLong waits = new AtomicLong();
+        platform.onDerived = () -> generation.set(waits.incrementAndGet() == 2 ? 2 : generation.get());
+        AtomicBoolean slow = new AtomicBoolean(true);
+        platform.onPendingRead = () -> {
+            if (slow.getAndSet(false))
+            {
+                try
+                {
+                    Thread.sleep(400);
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        JsonObject result = platform.run();
+        assertFalse(result.get("success").getAsBoolean());
+        assertEquals(result.toString(), "derivedData", result.get("phase").getAsString());
+        assertEquals("UNOBSERVABLE", result.getAsJsonObject("derivedData").get("Sibling").getAsString());
     }
 
     @Test public void unavailableStartedServiceIsUnknown()

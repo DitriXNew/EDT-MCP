@@ -22,8 +22,9 @@ Output shape (verified live against the committed TestConfiguration fixture):
 
   **Total references found:** <N>
 
-  [**Scan incomplete:** <why>]          (optional paragraph, only when adopted copies in
-                                        extensions could not be searched; the count may be low)
+  [**Scan incomplete:** <why>]          (optional paragraph: a search-scope project is not
+                                        ready, adopted copies could not be searched, or EDT
+                                        runs without project checks; the count may be low)
 
   - <metadata path> [ - <feature>]      (one per metadata reference, sorted)
   ...
@@ -512,3 +513,31 @@ def test_scan_right_after_clean_project_is_complete_or_says_so():
     assert count and int(count.group(1)) == 3, settled.text
     assert_not_contains(settled.text, "**Scan incomplete:**", "ready scope has no incomplete-scan note")
     assert_no_diff("clean and reference scans must preserve the fixture source files")
+
+
+@e2e_test(tool="find_references", kind="action")
+def test_scan_of_a_scope_without_extensions_right_after_clean_is_complete_or_says_so():
+    """The extension's own scope has no extension project: a not-ready answer still names the gap (#1095)."""
+    cleaned = clean_call({"projectName": TESTS_PROJECT})
+    assert_ok(cleaned, "clean the extension before the immediate reference scan")
+    fqn = "CommonModule.tests_MathHelper"
+    result = call("find_references", {"projectName": TESTS_PROJECT, "objectFqn": fqn})
+    assert_ok(result, "reference scan immediately after the extension clean")
+    count = re.search(r"\*\*Total references found:\*\* (\d+)", result.text or "")
+    assert count, "find_references must preserve its parseable count line: %s" % result.text
+    note = "**Scan incomplete:**" in result.text
+    assert int(count.group(1)) == 3 or note, "a silent count below 3 hides the unready index: %s" % result.text
+    if note:
+        paragraph = result.text.split("**Scan incomplete:**", 1)[1].split("\n\n", 1)[0]
+        assert "still not ready: " + TESTS_PROJECT + " (" in paragraph, paragraph
+        assert "reach the BSL code index only after EDT checks a module" in paragraph, paragraph
+        assert "Adopted copies" not in paragraph, "the extension's scope has no extension: " + paragraph
+
+    wait_for_named_projects_ready({PROJECT, TESTS_PROJECT, EXT_OBJECTS_PROJECT},
+                                  ctx="settled extension reference scan")
+    settled = call("find_references", {"projectName": TESTS_PROJECT, "objectFqn": fqn})
+    assert_ok(settled, "reference scan after the extension settled")
+    assert_contains(settled.text, "**Total references found:** 3", "the settled extension scan is complete")
+    assert_contains(settled.text, "CommonModules/tests_SampleTests/Module.bsl", "the BSL caller is listed")
+    assert_not_contains(settled.text, "**Scan incomplete:**", "a ready scope has no incomplete-scan note")
+    assert_no_diff("clean and reference scans must preserve the base fixture")

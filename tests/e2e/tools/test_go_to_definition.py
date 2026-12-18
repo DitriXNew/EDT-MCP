@@ -104,6 +104,23 @@ def test_adopted_calc_resolves_a_private_base_method_by_bare_and_qualified_name(
     assert_no_diff_rel(TESTS_PROJECT_REL, "navigation left the extension fixture unchanged")
 
 
+@e2e_test(tool="go_to_definition", kind="write-metadata")
+def test_a_dropped_method_the_text_cannot_delimit_is_refused_without_borrowed_bounds():
+    from harness import read_disk
+    from tools.test_get_module_structure import UNDELIMITED_SOURCE, temporary_module_source
+
+    original = read_disk("src/" + CALC_MODULE_PATH).removeprefix("\ufeff")
+    with temporary_module_source(CALC_MODULE_PATH, original, UNDELIMITED_SOURCE, skip_syntax_check=True):
+        result = call("go_to_definition", {"projectName": PROJECT, "symbol": "Цель", "modulePath": CALC_MODULE_PATH})
+        message = assert_error(result, "a dropped method whose terminator shares a line")
+        assert_error_quality(message, names=["Цель", CALC_MODULE_PATH], suggests=["To read it"])
+        assert_contains(message, "is declared in saved source at line 5, but its bounds cannot be read")
+        assert_not_contains(message, "endLine")
+        assert_not_contains(message, "СекретныйЛитерал42")
+        assert_not_contains(message, "СекретныйКомментарий42")
+    assert_no_diff("restored the original Calc module after an undelimited definition lookup")
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # HAPPY PATHS
 # ──────────────────────────────────────────────────────────────────────────────

@@ -103,6 +103,34 @@ def test_overlapping_preprocessors_report_incomplete_structure_and_recover_metho
     assert_no_diff("restored the original Calc module after reading its incomplete structure")
 
 
+# A stray terminator makes EDT drop Цель; its own terminator shares line 6 with Другая's declaration, so a line
+# scan would pair Цель with Другая's terminator on line 8. No diagnostic may quote line 6's literal or comment.
+UNDELIMITED_SOURCE = ("Процедура Сломанная()\n"
+                      "\tА = 1;\n"
+                      "КонецПроцедуры\n"
+                      "КонецПроцедуры\n"
+                      "Процедура Цель()\n"
+                      "КонецПроцедуры Процедура Другая(П = \"СекретныйЛитерал42\") // СекретныйКомментарий42\n"
+                      "\tБ = 1;\n"
+                      "КонецПроцедуры\n")
+
+
+@e2e_test(tool="get_module_structure", kind="write-metadata")
+def test_a_recovered_method_the_text_cannot_delimit_has_no_borrowed_end():
+    original = read_disk("src/" + OVERLAP_PATH).removeprefix("\ufeff")
+    with temporary_module_source(OVERLAP_PATH, original, UNDELIMITED_SOURCE, skip_syntax_check=True):
+        result = call("get_module_structure", {"projectName": PROJECT, "modulePath": OVERLAP_PATH})
+        assert_ok(result, "read the structure of a module whose dropped method the text cannot delimit")
+        assert_contains(result.text, "**Incomplete EDT parse.**")
+        assert_contains(result.text, "| Procedure | Цель _(recovered from text, end line unknown)_ | - | - | 5-? | - |")
+        assert_not_contains(result.text, "5-8")
+        assert_contains(result.text, "Methods recovered from text have no end line: the module has ")
+        assert_contains(result.text, " at line 6, which a line scan cannot delimit.")
+        assert_not_contains(result.text, "СекретныйЛитерал42")
+        assert_not_contains(result.text, "СекретныйКомментарий42")
+    assert_no_diff("restored the original Calc module after reading an undelimited structure")
+
+
 @e2e_test(tool="get_module_structure", kind="write-metadata")
 def test_extension_markers_inside_expressions_keep_every_method_whole():
     original = read_disk("src/" + OVERLAP_PATH).removeprefix("\ufeff")

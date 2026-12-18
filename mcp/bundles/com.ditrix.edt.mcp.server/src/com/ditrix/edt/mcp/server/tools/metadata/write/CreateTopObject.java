@@ -172,14 +172,16 @@ public final class CreateTopObject
             }
             catch (RoleRightsWriter.RoleWriteException e)
             {
-                return roleCreationFailure(name, RoleRightsWriter.extractErrorMessage(e));
+                return TemplateContentSupport.failureAnswer(e,
+                    roleCreationFailure(name, RoleRightsWriter.extractErrorMessage(e)));
             }
             catch (Exception e)
             {
                 Refusals.log("Error creating metadata object", e); //$NON-NLS-1$
                 String message = CreationLifecycle.describeCreateFailure(Session.failure(e), req.project.getName(),
                     QueryValidationJobs.shared());
-                return ToolResult.error("Failed to create object: " + message).toJson(); //$NON-NLS-1$
+                return TemplateContentSupport.failureAnswer(e,
+                    ToolResult.error("Failed to create object: " + message).toJson()); //$NON-NLS-1$
             }
 
             List<String> exportFqns = content.exportFqns(req, configFqn);

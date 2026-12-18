@@ -14,6 +14,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -265,6 +266,11 @@ public class MetadataReferenceService
                 + "and inspect the EDT log."; //$NON-NLS-1$
             note = note == null ? targetNote : note + "\n\n" + targetNote; //$NON-NLS-1$
         }
+        if (collector.projectChecksDisabled)
+        {
+            String checksNote = checksDisabledScanNote(objectFqn);
+            note = note == null ? checksNote : note + "\n\n" + checksNote; //$NON-NLS-1$
+        }
         if (note == null && collector.bslScanIncompleteForReport)
         {
             note = genericIncompleteScanNote(objectFqn);
@@ -404,7 +410,23 @@ public class MetadataReferenceService
             + "of completeness. Verify known call sites before relying on absence."; //$NON-NLS-1$
     }
 
-    /** Why adopted copies were omitted from the diagnostic scan's target set. */
+    /**
+     * EDT indexes a dynamic member access only while it checks the module (deep analysis), so a module
+     * that is built but not yet checked has no such reference in the index.
+     */
+    private static final String INDEXED_AFTER_CHECKS = "Manager and Metadata references (such as " //$NON-NLS-1$
+        + "Catalogs.<Name>) reach the BSL code index only after EDT checks a module"; //$NON-NLS-1$
+
+    /** The note for an EDT started with project checks disabled: deep analysis never indexes those references. */
+    static String checksDisabledScanNote(String objectFqn)
+    {
+        return "**Scan incomplete:** EDT runs with project checks disabled (-DdisableProjectChecks). " //$NON-NLS-1$
+            + INDEXED_AFTER_CHECKS + ", so BSL references to " + objectFqn //$NON-NLS-1$
+            + " may be missing and the count above may be low. " //$NON-NLS-1$
+            + "Use search_in_code for a literal search of the object name."; //$NON-NLS-1$
+    }
+
+    /** Why the diagnostic scan's index or target set may be incomplete. */
     static final class ScanGap
     {
         enum Kind { NOT_READY, UNDETERMINED }
@@ -430,7 +452,7 @@ public class MetadataReferenceService
                 return new ScanGap(Kind.UNDETERMINED, Collections.emptyMap(),
                     Collections.emptyList(), projectName);
             }
-            if (snapshot.isAllReady() || snapshot.getExtensionProjects().isEmpty())
+            if (snapshot.isAllReady())
             {
                 return null;
             }
@@ -480,10 +502,12 @@ public class MetadataReferenceService
         {
             states.add(entry.getKey() + " (" + entry.getValue().getValue() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        String adopted = gap.extensionNames.isEmpty() ? "" //$NON-NLS-1$
+            : "Adopted copies of " + objectFqn + " in " + String.join(", ", gap.extensionNames) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + " were not searched. "; //$NON-NLS-1$
         return "**Scan incomplete:** search-scope project(s) still not ready: " //$NON-NLS-1$
-            + String.join(", ", states) + ". Adopted copies of " + objectFqn + " in " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + String.join(", ", gap.extensionNames) //$NON-NLS-1$
-            + " were not searched, so the count above may be low. " //$NON-NLS-1$
+            + String.join(", ", states) + ". " + adopted + INDEXED_AFTER_CHECKS //$NON-NLS-1$ //$NON-NLS-2$
+            + ", so the count above may be low. " //$NON-NLS-1$
             + "Wait for list_projects to report them 'ready' and retry."; //$NON-NLS-1$
     }
 
@@ -757,6 +781,8 @@ public class MetadataReferenceService
          * with no extension project holds no adopted copy (see {@link #recordAdoptedTargetsOutcome}).
          */
         private boolean bslScanIncompleteForReport;
+        /** EDT runs without project checks, so its deep analysis never indexes manager references. */
+        private boolean projectChecksDisabled;
 
         /** See {@link #bslScanComplete}. */
         boolean isBslScanComplete()
@@ -1223,8 +1249,20 @@ public class MetadataReferenceService
             Supplier<BslReferenceSearch> searchLookup,
             Function<IProject, SearchDependenciesResult> searchScopeLookup)
         {
+            collectBslReferences(target, searchLookup, searchScopeLookup,
+                WrittenObjectMarkers.PLATFORM::checksDisabled);
+        }
+
+        /** Package-visible seam: {@code checksDisabled} reports whether EDT runs without project checks. */
+        void collectBslReferences(IBmObject target,
+            Supplier<BslReferenceSearch> searchLookup,
+            Function<IProject, SearchDependenciesResult> searchScopeLookup,
+            BooleanSupplier checksDisabled)
+        {
             try
             {
+                // Report-only: the strict result keeps its meaning (a finder that ran over the index).
+                projectChecksDisabled = checksDisabled.getAsBoolean();
                 BslReferenceSearch search = searchLookup.get();
 
                 if (search == null)

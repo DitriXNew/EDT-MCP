@@ -41,7 +41,7 @@ import com.ditrix.edt.mcp.server.host.Log;
  * {@link LaunchBuildPreparation#recomputeAndSettleIfDirty}: only projects whose
  * workspace content actually changed need fresh preparation. Only dirty extensions
  * need a forced {@code recomputeAll()}; configurations drain EDT's incremental queue
- * via {@link BuildUtils#awaitDerivedData} to guard
+ * via {@link BuildUtils#awaitDerivedDataJoining} to guard
  * against any background-derived-data work already in flight.
  *
  * <h3>Two signals, one of which outlives the plugin</h3>

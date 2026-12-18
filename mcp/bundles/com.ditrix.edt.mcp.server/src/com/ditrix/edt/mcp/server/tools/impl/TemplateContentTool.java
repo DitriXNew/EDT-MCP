@@ -756,12 +756,13 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         }
         catch (TemplateWriteException error)
         {
-            return error.getErrorJson();
+            return TemplateContentSupport.failureAnswer(error, error.getErrorJson());
         }
         catch (Exception error)
         {
             Refusals.log("Error modifying text template", error);
-            return ToolResult.error("Failed to modify template text: " + unwrapCauseMessage(error)).toJson();
+            return TemplateContentSupport.failureAnswer(error,
+                ToolResult.error("Failed to modify template text: " + unwrapCauseMessage(error)).toJson());
         }
         boolean persisted = BmTransactions.forceExportToDisk(ctx.project, writeCtx.exportFqn);
         JsonObject applied = new JsonObject();

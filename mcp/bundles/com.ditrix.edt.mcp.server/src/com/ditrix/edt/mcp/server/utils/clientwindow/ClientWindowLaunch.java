@@ -26,8 +26,11 @@ import com._1c.g5.v8.dt.debug.core.model.IDebugMonitoringManager;
 /** Thin LaunchTool integration: dispatch normally, or prepare EDT then own an isolated process. */
 public final class ClientWindowLaunch
 {
-    public record Execution(String error, Map<String, Object> fields)
+    /** A dispatch outcome; {@code launchHandedOver} marks an error raised after EDT may have had the launch. */
+    public record Execution(String error, Map<String, Object> fields, boolean launchHandedOver)
     {
+        public Execution(String error, Map<String, Object> fields) { this(error, fields, false); }
+
         public String decorate(String response)
         {
             if (fields.isEmpty()) { return response; }

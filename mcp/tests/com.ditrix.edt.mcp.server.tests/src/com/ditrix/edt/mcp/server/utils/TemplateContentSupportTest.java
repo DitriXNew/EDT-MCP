@@ -35,6 +35,7 @@ import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.AbstractBmTask;
@@ -1165,6 +1166,184 @@ public class TemplateContentSupportTest
         }
         verify(file.file, never()).setContents(any(InputStream.class), anyInt(), any());
         assertArrayEquals("current".getBytes(StandardCharsets.UTF_8), file.bytes.get());
+    }
+
+    @Test public void testFailedRollbackIsToldAndMarkedUnknown() throws Exception
+    {
+        MemoryFile file = new MemoryFile("original\n");
+        String plain = ToolResult.error("Failed to modify: commit refused").toJson();
+        String answer = failInsideContext(file, true, plain);
+        JsonObject result = JsonParser.parseString(answer).getAsJsonObject();
+        assertFalse(answer, result.get("success").getAsBoolean());
+        assertTrue(answer, result.has("mutationOutcomeUnknown") && result.get("mutationOutcomeUnknown").getAsBoolean());
+        String error = result.get("error").getAsString();
+        assertTrue(error, error.startsWith("Failed to modify: commit refused The template file rollback"));
+        assertTrue(error, error.contains("/Test/src/DataProcessors/Owner/Templates/Contract/Template.txt (disk is read-only)"));
+        assertTrue(error, error.contains("may keep the content this call wrote") && error.contains("restore them before retrying"));
+        assertArrayEquals("uncommitted\n".getBytes(StandardCharsets.UTF_8), file.bytes.get());
+    }
+
+    @Test public void testRestoredRollbackKeepsTheFailureAnswerByteIdentical() throws Exception
+    {
+        MemoryFile file = new MemoryFile("original\n");
+        String plain = ToolResult.error("Failed to modify: commit refused").toJson();
+        assertSame(plain, failInsideContext(file, false, plain));
+        assertArrayEquals("original\n".getBytes(StandardCharsets.UTF_8), file.bytes.get());
+    }
+
+    @Test public void testTextToolTellsAFailedRollbackAfterAFailedTransaction() throws Exception
+    {
+        MemoryFile file = new MemoryFile("original\n");
+        JsonObject result = failTextToolWrite(file, true);
+        assertTrue(result.toString(), result.has("mutationOutcomeUnknown") && result.get("mutationOutcomeUnknown").getAsBoolean());
+        String error = result.get("error").getAsString();
+        assertTrue(error, error.startsWith("Failed to modify template text: "));
+        assertTrue(error, error.contains("commit refused"));
+        assertTrue(error, error.contains("Template.txt (disk is read-only) may keep the content this call wrote"));
+        assertArrayEquals("uncommitted\n".getBytes(StandardCharsets.UTF_8), file.bytes.get());
+    }
+
+    @Test public void testTextToolFailedTransactionWithRestoredFileIsUnmarked() throws Exception
+    {
+        MemoryFile file = new MemoryFile("original\n");
+        JsonObject result = failTextToolWrite(file, false);
+        assertNull(result.toString(), result.get("mutationOutcomeUnknown"));
+        String error = result.get("error").getAsString();
+        assertTrue(error, error.startsWith("Failed to modify template text: ") && error.contains("commit refused"));
+        assertFalse(error, error.contains("rollback"));
+        assertArrayEquals("original\n".getBytes(StandardCharsets.UTF_8), file.bytes.get());
+    }
+
+    /** Every caller of the file-rollback Context answers each failure through the one rollback owner. */
+    @Test public void testEveryContextCallerAnswersFailuresThroughTheRollbackOwner() throws Exception
+    {
+        java.nio.file.Path root = com.ditrix.edt.mcp.server.SourceTree.root()
+            .resolve("mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server");
+        java.util.List<String> callers = new java.util.ArrayList<>();
+        java.util.List<String> unwired = new java.util.ArrayList<>();
+        try (java.util.stream.Stream<java.nio.file.Path> files = Files.walk(root))
+        {
+            for (java.nio.file.Path source : files.filter(p -> p.toString().endsWith(".java")).toList())
+            {
+                String code = Files.readString(source, StandardCharsets.UTF_8);
+                int at = code.indexOf("try (TemplateContentSupport.Context ");
+                while (at >= 0)
+                {
+                    String name = root.relativize(source).toString().replace('\\', '/');
+                    callers.add(name);
+                    int end = blockEnd(code, code.indexOf('{', at));
+                    int catches = 0;
+                    for (int next = skipBlank(code, end + 1); code.startsWith("catch", next);
+                        next = skipBlank(code, end + 1))
+                    {
+                        int open = code.indexOf('{', next);
+                        end = blockEnd(code, open);
+                        String body = code.substring(open, end);
+                        catches++;
+                        if (count(body, "return ") != count(body, "TemplateContentSupport.failureAnswer("))
+                        {
+                            unwired.add(name + ": " + body.trim());
+                        }
+                    }
+                    if (catches == 0) unwired.add(name + ": no catch after the Context");
+                    at = code.indexOf("try (TemplateContentSupport.Context ", end);
+                }
+            }
+        }
+        java.util.Collections.sort(callers);
+        assertEquals(java.util.List.of("tools/impl/TemplateContentTool.java",
+            "tools/metadata/write/CreateMetadataMember.java", "tools/metadata/write/CreateTopObject.java",
+            "tools/metadata/write/PropertyModification.java"), callers);
+        assertEquals(java.util.List.of(), unwired);
+    }
+
+    private static int blockEnd(String code, int open)
+    {
+        int depth = 0;
+        for (int i = open; i < code.length(); i++)
+        {
+            char c = code.charAt(i);
+            if (c == '{') depth++;
+            else if (c == '}' && --depth == 0) return i;
+        }
+        throw new AssertionError("unbalanced block at " + open);
+    }
+
+    private static int skipBlank(String code, int from)
+    {
+        int i = from;
+        while (i < code.length() && Character.isWhitespace(code.charAt(i))) i++;
+        return i;
+    }
+
+    private static int count(String text, String token)
+    {
+        int found = 0;
+        for (int i = text.indexOf(token); i >= 0; i = text.indexOf(token, i + token.length())) found++;
+        return found;
+    }
+
+    /** A Context write whose transaction then fails; the restore fails too when asked. */
+    private static String failInsideContext(MemoryFile file, boolean restoreFails, String plain) throws Exception
+    {
+        IllegalStateException commitFailure = new IllegalStateException("commit refused");
+        try (TemplateContentSupport.Context context = new TemplateContentSupport.Context(null))
+        {
+            assertNull(TemplateContentSupport.writeText(template(TemplateType.TEXT_DOCUMENT), file.file,
+                json("{'mode':'replace','overwrite':true,'text':'uncommitted\\n'}"), context));
+            if (restoreFails) failRestore(file);
+            throw commitFailure;
+        }
+        catch (IllegalStateException e)
+        {
+            assertSame(commitFailure, e);
+            return TemplateContentSupport.failureAnswer(e, plain);
+        }
+    }
+
+    private static void failRestore(MemoryFile file) throws Exception
+    {
+        doThrow(new IllegalStateException("disk is read-only")).when(file.file)
+            .setContents(any(InputStream.class), anyInt(), any());
+    }
+
+    /** Drives template_content's text write through a BM transaction that fails after the file write. */
+    private static JsonObject failTextToolWrite(MemoryFile file, boolean restoreFails) throws Exception
+    {
+        BasicTemplate template = mock(BasicTemplate.class, withSettings().extraInterfaces(IBmObject.class));
+        when(template.getTemplateType()).thenReturn(TemplateType.TEXT_DOCUMENT);
+        when(template.getName()).thenReturn("Contract730");
+        IBmObject bm = (IBmObject)template;
+        doReturn(true).when(bm).bmIsTop();
+        doReturn("CommonTemplate.Contract730").when(bm).bmGetFqn();
+        IBmTransaction tx = mock(IBmTransaction.class);
+        when(tx.getObjectById(anyLong())).thenReturn(bm);
+        try (TemplateServices services = new TemplateServices(file, new MemoryFile(null)))
+        {
+            when(services.model.execute(any())).thenAnswer(invocation -> {
+                ((AbstractBmTask<?>)invocation.getArgument(0)).execute(tx, null);
+                if (restoreFails) failRestore(file);
+                throw new IllegalStateException("commit refused");
+            });
+            Class<?> contextType = Class.forName(
+                "com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool$ProjectContext");
+            var constructor = contextType.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            Object context = constructor.newInstance();
+            Field project = contextType.getField("project");
+            project.setAccessible(true);
+            project.set(context, services.project);
+            var prepare = TemplateContentTool.class.getDeclaredMethod("resolveTemplateWriteContext", contextType,
+                BasicTemplate.class, String.class, boolean.class);
+            prepare.setAccessible(true);
+            Object prepared = prepare.invoke(null, context, template, "CommonTemplate.Contract730", false);
+            var write = TemplateContentTool.class.getDeclaredMethod("modifyTextTemplateContent", contextType,
+                String.class, prepared.getClass(), JsonObject.class);
+            write.setAccessible(true);
+            return JsonParser.parseString((String)write.invoke(new TemplateContentTool(), context,
+                "CommonTemplate.Contract730", prepared, json("{'mode':'replace','overwrite':true,'text':'uncommitted\\n'}")))
+                .getAsJsonObject();
+        }
     }
 
     private static void assertSpreadsheetPlaceholderWrites(EObject placeholder) throws Exception

@@ -24,7 +24,6 @@ import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
 import com.ditrix.edt.mcp.server.utils.LaunchOverrides;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils.LaunchOperation;
-import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.e1c.g5.dt.applications.IApplicationManager;
 import com.google.gson.JsonArray;
@@ -50,6 +49,8 @@ final class ApplicationLaunch
     static String launch(String projectName, String applicationId, LaunchOptions options)
     {
         LaunchOperation operation = null;
+        String target = applicationId;
+        boolean dispatching = false;
         try
         {
             ProjectContext ctx = ProjectContext.of(projectName);
@@ -60,14 +61,15 @@ final class ApplicationLaunch
             operation = LaunchLifecycleUtils.tryLaunchOperation(projectName, applicationId);
             if (operation.error() != null) { return ToolResult.error(operation.error()).toJson(); }
 
-            ApplicationTarget target = new ApplicationTarget(project, projectName, applicationId,
+            ApplicationTarget app = new ApplicationTarget(project, projectName, applicationId,
                 EdtAccess.applications().getApplicationManager());
-            ConfigurationResolution resolution = ClientPreflight.prepareApplication(target, options);
+            ConfigurationResolution resolution = ClientPreflight.prepareApplication(app, options);
             if (resolution.error() != null) { return resolution.error(); }
             ILaunchConfiguration config = resolution.config();
+            target = config.getName();
             // An unbound configuration's session is tracked under its own id.
-            String trackedId = target.unboundTrackingId(config);
-            String preflight = ClientPreflight.applicationPreflight(target, trackedId, options);
+            String trackedId = app.unboundTrackingId(config);
+            String preflight = ClientPreflight.applicationPreflight(app, trackedId, options, config.getName());
             if (preflight != null) { return preflight; }
 
             final String configName = config.getName();
@@ -80,20 +82,24 @@ final class ApplicationLaunch
 
             // Apply last so the guards above read the saved runtime-client config.
             LaunchOverrides.Applied applied = options.prepared().applyTo(config, false);
-            if (applied.errorJson != null) { return applied.errorJson; }
+            if (applied.errorJson != null)
+            {
+                // An unsaved working copy: nothing was launched.
+                return RestartTermination.notLaunched(applied.errorJson, options.terminated().state(), configName);
+            }
             boolean watch = LaunchDialogReport.dialogWatchNeeded(options.updateBeforeLaunch(), false, projectName, applicationId);
             LaunchOperation dispatchOperation = operation;
             operation = null;
+            dispatching = true;
             return NamedClientLaunch.dispatchClient(dispatchOperation, new LaunchJobs.Lease(projectName,
                 applicationId, () -> LaunchLifecycleUtils.tryLaunchOperation(projectName, applicationId)),
                 applied.config, false, options, watch,
-                () -> target.success(config, configName, trackedId, options, applied.config));
+                () -> app.success(config, configName, trackedId, options, applied.config));
         }
         catch (Exception e)
         {
             Log.error("Unexpected error during launch", e); //$NON-NLS-1$
-            return ToolResult.error(
-                "Unexpected error: " + PlatformFailures.describe(e)).toJson(); //$NON-NLS-1$
+            return NamedClientLaunch.unexpected(e, dispatching, options, target);
         }
         finally
         {

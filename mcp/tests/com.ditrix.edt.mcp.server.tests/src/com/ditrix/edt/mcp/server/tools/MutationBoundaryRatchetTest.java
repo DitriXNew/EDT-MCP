@@ -205,9 +205,10 @@ public class MutationBoundaryRatchetTest
             "Checkout job (#1080): a lost job record, a finished job with no answer, and the marker its failure keeps.")), //$NON-NLS-1$
         Map.entry("tools/impl/SwitchGitBranchTool.java", new MarkerOwner(6, //$NON-NLS-1$
             "A checkout once scheduled that timed out, was interrupted, threw or ended without a clean status.")), //$NON-NLS-1$
-        Map.entry("tools/launch/LaunchJobs.java", new MarkerOwner(3, //$NON-NLS-1$
-            "Launch job (#1080): a lost job record, a dispatch that threw after EDT may have the launch, and a " //$NON-NLS-1$
-            + "refusal after a restartIfRunning stop whose end was not confirmed.")), //$NON-NLS-1$
+        Map.entry("tools/launch/LaunchJobs.java", new MarkerOwner(2, //$NON-NLS-1$
+            "Launch job (#1080): a lost job record and a dispatch that threw after EDT may have the launch.")), //$NON-NLS-1$
+        Map.entry("tools/launch/RestartTermination.java", new MarkerOwner(2, //$NON-NLS-1$
+            "A launch failure after a restartIfRunning stop: an unconfirmed stop, or EDT may have the new launch.")), //$NON-NLS-1$
         Map.entry("utils/LanguageToolJobs.java", new MarkerOwner(2, //$NON-NLS-1$
             "LanguageTool job (#1080): a lost job record and the call that failed after entry.")), //$NON-NLS-1$
         Map.entry("utils/ImportJobAnswers.java", new MarkerOwner(3, //$NON-NLS-1$
@@ -225,6 +226,8 @@ public class MutationBoundaryRatchetTest
             "A stopped batch whose first step has an unknown outcome.")), //$NON-NLS-1$
         Map.entry("tools/base/MetadataBatchSteps.java", new MarkerOwner(1, //$NON-NLS-1$
             "A step that threw before reporting its outcome.")), //$NON-NLS-1$
+        Map.entry("utils/TemplateContentSupport.java", new MarkerOwner(1, //$NON-NLS-1$
+            "A failed write whose template file rollback failed too: the file may keep this call's content.")), //$NON-NLS-1$
         Map.entry("utils/WriteOutcome.java", new MarkerOwner(1, //$NON-NLS-1$
             "Reads the unknown-outcome marker of a finished write answer; no marker construction.")), //$NON-NLS-1$
         Map.entry("utils/ToolWaitBudget.java", new MarkerOwner(3, //$NON-NLS-1$

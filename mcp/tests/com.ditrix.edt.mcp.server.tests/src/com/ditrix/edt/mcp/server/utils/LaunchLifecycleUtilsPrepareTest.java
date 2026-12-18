@@ -30,6 +30,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -120,6 +122,7 @@ public class LaunchLifecycleUtilsPrepareTest
         // production fingerprinter/store/disk-sync and drop the dirty map, or a scope this class
         // prepared would decide another class's verdict.
         PreLaunchChangeTracker.resetForTest();
+        BuildUtils.forgetExportWaits();
     }
 
     private static IProject mockOpenProject()
@@ -725,18 +728,56 @@ public class LaunchLifecycleUtilsPrepareTest
     @Test
     public void testInterruptedDerivedDataBlocksUpdateAndRestoresInterrupt() throws Exception
     {
-        when(derivedData.waitAllComputations(anyLong())).thenThrow(new InterruptedException());
+        // The platform wait runs on a worker: the caller is interrupted while that worker is still held.
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(derivedData.waitAllComputations(anyLong())).thenAnswer(call -> {
+            entered.countDown();
+            release.await(30, TimeUnit.SECONDS);
+            return true;
+        });
         IApplicationManager applications = mockUpToDateAppManager();
+        Thread caller = Thread.currentThread();
+        Thread interrupter = new Thread(() -> {
+            try
+            {
+                if (entered.await(30, TimeUnit.SECONDS))
+                {
+                    caller.interrupt();
+                }
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+        }, "interrupter"); //$NON-NLS-1$
+        interrupter.start();
         try
         {
             assertFalse(prepare(applications).isOk());
             assertTrue(Thread.currentThread().isInterrupted());
+            assertEquals("refused while the platform call was still in", 1L, release.getCount()); //$NON-NLS-1$
             verify(applications, never()).getApplication(any(), anyString());
         }
         finally
         {
-            Thread.interrupted();
+            release.countDown();
+            Thread.interrupted(); // before the join, which would throw on the kept flag
+            interrupter.join(TimeUnit.SECONDS.toMillis(30));
         }
+    }
+
+    @Test
+    public void testDerivedDataWaitInterruptedOnTheWorkerBlocksUpdate() throws Exception
+    {
+        // The platform call is interrupted on the worker, not the caller: "could not be waited for", never COMPUTED.
+        when(derivedData.waitAllComputations(anyLong())).thenThrow(new InterruptedException());
+        IApplicationManager applications = mockUpToDateAppManager();
+
+        assertFalse(prepare(applications).isOk());
+
+        assertFalse("the caller was not interrupted", Thread.currentThread().isInterrupted()); //$NON-NLS-1$
+        verify(applications, never()).getApplication(any(), anyString());
     }
 
     @Test
