@@ -209,6 +209,7 @@ class ReleaseSelectionTests(unittest.TestCase):
             # selected so offline tests can never accidentally call live GitHub.
             env = dict(os.environ, FIXTURE=str(fixture), GH_EXIT=str(gh_exit),
                        GITHUB_REPOSITORY="test/repo")
+            env.pop("BASH_ENV", None)
             result = subprocess.run(["bash", "-c",
                 'set -e; if command -v cygpath >/dev/null; then '
                 'export FIXTURE="$(cygpath -u "$FIXTURE")"; fi; '
