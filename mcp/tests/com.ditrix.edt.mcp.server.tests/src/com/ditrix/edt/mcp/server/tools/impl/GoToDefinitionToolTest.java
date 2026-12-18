@@ -126,6 +126,34 @@ public class GoToDefinitionToolTest
     }
 
     @Test
+    public void aDroppedMethodTheTextCannotDelimitIsRefusedWithoutBorrowedBoundsInBothDialects() throws Exception
+    {
+        String path = "CommonModules/Calc/Module.bsl";
+        var english = com.ditrix.edt.mcp.server.utils.BslMethodRecoveryTest.DROPPED_UNDELIMITED;
+        for (var lines : java.util.List.of(english, com.ditrix.edt.mcp.server.utils.BslMethodRecoveryTest.russian(english)))
+        {
+            Module module = com.ditrix.edt.mcp.server.utils.BslTestModules.parse(lines);
+            com.ditrix.edt.mcp.server.utils.BslMethodRecoveryTest.assertDroppedAndBorrowed(lines, module);
+            IProject project = projectWithSource("Extension", path, String.join("\n", lines) + "\n");
+            var recovering = new GoToDefinitionTool((p, modulePath) -> module, (p, m, lookup) -> {
+                throw new AssertionError("Target is declared locally");
+            });
+            var textOnly = new GoToDefinitionTool((p, modulePath) -> null);
+            for (GoToDefinitionTool tool : java.util.List.of(recovering, textOnly))
+            {
+                String result = tool.resolveMethodInModule(project, "Extension", path, "target", true, null);
+                var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
+                assertFalse(result, error.get("success").getAsBoolean());
+                String message = error.get("error").getAsString();
+                assertTrue(message, message.startsWith("Method 'Target' in " + path
+                    + " is declared in saved source at line 5, but its bounds cannot be read"));
+                assertTrue(message, message.contains(" at line 6 ('" + lines.get(5) + "')"));
+                assertFalse(message, message.contains("endLine"));
+            }
+        }
+    }
+
+    @Test
     public void findsDefinitionInSavedTextBeforeLookingInBase()
         throws Exception
     {

@@ -86,10 +86,23 @@ public final class BslMethodRecovery
         "&\\s*([\\p{L}_][\\p{L}\\p{N}_]*)(?:\\s*\\(([^)]*)\\))?", //$NON-NLS-1$
         Pattern.UNICODE_CASE);
 
-    /** @param addressable whether {@link BslModuleUtils#unaddressable} finds nothing, so the spans' bounds hold */
-    public record TextScan(List<String> lines, List<String> masked, List<MethodSpan> spans, boolean addressable)
+    /** @param unaddressable {@link BslModuleUtils#unaddressable} of the text: when set, no span's bounds hold */
+    public record TextScan(List<String> lines, List<String> masked, List<MethodSpan> spans,
+        BslModuleUtils.Unaddressable unaddressable)
     {
+        /** Whether the line scanner can delimit every method, so the spans' bounds hold. */
+        public boolean addressable()
+        {
+            return unaddressable == null;
+        }
+
+        /** The span declaring {@code name}, or {@code null}: also when the text cannot delimit it ({@link #unbounded}). */
         public MethodSpan find(String name)
+        {
+            return addressable() ? declaration(name) : null;
+        }
+
+        private MethodSpan declaration(String name)
         {
             for (MethodSpan span : spans)
             {
@@ -99,6 +112,35 @@ public final class BslMethodRecovery
                 }
             }
             return null;
+        }
+
+        /**
+         * Why a method the text declares cannot be read from it, for a name {@link #find} does not return: where it
+         * is declared, the layout that hides its bounds, and what to change; {@code null} when the text does not
+         * declare it or can delimit it.
+         */
+        public String unbounded(String name, String modulePath)
+        {
+            MethodSpan span = addressable() ? null : declaration(name);
+            if (span == null)
+            {
+                return null;
+            }
+            return "Method '" + span.name + "' in " + modulePath + " is declared in saved source at line " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + (span.declarationLine + 1) + ", but its bounds cannot be read: EDT's model does not provide it, and " //$NON-NLS-1$
+                + undelimited() + ", or fix the syntax error that keeps the method out of EDT's model."; //$NON-NLS-1$
+        }
+
+        /** The layout that hides every span's bounds and its fix, as a clause; {@code null} when addressable. */
+        public String undelimited()
+        {
+            if (unaddressable == null)
+            {
+                return null;
+            }
+            return "the module has " + unaddressable.what + " at line " + (unaddressable.line + 1) + " ('" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + lines.get(unaddressable.line).trim() + "'), which a line scan cannot delimit. To read it, " //$NON-NLS-1$
+                + unaddressable.fix;
         }
 
         public boolean exported(MethodSpan span)
@@ -145,7 +187,7 @@ public final class BslMethodRecovery
          */
         public MethodSpan correctedSpan(boolean parseIncomplete, String name, int modelStartLine, int modelEndLine)
         {
-            if (!parseIncomplete || !addressable)
+            if (!parseIncomplete || !addressable())
             {
                 return null;
             }
@@ -274,7 +316,7 @@ public final class BslMethodRecovery
     {
         List<String> masked = BslSyntaxChecker.maskLiteralsAndComments(lines);
         return new TextScan(lines, masked, BslModuleUtils.findMethodSpansViaText(lines, masked),
-            BslModuleUtils.unaddressableMasked(masked) == null);
+            BslModuleUtils.unaddressableMasked(masked));
     }
 
     /**
@@ -344,6 +386,13 @@ public final class BslMethodRecovery
         }
         MethodSpan span = text.find(name);
         List<String> available = text.availableNames(names);
+        String unbounded = span == null ? text.unbounded(name, modulePath) : null;
+        if (unbounded != null)
+        {
+            StringBuilder message = new StringBuilder(unbounded).append("\n\n"); //$NON-NLS-1$
+            BslMethodDescription.appendAvailableMethods(message, available);
+            return message.toString();
+        }
         if (span == null)
         {
             return BslMethodDescription.buildTextMethodNotFoundResponse(name, modulePath, available);

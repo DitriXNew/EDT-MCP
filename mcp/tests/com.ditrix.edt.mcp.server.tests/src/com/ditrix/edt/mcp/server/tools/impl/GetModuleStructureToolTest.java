@@ -97,6 +97,23 @@ public class GetModuleStructureToolTest
     }
 
     @Test
+    public void aRecoveredMethodTheTextCannotDelimitHasNoBorrowedEndInBothDialects()
+    {
+        List<String> english = com.ditrix.edt.mcp.server.utils.BslMethodRecoveryTest.DROPPED_UNDELIMITED;
+        for (List<String> source : List.of(english, com.ditrix.edt.mcp.server.utils.BslMethodRecoveryTest.russian(english)))
+        {
+            Module module = parseModule(source);
+            com.ditrix.edt.mcp.server.utils.BslMethodRecoveryTest.assertDroppedAndBorrowed(source, module);
+
+            String result = new GetModuleStructureTool().formatStructure("Module.bsl", module, source, false, false, false);
+            assertTrue(result, result.contains("| Procedure | Target _(recovered from text, end line unknown)_ | - | - | 5-? | - |"));
+            assertFalse(result, result.contains("5-8"));
+            assertTrue(result, result.contains("Methods recovered from text have no end line: the module has "));
+            assertTrue(result, result.contains(" at line 6 ('" + source.get(5) + "'), which a line scan cannot delimit. To read it, "));
+        }
+    }
+
+    @Test
     public void comparesSavedDeclarationsEvenWhenEdtReportsACleanParse()
     {
         List<String> prefix = List.of("Procedure Head()", "EndProcedure");

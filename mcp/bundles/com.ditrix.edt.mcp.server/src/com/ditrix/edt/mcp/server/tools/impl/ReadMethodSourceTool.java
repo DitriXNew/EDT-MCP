@@ -358,6 +358,7 @@ public class ReadMethodSourceTool implements IMcpTool
         BslMethodRecovery.TextScan text = needsText ? BslMethodRecovery.scan(allLines) : null;
         List<LocatedMethod> located = new ArrayList<>();
         List<String> missing = new ArrayList<>();
+        List<String> unbounded = new ArrayList<>();
         for (int i = 0; i < names.size(); i++)
         {
             Method method = modelMethods.get(i);
@@ -377,7 +378,7 @@ public class ReadMethodSourceTool implements IMcpTool
                 var span = text.find(name);
                 if (span == null)
                 {
-                    missing.add(name);
+                    addUnlocated(text, name, modulePath, missing, unbounded);
                 }
                 else
                 {
@@ -387,7 +388,7 @@ public class ReadMethodSourceTool implements IMcpTool
         }
         if (located.isEmpty())
         {
-            return ToolResult.error(BslMethodDescription.buildMethodsNotFoundResponse(names, modulePath,
+            return ToolResult.error(notLocated(names, missing, unbounded, modulePath,
                 text.availableNames(BslMethodDescription.methodNames(module)))).toJson();
         }
 
@@ -397,7 +398,42 @@ public class ReadMethodSourceTool implements IMcpTool
         // Best-effort: a re-read failure just omits the field rather than failing the read.
         String contentHash = access.moduleHash(file);
 
-        return render(projectName, modulePath, contentHash, allLines, located, missing, multi);
+        return render(projectName, modulePath, contentHash, allLines, located, missing, unbounded, multi);
+    }
+
+    /** A name the text has no span for: not declared, or declared where the text cannot delimit it. */
+    private static void addUnlocated(BslMethodRecovery.TextScan text, String name, String modulePath,
+        List<String> missing, List<String> unbounded)
+    {
+        String undelimited = text.unbounded(name, modulePath);
+        if (undelimited == null)
+        {
+            missing.add(name);
+        }
+        else
+        {
+            unbounded.add(undelimited);
+        }
+    }
+
+    /** The error when no requested method could be located: the undelimited ones first, then the absent ones. */
+    private static String notLocated(List<String> names, List<String> missing, List<String> unbounded,
+        String modulePath, List<String> available)
+    {
+        if (unbounded.isEmpty())
+        {
+            return BslMethodDescription.buildMethodsNotFoundResponse(names, modulePath, available);
+        }
+        StringBuilder message = new StringBuilder(String.join("\n\n", unbounded)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (missing.isEmpty())
+        {
+            BslMethodDescription.appendAvailableMethods(message, available);
+        }
+        else
+        {
+            message.append(BslMethodDescription.buildMethodsNotFoundResponse(missing, modulePath, available));
+        }
+        return message.toString();
     }
 
     private LocatedMethod locateFromModel(Module module, Method method, List<String> allLines)
@@ -466,12 +502,13 @@ public class ReadMethodSourceTool implements IMcpTool
             BslMethodRecovery.TextScan text = BslMethodRecovery.scan(allLines);
             List<LocatedMethod> located = new ArrayList<>();
             List<String> missing = new ArrayList<>();
+            List<String> unbounded = new ArrayList<>();
             for (String name : names)
             {
                 BslModuleUtils.MethodSpan span = text.find(name);
                 if (span == null)
                 {
-                    missing.add(name);
+                    addUnlocated(text, name, modulePath, missing, unbounded);
                     continue;
                 }
                 // The single-name answer echoes the requested spelling (historical shape);
@@ -480,13 +517,13 @@ public class ReadMethodSourceTool implements IMcpTool
             }
             if (located.isEmpty())
             {
-                return ToolResult.error(BslMethodDescription.buildMethodsNotFoundResponse(names, modulePath, text.names())).toJson();
+                return ToolResult.error(notLocated(names, missing, unbounded, modulePath, text.names())).toJson();
             }
 
             // Whole-MODULE revision token (see readViaEmf) for the expectedHash
             // round-trip; same canonical text read_module_source hashes.
             String contentHash = access.moduleHash(file);
-            return render(projectName, modulePath, contentHash, allLines, located, missing, multi);
+            return render(projectName, modulePath, contentHash, allLines, located, missing, unbounded, multi);
         }
         catch (Exception e)
         {
@@ -528,7 +565,8 @@ public class ReadMethodSourceTool implements IMcpTool
      * for {@code methodNames}.
      */
     private static String render(String projectName, String modulePath, String contentHash,
-        List<String> allLines, List<LocatedMethod> located, List<String> missing, boolean multi)
+        List<String> allLines, List<LocatedMethod> located, List<String> missing, List<String> unbounded,
+        boolean multi)
     {
         FrontMatter fm = FrontMatter.create()
             .put(McpKeys.PROJECT_NAME, projectName)
@@ -551,6 +589,10 @@ public class ReadMethodSourceTool implements IMcpTool
         if (!missing.isEmpty())
         {
             fm.putList(KEY_METHODS_NOT_FOUND, missing);
+        }
+        for (String note : unbounded)
+        {
+            sb.append("> ").append(note).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         for (int i = 0; i < located.size(); i++)
         {

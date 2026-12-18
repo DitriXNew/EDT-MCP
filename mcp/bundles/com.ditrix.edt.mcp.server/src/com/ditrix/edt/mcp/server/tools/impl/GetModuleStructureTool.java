@@ -250,6 +250,10 @@ public class GetModuleStructureTool implements IMcpTool
             {
                 sb.append(" EDT reported syntax errors without a location."); //$NON-NLS-1$
             }
+            if (recovered && !text.addressable())
+            {
+                sb.append(" Methods recovered from text have no end line: ").append(text.undelimited()).append('.'); //$NON-NLS-1$
+            }
             sb.append("\n\n"); //$NON-NLS-1$
             if (sourceLines != null)
             {
@@ -445,7 +449,8 @@ public class GetModuleStructureTool implements IMcpTool
         }
         sb.append(" | ").append(m.isExport ? "Yes" : "-"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         sb.append(" | ").append(m.executionContext != null ? MarkdownUtils.escapeForTable(m.executionContext) : "-"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append(" | ").append(m.startLine).append("-").append(m.endLine); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append(" | ").append(m.startLine).append("-") //$NON-NLS-1$ //$NON-NLS-2$
+            .append(m.endLine == UNKNOWN_END ? "?" : String.valueOf(m.endLine)); //$NON-NLS-1$
         if (detailed)
         {
             sb.append(" | ").append(MarkdownUtils.escapeForTable(m.paramsString)); //$NON-NLS-1$
@@ -672,6 +677,9 @@ public class GetModuleStructureTool implements IMcpTool
         return corrected;
     }
 
+    /** The end line of a recovered method the saved text cannot delimit. */
+    private static final int UNKNOWN_END = -1;
+
     private static boolean recoverMethods(List<MethodInfo> methods, BslMethodRecovery.TextScan text,
         List<String> interception)
     {
@@ -696,7 +704,8 @@ public class GetModuleStructureTool implements IMcpTool
             info.isFunction = span.isFunction;
             info.isExport = text.exported(span);
             info.startLine = text.firstCodeLine(span) + 1;
-            info.endLine = span.endLine + 1;
+            // A text the line scanner cannot delimit gives no end: a span would borrow another method's.
+            info.endLine = text.addressable() ? span.endLine + 1 : UNKNOWN_END;
             List<BslMethodRecovery.Annotation> annotations = text.annotations(span);
             info.executionContext = annotations.isEmpty() ? null
                 : annotations.stream().map(a -> "&" + a.name()).collect(Collectors.joining(", ")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -712,6 +721,10 @@ public class GetModuleStructureTool implements IMcpTool
             info.region = recoveredRegions.get(span.declarationLine);
             info.recovered = span.complete ? " _(recovered from text)_" //$NON-NLS-1$
                 : " _(recovered from text, missing terminator)_"; //$NON-NLS-1$
+            if (!text.addressable())
+            {
+                info.recovered = " _(recovered from text, end line unknown)_"; //$NON-NLS-1$
+            }
             methods.add(info);
         }
         methods.sort(Comparator.comparingInt(method -> method.startLine));

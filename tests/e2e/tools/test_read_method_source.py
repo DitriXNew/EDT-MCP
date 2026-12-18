@@ -537,6 +537,30 @@ def test_extension_markers_inside_expressions_read_each_method_to_its_terminator
 
 
 @e2e_test(tool="read_method_source", kind="write-metadata")
+def test_a_dropped_method_the_text_cannot_delimit_is_refused_without_borrowed_bounds():
+    from harness import read_disk
+    from tools.test_get_module_structure import OVERLAP_PATH, UNDELIMITED_SOURCE, temporary_module_source
+
+    args = {"projectName": PROJECT, "modulePath": OVERLAP_PATH}
+    original = read_disk("src/" + OVERLAP_PATH).removeprefix("\ufeff")
+    with temporary_module_source(OVERLAP_PATH, original, UNDELIMITED_SOURCE, skip_syntax_check=True):
+        single = call("read_method_source", {**args, "methodName": "цель"})
+        message = assert_error(single, "a dropped method whose terminator shares a line")
+        assert_error_quality(message, names=["Цель", OVERLAP_PATH], suggests=["To read it", "syntax error"])
+        assert_contains(message, "is declared in saved source at line 5, but its bounds cannot be read")
+        assert_contains(message, " at line 6 ('КонецПроцедуры Процедура Другая()')")
+        assert_not_contains(message, "Б = 1;")
+
+        multi = call("read_method_source", {**args, "methodNames": ["Сломанная", "Цель"]})
+        assert_ok(multi, "the readable method is returned beside the undelimited one")
+        assert_contains(multi.text, "methodsFound: 1")
+        assert_contains(multi.text, "### Сломанная\n")
+        assert_contains(multi.text, "> Method 'Цель' in " + OVERLAP_PATH + " is declared in saved source at line 5")
+        assert_not_contains(multi.text, "### Цель")
+    assert_no_diff("restored the original Calc module after reading an undelimited method")
+
+
+@e2e_test(tool="read_method_source", kind="write-metadata")
 def test_an_inline_terminator_does_not_extend_a_method_edt_ends_correctly():
     from harness import read_disk
     from tools.test_get_module_structure import OVERLAP_PATH, temporary_module_source

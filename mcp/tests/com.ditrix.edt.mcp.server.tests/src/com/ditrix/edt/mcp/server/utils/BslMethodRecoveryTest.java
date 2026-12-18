@@ -137,6 +137,48 @@ public class BslMethodRecoveryTest
         }
     }
 
+    /**
+     * A stray terminator makes EDT drop every later method; Target's own terminator shares line 6 with Other's
+     * declaration, so the line scan pairs Target with Other's terminator on line 8.
+     */
+    public static final List<String> DROPPED_UNDELIMITED = List.of("Procedure Broken()", "\tA = 1;", "EndProcedure", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "EndProcedure", "Procedure Target()", "EndProcedure Procedure Other()", "\tB = 1;", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+
+    /** The precondition every consumer test relies on: EDT dropped Target and the raw scan borrows line 8. */
+    public static void assertDroppedAndBorrowed(List<String> lines, com._1c.g5.v8.dt.bsl.model.Module module)
+    {
+        assertTrue(BslMethodRecovery.isParseUnverified(module.eResource()));
+        assertTrue(lines.toString(), module.allMethods().stream().noneMatch(m -> "Target".equals(m.getName()))); //$NON-NLS-1$
+        var text = BslMethodRecovery.scan(lines);
+        var raw = text.spans().stream().filter(span -> "Target".equals(span.name)).findFirst().orElseThrow(); //$NON-NLS-1$
+        assertEquals(lines.toString(), 8, raw.endLine + 1);
+        assertFalse(text.addressable());
+    }
+
+    @Test
+    public void aDroppedMethodTheTextCannotDelimitIsNamedWithoutBorrowedBoundsInBothDialects()
+    {
+        for (List<String> lines : List.of(DROPPED_UNDELIMITED, russian(DROPPED_UNDELIMITED)))
+        {
+            var module = BslTestModules.parse(lines);
+            assertDroppedAndBorrowed(lines, module);
+            var text = BslMethodRecovery.scan(lines);
+            assertNull(text.find("tARGET")); //$NON-NLS-1$
+            String unbounded = text.unbounded("tARGET", "Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(unbounded, unbounded.startsWith("Method 'Target' in Module.bsl is declared in saved source at " //$NON-NLS-1$
+                + "line 5, but its bounds cannot be read: EDT's model does not provide it, and the module has ")); //$NON-NLS-1$
+            assertTrue(unbounded, unbounded.contains(" at line 6 ('" + lines.get(5) //$NON-NLS-1$
+                + "'), which a line scan cannot delimit. To read it, ")); //$NON-NLS-1$
+            assertTrue(unbounded, unbounded.endsWith(", or fix the syntax error that keeps the method out of EDT's model.")); //$NON-NLS-1$
+            assertNull(text.unbounded("Missing", "Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+
+            String analysis = BslMethodRecovery.missingMethodInScan(module, "Module.bsl", "Target", text); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(analysis, analysis.startsWith(unbounded + "\n\n**Available methods**")); //$NON-NLS-1$
+            assertFalse(analysis, analysis.contains("5-8")); //$NON-NLS-1$
+            assertFalse(analysis, analysis.contains("not found")); //$NON-NLS-1$
+        }
+    }
+
     @Test
     public void aTerminatorInsideALiteralOrCommentStillLetsTheTextCorrectAnEarlyModelEnd()
     {
