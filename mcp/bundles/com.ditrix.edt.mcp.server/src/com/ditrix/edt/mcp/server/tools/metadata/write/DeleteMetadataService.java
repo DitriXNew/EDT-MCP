@@ -37,7 +37,7 @@ import com.ditrix.edt.mcp.server.utils.WriteScope;
 /**
  * Deletes a metadata node (a top-level object or a subordinate member) addressed by a 1C full-name
  * FQN. A TOP-LEVEL object, and an mdclass MEMBER of one, goes through EDT's md-refactoring
- * service, which cascades the cleanup of every reference it CAN clean (BSL code, forms, other
+ * service, which cascades the cleanup of every reference it CAN clean (forms, other
  * metadata); one it cannot blocks the delete instead. A member living inside another object's own
  * content (an owned form object, a form member, an XDTO package member) is removed from that
  * container directly, with no CROSS-object cascade - only the owner's own pointers (a default-form

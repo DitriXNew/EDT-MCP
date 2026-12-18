@@ -50,9 +50,12 @@ public final class DeleteProblems
     /** Emits both problem categories without changing the legacy reference aliases. */
     static ToolResult putRefactoringProblems(ToolResult result, RefactoringProblems problems)
     {
-        return putPlatformProhibitions(putBlockingReferences(result, problems.references),
-            problems.prohibitions);
+        putPlatformProhibitions(putBlockingReferences(result, problems.references), problems.prohibitions);
+        return problems.bslScanIncomplete ? result.put(KEY_BSL_SCAN_COMPLETE, false) : result;
     }
+
+    /** Set to false when the incoming-BSL-reference scan did not complete. */
+    public static final String KEY_BSL_SCAN_COMPLETE = "bslReferenceScanComplete"; //$NON-NLS-1$
 
     /** The two semantically different categories returned by EDT's refactoring status. */
     public static final class RefactoringProblems
@@ -61,6 +64,8 @@ public final class DeleteProblems
         public final List<Map<String, Object>> prohibitions = new ArrayList<>();
         /** How many of {@link #prohibitions} are vendor-support locks, which force never overrides. */
         public int supportLocks;
+        /** The incoming-BSL-reference scan did not complete: a caller in code may be missing. */
+        public boolean bslScanIncomplete;
 
         public boolean blocksDelete()
         {

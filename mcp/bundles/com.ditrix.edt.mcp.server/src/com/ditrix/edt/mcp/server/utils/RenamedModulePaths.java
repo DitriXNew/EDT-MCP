@@ -36,7 +36,7 @@ public final class RenamedModulePaths
      */
     public static UnaryOperator<String> forRename(String objectFqn, String newName)
     {
-        String folder = oldFolder(objectFqn);
+        String folder = moduleFolder(objectFqn);
         if (folder == null || newName == null || newName.isEmpty())
         {
             return path -> path;
@@ -53,8 +53,11 @@ public final class RenamedModulePaths
         };
     }
 
-    /** @return the module folder of the target ({@code Catalogs/Old}, {@code Catalogs/Obj/Forms/Old}), or null */
-    private static String oldFolder(String objectFqn)
+    /**
+     * @param objectFqn a top object, form or command, in any accepted spelling
+     * @return the src/-relative folder of its modules ({@code Catalogs/Old}, {@code Catalogs/Obj/Forms/Old}), or null
+     */
+    public static String moduleFolder(String objectFqn)
     {
         if (objectFqn == null || objectFqn.isEmpty())
         {

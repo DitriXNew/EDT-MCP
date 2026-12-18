@@ -102,11 +102,17 @@ final class DeleteRefactoring
             if (problems.blocksDelete())
             {
                 putRefactoringProblems(result, problems)
-                    .put(McpKeys.MESSAGE, DeleteRefactoringReport.forcedResultMessage(problems) + exportLag);
+                    .put(McpKeys.MESSAGE, DeleteRefactoringReport.forcedResultMessage(problems)
+                        + DeleteRefactoringReport.bslScanNote(problems, true) + exportLag);
             }
             else
             {
-                result.put(McpKeys.MESSAGE, "Delete refactoring completed successfully." + exportLag); //$NON-NLS-1$
+                if (problems.bslScanIncomplete)
+                {
+                    result.put(DeleteProblems.KEY_BSL_SCAN_COMPLETE, false);
+                }
+                result.put(McpKeys.MESSAGE, "Delete refactoring completed successfully." //$NON-NLS-1$
+                    + DeleteRefactoringReport.bslScanNote(problems, true) + exportLag);
             }
             return result.toJson();
         }

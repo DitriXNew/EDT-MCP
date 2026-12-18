@@ -52,8 +52,11 @@ from harness import (
     tree_snapshot,
     settle_or_fail,
     wait_for_project_ready,
+    wait_for_named_projects_ready,
     e2e_test,
     PROJECT,
+    TESTS_PROJECT,
+    EXT_OBJECTS_PROJECT,
 )
 
 
@@ -84,12 +87,17 @@ def test_confirm_deletes_top_object_gone_from_model_and_disk():
     settle_or_fail("this delete (its Configuration.mdo export is asserted below)")
     assert_contains(_list_commonmodules(), "Calc", "baseline: CommonModule.Calc must exist")
 
-    r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True})
-    assert_ok(r, "delete CommonModule.Calc (confirm=true)")
+    # The extension's tests_SampleTests calls Calc.Add, a BSL caller that blocks without force (#1371).
+    r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True,
+                                 "force": True})
+    assert_ok(r, "delete CommonModule.Calc (confirm=true, force=true)")
     assert r.structured is not None, "a JSON tool must return structuredContent"
     assert r.structured.get("action") == "executed", \
         "confirm=true must take the execute branch (action=executed): %r" % (r.structured,)
     assert r.structured.get("fqn") == "CommonModule.Calc", "must echo the target fqn"
+    callers = [row.get("referencingObject") for row in r.structured.get("blockingReferences") or []]
+    assert TESTS_PROJECT + "/CommonModules/tests_SampleTests/Module.bsl" in callers, \
+        "the extension's BSL caller is reported as left dangling: %r" % (r.structured,)
 
     # The two files are asserted DIFFERENTLY, and the difference is the whole point of #408.
     #
@@ -1551,6 +1559,69 @@ def test_force_deletes_referenced_object_leaving_dangling_reference():
     assert_contains(after, "| Catalog ", "the referencing Catalog.Catalog must survive a forced delete")
     poll_disk_path_gone("src/Catalogs/%s/%s.mdo" % (cat, cat),
                         ctx="a forced delete must remove the object's own .mdo from disk")
+
+
+def _preview_until_caller(fqn, caller, timeout=60):
+    """Preview until `caller` is listed: a freshly written caller reaches the index asynchronously."""
+    deadline = time.monotonic() + timeout
+    while True:
+        r = call("delete_metadata", {"projectName": PROJECT, "fqn": fqn})
+        assert_ok(r, "preview the delete of " + fqn)
+        rows = r.structured.get("blockingReferences") or []
+        if any(row.get("referencingObject") == caller for row in rows) or time.monotonic() > deadline:
+            return r, rows
+        time.sleep(2)
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_a_bsl_caller_is_previewed_blocks_the_delete_and_is_left_dangling_by_force():
+    """#1371: EDT's refactoring never rewrites nor reports a BSL caller, so the preview lists it from the
+    code index, a plain confirm is blocked, and force reports it as left dangling."""
+    callee, user = "E2EDelCallee1371", "E2EDelCaller1371"
+    callee_path = "CommonModules/%s/Module.bsl" % callee
+    caller = "CommonModules/%s/Module.bsl" % user
+    for name in (callee, user):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + name}),
+                  "create CommonModule." + name)
+    assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": callee_path, "mode": "replace",
+                                           "source": "Procedure Ping() Export\nEndProcedure\n\n"
+                                                     "Procedure Again() Export\n\t" + callee + ".Ping();\n"
+                                                     "EndProcedure\n"}),
+              "write the callee, which also calls itself")
+    assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": caller, "mode": "replace",
+                                           "source": "Procedure Use() Export\n\t" + callee + ".Ping();\n"
+                                                     "EndProcedure\n"}),
+              "write the caller")
+    wait_for_named_projects_ready({PROJECT, TESTS_PROJECT, EXT_OBJECTS_PROJECT}, ctx="#1371 caller")
+
+    for fqn in ("CommonModule." + callee, "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c." + callee):
+        preview, rows = _preview_until_caller(fqn, caller)
+        assert preview.structured.get("blocking") is True, \
+            "a BSL caller makes the preview blocking: %r" % (preview.structured,)
+        assert [(row.get("referencingObject"), row.get("reference"), row.get("line")) for row in rows] \
+            == [(caller, "BSL code", 2)], \
+            "exactly the caller is listed, with its line; the callee's own module is not: %r" % (rows,)
+    before = tree_snapshot()
+
+    blocked = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + callee, "confirm": True})
+    e = assert_error(blocked, "a confirm=true delete of a module BSL still calls must be blocked")
+    assert_error_quality(e, names=[callee], suggests=["reference", "force"],
+                         ctx="the block names the target and points at force=true")
+    assert blocked.structured.get("action") == "blocked", "%r" % (blocked.structured,)
+    assert blocked.structured.get("blockingReferencesCount") == 1, "%r" % (blocked.structured,)
+    assert_contains(_list_commonmodules(), "| " + callee + " ", "a blocked delete keeps the module")
+    assert_tree_unchanged(before, "a blocked delete must not touch the project on disk")
+
+    forced = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + callee,
+                                      "confirm": True, "force": True})
+    assert_ok(forced, "force-delete the still-called module")
+    assert forced.structured.get("action") == "executed", "%r" % (forced.structured,)
+    assert_contains(forced.structured.get("message", ""), "1 incoming reference(s) were left dangling",
+                    "force reports the caller as left dangling")
+    assert [row.get("referencingObject") for row in forced.structured.get("blockingReferences") or []] \
+        == [caller], "the dangling caller is listed: %r" % (forced.structured,)
+    assert_not_contains(_list_commonmodules(), "| " + callee + " ", "force removes the module")
+    assert_contains(_list_commonmodules(), "| " + user + " ", "the caller module itself is kept")
 
 
 @e2e_test(tool="delete_metadata", kind="write-metadata")
