@@ -237,7 +237,8 @@ public class MethodExtractorTest
         }
     }
 
-    @Test public void aMethodWithoutItsTerminatorInTheSavedTextIsStillReportedIncomplete()
+    // How the extractor consumes the host's flag; CoreSemanticHostTest proves the host sets it from real text.
+    @Test public void aSourceMethodTheHostMarksIncompleteIsSkippedWithItsReason()
     {
         Module module = (Module) parser.parse(new StringReader(ENGLISH_MARKERS)).getRootASTElement();
         var skipped = new java.util.ArrayList<String>();

@@ -461,4 +461,18 @@ public class CoreSemanticHostTest
         var clean = java.util.List.of("Procedure Clean() Export", "EndProcedure");
         assertNull(CoreSemanticHost.savedSourceMethods(com.ditrix.edt.mcp.server.utils.BslTestModules.parse(clean), clean));
     }
+
+    @Test public void savedSourceMethodsReportAMethodWithoutItsTerminatorIncompleteInBothDialects()
+    {
+        for (var lines : java.util.List.of(com.ditrix.edt.mcp.server.utils.BslTestModules.RUSSIAN_MARKERS,
+            com.ditrix.edt.mcp.server.utils.BslTestModules.ENGLISH_MARKERS)) {
+            // Line 46 closes the last method (45-46); without it the saved text never ends that method.
+            var cut = new java.util.ArrayList<>(lines.subList(0, 45));
+            var methods = CoreSemanticHost.savedSourceMethods(com.ditrix.edt.mcp.server.utils.BslTestModules.parse(cut), cut);
+            assertNotNull(methods);
+            assertEquals(java.util.List.of(true, true, true, true, false),
+                methods.stream().map(SemanticHost.SourceMethod::complete).toList());
+            assertEquals(45, methods.get(4).declarationLine());
+        }
+    }
 }
