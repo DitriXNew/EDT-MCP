@@ -247,6 +247,36 @@ public class OpenAiParallelEmbeddingTest {
         assertFalse(failure.getMessage().contains("secret"));
     }
 
+    @Test public void theRetryOfAFailedCallResendsOnlyTheBatchesThatFailed() throws Exception {
+        // t2 fails past its bulk retries; the caller then retries the whole call, as indexing does.
+        var t2Failures = new AtomicInteger(OpenAiEmbeddingProvider.BULK_RETRIES + 1);
+        var othersAnswered = new CountDownLatch(3);
+        var holder = new AtomicReference<Stub>();
+        var sent = new java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>();
+        var stub = stub((input, exchange) -> {
+            input.forEach(text -> sent.computeIfAbsent(text, t -> new AtomicInteger()).incrementAndGet());
+            if (input.contains("d:t2") && t2Failures.getAndDecrement() > 0) {
+                holder.get().await(othersAnswered);
+                status(exchange, 503, null);
+                return;
+            }
+            ok(input.stream().map(text -> text.substring(2)).toList(), exchange);
+            othersAnswered.countDown();
+        });
+        holder.set(stub);
+        var provider = provider(stub, 1, HttpClient.newHttpClient(), millis -> { }, 4);
+        var texts = texts(4);
+
+        var failure = assertThrows(IOException.class, () -> provider.embed(texts, EmbeddingProvider.Role.DOCUMENT));
+        assertEquals("Embedding endpoint HTTP 503", failure.getMessage());
+        var vectors = provider.embed(texts, EmbeddingProvider.Role.DOCUMENT);
+
+        assertEquals(4, vectors.size());
+        for (int i = 0; i < 4; i++) { assertEquals("vector " + i, i, vectors.get(i)[0] * Math.sqrt(i * i + 1), 1e-5); }
+        for (String done : List.of("d:t0", "d:t1", "d:t3")) { assertEquals(done + " is sent once", 1, sent.get(done).get()); }
+        assertEquals(OpenAiEmbeddingProvider.BULK_RETRIES + 2, sent.get("d:t2").get());
+    }
+
     @Test public void retryAfterPausesNewRequestsAndThrottlingHalvesConcurrency() throws Exception {
         var first = new AtomicBoolean(true);
         var stub = stub((input, exchange) -> {

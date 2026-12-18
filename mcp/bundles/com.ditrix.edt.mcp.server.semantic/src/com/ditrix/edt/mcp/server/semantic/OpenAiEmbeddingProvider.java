@@ -140,6 +140,9 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
     private record Retry(IOException failure, long retryAfter, boolean throttled) { }
     private record Outcome(List<float[]> vectors, Retry retry) { }
 
+    /** The answered batches of the last bulk call that failed, by their texts: a retry of that call reuses them. */
+    private final Map<List<String>, List<float[]>> salvaged = new java.util.HashMap<>();
+
     // The calling thread coordinates: it keeps up to the adaptive limit of requests in flight on the
     // client's own async machinery, so no thread is created and a stop cancels every request.
     private List<float[]> parallelEmbed(List<String> texts) throws IOException {
@@ -147,11 +150,15 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         var vectors = new ArrayList<List<float[]>>(java.util.Collections.<List<float[]>>nCopies(count, null));
         int[] attempts = new int[count];
         var waiting = new java.util.ArrayDeque<Integer>();
-        for (int i = 0; i < count; i++) { waiting.add(i); }
+        int done = 0;
+        for (int i = 0; i < count; i++) {
+            var reused = takeSalvaged(batchOf(texts, i));
+            if (reused != null) { vectors.set(i, reused); done++; } else { waiting.add(i); }
+        }
         var inFlight = new java.util.HashMap<Integer, Call>();
         var completed = new java.util.concurrent.LinkedBlockingQueue<Call>();
-        int done = 0;
         long resumeAt = 0;
+        boolean finished = false;
         try {
             while (done < count) {
                 checkCancelled();
@@ -173,7 +180,7 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
                 }
                 while (!waiting.isEmpty() && inFlight.size() < concurrencyLimit()) {
                     int index = waiting.poll();
-                    inFlight.put(index, start(index, texts.subList(index * batch, Math.min(texts.size(), (index + 1) * batch)), completed));
+                    inFlight.put(index, start(index, batchOf(texts, index), completed));
                 }
                 if (done == count) { break; }
                 var call = completed.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -184,14 +191,34 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
                     if (until == 0) { done++; } else { resumeAt = resumeAt == 0 || until - resumeAt > 0 ? until : resumeAt; }
                 }
             }
+            finished = true;
         } catch (InterruptedException e) {
             throw interrupted();
         } finally {
             for (var call : inFlight.values()) { call.future.cancel(true); }
+            if (!finished) { salvage(texts, vectors); }
         }
         var result = new ArrayList<float[]>(texts.size());
         for (var part : vectors) { result.addAll(part); }
         return result;
+    }
+
+    private List<String> batchOf(List<String> texts, int index) {
+        return texts.subList(index * batch, Math.min(texts.size(), (index + 1) * batch));
+    }
+
+    private List<float[]> takeSalvaged(List<String> texts) {
+        synchronized (salvaged) { return salvaged.remove(texts); }
+    }
+
+    /** Keeps the answered batches of a failed call, replacing those of an earlier one. */
+    private void salvage(List<String> texts, List<List<float[]>> vectors) {
+        synchronized (salvaged) {
+            salvaged.clear();
+            for (int i = 0; i < vectors.size(); i++) {
+                if (vectors.get(i) != null) { salvaged.put(List.copyOf(batchOf(texts, i)), vectors.get(i)); }
+            }
+        }
     }
 
     /**
