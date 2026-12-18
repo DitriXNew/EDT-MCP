@@ -201,6 +201,8 @@ public class MutationBoundaryRatchetTest
             "Removes uncertainty after observing clone commit evidence.")), //$NON-NLS-1$
         Map.entry("utils/EdtDialogs.java", new MarkerOwner(1, //$NON-NLS-1$
             "Independent dialog commit evidence, outside the capped tool paths.")), //$NON-NLS-1$
+        Map.entry("tools/launch/LaunchJobs.java", new MarkerOwner(2, //$NON-NLS-1$
+            "Launch job (#1080): a lost job record and a dispatch that threw after EDT may have the launch.")), //$NON-NLS-1$
         Map.entry("utils/LanguageToolJobs.java", new MarkerOwner(2, //$NON-NLS-1$
             "LanguageTool job (#1080): a lost job record and the call that failed after entry.")), //$NON-NLS-1$
         Map.entry("utils/ImportJobAnswers.java", new MarkerOwner(3, //$NON-NLS-1$

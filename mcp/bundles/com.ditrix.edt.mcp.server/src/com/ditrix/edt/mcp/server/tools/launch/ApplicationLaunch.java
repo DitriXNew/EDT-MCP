@@ -84,7 +84,9 @@ final class ApplicationLaunch
             boolean watch = LaunchDialogReport.dialogWatchNeeded(options.updateBeforeLaunch(), false, projectName, applicationId);
             LaunchOperation dispatchOperation = operation;
             operation = null;
-            return NamedClientLaunch.dispatchClient(dispatchOperation, applied.config, false, options, watch,
+            return NamedClientLaunch.dispatchClient(dispatchOperation, new LaunchJobs.Lease(projectName,
+                applicationId, () -> LaunchLifecycleUtils.tryLaunchOperation(projectName, applicationId)),
+                applied.config, false, options, watch,
                 () -> target.success(config, configName, trackedId, options, applied.config));
         }
         catch (Exception e)

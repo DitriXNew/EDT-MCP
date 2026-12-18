@@ -64,7 +64,8 @@ final class LaunchRequest
     /** Caller choices shared by both addressing modes, validated before either can stop a session. */
     record LaunchOptions(boolean updateBeforeLaunch, boolean restartIfRunning,
         ExternalInfobaseChangesPolicy policy, StandaloneServerPortConflictPolicy portPolicy,
-        LaunchOverrides overrides, LaunchOverrides.Prepared prepared, String mode, WindowRequest windowRequest)
+        LaunchOverrides overrides, LaunchOverrides.Prepared prepared, String mode, WindowRequest windowRequest,
+        int waitSeconds)
     {
     }
 
