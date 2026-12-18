@@ -235,6 +235,75 @@ public class FanOutTest
         return Json.compact(response);
     }
 
+    /** A current plugin's plain-text answer: the whole payload as text AND as structuredContent. */
+    private static String asPlainTextJsonWithStructured(String backend)
+    {
+        JsonObject response = Json.parseObject(backend);
+        JsonObject result = response.getAsJsonObject("result"); //$NON-NLS-1$
+        JsonObject payload = Json.obj(result, "structuredContent"); //$NON-NLS-1$
+        result.add(McpWire.KEY_CONTENT, JsonRpc.textContent(Json.compact(payload)));
+        return Json.compact(response);
+    }
+
+    @Test
+    public void aPlainTextBackendThatKeepsStructuredContentGetsATextTableForMarkdown()
+    {
+        String backend = asPlainTextJsonWithStructured(listProjectsResponse(1, "Available")); //$NON-NLS-1$
+
+        JsonObject item = firstContentItemOf(Json.parseObject(merge(List.of(backend), 2, false)));
+
+        assertEquals("a direct markdown call in plain-text mode answers a text block", //$NON-NLS-1$
+            "text", Json.str(item, "type")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(Json.str(item, "text").contains("| Available |")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void aPlainTextBackendThatKeepsStructuredContentGetsThePayloadInBothChannels()
+    {
+        String backend = asPlainTextJsonWithStructured(listProjectsResponse(1, "Available")); //$NON-NLS-1$
+
+        JsonObject response = Json.parseObject(merge(List.of(backend), 2, true));
+
+        JsonObject structured = McpTestClient.structuredContent(response);
+        assertNotNull("a current plain-text backend keeps structuredContent", structured); //$NON-NLS-1$
+        assertEquals(List.of("Available"), projectNamesOf(response)); //$NON-NLS-1$
+        assertEquals("the text channel carries the same payload, not the table", //$NON-NLS-1$
+            Json.compact(structured), Json.compact(Json.parseObject(contentTextOf(response))));
+    }
+
+    @Test
+    public void aCutPlainTextPayloadStillMarksThePlainTextMode()
+    {
+        String[] many = new String[3000];
+        for (int i = 0; i < many.length; i++)
+        {
+            many[i] = "Project" + i + "x".repeat(40); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        JsonObject response = Json.parseObject(asPlainTextJsonWithStructured(listProjectsResponse(1, many)));
+        JsonObject text = firstContentItemOf(response);
+        // The plugin caps the text channel; structuredContent keeps the whole list.
+        text.addProperty("text", Json.str(text, "text").substring(0, 1000) //$NON-NLS-1$ //$NON-NLS-2$
+            + "\n\n---\n" + ProjectListing.TRUNCATION_MARKER + " This result exceeded the maximum output size"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        JsonObject item = firstContentItemOf(Json.parseObject(merge(List.of(Json.compact(response)), 2, false)));
+
+        assertEquals("text", Json.str(item, "type")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void aMarkdownDigestIsNotPlainTextMode()
+    {
+        // An ordinary structured answer whose text is a digest, and one whose Markdown is an embedded resource,
+        // keep the resource shape for a markdown caller.
+        String digest = listProjectsResponse(1, "Available"); //$NON-NLS-1$
+        JsonObject response = Json.parseObject(digest);
+        response.getAsJsonObject("result").add(McpWire.KEY_CONTENT, JsonRpc.textContent("1 project")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        JsonObject item = firstContentItemOf(Json.parseObject(merge(List.of(Json.compact(response)), 2, false)));
+
+        assertEquals("resource", Json.str(item, "type")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     // ---- merging 2 valid responses ----
 
     @Test

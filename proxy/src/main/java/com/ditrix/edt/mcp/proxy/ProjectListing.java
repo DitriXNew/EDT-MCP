@@ -227,10 +227,24 @@ final class ProjectListing
      */
     boolean truncated()
     {
-        if (result == null || payload != null)
-        {
-            return false;
-        }
+        return result != null && payload == null && textChannelCarries(true);
+    }
+
+    /**
+     * Whether the backend put the machine payload in the TEXT channel, whole or cut by its output cap - what its
+     * plain-text mode does, with or without {@code structuredContent} beside it. A digest or a Markdown table there
+     * is not the payload.
+     *
+     * @return {@code true} when a content text block carries the payload
+     */
+    boolean payloadInText()
+    {
+        return result != null && textChannelCarries(false);
+    }
+
+    /** Whether a content text block is the machine payload: one that parses, unless only a cut one is asked for. */
+    private boolean textChannelCarries(boolean cutOnly)
+    {
         JsonElement content = result.get(McpWire.KEY_CONTENT);
         if (content == null || !content.isJsonArray())
         {
@@ -238,25 +252,24 @@ final class ProjectListing
         }
         for (JsonElement item : content.getAsJsonArray())
         {
-            if (!item.isJsonObject())
-            {
-                continue;
-            }
-            String text = Json.str(item.getAsJsonObject(), McpWire.KEY_TEXT);
-            if (text == null)
-            {
-                continue;
-            }
-            // Both halves are required: the machine envelope's opening AND the plugin's own
-            // truncation marker. Text that merely fails to parse is not evidence of a size cut.
-            String head = text.stripLeading();
-            if (head.startsWith("{") && head.contains("\"" + McpWire.KEY_PROJECTS + "\"") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                && text.contains(TRUNCATION_MARKER))
+            String text = item.isJsonObject() ? Json.str(item.getAsJsonObject(), McpWire.KEY_TEXT) : null;
+            if (text != null && (cutPayload(text) || !cutOnly && projectsArray(Json.parseObject(text)) != null))
             {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a text is the machine envelope cut by the plugin's output cap. Both halves are required: the envelope's
+     * opening AND the plugin's own truncation marker - text that merely fails to parse is not evidence of a cut.
+     */
+    private static boolean cutPayload(String text)
+    {
+        String head = text.stripLeading();
+        return head.startsWith("{") && head.contains("\"" + McpWire.KEY_PROJECTS + "\"") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            && text.contains(TRUNCATION_MARKER);
     }
 
     /**

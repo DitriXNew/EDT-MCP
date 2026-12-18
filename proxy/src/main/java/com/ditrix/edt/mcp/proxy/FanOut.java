@@ -153,30 +153,26 @@ public final class FanOut
         // source, so a large table is not truncated mid-row like a transport-capped content markdown
         // would be) and capped, so a client reading `content` sees ALL backends - not just the first
         // envelope's.
-        // A backend queried with format=json answers with a JSON envelope, so its content SHAPE says
-        // nothing about how a markdown call would look. Mirror a DIRECT call instead: markdown is an
-        // embedded text/markdown resource, unless the backend runs in plain-text mode (Cursor), which
-        // a direct call would also deliver as a text block.
-        boolean plainText = isPlainTextEnvelope(result);
+        // Mirror a DIRECT call of the donor: in plain-text mode (the Cursor compatibility setting) Markdown is a
+        // text block and the JSON payload travels as text, otherwise Markdown is an embedded resource.
+        boolean plainText = ProjectListing.ofResult(result).payloadInText();
         // A client that opted out of structuredContent gets the machine payload as TEXT (what a
-        // direct call gives it), not the structured field it declared it cannot accept.
-        // A backend in plain-text mode (the Cursor compatibility setting) never sends
-        // structuredContent: a direct format=json call there returns the machine payload AS TEXT. The
-        // proxy mirrors what that backend would have answered, so it must not invent the field here
-        // either - the same reason the Markdown path already follows the donor's shape.
-        boolean structuredJson = jsonFormat && allowStructuredContent && !plainText;
+        // direct call gives it), not the structured field it declared it cannot accept. A plain-text
+        // backend that sent no structuredContent (an older plugin) is not given one either.
+        boolean structuredJson = jsonFormat && allowStructuredContent
+            && !(plainText && Json.obj(result, McpWire.KEY_STRUCTURED_CONTENT) == null);
         String warningText = warnings.isEmpty() ? ""
             : "**Warning: partial project list.**\n\n- " + String.join("\n- ", warnings) + "\n\n";
         JsonObject payload = machinePayload(Json.obj(result, McpWire.KEY_STRUCTURED_CONTENT), mergedProjects, warnings);
-        if (structuredJson && !plainTextSession)
+        if (structuredJson && !plainText && !plainTextSession)
         {
             rebuildContent(result, capMarkdown(warningText + renderProjectsTable(mergedProjects), true));
         }
         else if (jsonFormat)
         {
-            // Opted out: the machine payload as text - the table would be rendered only to be thrown
-            // away, and its "read the full list from structuredContent" hint would name a field this
-            // response deliberately omits.
+            // The machine payload as text: for a client that opted out, the table would be rendered only to
+            // be thrown away and its "read the full list from structuredContent" hint would name an omitted
+            // field; in plain-text mode the text channel carries the payload itself.
             result.add(McpWire.KEY_CONTENT, JsonRpc.payloadAsText(payload));
         }
         else
@@ -396,20 +392,6 @@ public final class FanOut
     private static String edtCell(JsonObject p)
     {
         return p.has(KEY_EDT_PROJECT) ? boolCell(p, KEY_EDT_PROJECT) : "-"; //$NON-NLS-1$
-    }
-
-    /**
-     * Whether this backend answered in PLAIN-TEXT mode: it carries no {@code structuredContent} yet a
-     * machine project list was recoverable from its content text. A direct markdown call to such a
-     * backend also returns a text block, so the merged markdown must keep that shape.
-     *
-     * @param result the donating backend's {@code result} object
-     * @return {@code true} when the backend runs in plain-text mode
-     */
-    private static boolean isPlainTextEnvelope(JsonObject result)
-    {
-        return Json.obj(result, McpWire.KEY_STRUCTURED_CONTENT) == null
-            && ProjectListing.ofResult(result).projects() != null;
     }
 
     /** A one-item {@code content} array carrying {@code markdown} as an embedded {@code text/markdown} resource. */
