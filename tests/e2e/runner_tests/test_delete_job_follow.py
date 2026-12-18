@@ -1,0 +1,60 @@
+"""A confirmed delete_metadata runs as a job (#1080): call() hands back its final answer unless the test sets waitSeconds."""
+import importlib.util
+import json
+import os
+import unittest
+from unittest import mock
+
+SPEC = importlib.util.spec_from_file_location(
+    "delete_job_harness", os.path.join(os.path.dirname(os.path.dirname(__file__)), "harness.py"))
+H = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(H)
+ID = "delete-job-test-id"
+PENDING = {"success": True, "jobId": ID, "status": "running", "cancellable": False, "deleteCommitted": False,
+           "message": "delete_metadata is running as job " + ID}
+DONE = {"success": True, "action": "executed", "fqn": "Catalog.C"}
+
+
+def raw(structured, is_error=False):
+    result = {"content": [{"type": "text", "text": json.dumps(structured)}], "structuredContent": structured}
+    if is_error:
+        result["isError"] = True
+    return {"result": result}
+
+
+def status(state, tail=""):
+    return {"result": {"content": [{"type": "text", "text":
+        "# Background job: %s\n\n| jobId | %s |\n%s" % (state, ID, tail)}]}}
+
+
+class DeleteJobFollowTest(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(H, "_validate_tool_output")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_pending_confirm_is_followed_to_its_final_answer(self):
+        replies = [raw(PENDING), status("running"), status("done", "\n## Result\n\n" + json.dumps(DONE))]
+        with mock.patch.object(H, "_post", side_effect=replies) as posts:
+            result = H.call("delete_metadata", {"projectName": "P", "fqn": "Catalog.C", "confirm": True})
+        self.assertFalse(result.is_error)
+        self.assertEqual(DONE, result.structured)
+        self.assertEqual(["delete_metadata", "get_job_status", "get_job_status"],
+                         [item.args[1]["name"] for item in posts.call_args_list])
+
+    def test_a_call_with_its_own_wait_seconds_gets_the_pending_answer(self):
+        with mock.patch.object(H, "_post", return_value=raw(PENDING)) as posts:
+            result = H.call("delete_metadata", {"projectName": "P", "fqn": "Catalog.C", "confirm": True,
+                                                "waitSeconds": 0})
+        self.assertEqual(PENDING, result.structured)
+        self.assertEqual(1, posts.call_count)
+
+    def test_an_inline_answer_is_returned_unchanged(self):
+        with mock.patch.object(H, "_post", return_value=raw(DONE)) as posts:
+            result = H.call("delete_metadata", {"projectName": "P", "fqn": "Catalog.C", "confirm": True})
+        self.assertEqual(DONE, result.structured)
+        self.assertEqual(1, posts.call_count)
+
+
+if __name__ == "__main__":
+    unittest.main()

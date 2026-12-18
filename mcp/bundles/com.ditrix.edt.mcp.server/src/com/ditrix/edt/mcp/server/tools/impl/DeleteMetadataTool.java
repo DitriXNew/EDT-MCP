@@ -12,6 +12,7 @@ import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataDeadline;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataPolicy;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataService;
@@ -39,6 +40,18 @@ import com.google.gson.JsonParser;
 public class DeleteMetadataTool extends DeleteMetadataService
 {
     public static final String NAME = DeleteMetadataService.TOOL_NAME;
+
+    /** Output key: the background job's id. */
+    static final String KEY_JOB_ID = "jobId"; //$NON-NLS-1$
+
+    /** Output key: the background job's status on the pending branch. */
+    static final String KEY_STATUS = "status"; //$NON-NLS-1$
+
+    /** Output key of an unfinished confirmed delete: whether it committed to the model. */
+    static final String KEY_DELETE_COMMITTED = "deleteCommitted"; //$NON-NLS-1$
+
+    /** Output key of an unfinished confirmed delete: whether cancel_job still stops it. */
+    static final String KEY_CANCELLABLE = "cancellable"; //$NON-NLS-1$
 
     public DeleteMetadataTool()
     {
@@ -97,8 +110,9 @@ public class DeleteMetadataTool extends DeleteMetadataService
             + "button's command, an XDTO type) are left broken - re-check with " //$NON-NLS-1$
             + "get_metadata_details (find_references takes TOP-level FQNs only, not these members). " //$NON-NLS-1$
             + "Pass exactly one of fqn or operations: operations deletes members of one form atomically; " //$NON-NLS-1$
-            + "preview the complete batch before confirming. With waitForReadySeconds the call may return a " //$NON-NLS-1$
-            + "jobId: poll get_job_status and do not repeat the delete while it runs. Parameters and examples: " //$NON-NLS-1$
+            + "preview the complete batch before confirming. confirm=true (or waitForReadySeconds) returns a jobId " //$NON-NLS-1$
+            + "when not finished within waitSeconds: poll get_job_status; never repeat the delete while it runs. " //$NON-NLS-1$
+            + "Parameters and examples: " //$NON-NLS-1$
             + "get_tool_guide('delete_metadata')."; //$NON-NLS-1$
     }
 
@@ -132,9 +146,9 @@ public class DeleteMetadataTool extends DeleteMetadataService
                 "Optional: wait up to this many seconds (0.." + MetadataCascadeBudget.MAX_READY_WAIT_SECONDS //$NON-NLS-1$
                 + ") for the project to stop restarting/building before the delete, instead of refusing at once. " //$NON-NLS-1$
                 + "Positive runs the call as a background job (see waitSeconds); still not ready then: refused, " //$NON-NLS-1$
-                + "nothing changed. Default 0 = synchronous.") //$NON-NLS-1$
+                + "nothing changed. Default 0 = no wait.") //$NON-NLS-1$
             .integerProperty(KEY_WAIT_SECONDS,
-                "Only with waitForReadySeconds > 0: how long this call waits for the job (0.." //$NON-NLS-1$
+                "Only with confirm=true or waitForReadySeconds > 0: how long this call waits for the job (0.." //$NON-NLS-1$
                 + WriteReadinessWait.MAX_WAIT_SECONDS + ", default " + WriteReadinessWait.DEFAULT_WAIT_SECONDS //$NON-NLS-1$
                 + "). Finished in time: the final answer; otherwise jobId to poll with get_job_status.", 0, WriteReadinessWait.MAX_WAIT_SECONDS) //$NON-NLS-1$
             .integerProperty(KEY_TIMEOUT,
@@ -167,6 +181,50 @@ public class DeleteMetadataTool extends DeleteMetadataService
     protected boolean reportsWrittenObjectMarkers(Map<String, String> params)
     {
         return params.containsKey(MetadataDeleteBatch.OPERATIONS);
+    }
+
+    /** A confirmed delete always runs as a job (#1080), so its call answers within waitSeconds; a preview inline. */
+    @Override
+    protected boolean jobModeRequested(Map<String, String> params)
+    {
+        return super.jobModeRequested(params) || writePolicy().jobByDefault(params);
+    }
+
+    /** The pending answer of a confirmed delete: whether it can still be cancelled and whether it committed. */
+    @Override
+    protected String jobPendingAnswer(Map<String, String> params, String jobId, String status, WriteJobStage stage)
+    {
+        if (!writePolicy().mutatingCall(params))
+        {
+            return null;
+        }
+        String state = switch (stage)
+        {
+            case NOT_HANDED_OFF -> "accepted, nothing is deleted yet; cancel_job stops it before the delete starts."; //$NON-NLS-1$
+            case HANDED_OFF -> "the delete has started (consent where EDT asks for it, then EDT's delete) and can " //$NON-NLS-1$
+                + "no longer be cancelled; no commit is recorded yet, and it may still commit or be refused."; //$NON-NLS-1$
+            case COMMITTED -> "the delete committed to the model; the job is finishing the disk export and checks."; //$NON-NLS-1$
+            case NOT_COMMITTED -> "the delete ended without a recorded commit; the job is finishing its answer."; //$NON-NLS-1$
+        };
+        return ToolResult.success().put(KEY_JOB_ID, jobId).put(KEY_STATUS, status)
+            .put(KEY_DELETE_COMMITTED, stage == WriteJobStage.COMMITTED)
+            .put(KEY_CANCELLABLE, stage == WriteJobStage.NOT_HANDED_OFF)
+            .put(McpKeys.MESSAGE, NAME + " is running as job " + jobId + ": " + state //$NON-NLS-1$ //$NON-NLS-2$
+                + " Poll get_job_status with this jobId for the final answer; do not repeat the delete while it runs.") //$NON-NLS-1$
+            .toJson();
+    }
+
+    /** The progress get_job_status shows while a confirmed delete runs. */
+    @Override
+    protected String jobStageNote(WriteJobStage stage)
+    {
+        return switch (stage)
+        {
+            case HANDED_OFF -> "The delete started and can no longer be cancelled; no commit is recorded yet."; //$NON-NLS-1$
+            case COMMITTED -> "The delete committed to the model; finishing the disk export and checks."; //$NON-NLS-1$
+            case NOT_COMMITTED -> "The delete ended without a recorded commit; finishing the answer."; //$NON-NLS-1$
+            case NOT_HANDED_OFF -> null;
+        };
     }
 
     /** The readiness deadline plus every phase a synchronous delete with this bound may take (#582). */
@@ -214,9 +272,13 @@ public class DeleteMetadataTool extends DeleteMetadataService
     {
         return WrittenObjectMarkers.declareOutput(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the request succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("jobId", "Background job of a waitForReadySeconds call; poll get_job_status") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("status", "Job status when the call returned before the job ended ('running'): " //$NON-NLS-1$ //$NON-NLS-2$
-                + "accepted, nothing reported changed yet") //$NON-NLS-1$
+            .stringProperty(KEY_JOB_ID, "Background job of a confirm=true or waitForReadySeconds call; poll " //$NON-NLS-1$
+                + "get_job_status") //$NON-NLS-1$
+            .stringProperty(KEY_STATUS, "Job status when the call returned before the job ended ('running')") //$NON-NLS-1$
+            .booleanProperty(KEY_DELETE_COMMITTED, "Unfinished confirm=true job: true once the delete committed to " //$NON-NLS-1$
+                + "the model; false while no commit is recorded (it may still commit, see message)") //$NON-NLS-1$
+            .booleanProperty(KEY_CANCELLABLE, "Unfinished confirm=true job: whether cancel_job still stops it " //$NON-NLS-1$
+                + "before the delete starts") //$NON-NLS-1$
             .stringProperty("blockingJobId", "A refused waitForReadySeconds call: the other job that holds the " //$NON-NLS-1$ //$NON-NLS-2$
                 + "project (not this call's job; repeat this call after it ends)") //$NON-NLS-1$
             .stringProperty(McpKeys.ACTION, "Either 'preview', 'executed' or 'blocked'") //$NON-NLS-1$

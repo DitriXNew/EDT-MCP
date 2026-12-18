@@ -22,7 +22,7 @@ Every mode additionally matches **already-terminated launches that still linger 
 - **all** (boolean, default false) — terminate every live EDT launch; needs confirm.
 - **confirm** (boolean, default false) — must be true when all=true.
 - **force** (boolean, default false) — see Force escalation below; ignored for Attach.
-- **timeout** (integer, seconds; alias `timeoutSeconds`) — polite-wait window per launch, clamped to [1, 120]. Default comes from EDT preferences (MCP Server -> Tools -> terminate_launch), factory default 10.
+- **timeout** (integer, seconds; alias `timeoutSeconds`) — polite-wait window per launch, clamped to [1, 120]. Default comes from EDT preferences (MCP Server -> Tools -> terminate_launch), factory default 10. With `all=true` the launches are handled one after another under ONE total bound for the call (just under the server's response deadline): a launch's wait is cut to what is left, and a live launch whose turn comes after the bound is reported `not_reached` (still running; nothing was sent to it). Repeating the same call is then safe: it acts only on launches still live and cleans up ones already terminated.
 - **includeAttach** (boolean, default true) — see Attach behaviour below.
 
 ## Attach behaviour
@@ -47,7 +47,7 @@ The response reports `Removed from registry: Yes/No` (single) or a `Removed from
 
 ## Result codes
 
-`terminated`, `force_terminated`, `detached`, `timeout`, `still_starting`, `already_terminated`, `error`. A `timeout` on a runtime launch suggests re-running with `force=true`.
+`terminated`, `force_terminated`, `detached`, `timeout`, `still_starting`, `already_terminated`, `error`, `not_reached` (all=true only). A `timeout` on a runtime launch suggests re-running with `force=true`.
 
 ## Examples
 

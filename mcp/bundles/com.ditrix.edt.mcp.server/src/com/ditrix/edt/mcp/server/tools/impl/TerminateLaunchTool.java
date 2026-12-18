@@ -31,7 +31,9 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
+import com.ditrix.edt.mcp.server.utils.ServerTiming;
 import com.ditrix.edt.mcp.server.utils.StartingLaunches;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 
 /**
  * Terminates 1C launches started from this EDT instance. The set of
@@ -83,6 +85,13 @@ public class TerminateLaunchTool implements IMcpTool
     private static final String R_ALREADY_TERMINATED = "already_terminated"; //$NON-NLS-1$
     private static final String R_ERROR = "error"; //$NON-NLS-1$
     private static final String R_STILL_STARTING = "still_starting"; //$NON-NLS-1$
+    private static final String R_NOT_REACHED = "not_reached"; //$NON-NLS-1$
+
+    /**
+     * The one bound of an all=true call over every launch: the shared tool wait less the answer's slack. A launch
+     * whose turn comes after it is reported as still running, with nothing sent to it.
+     */
+    static final long ALL_TOTAL_BOUND_MS = ServerTiming.MAX_TOOL_WAIT_SECONDS * 1000L - ToolWaitBudget.PHASE_SLACK_MS;
 
     /** Input key: deprecated alias of the 'timeout' wait window in seconds. */
     private static final String KEY_TIMEOUT_SECONDS = "timeoutSeconds"; //$NON-NLS-1$
@@ -135,7 +144,8 @@ public class TerminateLaunchTool implements IMcpTool
                     + "may lose unsaved 1C state. Also required to abort a launch EDT is still " //$NON-NLS-1$
                     + "starting (refused otherwise). Default false. Ignored for Attach.") //$NON-NLS-1$
             .integerProperty(R_TIMEOUT,
-                "Polite-wait window per launch in seconds, clamped to [1, 120]. " //$NON-NLS-1$
+                "Polite-wait window per launch in seconds, clamped to [1, 120]; all=true also stops at one " //$NON-NLS-1$
+                    + "total bound, reporting the launches left as not_reached. " //$NON-NLS-1$
                     + "Default from EDT preferences (factory default 10).") //$NON-NLS-1$
             .integerProperty(KEY_TIMEOUT_SECONDS,
                 "Deprecated alias of 'timeout' (kept for backward compatibility).") //$NON-NLS-1$
@@ -263,13 +273,8 @@ public class TerminateLaunchTool implements IMcpTool
                     includeAttach);
             }
 
-            // For all=true with confirmation, additionally guard the count threshold —
-            // not strictly required, but useful evidence in the response.
-            List<TerminationResult> results = new ArrayList<>();
-            for (ILaunch launch : targets)
-            {
-                results.add(terminateOne(launchManager, launch, timeoutSeconds, force));
-            }
+            List<TerminationResult> results = terminateTargets(launchManager, targets,
+                timeoutSeconds * 1000L, force, all ? ALL_TOTAL_BOUND_MS : 0L);
 
             return renderResults(results, configName, projectName, applicationId, all,
                 includeAttach);
@@ -567,13 +572,64 @@ public class TerminateLaunchTool implements IMcpTool
     }
 
     /**
+     * Terminates {@code targets} one after another, each waiting up to {@code timeoutMs}. A positive
+     * {@code totalBoundMs} bounds the whole loop (all=true): a launch's wait is cut to what is left of it, and a live
+     * launch whose turn comes after it is reported {@code not_reached} with nothing sent to it.
+     *
+     * @param launchManager the launch manager, for evicting ended launches
+     * @param targets the selected launches, in order
+     * @param timeoutMs the per-launch polite wait
+     * @param force whether to escalate an unfinished polite termination
+     * @param totalBoundMs the bound of the whole loop, or {@code 0} for none (a single launch)
+     * @return one result per target, in order
+     */
+    static List<TerminationResult> terminateTargets(ILaunchManager launchManager, List<ILaunch> targets,
+            long timeoutMs, boolean force, long totalBoundMs)
+    {
+        long deadline = System.nanoTime() + totalBoundMs * 1_000_000L;
+        List<TerminationResult> results = new ArrayList<>();
+        for (ILaunch launch : targets)
+        {
+            long waitMs = timeoutMs;
+            if (totalBoundMs > 0L)
+            {
+                long remainingMs = (deadline - System.nanoTime()) / 1_000_000L;
+                waitMs = Math.min(timeoutMs, remainingMs - (force ? FORCE_GRACE_MS : 0L));
+                if (waitMs <= 0L && !launch.isTerminated())
+                {
+                    results.add(notReached(launch, totalBoundMs));
+                    continue;
+                }
+            }
+            TerminationResult result = terminateOne(launchManager, launch, Math.max(1L, waitMs), force);
+            if (waitMs < timeoutMs && R_TIMEOUT.equals(result.code))
+            {
+                result.note = (result.note == null ? "" : result.note + " ") //$NON-NLS-1$ //$NON-NLS-2$
+                    + "Its wait was cut short by the call's total bound."; //$NON-NLS-1$
+            }
+            results.add(result);
+        }
+        return results;
+    }
+
+    /** A live launch the total bound left no time for: nothing was sent to it. */
+    private static TerminationResult notReached(ILaunch launch, long totalBoundMs)
+    {
+        TerminationResult result = new TerminationResult(launch);
+        result.code = R_NOT_REACHED;
+        result.note = "Still running: the call's total bound of " + totalBoundMs / 1000L //$NON-NLS-1$
+            + " s was reached before its turn, so nothing was sent to it."; //$NON-NLS-1$
+        return result;
+    }
+
+    /**
      * Terminates a single launch and reports the outcome. Attach launches are
      * disconnected via {@link IDisconnect}; runtime-client launches go through
      * {@link ILaunch#terminate()} with optional {@link IProcess#terminate()}
      * escalation on timeout.
      */
     private static TerminationResult terminateOne(ILaunchManager launchManager, ILaunch launch,
-            int timeoutSeconds, boolean force)
+            long waitMs, boolean force)
     {
         TerminationResult result = new TerminationResult(launch);
         if (launch.isTerminated())
@@ -603,7 +659,7 @@ public class TerminateLaunchTool implements IMcpTool
                 // terminated or disconnected — NOT that ILaunch.isTerminated() flips.
                 // Per Eclipse Debug Platform contract, disconnect leaves the debuggee
                 // running, so isTerminated may stay false indefinitely.
-                if (waitForAttachDone(launch, timeoutSeconds * 1000L))
+                if (waitForAttachDone(launch, waitMs))
                 {
                     result.code = R_DETACHED;
                 }
@@ -616,7 +672,7 @@ public class TerminateLaunchTool implements IMcpTool
             }
             else
             {
-                terminateRuntimeLaunch(launch, timeoutSeconds, force, result);
+                terminateRuntimeLaunch(launch, waitMs, force, result);
             }
         }
         catch (DebugException e)
@@ -680,6 +736,11 @@ public class TerminateLaunchTool implements IMcpTool
      */
     static boolean endEmptyLaunch(ILaunch launch, int timeoutSeconds, boolean force, TerminationResult result)
     {
+        return endEmptyLaunch(launch, timeoutSeconds * 1000L, force, result);
+    }
+
+    private static boolean endEmptyLaunch(ILaunch launch, long waitMs, boolean force, TerminationResult result)
+    {
         if (!LaunchSessionLookup.emptyLaunch(launch))
         {
             return false;
@@ -695,7 +756,7 @@ public class TerminateLaunchTool implements IMcpTool
             result.note = stillStartingNote(StartingLaunches.phase(launch));
             return true;
         }
-        switch (StartingLaunches.cancel(launch, result.applicationId, timeoutSeconds * 1000L))
+        switch (StartingLaunches.cancel(launch, result.applicationId, waitMs))
         {
             case REMOVED:
                 result.code = R_TERMINATED;
@@ -715,15 +776,15 @@ public class TerminateLaunchTool implements IMcpTool
         return true;
     }
 
-    private static void terminateRuntimeLaunch(ILaunch launch, int timeoutSeconds, boolean force,
+    private static void terminateRuntimeLaunch(ILaunch launch, long waitMs, boolean force,
             TerminationResult result) throws DebugException
     {
-        if (endEmptyLaunch(launch, timeoutSeconds, force, result))
+        if (endEmptyLaunch(launch, waitMs, force, result))
         {
             return;
         }
         launch.terminate();
-        if (LaunchTermination.waitForTerminated(launch, timeoutSeconds * 1000L))
+        if (LaunchTermination.waitForTerminated(launch, waitMs))
         {
             result.code = R_TERMINATED;
         }
@@ -929,7 +990,7 @@ public class TerminateLaunchTool implements IMcpTool
         return sb.toString();
     }
 
-    private static String renderResults(List<TerminationResult> results, String configName,
+    static String renderResults(List<TerminationResult> results, String configName,
             String projectName, String applicationId, boolean all, boolean includeAttach)
     {
         Counts counts = countResults(results);
@@ -941,7 +1002,8 @@ public class TerminateLaunchTool implements IMcpTool
         int removed = counts.removed;
         int staleCleaned = counts.staleCleaned;
 
-        boolean hasIssues = timedOut > 0 || errors > 0;
+        int notReached = counts.notReached;
+        boolean hasIssues = timedOut > 0 || errors > 0 || notReached > 0;
         StringBuilder sb = new StringBuilder();
         if (results.size() == 1 && !hasIssues)
         {
@@ -960,7 +1022,8 @@ public class TerminateLaunchTool implements IMcpTool
                 .append(", detached: ").append(detached) //$NON-NLS-1$
                 .append(", timeout: ").append(timedOut) //$NON-NLS-1$
                 .append(", already_terminated: ").append(alreadyTerminated) //$NON-NLS-1$
-                .append(", errors: ").append(errors).append(")\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                .append(", errors: ").append(errors) //$NON-NLS-1$
+                .append(notReached > 0 ? ", not_reached: " + notReached : "").append(")\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             sb.append("**Removed from registry:** ").append(removed).append('\n'); //$NON-NLS-1$
             if (alreadyTerminated > 0)
             {
@@ -983,6 +1046,13 @@ public class TerminateLaunchTool implements IMcpTool
             appendIssueSection(sb, "## Still Starting (not terminated)", results, R_STILL_STARTING); //$NON-NLS-1$
             appendIssueSection(sb, "## Timed Out", results, R_TIMEOUT); //$NON-NLS-1$
             appendIssueSection(sb, "## Errors", results, R_ERROR); //$NON-NLS-1$
+            appendIssueSection(sb, "## Not Reached (still running)", results, R_NOT_REACHED); //$NON-NLS-1$
+        }
+        if (notReached > 0)
+        {
+            sb.append("\n> The call's total bound was reached: launches under Not Reached are still running, and " //$NON-NLS-1$
+                + "nothing was sent to them. Repeating the same call is safe - it acts only on launches still " //$NON-NLS-1$
+                + "live and cleans up ones already terminated.\n"); //$NON-NLS-1$
         }
 
         if (detached > 0)
@@ -1006,6 +1076,7 @@ public class TerminateLaunchTool implements IMcpTool
         int alreadyTerminated;
         int removed;
         int staleCleaned;
+        int notReached;
     }
 
     private static Counts countResults(List<TerminationResult> results)
@@ -1032,6 +1103,9 @@ public class TerminateLaunchTool implements IMcpTool
                     break;
                 case R_ERROR:
                     c.errors++;
+                    break;
+                case R_NOT_REACHED:
+                    c.notReached++;
                     break;
                 case R_ALREADY_TERMINATED:
                     c.alreadyTerminated++;

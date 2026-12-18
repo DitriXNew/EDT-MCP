@@ -51,7 +51,8 @@ public final class DeleteMetadataPolicy implements MetadataWritePolicy
         String waitError = WriteReadinessWait.invalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
         if (waitError == null && params.containsKey(KEY_WAIT_SECONDS))
         {
-            waitError = WriteReadinessWait.waitSecondsInvalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+            waitError = WriteReadinessWait.waitSecondsInvalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS,
+                MetadataDeleteBatch.JOB_BY_DEFAULT_WHEN, mutatingCall(params));
         }
         if (waitError != null)
         {
@@ -66,6 +67,12 @@ public final class DeleteMetadataPolicy implements MetadataWritePolicy
         }
         return params.containsKey("atomic")
             ? ToolResult.error("atomic is only supported with operations. Omit atomic for a single fqn.").toJson() : null;
+    }
+
+    /** A confirmed delete runs as a background job even without a readiness wait (#1080); a preview stays inline. */
+    public boolean jobByDefault(Map<String, String> params)
+    {
+        return mutatingCall(params);
     }
 
     @Override

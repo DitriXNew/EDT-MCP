@@ -933,11 +933,22 @@ def call(tool, arguments):
         if building and len(_BUILDING_REFUSALS_SEEN) < _BUILDING_REFUSALS_CAP:
             _BUILDING_REFUSALS_SEEN.append(result.error_text())
         if not building or time.time() >= deadline:
+            if tool in JOB_BY_DEFAULT_TOOLS and "waitSeconds" not in arguments:
+                # The pending answer is validated as sent; the outcome recorded is the job's final one.
+                _validate_tool_output(tool, result)
+                result = follow_pending(result, tool)
+                _record_outcome(tool, arguments, result.is_error, result.structured)
+                return result
             _record_outcome(tool, arguments, result.is_error, result.structured)
             _validate_tool_output(tool, result)
             return result
         attempt += 1
         time.sleep(min(2 * attempt, 10))
+
+
+# A confirmed delete_metadata runs as a background job (#1080). A call that does not pass its own waitSeconds gets
+# the job's final answer, as a synchronous call did; a test of the pending answer itself passes waitSeconds.
+JOB_BY_DEFAULT_TOOLS = frozenset({"delete_metadata"})
 
 
 # ── Background-job answers: a long rename preview continues as a job (#803) ────────────

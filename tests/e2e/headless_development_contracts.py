@@ -71,7 +71,25 @@ def _ok(invoke, name, arguments):
         assert states.get(project) == "ready", "%s requires a ready project: %r" % (name, states)
     result = invoke(name, arguments)
     assert_ok(result, name + " on the unattended host\n" + failure_details(result))
+    _finished_job(invoke, name, result)
     return result
+
+
+def _finished_job(invoke, name, result):
+    """A confirmed delete that outlives waitSeconds answers with a jobId: poll it to a successful end."""
+    job = result.structured if isinstance(result.structured, dict) else {}
+    if job.get("status") != "running" or not job.get("jobId"):
+        return
+    for _ in range(20):
+        status = invoke("get_job_status", {"jobId": job["jobId"], "waitSeconds": 45})
+        assert_ok(status, name + " job on the unattended host\n" + failure_details(status))
+        if "# Background job: running" in status.text:
+            continue
+        assert "# Background job: done" in status.text and "\n## Result\n\n" in status.text, status.text
+        payload = json.loads(status.text.split("\n## Result\n\n", 1)[1])
+        assert payload.get("success") is True, name + " job failed on the unattended host: " + status.text
+        return
+    raise AssertionError(name + " job " + job["jobId"] + " did not end on the unattended host")
 
 
 def _root(project):
