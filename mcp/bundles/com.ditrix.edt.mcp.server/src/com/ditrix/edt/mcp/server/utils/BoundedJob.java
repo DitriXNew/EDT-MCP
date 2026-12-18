@@ -71,7 +71,8 @@ public final class BoundedJob
             this(timeoutMs, System::nanoTime);
         }
 
-        Deadline(long timeoutMs, LongSupplier nanoTime)
+        /** A deadline on a given clock, for owners whose callers inject time in tests. */
+        public Deadline(long timeoutMs, LongSupplier nanoTime)
         {
             this.nanoTime = nanoTime;
             endNanos = nanoTime.getAsLong() + TimeUnit.MILLISECONDS.toNanos(Math.max(1L, timeoutMs));

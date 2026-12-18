@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -28,6 +29,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
 import org.junit.Test;
@@ -41,8 +44,16 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationSett
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
+import com.ditrix.edt.mcp.server.utils.git.GitCheckoutJobs;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
+import com.ditrix.edt.mcp.server.utils.git.GitJobAnswer;
+import com.google.gson.JsonParser;
 
 /**
  * Tests for {@link CreateGitBranchTool}.
@@ -400,5 +411,111 @@ public class CreateGitBranchToolTest
             + " seconds; the branch was created, and its checkout may still be finishing - a " //$NON-NLS-1$
             + "set_branch_infobase detach of the repository's projects is refused until it ends.", warning); //$NON-NLS-1$
         assertFalse(warning, warning.contains("is not checked out")); //$NON-NLS-1$
+    }
+
+    private static final String FALLBACK_ANSWER = "{\"success\":true,\"branch\":\"feature/x\",\"checkedOut\":false}"; //$NON-NLS-1$
+
+    private static String startFallbackAttachJob(BackgroundJobs jobs, GitCheckoutJobs.Work work)
+    {
+        GitCheckoutJobs.Call call = CreateGitBranchTool.jobCall("CgbFallback", "feature/x", "HEAD", "app1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String pending = GitCheckoutJobs.run(new BackgroundJobAdmission(jobs, CreateGitBranchTool.NAME, "accepted"), //$NON-NLS-1$
+            call, "refreshing", 0, work, reason -> GitCheckoutJobs.nothingChanged(CreateGitBranchTool.NAME, reason)); //$NON-NLS-1$
+        return JsonParser.parseString(pending).getAsJsonObject().get(GitJobAnswer.KEY_JOB_ID).getAsString();
+    }
+
+    private static void awaitLatch(CountDownLatch latch) throws InterruptedException
+    {
+        assertTrue(latch.await(30, TimeUnit.SECONDS));
+    }
+
+    /** A checkout that never ran (lock busy, repository unresolved) leaves the job uncommitted: the attach commits it. */
+    @Test(timeout = 60_000)
+    public void aCancelDuringTheFallbackAttachIsRefusedAndTheJobReportsTheAttach() throws Exception
+    {
+        BackgroundJobs jobs = new BackgroundJobs(10, 2);
+        try
+        {
+            CountDownLatch attaching = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            AtomicInteger writes = new AtomicInteger();
+            String id = startFallbackAttachJob(jobs, steps -> CreateGitBranchTool.finishCommitted(true, steps,
+                "attaching", () -> { //$NON-NLS-1$
+                    attaching.countDown();
+                    try
+                    {
+                        release.await(30, TimeUnit.SECONDS);
+                    }
+                    catch (InterruptedException e)
+                    {
+                        Thread.currentThread().interrupt();
+                    }
+                    writes.incrementAndGet();
+                    return FALLBACK_ANSWER;
+                }));
+            awaitLatch(attaching);
+
+            assertEquals(CancellationOutcome.ALREADY_COMMITTED, jobs.cancel(id).getOutcome());
+            release.countDown();
+
+            JobSnapshot done = BackgroundJobPolling.await(jobs, id, 30);
+            assertEquals(BackgroundJobs.Status.DONE, done.getStatus());
+            assertEquals(FALLBACK_ANSWER, done.getResult());
+            assertEquals(1, writes.get());
+        }
+        finally
+        {
+            jobs.close();
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void aCancelBeforeTheFallbackAttachWinsAndNothingIsWritten() throws Exception
+    {
+        BackgroundJobs jobs = new BackgroundJobs(10, 2);
+        try
+        {
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch cancelled = new CountDownLatch(1);
+            CountDownLatch ended = new CountDownLatch(1);
+            AtomicInteger writes = new AtomicInteger();
+            AtomicReference<String> answer = new AtomicReference<>("unset"); //$NON-NLS-1$
+            String id = startFallbackAttachJob(jobs, steps -> {
+                try
+                {
+                    entered.countDown();
+                    try
+                    {
+                        cancelled.await(30, TimeUnit.SECONDS);
+                    }
+                    catch (InterruptedException e)
+                    {
+                        // A cancellation may interrupt the worker; the attach is still asked to commit.
+                        Thread.currentThread().interrupt();
+                    }
+                    answer.set(CreateGitBranchTool.finishCommitted(true, steps, "attaching", () -> { //$NON-NLS-1$
+                        writes.incrementAndGet();
+                        return FALLBACK_ANSWER;
+                    }));
+                    return answer.get();
+                }
+                finally
+                {
+                    ended.countDown();
+                }
+            });
+            awaitLatch(entered);
+
+            assertEquals(CancellationOutcome.CANCELLED, jobs.cancel(id).getOutcome());
+            cancelled.countDown();
+            awaitLatch(ended);
+
+            assertEquals("the attach must not write after cancel_job won", 0, writes.get()); //$NON-NLS-1$
+            assertNull(answer.get());
+            assertEquals(BackgroundJobs.Status.CANCELLED, BackgroundJobPolling.await(jobs, id, 30).getStatus());
+        }
+        finally
+        {
+            jobs.close();
+        }
     }
 }

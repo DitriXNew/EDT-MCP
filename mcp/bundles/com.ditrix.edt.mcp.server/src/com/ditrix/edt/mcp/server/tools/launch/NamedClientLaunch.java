@@ -41,9 +41,13 @@ final class NamedClientLaunch
                 LaunchConfigUtils.getApplicationIdFor(config));
         }
 
-        LaunchOperation acquire()
+        String delegateId()
         {
-            String id = LaunchApplications.resolveDelegateApplicationId(config, project);
+            return LaunchApplications.resolveDelegateApplicationId(config, project);
+        }
+
+        LaunchOperation acquire(String id)
+        {
             if (attach && (id == null || project == null || project.isBlank())) { return null; }
             return LaunchLifecycleUtils.tryLaunchOperation(project, id);
         }
@@ -108,14 +112,15 @@ final class NamedClientLaunch
 
     private static String launchNamedClient(NamedTarget target, LaunchOptions options)
     {
-        LaunchOperation operation = target.acquire();
+        String leaseId = target.delegateId();
+        LaunchOperation operation = target.acquire(leaseId);
         try
         {
             if (operation != null && operation.error() != null)
             {
                 return ToolResult.error(operation.error()).toJson();
             }
-            String existing = existingNamedSession(target, options.restartIfRunning());
+            String existing = existingNamedSession(target, options);
             if (existing != null) { return existing; }
             String preflight = ClientPreflight.runUpdatePreflight(target.attach(), options.updateBeforeLaunch(),
                 target.project(), target.applicationId());
@@ -128,7 +133,9 @@ final class NamedClientLaunch
                 target.project(), target.applicationId());
             LaunchOperation dispatchOperation = operation;
             operation = null;
-            return dispatchClient(dispatchOperation, applied.config, target.attach(), options, watch,
+            return dispatchClient(dispatchOperation,
+                new LaunchJobs.Lease(target.project(), leaseId, () -> target.acquire(leaseId)),
+                applied.config, target.attach(), options, watch,
                 () -> ClientLaunchResult.buildLaunchSuccess(applied.config, target.typeId(), target.attach(),
                     target.project(), target.applicationId(), options.overrides(), options.prepared(), options.mode()));
         }
@@ -138,10 +145,10 @@ final class NamedClientLaunch
         }
     }
 
-    private static String existingNamedSession(NamedTarget target, boolean restartIfRunning)
+    private static String existingNamedSession(NamedTarget target, LaunchOptions options)
     {
         String existing = ClientLaunchSessions.handleExistingNamedClientSession(target.attach(), target.applicationId(),
-            restartIfRunning, target.config(), target.typeId(), target.project(),
+            options.restartIfRunning(), options.terminated(), target.config(), target.typeId(), target.project(),
             LaunchSessionLookup::resolveExistingClientSession);
         if (existing != null || target.attach() || target.project() == null || target.project().isEmpty())
         {
@@ -149,11 +156,27 @@ final class NamedClientLaunch
         }
         // EDT's delegate scans its own target manager and uses the default application for
         // unbound configurations. ILaunchManager alone misses some UI-started debug sessions.
-        return ClientLaunchSessions.handleDelegateDuplicateSession(target.config(), target.project(), false, target.typeId(), restartIfRunning);
+        return ClientLaunchSessions.handleDelegateDuplicateSession(target.config(), target.project(), false, target.typeId(),
+            options.restartIfRunning(), options.terminated());
     }
 
-    /** Takes ownership of the operation. Window adjustment and response formatting run after release. */
-    static String dispatchClient(LaunchOperation operation, ILaunchConfiguration config, boolean attach,
+    /**
+     * Takes ownership of the operation. Window adjustment and response formatting run after release. A dispatch
+     * that holds the caller until the client is up runs as a job under the same lease, re-taken by the job.
+     */
+    static String dispatchClient(LaunchOperation operation, LaunchJobs.Lease lease, ILaunchConfiguration config,
+        boolean attach, LaunchOptions options, boolean watchDialogs, Supplier<String> success)
+    {
+        if (LaunchJobs.synchronous(options.windowRequest()))
+        {
+            return LaunchJobs.run(operation, lease, !attach && options.updateBeforeLaunch(),
+                options.terminated().state(), config.getName(),
+                options.waitSeconds(), held -> dispatchClient(held, config, attach, options, watchDialogs, success));
+        }
+        return dispatchClient(operation, config, attach, options, watchDialogs, success);
+    }
+
+    private static String dispatchClient(LaunchOperation operation, ILaunchConfiguration config, boolean attach,
         LaunchOptions options, boolean watchDialogs, Supplier<String> success)
     {
         // Attach neither updates the DB nor starts a server. Leave both modal matchers unarmed

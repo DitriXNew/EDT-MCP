@@ -50,6 +50,8 @@ Fixture inventory used (TestConfiguration, English Names): the project itself
 (projectName "TestConfiguration"); no running launches.
 """
 
+import time
+
 from harness import (
     call,
     assert_ok,
@@ -128,6 +130,31 @@ def test_all_confirmed_no_live_launch_returns_clear_not_found_sentinel():
                     "scope reflects the all-mode branch (every live EDT launch)")
     assert_contains(r.text, "list_configurations",
                     "sentinel points at list_configurations as the next step")
+    assert_no_diff("terminate_launch must not touch the project on disk")
+
+
+@e2e_test(tool="terminate_launch", kind="read")
+def test_all_mode_is_repeat_safe_under_its_total_bound():
+    """all=true handles every launch under ONE total bound for the call (not timeout x launches); a launch the bound
+    leaves is reported not_reached and the guide says a repeat is safe. With nothing live after a drain, the maximum
+    per-launch timeout still answers at once, and repeating the call gives the same not_found answer.
+    The bound itself needs several stuck launches, which this EDT cannot start: TerminateLaunchToolTotalBoundTest
+    pins it."""
+    for _ in range(4):
+        drain = call("terminate_launch", {"all": True, "confirm": True, "timeout": 120})
+        if "**Result:** not_found" in (drain.text or ""):
+            break
+    for attempt in ("first", "repeat"):
+        started = time.monotonic()
+        r = call("terminate_launch", {"all": True, "confirm": True, "timeout": 120})
+        assert_ok(r, "all=true,confirm=true,timeout=120 (%s call)" % attempt)
+        assert_contains(r.text, "**Result:** not_found", "the %s call finds nothing live" % attempt)
+        assert time.monotonic() - started < 60, "an empty all-mode call must not wait out its timeout"
+    g = call("get_tool_guide", {"toolName": "terminate_launch"})
+    assert_ok(g, "the terminate_launch guide must be readable")
+    assert_contains(g.text, "ONE total bound", "the guide documents the all-mode total bound")
+    assert_contains(g.text, "not_reached", "the guide names the result of a launch the bound left")
+    assert_contains(g.text, "Repeating the same call is then safe", "the guide says a repeat is safe")
     assert_no_diff("terminate_launch must not touch the project on disk")
 
 

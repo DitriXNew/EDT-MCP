@@ -49,14 +49,11 @@ public final class ReferenceSearchBound
     public static final int MAX_LIMIT = 500;
 
     /**
-     * Wall-clock budget of one {@code find_references} call, counted from the call's start. Same number
-     * and reasoning as {@code CallerExpansion.TRANSITIVE_TIME_BUDGET_MS}: an MCP client cuts a
-     * call at its own transport timeout - around 60 seconds for the clients this server is driven by - so
-     * a search allowed to run past that returns nothing the caller ever sees, while stopping at 45 s
-     * returns a labelled partial answer. The budget cannot preempt a single module parse already under
-     * way, so a call may overrun it by that one parse.
+     * Wall-clock budget of one {@code find_references} call, counted from the call's start, so the
+     * search-scope settle is paid out of it: {@link ServerTiming#CLIENT_ANSWER_BUDGET_MS}. The budget cannot
+     * preempt a single module parse already under way, so a call may overrun it by that one parse.
      */
-    public static final long TIME_BUDGET_MS = 45_000L;
+    public static final long TIME_BUDGET_MS = ServerTiming.CLIENT_ANSWER_BUDGET_MS;
 
     private static final ReferenceSearchBound UNBOUNDED =
         new ReferenceSearchBound(false, Integer.MAX_VALUE, 0L, 0L, () -> 0L);

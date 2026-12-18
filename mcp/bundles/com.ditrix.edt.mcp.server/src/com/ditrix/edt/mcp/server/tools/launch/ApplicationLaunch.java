@@ -75,7 +75,7 @@ final class ApplicationLaunch
                 + ", project=" + projectName //$NON-NLS-1$
                 + ", application=" + applicationId); //$NON-NLS-1$
             String duplicate = ClientLaunchSessions.handleDelegateDuplicateSession(config, projectName,
-                false, LaunchConfigUtils.getConfigTypeId(config), options.restartIfRunning());
+                false, LaunchConfigUtils.getConfigTypeId(config), options.restartIfRunning(), options.terminated());
             if (duplicate != null) { return duplicate; }
 
             // Apply last so the guards above read the saved runtime-client config.
@@ -84,7 +84,9 @@ final class ApplicationLaunch
             boolean watch = LaunchDialogReport.dialogWatchNeeded(options.updateBeforeLaunch(), false, projectName, applicationId);
             LaunchOperation dispatchOperation = operation;
             operation = null;
-            return NamedClientLaunch.dispatchClient(dispatchOperation, applied.config, false, options, watch,
+            return NamedClientLaunch.dispatchClient(dispatchOperation, new LaunchJobs.Lease(projectName,
+                applicationId, () -> LaunchLifecycleUtils.tryLaunchOperation(projectName, applicationId)),
+                applied.config, false, options, watch,
                 () -> target.success(config, configName, trackedId, options, applied.config));
         }
         catch (Exception e)

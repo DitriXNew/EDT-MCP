@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
@@ -37,6 +38,10 @@ import org.junit.Rule;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationResult;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import org.junit.rules.TemporaryFolder;
 
 import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
@@ -98,14 +103,18 @@ public class ImportExistingProjectToolTest
     }
 
     @Test
-    public void testSchemaHoldsOnlyTheRequiredPath()
+    public void testSchemaHoldsTheRequiredPathAndTheWait()
     {
         JsonObject schema = JsonParser.parseString(new ImportExistingProjectTool().getInputSchema())
             .getAsJsonObject();
-        assertEquals(1, schema.getAsJsonObject("properties").size());
+        assertEquals(2, schema.getAsJsonObject("properties").size());
         assertTrue(schema.getAsJsonObject("properties").has("path"));
+        JsonObject wait = schema.getAsJsonObject("properties").getAsJsonObject("waitSeconds");
+        assertEquals(0, wait.get("minimum").getAsInt());
+        assertEquals(45, wait.get("maximum").getAsInt());
         assertEquals("path", schema.getAsJsonArray("required").get(0).getAsString());
         assertEquals(1, schema.getAsJsonArray("required").size());
+        assertTrue(new ImportExistingProjectTool().getDescription().contains("jobId"));
     }
 
     @Test
@@ -509,6 +518,173 @@ public class ImportExistingProjectToolTest
         assertTrue("a refusal must never create anything", registrar.folders.isEmpty());
     }
 
+    // ---- job mode (#1080) ----
+
+    @Test
+    public void testInvalidWaitSecondsIsRefusedBeforeAnything() throws Exception
+    {
+        Path folder = project(unique(), EXTERNAL_NATURE, null);
+        for (String bad : new String[] { "-1", "46", "1.5", "x" })
+        {
+            Map<String, String> params = params(folder.toString());
+            params.put("waitSeconds", bad);
+            String message = assertRefused(run(params), "waitSeconds", "0 to 45");
+            assertTrue(message, message.contains(bad));
+        }
+        assertTrue("nothing is registered", registrar.folders.isEmpty());
+    }
+
+    @Test
+    public void testAnUnfinishedStartIsHandedOverAsAJobThatSaysTheProjectIsRegisteredAndEndsReady()
+        throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        FakeLifecycle lifecycle = new FakeLifecycle(false);
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
+        {
+            String pending = ImportExistingProjectTool.executeWith(params(folder.toString()), registrar, lifecycle,
+                30_000L, jobs, afterRegistration(lifecycle));
+
+            assertTrue(pending, pending.contains("status: running"));
+            assertTrue(pending, pending.contains("projectRegistered: true"));
+            assertTrue(pending, pending.contains("IS registered") && pending.contains("list_projects"));
+            assertTrue(pending, pending.contains("get_job_status"));
+            String jobId = frontMatter(pending, "jobId");
+            assertEquals("registered once", List.of(folder), registrar.folders);
+
+            lifecycle.started = true;
+            JobSnapshot done = jobs.await(jobId, 5_000L);
+            assertEquals(BackgroundJobs.Status.DONE, done.getStatus());
+            String answer = String.valueOf(done.getResult());
+            assertTrue(answer, answer.contains("state: ready") && answer.contains("project: " + name));
+            assertNull("the claim is released", ImportConfigurationFromXmlTool.importClaimedAt(name));
+        }
+    }
+
+    @Test
+    public void testCancelAfterTheRegistrationStopsOnlyTheWaitAndSaysTheProjectStaysRegistered() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
+        {
+            FakeLifecycle lifecycle = new FakeLifecycle(false);
+            String pending = ImportExistingProjectTool.executeWith(params(folder.toString()), registrar, lifecycle,
+                60_000L, jobs, afterRegistration(lifecycle));
+            assertTrue(pending, pending.contains("projectRegistered: true"));
+            String jobId = frontMatter(pending, "jobId");
+
+            CancellationResult cancelled = jobs.cancel(jobId);
+
+            assertEquals(CancellationOutcome.TERMINATED, cancelled.getOutcome());
+            JobSnapshot job = jobs.await(jobId, 5_000L);
+            assertEquals(BackgroundJobs.Status.CANCELLED, job.getStatus());
+            String answer = String.valueOf(job.getResult());
+            assertTrue(answer, answer.contains("startWaitCancelled: true"));
+            assertTrue(answer, answer.contains("registration stays") && answer.contains("list_projects"));
+            assertTrue("the preview says what a cancel leaves", job.getCancellationPreview().contains("stays registered"));
+            assertEquals("nothing is undone or repeated", List.of(folder), registrar.folders);
+            assertTrue("the claim is released once the job ends", awaitClaimReleased(name));
+            assertEquals("a second cancel stops nothing", CancellationOutcome.ALREADY_TERMINAL,
+                jobs.cancel(jobId).getOutcome());
+        }
+    }
+
+    @Test
+    public void testCancelBeforeTheRegistrationLeavesTheWorkspaceUnchanged() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        java.util.concurrent.CountDownLatch hold = new java.util.concurrent.CountDownLatch(1);
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 1))
+        {
+            jobs.start("other", 60_000, "blocker", progress -> {
+                hold.await(10, TimeUnit.SECONDS);
+                return "ok";
+            });
+            Map<String, String> params = params(folder.toString());
+            params.put("waitSeconds", "0");
+            String pending = ImportExistingProjectTool.executeWith(params, registrar, new FakeLifecycle(true),
+                50L, jobs);
+            assertTrue(pending, pending.contains("projectRegistered: false"));
+            String jobId = frontMatter(pending, "jobId");
+
+            assertEquals(CancellationOutcome.CANCELLED, jobs.cancel(jobId).getOutcome());
+            hold.countDown();
+
+            assertEquals(BackgroundJobs.Status.CANCELLED, jobs.await(jobId, 5_000L).getStatus());
+            assertTrue("a queued job never registers", registrar.folders.isEmpty());
+            assertTrue(awaitClaimReleased(name));
+        }
+    }
+
+    @Test
+    public void testAReadinessFailureInTheJobIsACommittedFailureForThePoller() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, EXTERNAL_NATURE, null);
+        FakeLifecycle lifecycle = new FakeLifecycle(false);
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
+        {
+            Map<String, String> params = params(folder.toString());
+            params.put("waitSeconds", "1");
+            String pending = ImportExistingProjectTool.executeWith(params, registrar, lifecycle, 60_000L, jobs);
+            String jobId = frontMatter(pending, "jobId");
+
+            lifecycle.failing = true;
+            JobSnapshot failed = jobs.await(jobId, 5_000L);
+
+            assertEquals(BackgroundJobs.Status.FAILED, failed.getStatus());
+            assertEquals("the poller learns the project changed", "mutationCommitted", failed.getErrorMarker());
+            assertTrue(failed.getErrorMessage(), failed.getErrorMessage().contains("is registered"));
+            assertTrue(awaitClaimReleased(name));
+        }
+    }
+
+    /** The call's wait, ended once the job has registered the project and polls its start: no wall-clock race. */
+    private static ImportExistingProjectTool.JobWait afterRegistration(FakeLifecycle lifecycle)
+    {
+        return (jobs, jobId, waitSeconds) -> {
+            try
+            {
+                assertTrue("the job registers the project", lifecycle.polled.await(30, TimeUnit.SECONDS));
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+            return jobs.get(jobId);
+        };
+    }
+
+    private static String frontMatter(String markdown, String key)
+    {
+        for (String line : markdown.split("\n"))
+        {
+            if (line.startsWith(key + ": "))
+            {
+                return line.substring(key.length() + 2).trim();
+            }
+        }
+        throw new AssertionError("no " + key + " in:\n" + markdown);
+    }
+
+    private static boolean awaitClaimReleased(String name) throws InterruptedException
+    {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (ImportConfigurationFromXmlTool.importClaimedAt(name) != null)
+        {
+            if (System.nanoTime() > deadline)
+            {
+                return false;
+            }
+            Thread.sleep(20);
+        }
+        return true;
+    }
+
     // ---- helpers ----
 
     private String run(String path)
@@ -615,8 +791,10 @@ public class ImportExistingProjectToolTest
 
     private static final class FakeLifecycle implements IImportLifecycle
     {
-        private final boolean started;
-        boolean failing;
+        volatile boolean started;
+        volatile boolean failing;
+        /** Counted down on the first start poll, which comes after the job recorded the registration. */
+        final java.util.concurrent.CountDownLatch polled = new java.util.concurrent.CountDownLatch(1);
 
         FakeLifecycle(boolean started)
         {
@@ -644,6 +822,7 @@ public class ImportExistingProjectToolTest
         @Override
         public boolean isStarted(IProject project)
         {
+            polled.countDown();
             if (failing)
             {
                 throw new IllegalStateException("service is stopping");

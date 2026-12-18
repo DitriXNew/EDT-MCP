@@ -13,8 +13,10 @@ import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.ExternalInfobaseChangesPolicy;
+import com.ditrix.edt.mcp.server.utils.ServerTiming;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerPortConflictPolicy;
 import com.ditrix.edt.mcp.server.tools.launch.YaxunitRun.RunRequest;
 
@@ -81,9 +83,15 @@ public class RunYaxunitTestsTool implements IMcpTool
      * is clamped, and the schema says so rather than advertising a window the transport
      * cannot deliver.
      */
-    static final int MAX_TIMEOUT_SECONDS = 45;
+    static final int MAX_TIMEOUT_SECONDS = (int)(ServerTiming.CLIENT_ANSWER_BUDGET_MS / 1000L);
 
     private static final int DEFAULT_TIMEOUT = MAX_TIMEOUT_SECONDS;
+
+    /** Input param: the start call's wait, named as in every job-mode tool. */
+    static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
+    /** Input param: the deprecated alias of {@link #KEY_WAIT_SECONDS}, accepted and clamped as before. */
+    static final String KEY_TIMEOUT = "timeout"; //$NON-NLS-1$
     static final int POLL_INTERVAL_MS = 1000;
 
     /** Phase label while the launch configuration and its application are being resolved. */
@@ -115,7 +123,7 @@ public class RunYaxunitTestsTool implements IMcpTool
     public String getDescription()
     {
         return "Run YAXUnit tests as a named background job and return a JUnit Markdown report. "  //$NON-NLS-1$
-            + "The start call waits up to `timeout` (default and maximum " + MAX_TIMEOUT_SECONDS  //$NON-NLS-1$
+            + "The start call waits up to `waitSeconds` (default and maximum " + MAX_TIMEOUT_SECONDS  //$NON-NLS-1$
             + "s): a short run returns the report in that call, otherwise Pending returns a jobId "  //$NON-NLS-1$
             + "to poll with get_job_status. Address a known run by jobId, NOT by repeating the "  //$NON-NLS-1$
             + "arguments - a repeated start attaches only while that job is still running, and "  //$NON-NLS-1$
@@ -142,7 +150,9 @@ public class RunYaxunitTestsTool implements IMcpTool
                     + "extensions/modules/tests. Matching is case-insensitive. Exclusion is NOT " //$NON-NLS-1$
                     + "supported by YAXUnit — a leading '-' is matched literally, not negated. A tag " //$NON-NLS-1$
                     + "no test carries is not an error, just an empty selection.") //$NON-NLS-1$
-            .integerProperty("timeout", TIMEOUT_DESCRIPTION) //$NON-NLS-1$
+            .integerProperty(KEY_WAIT_SECONDS, WAIT_SECONDS_DESCRIPTION, 0, MAX_TIMEOUT_SECONDS)
+            .integerProperty(KEY_TIMEOUT, "Deprecated alias of waitSeconds; a value above " //$NON-NLS-1$
+                + MAX_TIMEOUT_SECONDS + " is clamped to it. Pass waitSeconds instead.") //$NON-NLS-1$
             .booleanProperty("updateBeforeLaunch", //$NON-NLS-1$
                 "Auto-chain (default: true): recompute only the projects whose sources changed " //$NON-NLS-1$
                     + "(the configuration is not exempt), terminate a live client and run a silent DB " //$NON-NLS-1$
@@ -166,19 +176,11 @@ public class RunYaxunitTestsTool implements IMcpTool
             .build();
     }
 
-    /**
-     * Schema documentation for {@code timeout}.
-     *
-     * <p>States the ceiling instead of hiding it. The parameter used to advertise an
-     * unbounded window while the transport killed the call around 60 seconds, which made
-     * every value above that actively misleading — the caller asked for a longer wait and
-     * got LESS information, not more (#357).
-     */
-    private static final String TIMEOUT_DESCRIPTION =
-        "Maximum seconds the start call waits for its background job " //$NON-NLS-1$
-            + "(default and maximum " + MAX_TIMEOUT_SECONDS + "; a larger value is clamped to it, " //$NON-NLS-1$ //$NON-NLS-2$
-            + "because an MCP transport cuts the call at around 60s and a longer window would " //$NON-NLS-1$
-            + "return a bare transport error instead of an answer). A job that finishes in this " //$NON-NLS-1$
+    /** Schema documentation for {@code waitSeconds}: states the transport ceiling instead of hiding it (#357). */
+    private static final String WAIT_SECONDS_DESCRIPTION =
+        "Seconds the start call waits for its background job: 0 to " + MAX_TIMEOUT_SECONDS //$NON-NLS-1$
+            + ", default " + MAX_TIMEOUT_SECONDS + " (an MCP transport cuts the call at around 60s). " //$NON-NLS-1$ //$NON-NLS-2$
+            + "A job that finishes in this " //$NON-NLS-1$
             + "window returns the same report in this call. Otherwise the call returns Pending " //$NON-NLS-1$
             + "with jobId; poll get_job_status with that id. This value never limits the job's " //$NON-NLS-1$
             + "server-side lifetime."; //$NON-NLS-1$
@@ -220,7 +222,11 @@ public class RunYaxunitTestsTool implements IMcpTool
         String modules = YaxunitParameters.joinList(JsonArrayArguments.extractArrayArgument(params, KEY_MODULES));
         String tests = YaxunitParameters.joinList(JsonArrayArguments.extractArrayArgument(params, KEY_TESTS));
         String tags = YaxunitParameters.joinList(JsonArrayArguments.extractArrayArgument(params, KEY_TAGS));
-        int timeout = clampTimeout(JsonUtils.extractIntArgument(params, "timeout", DEFAULT_TIMEOUT)); //$NON-NLS-1$
+        Integer timeout = waitSeconds(params);
+        if (timeout == null)
+        {
+            return waitSecondsRefusal(params);
+        }
         boolean updateBeforeLaunch = JsonUtils.extractBooleanArgument(params, //$NON-NLS-1$
             "updateBeforeLaunch", true); //$NON-NLS-1$
         String updateScope = JsonUtils.extractStringArgument(params, "updateScope"); //$NON-NLS-1$
@@ -261,9 +267,48 @@ public class RunYaxunitTestsTool implements IMcpTool
         YaxunitLaunchRegistry.purgeTerminatedLaunches();
 
         RunRequest request = new RunRequest(configName, projectName, applicationId, extensions,
-            modules, tests, tags, timeout, updateBeforeLaunch, updateScope, externalChanges,
+            modules, tests, tags, timeout.intValue(), updateBeforeLaunch, updateScope, externalChanges,
             portConflict, debug);
         return submission.startOrAttach(request);
+    }
+
+    /**
+     * The start call's wait: {@code waitSeconds} validated like every job-mode tool, else the deprecated
+     * {@code timeout} clamped as it always was, else the default.
+     *
+     * @return the seconds to wait, or {@code null} when {@code waitSeconds} is invalid or contradicts {@code timeout}
+     */
+    static Integer waitSeconds(Map<String, String> params)
+    {
+        boolean hasWait = params != null && params.containsKey(KEY_WAIT_SECONDS);
+        boolean hasAlias = params != null && params.containsKey(KEY_TIMEOUT);
+        if (!hasWait)
+        {
+            return clampTimeout(hasAlias ? JsonUtils.extractIntArgument(params, KEY_TIMEOUT, DEFAULT_TIMEOUT)
+                : DEFAULT_TIMEOUT);
+        }
+        Integer wait = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS, DEFAULT_TIMEOUT,
+            MAX_TIMEOUT_SECONDS);
+        if (wait == null || !hasAlias)
+        {
+            return wait;
+        }
+        int alias = JsonUtils.extractIntArgument(params, KEY_TIMEOUT, Integer.MIN_VALUE);
+        return alias == wait.intValue() ? wait : null;
+    }
+
+    /** The refusal of an invalid {@code waitSeconds}, or of one that contradicts {@code timeout}. */
+    private static String waitSecondsRefusal(Map<String, String> params)
+    {
+        Integer wait = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS, DEFAULT_TIMEOUT,
+            MAX_TIMEOUT_SECONDS);
+        if (wait == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS, params.get(KEY_WAIT_SECONDS),
+                DEFAULT_TIMEOUT, MAX_TIMEOUT_SECONDS);
+        }
+        return ToolResult.error("waitSeconds " + wait + " contradicts its deprecated alias timeout " //$NON-NLS-1$ //$NON-NLS-2$
+            + BackgroundJobPolling.asSent(params.get(KEY_TIMEOUT)) + ". Pass waitSeconds only.").toJson(); //$NON-NLS-1$
     }
 
     /**

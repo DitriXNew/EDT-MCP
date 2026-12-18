@@ -99,7 +99,7 @@ Unconditional: `ЮТест.Упал("why")`, `ЮТест.Пропустить("r
 
 ## Running through MCP
 
-- **`run_yaxunit_tests`** — starts a named job and waits up to `timeout` seconds (default and maximum 45). A short run returns a Markdown JUnit report (plus `report.md`/`junit.xml` on disk). Filters (arrays; families AND-combined, values within a family OR-ed): `extensions`, `modules`, `tests` (format `Module.Method`), `tags`. With no filter — default `filter.extensions=["tests"]`. `tags` selects by the YAXUnit tags declared with `ЮТТесты.Тег(...)` — module-, suite- or test-level, case-insensitive, no exclusion syntax.
+- **`run_yaxunit_tests`** — starts a named job and waits up to `waitSeconds` seconds (0 to 45, default 45; `timeout` is its deprecated alias). A short run returns a Markdown JUnit report (plus `report.md`/`junit.xml` on disk). Filters (arrays; families AND-combined, values within a family OR-ed): `extensions`, `modules`, `tests` (format `Module.Method`), `tags`. With no filter — default `filter.extensions=["tests"]`. `tags` selects by the YAXUnit tags declared with `ЮТТесты.Тег(...)` — module-, suite- or test-level, case-insensitive, no exclusion syntax.
 - **`run_yaxunit_tests(debug=true)`** — set a breakpoint first and select one test with `tests=["Module.Method"]`. Poll a Pending response via `get_job_status` until the launch handle arrives. Then call `wait_for_break`, inspect variables or step, and resume. The handle confirms a queued launch. Read `junitXml` after execution for the verdict. See the [debug procedure](../edt-mcp-testing/references/launch/run_yaxunit_tests.md#debug-a-single-test).
 
 ### Repo gotchas
@@ -109,7 +109,7 @@ Unconditional: `ЮТест.Упал("why")`, `ЮТест.Пропустить("r
 - **The extension must be deployed into the infobase** (`update_database`) before a run; after an on-disk edit of a test module → `revalidate_objects(projectName="TestConfiguration.tests", objects=["CommonModule.<TestModule>"])` → `update_database` (deploy) → `run_yaxunit_tests`. Use `clean_project` only for a whole-project rebuild — it discards unsaved model edits.
 - **The EDT extension project is named `<base>.<extName>`** (e.g. `TestConfiguration.tests`) — use this name in `revalidate_objects`/`get_project_errors`/`get_module_structure`. But `filter.extensions` takes the *extension configuration* name (`tests`).
 - **Expected EDT warnings** (NOT errors, the run is unaffected): `Variable 'ЮТест'/'ЮТТесты' is not defined` — the engine isn't in the EDT workspace, it resolves at runtime from the loaded `.cfe`; `common-module-type` — a BSP-style opinion about a server module's context flags, inapplicable to test modules.
-- The MCP client call timeout may be shorter than the run — set a small `timeout` (≈30). On `Pending`, keep the returned `jobId` and poll `get_job_status`; do not reconstruct the start arguments to address a known run. A repeated start is only a live duplicate guard, not the polling interface.
+- The MCP client call timeout may be shorter than the run — set a small `waitSeconds` (≈30). On `Pending`, keep the returned `jobId` and poll `get_job_status`; do not reconstruct the start arguments to address a known run. A repeated start is only a live duplicate guard, not the polling interface.
 - To stop a live run, preview with `cancel_job(jobId=...)` first. Confirmed YAXUnit cancellation kills the client but does **not** roll back the infobase; the report is partial or absent. After the debug job returns a launch handle, use `terminate_launch` for the running session.
 
 ## Example in the repo

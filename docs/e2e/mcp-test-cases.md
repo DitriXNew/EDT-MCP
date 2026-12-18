@@ -366,7 +366,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 
 ### run_yaxunit_tests
 - **Type:** app/test · **Runnable on IRP:** error‑only here
-- **Cases:** `{projectName:"IRP"}` → error (no app); (sandbox) with config + YAXUnit → JUnit Markdown; `Pending` on timeout (poll `get_job_status` with the returned `jobId`); `modules`/`tests`/`extensions` filters; `updateBeforeLaunch`.
+- **Cases:** `{projectName:"IRP"}` → error (no app); (sandbox) with config + YAXUnit → JUnit Markdown; `Pending` when `waitSeconds` ends (poll `get_job_status` with the returned `jobId`); `modules`/`tests`/`extensions` filters; `updateBeforeLaunch`.
 - **Debug case (sandbox):** Set a breakpoint and pass `debug:true` with `tests:"Module.Method"` and a valid launch configuration. If the start returns **Pending**, poll `get_job_status` with the same `jobId`. Once the launch handle arrives, call `wait_for_break`.
 - **Assert:** missing app → `**Error:** applicationId is required …`.
 - **Validated 2026‑06‑01:** PASS (error path).

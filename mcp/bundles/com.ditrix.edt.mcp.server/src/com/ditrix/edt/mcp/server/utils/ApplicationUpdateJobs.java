@@ -27,6 +27,10 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 public final class ApplicationUpdateJobs
 {
     private static ApplicationUpdateJobs shared;
+    /** The target whose job the calling thread runs: that job's own launch must not be refused as "updating". */
+    private static final ThreadLocal<Target> RUNNING_HERE = new ThreadLocal<>();
+    private static final String UPDATE_ACCEPTED = "Accepted the database update. Once started, EDT provides no "
+        + "verified clean cancellation; the load is left to finish.";
     private final BackgroundJobs jobs;
     private final PublicationAdmission admission;
     private final Map<Target, Running> running = new HashMap<>();
@@ -65,6 +69,12 @@ public final class ApplicationUpdateJobs
         }
         running.remove(target);
         return null;
+    }
+
+    /** Whether the calling thread runs the job of this target, which then holds the target itself. */
+    public static boolean isRunningOnCurrentThread(String project, String applicationId)
+    {
+        return new Target(project, applicationId).equals(RUNNING_HERE.get());
     }
 
     private boolean isLive(Running job)
@@ -139,6 +149,16 @@ public final class ApplicationUpdateJobs
     public synchronized Submission start(String project, String applicationId, Supplier<String> work,
         Collection<String> effectiveProjects)
     {
+        return start("update_database", UPDATE_ACCEPTED, project, applicationId, work, effectiveProjects); //$NON-NLS-1$
+    }
+
+    /**
+     * As {@link #start(String, String, Supplier, Collection)} for another tool whose work loads the configuration
+     * into the infobase (a launch that updates first): the same admission, named after that tool.
+     */
+    public synchronized Submission start(String owningTool, String accepted, String project, String applicationId,
+        Supplier<String> work, Collection<String> effectiveProjects)
+    {
         Set<String> keyed = new LinkedHashSet<>(effectiveProjects == null ? List.of() : effectiveProjects);
         keyed.add(project);
         keyed.remove(null);
@@ -154,25 +174,26 @@ public final class ApplicationUpdateJobs
         {
             return new Submission(previous, false);
         }
-        JobSnapshot started = jobs.start("update_database", Long.MAX_VALUE,
-            "Accepted the database update. Once started, EDT provides no verified clean cancellation; "
-                + "the load is left to finish.", progress -> {
-                    if (!progress.tryCommit())
-                    {
-                        return null;
-                    }
-                    InfobaseAuthDialogSuppressor.markActivityStart();
-                    try
-                    {
-                        return work.get();
-                    }
-                    finally
-                    {
-                        InfobaseAuthDialogSuppressor.markActivityEnd();
-                    }
-                });
+        Target target = new Target(project, applicationId);
+        JobSnapshot started = jobs.start(owningTool, Long.MAX_VALUE, accepted, progress -> {
+            if (!progress.tryCommit())
+            {
+                return null;
+            }
+            InfobaseAuthDialogSuppressor.markActivityStart();
+            RUNNING_HERE.set(target);
+            try
+            {
+                return work.get();
+            }
+            finally
+            {
+                RUNNING_HERE.remove();
+                InfobaseAuthDialogSuppressor.markActivityEnd();
+            }
+        });
         // The job is recorded with every project it involves: a base change asks by those, not by the key.
-        running.put(new Target(project, applicationId), new Running(started.getId(), Set.copyOf(keyed)));
+        running.put(target, new Running(started.getId(), Set.copyOf(keyed)));
         return new Submission(started, true);
     }
 

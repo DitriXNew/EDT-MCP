@@ -1074,7 +1074,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Start isolated work on a new Git branch for an EDT project. Parameters and examples: get_tool_guide('create_git_branch').",
+    "description": "Start isolated work on a new Git branch for an EDT project. With checkout, returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('create_git_branch').",
     "inputSchema": {
       "properties": {
         "applicationId": {
@@ -1084,7 +1084,7 @@
           "type": "string"
         },
         "checkout": {
-          "description": "Check out the new branch immediately after creating it (bounded background Job, up to 120 s). Default FALSE - the branch is created and the working tree STAYS on the current branch, so later edits land there unless you pass true.",
+          "description": "Check out the new branch immediately after creating it (a background job, see waitSeconds). Default FALSE - the branch is created and the working tree STAYS on the current branch, so later edits land there unless you pass true.",
           "type": "boolean"
         },
         "projectName": {
@@ -1095,6 +1095,11 @@
         },
         "startPoint": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -1118,10 +1123,19 @@
         "created": {
           "type": "boolean"
         },
+        "jobId": {
+          "type": "string"
+        },
         "message": {
           "type": "string"
         },
+        "nextStep": {
+          "type": "string"
+        },
         "startPoint": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {
@@ -2121,7 +2135,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Delete a metadata object or member (FQN-addressed). DESTRUCTIVE and CASCADING: on the md-refactoring path EDT cleans the REFERENCES to the deleted object across BSL, forms and metadata - the referring objects themselves are NOT deleted. Two-phase: call once WITHOUT confirm to preview what will be removed, then again with confirm=true to apply. A reference EDT cannot auto-clean leaves the delete BLOCKED and lists the referring objects; an EDT platform prohibition is listed separately and also blocks. force=true overrides either block and leaves only genuine incoming references dangling, but never vendor support: a delete touching an object whose support rule forbids changes is refused. EXCEPTION - an owned FORM object, a FORM member or an XDTO package member is removed straight from its container: nothing else blocks it (force is ignored) and no cross-object cascade runs, so references from elsewhere (a button's command, an XDTO type) are left broken - re-check with get_metadata_details (find_references takes TOP-level FQNs only, not these members). Pass exactly one of fqn or operations: operations deletes members of one form atomically; preview the complete batch before confirming. With waitForReadySeconds the call may return a jobId: poll get_job_status and do not repeat the delete while it runs. Parameters and examples: get_tool_guide('delete_metadata').",
+    "description": "Delete a metadata object or member (FQN-addressed). DESTRUCTIVE and CASCADING: on the md-refactoring path EDT cleans the REFERENCES to the deleted object across BSL, forms and metadata - the referring objects themselves are NOT deleted. Two-phase: call once WITHOUT confirm to preview what will be removed, then again with confirm=true to apply. A reference EDT cannot auto-clean leaves the delete BLOCKED and lists the referring objects; an EDT platform prohibition is listed separately and also blocks. force=true overrides either block and leaves only genuine incoming references dangling, but never vendor support: a delete touching an object whose support rule forbids changes is refused. EXCEPTION - an owned FORM object, a FORM member or an XDTO package member is removed straight from its container: nothing else blocks it (force is ignored) and no cross-object cascade runs, so references from elsewhere (a button's command, an XDTO type) are left broken - re-check with get_metadata_details (find_references takes TOP-level FQNs only, not these members). Pass exactly one of fqn or operations: operations deletes members of one form atomically; preview the complete batch before confirming. confirm=true (or waitForReadySeconds) returns a jobId when not finished within waitSeconds: poll get_job_status; never repeat the delete while it runs. Parameters and examples: get_tool_guide('delete_metadata').",
     "inputSchema": {
       "properties": {
         "atomic": {
@@ -2223,11 +2237,17 @@
         "blockingReferencesCount": {
           "type": "integer"
         },
+        "cancellable": {
+          "type": "boolean"
+        },
         "committed": {
           "type": "boolean"
         },
         "contentHash": {
           "type": "string"
+        },
+        "deleteCommitted": {
+          "type": "boolean"
         },
         "errors": {
           "items": {
@@ -4498,11 +4518,16 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Add an EXISTING EDT project folder (.project, DT-INF/PROJECT.PMF, src) to the workspace in place, like Import > Existing Projects into Workspace; nothing is copied. For projects of a git clone. The name comes from .project; an extension needs its base project imported first. Parameters and examples: get_tool_guide('import_existing_project').",
+    "description": "Add an EXISTING EDT project folder (.project, DT-INF/PROJECT.PMF, src) to the workspace in place, like Import > Existing Projects into Workspace; nothing is copied. For projects of a git clone. The name comes from .project; an extension needs its base project imported first. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not import again. Parameters and examples: get_tool_guide('import_existing_project').",
     "inputSchema": {
       "properties": {
         "path": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -4811,7 +4836,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Start a 1C application in EDT debug (default) or run mode. An already-running session is NOT relaunched - the call short-circuits with alreadyRunning:true; restartIfRunning=true instead TERMINATES that live session first. Parameters and examples: get_tool_guide('launch').",
+    "description": "Start a 1C application in EDT debug (default) or run mode. An already-running session is NOT relaunched - the call short-circuits with alreadyRunning:true; restartIfRunning=true instead TERMINATES that live session first. Headless EDT or windowMode=isolated: returns a jobId when not finished within waitSeconds; poll get_job_status. Parameters and examples: get_tool_guide('launch').",
     "inputSchema": {
       "properties": {
         "applicationId": {
@@ -4870,6 +4895,11 @@
           "description": "Default true: runs the configuration->DB update before launching and auto-confirms its modal; false skips it, and the platform may then show that modal (answer it with edt_dialog). Ignored for Attach. A standalone server never updates on this route and refuses true: run update_database.",
           "type": "boolean"
         },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
+        },
         "windowMode": {
           "default": "normal",
           "enum": [
@@ -4919,6 +4949,9 @@
           "type": "string"
         },
         "externalObjectProjectName": {
+          "type": "string"
+        },
+        "jobId": {
           "type": "string"
         },
         "launchConfiguration": {
@@ -5992,7 +6025,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Write the in-memory model back out to the on-disk src/ files and report model-to-disk desync; fixes 'object file does not exist' failures and dangling Configuration.mdo references, and re-saves named objects or forms (objects) from the model without changing them. Direction MODEL -> DISK, the opposite of clean_project. Dangling references are REPORTED by default, not removed. Three opt-in modes are DESTRUCTIVE: re-exporting every object or re-saving named ones overwrites on-disk edits - a value the model does not hold, such as an enum literal EDT dropped on load, is lost for good - and removing dangling references rewrites Configuration.mdo. Role-rights entries whose object no longer exists are also REPORTED by default; call once to review them, then again with cleanOrphanRoleRights=true to remove the proven-absent ones. objects also reports the re-saved objects' EDT markers; with revalidate=true the call takes about 6 s plus the marker wait. Parameters and examples: get_tool_guide('resync_to_disk').",
+    "description": "Write the in-memory model back out to the on-disk src/ files and report model-to-disk desync; fixes 'object file does not exist' failures and dangling Configuration.mdo references, and re-saves named objects or forms (objects) from the model without changing them. Direction MODEL -> DISK, the opposite of clean_project. Dangling references are REPORTED by default, not removed. Three opt-in modes are DESTRUCTIVE: re-exporting every object or re-saving named ones overwrites on-disk edits - a value the model does not hold, such as an enum literal EDT dropped on load, is lost for good - and removing dangling references rewrites Configuration.mdo. Role-rights entries whose object no longer exists are also REPORTED by default; call once to review them, then again with cleanOrphanRoleRights=true to remove the proven-absent ones. objects also reports the re-saved objects' EDT markers. revalidate=true runs clean_project as a job: an unfinished one returns its jobId - poll get_job_status; the export is already done. Parameters and examples: get_tool_guide('resync_to_disk').",
     "inputSchema": {
       "properties": {
         "cleanDanglingReferences": {
@@ -6020,6 +6053,11 @@
         },
         "revalidate": {
           "type": "boolean"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -6059,6 +6097,9 @@
         },
         "fullExport": {
           "type": "boolean"
+        },
+        "jobId": {
+          "type": "string"
         },
         "markerCount": {
           "type": "integer"
@@ -6136,6 +6177,9 @@
         "revalidate": {
           "type": "boolean"
         },
+        "revalidateStatus": {
+          "type": "string"
+        },
         "revalidateWarning": {
           "type": "string"
         },
@@ -6205,7 +6249,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Run YAXUnit tests as a named background job and return a JUnit Markdown report. The start call waits up to `timeout` (default and maximum 45s): a short run returns the report in that call, otherwise Pending returns a jobId to poll with get_job_status. Address a known run by jobId, NOT by repeating the arguments - a repeated start attaches only while that job is still running, and otherwise launches a second run. Parameters and examples: get_tool_guide('run_yaxunit_tests').",
+    "description": "Run YAXUnit tests as a named background job and return a JUnit Markdown report. The start call waits up to `waitSeconds` (default and maximum 45s): a short run returns the report in that call, otherwise Pending returns a jobId to poll with get_job_status. Address a known run by jobId, NOT by repeating the arguments - a repeated start attaches only while that job is still running, and otherwise launches a second run. Parameters and examples: get_tool_guide('run_yaxunit_tests').",
     "inputSchema": {
       "properties": {
         "applicationId": {
@@ -6265,6 +6309,11 @@
         },
         "updateScope": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [],
@@ -7529,7 +7578,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Change the active version of an EDT project through Git branch checkout. Parameters and examples: get_tool_guide('switch_git_branch').",
+    "description": "Change the active version of an EDT project through Git branch checkout. Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('switch_git_branch').",
     "inputSchema": {
       "properties": {
         "branch": {
@@ -7537,6 +7586,11 @@
         },
         "projectName": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -7554,10 +7608,19 @@
         "branch": {
           "type": "string"
         },
+        "jobId": {
+          "type": "string"
+        },
         "message": {
           "type": "string"
         },
+        "nextStep": {
+          "type": "string"
+        },
         "previousBranch": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {

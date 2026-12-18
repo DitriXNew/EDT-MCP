@@ -31,7 +31,7 @@ run_yaxunit_tests(
   modules="ПервыйТестовыйМодуль,ВторойТестовыйМодуль",
   tests="ПервыйТестовыйМодуль.ТестДолженПроверитьСложение",
   extensions="ТестовоеРасширение",
-  timeout=30
+  waitSeconds=30
 )
 ```
 
@@ -103,7 +103,7 @@ Report fields (from `JUnitTestResults` / `JUnitMarkdownFormatter`):
 **Gotchas.**
 - **Distinguish transport errors from test verdicts.** A missing launch configuration, failed preparation or missing JUnit XML produces a `ToolResult.error` payload with `success:false` and actionable `error` text. MCP marks it with `isError:true`. A completed report with failed assertions is a test verdict. A Pending reply means work continues.
 - **It launches a process and updates the DB.** This is genuinely heavy and mutating: a 1cv8c client is spawned and (default) a silent DB update runs first. Run only on `TestConfiguration`, only on explicit request. The launch is **not** terminated when the polling window expires — it keeps running in the background until it self-terminates (YAXUnit params set `closeAfterTests:true`, so the client closes once tests finish).
-- **Pending is normal, not an error — poll the id.** `timeout` is a start-call wait window, not a kill timer and not the job lifetime. On expiry, poll the returned `jobId` with `get_job_status`. Do not bump `timeout` above 45 (it is silently clamped), and do not retry-spam the starting tool.
+- **Pending is normal, not an error — poll the id.** `waitSeconds` is a start-call wait window, not a kill timer and not the job lifetime. On expiry, poll the returned `jobId` with `get_job_status`. `waitSeconds` above 45 is refused (the deprecated alias `timeout` is still clamped), and do not retry-spam the starting tool.
 - **Terminal delivery is durable by id.** A completed report remains fetchable through `get_job_status` until the bounded job registry evicts it; fetching does not consume it. A later `run_yaxunit_tests` start is always a fresh execution, never a cached report.
 - **Run-key / temp dir.** The run-key is derived from the resolved target and every execution-affecting filter, update flag, update scope, and conflict policy (built by package-private `buildRunKey`); the report dir is `%TEMP%\edt-mcp-yaxunit\<sanitized runKey>_<sha1>`. It prevents an equivalent live request from launching beside the existing job, but it is not a caller-facing address. Different execution parameters produce different dirs. The `findJunitXml` fallback accepts `junit.xml`, `report.xml`, `test-report.xml`, or the first `*.xml` in the dir.
 - **Cancellation is consent-gated and destructive.** Preview `cancel_job(jobId=...)` without `confirm`: it changes nothing and states that terminating a live run kills the client, leaves all test effects in the infobase, and can leave a partial/absent report. With `confirm=true`, uncommitted work is cancelled normally. A committed job with a tracked live launch invokes the cancellation handler declared by `run_yaxunit_tests`, terminates the client, reports `terminated`, says the infobase was **NOT** rolled back, and renders usable partial JUnit XML. A committed preparation with no live launch still reports `alreadyCommitted`. Tools that declare no handler, including `ask_workmate`, also keep `alreadyCommitted`.
@@ -122,7 +122,7 @@ set_breakpoint(projectName="TestConfiguration",
                modulePath="CommonModules/<ModuleUnderTest>/Module.bsl",
                lineNumber=<executable-line>)
 run_yaxunit_tests(launchConfigurationName="TestConfiguration Thin Client",
-                  tests=["<TestModule.TestMethod>"], debug=true, timeout=30)
+                  tests=["<TestModule.TestMethod>"], debug=true, waitSeconds=30)
 ```
 
 1. If Pending, keep the `jobId` and poll `get_job_status(jobId="<returned-id>", waitSeconds=45)`. The owning tool is `run_yaxunit_tests`. Check the current phase and any EDT modal dialog if progress stalls.

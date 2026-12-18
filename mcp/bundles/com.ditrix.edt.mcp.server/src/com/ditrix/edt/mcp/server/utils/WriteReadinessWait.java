@@ -109,13 +109,34 @@ public final class WriteReadinessWait
      */
     public static String waitSecondsInvalidMessage(Map<String, String> params, int maxReadySeconds)
     {
+        return waitSecondsInvalidMessage(params, maxReadySeconds, null, false);
+    }
+
+    /**
+     * {@link #waitSecondsInvalidMessage(Map, int)} for a tool that also runs a call as a job without {@link #KEY}
+     * (#1080: a confirmed delete).
+     *
+     * @param params the tool arguments
+     * @param maxReadySeconds the largest accepted {@link #KEY}
+     * @param jobByDefaultWhen the argument that makes such a call, e.g. {@code confirm=true}; {@code null}: none
+     * @param jobByDefault whether this call is one
+     * @return the message, or {@code null} when absent or valid
+     */
+    public static String waitSecondsInvalidMessage(Map<String, String> params, int maxReadySeconds,
+        String jobByDefaultWhen, boolean jobByDefault)
+    {
         if (!params.containsKey(KEY_WAIT_SECONDS))
         {
             return null;
         }
         Integer ready = requestedSeconds(params, maxReadySeconds);
-        if (ready == null || ready.intValue() <= 0)
+        if (ready == null || (ready.intValue() <= 0 && !jobByDefault))
         {
+            if (jobByDefaultWhen != null)
+            {
+                return KEY_WAIT_SECONDS + " applies only with " + KEY + " > 0 or " + jobByDefaultWhen //$NON-NLS-1$ //$NON-NLS-2$
+                    + " (the call then runs as a background job). Omit " + KEY_WAIT_SECONDS + " on this call."; //$NON-NLS-1$ //$NON-NLS-2$
+            }
             return KEY_WAIT_SECONDS + " applies only with " + KEY + " > 0 (the call then runs as a background " //$NON-NLS-1$ //$NON-NLS-2$
                 + "job). Omit " + KEY_WAIT_SECONDS + ", or pass a positive " + KEY + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }

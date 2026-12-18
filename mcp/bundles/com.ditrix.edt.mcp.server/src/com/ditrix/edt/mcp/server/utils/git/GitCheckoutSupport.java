@@ -90,7 +90,9 @@ public final class GitCheckoutSupport
      * flag has already been restored on it); the Job may still be running, recorded as above;</li>
      * <li>{@link #jobError()} - the checkout itself threw a {@link org.eclipse.core.runtime.CoreException};</li>
      * <li>{@link #busy()} - another infobase-binding change or checkout held
-     * {@link BranchBindingLock} for the whole wait, so nothing was checked out.</li>
+     * {@link BranchBindingLock} for the whole wait, so nothing was checked out;</li>
+     * <li>{@link #abandoned()} - the caller's {@link CheckoutSteps#beforeCheckout()} declined the checkout, so
+     * nothing was scheduled.</li>
      * </ul>
      */
     public static final class CheckoutOutcome
@@ -106,6 +108,8 @@ public final class GitCheckoutSupport
         private final Exception jobError;
 
         private final boolean busy;
+
+        private boolean abandoned;
 
         /** The projects the post-checkout refresh covered (empty unless the checkout ran and was OK). */
         private List<IProject> refreshedProjects = List.of();
@@ -123,7 +127,7 @@ public final class GitCheckoutSupport
 
         /**
          * Package-private test-only factory: builds a {@link CheckoutOutcome} directly, bypassing
-         * {@link GitCheckoutSupport#checkout(IProject, Repository, String)}'s live background {@link Job},
+         * {@link GitCheckoutSupport#checkout(IProject, Repository, String, GitCheckoutSupport.CheckoutSteps)}'s live background {@link Job},
          * so the pure accessors are unit-testable (issue #171 coverage). No behaviour change - mirrors the
          * private constructor exactly.
          */
@@ -139,7 +143,7 @@ public final class GitCheckoutSupport
          */
         public boolean ranToCompletion()
         {
-            return !timedOut && !interrupted && jobError == null && !busy;
+            return !timedOut && !interrupted && jobError == null && !busy && !abandoned;
         }
 
         /** @return JGit's checkout result, or {@code null} unless {@link #ranToCompletion()}. */
@@ -199,6 +203,48 @@ public final class GitCheckoutSupport
         {
             return busy;
         }
+
+        /**
+         * @return {@code true} if {@link CheckoutSteps#beforeCheckout()} declined: nothing was scheduled and the
+         *         working tree was not touched
+         */
+        public boolean abandoned()
+        {
+            return abandoned;
+        }
+
+        private static CheckoutOutcome abandonedOutcome()
+        {
+            CheckoutOutcome outcome = new CheckoutOutcome(null, null, false, false, null, false);
+            outcome.abandoned = true;
+            return outcome;
+        }
+    }
+
+    /** What a caller runs at the steps of a checkout; {@link #NONE} runs nothing and never declines. */
+    public interface CheckoutSteps
+    {
+        /** Steps that only let the checkout run. */
+        CheckoutSteps NONE = new CheckoutSteps()
+        {
+        };
+
+        /**
+         * Called under {@link BranchBindingLock}, right before the checkout is scheduled - the point from which the
+         * working tree may be rewritten.
+         *
+         * @return {@code false} to abandon the checkout: nothing is scheduled ({@link CheckoutOutcome#abandoned()})
+         */
+        default boolean beforeCheckout()
+        {
+            return true;
+        }
+
+        /** Called when the checkout ended with a branch-changing status, before the workspace refresh. */
+        default void refreshing()
+        {
+            // Nothing by default.
+        }
     }
 
     /**
@@ -222,9 +268,10 @@ public final class GitCheckoutSupport
      * @param project the project to refresh after a successful checkout
      * @param repo the repository to check out in
      * @param fullRef the full ref to check out (e.g. {@code refs/heads/feature/x})
+     * @param steps what the caller runs at the checkout's steps; the lock is released on this thread whatever they do
      * @return the bounded outcome (never {@code null})
      */
-    public static CheckoutOutcome checkout(IProject project, Repository repo, String fullRef)
+    public static CheckoutOutcome checkout(IProject project, Repository repo, String fullRef, CheckoutSteps steps)
     {
         if (!BranchBindingLock.tryLock())
         {
@@ -233,7 +280,11 @@ public final class GitCheckoutSupport
         }
         try
         {
-            return checkoutLocked(project, repo, fullRef);
+            if (!steps.beforeCheckout())
+            {
+                return CheckoutOutcome.abandonedOutcome();
+            }
+            return checkoutLocked(project, repo, fullRef, steps);
         }
         finally
         {
@@ -241,8 +292,8 @@ public final class GitCheckoutSupport
         }
     }
 
-    /** {@link #checkout} under {@link BranchBindingLock}. */
-    static CheckoutOutcome checkoutLocked(IProject project, Repository repo, String fullRef)
+    /** {@link #checkout} under {@link BranchBindingLock}, once the caller let the checkout run. */
+    static CheckoutOutcome checkoutLocked(IProject project, Repository repo, String fullRef, CheckoutSteps steps)
     {
         EGitCheckoutJob checkout = new EGitCheckoutJob(repo, fullRef);
         // Registered BEFORE the checkout starts (#922): metadata writers do not take BranchBindingLock, so a write that
@@ -250,7 +301,7 @@ public final class GitCheckoutSupport
         BranchChange change = BranchChange.begin(
             projectsToRefresh(project, WorkTreeProjects.checkedOutWith(repo.getWorkTree())));
         return change.run(() -> checkoutRegistered(checkout, project, repo, change.projects(),
-            change.registration()));
+            change.registration(), steps));
     }
 
     /**
@@ -358,7 +409,7 @@ public final class GitCheckoutSupport
 
     /** {@link #checkoutLocked} once its projects are registered; every path ends with one verdict on {@code reload}. */
     static CheckoutOutcome checkoutRegistered(EGitCheckoutJob checkoutJob, IProject project,
-        Repository repo, List<IProject> projects, CheckoutReloads.Registration reload)
+        Repository repo, List<IProject> projects, CheckoutReloads.Registration reload, CheckoutSteps steps)
     {
         // A checkout that outlives the wait is concluded when it ends, by the same verdict the wait would have given
         // it - a late success is refreshed, so the model does not stay on the previous branch (#922).
@@ -393,6 +444,7 @@ public final class GitCheckoutSupport
         // keeps the EDT model from going stale. It runs in its OWN bounded Job after the checkout Job has ended
         // (#922): a slow refresh must not turn a checkout that already succeeded into a timed-out one. A refresh that
         // fails or outlives its wait is a note on the successful outcome, never a failure of it.
+        steps.refreshing();
         String refreshWarning = refreshAfterCheckout(projects,
             TimeUnit.SECONDS.toMillis(REFRESH_TIMEOUT_SECONDS), reload);
         return new CheckoutOutcome(result, refreshWarning, false, false, null, false)

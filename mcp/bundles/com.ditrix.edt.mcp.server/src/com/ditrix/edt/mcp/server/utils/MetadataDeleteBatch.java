@@ -34,6 +34,8 @@ public final class MetadataDeleteBatch
     public static final String OPERATIONS = "operations";
     public static final String ATOMIC = "atomic";
     public static final int MAX_OPERATIONS = 100;
+    /** The argument that runs a delete as a background job without a readiness wait (#1080). */
+    public static final String JOB_BY_DEFAULT_WHEN = "confirm=true"; //$NON-NLS-1$
     private static final Set<String> KEYS = Set.of("projectName", OPERATIONS, ATOMIC, "confirm", FORCE, WriteReadinessWait.KEY,
         WriteReadinessWait.KEY_WAIT_SECONDS);
 
@@ -89,7 +91,8 @@ public final class MetadataDeleteBatch
             batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, waitError);
         }
         String waitSecondsError = WriteReadinessWait.waitSecondsInvalidMessage(params,
-            MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
+            MetadataCascadeBudget.MAX_READY_WAIT_SECONDS, JOB_BY_DEFAULT_WHEN,
+            JsonUtils.extractBooleanArgument(params, "confirm", false)); //$NON-NLS-1$
         if (waitError == null && waitSecondsError != null)
         {
             batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, waitSecondsError);

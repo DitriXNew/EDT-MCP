@@ -90,6 +90,8 @@ from harness import (
     calls_aborted,
     any_launch_running,
     wait_until_no_running_launch,
+    follow_pending,
+    LIVE_LAUNCH_CONFIG,
 )
 
 
@@ -927,3 +929,58 @@ def test_quoted_startup_option_refused_before_configuration_lookup():
     assert_error_quality(error, names=["startupOption"], suggests=["Remove double quotes"],
                          ctx="reject a malformed startup value before lookup")
     assert_no_diff("invalid startup option must leave project sources unchanged")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Job mode (#1080): a launch whose dispatch holds the call (headless EDT, windowMode=isolated)
+# runs as a job and answers within waitSeconds.
+# ──────────────────────────────────────────────────────────────────────────────
+@e2e_test(tool="launch", kind="read")
+def test_wait_seconds_is_validated_before_any_launch():
+    for bad in (46, -1, "abc"):
+        e = assert_error(call("launch", {"launchConfigurationName": "NoSuchLaunchConfig_Wait_e2e",
+                                         "waitSeconds": bad}), "invalid waitSeconds %r" % (bad,))
+        # An out-of-range integer names the range; a non-integer is refused by the schema check, which names the type.
+        assert_error_quality(e, names=["waitSeconds"], suggests=["0 to 45" if isinstance(bad, int) else "integer"],
+                             ctx="an invalid wait names the parameter and what it accepts")
+        assert "NoSuchLaunchConfig_Wait_e2e" not in e, "waitSeconds is checked before the lookup: " + e
+    assert_no_diff("an invalid wait must leave the fixture unchanged")
+
+
+@e2e_test(tool="launch", kind="read")
+def test_wait_seconds_zero_still_answers_refusals_inline():
+    """A refusal is decided before any job: waitSeconds=0 does not turn it into a jobId."""
+    bad_cfg = "NoSuchLaunchConfig_WaitZero_e2e"
+    r = call("launch", {"launchConfigurationName": bad_cfg, "waitSeconds": 0})
+    err = assert_error(r, "unknown configuration with waitSeconds=0")
+    assert_error_quality(err, names=[bad_cfg, "not found"], suggests=["Create it in EDT"],
+                         ctx="the configuration sentinel answers inline")
+    assert "jobId" not in (r.structured or {}), r.structured
+    assert_no_diff("a refused launch must leave the fixture unchanged")
+
+
+@e2e_test(tool="launch", kind="action")
+def test_live_launch_with_zero_wait_answers_at_once_or_with_a_job_that_finishes():
+    """waitSeconds=0: a windowed launch answers `launching` at once; a headless one answers either the finished
+    launch or a jobId that get_job_status drives to the same `launching` answer."""
+    requires_live_infobase("starts and terminates the live test client")
+    target = {"launchConfigurationName": LIVE_LAUNCH_CONFIG}
+    assert_ok(call("terminate_launch", target), "quiet the infobase before the launch")
+    wait_until_no_running_launch(config_name=LIVE_LAUNCH_CONFIG, timeout=60)
+    try:
+        first = call("launch", dict(target, waitSeconds=0, updateBeforeLaunch=True))
+        assert_ok(first, "zero-wait launch")
+        pending = (first.structured or {}).get("jobId")
+        if pending:
+            assert (first.structured or {}).get("status") == "running", first.structured
+            message = (first.structured or {}).get("message") or ""
+            assert "starts the client of" in message and "get_job_status" in message, message
+        final = follow_pending(first, "zero-wait launch")
+        assert_ok(final, "the launch answer, inline or through get_job_status")
+        data = final.structured or {}
+        assert data.get("status") == "launching", data
+        assert data.get("launchConfiguration") == LIVE_LAUNCH_CONFIG, data
+    finally:
+        assert_ok(call("terminate_launch", target), "stop the client this test started")
+        wait_until_no_running_launch(config_name=LIVE_LAUNCH_CONFIG, timeout=60)
+    assert_no_diff("a launch must not change the project source")

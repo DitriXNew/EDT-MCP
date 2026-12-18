@@ -14,6 +14,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.ExternalInfobaseChangesPolicy;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
 import com.ditrix.edt.mcp.server.utils.LaunchOverrides;
@@ -92,6 +93,12 @@ public class LaunchTool implements IMcpTool
     /** Input param and response field: the external data processor / report to run on startup. */
     static final String KEY_EXTERNAL_OBJECT_NAME = "externalObjectName"; //$NON-NLS-1$
 
+    /** Input param: how long a launch that runs as a job is waited for before its jobId is returned. */
+    static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
+    /** Output key: the job a launch runs as when it runs longer than waitSeconds. */
+    static final String KEY_JOB_ID = "jobId"; //$NON-NLS-1$
+
     /** Input/output key: native EDT automated-testing mode. */
     static final String KEY_AUTOMATED_TESTING_MODE = "automatedTestingMode"; //$NON-NLS-1$
 
@@ -110,7 +117,8 @@ public class LaunchTool implements IMcpTool
         return "Start a 1C application in EDT debug (default) or run mode. An already-running " //$NON-NLS-1$
             + "session is NOT " //$NON-NLS-1$
             + "relaunched - the call short-circuits with alreadyRunning:true; restartIfRunning=true " //$NON-NLS-1$
-            + "instead TERMINATES that live session first. Parameters and examples: " //$NON-NLS-1$
+            + "instead TERMINATES that live session first. Headless EDT or windowMode=isolated: returns a " //$NON-NLS-1$
+            + "jobId when not finished within waitSeconds; poll get_job_status. Parameters and examples: " //$NON-NLS-1$
             + "get_tool_guide('launch')."; //$NON-NLS-1$
     }
 
@@ -165,6 +173,10 @@ public class LaunchTool implements IMcpTool
             .booleanProperty("restartIfRunning", //$NON-NLS-1$
                 "Default false: a running matching session is not relaunched (alreadyRunning:true). true " //$NON-NLS-1$
                 + "TERMINATES it without a prompt, then relaunches.") //$NON-NLS-1$
+            .integerProperty(KEY_WAIT_SECONDS,
+                "Headless EDT or windowMode=isolated: seconds to wait before returning a jobId; defaults to " //$NON-NLS-1$
+                    + LaunchJobs.DEFAULT_WAIT_SECONDS + ", accepts 0 to " + LaunchJobs.MAX_WAIT_SECONDS //$NON-NLS-1$
+                    + ". A windowed launch returns at once.", 0, LaunchJobs.MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();
     }
 
@@ -200,8 +212,11 @@ public class LaunchTool implements IMcpTool
             .stringProperty(KEY_MODE,
                 "Effective launch mode; standalone servers report debug because EDT always starts them in debug mode") //$NON-NLS-1$
             .stringProperty(KEY_STATUS, "\"launching\" when the launch was dispatched asynchronously and is " //$NON-NLS-1$
-                + "still starting, or \"running\" after a bounded standalone-server start; absent on the " //$NON-NLS-1$
+                + "still starting, or \"running\" after a bounded standalone-server start or while the launch job " //$NON-NLS-1$
+                + "named by jobId runs; absent on the " //$NON-NLS-1$
                 + "alreadyRunning short-circuit. Poll debug_status for asynchronous-launch readiness.") //$NON-NLS-1$
+            .stringProperty(KEY_JOB_ID, "Job the launch continues in when it runs longer than waitSeconds; " //$NON-NLS-1$
+                + "poll get_job_status") //$NON-NLS-1$
             .booleanProperty(KEY_STANDALONE_SERVER_PORTS_REASSIGNED,
                 "True when EDT moved a standalone server to free ports and rewrote its configuration") //$NON-NLS-1$
             .objectArrayProperty("edtDialogs", "EDT modal dialogs observed shortly after dispatch; call edt_dialog to answer")
@@ -234,6 +249,13 @@ public class LaunchTool implements IMcpTool
         catch (IllegalArgumentException e)
         {
             return ToolResult.error(e.getMessage()).toJson();
+        }
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS,
+            LaunchJobs.DEFAULT_WAIT_SECONDS, LaunchJobs.MAX_WAIT_SECONDS);
+        if (waitSeconds == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS, params.get(KEY_WAIT_SECONDS),
+                LaunchJobs.DEFAULT_WAIT_SECONDS, LaunchJobs.MAX_WAIT_SECONDS);
         }
         String rawMode = JsonUtils.extractStringArgument(params, KEY_MODE);
         String mode = LaunchRequest.extractLaunchMode(params);
@@ -291,7 +313,7 @@ public class LaunchTool implements IMcpTool
         if (windowPreflight != null) { return ToolResult.error(windowPreflight).toJson(); }
 
         LaunchOptions options = new LaunchOptions(updateBeforeLaunch, restartIfRunning, policy,
-            portPolicy, overrides, prepared, mode, windowRequest);
+            portPolicy, overrides, prepared, mode, windowRequest, waitSeconds.intValue(), new RestartTermination());
         return launchTarget(configName, projectName, applicationId, updateRequested, policyRequested, options);
     }
 

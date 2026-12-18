@@ -1,6 +1,6 @@
 # run_yaxunit_tests
 
-Run YAXUnit tests as a named background job and return a JUnit Markdown report. The start call waits up to `timeout` (default and maximum 45s): a short run returns the report in that call, otherwise Pending returns a jobId to poll with get_job_status. Address a known run by jobId, NOT by repeating the arguments - a repeated start attaches only while that job is still running, and otherwise launches a second run. Parameters and examples: get_tool_guide('run_yaxunit_tests').
+Run YAXUnit tests as a named background job and return a JUnit Markdown report. The start call waits up to `waitSeconds` (default and maximum 45s): a short run returns the report in that call, otherwise Pending returns a jobId to poll with get_job_status. Address a known run by jobId, NOT by repeating the arguments - a repeated start attaches only while that job is still running, and otherwise launches a second run. Parameters and examples: get_tool_guide('run_yaxunit_tests').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -12,7 +12,8 @@ Run YAXUnit tests as a named background job and return a JUnit Markdown report. 
 | modules | — | array | Module names to filter tests (array; a comma-separated string is also accepted). |
 | tests | — | array | Test names in Module.Method format (array; a comma-separated string is also accepted). |
 | tags | — | array | YAXUnit tags to select tests by (array; a comma-separated string is also accepted). A test is selected when its module, its suite, or the test itself carries one of these tags; several tags are OR-ed, and the tag filter is AND-ed with extensions/modules/tests. Matching is case-insensitive. Exclusion is NOT supported by YAXUnit — a leading '-' is matched literally, not negated. A tag no test carries is not an error, just an empty selection. |
-| timeout | — | integer | Maximum seconds the start call waits for its background job (default and maximum 45; a larger value is clamped to it, because an MCP transport cuts the call at around 60s and a longer window would return a bare transport error instead of an answer). A job that finishes in this window returns the same report in this call. Otherwise the call returns Pending with jobId; poll get_job_status with that id. This value never limits the job's server-side lifetime. |
+| waitSeconds | — | integer | Seconds the start call waits for its background job: 0 to 45, default 45 (an MCP transport cuts the call at around 60s). A job that finishes in this window returns the same report in this call. Otherwise the call returns Pending with jobId; poll get_job_status with that id. This value never limits the job's server-side lifetime. |
+| timeout | — | integer | Deprecated alias of waitSeconds; a value above 45 is clamped to it. Pass waitSeconds instead. |
 | updateBeforeLaunch | — | boolean | Auto-chain (default: true): recompute only the projects whose sources changed (the configuration is not exempt), terminate a live client and run a silent DB update first, so a freshly edited extension runs fresh (not stale), auto-answering the platform's update dialogs. This makes a blocking dialog unlikely, NOT impossible: a dialog EDT raises outside the tool's own windows still waits for a human, and the tool reports it as a Pending whose phase stops changing. false: legacy delegate behaviour — no client sweep, no auto-confirmed update dialog; platform dialogs may appear and block. Results are retained by jobId until registry eviction, while a new start after completion always executes a fresh run regardless of this flag. |
 | updateScope | — | string | Which projects to rebuild+update before the run: 'all' (configuration + dependent extensions, default), 'configuration', or 'extension:<ProjectName>' (comma-separate several). Within that scope only the projects whose sources changed are recomputed, so a freshly edited extension's .cfe is regenerated and loaded into the infobase before the run. Unknown extension names fail the call (the error lists the available names). Only applies when updateBeforeLaunch=true. |
 | externalInfobaseChanges | — | string | Answer to EDT's 'Infobase configuration changes' modal when the infobase was changed outside EDT (Designer, ibcmd): 'override' (default, also when omitted, so the call never blocks) overwrites the infobase with the project and DISCARDS the external changes; 'import' pulls them into the PROJECT sources; 'cancel' aborts with an error. |
@@ -65,7 +66,8 @@ in practice (verified against YAXUnit v25.12):
 
 Control:
 
-- `timeout` — how many seconds the start call waits for the background job (default and maximum 45; a larger value is clamped). It does not limit the job's server-side lifetime. See ## Polling and Pending.
+- `waitSeconds` — how many seconds the start call waits for the background job: 0 to 45, default 45; any other value is refused, and `0` returns at once. It does not limit the job's server-side lifetime. See ## Polling and Pending.
+- `timeout` — deprecated alias of `waitSeconds`, still accepted with its old rule: a value above 45 is clamped to 45 and one below 1 becomes 1. Passing both with different values is refused. Use `waitSeconds`.
 - `updateBeforeLaunch` — auto-chain, default `true`. See ## Auto-chain.
 - `updateScope` — the outer scope the run may recompute + update before it starts, when `updateBeforeLaunch=true` (within it only the projects whose sources changed are recomputed): `all` (configuration + dependent extensions, default), `configuration`, or `extension:<ProjectName>` (comma-separate several). See ## Auto-chain.
 - `externalInfobaseChanges` — how to answer EDT's blocking "Infobase configuration changes" modal when the infobase was changed OUTSIDE EDT (Designer, `ibcmd`, a CLI pipeline) since the last EDT interaction: `override` (default) keeps the project configuration and overwrites the infobase, `import` pulls the external changes into the PROJECT sources, `cancel` aborts the update with an error. See ## Infobase changed outside EDT.
@@ -86,7 +88,7 @@ Note `update_database` identifies the application by `projectName` + `applicatio
 
 ## Polling and Pending
 
-**The start call is bounded.** `timeout` is how long `run_yaxunit_tests` waits for its named job, and it is clamped to **45 seconds**. That ceiling is deliberate: an MCP client cuts a call at roughly 60 seconds. The job itself continues server-side through resolution, pre-launch preparation, spawn, test execution, and report collection.
+**The start call is bounded.** `waitSeconds` is how long `run_yaxunit_tests` waits for its named job, at most **45 seconds**. That ceiling is deliberate: an MCP client cuts a call at roughly 60 seconds. The job itself continues server-side through resolution, pre-launch preparation, spawn, test execution, and report collection.
 
 If the job finishes in this window, the tool returns the parsed JUnit report in the same shape as before. If it does not, the reply is **Pending**, carries a `jobId`, and includes the job's progress journal. Poll that identity with:
 
@@ -142,7 +144,7 @@ Cancelling an ATTACHMENT is a different thing from cancelling the run. When an e
 Default `true`: before spawning a new test launch, the tool runs the **pre-launch preparation chain** (politely terminate any live 1C client running this configuration, decide which projects changed, force-recompute those and wait for the workspace build to settle, then run a silent database update — the order the phase table above lists) in an Eclipse background job. The owning registry job observes it in **25-second wait slices**:
 
 - **If the chain completes within 25s** the tool proceeds to spawn and poll the test launch as normal.
-- **If the chain is still running after 25s** the owning registry job keeps waiting; when the start call's `timeout` expires it returns **Pending** with the same job's `jobId`. `get_job_status` shows the live phase (`prep:terminate` / `prep:check-changes` / `prep:recompute` / `prep:settle` / `prep:db-update`). This prevents MCP client timeouts on large configurations where a recompute can take 2–8 minutes.
+- **If the chain is still running after 25s** the owning registry job keeps waiting; when the start call's `waitSeconds` expires it returns **Pending** with the same job's `jobId`. `get_job_status` shows the live phase (`prep:terminate` / `prep:check-changes` / `prep:recompute` / `prep:settle` / `prep:db-update`). This prevents MCP client timeouts on large configurations where a recompute can take 2–8 minutes.
 - The 25s slice is internal, not a caller-visible lifetime or a reason to start again. The named job owns every slice through the eventual launch and report.
 
 **Dialogs are not impossible with `updateBeforeLaunch=true`.** The auto-chain answers the platform's update dialogs automatically (`Application update`, `Restructure data`, `Infobase configuration changes`), including any that are already on screen when it starts, so the common cases do not block. What it cannot promise is that EDT never raises a dialog outside those windows. If one does appear, the run stops making progress and shows up as a **Pending whose phase stops changing** — check EDT for a dialog waiting for a click, answer it, and the next `get_job_status` poll continues to observe the same job. Running the pre-flight in ## Required order before the first run is what keeps the infobase update out of the launch and makes this case rare.
@@ -157,7 +159,7 @@ On a **standalone-server** application (`applicationId` starting with `ServerApp
 
 ## Debug mode (debug=true)
 
-Pass `debug=true` to launch in DEBUG mode so breakpoints set with `set_breakpoint` trip. The background job returns a Markdown launch handle as soon as the launch is spawned, and the start call returns it directly when that happens within `timeout`; then call `wait_for_break`. If pre-launch preparation outlasts the window, **Pending** carries the jobId and `get_job_status` eventually returns the launch handle. The full cycle:
+Pass `debug=true` to launch in DEBUG mode so breakpoints set with `set_breakpoint` trip. The background job returns a Markdown launch handle as soon as the launch is spawned, and the start call returns it directly when that happens within `waitSeconds`; then call `wait_for_break`. If pre-launch preparation outlasts the window, **Pending** carries the jobId and `get_job_status` eventually returns the launch handle. The full cycle:
 
 ```
 set_breakpoint -> run_yaxunit_tests(debug=true) -> wait_for_break
@@ -184,10 +186,10 @@ Run by project + application, filtered to two modules:
 Run a single test method, waiting the full window:
 
 ```json
-{ "launchConfigurationName": "TestClient", "tests": "Tests_Catalog.CreateAndPost", "timeout": 45 }
+{ "launchConfigurationName": "TestClient", "tests": "Tests_Catalog.CreateAndPost", "waitSeconds": 45 }
 ```
 
-A longer run is followed by polling the returned `jobId` with `get_job_status`; `"timeout": 180` is clamped to 45 and never extends the start call.
+A longer run is followed by polling the returned `jobId` with `get_job_status`; `"waitSeconds": 180` is refused, because no value extends the start call past 45 s.
 
 ## Notes
 
@@ -197,8 +199,8 @@ A longer run is followed by polling the returned `jobId` with `get_job_status`; 
 
 ## Gotchas
 
-- A start-call timeout returns **Pending**, not a failure. Keep its `jobId` and poll `get_job_status`; do not reconstruct the original arguments to address the run.
-- `timeout` above 45 is clamped, silently and on purpose. If a call ever comes back as a bare transport error rather than **Pending**, that is a bug worth reporting: the whole point of the ceiling is that it cannot happen.
+- A start call that ends its wait returns **Pending**, not a failure. Keep its `jobId` and poll `get_job_status`; do not reconstruct the original arguments to address the run.
+- `waitSeconds` above 45 is refused, and the deprecated `timeout` above 45 is clamped, on purpose. If a call ever comes back as a bare transport error rather than **Pending**, that is a bug worth reporting: the whole point of the ceiling is that it cannot happen.
 - A **Pending whose phase never changes** means waiting alone may not help — look for a modal dialog in EDT. A phase that advances means the server is working; keep polling the same jobId.
 - If no JUnit XML appears after the launch finishes, the YAXUnit extension is likely not installed in the infobase, or the filter matched no tests.
 - The config must be a runtime-client launch configuration; other types are rejected.

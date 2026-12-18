@@ -11,12 +11,15 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool.WriteJobStage;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -27,7 +30,8 @@ import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
 
 /**
  * The background-job mode of a metadata writer (#582): a call that asks to wait for the project to become ready
- * ({@code waitForReadySeconds} > 0) runs the SAME gated pipeline in a job instead of on the HTTP call.
+ * ({@code waitForReadySeconds} > 0), or that its tool runs as a job by default (a confirmed delete, #1080), runs the
+ * SAME gated pipeline in a job instead of on the HTTP call.
  * <p>
  * Request validation runs first, on the calling thread, and an invalid request starts nothing. Admission is per
  * project and shared with every other project job (export, external-object build): a second call while one runs is
@@ -84,16 +88,18 @@ final class MetadataWriteJobs
         long readyWaitMs = tool.waitForReadyMs(params);
         BackgroundJobs jobs = tool.backgroundJobs();
         String target = tool.jobTarget(params);
+        String what = mutating ? "the write" : "the preview"; //$NON-NLS-1$ //$NON-NLS-2$
         String accepted = name + " accepted" + (target == null ? "" : " (" + target + ")") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            + ": waiting for project '" + projectName + "' to become ready, then " //$NON-NLS-1$ //$NON-NLS-2$
-            + (mutating ? "the write" : "the preview") + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + (readyWaitMs > 0L ? ": waiting for project '" + projectName + "' to become ready, then " + what + "." //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                : ": " + what + " runs in this job."); //$NON-NLS-1$ //$NON-NLS-2$
+        AtomicReference<WriteJobStage> stage = new AtomicReference<>(WriteJobStage.NOT_HANDED_OFF);
         BackgroundJobAdmission admission = new BackgroundJobAdmission(jobs, name, accepted, budgetMs,
             timeoutMessages(tool, params, budgetMs));
         try
         {
             Capped capped = startCapped(jobs, name,
                 () -> admission.startProject(projectName, null,
-                    progress -> run(tool, params, readyWaitMs, mutating, progress)));
+                    progress -> run(tool, params, readyWaitMs, mutating, progress, stage)));
             if (capped.limitHolder() != null)
             {
                 return tool.finishAnswer(params, limitRefusal(name, capped.limitHolder()));
@@ -112,7 +118,7 @@ final class MetadataWriteJobs
                     + " job " + jobId + " is no longer available. " + McpConstants.OUTCOME_UNKNOWN_NO_TOOL //$NON-NLS-1$ //$NON-NLS-2$
                     + " Inspect the target before retrying.").put(KEY_JOB_ID, jobId).toJson()); //$NON-NLS-1$
             }
-            return answer(tool, params, latest);
+            return answer(tool, params, latest, stage.get());
         }
         catch (RejectedExecutionException e)
         {
@@ -206,9 +212,10 @@ final class MetadataWriteJobs
 
     /**
      * The answer for a job snapshot: the job's own result when DONE (the synchronous answer, byte for byte), the
-     * job-level failure or cancellation, or the pending JSON. Package-visible for tests.
+     * job-level failure or cancellation, or the pending JSON (the tool's own for {@code stage}, else the shared one).
      */
-    static String answer(AbstractMetadataWriteTool tool, Map<String, String> params, JobSnapshot latest)
+    static String answer(AbstractMetadataWriteTool tool, Map<String, String> params, JobSnapshot latest,
+        WriteJobStage stage)
     {
         String jobId = latest.getId();
         switch (latest.getStatus())
@@ -222,6 +229,14 @@ final class MetadataWriteJobs
                 + " job was cancelled before the write. " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE) //$NON-NLS-1$
                 .put(KEY_JOB_ID, jobId).toJson());
         default:
+            // The snapshot's commit flag is decided under the lock tryCommit takes; the stage follows it a step later.
+            WriteJobStage reached = stage == WriteJobStage.NOT_HANDED_OFF && latest.isCommitted()
+                ? WriteJobStage.HANDED_OFF : stage;
+            String pending = tool.jobPendingAnswer(params, jobId, latest.getStatus().value(), reached);
+            if (pending != null)
+            {
+                return pending;
+            }
             // JSON pending branch (update_database / build_external_objects precedent): success means accepted.
             return ToolResult.success().put(KEY_JOB_ID, jobId).put(KEY_STATUS, latest.getStatus().value())
                 .put(McpKeys.MESSAGE, tool.getName() + " is running as job " + jobId //$NON-NLS-1$
@@ -238,10 +253,12 @@ final class MetadataWriteJobs
      * caller); after the commit it is of unknown outcome, whatever it is (an {@link Error} included).
      */
     private static Object run(AbstractMetadataWriteTool tool, Map<String, String> params, long readyWaitMs,
-        boolean mutating, BackgroundJobs.ProgressReporter progress) throws BackgroundJobs.MarkedFailure
+        boolean mutating, BackgroundJobs.ProgressReporter progress, AtomicReference<WriteJobStage> stage)
+        throws BackgroundJobs.MarkedFailure
     {
         AtomicBoolean committed = new AtomicBoolean();
-        AbstractMetadataWriteTool.WriteRun run = writeRun(readyWaitMs, mutating, progress, committed);
+        AbstractMetadataWriteTool.WriteRun run = writeRun(readyWaitMs, mutating, progress, committed, stage,
+            tool::jobStageNote);
         try
         {
             return tool.finishAnswer(params, tool.executeGated(params, run));
@@ -276,6 +293,19 @@ final class MetadataWriteJobs
     static AbstractMetadataWriteTool.WriteRun writeRun(long readyWaitMs, boolean mutating,
         BackgroundJobs.ProgressReporter progress, AtomicBoolean committed)
     {
+        return writeRun(readyWaitMs, mutating, progress, committed,
+            new AtomicReference<>(WriteJobStage.NOT_HANDED_OFF), reached -> null);
+    }
+
+    /**
+     * {@link #writeRun(long, boolean, BackgroundJobs.ProgressReporter, AtomicBoolean)} that also tracks where a
+     * writing call stands in {@code stage} - handed off on the winning {@code tryCommit}, then committed or not
+     * when its UI-thread work ends - recording each stage's {@code notes} line as progress.
+     */
+    static AbstractMetadataWriteTool.WriteRun writeRun(long readyWaitMs, boolean mutating,
+        BackgroundJobs.ProgressReporter progress, AtomicBoolean committed, AtomicReference<WriteJobStage> stage,
+        Function<WriteJobStage, String> notes)
+    {
         BooleanSupplier cancelled = () -> progress.isCancellationRequested() || progress.remainingMillis() <= 0L;
         return new AbstractMetadataWriteTool.WriteRun(readyWaitMs, () -> {
             if (!mutating)
@@ -287,9 +317,27 @@ final class MetadataWriteJobs
             if (go)
             {
                 progress.add("Project ready; the write was handed to EDT."); //$NON-NLS-1$
+                reach(stage, WriteJobStage.HANDED_OFF, notes, progress);
             }
             return go;
-        }, cancelled, progress::retainSlot);
+        }, cancelled, progress::retainSlot, null, false, scope -> {
+            if (mutating && committed.get())
+            {
+                reach(stage, scope.hasRecordedWrite() ? WriteJobStage.COMMITTED : WriteJobStage.NOT_COMMITTED,
+                    notes, progress);
+            }
+        });
+    }
+
+    private static void reach(AtomicReference<WriteJobStage> stage, WriteJobStage reached,
+        Function<WriteJobStage, String> notes, BackgroundJobs.ProgressReporter progress)
+    {
+        stage.set(reached);
+        String note = notes.apply(reached);
+        if (note != null)
+        {
+            progress.add(note);
+        }
     }
 
     /** The deadline answers: before the commit the writer's finished refusal (nothing ran), after it a note. */

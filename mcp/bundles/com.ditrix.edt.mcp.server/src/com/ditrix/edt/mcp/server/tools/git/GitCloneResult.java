@@ -8,11 +8,9 @@ package com.ditrix.edt.mcp.server.tools.git;
 
 import java.nio.file.Path;
 
-import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.ditrix.edt.mcp.server.utils.git.GitJobAnswer;
 
 /** Renders the result of a completed or still-running clone. */
 final class GitCloneResult
@@ -36,7 +34,7 @@ final class GitCloneResult
         BackgroundJobs.Status status = latest.getStatus();
         if (status == BackgroundJobs.Status.RUNNING)
         {
-            return ToolResult.success().put(GitCommand.KEY_JOB_ID, jobId).put(GitCommand.KEY_STATUS, status.value())
+            return GitJobAnswer.running(jobId)
                 .put(GitCommand.KEY_COMMAND, safeCommand).put(GitCommand.KEY_DIRECTORY, directory.toString())
                 .put(GitCommand.KEY_NEXT_STEP, "The clone runs in the background (up to " + GitClone.CLONE_TIMEOUT_SECONDS / 60 //$NON-NLS-1$
                     + " minutes). Poll get_job_status with this jobId until it ends; do not call clone again " //$NON-NLS-1$
@@ -49,10 +47,7 @@ final class GitCloneResult
             ? (String)latest.getResult() : outcome;
         if (report != null && status != BackgroundJobs.Status.RUNNING)
         {
-            JsonObject result = JsonParser.parseString(report).getAsJsonObject();
-            result.addProperty(GitCommand.KEY_JOB_ID, jobId);
-            result.addProperty(GitCommand.KEY_STATUS, status.value());
-            return GsonProvider.toJson(result);
+            return GitJobAnswer.withJob(report, jobId, status);
         }
         String reason = latest.getErrorMessage() != null ? latest.getErrorMessage()
             : "The clone job ended as '" + status.value() + "'."; //$NON-NLS-1$ //$NON-NLS-2$

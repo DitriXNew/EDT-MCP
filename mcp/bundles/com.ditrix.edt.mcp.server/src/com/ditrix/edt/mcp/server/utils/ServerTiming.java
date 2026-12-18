@@ -8,6 +8,11 @@ public final class ServerTiming
     private ServerTiming() { }
 
     public static final long TOOL_QUEUE_WAIT_MS = 30_000L;
+    /**
+     * The longest a tool should take to answer one call: common MCP clients cut a call at about 60 s, and an answer
+     * cut there reaches nobody. Bounded searches stop here with a labelled partial answer; job waits cap here.
+     */
+    public static final long CLIENT_ANSWER_BUDGET_MS = 45_000L;
     public static final long IDLE_DELIVERY_THREAD_S = 5L;
     public static final long RESPONSE_TIMEOUT_S = 600L;
     public static final long DEFERRED_RESPONSE_DEADLINE_MS = (RESPONSE_TIMEOUT_S - 30L) * 1000L;

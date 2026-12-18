@@ -31,6 +31,8 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.CleanProjectJobs;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
 
@@ -114,6 +116,13 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
 {
     public static final String NAME = "resync_to_disk"; //$NON-NLS-1$
 
+    /** Input key: how long this call waits for the revalidation clean before answering with its jobId. */
+    static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
+    static final int DEFAULT_WAIT_SECONDS = 20;
+
+    static final int MAX_WAIT_SECONDS = 45;
+
     @Override
     public String getName()
     {
@@ -121,10 +130,11 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
     }
 
     /**
-     * resync_to_disk never runs as a background job. Its {@code revalidate=true} step calls
-     * {@link CleanProjectTool#cleanProject}, which reserves the project for a clean job of its own; inside a write
-     * job that already holds the project that reservation would refuse itself. Giving this tool a job mode needs the
-     * clean to run under the caller's reservation first (#1080).
+     * resync_to_disk itself never runs as a background job; its long part, the {@code revalidate=true} clean, is a
+     * {@code clean_project} job handed to the caller ({@link CleanProjectTool#revalidationClean}), which reserves the
+     * project for itself and would refuse itself inside a write job that already holds it. The export before it stays
+     * synchronous and has no cancel point: its UI-thread part reads the model and hands save tasks to EDT, which
+     * cannot recall them, and the wait for those saves is bounded by the export barrier.
      */
     @Override
     protected boolean jobModeRequested(Map<String, String> params)
@@ -144,8 +154,9 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
             + "such as an enum literal EDT dropped on load, is lost for good - and removing dangling " //$NON-NLS-1$
             + "references rewrites Configuration.mdo. Role-rights entries whose object no longer exists are also REPORTED by " //$NON-NLS-1$
             + "default; call once to review them, then again with cleanOrphanRoleRights=true to remove " //$NON-NLS-1$
-            + "the proven-absent ones. objects also reports the re-saved objects' EDT markers; with " //$NON-NLS-1$
-            + "revalidate=true the call takes about 6 s plus the marker wait. Parameters and examples: get_tool_guide('resync_to_disk')."; //$NON-NLS-1$
+            + "the proven-absent ones. objects also reports the re-saved objects' EDT markers. revalidate=true runs " //$NON-NLS-1$
+            + "clean_project as a job: an unfinished one returns its jobId - poll get_job_status; the export is " //$NON-NLS-1$
+            + "already done. Parameters and examples: get_tool_guide('resync_to_disk')."; //$NON-NLS-1$
     }
 
     @Override
@@ -183,6 +194,9 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
             .booleanProperty(ResyncFields.KEY_REVALIDATE,
                 "When true, schedule a full project revalidation (clean build) after the export so " //$NON-NLS-1$
                     + "stale markers refresh. Default: false (export only).") //$NON-NLS-1$
+            .integerProperty(KEY_WAIT_SECONDS, "With revalidate=true: seconds this call waits for the clean " //$NON-NLS-1$
+                + "before returning its jobId, default " + DEFAULT_WAIT_SECONDS + ", integer 0.." + MAX_WAIT_SECONDS //$NON-NLS-1$ //$NON-NLS-2$
+                + "; expiry does not cancel the clean", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();
     }
 
@@ -228,7 +242,12 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
             .stringProperty("orphanRoleRightsWarning", //$NON-NLS-1$
                 "Set when the orphaned role-rights sweep could not complete cleanly") //$NON-NLS-1$
             .booleanProperty(ResyncFields.KEY_REVALIDATE, "Whether a post-export revalidation was requested") //$NON-NLS-1$
-            .stringProperty("revalidateWarning", "Set when the optional post-export revalidation failed") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty(ResyncRevalidation.KEY_REVALIDATE_WARNING,
+                "Set when the optional post-export revalidation failed, was skipped or is still running") //$NON-NLS-1$
+            .stringProperty(ResyncRevalidation.KEY_REVALIDATE_STATUS,
+                "running while the revalidation clean continues as the job jobId") //$NON-NLS-1$
+            .stringProperty(CleanProjectJobs.KEY_JOB_ID,
+                "The clean_project job of a revalidation still running; poll get_job_status") //$NON-NLS-1$
             .objectArrayProperty(ResyncFields.KEY_RESAVED,
                 "objects mode only: [{object, fqn, file, state}] - the requested address, the top object " //$NON-NLS-1$
                     + "re-saved, its project-relative file, and state written | unchanged (not proven " //$NON-NLS-1$
@@ -253,12 +272,30 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
     }
 
     /**
+     * @param waitSeconds how long the call waits for the clean job
      * @return the revalidation delegate; overridden only by tests, so the ORDER of the drain and
      *     the rebuild can be observed without a live workspace
      */
-    UnaryOperator<String> revalidator()
+    UnaryOperator<String> revalidator(int waitSeconds)
     {
-        return CleanProjectTool::cleanProject;
+        return projectName -> CleanProjectTool.revalidationClean(projectName, waitSeconds * 1000L);
+    }
+
+    /** waitSeconds is refused before anything is resolved or written. */
+    @Override
+    protected String validateRequest(Map<String, String> params)
+    {
+        if (waitSeconds(params) == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS, params.get(KEY_WAIT_SECONDS),
+                DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
+        }
+        return super.validateRequest(params);
+    }
+
+    private static Integer waitSeconds(Map<String, String> params)
+    {
+        return BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
     }
 
     @Override
@@ -268,7 +305,9 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
         // Runs AFTER the export barrier, and off the UI thread. Revalidation first: it is the step
         // whose whole point is to read the exported bytes, so it must not be ordered behind a
         // best-effort report refresh that might return early.
-        String revalidated = ResyncRevalidation.revalidateAfterExport(params, result, drainEstablished, this::revalidator);
+        Integer wait = waitSeconds(params);
+        String revalidated = ResyncRevalidation.revalidateAfterExport(params, result, drainEstablished,
+            revalidator(wait == null ? DEFAULT_WAIT_SECONDS : wait.intValue()));
         return ResyncRefresh.refresh(params, revalidated, drainEstablished,
             json -> resultString(json, McpKeys.MESSAGE));
     }

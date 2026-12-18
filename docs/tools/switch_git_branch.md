@@ -1,12 +1,13 @@
 # switch_git_branch
 
-Change the active version of an EDT project through Git branch checkout. Parameters and examples: get_tool_guide('switch_git_branch').
+Change the active version of an EDT project through Git branch checkout. Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('switch_git_branch').
 
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project whose git repository to switch (required). |
 | branch | yes | string | Branch to switch to (required): a short local name (e.g. 'feature/x') or a full ref ('refs/heads/feature/x'). A remote-tracking ref (e.g. 'origin/feature/x') is rejected - create a local branch first. |
+| waitSeconds | — | integer | Per-call wait, default 20, integer 0..45; expiry does not cancel the switch |
 
 ## Guide
 Switch a project's git repository to another branch via a headless EGit checkout - the non-UI sibling of EDT's own "Switch to" command. Use `list_git_branches` first to see what exists and confirm the exact name.
@@ -29,6 +30,9 @@ The checkout runs in a bounded background Job (up to 120 seconds) - never on the
 `bindings` is a **best-effort** read-back of the CURRENT application/infobase association after the switch - proof that the 1C application context followed the checkout automatically (EDT derives it live from the checked-out branch). It is omitted when no binding manager/association is available; a missing `bindings` key does not mean the switch failed.
 
 After the checkout, every open project of the repository's work tree is refreshed - not just `projectName`; projects of a nested repository (a submodule) are not - and the call waits (up to 60 s) until EDT has loaded the checked-out files into each of those projects' models. Until EDT has, a metadata write into such a project is refused as `Project is building` (nothing changed - retry), because the reload would overwrite it; other projects are not affected. When the wait runs out first, the switch still succeeds and `message` names the projects still loading; retry their writes once `list_projects` shows them ready. A refresh that fails or outlives its own 120 s is a note in `message` too, never a failed switch. If another checkout moves the repository during the wait, the call answers with an error naming the branch it is on now.
+
+## Job mode (`waitSeconds`)
+The pre-checks above answer in the call. The lock wait, the checkout, the refresh and the model-reload wait (up to about 6 minutes together) run as a background job. The call waits `waitSeconds` (default 20, 0..45): a job that ends by then answers with its result plus `jobId` and `status`; otherwise the answer is `{ "success": true, "jobId": ..., "status": "running", "previousBranch", "branch", "nextStep" }`, where `nextStep` names the stage reached. Poll `get_job_status` with that `jobId` for the same final answer; do not call `switch_git_branch` again meanwhile. `cancel_job` stops the job only while it waits for the branch-binding lock - the repository then stays on its branch. Once the checkout is scheduled the working tree is being rewritten, `cancel_job` answers `alreadyCommitted`, and the job runs to its end; a checkout that outlives its 120 s is still refreshed when it finishes. An error after the checkout ran carries `mutationCommitted: true`; one whose checkout may or may not have landed (timed out, failed midway) carries `mutationOutcomeUnknown: true`. When in doubt, `list_git_branches` shows the branch checked out now and `list_projects` shows when EDT has loaded it.
 
 ## Checkout failure modes
 - **CONFLICTS** - your uncommitted local changes would be overwritten by the target branch; the working tree is left on the **ORIGINAL** branch (JGit's checkout semantics), and the error lists the conflicting paths (bounded to ~20).
