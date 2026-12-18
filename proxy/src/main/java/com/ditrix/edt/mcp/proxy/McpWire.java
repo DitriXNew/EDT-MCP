@@ -110,6 +110,9 @@ final class McpWire
     /** {@code tools/list}: the descriptors. */
     static final String KEY_TOOLS = "tools"; //$NON-NLS-1$
 
+    /** {@code tools/list}: a descriptor's schema of its structured result. */
+    static final String KEY_OUTPUT_SCHEMA = "outputSchema"; //$NON-NLS-1$
+
     /** {@code params.name} of a {@code tools/call}, and the name of whatever else has one. */
     static final String KEY_NAME = "name"; //$NON-NLS-1$
 

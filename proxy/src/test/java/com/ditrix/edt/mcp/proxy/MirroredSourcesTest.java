@@ -289,6 +289,29 @@ public class MirroredSourcesTest
     }
 
     /**
+     * The versions the proxy accepts in {@code initialize} are the plugin's: a client must not be told a version
+     * through the proxy that it would not be told directly.
+     */
+    @Test
+    public void theProxysProtocolVersionsAreThePlugins() throws IOException
+    {
+        assumePluginSources(PLUGIN_CONSTANTS);
+        String text = Files.readString(PLUGIN_CONSTANTS, StandardCharsets.UTF_8);
+        Matcher declaration = Pattern.compile("SUPPORTED_VERSIONS\\s*=").matcher(text); //$NON-NLS-1$
+        assertTrue(PLUGIN_CONSTANTS + " does not declare SUPPORTED_VERSIONS", declaration.find()); //$NON-NLS-1$
+        String initialiser = text.substring(declaration.end(), text.indexOf(';', declaration.end()))
+            .replaceAll("//[^\\n]*", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> plugin = new ArrayList<>();
+        Matcher version = Pattern.compile("PROTOCOL_VERSION|\"([^\"]+)\"").matcher(initialiser); //$NON-NLS-1$
+        while (version.find())
+        {
+            plugin.add(version.group(1) != null ? version.group(1) : Backend.PROTOCOL_VERSION);
+        }
+        assertEquals("the proxy's SUPPORTED_PROTOCOL_VERSIONS have drifted from the plugin's SUPPORTED_VERSIONS", //$NON-NLS-1$
+            plugin, Backend.SUPPORTED_PROTOCOL_VERSIONS);
+    }
+
+    /**
      * The proxy tells a cut list from an old plugin's by the marker of the plugin's notice: the notice is the
      * plugin's ({@link #MIRRORED_CONSTANTS}), so the marker must be in it.
      */

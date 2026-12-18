@@ -1256,7 +1256,12 @@ public final class FakeBackend
     {
         JsonArray tools = new JsonArray();
         tools.add(toolDescriptor("fake_tool_one", "First fake tool"));
-        tools.add(toolDescriptor(TOOL_ECHO_PORT, "Echoes the port of the backend that served the call"));
+        JsonObject echoPort = toolDescriptor(TOOL_ECHO_PORT, "Echoes the port of the backend that served the call");
+        // A structured result, as the plugin's JSON tools declare it.
+        JsonObject outputSchema = new JsonObject();
+        outputSchema.addProperty("type", "object");
+        echoPort.add("outputSchema", outputSchema);
+        tools.add(echoPort);
         JsonObject result = new JsonObject();
         result.add("tools", tools);
         return result;

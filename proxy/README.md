@@ -393,12 +393,14 @@ Discovery): then the call needs `workspace`.
 ### Other MCP methods
 
 - `initialize` / `ping` — the proxy answers itself and issues its own session id. Its `initialize`
-  sends the plugin's `instructions` text unchanged.
+  sends the plugin's `instructions` text unchanged, and keeps the client's `protocolVersion` when the
+  plugin supports it and otherwise answers the latest one.
 - `tools/list` — prefers an authenticated backend supporting the machine project-list
   contract, and one that did not answer its last project listing last, with the two router
   tools injected. A rejected/unreachable donor is skipped;
   the next eligible backend is tried, then the last cached descriptors. With no cache
-  and no eligible donor, authentication failures remain explicit in the response.
+  and no eligible donor, authentication failures remain explicit in the response. A session that
+  opted out of `structuredContent` gets the descriptors without `outputSchema`, as from the plugin.
 - `notifications/*` — accepted with `202`, mirroring the plugin; never shed by the overload check.
   Which of them take effect, and how a message that cannot be dispatched is answered, is EDT's rule,
   stated once in [request ids, cancellation and refusals](../docs/clients.md#request-timeouts): the

@@ -54,6 +54,13 @@ public final class Backend
     /** MCP protocol version this proxy speaks to its backends. */
     static final String PROTOCOL_VERSION = "2025-11-25"; //$NON-NLS-1$
 
+    /**
+     * The protocol versions the proxy accepts from a client in {@code initialize}, latest first: the plugin's
+     * {@code McpConstants.SUPPORTED_VERSIONS} ({@code MirroredSourcesTest}).
+     */
+    static final List<String> SUPPORTED_PROTOCOL_VERSIONS =
+        List.of(PROTOCOL_VERSION, "2025-06-18", "2025-03-26", "2024-11-05"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
     private static final String HEADER_PROTOCOL_VERSION = "MCP-Protocol-Version"; //$NON-NLS-1$
     static final String ACCEPT_JSON_AND_SSE = McpWire.APPLICATION_JSON + ", " + McpWire.TEXT_EVENT_STREAM; //$NON-NLS-1$
 
