@@ -31,6 +31,9 @@ public class ToolResult
     /** An error from a mutating API that does not report whether it rolled back. */
     public static final String KEY_MUTATION_OUTCOME_UNKNOWN = "mutationOutcomeUnknown"; //$NON-NLS-1$
 
+    /** A notice on a successful payload, added by {@link #appendNote}. */
+    public static final String KEY_NOTE = "note"; //$NON-NLS-1$
+
     private final Map<String, Object> data;
     private boolean preserveNulls;
     
@@ -170,6 +173,29 @@ public class ToolResult
             return result.withNote(note).toJson();
         }
         catch (RuntimeException e) { return json; }
+    }
+
+    /**
+     * Adds a notice to a JSON object payload: to an error's message, or as {@link #KEY_NOTE} of any
+     * other object, after a note it already carries.
+     *
+     * @return the payload with the notice, or {@code null} when it is not a JSON object (Markdown)
+     */
+    public static String appendNote(String json, String note)
+    {
+        ToolResult result;
+        try { result = parse(json); }
+        catch (RuntimeException e) { return null; }
+        if (note == null || note.isEmpty()) { return json; }
+        if (isErrorPayload(json)) { return appendErrorNote(json, note); }
+        Object previous = result.data.get(KEY_NOTE);
+        String notes = note;
+        if (previous instanceof JsonElement element && !element.isJsonNull())
+        {
+            if (!element.isJsonPrimitive()) { return json; }
+            notes = element.getAsString() + " " + note; //$NON-NLS-1$
+        }
+        return result.put(KEY_NOTE, notes).toJson();
     }
 
     /**

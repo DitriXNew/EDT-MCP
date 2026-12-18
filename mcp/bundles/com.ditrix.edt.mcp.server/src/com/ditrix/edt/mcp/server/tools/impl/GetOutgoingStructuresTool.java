@@ -168,6 +168,8 @@ public class GetOutgoingStructuresTool implements IMcpTool
                 "One record per outgoing qualified call, each with the collected literal keys") //$NON-NLS-1$
             .integerProperty(KEY_STRUCTURE_COUNT, "Number of records emitted") //$NON-NLS-1$
             .booleanProperty(KEY_TRUNCATED, "True when the record cap was hit") //$NON-NLS-1$
+            .stringProperty(ToolResult.KEY_NOTE,
+                "Present when an open editor holds unsaved changes of the module: the answer shows the saved file") //$NON-NLS-1$
             .build();
     }
 

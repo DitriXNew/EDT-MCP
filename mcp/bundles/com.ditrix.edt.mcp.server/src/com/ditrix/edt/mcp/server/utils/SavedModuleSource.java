@@ -124,8 +124,9 @@ public final class SavedModuleSource
         String modules = String.join(", ", new TreeSet<>(unsaved)); //$NON-NLS-1$
         String note = "An open editor has unsaved changes in " + modules //$NON-NLS-1$
             + "; this answer shows the saved file. Save the editor to read its text."; //$NON-NLS-1$
-        return ToolResult.isErrorPayload(answer) ? ToolResult.appendErrorNote(answer, note)
-            : answer + "\n\n> **Unsaved editor changes:** " + note + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        // A JSON payload keeps the note inside its object; a Markdown answer gets a blockquote.
+        String json = ToolResult.appendNote(answer, note);
+        return json != null ? json : answer + "\n\n> **Unsaved editor changes:** " + note + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** EDT's dirty-state manager, through the BSL language's content provider; false when absent. */

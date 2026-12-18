@@ -3771,6 +3771,9 @@
     "name": "get_outgoing_structures",
     "outputSchema": {
       "properties": {
+        "note": {
+          "type": "string"
+        },
         "structureCount": {
           "type": "integer"
         },

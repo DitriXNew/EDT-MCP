@@ -83,6 +83,48 @@ public class SavedModuleSourceTest
         }
     }
 
+    @Test public void aDirtyModuleInAJsonAnswerKeepsTheNoteInsideTheDeliveredStructuredContent() throws Exception
+    {
+        try (var project = SearchFixtureProject.create())
+        {
+            for (String name : MODULES)
+            {
+                var file = project.file("src/CommonModules/" + name + "/Module.bsl", SAVED); //$NON-NLS-1$ //$NON-NLS-2$
+                URI uri = URI.createPlatformResourceURI(file.getFullPath().toString(), true);
+                var editor = new EditorBuffer(uri);
+                String answer = SavedModuleSource.noteUnsavedEditors(() -> {
+                    ResourceSet set = editorAwareSet(editor);
+                    SavedModuleSource.readSavedText(set);
+                    try { assertEquals(SAVED, read(set, uri)); }
+                    catch (Exception e) { throw new IllegalStateException(e); }
+                    return ToolResult.success().put("structures", new com.google.gson.JsonArray()) //$NON-NLS-1$
+                        .put("structureCount", 0).put("truncated", false).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+                }, editor::hasContent);
+                String response = com.ditrix.edt.mcp.server.dispatch.ToolDelivery.deliver(
+                    new com.ditrix.edt.mcp.server.tools.impl.GetOutgoingStructuresTool(), answer);
+                var result = com.google.gson.JsonParser.parseString(response).getAsJsonObject()
+                    .getAsJsonObject("result"); //$NON-NLS-1$
+                assertFalse(response, result.has("isError") && result.get("isError").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+                var structured = result.getAsJsonObject("structuredContent"); //$NON-NLS-1$
+                assertTrue(response, structured.get("success").getAsBoolean()); //$NON-NLS-1$
+                assertEquals(0, structured.get("structureCount").getAsInt()); //$NON-NLS-1$
+                assertEquals("An open editor has unsaved changes in " + file.getFullPath() //$NON-NLS-1$
+                    + "; this answer shows the saved file. Save the editor to read its text.", //$NON-NLS-1$
+                    structured.get(ToolResult.KEY_NOTE).getAsString());
+                assertFalse(response, response.contains("Unsaved editor changes:")); //$NON-NLS-1$
+            }
+        }
+    }
+
+    @Test public void aNoteJoinsAnEarlierNoteOfAJsonAnswer()
+    {
+        String answer = ToolResult.success().put(ToolResult.KEY_NOTE, "First.").toJson(); //$NON-NLS-1$
+        String noted = SavedModuleSource.withNote(answer, new java.util.TreeSet<>(java.util.List.of("/P/src/A.bsl"))); //$NON-NLS-1$
+        assertEquals("First. An open editor has unsaved changes in /P/src/A.bsl; this answer shows the saved file. " //$NON-NLS-1$
+            + "Save the editor to read its text.", //$NON-NLS-1$
+            com.google.gson.JsonParser.parseString(noted).getAsJsonObject().get(ToolResult.KEY_NOTE).getAsString());
+    }
+
     @Test public void aCleanModuleKeepsTheAnswerAsItIs() throws Exception
     {
         try (var project = SearchFixtureProject.create())
