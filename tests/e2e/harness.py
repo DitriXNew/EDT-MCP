@@ -3602,12 +3602,9 @@ def workspace_id(location):
     path = location.strip()
     if "\\" in path or re.match(r"[A-Za-z]:", path):
         path = path.replace("/", "\\").lower()
-    shown = location.strip()
     while len(path) > 1 and path[-1] in "/\\":
         path = path[:-1]
-    while len(shown) > 1 and shown[-1] in "/\\":
-        shown = shown[:-1]
-    segment = re.split(r"[/\\]", shown)[-1]
+    segment = re.split(r"[/\\]", path)[-1]
     if not segment or re.fullmatch(r"[A-Za-z]:", segment):
         segment = "workspace"
     return segment + "~" + hashlib.sha256(path.encode("utf-8")).hexdigest()[:4]

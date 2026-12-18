@@ -14,8 +14,9 @@ import java.util.regex.Pattern;
 
 /**
  * The name a workspace is selected by without saying where it lives: the last segment of its folder, {@code ~},
- * and the first four hex digits of the SHA-256 of its normalised location - {@code EDT-main~3fa1}. A Windows
- * location is case-folded and spelled with {@code \} before hashing, so two spellings of one folder share its hash.
+ * and the first four hex digits of the SHA-256 of its normalised location - {@code edt-main~2120}. A Windows
+ * location is case-folded, folder name included, and spelled with {@code \}, so every spelling of one folder gives
+ * one id: it is computed from the string alone, as the proxy derives it from an older plugin's location.
  */
 public final class WorkspaceId
 {
@@ -44,9 +45,8 @@ public final class WorkspaceId
             path = path.replace('/', '\\').toLowerCase(Locale.ROOT);
         }
         path = withoutTrailingSeparators(path);
-        String shown = withoutTrailingSeparators(location.strip());
-        int cut = Math.max(shown.lastIndexOf('/'), shown.lastIndexOf('\\'));
-        String segment = shown.substring(cut + 1);
+        int cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+        String segment = path.substring(cut + 1);
         if (segment.isEmpty() || DRIVE.matcher(segment).matches())
         {
             segment = NO_SEGMENT;

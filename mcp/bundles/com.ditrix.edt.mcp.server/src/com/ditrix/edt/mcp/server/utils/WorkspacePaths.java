@@ -315,16 +315,103 @@ public final class WorkspacePaths
             : withoutLocation(message, workspaceLocation.toOSString(), "the workspace folder"); //$NON-NLS-1$
     }
 
-    /** Replaces {@code location} where it is not the start of a longer path. Package-visible for tests. */
+    /**
+     * Replaces each complete mention of {@code location} - as written, with flipped separators or JSON-escaped
+     * backslashes, and on Windows in any case. A mention is complete when it starts the text or follows a space or
+     * an opening mark, and ends the text, or is followed by closing punctuation, a sentence-ending dot, or a space and
+     * a word that does not continue a path ({@code ws copy\Trade} does). A longer path - a child, a sibling such as
+     * {@code ws.bak} or {@code ws\u0442} - is the caller's own and is kept. A bare sibling {@code ws copy} cannot be
+     * told from the workspace followed by a word and is replaced. Package-visible for tests.
+     */
     static String withoutLocation(String message, String location, String replacement)
     {
         if (message == null || location == null || location.isEmpty())
         {
             return message;
         }
-        Pattern bare = Pattern.compile(Pattern.quote(location)
-            + "(?![\\\\/\\w-]|\\.\\w)", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
-        return bare.matcher(message).replaceAll(Matcher.quoteReplacement(replacement));
+        boolean windows = location.indexOf('\\') >= 0 || WINDOWS_DRIVE.matcher(location).lookingAt();
+        int flags = windows ? Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE : 0;
+        String result = message;
+        for (String spelling : spellings(location, windows))
+        {
+            Matcher matcher = Pattern.compile(Pattern.quote(spelling), flags).matcher(result);
+            StringBuilder out = new StringBuilder();
+            int last = 0;
+            while (matcher.find())
+            {
+                if (completeMention(result, matcher.start(), matcher.end()))
+                {
+                    out.append(result, last, matcher.start()).append(replacement);
+                    last = matcher.end();
+                }
+            }
+            result = out.append(result, last, result.length()).toString();
+        }
+        return result;
+    }
+
+    private static final Pattern WINDOWS_DRIVE = Pattern.compile("^[A-Za-z]:"); //$NON-NLS-1$
+    private static final String MENTION_OPENERS = "\"'`([{<=,;:"; //$NON-NLS-1$
+    private static final String MENTION_CLOSERS = "\"'`)]}>,;:!?"; //$NON-NLS-1$
+
+    /** The location as written, JSON-escaped, and on Windows with each separator flipped; longest first. */
+    private static List<String> spellings(String location, boolean windows)
+    {
+        List<String> spellings = new ArrayList<>();
+        for (String spelling : windows
+            ? List.of(location.replace("\\", "\\\\"), location.replace('/', '\\').replace("\\", "\\\\"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                location, location.replace('/', '\\'), location.replace('\\', '/'))
+            : List.of(location))
+        {
+            if (!spellings.contains(spelling))
+            {
+                spellings.add(spelling);
+            }
+        }
+        return spellings;
+    }
+
+    private static boolean completeMention(String text, int start, int end)
+    {
+        if (start > 0 && !Character.isWhitespace(text.charAt(start - 1))
+            && MENTION_OPENERS.indexOf(text.charAt(start - 1)) < 0)
+        {
+            return false;
+        }
+        if (end == text.length())
+        {
+            return true;
+        }
+        char next = text.charAt(end);
+        if (MENTION_CLOSERS.indexOf(next) >= 0)
+        {
+            return true;
+        }
+        if (next == '.')
+        {
+            return end + 1 == text.length() || Character.isWhitespace(text.charAt(end + 1))
+                || MENTION_CLOSERS.indexOf(text.charAt(end + 1)) >= 0;
+        }
+        return Character.isWhitespace(next) && !continuesAPath(text, end);
+    }
+
+    /** Whether the word after the space at {@code from} is the rest of a relative path, as in {@code ws copy\Trade}. */
+    private static boolean continuesAPath(String text, int from)
+    {
+        int start = from;
+        while (start < text.length() && Character.isWhitespace(text.charAt(start)))
+        {
+            start++;
+        }
+        int end = start;
+        while (end < text.length() && !Character.isWhitespace(text.charAt(end)))
+        {
+            end++;
+        }
+        String word = text.substring(start, end);
+        boolean separated = word.indexOf('/') >= 0 || word.indexOf('\\') >= 0;
+        boolean absolute = word.startsWith("/") || word.startsWith("\\") || WINDOWS_DRIVE.matcher(word).lookingAt(); //$NON-NLS-1$ //$NON-NLS-2$
+        return separated && !absolute;
     }
 
     /**

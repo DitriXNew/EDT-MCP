@@ -123,8 +123,8 @@ public class WorkspaceRoutingIT
         assertEquals(SECOND, projects.get(2).getAsJsonObject().get(WorkspaceRouting.WORKSPACE).getAsString());
         String human = client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, new JsonObject()).toString();
         assertTrue(human, human.contains("Workspace"));
-        assertTrue(human, human.contains("ERP-task-1"));
-        assertTrue(human, human.contains("ERP-task-2"));
+        assertTrue(human, human.contains("erp-task-1~"));
+        assertTrue(human, human.contains("erp-task-2~"));
     }
 
     @Test

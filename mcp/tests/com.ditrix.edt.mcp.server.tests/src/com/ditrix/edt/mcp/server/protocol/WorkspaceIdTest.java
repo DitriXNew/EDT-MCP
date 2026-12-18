@@ -15,11 +15,11 @@ public class WorkspaceIdTest
 {
     /** A workspace location and its id. The same table pins every mirror of {@link WorkspaceId}. */
     static final String[][] VECTORS = {
-        { "C:\\Users\\someone\\EDT-main", "EDT-main~2120" },
-        // a Windows location hashes case-folded, with either separator and without a trailing one
+        // a Windows location is case-folded, segment included, with either separator and without a trailing one
+        { "C:\\Users\\someone\\EDT-main", "edt-main~2120" },
         { "c:/users/SOMEONE/edt-main/", "edt-main~2120" },
-        { "C:\\Users\\someone\\EDT-main\\", "EDT-main~2120" },
-        { "D:\\Work\\ERP-task-1", "ERP-task-1~6b28" },
+        { "C:\\Users\\someone\\EDT-main\\", "edt-main~2120" },
+        { "D:\\Work\\ERP-task-1", "erp-task-1~6b28" },
         // a POSIX location hashes as spelled
         { "/home/someone/EDT-main", "EDT-main~cf4c" },
         { "/home/someone/EDT-main/", "EDT-main~cf4c" },
@@ -36,6 +36,14 @@ public class WorkspaceIdTest
         {
             assertEquals(vector[0], vector[1], WorkspaceId.of(vector[0]));
         }
+    }
+
+    @Test
+    public void everySpellingOfOneWindowsFolderHasOneCompleteId()
+    {
+        String id = WorkspaceId.of("C:\\Users\\someone\\EDT-main"); //$NON-NLS-1$
+        assertEquals(id, WorkspaceId.of("c:/users/SOMEONE/edt-main/")); //$NON-NLS-1$
+        assertEquals(id, WorkspaceId.of("C:/USERS/someone/EDT-MAIN")); //$NON-NLS-1$
     }
 
     @Test

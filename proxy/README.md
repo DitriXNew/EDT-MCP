@@ -369,7 +369,8 @@ proxy drops the `path` an older plugin still reports.
 
 A workspace is named by an id that says nothing about where it lives: the last segment of
 its folder, `~`, and the first four hex digits of the SHA-256 of the folder's full
-location (case-folded on Windows), such as `ERP-task-1~1c47`. The plugin reports it; for
+location, such as `erp-task-1~1c47`. A Windows location is case-folded first, folder
+name included, so every spelling of one folder gives one id. The plugin reports it; for
 an older plugin that reports its folder as `workspacePath` instead, the proxy derives the
 same id from that folder and never shows the folder itself.
 
@@ -378,8 +379,8 @@ The proxy adds an optional `workspace` string to backend tool schemas in
 through the same proxy:
 
 ```json
-{"name":"get_configuration_properties","arguments":{"projectName":"ERP","workspace":"ERP-task-1~1c47"}}
-{"name":"get_configuration_properties","arguments":{"projectName":"ERP","workspace":"ERP-task-2~52df"}}
+{"name":"get_configuration_properties","arguments":{"projectName":"ERP","workspace":"erp-task-1~1c47"}}
+{"name":"get_configuration_properties","arguments":{"projectName":"ERP","workspace":"erp-task-2~52df"}}
 ```
 
 If both copies report the same workspace, routing remains ambiguous and the proxy

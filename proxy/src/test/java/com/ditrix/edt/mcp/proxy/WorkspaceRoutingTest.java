@@ -56,13 +56,13 @@ public class WorkspaceRoutingTest
         String older = "{\"result\":{\"structuredContent\":{\"success\":true,\"workspacePath\":\"" + folder
             + "\",\"projects\":[{\"name\":\"ERP\",\"path\":\"" + folder + "\\\\ERP\"}]}}}";
         // The id the current plugin reports for the same folder, pinned by WorkspaceIdTest.
-        assertEquals("EDT-main~2120",
+        assertEquals("edt-main~2120",
             ProjectListing.ofResult(Json.parseObject(older).getAsJsonObject("result")).workspace());
         String merged = FanOutTest.merge(List.of(older), 1, true);
         JsonObject payload = Json.parseObject(merged).getAsJsonObject("result").getAsJsonObject("structuredContent");
         assertFalse(payload.has(WorkspaceRouting.LEGACY_WORKSPACE_PATH));
         JsonObject row = payload.getAsJsonArray("projects").get(0).getAsJsonObject();
-        assertEquals("EDT-main~2120", row.get(WorkspaceRouting.WORKSPACE).getAsString());
+        assertEquals("edt-main~2120", row.get(WorkspaceRouting.WORKSPACE).getAsString());
         assertFalse(row.has(WorkspaceRouting.LEGACY_WORKSPACE_PATH));
         assertFalse(merged, merged.contains("someone"));
     }
