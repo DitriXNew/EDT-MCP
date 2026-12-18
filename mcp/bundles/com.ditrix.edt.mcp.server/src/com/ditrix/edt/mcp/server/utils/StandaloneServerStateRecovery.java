@@ -89,6 +89,7 @@ public final class StandaloneServerStateRecovery
     private static final String THE_EDT_APPLICATION_MANAGER_IS = "the EDT application manager is not available"; //$NON-NLS-1$
     private static final String ANOTHER_STANDALONE_START_CURRENTLY_CLAIM = "another standalone start currently claims the server"; //$NON-NLS-1$
     private static final String THE_STANDALONE_SERVER = "The standalone server '"; //$NON-NLS-1$
+    private static final String ACTED_ON_UNCONFIRMED_STATE = "have acted on a state nothing could confirm"; //$NON-NLS-1$
 
     private static final int ABANDONED_LAUNCH_STATUS_CODE = 0x4C4143;
     private static final int ABANDONED_LAUNCH_WITH_RECOVERY_STATUS_CODE = 0x4C4152;
@@ -290,7 +291,7 @@ public final class StandaloneServerStateRecovery
         case 1:
             return "STARTING"; //$NON-NLS-1$
         case 2:
-            return "STARTED"; //$NON-NLS-1$
+            return "STARTED"; //$NON-NLS-1$ // NOSONAR WST state name, not the RECOVERABLE_STATE policy
         case 3:
             return "STOPPING"; //$NON-NLS-1$
         case 4:
@@ -1036,7 +1037,7 @@ public final class StandaloneServerStateRecovery
             Log.error("Standalone server: its state could not be re-read, so it was " //$NON-NLS-1$
                 + "NOT stopped: " + applicationId, null); //$NON-NLS-1$
             return Recovery.failed("its server could not be resolved, so stopping it would " //$NON-NLS-1$
-                + "have acted on a state nothing could confirm"); //$NON-NLS-1$
+                + ACTED_ON_UNCONFIRMED_STATE);
         }
         Recovery settled = checkStopState(guard, server, applicationId, policy, deadline);
         if (settled != null)
@@ -1078,7 +1079,7 @@ public final class StandaloneServerStateRecovery
         if (decision == StopDecision.UNREADABLE)
         {
             return Recovery.failed("its state could not be read, so stopping it would " //$NON-NLS-1$
-                + "have acted on a state nothing could confirm"); //$NON-NLS-1$
+                + ACTED_ON_UNCONFIRMED_STATE);
         }
         if (decision == StopDecision.NOT_STOPPED)
         {
@@ -1764,7 +1765,7 @@ public final class StandaloneServerStateRecovery
             Log.error("Standalone server: its state could not be re-read, so it was " //$NON-NLS-1$
                 + "NOT stopped: " + applicationId, null); //$NON-NLS-1$
             return Recovery.failed("its server could not be resolved, so stopping it would " //$NON-NLS-1$
-                + "have acted on a state nothing could confirm"); //$NON-NLS-1$
+                + ACTED_ON_UNCONFIRMED_STATE);
         }
         if (decide(serverState(server), hasLiveLaunch(server)) != Preflight.STOP_STALE)
         {

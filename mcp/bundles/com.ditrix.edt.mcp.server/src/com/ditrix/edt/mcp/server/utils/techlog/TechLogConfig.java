@@ -20,6 +20,8 @@ public final class TechLogConfig
     private TechLogConfig() { }
 
     static final String NS = "http://v8.1c.ru/v8/tech-log";
+    /** Closes an empty element whose last attribute value was just appended. */
+    private static final String EMPTY_ELEMENT_END = "\"/>\n";
 
     public static String xml(Options o, String id)
     {
@@ -29,11 +31,11 @@ public final class TechLogConfig
             .append("\" rotation=\"size\" rotationsize=\"").append(o.rotationMb()).append("\">\n");
         for (String event : o.events()) appendEvent(out, o, event);
         out.append("  <property name=\"all\"/>\n</log>\n");
-        if (o.plans()) out.append("<plansql xmlns=\"").append(NS).append("\"/>\n");
-        if (o.dbmsLocks()) out.append("<dbmslocks xmlns=\"").append(NS).append("\"/>\n");
-        if (o.events().contains("MEM")) out.append("<mem xmlns=\"").append(NS).append("\"/>\n");
+        if (o.plans()) out.append("<plansql xmlns=\"").append(NS).append(EMPTY_ELEMENT_END);
+        if (o.dbmsLocks()) out.append("<dbmslocks xmlns=\"").append(NS).append(EMPTY_ELEMENT_END);
+        if (o.events().contains("MEM")) out.append("<mem xmlns=\"").append(NS).append(EMPTY_ELEMENT_END);
         if (o.events().contains("LEAKS")) out.append("<leaks xmlns=\"").append(NS).append("\" collect=\"1\"><point call=\"server\"/></leaks>\n");
-        if (o.events().contains("SCRIPTCIRCREFS")) out.append("<scriptcircrefs xmlns=\"").append(NS).append("\"/>\n");
+        if (o.events().contains("SCRIPTCIRCREFS")) out.append("<scriptcircrefs xmlns=\"").append(NS).append(EMPTY_ELEMENT_END);
         out.append("<!-- ").append(MARKER).append(" END ").append(id).append(" -->\n");
         return out.toString();
     }

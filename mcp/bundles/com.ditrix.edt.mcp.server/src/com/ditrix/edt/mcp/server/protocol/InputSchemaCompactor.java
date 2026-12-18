@@ -65,6 +65,9 @@ public final class InputSchemaCompactor
     /** JSON Schema {@code "properties"} key — the top-level parameter map. */
     private static final String KEY_PROPERTIES = "properties"; //$NON-NLS-1$
 
+    /** JSON Schema {@code "items"} keyword, as a VALUE. */
+    private static final String KEY_ITEMS = "items"; //$NON-NLS-1$
+
     /**
      * Keywords whose value is a MAP of name -> subschema. The map's KEYS are names
      * (never keywords) and only its VALUES are recursed into.
@@ -76,7 +79,7 @@ public final class InputSchemaCompactor
      * Keywords whose value is a single subschema, or (for the applicator keywords) an
      * ARRAY of subschemas. Both shapes are handled.
      */
-    private static final List<String> SCHEMA_VALUE_KEYWORDS = Arrays.asList("items", //$NON-NLS-1$
+    private static final List<String> SCHEMA_VALUE_KEYWORDS = Arrays.asList(KEY_ITEMS,
         "additionalProperties", "contains", "not", "if", "then", "else", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         "allOf", "anyOf", "oneOf", "prefixItems"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
@@ -129,9 +132,6 @@ public final class InputSchemaCompactor
     /** JSON Schema {@code "type"} keyword, as a VALUE (never as a property name). */
     private static final String KEY_TYPE = "type"; //$NON-NLS-1$
 
-    /** JSON Schema {@code "items"} keyword, as a VALUE. */
-    private static final String KEY_ITEMS = "items"; //$NON-NLS-1$
-
     /** The {@code "object"} type token. */
     private static final String TYPE_OBJECT = "object"; //$NON-NLS-1$
 
@@ -169,7 +169,7 @@ public final class InputSchemaCompactor
         // XOR input modes and the method's conditional scope must survive schema compaction.
         keep.put("validate_query", asSet("queryText", "method"));
         // Level address shape and conditional mode semantics cannot be expressed by these scalar schemas.
-        keep.put("sort_metadata", asSet("fqn", "mode", "recursive", "items", "direction", "positions"));
+        keep.put("sort_metadata", asSet("fqn", "mode", "recursive", "items", "direction", "positions")); // NOSONAR sort_metadata parameter name, not the KEY_ITEMS schema keyword
         // The only statement anywhere that a 'task' marker means a To-do, Fix-me, XXX or HACK tag.
         // priority sub-filters the TASK family only - a bookmark has no priority, and the
         // combination is rejected. The enum lists high|normal|low with nothing saying that.
@@ -278,7 +278,7 @@ public final class InputSchemaCompactor
         // start-only port answer live only in this prose.
         keep.put("standalone_server", //$NON-NLS-1$
             asSet(McpKeys.APPLICATION_ID, McpKeys.ACTION, CONFIRM,
-                "standaloneServerPortConflict")); //$NON-NLS-1$
+                KEY_PORT_CONFLICT));
         // includeBodies=true returns the recorded request/response JSON VERBATIM, and that
         // path is deliberately not redacted (the redactor only sees the outer tool). The
         // warning that those bodies can carry infobase and personal data is the only thing

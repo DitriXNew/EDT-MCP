@@ -31,10 +31,17 @@ final class GpuProbe {
     static synchronized CompletableFuture<String> detect() {
         if (result == null) {
             result = !windows() ? CompletableFuture.completedFuture(text("gpuNotWindows"))
-                : enumeration().handle((adapters, e) -> e == null ? verdict(adapters)
-                    : text("gpuUnknown", String.valueOf(recoverable(e).getMessage())));
+                : enumeration().handle(GpuProbe::outcome);
         }
         return result;
+    }
+
+    /** The verdict for an enumeration that completed, or the unknown-GPU text for one that failed. */
+    private static String outcome(List<Adapter> adapters, Throwable e) {
+        if (e == null) {
+            return verdict(adapters);
+        }
+        return text("gpuUnknown", String.valueOf(recoverable(e).getMessage()));
     }
 
     // One enumeration per EDT session, off the caller's thread; the monitor is never held while it runs.

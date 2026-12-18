@@ -443,7 +443,7 @@ public final class RoleRightsOrphans
     {
         if (raw == null)
         {
-            return Judgement.undetermined("the entry names no target"); //$NON-NLS-1$
+            return Judgement.undetermined(NO_TARGET_REASON);
         }
         if (!raw.eIsProxy())
         {

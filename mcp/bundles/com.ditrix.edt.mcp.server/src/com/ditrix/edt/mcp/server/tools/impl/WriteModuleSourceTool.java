@@ -3408,7 +3408,7 @@ public class WriteModuleSourceTool implements IMcpTool
     {
         String path = file.getProjectRelativePath().toString();
         if (fileExists || !path.startsWith("src/ExternalDataSources/") || !path.contains("/Forms/") //$NON-NLS-1$ //$NON-NLS-2$
-            || !path.endsWith("/Module.bsl") || !(file.getParent() instanceof IFolder)) //$NON-NLS-1$
+            || !path.endsWith(MODULE_FILE_SUFFIX) || !(file.getParent() instanceof IFolder))
         {
             return null;
         }

@@ -109,23 +109,25 @@ final class FormAdoptionFailure
             if (completedDirty.contains(picture.getKey()))
             {
                 adoptedPictures.add(picture.getKey());
-                continue;
             }
-            try
+            else
             {
-                if (isAdoptedInModel(model, adopter, picture.getValue(), picture.getKey(), target))
+                try
                 {
-                    adoptedPictures.add(picture.getKey());
-                    dirty.add(picture.getKey());
+                    if (isAdoptedInModel(model, adopter, picture.getValue(), picture.getKey(), target))
+                    {
+                        adoptedPictures.add(picture.getKey());
+                        dirty.add(picture.getKey());
+                    }
+                    else
+                    {
+                        unresolved.add(picture.getKey());
+                    }
                 }
-                else
+                catch (RuntimeException e)
                 {
                     unresolved.add(picture.getKey());
                 }
-            }
-            catch (RuntimeException e)
-            {
-                unresolved.add(picture.getKey());
             }
         }
     }

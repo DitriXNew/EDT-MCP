@@ -49,7 +49,7 @@ public final class ExportDestination
 
     private static Set<String> exportEntryNames()
     {
-        Set<String> names = new LinkedHashSet<>(List.of("Configuration.xml", "ConfigDumpInfo.xml", "Ext")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Set<String> names = new LinkedHashSet<>(List.of(ROOT_FILE, "ConfigDumpInfo.xml", "Ext")); //$NON-NLS-1$ //$NON-NLS-2$
         for (MetadataTypeUtils.MetadataTypeInfo type : MetadataTypeUtils.MetadataTypeInfo.values())
         {
             if (!type.isStandalone())

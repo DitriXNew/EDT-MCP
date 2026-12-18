@@ -562,7 +562,7 @@ public class ListModulesTool implements IMcpTool
     static String nestedFormAddress(String modulePath)
     {
         String[] s = modulePath.split("/"); //$NON-NLS-1$
-        if (s.length < 7 || !"ExternalDataSources".equals(s[0]) || !"Module.bsl".equals(s[s.length - 1]) //$NON-NLS-1$ //$NON-NLS-2$
+        if (s.length < 7 || !"ExternalDataSources".equals(s[0]) || !MODULE_BSL.equals(s[s.length - 1]) //$NON-NLS-1$
             || !"Forms".equals(s[s.length - 3])) //$NON-NLS-1$
         {
             return null;

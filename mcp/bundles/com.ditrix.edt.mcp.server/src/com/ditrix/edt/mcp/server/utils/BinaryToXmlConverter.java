@@ -180,7 +180,7 @@ public final class BinaryToXmlConverter
      */
     public static DumpKind dumpKind(Path xmlDir)
     {
-        Path configurationXml = xmlDir.resolve("Configuration.xml"); //$NON-NLS-1$
+        Path configurationXml = xmlDir.resolve(CONFIGURATION_XML);
         if (Files.notExists(configurationXml))
         {
             return DumpKind.EXTERNAL;

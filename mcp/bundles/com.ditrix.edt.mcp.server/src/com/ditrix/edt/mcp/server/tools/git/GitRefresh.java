@@ -30,6 +30,12 @@ import com.ditrix.edt.mcp.server.utils.git.WorkTreeProjects;
 /** Refreshes affected EDT projects under one shared wait budget. */
 final class GitRefresh
 {
+    /** The subcommand whose {@code branch} form checks a new branch out ({@code git stash branch <name>}). */
+    private static final String STASH = "stash"; //$NON-NLS-1$
+
+    /** {@code git stash}'s subcommand that checks a new branch out. */
+    private static final String STASH_BRANCH = "branch"; //$NON-NLS-1$
+
     private GitRefresh()
     {
     }
@@ -39,7 +45,7 @@ final class GitRefresh
      * so the model sees the new file state (the branch-switch path refreshes for the same reason).
      */
     private static final Set<String> WORKTREE_CHANGING =
-        Set.of("checkout", "switch", "pull", "merge", "restore", "rebase", "reset", "stash", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
+        Set.of("checkout", "switch", "pull", "merge", "restore", "rebase", "reset", STASH, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
             "clean", "apply", "cherry-pick", "revert"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
     /**
@@ -53,13 +59,7 @@ final class GitRefresh
      * on the checked-out branch, conflict or not; {@code fetch} never moves HEAD; {@code rebase} itself is not on
      * it.
      */
-    private static final Set<String> BRANCH_CHANGING = Set.of("checkout", "switch", "branch", "pull"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-
-    /** The subcommand whose {@code branch} form checks a new branch out ({@code git stash branch <name>}). */
-    private static final String STASH = "stash"; //$NON-NLS-1$
-
-    /** {@code git stash}'s subcommand that checks a new branch out. */
-    private static final String STASH_BRANCH = "branch"; //$NON-NLS-1$
+    private static final Set<String> BRANCH_CHANGING = Set.of("checkout", "switch", "branch", "pull"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ // NOSONAR git branch, not STASH_BRANCH
 
     /**
      * Whether this command can rewrite the working tree, so the Eclipse workspace must be refreshed

@@ -98,30 +98,39 @@ public final class ModuleQueryExtractor
         var contents = scope.eAllContents();
         while (contents.hasNext())
         {
-            EObject object = contents.next();
-            if (!(object instanceof StringLiteral literal)) continue;
-            List<INode> nodes = NodeModelUtils.findNodesForFeature(literal, BslPackage.Literals.STRING_LITERAL__LINES);
-            if (nodes.isEmpty()) continue;
-            var text = new DefaultStringLiteralTextProvider(literal);
-            String query = text.getText();
-            var select = SELECT.matcher(query.stripLeading());
-            if (!select.find()) continue;
-            boolean adjacent = nodes.stream().filter(n -> n.getText().startsWith("\"")).count() > 1;
-            String reason;
-            if (adjacent || concatenated(literal))
+            Literal found = queryLiteral(contents.next(), source);
+            if (found != null)
             {
-                reason = "dynamic"; //$NON-NLS-1$
+                result.add(found);
             }
-            else
-            {
-                reason = hasStructure(query.stripLeading().substring(select.end())) ? null : "no query structure"; //$NON-NLS-1$
-            }
-            Method method = EcoreUtil2.getContainerOfType(literal, Method.class);
-            result.add(new Literal(method == null ? null : method.getName(), nodes.get(0).getOffset(),
-                source, query, text, reason));
         }
         result.sort(Comparator.comparingInt(Literal::offset));
         return List.copyOf(result);
+    }
+
+    /** The query literal {@code object} holds, or {@code null} when it is not a string literal starting a query. */
+    private static Literal queryLiteral(EObject object, String source)
+    {
+        if (!(object instanceof StringLiteral literal)) return null;
+        List<INode> nodes = NodeModelUtils.findNodesForFeature(literal, BslPackage.Literals.STRING_LITERAL__LINES);
+        if (nodes.isEmpty()) return null;
+        var text = new DefaultStringLiteralTextProvider(literal);
+        String query = text.getText();
+        var select = SELECT.matcher(query.stripLeading());
+        if (!select.find()) return null;
+        boolean adjacent = nodes.stream().filter(n -> n.getText().startsWith("\"")).count() > 1;
+        String reason;
+        if (adjacent || concatenated(literal))
+        {
+            reason = "dynamic"; //$NON-NLS-1$
+        }
+        else
+        {
+            reason = hasStructure(query.stripLeading().substring(select.end())) ? null : "no query structure"; //$NON-NLS-1$
+        }
+        Method method = EcoreUtil2.getContainerOfType(literal, Method.class);
+        return new Literal(method == null ? null : method.getName(), nodes.get(0).getOffset(),
+            source, query, text, reason);
     }
 
     private static boolean concatenated(EObject literal)

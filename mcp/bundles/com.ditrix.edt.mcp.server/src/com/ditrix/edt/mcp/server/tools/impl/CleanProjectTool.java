@@ -220,7 +220,7 @@ public class CleanProjectTool implements IMcpTool
                 "Whether CLEAN_BUILD returned for all listed projects.") //$NON-NLS-1$
             .booleanProperty("mutationOutcomeUnknown", //$NON-NLS-1$
                 "Clean ran, but the resulting model state is unconfirmed.") //$NON-NLS-1$
-            .objectProperty("derivedData", //$NON-NLS-1$
+            .objectProperty("derivedData", //$NON-NLS-1$ // NOSONAR result key, not the PHASE_DERIVED_DATA phase value
                 "Per-project COMPUTED, PENDING or UNOBSERVABLE wait outcome.") //$NON-NLS-1$
             .objectProperty("lifecycleWaits", //$NON-NLS-1$
                 "Per-project restart wait result, or unavailable when no waiter existed.") //$NON-NLS-1$
@@ -1186,7 +1186,7 @@ public class CleanProjectTool implements IMcpTool
                 {
                     if (recoveryExpired(monitor, deadline))
                     {
-                        break;
+                        return ""; //$NON-NLS-1$
                     }
                     // Both the candidate snapshot and the earlier restart-job drain can be stale.
                     if (!stillStopped(info, support))
@@ -1202,7 +1202,7 @@ public class CleanProjectTool implements IMcpTool
                     }
                     if (recoveryExpired(monitor, deadline))
                     {
-                        break;
+                        return ""; //$NON-NLS-1$
                     }
                     startRecovery(info, scope, support, monitor, deadline);
                 }
@@ -1610,7 +1610,7 @@ public class CleanProjectTool implements IMcpTool
             }
             if (!derivedData.isEmpty())
             {
-                result.put("derivedData", derivedData) //$NON-NLS-1$
+                result.put("derivedData", derivedData) //$NON-NLS-1$ // NOSONAR result key, not the PHASE_DERIVED_DATA phase value
                     .put(DEPENDENTS_STILL_BUILDING, dependentsStillBuilding);
             }
             return result.toJson();

@@ -282,7 +282,7 @@ public final class InfobaseBindings
         var restored = new ArrayList<Object>();
         var unrestored = new ArrayList<Object>();
         var removed = new ArrayList<Object>();
-        for (var entry : defaults.entrySet())
+        for (var entry : defaults.entrySet()) // NOSONAR each early-out is a restore decision; a helper would need throws Exception
         {
             IProject project = entry.getKey();
             boolean explicit = setDefault && succeeded && projectName.equals(project.getName()) && changedId != null;
@@ -325,7 +325,7 @@ public final class InfobaseBindings
                 if (explicit || !keepObservedNewerBinding(failed, preserved)) { unrestored.add(failed); }
             }
         }
-        for (var entry : launches.entrySet())
+        for (var entry : launches.entrySet()) // NOSONAR each early-out is a restore decision; a helper would need throws Exception
         {
             ILaunchConfiguration configuration = entry.getKey();
             LaunchBinding before = entry.getValue();
