@@ -342,6 +342,11 @@ public final class ResourceTextSearch implements IResourceVisitor
 
         if (resource.getType() != IResource.FILE)
         {
+            if (WorkspacePaths.leavesProject(resource))
+            {
+                skip(displayPath(resource), new IOException(WorkspacePaths.LEAVES_PROJECT));
+                return false;
+            }
             return true; // Continue visiting children
         }
 
@@ -397,6 +402,10 @@ public final class ResourceTextSearch implements IResourceVisitor
         List<String> lines;
         try
         {
+            if (WorkspacePaths.leavesProject(candidate.file()))
+            {
+                throw new IOException(WorkspacePaths.LEAVES_PROJECT);
+            }
             lines = lineReader.read(candidate.file());
         }
         catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
@@ -490,6 +499,10 @@ public final class ResourceTextSearch implements IResourceVisitor
 
     private void searchTemplate(IFile file, String displayPath) throws IOException
     {
+        if (WorkspacePaths.leavesProject(file))
+        {
+            throw new IOException(WorkspacePaths.LEAVES_PROJECT);
+        }
         List<String> lines = textTemplates.read(file);
         if (lines == null)
         {

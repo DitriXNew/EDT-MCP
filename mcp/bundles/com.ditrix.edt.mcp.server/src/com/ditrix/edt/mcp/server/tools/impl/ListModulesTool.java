@@ -47,6 +47,7 @@ import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.Refusals;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 
 /**
  * Tool to list all BSL modules in a project or for a specific metadata object.
@@ -309,6 +310,10 @@ public class ListModulesTool implements IMcpTool
         Function<T, String> nameGetter, String folderName, String fileName, String moduleType,
         String parentType)
     {
+        if (typeFolderLeavesProject(ctx.project, folderName))
+        {
+            return;
+        }
         for (T obj : objects)
         {
             String name = nameGetter.apply(obj);
@@ -337,6 +342,10 @@ public class ListModulesTool implements IMcpTool
     private <T> void collectMultiModuleType(CollectContext ctx, Iterable<T> objects,
         Function<T, String> nameGetter, String folderName, String parentType)
     {
+        if (typeFolderLeavesProject(ctx.project, folderName))
+        {
+            return;
+        }
         for (T obj : objects)
         {
             String name = nameGetter.apply(obj);
@@ -360,7 +369,7 @@ public class ListModulesTool implements IMcpTool
                                                    String objectName, String nameFilter)
     {
         IContainer srcFolder = project.getFolder(new Path("src")); //$NON-NLS-1$
-        if (!srcFolder.exists())
+        if (!srcFolder.exists() || leavesProject(srcFolder))
         {
             return;
         }
@@ -389,7 +398,7 @@ public class ListModulesTool implements IMcpTool
             {
                 addScannedBslFile((IFile) member, modules, objectName, nameFilter);
             }
-            else if (member instanceof IContainer)
+            else if (member instanceof IContainer && !leavesProject(member))
             {
                 scanBslFilesRecursive((IContainer) member, modules, objectName, nameFilter, depth + 1);
             }
@@ -481,7 +490,7 @@ public class ListModulesTool implements IMcpTool
                                         String basePath, String parentType, String parentName, String nameFilter)
     {
         IContainer folder = project.getFolder(new Path("src").append(basePath)); //$NON-NLS-1$
-        if (!folder.exists())
+        if (!folder.exists() || leavesProject(folder))
         {
             return;
         }
@@ -511,7 +520,7 @@ public class ListModulesTool implements IMcpTool
             {
                 addBslFileIfMatches((IFile) member, modules, basePath, parentType, parentName, nameFilter);
             }
-            else if (member instanceof IContainer)
+            else if (member instanceof IContainer && !leavesProject(member))
             {
                 collectBslFilesRecursive((IContainer) member, modules,
                     basePath, parentType, parentName, nameFilter, depth + 1);
@@ -621,6 +630,24 @@ public class ListModulesTool implements IMcpTool
 
     // ========== Helper methods ==========
 
+    /** Checked once per metadata type, so each object then costs one attribute read of its own folder. */
+    private static boolean typeFolderLeavesProject(IProject project, String folderName)
+    {
+        return leavesProject(project.getFolder(new Path("src"))) //$NON-NLS-1$
+            || leavesProject(project.getFolder(new Path("src").append(folderName))); //$NON-NLS-1$
+    }
+
+    /** A folder that leads outside the project is not followed; the skip is logged with its path. */
+    private static boolean leavesProject(IResource folder)
+    {
+        if (!WorkspacePaths.leavesProject(folder))
+        {
+            return false;
+        }
+        Log.warning("list_modules skipped '" + folder.getFullPath() + "': " + WorkspacePaths.LEAVES_PROJECT); //$NON-NLS-1$ //$NON-NLS-2$
+        return true;
+    }
+
     private void addIfExists(IProject project, List<ModuleInfo> modules, String modulePath,
                               String moduleType, String parentType, String parentName, String nameFilter)
     {
@@ -633,7 +660,7 @@ public class ListModulesTool implements IMcpTool
         IFile file;
         try
         {
-            file = BslModuleFiles.resolveModuleFile(project, modulePath);
+            file = BslModuleFiles.resolveModuleFileForListing(project, modulePath);
         }
         catch (RuntimeException e)
         {
@@ -646,7 +673,7 @@ public class ListModulesTool implements IMcpTool
             Refusals.log("Skipped module candidate", e); //$NON-NLS-1$
             return;
         }
-        if (file.exists())
+        if (file.exists() && !leavesProject(file.getParent()))
         {
             ModuleInfo info = new ModuleInfo();
             info.modulePath = modulePath;
