@@ -2,6 +2,7 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.base;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -9,6 +10,8 @@ import static org.junit.Assert.assertTrue;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.Test;
 
@@ -19,7 +22,11 @@ import com.ditrix.edt.mcp.server.tools.impl.CreateMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.ModifyMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.RenameMetadataObjectTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
+import com.google.gson.JsonParser;
 
 /**
  * #1080 runs a confirmed delete_metadata as a background job by default. The writers that share its base keep their
@@ -78,6 +85,48 @@ public class MetadataWriteDefaultJobModeTest
         preview.remove("confirm"); //$NON-NLS-1$
         assertFalse("a preview stays inline", delete.jobModeRequested(preview)); //$NON-NLS-1$
         assertTrue("a readiness wait still makes a preview a job", delete.jobModeRequested(confirmedPreview("5"))); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aDeleteThatWonTheHandshakeIsNotCancellableBeforeItsStageIsPublished() throws Exception
+    {
+        // The interval between tryCommit and the HANDED_OFF stage: the stage still reads NOT_HANDED_OFF.
+        assertCancellableMatchesCancelJob(true, false, CancellationOutcome.ALREADY_COMMITTED);
+    }
+
+    @Test
+    public void aDeleteBeforeTheHandshakeIsCancellableAndCancelJobStopsIt() throws Exception
+    {
+        assertCancellableMatchesCancelJob(false, true, CancellationOutcome.CANCELLED);
+    }
+
+    private static void assertCancellableMatchesCancelJob(boolean commitFirst, boolean cancellable,
+        CancellationOutcome outcome) throws Exception
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(4, 2))
+        {
+            CountDownLatch atInterval = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            JobSnapshot job = jobs.start(DeleteMetadataTool.NAME, 30_000L, "accepted", progress -> { //$NON-NLS-1$
+                boolean won = commitFirst && progress.tryCommit();
+                atInterval.countDown();
+                release.await(30, TimeUnit.SECONDS);
+                return won ? "done" : null; //$NON-NLS-1$
+            });
+            try
+            {
+                assertTrue(atInterval.await(10, TimeUnit.SECONDS));
+                String answer = MetadataWriteJobs.answer(new DeleteMetadataTool(), confirmed(null),
+                    jobs.get(job.getId()), WriteJobStage.NOT_HANDED_OFF);
+                assertEquals(answer, cancellable,
+                    JsonParser.parseString(answer).getAsJsonObject().get("cancellable").getAsBoolean()); //$NON-NLS-1$
+                assertEquals(answer, outcome, jobs.cancel(job.getId()).getOutcome());
+            }
+            finally
+            {
+                release.countDown();
+            }
+        }
     }
 
     @Test

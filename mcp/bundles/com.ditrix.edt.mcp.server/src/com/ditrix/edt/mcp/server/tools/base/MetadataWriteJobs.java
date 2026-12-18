@@ -229,7 +229,10 @@ final class MetadataWriteJobs
                 + " job was cancelled before the write. " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE) //$NON-NLS-1$
                 .put(KEY_JOB_ID, jobId).toJson());
         default:
-            String pending = tool.jobPendingAnswer(params, jobId, latest.getStatus().value(), stage);
+            // The snapshot's commit flag is decided under the lock tryCommit takes; the stage follows it a step later.
+            WriteJobStage reached = stage == WriteJobStage.NOT_HANDED_OFF && latest.isCommitted()
+                ? WriteJobStage.HANDED_OFF : stage;
+            String pending = tool.jobPendingAnswer(params, jobId, latest.getStatus().value(), reached);
             if (pending != null)
             {
                 return pending;

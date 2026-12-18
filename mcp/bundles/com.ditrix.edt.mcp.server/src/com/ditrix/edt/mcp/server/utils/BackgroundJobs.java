@@ -234,6 +234,7 @@ public final class BackgroundJobs implements AutoCloseable
         private final boolean claimed;
         private final boolean slotHeld;
         private final boolean cancellationHandlerInFlight;
+        private final boolean committed;
 
         JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
             long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
@@ -249,6 +250,15 @@ public final class BackgroundJobs implements AutoCloseable
             String errorMarker, String cancellationPreview, boolean claimed,
             boolean cancellationHandlerInFlight, boolean slotHeld)
         {
+            this(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs, progress, result, errorMessage,
+                errorMarker, cancellationPreview, claimed, cancellationHandlerInFlight, slotHeld, false);
+        }
+
+        JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
+            long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
+            String errorMarker, String cancellationPreview, boolean claimed,
+            boolean cancellationHandlerInFlight, boolean slotHeld, boolean committed)
+        {
             this.id = id;
             this.owningTool = owningTool;
             this.status = status;
@@ -263,6 +273,7 @@ public final class BackgroundJobs implements AutoCloseable
             this.claimed = claimed;
             this.slotHeld = slotHeld;
             this.cancellationHandlerInFlight = cancellationHandlerInFlight;
+            this.committed = committed;
         }
 
         public String getId()
@@ -345,6 +356,15 @@ public final class BackgroundJobs implements AutoCloseable
         public boolean isCancellationHandlerInFlight()
         {
             return cancellationHandlerInFlight;
+        }
+
+        /**
+         * @return whether the work won {@link ProgressReporter#tryCommit()}, read under the lock that decides it:
+         *         from then on {@code cancel} answers {@link CancellationOutcome#ALREADY_COMMITTED}
+         */
+        public boolean isCommitted()
+        {
+            return committed;
         }
     }
 
@@ -2047,7 +2067,7 @@ public final class BackgroundJobs implements AutoCloseable
             return new JobSnapshot(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs,
                 new ArrayList<>(progress), result, errorMessage, errorMarker,
                 cancellation != null ? cancellation.previewWarning : null, isClaimed(),
-                cancellationHandlerInFlight, !slotReleased);
+                cancellationHandlerInFlight, !slotReleased, committed);
         }
 
         private boolean isClaimed()
