@@ -933,7 +933,7 @@ def call(tool, arguments):
         if building and len(_BUILDING_REFUSALS_SEEN) < _BUILDING_REFUSALS_CAP:
             _BUILDING_REFUSALS_SEEN.append(result.error_text())
         if not building or time.time() >= deadline:
-            if tool in JOB_BY_DEFAULT_TOOLS and "waitSeconds" not in arguments:
+            if _runs_as_job_by_default(tool, arguments):
                 # The pending answer is validated as sent; the outcome recorded is the job's final one.
                 _validate_tool_output(tool, result)
                 result = follow_pending(result, tool)
@@ -949,6 +949,13 @@ def call(tool, arguments):
 # A confirmed delete_metadata runs as a background job (#1080). A call that does not pass its own waitSeconds gets
 # the job's final answer, as a synchronous call did; a test of the pending answer itself passes waitSeconds.
 JOB_BY_DEFAULT_TOOLS = frozenset({"delete_metadata"})
+
+
+def _runs_as_job_by_default(tool, arguments):
+    """Only a confirmed call runs as a job by default; a preview's pending answer must reach the test as sent."""
+    confirm = arguments.get("confirm")
+    confirmed = confirm is True or (isinstance(confirm, str) and confirm.lower() == "true")
+    return tool in JOB_BY_DEFAULT_TOOLS and confirmed and "waitSeconds" not in arguments
 
 
 # ── Background-job answers: a long rename preview continues as a job (#803) ────────────

@@ -49,6 +49,23 @@ class DeleteJobFollowTest(unittest.TestCase):
         self.assertEqual(PENDING, result.structured)
         self.assertEqual(1, posts.call_count)
 
+    def test_a_pending_preview_is_not_followed(self):
+        # A preview is inline by contract: a regression to a job answer must stay visible to the test.
+        for args in ({"projectName": "P", "fqn": "Catalog.C"},
+                     {"projectName": "P", "fqn": "Catalog.C", "confirm": False},
+                     {"projectName": "P", "operations": [], "confirm": "false"}):
+            with mock.patch.object(H, "_post", return_value=raw(PENDING)) as posts:
+                result = H.call("delete_metadata", args)
+            self.assertEqual(PENDING, result.structured, args)
+            self.assertEqual(1, posts.call_count, args)
+
+    def test_a_confirmed_batch_given_as_text_is_followed(self):
+        replies = [raw(PENDING), status("done", "\n## Result\n\n" + json.dumps(DONE))]
+        with mock.patch.object(H, "_post", side_effect=replies) as posts:
+            result = H.call("delete_metadata", {"projectName": "P", "operations": [], "confirm": "true"})
+        self.assertEqual(DONE, result.structured)
+        self.assertEqual(2, posts.call_count)
+
     def test_an_inline_answer_is_returned_unchanged(self):
         with mock.patch.object(H, "_post", return_value=raw(DONE)) as posts:
             result = H.call("delete_metadata", {"projectName": "P", "fqn": "Catalog.C", "confirm": True})
