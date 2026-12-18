@@ -1600,4 +1600,13 @@ public class MetadataTypeUtilsTest
         assertNull(MetadataTypeUtils.unknownTypeTokenReason(".Leading")); //$NON-NLS-1$
         assertNull(MetadataTypeUtils.unknownTypeTokenReason(null));
     }
+
+    @Test
+    public void testTheConfigurationRootTokenIsNotAnUnknownType()
+    {
+        assertNull(MetadataTypeUtils.unknownTypeTokenReason("Configuration.Main")); //$NON-NLS-1$
+        // Конфигурация.Main
+        assertNull(MetadataTypeUtils.unknownTypeTokenReason(
+            "\u041A\u043E\u043D\u0444\u0438\u0433\u0443\u0440\u0430\u0446\u0438\u044F.Main")); //$NON-NLS-1$
+    }
 }

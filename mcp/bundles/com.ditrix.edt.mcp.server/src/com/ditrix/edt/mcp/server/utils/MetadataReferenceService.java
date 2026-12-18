@@ -100,19 +100,7 @@ public class MetadataReferenceService
         MdObject targetObject = findMdObjectByFqn(config, objectFqn);
         if (targetObject == null)
         {
-            // Check if the user passed a sub-object FQN (more than one dot after the type prefix)
-            String[] dotParts = objectFqn.split("\\."); //$NON-NLS-1$
-            if (dotParts.length > 2)
-            {
-                // Genuine unsupported-input error (sub-object FQN): surface it through
-                // the structured contract, keeping the guidance in the message.
-                return ToolResult.error("Object not found: " + objectFqn + ". " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "find_references only supports top-level metadata objects " //$NON-NLS-1$
-                    + "(e.g. 'Catalog.DataAreas', 'Document.SalesOrder', 'CommonModule.Saas'). " //$NON-NLS-1$
-                    + "Sub-objects such as attributes, forms, commands and tabular sections " //$NON-NLS-1$
-                    + "are not supported (e.g. 'Catalog.DataAreas.Attribute.DataAreaStatus' is invalid).").toJson(); //$NON-NLS-1$
-            }
-            return ToolResult.error("Object not found: " + objectFqn).toJson(); //$NON-NLS-1$
+            return ToolResult.error(notFoundMessage(objectFqn)).toJson();
         }
 
         // Collect all references
@@ -225,6 +213,25 @@ public class MetadataReferenceService
      * Delegates to {@link MetadataTypeUtils} which supports English, Russian,
      * singular and plural forms.
      */
+    /** Why {@code objectFqn} resolved to no top-level object: its type token, a sub-object address, or a missing object. */
+    static String notFoundMessage(String objectFqn)
+    {
+        String unknownType = MetadataTypeUtils.unknownTypeTokenReason(objectFqn);
+        if (unknownType != null)
+        {
+            return "Cannot resolve objectFqn '" + objectFqn + "'. " + unknownType + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        if (objectFqn.split("\\.").length > 2) //$NON-NLS-1$
+        {
+            return "Object not found: " + objectFqn + ". " //$NON-NLS-1$ //$NON-NLS-2$
+                + "find_references only supports top-level metadata objects " //$NON-NLS-1$
+                + "(e.g. 'Catalog.DataAreas', 'Document.SalesOrder', 'CommonModule.Saas'). " //$NON-NLS-1$
+                + "Sub-objects such as attributes, forms, commands and tabular sections " //$NON-NLS-1$
+                + "are not supported (e.g. 'Catalog.DataAreas.Attribute.DataAreaStatus' is invalid)."; //$NON-NLS-1$
+        }
+        return "Object not found: " + objectFqn; //$NON-NLS-1$
+    }
+
     private MdObject findMdObjectByFqn(Configuration config, String fqn)
     {
         if (fqn == null || fqn.isEmpty())

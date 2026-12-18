@@ -573,8 +573,13 @@ public final class ExchangePlanContentWriter
 
     // ---- error builders (actionable) ----------------------------------------------------------
 
-    private static String objectNotFound(Configuration config, String fqn)
+    static String objectNotFound(Configuration config, String fqn)
     {
+        String unknownType = MetadataTypeUtils.unknownTypeTokenReason(fqn);
+        if (unknownType != null)
+        {
+            return ToolResult.error("Cannot resolve content entry '" + fqn + "'. " + unknownType + ".").toJson(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
         String norm = MetadataTypeUtils.normalizeFqn(fqn);
         String[] parts = norm.split("\\."); //$NON-NLS-1$
         String suggestion = ""; //$NON-NLS-1$

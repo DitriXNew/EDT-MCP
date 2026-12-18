@@ -1020,7 +1020,7 @@ public final class MetadataTypeUtils
     public static String unknownTypeTokenReason(String fqn)
     {
         int dot = fqn == null ? -1 : fqn.indexOf('.');
-        if (dot <= 0 || resolve(fqn.substring(0, dot)) != null)
+        if (dot <= 0 || resolve(fqn.substring(0, dot)) != null || ConfigurationRoot.isToken(fqn.substring(0, dot)))
         {
             return null;
         }

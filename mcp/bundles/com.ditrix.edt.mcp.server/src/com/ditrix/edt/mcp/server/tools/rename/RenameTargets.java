@@ -19,6 +19,7 @@ import com._1c.g5.v8.dt.refactoring.core.RefactoringStatus;
 import com.ditrix.edt.mcp.server.utils.BmObjectAddress;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.SubsystemUtils;
@@ -231,6 +232,11 @@ final class RenameTargets
         if (malformed != null)
         {
             return malformed;
+        }
+        String unknownType = MetadataTypeUtils.unknownTypeTokenReason(fqn);
+        if (unknownType != null)
+        {
+            return "Cannot rename '" + fqn + "'. " + unknownType + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         if (SubsystemUtils.parseSubsystemPath(fqn) != null)
         {

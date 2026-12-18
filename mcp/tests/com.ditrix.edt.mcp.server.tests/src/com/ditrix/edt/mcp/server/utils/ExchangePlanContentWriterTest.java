@@ -197,4 +197,13 @@ public class ExchangePlanContentWriterTest
         String normalized = MetadataTypeUtils.normalizeFqn(ruCatalog + "." + ruGoods); //$NON-NLS-1$
         assertEquals("Catalog." + ruGoods, normalized); //$NON-NLS-1$
     }
+
+    @Test
+    public void anUnknownTypeTokenInAContentEntryIsNamed()
+    {
+        String error = ExchangePlanContentWriter.objectNotFound(null, "\u041D\u0435\u0422\u0438\u043F.\u0427\u0442\u043E\u0442\u043E");
+        assertEquals("Cannot resolve content entry '" + "\u041D\u0435\u0422\u0438\u043F.\u0427\u0442\u043E\u0442\u043E" + "'. " //$NON-NLS-1$ //$NON-NLS-2$
+            + MetadataTypeUtils.unknownTypeTokenReason("\u041D\u0435\u0422\u0438\u043F.\u0427\u0442\u043E\u0442\u043E") + ".", //$NON-NLS-1$
+            com.google.gson.JsonParser.parseString(error).getAsJsonObject().get("error").getAsString()); //$NON-NLS-1$
+    }
 }

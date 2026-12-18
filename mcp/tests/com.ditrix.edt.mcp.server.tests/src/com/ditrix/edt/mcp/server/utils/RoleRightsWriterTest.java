@@ -1348,4 +1348,13 @@ public class RoleRightsWriterTest
         assertTrue("error should mention '" + needle + "': " + errorJson, //$NON-NLS-1$ //$NON-NLS-2$
             errorJson.contains(needle));
     }
+
+    @Test
+    public void testAnUnknownTypeTokenInARightEntryIsNamed()
+    {
+        String error = RoleRightsWriter.objectNotFound(null, "NotAType.Whatever"); //$NON-NLS-1$
+        assertEquals("Cannot resolve right entry 'NotAType.Whatever'. " //$NON-NLS-1$
+            + MetadataTypeUtils.unknownTypeTokenReason("NotAType.Whatever") + ".", //$NON-NLS-1$ //$NON-NLS-2$
+            JsonParser.parseString(error).getAsJsonObject().get("error").getAsString()); //$NON-NLS-1$
+    }
 }

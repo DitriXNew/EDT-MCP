@@ -1505,6 +1505,11 @@ public final class RoleRightsWriter
 
     static String objectNotFound(Configuration config, String fqn)
     {
+        String unknownType = MetadataTypeUtils.unknownTypeTokenReason(fqn);
+        if (unknownType != null)
+        {
+            return ToolResult.error("Cannot resolve right entry '" + fqn + "'. " + unknownType + ".").toJson(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
         if (fqn != null && SubsystemUtils.nestedChain(MetadataTypeUtils.normalizeFqn(fqn)) != null)
         {
             // A missed chain level: the "Did you mean" of the leading Type.Name pair would offer the

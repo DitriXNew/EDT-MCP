@@ -168,7 +168,7 @@ public final class MetadataResolution
             return "Invalid FQN. Expected format: Type.Name (e.g. Catalog.Products); the configuration " //$NON-NLS-1$
                 + "root itself is '" + ConfigurationRoot.FQN + "'"; //$NON-NLS-1$ //$NON-NLS-2$
         }
-        String unknownType = ConfigurationRoot.isToken(parts[0]) ? null : MetadataTypeUtils.unknownTypeTokenReason(fqn);
+        String unknownType = MetadataTypeUtils.unknownTypeTokenReason(fqn);
         if (unknownType != null)
         {
             return unknownType;
