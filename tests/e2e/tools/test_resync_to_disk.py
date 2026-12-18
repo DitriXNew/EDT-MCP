@@ -104,6 +104,8 @@ from harness import (
     reset_model,
     settle_or_fail,
     wait_for_project_ready,
+    wait_for_named_projects_ready,
+    CALL_TIMEOUT,
     PROJECT,
     PROJECT_DIR,
 )
@@ -309,8 +311,8 @@ def test_clean_dangling_true_is_echoed_and_safe_on_clean_fixture():
 def test_revalidate_flag_is_echoed():
     """The revalidate request flag must be echoed in the envelope so a caller can
     verify what actually ran: absent -> false, explicit false -> false. (revalidate=true
-    schedules a FULL clean build — deliberately not exercised here to keep the suite
-    fast; the flag echo is what pins the wiring.)
+    runs a FULL clean build as a clean_project job; that is
+    test_revalidate_with_zero_wait_hands_the_clean_job_over_after_the_export.)
 
     Mutation thinking: a tool that dropped the echo (or hardwired the flag) would
     return a missing/true value for a default call."""
@@ -328,6 +330,74 @@ def test_revalidate_flag_is_echoed():
             "an explicit revalidate=false must be echoed back: %r" % sc.get("revalidate"))
 
     assert_no_diff("the echo probes must not change any tracked file")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# REVALIDATION AS A clean_project JOB (#1080)
+# ──────────────────────────────────────────────────────────────────────────────
+_RUNNING = "# Background job: running"
+
+
+def _follow_revalidation(job_id):
+    """Poll get_job_status until the revalidation clean leaves running; returns the last status answer."""
+    deadline = time.monotonic() + CALL_TIMEOUT
+    while True:
+        status = call("get_job_status", {"jobId": job_id, "waitSeconds": 45})
+        assert_ok(status, "get_job_status of the revalidation clean %s" % job_id)
+        if _RUNNING not in status.text:
+            return status
+        if time.monotonic() >= deadline:
+            raise AssertionError("revalidation clean %s still running after %gs:\n%s"
+                                 % (job_id, CALL_TIMEOUT, status.text))
+
+
+@e2e_test(tool="resync_to_disk", kind="action")
+def test_revalidate_with_zero_wait_hands_the_clean_job_over_after_the_export():
+    """revalidate=true with waitSeconds 0 never waits for the clean. The answer is resync's own success
+    envelope (the export is done) and, while the clean runs on, its clean_project jobId with
+    revalidateStatus running and a warning that says the export stays; get_job_status drives that job to
+    the clean's own success. A clean that already ended answers inline without a jobId."""
+    settle_or_fail("this resync")
+    r = call("resync_to_disk", {"projectName": PROJECT, "revalidate": True, "waitSeconds": 0})
+    assert_ok(r, "resync_to_disk revalidate=true waitSeconds=0")
+    sc = _success_envelope(r, "revalidate with zero wait")
+    if sc.get("revalidate") is not True:
+        raise AssertionError("revalidate=true must be echoed: %r" % sc.get("revalidate"))
+    _assert_clean_dangling_scan(sc, "revalidate with zero wait")
+    if "status" in sc:
+        raise AssertionError("resync's envelope must not carry the clean's status: %r" % sc)
+    job_id = sc.get("jobId")
+    if job_id:
+        if sc.get("revalidateStatus") != "running":
+            raise AssertionError("a handed-over clean must read revalidateStatus running: %r" % sc)
+        warning = str(sc.get("revalidateWarning") or "")
+        for needle in (job_id, "get_job_status", "stays there"):
+            if needle not in warning:
+                raise AssertionError("revalidateWarning must name %r: %r" % (needle, warning))
+        done = _follow_revalidation(job_id)
+        if "# Background job: done" not in done.text or "clean_project" not in done.text:
+            raise AssertionError("the revalidation job must end done as a clean_project job:\n" + done.text)
+        if '"projectsCleaned":1' not in done.text.replace(" ", ""):
+            raise AssertionError("the job's result is clean_project's own success envelope:\n" + done.text)
+    else:
+        for key in ("revalidateStatus", "revalidateWarning"):
+            if key in sc:
+                raise AssertionError("a clean that ended in time leaves no %s on the fixture: %r" % (key, sc))
+    wait_for_named_projects_ready([PROJECT], ctx="after the resync revalidation")
+    assert_no_diff("a revalidating resync of the in-sync fixture must not change any tracked file")
+
+
+@e2e_test(tool="resync_to_disk", kind="action")
+def test_out_of_range_wait_seconds_is_refused_before_anything_runs():
+    """waitSeconds is validated before the project is resolved or anything exported (0..45, like every
+    job-mode tool): the error names the parameter, the value and the range, and carries no jobId."""
+    r = call("resync_to_disk", {"projectName": PROJECT, "revalidate": True, "waitSeconds": 46})
+    e = assert_error(r, "out-of-range waitSeconds")
+    assert_error_quality(e, names=["waitSeconds", "46"], suggests=["0 to 45"],
+                         ctx="out-of-range waitSeconds names the parameter, the value and the range")
+    if isinstance(r.structured, dict) and "jobId" in r.structured:
+        raise AssertionError("a refused call starts no job: %r" % r.structured)
+    assert_no_diff("a rejected call must not touch the project on disk")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

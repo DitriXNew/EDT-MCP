@@ -9,12 +9,14 @@ package com.ditrix.edt.mcp.server.tools.resync;
 import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
 
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.utils.CleanProjectJobs;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -22,6 +24,12 @@ import com.google.gson.JsonParser;
 /** Runs the optional clean after the export barrier and interprets its envelope. */
 public final class ResyncRevalidation
 {
+    /** Result key: why the revalidation is not reported as finished. */
+    public static final String KEY_REVALIDATE_WARNING = "revalidateWarning"; //$NON-NLS-1$
+
+    /** Result key: {@code running} while the revalidation clean continues as a job. */
+    public static final String KEY_REVALIDATE_STATUS = "revalidateStatus"; //$NON-NLS-1$
+
     private ResyncRevalidation()
     {
     }
@@ -43,11 +51,12 @@ public final class ResyncRevalidation
      * @param params the tool parameters
      * @param result the JSON produced so far
      * @param drainEstablished whether the export was observed to finish
+     * @param revalidator starts the clean and answers with {@code clean_project}'s own envelope, pending included
      * @return the result, with {@code revalidateWarning} added when the revalidation reported one
-     *     or was skipped
+     *     or was skipped, and {@code jobId} + {@code revalidateStatus: running} while the clean job runs on
      */
     public static String revalidateAfterExport(Map<String, String> params, String result,
-        boolean drainEstablished, java.util.function.Supplier<UnaryOperator<String>> revalidator)
+        boolean drainEstablished, UnaryOperator<String> revalidator)
     {
         String projectName = params.get(McpKeys.PROJECT_NAME);
         if (projectName == null || projectName.isEmpty()
@@ -64,8 +73,42 @@ public final class ResyncRevalidation
         }
         // Reached only on a SUCCESS envelope (the base class does not call this otherwise), and a
         // failed export answers with an error - so "the export succeeded" is already established.
-        String warning = runOptionalRevalidation(projectName, true, true, revalidator.get());
-        return warning == null ? result : withRevalidateWarning(result, warning);
+        AtomicReference<String> answer = new AtomicReference<>();
+        String warning = runOptionalRevalidation(projectName, true, true, name -> {
+            String clean = revalidator.apply(name);
+            answer.set(clean);
+            return clean;
+        });
+        String jobId = runningJobId(answer.get());
+        return warning == null && jobId == null ? result : withRevalidation(result, warning, jobId);
+    }
+
+    /**
+     * @param cleanResultJson the answer of {@code clean_project}
+     * @return the id of the clean job that is still running, or {@code null} when the answer is not pending
+     */
+    private static String runningJobId(String cleanResultJson)
+    {
+        if (cleanResultJson == null || cleanResultJson.isEmpty())
+        {
+            return null;
+        }
+        try
+        {
+            JsonElement element = JsonParser.parseString(cleanResultJson);
+            if (!element.isJsonObject())
+            {
+                return null;
+            }
+            JsonObject obj = element.getAsJsonObject();
+            JsonElement id = obj.get(CleanProjectJobs.KEY_JOB_ID);
+            return !failed(obj.get("success")) && running(obj) && id != null && id.isJsonPrimitive() //$NON-NLS-1$
+                ? id.getAsString() : null;
+        }
+        catch (RuntimeException e) // NOSONAR not an envelope: no running job to name
+        {
+            return null;
+        }
     }
 
     /**
@@ -77,10 +120,24 @@ public final class ResyncRevalidation
      */
     private static String withRevalidateWarning(String result, String warning)
     {
+        return withRevalidation(result, warning, null);
+    }
+
+    /** Adds the warning and, while the clean job runs on, its {@code jobId} and {@code revalidateStatus}. */
+    private static String withRevalidation(String result, String warning, String jobId)
+    {
         try
         {
             JsonObject json = JsonParser.parseString(result).getAsJsonObject();
-            json.addProperty("revalidateWarning", warning); //$NON-NLS-1$
+            if (warning != null)
+            {
+                json.addProperty(KEY_REVALIDATE_WARNING, warning);
+            }
+            if (jobId != null)
+            {
+                json.addProperty(CleanProjectJobs.KEY_JOB_ID, jobId);
+                json.addProperty(KEY_REVALIDATE_STATUS, "running"); //$NON-NLS-1$
+            }
             return GsonProvider.get().toJson(json);
         }
         catch (RuntimeException e)
@@ -160,14 +217,15 @@ public final class ResyncRevalidation
     private static String warning(JsonObject obj)
     {
         boolean isError = failed(obj.get("success")); //$NON-NLS-1$
-        JsonElement status = obj.get("status"); //$NON-NLS-1$
-        boolean stillRunning = status != null && status.isJsonPrimitive() && "running".equals(status.getAsString()); //$NON-NLS-1$
-        if (!isError && stillRunning)
+        if (!isError && running(obj))
         {
             // A pending clean_project job answers success:true; the revalidation has NOT finished.
             return "Revalidation after resync is still running" //$NON-NLS-1$
-                + (obj.has("jobId") ? " as job " + obj.get("jobId").getAsString() : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                + "; poll get_job_status."; //$NON-NLS-1$
+                + (obj.has(CleanProjectJobs.KEY_JOB_ID) ? " as clean_project job " //$NON-NLS-1$
+                    + obj.get(CleanProjectJobs.KEY_JOB_ID).getAsString() : "") //$NON-NLS-1$
+                + ": poll get_job_status with that jobId for its result. What resync_to_disk wrote is already " //$NON-NLS-1$
+                + "on disk and stays there: neither the clean nor cancel_job undoes it, and cancel_job stops the " //$NON-NLS-1$
+                + "clean only before its first CLEAN_BUILD."; //$NON-NLS-1$
         }
         if (!isError)
         {
@@ -179,6 +237,12 @@ public final class ResyncRevalidation
             return "Revalidation after resync did not complete: " + error.getAsString(); //$NON-NLS-1$
         }
         return "Revalidation after resync did not complete."; //$NON-NLS-1$
+    }
+
+    private static boolean running(JsonObject obj)
+    {
+        JsonElement status = obj.get(CleanProjectJobs.KEY_STATUS);
+        return status != null && status.isJsonPrimitive() && "running".equals(status.getAsString()); //$NON-NLS-1$
     }
 
     private static boolean failed(JsonElement success)

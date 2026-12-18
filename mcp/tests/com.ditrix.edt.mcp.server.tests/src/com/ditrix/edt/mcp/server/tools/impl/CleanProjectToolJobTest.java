@@ -279,22 +279,25 @@ public class CleanProjectToolJobTest
     }
 
     @Test
-    public void synchronousCallerGetsAnErrorEnvelopeWhenTheJobOutlivesItsWait()
+    public void revalidationCleanHandsItsJobOverWhenItOutlivesTheWaitAndTheJobEndsWithTheCleansJson()
     {
         AtomicInteger calls = new AtomicInteger();
-        JsonObject answer = json(CleanProjectTool.cleanProject(jobs, blocked(calls), "X", 60_000, 50));
-        assertFalse("a clean still running is not a success: " + answer, answer.get("success").getAsBoolean());
-        assertTrue(answer.toString(), answer.get("error").getAsString().contains("still running"));
-        assertTrue(answer.toString(), answer.get("error").getAsString().contains("get_job_status"));
-        assertTrue(answer.toString(), answer.has("jobId"));
+        JsonObject answer = json(CleanProjectTool.revalidationClean(jobs, blocked(calls), "X", 60_000, 50));
+        assertTrue("the pending answer is the tool's own: accepted, " + answer, answer.get("success").getAsBoolean());
+        assertEquals("running", answer.get("status").getAsString());
+        assertFalse("nothing is claimed cleaned yet", answer.has("projectsCleaned"));
+        String id = answer.get("jobId").getAsString();
         release.countDown();
-        assertEquals(Status.DONE, jobs.await(answer.get("jobId").getAsString(), 5000).getStatus());
+        JobSnapshot done = jobs.await(id, 5000);
+        assertEquals(Status.DONE, done.getStatus());
+        assertEquals("get_job_status delivers the clean's own JSON", DONE_JSON, String.valueOf(done.getResult()));
+        assertEquals(1, calls.get());
     }
 
     @Test
-    public void synchronousCallerStillGetsTheCleansOwnJsonWhenItEndsInTime()
+    public void revalidationCleanThatEndsInTimeAnswersWithTheCleansOwnJson()
     {
-        assertEquals(DONE_JSON, CleanProjectTool.cleanProject(jobs, (name, timeoutMs, hooks) -> DONE_JSON, "X",
+        assertEquals(DONE_JSON, CleanProjectTool.revalidationClean(jobs, (name, timeoutMs, hooks) -> DONE_JSON, "X",
             60_000, 5_000));
     }
 

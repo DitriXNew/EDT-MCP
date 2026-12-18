@@ -9,6 +9,7 @@ Adds an EXISTING EDT project folder to the workspace where it lies, like File ->
 ## Parameter details
 
 - **path** (required): absolute path of the project folder that directly contains `.project` (not its parent, not `src`). The project name is read from `<name>` in `.project`; there is no way to rename on import, because `Base-Project` and `PROJECT.PMF` of dependent projects refer to that name.
+- **waitSeconds** (default `20`, integer `0..45`): how long this call waits for the registration and the start before it answers with the background `jobId`. Expiry does not cancel anything.
 
 ## Example
 
@@ -42,6 +43,15 @@ Markdown with front matter: `project`, `location`, `kind` (`configuration`, `ext
 
 - `state: ready` - EDT has started the project. `list_projects` can still report `building` for a short while; poll it before calling model tools.
 - `state: importing` - the project is registered and open but EDT had not finished starting it within 300 seconds (`startWaitSeconds`). It keeps starting in the background: poll `list_projects`, do not import again.
+
+## Background job
+
+The registration and the wait for the start run as a background job. When it has not ended within `waitSeconds`, the answer has `status: running`, `jobId`, and `projectRegistered`:
+
+- `projectRegistered: true` - the project IS registered and stays registered; EDT is still starting it. Poll `get_job_status` with the `jobId` for the final answer above, or `list_projects` until it reports `ready`. Do not import it again.
+- `projectRegistered: false` - the job had not registered it yet when the answer was made. Poll `get_job_status`; do not import the folder again while the job runs.
+
+`cancel_job` before the registration leaves the workspace unchanged. After it, `cancel_job` stops only the wait: the project stays registered, EDT keeps starting it, and the job's answer says so (`startWaitCancelled: true`). Unregister it with `delete_project` (`deleteContent=false`) if it is not wanted.
 
 ## Undo
 

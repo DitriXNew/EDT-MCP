@@ -36,6 +36,7 @@ from harness import (
     assert_not_contains,
     assert_no_diff,
     settle_or_fail,
+    follow_pending,
     e2e_test,
     PROJECT,
     PROJECT_DIR,
@@ -270,4 +271,53 @@ def test_an_extension_whose_base_is_not_in_the_workspace_is_refused_naming_the_b
         _assert_not_in_workspace(name, "the refused extension")
     finally:
         _cleanup(name, root)
+    assert_no_diff("a refused import changes no fixture")
+
+
+@e2e_test(tool=TOOL, kind="action")
+def test_zero_wait_hands_the_registration_to_a_job_that_ends_with_the_import_answer():
+    """waitSeconds 0 never waits: the answer is either the finished import, or status: running with the
+    jobId and whether the project is registered yet - registered or not, it says how to follow it.
+    get_job_status drives the job to the same answer an inline call gives, and list_projects confirms the
+    project independently of that answer."""
+    name = _unique_name()
+    root, folder = _clone(EXT_OBJECTS_REL, name)
+    try:
+        started = call(TOOL, {"path": folder, "waitSeconds": 0})
+        assert_ok(started, "zero-wait import of the copied project folder")
+        if "\nstatus: running\n" in started.text:
+            assert_contains(started.text, "jobId: ", "the job hand-off names its jobId")
+            assert_contains(started.text, "projectRegistered: ", "the hand-off says whether it is registered yet")
+            assert_contains(started.text, "get_job_status", "the hand-off says how to follow the job")
+            if "projectRegistered: true" in started.text:
+                assert_contains(started.text, "IS registered", "a registered project is said to stay registered")
+                assert_contains(started.text, "list_projects", "and how to check its readiness")
+        finished = follow_pending(started, "zero-wait import")
+        assert_ok(finished, "the zero-wait import must end in success")
+        assert_contains(finished.text, "project: " + name, "the job's answer names the project")
+        assert ("state: ready" in finished.text) or ("state: importing" in finished.text), \
+            "the job's answer must state what EDT was observed doing:\n" + finished.text
+        settle_or_fail("the list_projects ground-truth check of the zero-wait import")
+        row = _row(call("list_projects", {}).text, name)
+        assert row is not None, "the job registered the project: list_projects must show it"
+        assert os.path.realpath(row[2]) == os.path.realpath(folder), \
+            "the project must live at the imported folder, row: %r" % row
+    finally:
+        _cleanup(name, root)
+    assert_no_diff("a background import of a copy changes no fixture")
+
+
+@e2e_test(tool=TOOL, kind="action")
+def test_out_of_range_wait_seconds_is_refused_before_anything_is_registered():
+    """waitSeconds is validated first (0..45, like every job-mode tool): the error names the parameter,
+    the value and the range, and no project is registered."""
+    name = _unique_name()
+    root, folder = _clone(EXT_OBJECTS_REL, name)
+    try:
+        error = assert_error(call(TOOL, {"path": folder, "waitSeconds": 46}), "out-of-range waitSeconds")
+        assert_error_quality(error, names=["waitSeconds", "46"], suggests=["0 to 45"],
+                             ctx="out-of-range waitSeconds names the parameter, the value and the range")
+        _assert_not_in_workspace(name, "the refused waitSeconds")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
     assert_no_diff("a refused import changes no fixture")
