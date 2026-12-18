@@ -107,7 +107,7 @@ final class DcsSettingsMembers
         if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
         {
             parseScratch().booleanError = MEMBER + path + "." + member + "' must be true or false."; //$NON-NLS-1$ //$NON-NLS-2$
-            return null;
+            return null; // NOSONAR null = invalid value, booleanError holds the message
         }
         parseScratch().booleanError = null;
         return Boolean.valueOf(value.getAsBoolean());

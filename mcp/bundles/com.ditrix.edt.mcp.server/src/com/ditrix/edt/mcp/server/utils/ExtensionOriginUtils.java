@@ -229,7 +229,7 @@ public final class ExtensionOriginUtils
         catch (CoreException e)
         {
             Log.error("Error reading the natures of project: " + project.getName(), e); //$NON-NLS-1$
-            return null;
+            return null; // NOSONAR tri-state: null = natures unreadable, never a plain no
         }
     }
 
@@ -535,7 +535,7 @@ public final class ExtensionOriginUtils
         }
         catch (Exception e) // NOSONAR an unreadable manifest is reported as "not proven" by the caller
         {
-            return null;
+            return null; // NOSONAR null = missing or unparsable manifest, distinct from no headers
         }
     }
 

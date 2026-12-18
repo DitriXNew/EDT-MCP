@@ -88,7 +88,7 @@ public final class ProjectContext
     {
         if (projectName == null || path == null)
         {
-            return null;
+            return null; // NOSONAR tri-state: null = file cannot be observed
         }
         try
         {
@@ -96,7 +96,7 @@ public final class ProjectContext
             IPath location = context.exists() ? context.project().getFile(new Path(path)).getLocation() : null;
             if (location == null)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = file cannot be observed
             }
             var file = location.toFile().toPath();
             if (Files.exists(file))
@@ -108,7 +108,7 @@ public final class ProjectContext
         catch (RuntimeException e)
         {
             Log.error("Could not check '" + path + "' in '" + projectName + "'", e); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            return null;
+            return null; // NOSONAR tri-state: null = file cannot be observed
         }
     }
 
@@ -166,12 +166,12 @@ public final class ProjectContext
     {
         if (natureIds == null || natureIds.isEmpty())
         {
-            return null;
+            return null; // NOSONAR tri-state: null = natures cannot be determined
         }
         Set<String> natures = naturesOf(project);
         if (natures == null)
         {
-            return null;
+            return null; // NOSONAR tri-state: null = natures cannot be determined
         }
         for (String natureId : natureIds)
         {
@@ -198,7 +198,7 @@ public final class ProjectContext
     {
         if (project == null)
         {
-            return null;
+            return null; // NOSONAR null = natures unknowable, never the same as none
         }
         try
         {
@@ -214,7 +214,7 @@ public final class ProjectContext
                 IPath location = project.getLocation();
                 if (location == null)
                 {
-                    return null;
+                    return null; // NOSONAR null = natures unknowable, never the same as none
                 }
                 description = ResourcesPlugin.getWorkspace().loadProjectDescription(
                     location.append(IProjectDescription.DESCRIPTION_FILE_NAME));
@@ -225,7 +225,7 @@ public final class ProjectContext
         {
             // Removed mid-flight, descriptor unreadable, ...: unknowable, and saying "none" here
             // would turn a project we could not classify into proof that it holds nothing.
-            return null;
+            return null; // NOSONAR null = natures unknowable, never the same as none
         }
     }
 

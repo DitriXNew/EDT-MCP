@@ -327,7 +327,7 @@ public final class DcsChartReferences
         /** As EDT decides it: a total expression, or an aggregate in the detail expression. */
         private static Boolean isResource(UserField field)
         {
-            if (!(field instanceof DataCompositionUserFieldExpression)) return null;
+            if (!(field instanceof DataCompositionUserFieldExpression)) return null; // NOSONAR tri-state: null = not an expression field, never a plain no
             DataCompositionUserFieldExpression expression = (DataCompositionUserFieldExpression)field;
             String total = expression.getTotalExpression();
             return Boolean.valueOf(total != null && !total.trim().isEmpty()

@@ -84,7 +84,9 @@ public final class ProjectLifecycle
 
         /**
          * Whether EDT's restart queue holds a request for this project itself - no base, no job scan. The one
-         * restart fact cheap enough for the UI thread (see {@link ProjectLifecycle#readOnUiThread}).
+         * restart fact cheap enough for the UI thread (see {@link ProjectLifecycle#readOnUiThread}). FALSE when it
+         * cannot be told: the caller treats that like "not queued" and reads the unknown state from
+         * {@code anyUnderway}.
          */
         Boolean ownRestartQueued(IProject project);
 
@@ -95,7 +97,7 @@ public final class ProjectLifecycle
          */
         default Boolean anyRestartUnderway()
         {
-            return null;
+            return null; // NOSONAR tri-state: null = cannot be told
         }
 
         Boolean bmModelRegistered(IProject project);
@@ -473,7 +475,7 @@ public final class ProjectLifecycle
     {
         if (projectName == null || projectName.isBlank())
         {
-            return null;
+            return null; // NOSONAR tri-state: null = cannot be told
         }
         try
         {
@@ -482,7 +484,7 @@ public final class ProjectLifecycle
         }
         catch (RuntimeException e)
         {
-            return null;
+            return null; // NOSONAR tri-state: null = cannot be told
         }
     }
 
@@ -664,7 +666,7 @@ public final class ProjectLifecycle
             Job[] jobs = reads.jobs();
             if (jobs == null)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = cannot be told
             }
             Function<Job, Collection<IDtProject>> rootsOf = reads::rootsOf;
             Function<IDtProject, Collection<String>> dependentsOf = reads::dependentsOf;
@@ -681,7 +683,7 @@ public final class ProjectLifecycle
         catch (RuntimeException e)
         {
             Log.info("Cannot read pending restarts of project '" + project.getName() + "': " + e); //$NON-NLS-1$ //$NON-NLS-2$
-            return null;
+            return null; // NOSONAR tri-state: null = cannot be told
         }
     }
 
@@ -698,7 +700,7 @@ public final class ProjectLifecycle
         {
             if (projects == null)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = cannot be told
             }
             boolean unreadable = false;
             for (IProject project : projects)
@@ -713,7 +715,7 @@ public final class ProjectLifecycle
             Job[] all = jobs.get();
             if (all == null)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = cannot be told
             }
             for (Job job : all)
             {
@@ -727,7 +729,7 @@ public final class ProjectLifecycle
         catch (RuntimeException e)
         {
             Log.info("Cannot read the restarts underway in the workspace: " + e); //$NON-NLS-1$
-            return null;
+            return null; // NOSONAR tri-state: null = cannot be told
         }
     }
 
@@ -771,7 +773,7 @@ public final class ProjectLifecycle
             IDtProjectManager manager = dtProjectManager();
             if (manager == null)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = cannot be told
             }
             try
             {
@@ -779,7 +781,7 @@ public final class ProjectLifecycle
             }
             catch (RuntimeException e)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = cannot be told
             }
         }
 
@@ -799,7 +801,7 @@ public final class ProjectLifecycle
                 activator == null ? null : activator.getDtProjectLifecycleBootstrap();
             if (manager == null || bootstrap == null)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = cannot be told
             }
             return ProjectLifecycle.restartPending(project, new RestartReads()
             {
@@ -850,7 +852,7 @@ public final class ProjectLifecycle
                 activator == null ? null : activator.getDtProjectLifecycleBootstrap();
             if (manager == null || bootstrap == null)
             {
-                return null;
+                return Boolean.FALSE;
             }
             try
             {
@@ -858,7 +860,7 @@ public final class ProjectLifecycle
             }
             catch (RuntimeException e)
             {
-                return null;
+                return Boolean.FALSE;
             }
         }
 
@@ -872,7 +874,7 @@ public final class ProjectLifecycle
                 activator == null ? null : activator.getDtProjectLifecycleBootstrap();
             if (manager == null || bootstrap == null)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = cannot be told
             }
             return ProjectLifecycle.anyRestartUnderway(ProjectContext.allProjects(),
                 candidate -> queued(manager, bootstrap, candidate), () -> Job.getJobManager().find(null));
@@ -892,7 +894,7 @@ public final class ProjectLifecycle
             IBmModelManager manager = activator == null ? null : activator.getBmModelManager();
             if (manager == null)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = cannot be told
             }
             try
             {
@@ -900,7 +902,7 @@ public final class ProjectLifecycle
             }
             catch (RuntimeException e)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = cannot be told
             }
         }
 

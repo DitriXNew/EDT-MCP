@@ -226,7 +226,7 @@ public class RestartJobFailureSignal implements AutoCloseable
         Collection<IDtProject> roots = rootsOf.apply(job);
         if (roots == null)
         {
-            return null;
+            return null; // NOSONAR null = reach unreadable, callers count the job
         }
         Set<String> names = new LinkedHashSet<>();
         for (IDtProject root : roots)
@@ -238,12 +238,12 @@ public class RestartJobFailureSignal implements AutoCloseable
             Collection<String> dependents = root == null ? null : dependentsOf.apply(root);
             if (dependents == null)
             {
-                return null;
+                return null; // NOSONAR null = reach unreadable, callers count the job
             }
             String name = root.getName();
             if (name == null)
             {
-                return null;
+                return null; // NOSONAR null = reach unreadable, callers count the job
             }
             names.add(name);
             names.addAll(dependents);
@@ -328,7 +328,7 @@ public class RestartJobFailureSignal implements AutoCloseable
         }
         catch (ReflectiveOperationException | RuntimeException e)
         {
-            return null;
+            return null; // NOSONAR null = roots unreadable, callers count the job
         }
     }
 
@@ -344,7 +344,7 @@ public class RestartJobFailureSignal implements AutoCloseable
             IDtProjectManager manager = activator == null ? null : activator.getDtProjectManager();
             if (manager == null)
             {
-                return null;
+                return null; // NOSONAR null = dependents unreadable, callers count the job
             }
             List<String> names = new ArrayList<>();
             for (IDtProject dependent : manager.getDependentProjects(root))
@@ -352,7 +352,7 @@ public class RestartJobFailureSignal implements AutoCloseable
                 String name = dependent == null ? null : dependent.getName();
                 if (name == null)
                 {
-                    return null; // An unnamed graph entry may be any project of the scope.
+                    return null; // NOSONAR null = dependents unreadable, callers count the job
                 }
                 names.add(name);
             }
@@ -360,7 +360,7 @@ public class RestartJobFailureSignal implements AutoCloseable
         }
         catch (RuntimeException e)
         {
-            return null;
+            return null; // NOSONAR unreadable: an unnamed graph entry may be any project of the scope
         }
     }
 
@@ -608,7 +608,7 @@ public class RestartJobFailureSignal implements AutoCloseable
     {
         if (reach == null && excluded.isEmpty())
         {
-            return null;
+            return null; // NOSONAR null = unscoped, the job is always relevant
         }
         try
         {
@@ -619,7 +619,7 @@ public class RestartJobFailureSignal implements AutoCloseable
         }
         catch (RuntimeException e)
         {
-            return null;
+            return null; // NOSONAR null = reach unreadable, the job is always relevant
         }
     }
 

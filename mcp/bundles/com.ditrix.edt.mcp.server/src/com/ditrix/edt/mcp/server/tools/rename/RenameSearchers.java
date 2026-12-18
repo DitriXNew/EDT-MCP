@@ -150,7 +150,7 @@ final class RenameSearchers
                 Object match = collaboratorFor(parameterType, collaborators);
                 if (match == null)
                 {
-                    return null;
+                    return null; // NOSONAR null = constructor cannot be satisfied, caller skips it
                 }
                 args[i] = match;
             }

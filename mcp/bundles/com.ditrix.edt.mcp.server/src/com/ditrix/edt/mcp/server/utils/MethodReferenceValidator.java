@@ -382,7 +382,7 @@ public final class MethodReferenceValidator
     }
 
     /**
-     * Reads a common module's {@code Module.bsl} source lines, or {@code null} when the file is missing
+     * Reads a common module's {@code Module.bsl} source lines, or an empty list when the file is missing
      * / unreadable (the caller then reports the SAME "method not found" error as an existing-but-empty
      * source would).
      */
@@ -392,7 +392,7 @@ public final class MethodReferenceValidator
             "CommonModules/" + moduleName + "/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
         if (file == null || !file.exists())
         {
-            return null;
+            return List.of();
         }
         try
         {
@@ -401,7 +401,7 @@ public final class MethodReferenceValidator
         catch (Exception e)
         {
             Log.error("MethodReferenceValidator: failed to read " + moduleName + "/Module.bsl", e); //$NON-NLS-1$ //$NON-NLS-2$
-            return null;
+            return List.of();
         }
     }
 }

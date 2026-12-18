@@ -127,7 +127,7 @@ final class FormCommandAddress
         String formName = nonEmptyName(mdForm);
         if (formName == null)
         {
-            return null;
+            return null; // NOSONAR null = own address cannot be determined, callers say so
         }
         if (COMMON_FORM.equals(mdForm.eClass().getName()))
         {
@@ -138,7 +138,7 @@ final class FormCommandAddress
         String ownerName = nonEmptyName(owner);
         if (ownerName == null)
         {
-            return null;
+            return null; // NOSONAR null = own address cannot be determined, callers say so
         }
         String nestedKind = FormGenerationSupport.nestedOwnerKind(owner);
         if (nestedKind == null)
@@ -160,7 +160,7 @@ final class FormCommandAddress
             String cubeName = parentName(parent, "Cube"); //$NON-NLS-1$
             if (cubeName == null)
             {
-                return null;
+                return null; // NOSONAR null = own address cannot be determined, callers say so
             }
             chain.add("Cube"); //$NON-NLS-1$
             chain.add(cubeName);
@@ -169,7 +169,7 @@ final class FormCommandAddress
         String edsName = parentName(parent, "ExternalDataSource"); //$NON-NLS-1$
         if (edsName == null)
         {
-            return null;
+            return null; // NOSONAR null = own address cannot be determined, callers say so
         }
         List<String> result = new ArrayList<>();
         result.add("ExternalDataSource"); //$NON-NLS-1$

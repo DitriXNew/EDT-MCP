@@ -1553,7 +1553,7 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         catch (Exception e)
         {
-            return null;
+            return null; // NOSONAR null = no rollback offered, distinct from an empty file
         }
     }
 

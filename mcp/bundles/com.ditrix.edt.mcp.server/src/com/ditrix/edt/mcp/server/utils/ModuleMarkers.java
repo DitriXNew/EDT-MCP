@@ -1022,7 +1022,7 @@ public final class ModuleMarkers
         private List<Entry> unknownBecause(String why)
         {
             Log.info("Markers of " + modulePath + " before the write are unknown: " + why); //$NON-NLS-1$ //$NON-NLS-2$
-            return null;
+            return null; // NOSONAR null = markers unknown, distinct from no markers
         }
 
         private static List<Entry> sorted(List<Entry> entries)
