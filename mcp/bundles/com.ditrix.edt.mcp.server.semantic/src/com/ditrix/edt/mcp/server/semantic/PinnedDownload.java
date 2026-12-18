@@ -54,12 +54,11 @@ final class PinnedDownload {
             if (offset > 0) { request.header("Range", "bytes=" + offset + "-"); }
             progress.accept(DOWNLOADING + asset.name() + ": " + offset + "/" + asset.size() + " bytes");
             var future = http.sendAsync(request.GET().build(), HttpResponse.BodyHandlers.ofInputStream());
-            HttpResponse<InputStream> response;
+            HttpResponse<InputStream> response = null;
             try {
-                while (true) {
+                while (response == null) {
                     ModelStore.checkCancelled(cancelled);
-                    try { response = future.get(100, java.util.concurrent.TimeUnit.MILLISECONDS); break; }
-                    catch (java.util.concurrent.TimeoutException e) { /* Check cancellation. */ }
+                    response = pollResponse(future);
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt(); throw new IOException(title + DOWNLOAD_STOPPED);
@@ -101,6 +100,19 @@ final class PinnedDownload {
         Files.move(partial, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
+    /** Waits up to 100 ms for the response; null while it has not arrived. */
+    private static HttpResponse<InputStream> pollResponse(Future<HttpResponse<InputStream>> future)
+        throws InterruptedException, ExecutionException {
+        try { return future.get(100, java.util.concurrent.TimeUnit.MILLISECONDS); }
+        catch (java.util.concurrent.TimeoutException e) { return null; /* Check cancellation. */ }
+    }
+
+    /** Waits up to 100 ms for the transfer task; true once it has finished. */
+    private static boolean transferFinished(Future<?> transfer) throws InterruptedException, ExecutionException {
+        try { transfer.get(100, TimeUnit.MILLISECONDS); return true; }
+        catch (TimeoutException e) { return false; /* Check stop, timeout and pending progress. */ }
+    }
+
     private void transfer(InputStream in, Path partial, ModelStore.Asset asset, long offset, long start,
         BooleanSupplier cancelled, Consumer<String> progress) throws IOException {
         var executor = Executors.newSingleThreadExecutor(r -> SidecarProcess.daemon(r, "EDT " + label + " download"));
@@ -131,9 +143,7 @@ final class PinnedDownload {
                 if (System.nanoTime() - start > Duration.ofMinutes(30).toNanos()) {
                     throw new IOException(title + " download timed out; retry to resume");
                 }
-                boolean finished = false;
-                try { transfer.get(100, TimeUnit.MILLISECONDS); finished = true; }
-                catch (TimeoutException e) { /* Check stop, timeout and pending progress. */ }
+                boolean finished = transferFinished(transfer);
                 long now = System.nanoTime();
                 long done = transferred.get();
                 if (done != observed) {

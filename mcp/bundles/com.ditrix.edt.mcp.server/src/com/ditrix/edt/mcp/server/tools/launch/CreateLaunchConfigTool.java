@@ -320,14 +320,7 @@ public class CreateLaunchConfigTool implements IMcpTool
                 result.put(KEY_AUTOMATED_TESTING_MODE, testingOverrides.automatedTestingMode());
                 if (LaunchConfigUtils.VALUE_AUTOMATED_TESTING_TEST_CLIENT.equals(testingOverrides.automatedTestingMode()))
                 {
-                    try
-                    {
-                        result.put(KEY_AUTOMATED_TESTING_PORT, testingOverrides.effectiveAutomatedTestingPort(saved));
-                    }
-                    catch (CoreException e) // Response enrichment must not fail an already-saved configuration.
-                    {
-                        // Leave an unreadable port absent.
-                    }
+                    putAutomatedTestingPort(result, testingOverrides, saved);
                 }
             }
             return result.toJson();
@@ -337,6 +330,20 @@ public class CreateLaunchConfigTool implements IMcpTool
             Log.error("Error creating launch config: " + effectiveName, e); //$NON-NLS-1$
             return ToolResult.error("Failed to create launch configuration '" + effectiveName //$NON-NLS-1$
                 + "': " + e.getMessage()).toJson(); //$NON-NLS-1$
+        }
+    }
+
+    /** Adds the saved test client's port; an unreadable port is left absent. */
+    private static void putAutomatedTestingPort(ToolResult result, LaunchOverrides testingOverrides,
+        ILaunchConfiguration saved)
+    {
+        try
+        {
+            result.put(KEY_AUTOMATED_TESTING_PORT, testingOverrides.effectiveAutomatedTestingPort(saved));
+        }
+        catch (CoreException e) // Response enrichment must not fail an already-saved configuration.
+        {
+            // Leave an unreadable port absent.
         }
     }
 

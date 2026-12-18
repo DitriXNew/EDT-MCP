@@ -93,26 +93,32 @@ public class ManageProfilingResultsTool implements IMcpTool
             if (denied != null) { return denied; }
             // Repeat validation after a human may have spent time answering the dialog.
             ProfilingFiles.validateExport(exportPath, format, result);
-            Path written = target;
-            try
-            {
-                if (format.equals("csv")) { ProfilingFiles.csv(target, result); }
-                else { written = ProfilingFiles.edt(target, result, resultsStore()); }
-            }
-            catch (java.io.IOException e)
-            {
-                return ToolResult.error("Cannot export to exportPath '" + target + "': " + PlatformFailures.describe(e)
-                    + ". Choose a new writable " + (format.equals("csv") ? "CSV file with an existing parent directory" : "EDT directory")
-                    + " on the EDT host.").toJson();
-            }
-            return ProfilingReport.identity(result) + "Exported complete measurement (" + result.getProfilingResults().size()
-                + " line records), format " + format + ", to " + MarkdownUtils.inlineCode(written.toString()) + ".\n\n";
+            return exportMeasurement(result, target, format);
         }
         catch (Exception e)
         {
             PlatformFailures.restoreInterrupt(e);
             return ToolResult.error("Cannot manage profiling results: " + PlatformFailures.describe(e)).toJson();
         }
+    }
+
+    /** Writes the measurement to the validated target; reports the export or the write failure. */
+    private String exportMeasurement(IProfilingResult result, Path target, String format)
+    {
+        Path written = target;
+        try
+        {
+            if (format.equals("csv")) { ProfilingFiles.csv(target, result); }
+            else { written = ProfilingFiles.edt(target, result, resultsStore()); }
+        }
+        catch (java.io.IOException e)
+        {
+            return ToolResult.error("Cannot export to exportPath '" + target + "': " + PlatformFailures.describe(e)
+                + ". Choose a new writable " + (format.equals("csv") ? "CSV file with an existing parent directory" : "EDT directory")
+                + " on the EDT host.").toJson();
+        }
+        return ProfilingReport.identity(result) + "Exported complete measurement (" + result.getProfilingResults().size()
+            + " line records), format " + format + ", to " + MarkdownUtils.inlineCode(written.toString()) + ".\n\n";
     }
 
     protected IProfilingService profilingService() { return ProfilingSupport.service(); }

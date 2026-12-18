@@ -703,18 +703,12 @@ public final class ProjectLifecycle
             boolean unreadable = false;
             for (IProject project : projects)
             {
-                try
+                QueueRead read = readQueue(project, queued);
+                if (read == QueueRead.QUEUED)
                 {
-                    if (project != null && queued.test(project))
-                    {
-                        return Boolean.TRUE;
-                    }
+                    return Boolean.TRUE;
                 }
-                catch (RuntimeException e)
-                {
-                    // One project's queue query failing must not hide a restart another one definitely has.
-                    unreadable = true;
-                }
+                unreadable = unreadable || read == QueueRead.UNREADABLE;
             }
             Job[] all = jobs.get();
             if (all == null)
@@ -734,6 +728,26 @@ public final class ProjectLifecycle
         {
             Log.info("Cannot read the restarts underway in the workspace: " + e); //$NON-NLS-1$
             return null;
+        }
+    }
+
+    /** One project's answer to "is a restart queued". */
+    private enum QueueRead
+    {
+        QUEUED, NOT_QUEUED, UNREADABLE
+    }
+
+    /** Asks one project's restart queue; a failing query reads as unreadable. */
+    private static QueueRead readQueue(IProject project, Predicate<IProject> queued)
+    {
+        try
+        {
+            return project != null && queued.test(project) ? QueueRead.QUEUED : QueueRead.NOT_QUEUED;
+        }
+        catch (RuntimeException e)
+        {
+            // One project's queue query failing must not hide a restart another one definitely has.
+            return QueueRead.UNREADABLE;
         }
     }
 

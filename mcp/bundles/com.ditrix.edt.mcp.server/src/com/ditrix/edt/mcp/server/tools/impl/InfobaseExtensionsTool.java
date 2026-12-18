@@ -52,6 +52,19 @@ public class InfobaseExtensionsTool implements IMcpTool
 
     public static final String NAME = "infobase_extensions";
 
+    /** The timeoutSeconds argument, or null when it is not an integer in range. */
+    private static Integer timeoutSecondsArgument(Map<String, String> params)
+    {
+        try
+        {
+            return JsonNumbers.extractStrictInt(params, "timeoutSeconds", 120, 10, MAX_TIMEOUT_SECONDS); //$NON-NLS-1$
+        }
+        catch (IllegalArgumentException e)
+        {
+            return null;
+        }
+    }
+
     static ConsentOperationBudget operationBudget(int timeoutSeconds, boolean confirm, HostKind host)
     {
         return confirm ? new ConsentOperationBudget(timeoutSeconds * 1000L, host) : null;
@@ -171,16 +184,13 @@ public class InfobaseExtensionsTool implements IMcpTool
             {
                 return ToolResult.error(validation).toJson();
             }
-            int timeout;
-            try
-            {
-                timeout = JsonNumbers.extractStrictInt(params, "timeoutSeconds", 120, 10, MAX_TIMEOUT_SECONDS); //$NON-NLS-1$
-            }
-            catch (IllegalArgumentException e)
+            Integer timeoutArgument = timeoutSecondsArgument(params);
+            if (timeoutArgument == null)
             {
                 return ToolResult.error("timeoutSeconds must be an integer from 10 to " + MAX_TIMEOUT_SECONDS //$NON-NLS-1$
                     + "; correct it and retry.").toJson(); //$NON-NLS-1$
             }
+            int timeout = timeoutArgument;
             AtomicReference<ApplicationSupport.ManagerResult> manager = new AtomicReference<>();
             AtomicReference<IApplication> targetApplication = new AtomicReference<>();
             String lookupError = ToolWaitBudget.call(NAME + " preflight", //$NON-NLS-1$

@@ -59,8 +59,7 @@ final class StatusWatcher implements AutoCloseable {
             var rows = new ArrayList<Row>();
             boolean failed = false;
             try {
-                try { rows.add(new Row(UiMessages.text("workspace"), status.get(), "")); }
-                catch (RuntimeException e) { rows.add(new Row(UiMessages.text("workspace"), null, String.valueOf(e.getMessage()))); }
+                rows.add(workspaceRow(status));
             } catch (RuntimeException e) {
                 failed = true;
             } finally {
@@ -82,6 +81,11 @@ final class StatusWatcher implements AutoCloseable {
                 }); }
             }
         });
+    }
+    /** The workspace row; a failed status read becomes a row carrying its message. */
+    private static Row workspaceRow(java.util.function.Supplier<IndexStatus> status) {
+        try { return new Row(UiMessages.text("workspace"), status.get(), ""); }
+        catch (RuntimeException e) { return new Row(UiMessages.text("workspace"), null, String.valueOf(e.getMessage())); }
     }
     @Override public void close() {
         closed = true;

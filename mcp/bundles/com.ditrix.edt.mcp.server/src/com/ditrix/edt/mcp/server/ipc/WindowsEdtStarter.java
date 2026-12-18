@@ -385,10 +385,7 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
         try
         {
             String result = wmi.run(script, "launch").trim(); //$NON-NLS-1$
-            long pid;
-            try { pid = Long.parseLong(result); }
-            catch (NumberFormatException e)
-            { throw new IOException("Invalid WMI launch response."); } //$NON-NLS-1$
+            long pid = launchedPid(result);
             if (pid <= 0) { throw new IOException("Invalid WMI launch PID."); } //$NON-NLS-1$
             Instant start = ProcessHandle.of(pid).flatMap(p -> p.info().startInstant()).orElseThrow(
                 () -> new IOException(
@@ -404,6 +401,14 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
                 + reason + " " + (e instanceof NotLaunchedException //$NON-NLS-1$
                     ? StartupCoordinator.ASK_TO_OPEN_WORKSPACE : StartupCoordinator.UNCERTAIN_START));
         }
+    }
+
+    /** Parses the PID that the WMI launch printed. */
+    private static long launchedPid(String result) throws IOException
+    {
+        try { return Long.parseLong(result); }
+        catch (NumberFormatException e)
+        { throw new IOException("Invalid WMI launch response."); } //$NON-NLS-1$
     }
 
     static String literal(String value)

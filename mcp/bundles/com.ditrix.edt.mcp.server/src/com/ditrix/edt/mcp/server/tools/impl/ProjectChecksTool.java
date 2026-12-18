@@ -157,36 +157,7 @@ public class ProjectChecksTool implements IMcpTool
                 return ToolResult.error("check repository service not available; wait for EDT to finish "
                     + "starting and retry project_checks.").toJson();
             }
-            try
-            {
-                try
-                {
-                    ProjectCheckSettingsSupport.refreshSettingsBeforeRead(project);
-                }
-                catch (IllegalArgumentException e)
-                {
-                    return ToolResult.error(e.getMessage()).toJson();
-                }
-                // getActiveSettingsProfile dereferences a missing store; getSettings supplies
-                // the platform's specific unregistered-project exception for our recovery path.
-                var first = repo.getChecksWithDescriptions().keySet().stream().findFirst();
-                if (first.isPresent())
-                {
-                    repo.getSettings(first.get(), project);
-                }
-                String active = repo.getActiveSettingsProfile(project);
-                return executeAction(params, action, repo, project, active);
-            }
-            catch (IllegalArgumentException e)
-            {
-                if (e.getMessage() != null && e.getMessage().startsWith("Unregistered settings for project:"))
-                {
-                    return ToolResult.error(unstartedContextReason(project,
-                        "Check settings are not available for project '" + projectName
-                            + "'; wait for EDT to start its project context and retry project_checks.")).toJson();
-                }
-                throw e;
-            }
+            return executeWithSettings(params, action, repo, project, projectName);
         }
         catch (Exception e)
         {
@@ -198,6 +169,53 @@ public class ProjectChecksTool implements IMcpTool
             return ToolResult.error("project_checks failed for project '" + projectName + "': "
                 + detail + (detail.endsWith(".") ? " " : ". ")
                 + "Use project_checks list/profiles before retrying.").toJson();
+        }
+    }
+
+    /** Runs the action on the project's current check settings; an unregistered project is refused with the fix. */
+    private String executeWithSettings(Map<String, String> params, String action, ICheckRepository repo,
+        IProject project, String projectName)
+    {
+        try
+        {
+            String refused = refreshSettingsRefusal(project);
+            if (refused != null)
+            {
+                return refused;
+            }
+            // getActiveSettingsProfile dereferences a missing store; getSettings supplies
+            // the platform's specific unregistered-project exception for our recovery path.
+            var first = repo.getChecksWithDescriptions().keySet().stream().findFirst();
+            if (first.isPresent())
+            {
+                repo.getSettings(first.get(), project);
+            }
+            String active = repo.getActiveSettingsProfile(project);
+            return executeAction(params, action, repo, project, active);
+        }
+        catch (IllegalArgumentException e)
+        {
+            if (e.getMessage() != null && e.getMessage().startsWith("Unregistered settings for project:"))
+            {
+                return ToolResult.error(unstartedContextReason(project,
+                    "Check settings are not available for project '" + projectName
+                        + "'; wait for EDT to start its project context and retry project_checks.")).toJson();
+            }
+            throw e;
+        }
+    }
+
+    /** Refreshes the check settings before a read; the refusal as an error result, or null when refreshed. */
+    private static String refreshSettingsRefusal(IProject project)
+    {
+        try
+        {
+            ProjectCheckSettingsSupport.refreshSettingsBeforeRead(project);
+            return null;
+        }
+        catch (IllegalArgumentException e)
+        {
+            return ToolResult.error(e.getMessage()).toJson();
         }
     }
 

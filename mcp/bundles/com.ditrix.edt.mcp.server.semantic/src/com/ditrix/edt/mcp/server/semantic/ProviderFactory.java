@@ -44,10 +44,8 @@ final class ProviderFactory {
             var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5));
             ProxySelector selector = jvmProxySelector();
             builder.proxy(selector);
-            try {
-                var eclipse = installEclipseProxy(builder);
-                if (eclipse != null) { selector = eclipse; }
-            } catch (LinkageError e) { /* Optional Eclipse service. */ }
+            var eclipse = installOptionalEclipseProxy(builder);
+            if (eclipse != null) { selector = eclipse; }
             selector.select(URI.create(env.getOrDefault("EDT_MCP_SEMANTIC_URL", "http://localhost:1234/v1")));
             return new Selection(new OpenAiEmbeddingProvider(descriptor,
                 env.getOrDefault("EDT_MCP_SEMANTIC_URL", "http://localhost:1234/v1"), key,
@@ -68,7 +66,7 @@ final class ProviderFactory {
             var env = settings.environment();
             var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL);
             builder.proxy(jvmProxySelector());
-            try { installEclipseProxy(builder); } catch (LinkageError e) { /* Optional proxy service. */ }
+            installOptionalEclipseProxy(builder);
             String os = org.eclipse.core.runtime.Platform.getOS();
             boolean windows = "win32".equals(os);
             String device = sidecarDevice(settings.device(), windows);
@@ -160,6 +158,12 @@ final class ProviderFactory {
             return List.of(new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(entry.getHost(), entry.getPort())));
         }
         return List.of(Proxy.NO_PROXY);
+    }
+
+    /** Installs the optional Eclipse proxy service; null when it is absent or cannot be linked. */
+    private static ProxySelector installOptionalEclipseProxy(HttpClient.Builder builder) {
+        try { return installEclipseProxy(builder); }
+        catch (LinkageError e) { return null; /* Optional Eclipse proxy service. */ }
     }
 
     private static ProxySelector installEclipseProxy(HttpClient.Builder builder) {

@@ -464,15 +464,7 @@ final class SemanticUi {
             if (hit instanceof MethodHit) {
                 editor = IDE.openEditor(window.getActivePage(), file(hit.location()), true);
             } else {
-                // This is an explicit GUI action, not a tool-supplied filesystem path.
-                Path path = Path.of(hit.location().path());
-                FolderCorpus.FileEntry entry;
-                // A moved or deleted file must not surface as a bare path in the error.
-                try { entry = FolderCorpus.checkedFile(hit.source(), path); }
-                catch (java.io.IOException gone) { throw new java.io.IOException(text(PREVIEW_UNAVAILABLE), gone); }
-                if (entry == null) {
-                    throw new java.io.IOException(text(PREVIEW_UNAVAILABLE));
-                }
+                var entry = checkedFolderFile(hit);
                 editor = IDE.openEditor(window.getActivePage(), entry.file().toUri(), "org.eclipse.ui.DefaultTextEditor", true);
             }
             if (editor instanceof ITextEditor textEditor) {
@@ -483,6 +475,19 @@ final class SemanticUi {
                 }
             }
         } catch (Exception e) { MessageDialog.openError(window.getShell(), text(TITLE), e.getMessage()); }
+    }
+    /** The folder file behind a hit, checked again; a moved or deleted file fails without its path. */
+    private static FolderCorpus.FileEntry checkedFolderFile(Hit hit) throws java.io.IOException {
+        // This is an explicit GUI action, not a tool-supplied filesystem path.
+        Path path = Path.of(hit.location().path());
+        FolderCorpus.FileEntry entry;
+        // A moved or deleted file must not surface as a bare path in the error.
+        try { entry = FolderCorpus.checkedFile(hit.source(), path); }
+        catch (java.io.IOException gone) { throw new java.io.IOException(text(PREVIEW_UNAVAILABLE), gone); }
+        if (entry == null) {
+            throw new java.io.IOException(text(PREVIEW_UNAVAILABLE));
+        }
+        return entry;
     }
     private static String hitSuffix(MethodHit method) {
         String[] lines = method.text().split("\\R", 3);

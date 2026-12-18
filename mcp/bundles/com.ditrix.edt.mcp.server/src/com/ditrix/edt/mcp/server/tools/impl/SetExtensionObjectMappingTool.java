@@ -334,14 +334,7 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
             {
                 WriteScope.recordNothingQueued();
             }
-            try
-            {
-                platform.report();
-            }
-            catch (RuntimeException | Error ignored) // NOSONAR optional diagnostics cannot undo a verified mutation
-            {
-                // Optional diagnostics cannot undo a verified mutation or replace its result.
-            }
+            reportQuietly(platform);
             return response(request, plan, action);
         }
         catch (RuntimeException | Error failure) // NOSONAR a failure after a recorded write must be reported as such
@@ -357,6 +350,19 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
                 ? ToolResult.errorAfterMutation("Mapping committed, but verification/export failed: " //$NON-NLS-1$
                 + detail + ". Inspect get_metadata_details and preview again before retrying.").toJson() //$NON-NLS-1$
                 : WriteScope.markCurrentErrorAfterRecordedWrite(refusal(detail));
+        }
+    }
+
+    /** Reports optional diagnostics, which cannot undo a verified mutation or replace its result. */
+    private static void reportQuietly(Platform platform)
+    {
+        try
+        {
+            platform.report();
+        }
+        catch (RuntimeException | Error ignored) // NOSONAR optional diagnostics cannot undo a verified mutation
+        {
+            // Optional diagnostics cannot undo a verified mutation or replace its result.
         }
     }
 

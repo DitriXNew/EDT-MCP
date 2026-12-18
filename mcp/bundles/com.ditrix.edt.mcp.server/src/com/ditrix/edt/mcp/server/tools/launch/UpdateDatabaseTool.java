@@ -1596,7 +1596,7 @@ public class UpdateDatabaseTool implements IMcpTool
                             infobaseName, armedPortPolicy, armedServerName),
                         () -> LaunchUpdateDialogAutoConfirmer.disarm(false, false, true, externalChanges,
                             infobaseName, armedPortPolicy, armedServerName));
-                    try
+                    try // NOSONAR the failure branches read over a dozen locals and set stateAfter/updateApiReturned; a helper would exceed 7 parameters
                     {
                         stateAfter = StandaloneServerStateRecovery.updateWithRecovery(appManager,
                             project, application, applicationId, updateType, context, monitor,

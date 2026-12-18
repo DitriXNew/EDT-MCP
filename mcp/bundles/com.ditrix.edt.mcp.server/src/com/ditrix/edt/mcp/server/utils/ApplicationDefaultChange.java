@@ -96,40 +96,46 @@ public final class ApplicationDefaultChange
         }
         try (var coordination = InfobaseMutationCoordinator.acquire())
         {
-            String current;
-            try
-            {
-                current = rawId.get();
-            }
-            catch (Exception unavailable)
-            {
-                return " setDefault was not applied: the stored default could not be verified; set it manually."; //$NON-NLS-1$
-            }
-            if (!explicitDefault && !Objects.equals(previousId, current))
-            {
-                return " setDefault was not applied: the default changed during creation; the newer choice was kept."; //$NON-NLS-1$
-            }
-            contextGuard.run();
-            String id = application.getId();
-            if (id == null)
-            {
-                return " setDefault was not applied: the new application has no ID; inspect get_applications."; //$NON-NLS-1$
-            }
-            // Record BEFORE entry: EDT may persist the preference before notifying listeners fails.
-            ownedId = id;
-            try
-            {
-                manager.setDefaultApplication(project, application);
-                return null;
-            }
-            catch (Exception failure)
-            {
-                return " setDefault failed; inspect get_applications and set it manually."; //$NON-NLS-1$
-            }
+            return applyCoordinated(application, contextGuard, explicitDefault);
         }
         catch (InfobaseMutationCoordinator.Unavailable unavailable)
         {
             return " setDefault was not applied: " + unavailable.getMessage(); //$NON-NLS-1$
+        }
+    }
+
+    /** Applies the default under the infobase mutation coordination; null when applied, otherwise why not. */
+    private String applyCoordinated(IApplication application, Runnable contextGuard, boolean explicitDefault)
+    {
+        String current;
+        try
+        {
+            current = rawId.get();
+        }
+        catch (Exception unavailable)
+        {
+            return " setDefault was not applied: the stored default could not be verified; set it manually."; //$NON-NLS-1$
+        }
+        if (!explicitDefault && !Objects.equals(previousId, current))
+        {
+            return " setDefault was not applied: the default changed during creation; the newer choice was kept."; //$NON-NLS-1$
+        }
+        contextGuard.run();
+        String id = application.getId();
+        if (id == null)
+        {
+            return " setDefault was not applied: the new application has no ID; inspect get_applications."; //$NON-NLS-1$
+        }
+        // Record BEFORE entry: EDT may persist the preference before notifying listeners fails.
+        ownedId = id;
+        try
+        {
+            manager.setDefaultApplication(project, application);
+            return null;
+        }
+        catch (Exception failure)
+        {
+            return " setDefault failed; inspect get_applications and set it manually."; //$NON-NLS-1$
         }
     }
 

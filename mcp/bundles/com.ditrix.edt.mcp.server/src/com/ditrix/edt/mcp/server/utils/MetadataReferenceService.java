@@ -1251,40 +1251,49 @@ public class MetadataReferenceService
                         + adoptedTargets.getFailureReason() + "); continuing with resolved targets."); //$NON-NLS-1$
                 }
 
-                boolean dependencySnapshotStable;
-                try
-                {
-                    dependencySnapshotStable = searchIndex(search, target, targetURIs, searchDependencies,
-                        searchScopeLookup);
-                }
-                catch (OperationCanceledException e)
-                {
-                    if (!bound.isStopped())
-                    {
-                        // Not our stop: a cancellation from elsewhere is a failed scan, as before.
-                        throw e;
-                    }
-                    Log.info("BSL reference scan for project '" + safeProjectName(sourceProject) //$NON-NLS-1$
-                        + "' stopped early (" + bound.stopReason() + ") after " + references.size() //$NON-NLS-1$ //$NON-NLS-2$
-                        + " reference(s)."); //$NON-NLS-1$
-                    return;
-                }
-
-                if (!dependencySnapshotStable && needsStableTargets(target, adoptedTargets))
-                {
-                    // The source search fell back and is complete, but its complete source set cannot
-                    // repair adopted target URIs derived from a dependency snapshot that changed.
-                    markBslScanIncomplete();
-                    Log.info("BSL dependency membership, extension kind, or readiness changed " //$NON-NLS-1$
-                        + "during adopted-target " //$NON-NLS-1$
-                        + "and source resolution for project '" + safeProjectName(sourceProject) //$NON-NLS-1$
-                        + "'; the reference result is best-effort only."); //$NON-NLS-1$
-                }
+                searchAndCheckStability(search, target, targetURIs, searchDependencies, searchScopeLookup,
+                    adoptedTargets);
             }
             catch (Exception e)
             {
                 Log.error("Error finding BSL references", e); //$NON-NLS-1$
                 markBslScanIncomplete();
+            }
+        }
+
+        /** Searches the index; a result built on a dependency snapshot that changed is marked incomplete. */
+        private void searchAndCheckStability(BslReferenceSearch search, IBmObject target, List<URI> targetURIs,
+            SearchDependenciesResult searchDependencies, Function<IProject, SearchDependenciesResult> searchScopeLookup,
+            AdoptedReferenceTargets.Resolution adoptedTargets)
+        {
+            boolean dependencySnapshotStable;
+            try
+            {
+                dependencySnapshotStable = searchIndex(search, target, targetURIs, searchDependencies,
+                    searchScopeLookup);
+            }
+            catch (OperationCanceledException e)
+            {
+                if (!bound.isStopped())
+                {
+                    // Not our stop: a cancellation from elsewhere is a failed scan, as before.
+                    throw e;
+                }
+                Log.info("BSL reference scan for project '" + safeProjectName(sourceProject) //$NON-NLS-1$
+                    + "' stopped early (" + bound.stopReason() + ") after " + references.size() //$NON-NLS-1$ //$NON-NLS-2$
+                    + " reference(s)."); //$NON-NLS-1$
+                return;
+            }
+
+            if (!dependencySnapshotStable && needsStableTargets(target, adoptedTargets))
+            {
+                // The source search fell back and is complete, but its complete source set cannot
+                // repair adopted target URIs derived from a dependency snapshot that changed.
+                markBslScanIncomplete();
+                Log.info("BSL dependency membership, extension kind, or readiness changed " //$NON-NLS-1$
+                    + "during adopted-target " //$NON-NLS-1$
+                    + "and source resolution for project '" + safeProjectName(sourceProject) //$NON-NLS-1$
+                    + "'; the reference result is best-effort only."); //$NON-NLS-1$
             }
         }
 

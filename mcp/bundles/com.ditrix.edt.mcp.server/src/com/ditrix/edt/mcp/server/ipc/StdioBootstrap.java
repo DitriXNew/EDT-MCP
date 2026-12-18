@@ -223,27 +223,13 @@ public final class StdioBootstrap implements AutoCloseable
             Boolean deliveryMode = plainTextMode(args);
             Path install = explicitPath(args, "-install");
             String installFix = "Set -install to the EDT installation directory in .mcp.json.";
-            try { install = install.toRealPath(); }
-            catch (NoSuchFileException e)
-            { throw new IOException(withAdvice("-install path does not exist: " + install, installFix), e); }
-            catch (IOException e)
-            { throw new IOException(withAdvice("Cannot access -install path " + install + ": " + e.getMessage(),
-                "Check read access to -install and set it to the EDT installation directory in .mcp.json."), e); }
+            install = realInstallPath(install, installFix);
             if (!Files.isDirectory(install))
             { throw new IOException(withAdvice("-install is not a directory: " + install, installFix)); }
             Path workspace = explicitPath(args, "-data");
-            try { WindowsEdtStarter.checkRuntime(install); }
-            catch (WindowsEdtStarter.InstallationException e)
-            { throw new IOException(withAdvice("Cannot use -install " + install + ": " + e.getMessage(), installFix), e); }
+            checkInstallRuntime(install, installFix);
             Path configuration = optionalPath(args, "-configuration");
-            JsonObject catalog;
-            try (var resource = StdioBootstrap.class.getResourceAsStream("/bootstrap-catalog.json"))
-            {
-                if (resource == null) { throw new IOException("The plugin's generated bootstrap catalog is missing"); }
-                catalog = JsonParser.parseString(new String(resource.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
-            }
-            catch (IOException | RuntimeException e)
-            { throw new IOException(withAdvice("Cannot load the bootstrap catalog: " + e.getMessage(), "Reinstall the EDT MCP plugin."), e); }
+            JsonObject catalog = loadBootstrapCatalog();
             RegistryProvider registries = () -> {
                 Files.createDirectories(workspace);
                 return new EndpointRegistry(EndpointRegistry.privateDirectory(EndpointRegistry.userDirectory().resolve("ipc")), workspace);
@@ -251,13 +237,50 @@ public final class StdioBootstrap implements AutoCloseable
             try (var bootstrap = new StdioBootstrap(registries, new WindowsEdtStarter(install, workspace, configuration, headlessRequested(args)),
                 System.out, catalog, headlessRequested(args), deliveryMode))
             {
-                try { bootstrap.serve(new BufferedInputStream(System.in)); }
-                catch (IOException e)
-                { throw new IOException(withAdvice("MCP stdio transport failed: " + e.getMessage(),
-                    "Check the client's stdio connection and newline-delimited UTF-8 JSON-RPC frames."), e); }
+                serveStdin(bootstrap);
             }
         }
         catch (Exception e) { System.err.println("EDT MCP bootstrap: " + e.getMessage()); System.exit(1); }
+    }
+
+    /** Resolves the -install path, naming the fix when it is missing or unreadable. */
+    private static Path realInstallPath(Path install, String installFix) throws IOException
+    {
+        try { return install.toRealPath(); }
+        catch (NoSuchFileException e)
+        { throw new IOException(withAdvice("-install path does not exist: " + install, installFix), e); }
+        catch (IOException e)
+        { throw new IOException(withAdvice("Cannot access -install path " + install + ": " + e.getMessage(),
+            "Check read access to -install and set it to the EDT installation directory in .mcp.json."), e); }
+    }
+
+    /** Checks the EDT runtime under -install, naming the fix when it cannot be used. */
+    private static void checkInstallRuntime(Path install, String installFix) throws IOException
+    {
+        try { WindowsEdtStarter.checkRuntime(install); }
+        catch (WindowsEdtStarter.InstallationException e)
+        { throw new IOException(withAdvice("Cannot use -install " + install + ": " + e.getMessage(), installFix), e); }
+    }
+
+    /** Loads the plugin's generated bootstrap catalog. */
+    private static JsonObject loadBootstrapCatalog() throws IOException
+    {
+        try (var resource = StdioBootstrap.class.getResourceAsStream("/bootstrap-catalog.json"))
+        {
+            if (resource == null) { throw new IOException("The plugin's generated bootstrap catalog is missing"); }
+            return JsonParser.parseString(new String(resource.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
+        }
+        catch (IOException | RuntimeException e)
+        { throw new IOException(withAdvice("Cannot load the bootstrap catalog: " + e.getMessage(), "Reinstall the EDT MCP plugin."), e); }
+    }
+
+    /** Serves MCP over standard input, naming the transport fix when it fails. */
+    private static void serveStdin(StdioBootstrap bootstrap) throws IOException
+    {
+        try { bootstrap.serve(new BufferedInputStream(System.in)); }
+        catch (IOException e)
+        { throw new IOException(withAdvice("MCP stdio transport failed: " + e.getMessage(),
+            "Check the client's stdio connection and newline-delimited UTF-8 JSON-RPC frames."), e); }
     }
 
     private static String withAdvice(String message, String advice)
@@ -870,15 +893,8 @@ public final class StdioBootstrap implements AutoCloseable
             JsonFrames.Socket socket = new JsonFrames.Socket(SocketChannel.open(StandardProtocolFamily.UNIX));
             // A wedged listener must not hang the client's bootstrap or leak attach workers.
             AtomicBoolean ready = new AtomicBoolean();
-            ScheduledFuture<?> timeout;
-            try
-            {
-                // The timer and the attach decide once who wins: a socket the attach is publishing is never closed.
-                timeout = attachTimeouts.schedule(() -> { if (ready.compareAndSet(false, true)) { try { socket.close(); } catch (IOException ignored) { /* Best effort: the attach path reports the failure. */ } } },
-                    ATTACH_WAIT_MS, TimeUnit.MILLISECONDS);
-            }
-            catch (RuntimeException e) { socket.close(); throw e; }
-            try
+            ScheduledFuture<?> timeout = scheduleAttachTimeout(socket, ready);
+            try // NOSONAR the failure path must see the released flag this block sets; extracting needs a mutable holder
             {
                 // Connect on the channel before constructing any stream wrapper.
                 connect(socket, endpoint);
@@ -929,6 +945,18 @@ public final class StdioBootstrap implements AutoCloseable
             prepared.complete(status);
             if (!released) { attaching.set(false); }
         }
+    }
+
+    /** Schedules the attach timeout that closes the socket unless the attach claimed it first; a refused schedule closes it now. */
+    private ScheduledFuture<?> scheduleAttachTimeout(JsonFrames.Socket socket, AtomicBoolean ready) throws IOException
+    {
+        try
+        {
+            // The timer and the attach decide once who wins: a socket the attach is publishing is never closed.
+            return attachTimeouts.schedule(() -> { if (ready.compareAndSet(false, true)) { try { socket.close(); } catch (IOException ignored) { /* Best effort: the attach path reports the failure. */ } } },
+                ATTACH_WAIT_MS, TimeUnit.MILLISECONDS);
+        }
+        catch (RuntimeException e) { socket.close(); throw e; }
     }
 
     /**
