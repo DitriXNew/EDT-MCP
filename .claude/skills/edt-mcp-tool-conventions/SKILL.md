@@ -12,7 +12,7 @@ The same concept must behave the same way across every tool. This skill is the c
 | Concept | Canonical | Anti-example |
 |---|---|---|
 | Project | `projectName` | `project` |
-| Module | `modulePath` (from `src/`; the resolver also accepts an absolute path) | `module`, or a decomposed `objectName+moduleType+formName+commandName` |
+| Module | `modulePath` (relative to `src/`; an absolute, network, device or `..` path is refused by its spelling) | `module`, or a decomposed `objectName+moduleType+formName+commandName` |
 | Fully-qualified name | `fqn` | — |
 | Object name | `objectName` | — |
 | Synonym / language | `synonym` / `language` | — |

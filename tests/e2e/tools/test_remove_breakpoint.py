@@ -28,7 +28,10 @@ execute() control flow (RemoveBreakpointTool.java), in order:
   2. else (id <= 0): require module (modulePath, or legacy "module" alias) non-empty
      AND lineNumber >= 1, else -> error "Provide either breakpointId or
      modulePath+lineNumber".
-  3. resolve the module file; if null/!exists -> error "Module file not found: <module>".
+  3. the module path must be relative to the project's src folder (refused by its
+     spelling otherwise, naming the value and list_modules) and projectName is
+     required with it; if the file does not resolve/exist -> error "Module file not
+     found: <module> in project <projectName>. Use list_modules to select a module."
   4. else removeBreakpointAt(file, line): removed=true if a matching line breakpoint
      existed, removed=false otherwise (benign success).
 
@@ -221,31 +224,43 @@ def test_nonexistent_module_errors_and_names_value():
     r = call("remove_breakpoint", {"projectName": PROJECT, "modulePath": bad,
                                    "lineNumber": 2})
     e = assert_error(r, "non-existent module")
-    # AUDIT: "Module file not found: <module>" names the bad value but offers NO next
-    # step (no pointer to list_modules / read_module_source to discover a valid
-    # modulePath). suggests=[] is deliberate; fix-card: make this error actionable.
-    assert_error_quality(e, names=[bad], suggests=[],
+    assert_error_quality(e, names=[bad, PROJECT], suggests=["list_modules"],
                          ctx="unresolvable module must echo the bad modulePath")
     assert_no_diff("a rejected call must not touch the project source")
 
 
 @e2e_test(tool="remove_breakpoint", kind="read")
 def test_module_relative_path_without_project_errors():
-    """Coordinate branch, module-relative path + lineNumber, but NO projectName.
+    """Coordinate branch, module path + lineNumber, but NO projectName.
 
-    resolveModuleFile needs the project to resolve a src/-relative path; with
-    projectName absent it returns null -> "Module file not found: <module>". This
-    proves the module-relative path is not silently resolved against some default
-    project (which would be a cross-project leak).
-    """
+    A module path is relative to a project's src folder, so the missing project is
+    named as the missing input - the path is never resolved against some default
+    project (which would be a cross-project leak)."""
     r = call("remove_breakpoint", {"modulePath": CALC_MODULE, "lineNumber": 2})
-    e = assert_error(r, "module-relative path without projectName")
-    # AUDIT: the message echoes the module but, when the real cause is a MISSING
-    # projectName, it still says only "Module file not found" — it does not name
-    # projectName as the missing input nor suggest supplying it. suggests=[]
-    # deliberate; fix-card: distinguish "no project" from "no such file".
-    assert_error_quality(e, names=[CALC_MODULE], suggests=[],
-                         ctx="module-relative path needs projectName to resolve")
+    e = assert_error(r, "module path without projectName")
+    assert_error_quality(e, names=["projectName"], suggests=["relative", "src"],
+                         ctx="module path needs projectName to resolve")
+    assert_no_diff("a rejected call must not touch the project source")
+
+
+@e2e_test(tool="remove_breakpoint", kind="read")
+def test_absolute_and_network_module_paths_are_refused_by_spelling():
+    """An absolute module path (drive, leading slash, network share, device path) is
+    refused before any filesystem or workspace call, naming the value and
+    list_modules; the share on an unroutable TEST-NET address answers at once."""
+    import time
+    for module in ("C:/no/such/Module.bsl", "/CommonModules/Calc/Module.bsl",
+                   r"\\192.0.2.1\share\Module.bsl", "//192.0.2.1/share/Module.bsl",
+                   r"\\?\C:\no\such\Module.bsl"):
+        started = time.monotonic()
+        r = call("remove_breakpoint", {"projectName": PROJECT, "modulePath": module, "lineNumber": 2})
+        elapsed = time.monotonic() - started
+        e = assert_error(r, "absolute module path %r" % module)
+        assert_error_quality(e, names=[module, "modulePath", "relative"], suggests=["list_modules"],
+                             ctx="an absolute module path is refused by its spelling")
+        if elapsed >= 3.0:
+            raise AssertionError("the refusal of %r took %.1f s: it must not touch the filesystem"
+                                 % (module, elapsed))
     assert_no_diff("a rejected call must not touch the project source")
 
 

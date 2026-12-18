@@ -27,7 +27,7 @@ trust a result.
 
 ## 3. Module addressing
 - `modulePath` is the canonical module parameter (src-relative, e.g.
-  `CommonModules/Foo/Module.bsl`, or an absolute path). It is the same form the
+  `CommonModules/Foo/Module.bsl`; absolute paths are refused). It is the same form the
   read/navigation tools already use; the debug tools also accept it now
   (`module` is a legacy alias).
 

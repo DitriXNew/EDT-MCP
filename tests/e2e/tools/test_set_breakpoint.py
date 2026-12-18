@@ -4,9 +4,11 @@ e2e tests for set_breakpoint (kind: read).
 What the tool does
 ------------------
 set_breakpoint creates a 1C BSL line breakpoint via the Eclipse breakpoint
-framework (SetBreakpointTool -> BreakpointUtils.createLineBreakpoint). It accepts
-EITHER an EDT module-relative path ("CommonModules/Calc/Module.bsl") OR an
-absolute filesystem path, plus a 1-based lineNumber.
+framework (SetBreakpointTool -> BreakpointUtils.createLineBreakpoint). It takes a
+projectName and a module path relative to the project's src folder
+("CommonModules/Calc/Module.bsl"), plus a 1-based lineNumber. An absolute path,
+a network share or a device path is refused by its spelling, before any
+filesystem or workspace call.
 
 ENVIRONMENT / WHY THIS IS STILL A REAL HAPPY PATH
 -------------------------------------------------
@@ -37,14 +39,17 @@ getResponseType() == JSON, so the real payload is in r.structured
 Real execute() error paths (SetBreakpointTool.java, all via ToolResult.error):
   - module/modulePath missing            -> "modulePath is required"
   - lineNumber < 1 (incl. omitted=-1)    -> "lineNumber must be >= 1"
-  - module-relative path but no project  -> "projectName is required when
-                                            modulePath is given as an EDT module path"
+  - not a relative module path           -> "modulePath <rule>: '<value>'. Use
+                                            list_modules to select a module."
+  - no project                           -> "projectName is required: modulePath is
+                                            relative to the project's src folder"
   - module project not ready          -> wait for its context and model before mutation.
                                             (transient state ONLY; a missing/closed
                                             project falls THROUGH to the not-found branch)
-  - file does not resolve/exist          -> "Module file not found: <module>
-                                            [ in project <projectName>]" (a non-existent
-                                            project lands here and IS named)
+  - file does not resolve/exist          -> "Module file not found: <module> in project
+                                            <projectName>. Use list_modules to select a
+                                            module." (a non-existent project lands here
+                                            and IS named)
 
 Fixture inventory used (TestConfiguration, English Names):
   CommonModule.Calc -> src/CommonModules/Calc/Module.bsl, with
@@ -59,6 +64,7 @@ not accumulate breakpoints across runs and the list_breakpoints read-back stays
 deterministic. assert_no_diff() still proves the project source was untouched.
 """
 
+import time
 from pathlib import Path
 
 from harness import (
@@ -96,6 +102,13 @@ def _require_free_probe():
                 "%s:%d already holds a breakpoint (%r); this test would reconfigure and then "
                 "delete it" % (CALC_MODULE, CALC_LINE, entry)
             )
+
+
+def _breakpoint_ids():
+    """The ids of every breakpoint the workspace holds now."""
+    listed = call("list_breakpoints", {})
+    assert_ok(listed, "list_breakpoints must answer")
+    return {bp.get("breakpointId") for bp in (listed.structured or {}).get("breakpoints", [])}
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -336,19 +349,14 @@ def test_extended_breakpoint_validation_refusals_are_actionable():
 
 @e2e_test(tool="set_breakpoint", kind="read")
 def test_module_relative_path_without_project_errors_actionably():
-    """A module-RELATIVE path needs a project to resolve against. Omitting
-    projectName (with a non-absolute modulePath) -> the dedicated guard:
-    "projectName is required when modulePath is given as an EDT module path".
-    This is the conditional-required combination for this tool (project is only
-    required when the path is module-relative, not when it is absolute).
-
-    This is a GOOD, actionable error: it names the missing param AND explains the
-    exact condition under which it is required -> assert its quality in full."""
+    """A module path is relative to a project's src folder, so projectName is
+    always required with it: "projectName is required: modulePath is relative to
+    the project's src folder". The error names the missing parameter and why."""
     r = call("set_breakpoint", {"modulePath": CALC_MODULE, "lineNumber": 2})
-    e = assert_error(r, "module-relative path without projectName")
+    e = assert_error(r, "module path without projectName")
     assert_error_quality(e, names=["projectName"],
-                         suggests=["EDT module path"],
-                         ctx="missing projectName for a module-relative path is explained")
+                         suggests=["relative", "src"],
+                         ctx="missing projectName for a module path is explained")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
@@ -380,45 +388,43 @@ def test_nonexistent_module_in_real_project_errors_and_names_value():
         "projectName": PROJECT, "modulePath": bad_module, "lineNumber": 2,
     })
     e = assert_error(r, "non-existent module in a real project")
-    # AUDIT: names the bad module + the project, but offers no next step (no
-    # list_modules pointer to discover valid module paths). suggests=[] is
-    # intentional -> fix-card to make the not-found error actionable.
-    assert_error_quality(e, names=[bad_module, PROJECT], suggests=[],
+    assert_error_quality(e, names=[bad_module, PROJECT], suggests=["list_modules"],
                          ctx="module-not-found names the bad module and the project")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
 @e2e_test(tool="set_breakpoint", kind="read")
-def test_nonexistent_absolute_path_errors_and_names_value():
-    """An ABSOLUTE filesystem path (starts with a drive prefix) bypasses the
-    project-required + readiness checks (looksLikeAbsolutePath -> true) and goes
-    straight to file resolution. A non-existent absolute .bsl path -> "Module file
-    not found: <module>" (no " in project ..." suffix, since absolute resolution
-    is by location, not by project). Exercises the absolute-path branch of the
-    modulePath-style detection — distinct from the module-relative branch above."""
-    bad_abs = "C:/no/such/dir/NoSuchModule_e2e.bsl"
-    r = call("set_breakpoint", {"modulePath": bad_abs, "lineNumber": 2})
-    e = assert_error(r, "non-existent absolute path")
-    # AUDIT: names the bad path but offers no next step. suggests=[] -> fix-card.
-    assert_error_quality(e, names=[bad_abs], suggests=[],
-                         ctx="absolute-path not-found names the bad path")
-    assert_no_diff("an invalid call must not touch the project on disk")
-
-
-@e2e_test(tool="set_breakpoint", kind="read")
-def test_absolute_module_path_resolves_project_without_explicit_name():
-    """The file's owning project is used when the caller supplies an absolute path."""
-    _require_free_probe()
-    module = (Path(PROJECT_DIR) / "src" / CALC_MODULE).resolve()
-    result = call("set_breakpoint", {"modulePath": str(module), "lineNumber": CALC_LINE})
-    assert_ok(result, "set_breakpoint with an absolute module path")
-    marker_id = result.structured["breakpointId"]
-    try:
-        listed = call("list_breakpoints", {"projectName": PROJECT})
-        assert_ok(listed, "read back the absolute-path breakpoint")
-        assert any(bp.get("breakpointId") == marker_id and bp.get("lineNumber") == CALC_LINE
-                   for bp in listed.structured["breakpoints"])
-    finally:
-        removed = call("remove_breakpoint", {"breakpointId": marker_id})
-        assert_ok(removed, "remove the absolute-path breakpoint")
-    assert_no_diff("An absolute-path breakpoint must not modify project sources")
+def test_absolute_and_network_module_paths_are_refused_by_spelling():
+    """An absolute module path - a drive path, one with a leading slash, a network
+    share, a device path - is refused before any filesystem or workspace call,
+    with or without projectName, naming the value and list_modules. The share sits
+    on an unroutable TEST-NET address: the refusal must come at once, not after a
+    connection attempt to it."""
+    real_module = str((Path(PROJECT_DIR) / "src" / CALC_MODULE).resolve())
+    before = _breakpoint_ids()
+    forms = [
+        real_module,                              # the fixture's own file, absolute
+        "C:/no/such/dir/NoSuchModule_e2e.bsl",
+        "/CommonModules/Calc/Module.bsl",
+        r"\\192.0.2.1\share\Module.bsl",
+        "//192.0.2.1/share/Module.bsl",
+        r"\\?\C:\no\such\Module.bsl",
+        r"\\.\pipe\e2e.bsl",
+    ]
+    for module in forms:
+        for args in ({"projectName": PROJECT, "modulePath": module, "lineNumber": CALC_LINE},
+                     {"modulePath": module, "lineNumber": CALC_LINE}):
+            started = time.monotonic()
+            r = call("set_breakpoint", args)
+            elapsed = time.monotonic() - started
+            e = assert_error(r, "absolute module path %r" % module)
+            assert_error_quality(e, names=[module, "modulePath", "relative"], suggests=["list_modules"],
+                                 ctx="an absolute module path is refused by its spelling")
+            if elapsed >= 3.0:
+                raise AssertionError("the refusal of %r took %.1f s: it must not touch the filesystem"
+                                     % (module, elapsed))
+    after = _breakpoint_ids()
+    if after != before:
+        raise AssertionError("a refused set_breakpoint must create no breakpoint: before %r, after %r"
+                             % (sorted(before), sorted(after)))
+    assert_no_diff("refused absolute module paths must not touch the project")

@@ -5889,10 +5889,11 @@
           "type": "string"
         },
         "modulePath": {
-          "description": "EDT module path or absolute path (when looking up by coordinates)",
+          "description": "Module path from src/ (when looking up by coordinates)",
           "type": "string"
         },
         "projectName": {
+          "description": "EDT project name (when looking up by coordinates)",
           "type": "string"
         }
       },
@@ -6653,15 +6654,16 @@
           "type": "string"
         },
         "modulePath": {
-          "description": "Module identifier — EDT module path (CommonModules/Foo/Module.bsl) or absolute file path (required)",
+          "description": "Module path from src/, e.g. CommonModules/Foo/Module.bsl (required)",
           "type": "string"
         },
         "projectName": {
-          "description": "EDT project name (required when modulePath is module-relative)",
+          "description": "EDT project name",
           "type": "string"
         }
       },
       "required": [
+        "projectName",
         "lineNumber"
       ],
       "type": "object"
