@@ -41,6 +41,17 @@ public final class SessionManager
 
     private record Session(boolean structured, DeliveryMode mode, long touched) {}
 
+    /** What a {@code DELETE} found for its session id. */
+    enum Closure
+    {
+        /** Open on this endpoint, and closed now. */
+        CLOSED,
+        /** Open on the other endpoint, and kept. */
+        OTHER_ENDPOINT,
+        /** Open nowhere: never issued, closed before, or reclaimed as idle - on either endpoint. */
+        UNKNOWN
+    }
+
     public SessionManager()
     {
         this(System::nanoTime);
@@ -181,21 +192,21 @@ public final class SessionManager
      *
      * @param sessionId the session id to close (may be {@code null})
      * @param mode the endpoint the {@code DELETE} came on
-     * @return {@code false} when the id names a session open on the other endpoint, which is kept; {@code true}
-     *         otherwise - closed now, or not open anywhere
+     * @return what the id named; a session open on the other endpoint is kept
      */
-    synchronized boolean close(String sessionId, DeliveryMode mode)
+    synchronized Closure close(String sessionId, DeliveryMode mode)
     {
         Session session = sessionId == null ? null : sessions.get(sessionId);
-        if (session != null && session.mode() != mode)
+        if (session == null)
         {
-            return false;
+            return Closure.UNKNOWN;
         }
-        if (session != null)
+        if (session.mode() != mode)
         {
-            sessions.remove(sessionId);
+            return Closure.OTHER_ENDPOINT;
         }
-        return true;
+        sessions.remove(sessionId);
+        return Closure.CLOSED;
     }
 
     /**

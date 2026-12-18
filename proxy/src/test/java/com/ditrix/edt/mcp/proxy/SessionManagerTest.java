@@ -259,10 +259,13 @@ public class SessionManagerTest
         assertNull(sessions.capabilityOf(plain, DeliveryMode.STRUCTURED));
         assertFalse(sessions.isValid(plain));
 
-        assertFalse("a DELETE on the other endpoint keeps it", sessions.close(plain, DeliveryMode.STRUCTURED)); //$NON-NLS-1$
+        assertEquals("a DELETE on the other endpoint keeps it", SessionManager.Closure.OTHER_ENDPOINT, //$NON-NLS-1$
+            sessions.close(plain, DeliveryMode.STRUCTURED));
         assertTrue(sessions.isValid(plain, DeliveryMode.PLAIN_TEXT));
-        assertTrue(sessions.close(plain, DeliveryMode.PLAIN_TEXT));
+        assertEquals(SessionManager.Closure.CLOSED, sessions.close(plain, DeliveryMode.PLAIN_TEXT));
         assertFalse(sessions.isValid(plain, DeliveryMode.PLAIN_TEXT));
-        assertTrue("an id open nowhere closes as before", sessions.close(plain, DeliveryMode.STRUCTURED)); //$NON-NLS-1$
+        assertEquals("an id open nowhere is unknown on both endpoints", SessionManager.Closure.UNKNOWN, //$NON-NLS-1$
+            sessions.close(plain, DeliveryMode.STRUCTURED));
+        assertEquals(SessionManager.Closure.UNKNOWN, sessions.close(plain, DeliveryMode.PLAIN_TEXT));
     }
 }

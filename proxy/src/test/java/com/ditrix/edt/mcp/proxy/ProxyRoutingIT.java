@@ -537,6 +537,12 @@ public class ProxyRoutingIT
             return sessions.activeCount();
         }
 
+        /** @return the proxy's own client sessions */
+        SessionManager sessions()
+        {
+            return sessions;
+        }
+
         void startPeriodicRefresh(java.util.concurrent.ScheduledExecutorService scheduler)
         {
             registry.startPeriodicRefresh(scheduler);

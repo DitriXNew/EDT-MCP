@@ -101,6 +101,22 @@ public class PlainTextEndpointIT extends ProxyRoutingIT.TwoEdts
     }
 
     @Test
+    public void aDeleteOfAnIdOpenNowhereClosesItsBackendSessionsOnEitherEndpoint() throws Exception
+    {
+        McpTestClient plain = connect(PLAIN);
+        plain.callTool(FakeBackend.TOOL_ECHO_PORT, McpTestClient.projectArgs(ProxyRoutingIT.PROJECT_A));
+        // As an idle reclamation at the session cap leaves it: the proxy session is gone, its EDT session is not.
+        assertEquals(SessionManager.Closure.CLOSED, proxy.sessions().close(plain.sessionId(), DeliveryMode.PLAIN_TEXT));
+        assertTrue(backendA.deleteEndpoints().isEmpty());
+
+        McpTestClient crossed = new McpTestClient(proxy.port(), null, STRUCTURED);
+        crossed.useSession(plain.sessionId());
+        assertEquals(200, crossed.delete().statusCode());
+        Poller.waitUntil("the EDT session is deleted", () -> !backendA.deletedSessions().isEmpty());
+        assertEquals(List.of(PLAIN), backendA.deleteEndpoints());
+    }
+
+    @Test
     public void aCancellationFollowsThePlainTextSession() throws Exception
     {
         McpTestClient plain = connect(PLAIN);

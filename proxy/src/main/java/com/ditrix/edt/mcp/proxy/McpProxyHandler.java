@@ -387,10 +387,10 @@ public final class McpProxyHandler implements HttpHandler
     {
         String sessionId = sessionId(exchange);
         // A session of the other endpoint is not closed here, and nothing of it is ended: as on the plugin.
-        boolean ours = sessions.close(sessionId, mode);
+        SessionManager.Closure closure = sessions.close(sessionId, mode);
         // The client's own backend sessions go with its proxy session - before the answer, so a client that is
         // already gone cannot skip it.
-        if (sessionId != null && ours)
+        if (sessionId != null && closure != SessionManager.Closure.OTHER_ENDPOINT)
         {
             // Cancellations that waited for a call of this session wait for nothing now.
             forwarded.forget(sessionId);
@@ -399,7 +399,9 @@ public final class McpProxyHandler implements HttpHandler
             List<CompletableFuture<Void>> deletes = new ArrayList<>();
             for (Backend backend : registry.known())
             {
-                deletes.add(backend.closeClientSession(sessionId, mode));
+                // An id open nowhere, such as one reclaimed as idle, may still hold backend sessions on either endpoint.
+                deletes.add(closure == SessionManager.Closure.CLOSED ? backend.closeClientSession(sessionId, mode)
+                    : backend.closeClientSession(sessionId));
             }
             awaitDeletes(deletes);
         }

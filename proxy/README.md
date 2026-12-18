@@ -54,6 +54,8 @@ each EDT's `/mcp/plaintext`, and builds its own answers (`router_status`, `route
 the merged `list_projects`) in the same shape. A session belongs to the path its
 `initialize` came on and is unknown on the other path; any other path under `/mcp/` is
 served as `/mcp`, as on the plugin.
+An EDT with a plugin older than v2.26.1 has no `/mcp/plaintext` and serves that path as
+`/mcp`, so its results reach a plain-text client structured; update the plugin in that EDT.
 
 ## CLI subcommands
 
