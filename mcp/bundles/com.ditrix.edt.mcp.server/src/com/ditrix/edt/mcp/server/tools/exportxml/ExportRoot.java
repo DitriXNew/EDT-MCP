@@ -11,7 +11,10 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.TreeSet;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
@@ -28,18 +31,37 @@ enum ExportRoot
     /**
      * The root XML files the platform writes for an external-objects project's own objects, relative to the export
      * directory: {@code ExternalDataProcessors/<Name>.xml} / {@code ExternalReports/<Name>.xml}, sorted.
+     *
+     * @throws IllegalStateException when an object has no name or two objects share one root file, so the expected
+     *     set would be smaller than what the project holds
      */
     static List<String> externalRoots(Collection<? extends MdObject> objects)
     {
         TreeSet<String> roots = new TreeSet<>();
+        Set<String> folded = new HashSet<>();
         for (MdObject object : objects)
         {
             MetadataTypeUtils.MetadataTypeInfo type = MetadataTypeUtils.resolve(object.eClass().getName());
             // Only the two standalone kinds have an export folder; an external-objects project holds no other root.
-            if (type != null && type.isStandalone() && object.getName() != null && !object.getName().isEmpty())
+            if (type == null || !type.isStandalone())
             {
-                roots.add(type.getEnglishPlural() + '/' + object.getName() + ".xml"); //$NON-NLS-1$
+                continue;
             }
+            String name = object.getName();
+            if (name == null || name.isBlank())
+            {
+                throw new IllegalStateException("An " + type.getEnglishSingular() //$NON-NLS-1$
+                    + " in this project has no name, so its export cannot be proven. Name it with modify_metadata " //$NON-NLS-1$
+                    + "or fix it in EDT, then retry."); //$NON-NLS-1$
+            }
+            String root = type.getEnglishPlural() + '/' + name + ".xml"; //$NON-NLS-1$
+            // 1C names are case-insensitive, and so are the file names on Windows.
+            if (!folded.add(root.toLowerCase(Locale.ROOT)))
+            {
+                throw new IllegalStateException("Two external objects of this project share the root file '" + root //$NON-NLS-1$
+                    + "', so their export cannot be proven. Rename one with rename_metadata_object, then retry."); //$NON-NLS-1$
+            }
+            roots.add(root);
         }
         return List.copyOf(roots);
     }

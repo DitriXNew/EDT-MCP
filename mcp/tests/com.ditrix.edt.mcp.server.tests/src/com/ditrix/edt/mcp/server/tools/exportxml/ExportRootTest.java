@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.tools.exportxml;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -40,12 +41,43 @@ public class ExportRootTest
         report.setName(RUSSIAN_NAME);
         Catalog notARoot = MdClassFactory.eINSTANCE.createCatalog();
         notARoot.setName("Goods"); //$NON-NLS-1$
-        ExternalDataProcessor unnamed = MdClassFactory.eINSTANCE.createExternalDataProcessor();
-        List<MdObject> objects = List.of(report, notARoot, processor, unnamed);
+        List<MdObject> objects = List.of(report, notARoot, processor);
 
         assertEquals(List.of("ExternalDataProcessors/ExtProc.xml", "ExternalReports/" + RUSSIAN_NAME + ".xml"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             ExportRoot.externalRoots(objects));
         assertEquals(List.of(), ExportRoot.externalRoots(Collections.emptyList()));
+    }
+
+    @Test
+    public void testUnnamedObjectIsRefusedNotDroppedFromTheExpectedSet()
+    {
+        ExternalReport report = MdClassFactory.eINSTANCE.createExternalReport();
+        report.setName("Sales"); //$NON-NLS-1$
+        ExternalDataProcessor unnamed = MdClassFactory.eINSTANCE.createExternalDataProcessor();
+
+        IllegalStateException refused =
+            assertThrows(IllegalStateException.class, () -> ExportRoot.externalRoots(List.of(report, unnamed)));
+        assertEquals("An ExternalDataProcessor in this project has no name, so its export cannot be proven. " //$NON-NLS-1$
+            + "Name it with modify_metadata or fix it in EDT, then retry.", refused.getMessage()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTwoObjectsSharingOneRootFileAreRefusedNotCollapsed()
+    {
+        ExternalDataProcessor first = MdClassFactory.eINSTANCE.createExternalDataProcessor();
+        first.setName("ExtProc"); //$NON-NLS-1$
+        ExternalDataProcessor sameFileOnWindows = MdClassFactory.eINSTANCE.createExternalDataProcessor();
+        sameFileOnWindows.setName("extproc"); //$NON-NLS-1$
+        ExternalReport sameNameOtherFolder = MdClassFactory.eINSTANCE.createExternalReport();
+        sameNameOtherFolder.setName("ExtProc"); //$NON-NLS-1$
+
+        assertEquals(List.of("ExternalDataProcessors/ExtProc.xml", "ExternalReports/ExtProc.xml"), //$NON-NLS-1$ //$NON-NLS-2$
+            ExportRoot.externalRoots(List.of(first, sameNameOtherFolder)));
+        IllegalStateException refused = assertThrows(IllegalStateException.class,
+            () -> ExportRoot.externalRoots(List.of(first, sameNameOtherFolder, sameFileOnWindows)));
+        assertEquals("Two external objects of this project share the root file 'ExternalDataProcessors/extproc.xml', " //$NON-NLS-1$
+            + "so their export cannot be proven. Rename one with rename_metadata_object, then retry.", //$NON-NLS-1$
+            refused.getMessage());
     }
 
     @Test
