@@ -23,8 +23,10 @@ permissions:
 #
 # Cancellation is deliberately limited to pull requests: a master push must always be allowed to
 # finish, because its result is the record for that commit and nothing supersedes it.
+# A push therefore gets a group of its own: in a shared group GitHub cancels a QUEUED run when a
+# newer one queues, and that commit would get no e2e verdict and no Coverage analysis.
 concurrency:
-  group: e2e-2026.2-${{ github.ref }}
+  group: e2e-2026.2-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
