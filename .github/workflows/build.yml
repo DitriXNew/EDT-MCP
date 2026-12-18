@@ -111,16 +111,9 @@ jobs:
         # never installs there. Keeping the module in the reactor supplies it.
         run: mvn --batch-mode --no-transfer-progress -pl targets/default,bundles/com.ditrix.edt.mcp.server,bundles/com.ditrix.edt.mcp.server.semantic,bundles/com.ditrix.edt.mcp.server.semantic.api jacoco:report
 
-      - name: SonarQube Cloud analysis
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        working-directory: mcp
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC
-        run: |
-          if [[ -n "$SONAR_TOKEN" ]]; then
-            mvn --batch-mode --no-transfer-progress -T 1C sonar:sonar
-          fi
+      # Master is analysed by the Coverage workflow only (unit + e2e coverage). A second,
+      # unit-only analysis from here raced it and flipped the coverage gate (#171). The JaCoCo
+      # steps above stay: they prove on every PR that the report Coverage needs still builds.
 
       - name: Publish Unit Test Results
         uses: EnricoMi/publish-unit-test-result-action@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2
