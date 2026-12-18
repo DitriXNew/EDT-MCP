@@ -184,7 +184,8 @@ Changes are live. EDT removes markers belonging to disabled checks, retags sever
 and re-runs enabled/changed checks in the background. Poll `get_project_errors` for
 the settled result. No restart or `clean_project` is required. The tool refreshes the
 workspace's `.settings` folder after writes so EDT can observe later external edits.
-If that refresh fails after a successful repository write, `workspaceRefreshWarning`
+The refresh waits at most 30 s for its lock: before a write a busy lock refuses the call
+with nothing changed. If the refresh fails after a successful repository write, `workspaceRefreshWarning`
 explains how to refresh manually; `before`, `after`, and the read-back verdict remain
 available so the change can still be restored.
 

@@ -3773,6 +3773,26 @@ def assert_languagetool_error(r, action, api, project):
                          ctx="the reason LanguageTool gave after '%s'" % prefix)
 
 
+def languagetool_call(tool, arguments):
+    """translate_configuration or generate_translation_strings, followed to its end (#1080). A run that outlives
+    waitSeconds answers a jobId; a failed job's error is the tool's own error JSON, given back as structuredContent
+    like the inline answer, so assert_languagetool_error reads both alike."""
+    return languagetool_call_result(call(tool, arguments))
+
+
+def languagetool_call_result(result):
+    """languagetool_call for an answer already received: the job it names followed to its end."""
+    r = follow_pending(result, "LanguageTool job")
+    if r.is_error and not isinstance(r.structured, dict):
+        try:
+            parsed = json.loads(r.text)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            r.structured = parsed
+    return r
+
+
 def assert_languagetool_success_allowed(project):
     """A success answer of translate_configuration or generate_translation_strings on the e2e fixture fails in
     the LanguageTool workflow, whose pinned LanguageTool 1.11 refuses the fixture, and wherever the probe says

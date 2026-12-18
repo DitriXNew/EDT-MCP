@@ -47,4 +47,5 @@ This guarantee covers sequential calls. A simultaneous clean of the base from an
 - Workspace containment uses real paths and filesystem identity, including symlinks and the volume's case rules;
   unresolved local locations refuse content deletion. Eclipse linked folders lose their workspace links,
   not their external targets; files physically inside the project folder are still erased with it.
-- The release wait has a fixed 30 s bound and no input parameter; a running build can delay EDT beyond it. The Eclipse resource deletion itself retains its existing platform wait.
+- The release wait has a fixed 30 s bound and no input parameter; a running build can delay EDT beyond it.
+- After consent the deletion waits at most 30 s for the workspace lock. If EDT stays busy the answer has `reason: workspaceBusy`, names what holds the lock in `busyWith`, and nothing was deleted; retry once EDT has finished.

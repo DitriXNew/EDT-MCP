@@ -53,7 +53,7 @@ Pre-fill from a provider:
 
 ## Notes
 
-- After generation the tool waits for EDT to rebuild derived data, then returns a Markdown summary (project, languages, storage, collect flags, model type, fill-up type, status).
+- After generation the tool waits up to 5 minutes for EDT to rebuild derived data, then returns a Markdown summary (project, languages, storage, collect flags, model type, fill-up type, status). A run not finished within `waitSeconds` (default 20, 0..45) answers `status: running` with a `jobId`: poll `get_job_status` for the same answer; do not repeat the call. `cancel_job` stops it only before LanguageTool is called. Every refusal answers at once, never as a job.
 - Language codes are 1C language **codes** (e.g. `en`, `ru`), not display names.
 
 ## Gotchas

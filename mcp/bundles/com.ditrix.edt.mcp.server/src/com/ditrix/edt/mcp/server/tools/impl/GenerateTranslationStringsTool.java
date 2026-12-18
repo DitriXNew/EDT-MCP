@@ -8,10 +8,12 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 
@@ -24,9 +26,12 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.CliReflectionErrors;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
+import com.ditrix.edt.mcp.server.utils.LanguageToolJobs;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 
@@ -54,6 +59,9 @@ public class GenerateTranslationStringsTool implements IMcpTool
 {
     public static final String NAME = "generate_translation_strings"; //$NON-NLS-1$
 
+    /** The per-call wait of the job mode (#1080). */
+    private static final String WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
     private static final String DEFAULT_STORAGE_ID = "edit:default"; //$NON-NLS-1$
     private static final String DEFAULT_COLLECT_MODEL_TYPE = "ANY"; //$NON-NLS-1$
     private static final String DEFAULT_FILL_UP_TYPE = "NOT_FILLUP"; //$NON-NLS-1$
@@ -80,8 +88,9 @@ public class GenerateTranslationStringsTool implements IMcpTool
             + "project's translation storage (.lstr/.trans/.dict; storageId, default 'edit:default'). " //$NON-NLS-1$
             + "This changes project files - it is not a read-only scan. Run it on the configuration " //$NON-NLS-1$
             + "project (V8ConfigurationNature), not a dictionary storage project; requires LanguageTool " //$NON-NLS-1$
-            + "installed in EDT. Parameters and examples: " //$NON-NLS-1$
-            + "get_tool_guide('generate_translation_strings')."; //$NON-NLS-1$
+            + "installed in EDT. " //$NON-NLS-1$
+            + "Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. " //$NON-NLS-1$
+            + "Parameters and examples: get_tool_guide('generate_translation_strings')."; //$NON-NLS-1$
     }
 
     @Override
@@ -105,6 +114,9 @@ public class GenerateTranslationStringsTool implements IMcpTool
                 "Pre-fill source: NOT_FILLUP | FROM_SOURCE_LANGUAGE | FROM_PROVIDER. Default: NOT_FILLUP.") //$NON-NLS-1$
             .stringProperty("providerId", //$NON-NLS-1$
                 "Translation provider ID; required only when fillUpType=FROM_PROVIDER (see get_translation_project_info).") //$NON-NLS-1$
+            .integerProperty(WAIT_SECONDS,
+                "Per-call wait, default 20, integer 0..45; expiry does not cancel the run", 0, //$NON-NLS-1$
+                LanguageToolJobs.MAX_WAIT_SECONDS)
             .build();
     }
 
@@ -123,6 +135,24 @@ public class GenerateTranslationStringsTool implements IMcpTool
     /** The same execution path with project lookup supplied for lifecycle snapshot tests. */
     String execute(Map<String, String> params, Function<String, ProjectContext> projectResolver)
     {
+        return execute(params, projectResolver, () -> LanguageToolJobs.admission(NAME));
+    }
+
+    /**
+     * The same execution path with the job admission supplied too; package-visible for tests. Every refusal answers
+     * here; only the LanguageTool call and the wait after it run as a job (#1080).
+     */
+    String execute(Map<String, String> params, Function<String, ProjectContext> projectResolver,
+        Supplier<BackgroundJobAdmission> jobs)
+    {
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, WAIT_SECONDS,
+            LanguageToolJobs.DEFAULT_WAIT_SECONDS, LanguageToolJobs.MAX_WAIT_SECONDS);
+        if (waitSeconds == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(WAIT_SECONDS,
+                params.get(WAIT_SECONDS), LanguageToolJobs.DEFAULT_WAIT_SECONDS,
+                LanguageToolJobs.MAX_WAIT_SECONDS);
+        }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         List<String> targetLanguages = JsonArrayArguments.extractArrayArgument(params, TARGET_LANGUAGES);
         boolean collectInterface = JsonUtils.extractBooleanArgument(params, COLLECT_INTERFACE, true);
@@ -135,8 +165,6 @@ public class GenerateTranslationStringsTool implements IMcpTool
             return opts.error;
         }
 
-        boolean mutationApiEntered = false;
-        boolean mutationApiReturned = false;
         try
         {
             // Resolve the configuration project and the LanguageTool API (no side
@@ -162,41 +190,43 @@ public class GenerateTranslationStringsTool implements IMcpTool
             Method method = resolved.api.getClass().getMethod("generateTranslationStrings", //$NON-NLS-1$
                 IDtProject.class, List.class, String.class, String.class, Path.class,
                 boolean.class, boolean.class, String.class, boolean.class, Map.class);
-            mutationApiEntered = true;
-            method.invoke(resolved.api,
-                resolved.dtProject,
-                targetLanguages,
-                opts.storageId,
-                opts.fillUpAndProviderId(),
-                null,
-                collectModel,
-                collectInterface,
-                opts.collectModelType,
-                Boolean.FALSE,
-                Collections.emptyMap());
-            mutationApiReturned = true;
-
-            BuildUtils.waitForDerivedData(resolved.project);
-
-            return FrontMatter.create()
-                .put("tool", NAME) //$NON-NLS-1$
-                .put(McpKeys.PROJECT, projectName)
-                .put(TARGET_LANGUAGES, String.join(", ", targetLanguages)) //$NON-NLS-1$
-                .put(STORAGE_ID, opts.storageId)
-                .put(COLLECT_INTERFACE, collectInterface)
-                .put(COLLECT_MODEL, collectModel)
-                .put(COLLECT_MODEL_TYPE, opts.collectModelType)
-                .put(FILL_UP_TYPE, opts.fillUpType)
-                .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
-                .wrapContent("Translation strings generated."); //$NON-NLS-1$
+            List<String> languages = new ArrayList<>(targetLanguages);
+            return LanguageToolJobs.run(jobs.get(), waitSeconds.intValue(), new LanguageToolJobs.Work(NAME, ACTION,
+                projectName,
+                () -> method.invoke(resolved.api,
+                    resolved.dtProject,
+                    languages,
+                    opts.storageId,
+                    opts.fillUpAndProviderId(),
+                    null,
+                    collectModel,
+                    collectInterface,
+                    opts.collectModelType,
+                    Boolean.FALSE,
+                    Collections.emptyMap()),
+                // The job's own wait: the platform's, so it joins a wait another call already has outstanding.
+                () -> BuildUtils.awaitDerivedDataState(resolved.project, LanguageToolJobs.DERIVED_DATA_MS),
+                () -> FrontMatter.create()
+                    .put("tool", NAME) //$NON-NLS-1$
+                    .put(McpKeys.PROJECT, projectName)
+                    .put(TARGET_LANGUAGES, String.join(", ", languages)) //$NON-NLS-1$
+                    .put(STORAGE_ID, opts.storageId)
+                    .put(COLLECT_INTERFACE, collectInterface)
+                    .put(COLLECT_MODEL, collectModel)
+                    .put(COLLECT_MODEL_TYPE, opts.collectModelType)
+                    .put(FILL_UP_TYPE, opts.fillUpType)
+                    .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
+                    .wrapContent("Translation strings generated."))); //$NON-NLS-1$
         }
         catch (Exception e)
         {
-            String error = CliReflectionErrors.toErrorJson(e,
-                "Generate translation strings", "LanguageTool"); //$NON-NLS-1$ //$NON-NLS-2$
-            return CliReflectionErrors.withLanguageToolOutcome(error, e, mutationApiEntered, mutationApiReturned);
+            // Before the job: LanguageTool was not called.
+            return CliReflectionErrors.toErrorJson(e, ACTION, "LanguageTool"); //$NON-NLS-1$
         }
     }
+
+    /** The action, as the errors name it. */
+    private static final String ACTION = "Generate translation strings"; //$NON-NLS-1$
 
     /**
      * Extracts, defaults and validates the scalar/string options (no side

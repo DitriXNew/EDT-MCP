@@ -164,9 +164,9 @@ not finished within `waitSeconds=20` (0..45) returns a jobId to poll with `get_j
 
 | Tool | Description |
 |------|-------------|
-| [`generate_translation_strings`](tools/generate_translation_strings.md) | Write translatable keys for required project/`targetLanguages` into LanguageTool storage (`storageId=edit:default`). `collectInterface`/`collectModel` default true, `collectModelType=ANY` and `fillUpType=NOT_FILLUP`; FROM_PROVIDER needs `providerId`, and this operation changes project files. |
+| [`generate_translation_strings`](tools/generate_translation_strings.md) | Write translatable keys for required project/`targetLanguages` into LanguageTool storage (`storageId=edit:default`). `collectInterface`/`collectModel` default true, `collectModelType=ANY` and `fillUpType=NOT_FILLUP`; FROM_PROVIDER needs `providerId`, and this operation changes project files. Returns a `jobId` after `waitSeconds` (default 20) to poll with `get_job_status`. |
 | [`get_translation_project_info`](tools/get_translation_project_info.md) | Inspect required `projectName` for LanguageTool translation storages, providers and their IDs. Read-only Markdown output lists the storages LanguageTool reads, some of them read-only and so no `storageId` target, and the `providerId` choices for string generation; LanguageTool must be installed. |
-| [`translate_configuration`](tools/translate_configuration.md) | Synchronize required project/`targetLanguages` artifacts from translations already present in bound LanguageTool dictionaries. This writes generated project artifacts and does not translate missing text; populate the dictionaries first. |
+| [`translate_configuration`](tools/translate_configuration.md) | Synchronize required project/`targetLanguages` artifacts from translations already present in bound LanguageTool dictionaries. This writes generated project artifacts and does not translate missing text; populate the dictionaries first. Returns a `jobId` after `waitSeconds` (default 20) to poll with `get_job_status`. |
 
 ## Project
 

@@ -233,6 +233,11 @@ public class ImportExistingProjectTool implements IMcpTool
             // Refused before anything was created or opened.
             return ToolResult.error(e.getStatus().getMessage()).toJson();
         }
+        catch (WorkspaceProjectImport.WorkspaceBusyException e)
+        {
+            // The root rule was not granted in time; the registration never runs.
+            return e.answer();
+        }
         catch (CoreException | RuntimeException e)
         {
             Log.error(NAME + ": importing " + folder.path() + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$

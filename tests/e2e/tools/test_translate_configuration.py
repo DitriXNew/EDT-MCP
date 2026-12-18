@@ -79,6 +79,8 @@ from harness import (
     PROJECT,
     assert_languagetool_error,
     assert_languagetool_success_allowed,
+    languagetool_call,
+    languagetool_call_result,
 )
 
 
@@ -104,7 +106,7 @@ def test_translate_succeeds_or_reports_languagetool_unavailable():
     Assert the REAL observed branch — each is mutation-sensitive. Either way the
     action must NOT touch the committed project source on disk.
     """
-    r = call("translate_configuration", {
+    r = languagetool_call("translate_configuration", {
         "projectName": PROJECT,
         "targetLanguages": ["en"],
     })
@@ -260,4 +262,48 @@ def test_empty_project_name_errors_clearly():
     # suggests=[] intentional; fix-card to make the guard actionable.
     assert_error_quality(e, names=["projectName"], suggests=[],
                          ctx="empty-string projectName rejected by the required-arg guard")
+    assert_no_diff("a rejected call must not touch the project on disk")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# JOB MODE (#1080)
+# ──────────────────────────────────────────────────────────────────────────────
+@e2e_test(tool="translate_configuration", kind="write-metadata")
+def test_wait_seconds_zero_answers_refusals_inline_and_hands_a_run_to_a_job():
+    """waitSeconds=0 never waits for the run. Every refusal still answers inline - without LanguageTool that is
+    the not-available sentinel, never a jobId. With LanguageTool the call is handed to a job: the answer names its
+    jobId and status: running, and get_job_status delivers the same answer the inline call would have given."""
+    r = call("translate_configuration", {
+        "projectName": PROJECT,
+        "targetLanguages": ["en"],
+        "waitSeconds": 0,
+    })
+    if r.is_error:
+        assert_languagetool_error(r, "Translate configuration", "ISynchronizeProjectApi", PROJECT)
+    else:
+        assert_contains(r.text, "tool: translate_configuration", "the job hand-off is tagged with the tool")
+        # waitSeconds=0 does not wait, but a job that has already ended answers with its result, not a jobId.
+        if "status: running" in r.text:
+            assert_contains(r.text, "jobId: ", "the job hand-off names its jobId")
+        finished = languagetool_call_result(r)
+        if finished.is_error:
+            assert_languagetool_error(finished, "Translate configuration", "ISynchronizeProjectApi", PROJECT)
+        else:
+            assert_languagetool_success_allowed(PROJECT)
+            assert_contains(finished.text, "Translate configuration completed.", "get_job_status delivers the full answer")
+    assert_no_diff("translate_configuration must not alter the committed project source")
+
+
+@e2e_test(tool="translate_configuration", kind="action")
+def test_out_of_range_wait_seconds_is_refused_before_anything_runs():
+    """waitSeconds is validated first (0..45, like every job-mode tool): an out-of-range value names the parameter
+    and its range, and nothing is resolved or started."""
+    r = call("translate_configuration", {
+        "projectName": PROJECT,
+        "targetLanguages": ["en"],
+        "waitSeconds": 46,
+    })
+    e = assert_error(r, "out-of-range waitSeconds")
+    assert_error_quality(e, names=["waitSeconds", "46"], suggests=["0 to 45"],
+                         ctx="out-of-range waitSeconds names the parameter, the value and the range")
     assert_no_diff("a rejected call must not touch the project on disk")

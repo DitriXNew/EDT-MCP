@@ -36,7 +36,6 @@ import org.eclipse.core.resources.ProjectScope;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.MultiRule;
@@ -57,6 +56,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.AdoptedModuleState;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.BoundedRule;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -1149,17 +1149,9 @@ public class WriteModuleSourceTool implements IMcpTool
                 failure[0] = e;
             }
         };
-        try
+        if (!BoundedRule.run(file.getWorkspace(), rule, gate, operation) && landed[0] == null && failure[0] == null)
         {
-            file.getWorkspace().run(operation, rule, IWorkspace.AVOID_UPDATE, gate.monitor());
-        }
-        catch (OperationCanceledException e)
-        {
-            // Given up while waiting for the rule: workspace.run is synchronous, so the operation never runs now.
-            if (landed[0] == null && failure[0] == null && !gate.entered())
-            {
-                return Landed.refused(gate.refusal(NAME, String.valueOf(file.getFullPath()), rule));
-            }
+            return Landed.refused(gate.refusal(NAME, String.valueOf(file.getFullPath()), rule));
         }
         if (failure[0] != null)
         {
@@ -1447,8 +1439,12 @@ public class WriteModuleSourceTool implements IMcpTool
             break;
         case REFUSED:
             result = ToolResult.errorAfterMutation("The write added " + found + ", but it was NOT rolled back: " //$NON-NLS-1$ //$NON-NLS-2$
-                + "the module was saved again after it, or is out of sync or gone. The rejected text may still be " //$NON-NLS-1$
-                + "in the module. Read it with read_module_source before the next write.") //$NON-NLS-1$
+                + (outcome.reason() == ModuleRollback.Reason.WORKSPACE_BUSY
+                    ? outcome.detail() + ". The rollback was not attempted and will not run later. The module holds " //$NON-NLS-1$
+                        + "the rejected text unless something saved it since. " //$NON-NLS-1$
+                    : "the module was saved again after it, or is out of sync or gone. The rejected text may still be " //$NON-NLS-1$
+                        + "in the module. ") //$NON-NLS-1$
+                + "Read it with read_module_source before the next write.") //$NON-NLS-1$
                 .put(ROLLBACK, "refused") //$NON-NLS-1$
                 .put("rollbackReason", outcome.reason().wire()); //$NON-NLS-1$
             break;

@@ -51,3 +51,4 @@ Markdown with front matter: `project`, `location`, `kind` (`configuration`, `ext
 
 - A platform failure while creating or opening the project is reported with the cause; check `list_projects` for a half-created project of that name before retrying. The error carries `mutationCommitted` when the project exists and `mutationOutcomeUnknown` otherwise.
 - A project over a folder whose sources are broken still imports; read `get_project_errors` after it is `ready`.
+- The import waits at most 30 s for the workspace lock. If EDT stays busy the answer has `reason: workspaceBusy`, names what holds the lock in `busyWith`, and nothing was imported; retry once EDT has finished.

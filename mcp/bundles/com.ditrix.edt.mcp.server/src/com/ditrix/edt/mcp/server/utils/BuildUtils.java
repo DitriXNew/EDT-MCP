@@ -28,7 +28,6 @@ import java.util.function.Supplier;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResourceStatus;
 import org.eclipse.core.resources.ResourcesPlugin;
-import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
@@ -130,27 +129,6 @@ public final class BuildUtils
     }
     
     /**
-     * Waits for all build jobs to complete.
-     * Joins both auto-build and manual-build job families.
-     * 
-     * @param monitor progress monitor
-     */
-    public static void waitForBuildJobs(IProgressMonitor monitor)
-    {
-        try
-        {
-            IJobManager jobManager = Job.getJobManager();
-            jobManager.join(ResourcesPlugin.FAMILY_AUTO_BUILD, monitor);
-            jobManager.join(ResourcesPlugin.FAMILY_MANUAL_BUILD, monitor);
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-            Log.error("Wait for build jobs interrupted", e); //$NON-NLS-1$
-        }
-    }
-    
-    /**
      * The job families of the Eclipse workspace build, in the order {@link #awaitWorkspaceBuild}
      * joins them. The build is what runs EDT's Xtext builder ({@code xtextBuilder} in every EDT
      * project's {@code .project}), and that builder is the only writer of the BSL index the
@@ -193,7 +171,7 @@ public final class BuildUtils
      * leaves it pointing at the old name. The derived-data pipeline does not cover this window -
      * it is idle until the build has run.
      * <p>
-     * Unlike {@link #waitForBuildJobs}, this never blocks past its deadline:
+     * It never blocks past its deadline:
      * {@code IJobManager.join} polls its monitor about every 100 ms, and the monitor here reports
      * cancellation once the deadline has passed. Joining a family includes its SLEEPING jobs, so a
      * build that is scheduled but not yet started is waited for too - except while the job manager
@@ -924,43 +902,6 @@ public final class BuildUtils
         }
     }
 
-    /**
-     * Waits for build jobs and derived data computations to complete.
-     *
-     * <p>Note: This method does NOT wait for lifecycle events. If you need to wait for
-     * project restart during clean build, use {@link LifecycleWaiter#prepareForRestart(IDtProject)}
-     * BEFORE triggering the build, then call {@link LifecycleWaiter.ProjectRestartWaiter#await(long)}.
-     *
-     * @param project the IProject to wait for
-     * @param monitor progress monitor
-     */
-    public static void waitForBuildAndDerivedData(IProject project, IProgressMonitor monitor)
-    {
-        waitForBuildAndDerivedData(project, DEFAULT_DD_TIMEOUT_MS, monitor);
-    }
-    
-    /**
-     * Waits for build jobs and derived data computations to complete.
-     * 
-     * <p>Note: This method does NOT wait for lifecycle events. If you need to wait for
-     * project restart during clean build, use {@link LifecycleWaiter#prepareForRestart(IDtProject)}
-     * BEFORE triggering the build, then call {@link LifecycleWaiter.ProjectRestartWaiter#await(long)}.
-     * 
-     * @param project the IProject to wait for
-     * @param timeoutMs timeout in milliseconds for derived data wait
-     * @param monitor progress monitor
-     */
-    public static void waitForBuildAndDerivedData(IProject project, long timeoutMs, IProgressMonitor monitor)
-    {
-        // Step 1: Wait for standard build jobs to complete scheduling
-        waitForBuildJobs(monitor);
-        
-        // Step 2: Wait for derived data computations (validation, form dd, etc.)
-        if (project != null)
-        {
-            waitForDerivedData(project, timeoutMs);
-        }
-    }
     
     /**
      * Waits for derived data computations to complete for a project.

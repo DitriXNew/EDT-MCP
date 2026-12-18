@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 
@@ -29,10 +30,13 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.CliReflectionErrors;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
+import com.ditrix.edt.mcp.server.utils.LanguageToolJobs;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
@@ -65,6 +69,9 @@ public class TranslateConfigurationTool implements IMcpTool
 {
     public static final String NAME = "translate_configuration"; //$NON-NLS-1$
 
+    /** The per-call wait of the job mode (#1080). */
+    private static final String WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
     private static final String TARGET_LANGUAGES = "targetLanguages"; //$NON-NLS-1$
 
     @Override
@@ -79,8 +86,9 @@ public class TranslateConfigurationTool implements IMcpTool
         return "SYNCHRONIZE a 1C configuration's translated artifacts with the target languages. Does " //$NON-NLS-1$
             + "NOT translate anything itself: it regenerates the artifacts from translations ALREADY " //$NON-NLS-1$
             + "present in the bound dictionary storages, so text absent from the dictionaries stays " //$NON-NLS-1$
-            + "untranslated - fill the dictionaries first (generate_translation_strings). Parameters " //$NON-NLS-1$
-            + "and examples: get_tool_guide('translate_configuration')."; //$NON-NLS-1$
+            + "untranslated - fill the dictionaries first (generate_translation_strings). " //$NON-NLS-1$
+            + "Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. " //$NON-NLS-1$
+            + "Parameters and examples: get_tool_guide('translate_configuration')."; //$NON-NLS-1$
     }
 
     @Override
@@ -90,6 +98,9 @@ public class TranslateConfigurationTool implements IMcpTool
             .stringProperty(McpKeys.PROJECT_NAME, "Project name (typically the source, e.g. the ru project). Required.", true) //$NON-NLS-1$
             .stringArrayProperty(TARGET_LANGUAGES,
                 "Target language codes to synchronize (e.g. [\"en\"]). Required.", true) //$NON-NLS-1$
+            .integerProperty(WAIT_SECONDS,
+                "Per-call wait, default 20, integer 0..45; expiry does not cancel the run", 0, //$NON-NLS-1$
+                LanguageToolJobs.MAX_WAIT_SECONDS)
             .build();
     }
 
@@ -108,6 +119,24 @@ public class TranslateConfigurationTool implements IMcpTool
     /** The same execution path with project lookup supplied for lifecycle snapshot tests. */
     String execute(Map<String, String> params, Function<String, ProjectContext> projectResolver)
     {
+        return execute(params, projectResolver, () -> LanguageToolJobs.admission(NAME));
+    }
+
+    /**
+     * The same execution path with the job admission supplied too; package-visible for tests. Every refusal answers
+     * here; only the LanguageTool call and the wait after it run as a job (#1080).
+     */
+    String execute(Map<String, String> params, Function<String, ProjectContext> projectResolver,
+        Supplier<BackgroundJobAdmission> jobs)
+    {
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, WAIT_SECONDS,
+            LanguageToolJobs.DEFAULT_WAIT_SECONDS, LanguageToolJobs.MAX_WAIT_SECONDS);
+        if (waitSeconds == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(WAIT_SECONDS,
+                params.get(WAIT_SECONDS), LanguageToolJobs.DEFAULT_WAIT_SECONDS,
+                LanguageToolJobs.MAX_WAIT_SECONDS);
+        }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         List<String> targetLanguages = JsonArrayArguments.extractArrayArgument(params, TARGET_LANGUAGES);
 
@@ -121,8 +150,6 @@ public class TranslateConfigurationTool implements IMcpTool
             return ToolResult.error("targetLanguages is required (e.g. [\"en\"])").toJson(); //$NON-NLS-1$
         }
 
-        boolean mutationApiEntered = false;
-        boolean mutationApiReturned = false;
         try
         {
             // Resolve the IProject first so AI clients get the most specific
@@ -182,26 +209,27 @@ public class TranslateConfigurationTool implements IMcpTool
             // ISynchronizeProjectApi.synchronizeProject(IDtProject, List<String> languages)
             Method method = api.getClass().getMethod("synchronizeProject", //$NON-NLS-1$
                 IDtProject.class, List.class);
-            mutationApiEntered = true;
-            method.invoke(api, dtProject, targetLanguages);
-            mutationApiReturned = true;
-
-            BuildUtils.waitForDerivedData(project);
-
-            return FrontMatter.create()
-                .put("tool", NAME) //$NON-NLS-1$
-                .put(McpKeys.PROJECT, projectName)
-                .put(TARGET_LANGUAGES, String.join(", ", targetLanguages)) //$NON-NLS-1$
-                .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
-                .wrapContent("Translate configuration completed."); //$NON-NLS-1$
+            List<String> languages = new ArrayList<>(targetLanguages);
+            return LanguageToolJobs.run(jobs.get(), waitSeconds.intValue(), new LanguageToolJobs.Work(NAME, ACTION,
+                projectName, () -> method.invoke(api, dtProject, languages),
+                // The job's own wait: the platform's, so it joins a wait another call already has outstanding.
+                () -> BuildUtils.awaitDerivedDataState(project, LanguageToolJobs.DERIVED_DATA_MS),
+                () -> FrontMatter.create()
+                    .put("tool", NAME) //$NON-NLS-1$
+                    .put(McpKeys.PROJECT, projectName)
+                    .put(TARGET_LANGUAGES, String.join(", ", languages)) //$NON-NLS-1$
+                    .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
+                    .wrapContent("Translate configuration completed."))); //$NON-NLS-1$
         }
         catch (Exception e)
         {
-            String error = CliReflectionErrors.toErrorJson(e,
-                "Translate configuration", "LanguageTool"); //$NON-NLS-1$ //$NON-NLS-2$
-            return CliReflectionErrors.withLanguageToolOutcome(error, e, mutationApiEntered, mutationApiReturned);
+            // Before the job: LanguageTool was not called.
+            return CliReflectionErrors.toErrorJson(e, ACTION, "LanguageTool"); //$NON-NLS-1$
         }
     }
+
+    /** The action, as the errors name it. */
+    private static final String ACTION = "Translate configuration"; //$NON-NLS-1$
 
     /**
      * The target languages the configuration itself declares - the ones a synchronize writes in

@@ -16,14 +16,17 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.IWorkspaceRoot;
-import org.eclipse.core.resources.IWorkspaceRunnable;
+import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
+
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /**
  * Registers an existing project folder in the workspace in place - the "Import existing projects
@@ -319,14 +322,45 @@ public final class WorkspaceProjectImport
      */
     public static Result registerInWorkspace(ExistingProjectFolder inspected) throws CoreException
     {
-        return registerInWorkspace(ResourcesPlugin.getWorkspace(), inspected);
+        return registerInWorkspace(ResourcesPlugin.getWorkspace(), inspected, WriteStartGate.within(RULE_WAIT_MS));
     }
 
-    static Result registerInWorkspace(IWorkspace workspace, ExistingProjectFolder inspected) throws CoreException
+    /** Bound on the wait of {@code import_existing_project} for the workspace root rule (#1352). */
+    static final long RULE_WAIT_MS = 30_000L;
+
+    /**
+     * Thrown by {@link #registerInWorkspace} when the workspace root rule was not granted in time (#1352): nothing
+     * was created or opened, and this call never will. {@link #answer()} is the tool's error JSON.
+     */
+    public static final class WorkspaceBusyException extends CoreException
+    {
+        private static final long serialVersionUID = 1L;
+
+        private final String answer;
+
+        public WorkspaceBusyException(String message, String answer)
+        {
+            super(Status.error(message));
+            this.answer = answer;
+        }
+
+        /** @return the error JSON naming the holder, with nothing imported */
+        public String answer()
+        {
+            return answer;
+        }
+    }
+
+    /**
+     * Registers the folder under the root rule. The gate bounds the wait for the rule and admits the registration
+     * once, right before the first workspace change; a gate that closes first creates nothing, ever.
+     */
+    static Result registerInWorkspace(IWorkspace workspace, ExistingProjectFolder inspected, WriteStartGate gate)
+        throws CoreException
     {
         Path folder = inspected.path();
         AtomicReference<Result> imported = new AtomicReference<>();
-        IWorkspaceRunnable operation = monitor -> {
+        ICoreRunnable operation = monitor -> {
             ExistingProjectFolder.Inspection fresh = ExistingProjectFolder.inspect(folder);
             if (fresh.error() != null || !inspected.sameInputs(fresh.folder()))
             {
@@ -341,9 +375,29 @@ public final class WorkspaceProjectImport
                 throw new DescriptorChangedException("The base project changed while importing; nothing was " //$NON-NLS-1$
                     + "imported. " + baseProblem); //$NON-NLS-1$
             }
-            imported.set(register(workspace, IPath.fromOSString(folder.toString()), inspected.name(), monitor));
+            if (gate.enter())
+            {
+                imported.set(register(workspace, IPath.fromOSString(folder.toString()), inspected.name(), monitor));
+            }
         };
-        workspace.run(operation, workspace.getRoot(), IWorkspace.AVOID_UPDATE, new NullProgressMonitor());
-        return imported.get();
+        ISchedulingRule rule = workspace.getRoot();
+        BoundedRule.run(workspace, rule, gate, operation);
+        if (gate.entered())
+        {
+            return imported.get();
+        }
+        gate.giveUp();
+        String what = "the workspace root"; //$NON-NLS-1$
+        if (gate.expiredBeforeEntry())
+        {
+            throw new WorkspaceBusyException(gate.refusalMessage(TOOL, what, rule),
+                gate.refusal(TOOL, what, rule));
+        }
+        String interrupted = TOOL + " was interrupted before the import started; nothing was imported. " //$NON-NLS-1$
+            + McpConstants.NOTHING_RAN_RETRY_IS_SAFE;
+        throw new WorkspaceBusyException(interrupted, ToolResult.error(interrupted).toJson());
     }
+
+    /** The tool this registration answers for. */
+    private static final String TOOL = "import_existing_project"; //$NON-NLS-1$
 }

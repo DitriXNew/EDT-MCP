@@ -170,7 +170,14 @@ public class AgentTextOwnersTest
         // What became of a step taken after the tool's operation had changed something: what the call changed is
         // told beside it.
         excluded(TOOL_STEP, "Recovery was not attempted", "tools/impl/CleanProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(TOOL_STEP, "The rollback was not attempted and will not run later", //$NON-NLS-1$
+            "tools/impl/WriteModuleSourceTool.java"), //$NON-NLS-1$
         excluded(TOOL_STEP, "' did not run: ", "tools/impl/CreateGitBranchTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        // A later write of a call whose earlier write committed (#1352).
+        excluded(TOOL_STEP, " stopped before its next write: ", "utils/WorkspaceModelWrite.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        // The build drain of a test launch's preparation, a step of run_yaxunit_tests (#1352).
+        excluded(TOOL_STEP, "did not finish within ", "utils/LaunchBuildPreparation.java", //$NON-NLS-1$ //$NON-NLS-2$
+            "utils/LanguageToolJobs.java"), //$NON-NLS-1$
         // Per-object steps of one build: earlier objects may already be stamped and built.
         excluded(TOOL_STEP, "Requested objects not attempted", "tools/impl/BuildExternalObjectsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(TOOL_STEP, " Not attempted after the failure: ", "tools/impl/BuildExternalObjectsTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
@@ -208,7 +215,6 @@ public class AgentTextOwnersTest
         excluded(NOT_AN_ANSWER, "the command is NOT run through a shell", "tools/impl/GitTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, "so the deletion was deliberately not attempted", //$NON-NLS-1$
             "tools/impl/DeleteInfobaseTool.java"), //$NON-NLS-1$
-        excluded(NOT_AN_ANSWER, "Pre-launch: recompute did not run for ", "utils/LaunchBuildPreparation.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(NOT_AN_ANSWER, ": stopping it did not run (", "utils/StandaloneServerStateRecovery.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(INPUT, " and retry callTool.", "bridge/EdtMcpBridge.java")); //$NON-NLS-1$ //$NON-NLS-2$
 

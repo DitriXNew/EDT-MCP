@@ -19,20 +19,23 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IPath;
-import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
+import com.ditrix.edt.mcp.server.utils.BoundedRule;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectReleaseWaiter;
+import com.ditrix.edt.mcp.server.utils.WriteStartGate;
 
 /**
  * Tool to remove an EDT project from the workspace, optionally deleting its
@@ -58,6 +61,9 @@ public class DeleteProjectTool implements IMcpTool
 
     /** Bound on asynchronous EDT context release after the Eclipse resource is deleted. */
     static final long RELEASE_TIMEOUT_MS = 30_000L;
+
+    /** Bound on the wait for the workspace root rule after consent (#1352). */
+    static final long RULE_WAIT_MS = 30_000L;
 
     @Override
     public String getName()
@@ -333,19 +339,42 @@ public class DeleteProjectTool implements IMcpTool
     static String deleteProjectResources(IProject project, boolean deleteContent, boolean deleteExternalContent)
         throws Exception
     {
+        return deleteProjectResources(project, deleteContent, deleteExternalContent,
+            WriteStartGate.within(RULE_WAIT_MS));
+    }
+
+    /**
+     * {@link #deleteProjectResources(IProject, boolean, boolean)} with the gate that bounds the wait for the root
+     * rule (#1352): a gate that closes before {@code project.delete} is entered answers that nothing was deleted,
+     * and the deletion never starts later; once entered, every failure reaches {@link #deleteProject}'s outcome.
+     */
+    static String deleteProjectResources(IProject project, boolean deleteContent, boolean deleteExternalContent,
+        WriteStartGate gate) throws Exception
+    {
         IWorkspace workspace = project.getWorkspace();
+        ISchedulingRule rule = workspace.getRoot();
         String[] refusal = {null};
         // Deletion releases Eclipse's tree lock internally; exclude other writers and defer notifications.
         ICoreRunnable deletion = monitor -> {
             // A move may have completed while we waited for the rule. Observe its current location here.
             refusal[0] = contentDeletionRefusal(project, deleteContent, deleteExternalContent);
-            if (refusal[0] == null)
+            if (refusal[0] == null && gate.enter())
             {
                 project.delete(deleteContent, true, monitor);
             }
         };
-        workspace.run(deletion, workspace.getRoot(), IWorkspace.AVOID_UPDATE, new NullProgressMonitor());
-        return refusal[0];
+        BoundedRule.run(workspace, rule, gate, deletion);
+        if (refusal[0] != null || gate.entered())
+        {
+            return refusal[0];
+        }
+        gate.giveUp();
+        if (gate.expiredBeforeEntry())
+        {
+            return gate.refusal(NAME, "the workspace root", rule); //$NON-NLS-1$
+        }
+        return ToolResult.error(NAME + " was interrupted before the deletion started. Nothing was deleted. " //$NON-NLS-1$
+            + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson();
     }
 
     /** The platform mutation and its pre-armed release wait, shared with headless tests. */

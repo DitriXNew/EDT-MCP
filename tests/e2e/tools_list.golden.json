@@ -2768,7 +2768,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Collect translatable strings of a configuration and WRITE the generated keys into the project's translation storage (.lstr/.trans/.dict; storageId, default 'edit:default'). This changes project files - it is not a read-only scan. Run it on the configuration project (V8ConfigurationNature), not a dictionary storage project; requires LanguageTool installed in EDT. Parameters and examples: get_tool_guide('generate_translation_strings').",
+    "description": "Collect translatable strings of a configuration and WRITE the generated keys into the project's translation storage (.lstr/.trans/.dict; storageId, default 'edit:default'). This changes project files - it is not a read-only scan. Run it on the configuration project (V8ConfigurationNature), not a dictionary storage project; requires LanguageTool installed in EDT. Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('generate_translation_strings').",
     "inputSchema": {
       "properties": {
         "collectInterface": {
@@ -2799,6 +2799,11 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -7737,7 +7742,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "SYNCHRONIZE a 1C configuration's translated artifacts with the target languages. Does NOT translate anything itself: it regenerates the artifacts from translations ALREADY present in the bound dictionary storages, so text absent from the dictionaries stays untranslated - fill the dictionaries first (generate_translation_strings). Parameters and examples: get_tool_guide('translate_configuration').",
+    "description": "SYNCHRONIZE a 1C configuration's translated artifacts with the target languages. Does NOT translate anything itself: it regenerates the artifacts from translations ALREADY present in the bound dictionary storages, so text absent from the dictionaries stays untranslated - fill the dictionaries first (generate_translation_strings). Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('translate_configuration').",
     "inputSchema": {
       "properties": {
         "projectName": {
@@ -7748,6 +7753,11 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [

@@ -9,7 +9,7 @@ import static org.mockito.Mockito.*;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IWorkspace;
-import org.eclipse.core.resources.IWorkspaceRunnable;
+import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.junit.Test;
@@ -40,10 +40,10 @@ public class WorkspaceModelWriteResultTest
             });
             doAnswer(call -> {
                 onEntry.run();
-                ((IWorkspaceRunnable)call.getArgument(0)).run(null);
+                ((ICoreRunnable)call.getArgument(0)).run(null);
                 if (workspaceFailure) throw new IllegalStateException("workspace release failed");
                 return null;
-            }).when(workspace).run(any(IWorkspaceRunnable.class), nullable(ISchedulingRule.class), anyInt(),
+            }).when(workspace).run(any(ICoreRunnable.class), nullable(ISchedulingRule.class), anyInt(),
                 nullable(IProgressMonitor.class));
         }
     }
