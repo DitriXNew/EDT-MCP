@@ -16,6 +16,7 @@ import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
+import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.ReflectionUtils;
@@ -94,7 +95,8 @@ final class SymbolMarkdown
         sb.append("| **Export** | ").append(method.isExport() ? "Yes" : "No").append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         int startLine = BslSourceLocations.getStartLine(method);
-        int endLine = BslSourceLocations.getEndLine(method);
+        // A syntax error inside the body can end EDT's method node before its terminator.
+        int endLine = BslMethodRecovery.endLine(method, BslMethodRecovery.scanParsedText(method));
         if (startLine > 0)
         {
             sb.append("| **Lines** | ").append(startLine); //$NON-NLS-1$

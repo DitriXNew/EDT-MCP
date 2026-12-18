@@ -19,12 +19,16 @@ import java.util.regex.Pattern;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.xtext.nodemodel.ICompositeNode;
+import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
 import org.eclipse.xtext.parser.IParseResult;
 import org.eclipse.xtext.resource.XtextResource;
 import org.eclipse.xtext.resource.XtextSyntaxDiagnostic;
 
 import com.ditrix.edt.mcp.server.host.Log;
+import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils.MethodSpan;
 
@@ -268,6 +272,35 @@ public final class BslMethodRecovery
     {
         List<String> masked = BslSyntaxChecker.maskLiteralsAndComments(lines);
         return new TextScan(lines, masked, BslModuleUtils.findMethodSpansViaText(lines, masked));
+    }
+
+    /**
+     * A scan of the text EDT parsed for {@code element}'s module, read from its node model, so no file is opened.
+     *
+     * @return the scan, or {@code null} when that parse is complete or has no node model
+     */
+    public static TextScan scanParsedText(EObject element)
+    {
+        if (element == null || !isParseUnverified(element.eResource()))
+        {
+            return null;
+        }
+        ICompositeNode node = NodeModelUtils.getNode(element);
+        return node == null ? null : scan(node.getRootNode().getText().lines().toList());
+    }
+
+    /**
+     * The 1-based end line of {@code method}: the text's terminator when EDT's parse ended the method's node early
+     * ({@link TextScan#correctedSpan}), else the model's.
+     *
+     * @param text {@link #scanParsedText} of the method's module, or {@code null}
+     */
+    public static int endLine(Method method, TextScan text)
+    {
+        int modelEnd = BslSourceLocations.getEndLine(method);
+        MethodSpan span = text == null ? null
+            : text.correctedSpan(true, method.getName(), BslSourceLocations.getStartLine(method), modelEnd);
+        return span == null ? modelEnd : span.endLine + 1;
     }
 
     public static TextScan scanSavedModule(IProject project, String modulePath)

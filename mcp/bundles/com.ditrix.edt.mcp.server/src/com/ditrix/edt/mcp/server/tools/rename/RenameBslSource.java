@@ -16,6 +16,7 @@ import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.refactoring.core.ltk.BmObjectTextContentChange;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
+import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 
@@ -140,10 +141,12 @@ final class RenameBslSource
     /** Uses BSL AST (via BslModuleUtils + Xtext NodeModel) to find the method containing the given line. */
     static String findContainingMethodAst(Module module, int lineNumber)
     {
+        // A syntax error inside a body can end EDT's method node before its terminator.
+        BslMethodRecovery.TextScan text = BslMethodRecovery.scanParsedText(module);
         for (Method method : module.allMethods())
         {
             int startLine = BslSourceLocations.getStartLine(method);
-            int endLine = BslSourceLocations.getEndLine(method);
+            int endLine = BslMethodRecovery.endLine(method, text);
             if (startLine > 0 && lineNumber >= startLine && lineNumber <= endLine)
             {
                 return BslMethodDescription.buildSignature(method);
