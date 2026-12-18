@@ -512,45 +512,6 @@ public class BuildExternalObjectsTool implements IMcpTool
     }
 
     /**
-     * Resolves {@code projectName} to an open {@link IExternalObjectProject}: not-found / closed /
-     * service-unavailable / wrong-kind each yield a ready-to-return JSON error naming the bad value
-     * and the fix.
-     *
-     * @param projectName the project name argument
-     * @return the resolved project, or a ready-to-return JSON error
-     */
-    private static ResolvedProject resolveExternalObjectProject(String projectName)
-    {
-        ProjectContext ctx = ProjectContext.of(projectName);
-        if (!ctx.exists())
-        {
-            return ResolvedProject.failure(ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson());
-        }
-        if (!ctx.isOpen())
-        {
-            return ResolvedProject.failure(ToolResult.error("Project is closed: " + projectName //$NON-NLS-1$
-                + ". Open it in EDT before building its external objects.").toJson()); //$NON-NLS-1$
-        }
-        IProject project = ctx.project();
-
-        IV8ProjectManager v8ProjectManager = EdtAccess.projects().getV8ProjectManager();
-        if (v8ProjectManager == null)
-        {
-            return ResolvedProject.failure(ToolResult.error(
-                "IV8ProjectManager service not available. The EDT platform may not be ready.").toJson()); //$NON-NLS-1$
-        }
-        IV8Project v8project = v8ProjectManager.getProject(project);
-        if (!(v8project instanceof IExternalObjectProject))
-        {
-            return ResolvedProject.failure(ToolResult.error("Project '" + projectName //$NON-NLS-1$
-                + "' is not an external-object project (external data processors/reports). " //$NON-NLS-1$
-                + "build_external_objects requires a project created with create_project " //$NON-NLS-1$
-                + "projectKind=externalObjects.").toJson()); //$NON-NLS-1$
-        }
-        return ResolvedProject.ok(project, (IExternalObjectProject)v8project);
-    }
-
-    /**
      * Normalizes the output directory string to an absolute path and rejects a path that exists but is a
      * file. Read-only: the directory is created by the owner after it commits, and the outside-workspace
      * warning is logged there too.
@@ -576,112 +537,6 @@ public class BuildExternalObjectsTool implements IMcpTool
             return OutputDirResolution.failure(ToolResult.error("Could not prepare outputDir '" //$NON-NLS-1$
                 + outputDirStr + "': " + e.getMessage()).toJson()); //$NON-NLS-1$
         }
-    }
-
-    /**
-     * Enumerates the external objects to build inside a BM read boundary (the model is read only
-     * there). When {@code objectName} is given, exactly that object is selected (a not-found error
-     * naming the value otherwise, including when the project is empty). When {@code objectName} is
-     * {@code null} (build ALL), every external object is selected; an empty project is NOT an error
-     * here — it yields an empty target list so the build reports a clear "nothing to build" success
-     * (built=0/failed=0) rather than failing, matching the headless build-all contract.
-     *
-     * @param resolved the resolved external-object project
-     * @param objectName the single object name to build, or {@code null} for all
-     * @return the resolved targets (possibly empty for build-all), or a ready-to-return JSON error
-     */
-    private static EnumerationResult enumerateTargets(ResolvedProject resolved, String objectName)
-    {
-        IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
-        if (bmModelManager == null)
-        {
-            return EnumerationResult.failure(ToolResult.error("IBmModelManager not available").toJson()); //$NON-NLS-1$
-        }
-        IBmModel bmModel = BmModelResolver.resolve(resolved.project, bmModelManager).getModel();
-        if (bmModel == null)
-        {
-            return EnumerationResult.failure(ToolResult.error(
-                "BM model not available for project: " + resolved.project.getName()).toJson()); //$NON-NLS-1$
-        }
-
-        // Read EVERY model property (name, .epf/.erf extension -> file name) INSIDE the read boundary
-        // and carry it on a detached Target record. Each external object's BM id (bmGetId()) is also
-        // captured here so the Job can RE-RESOLVE a fresh object handle inside a short read transaction
-        // (a BM-model lookup must run in a transaction) before handing it to dump() — see dumpOne.
-        return BmTransactions.read(bmModel, "BuildExternalObjects.enumerate", (tx, pm) -> //$NON-NLS-1$
-        {
-            Collection<MdObject> all = resolved.externalObjectProject.getExternalObjects();
-            if (all == null || all.isEmpty())
-            {
-                return enumerateEmpty(objectName, bmModel);
-            }
-            return matchTargets(all, objectName, bmModel);
-        });
-    }
-
-    /**
-     * Handles the empty-project branch of {@link #enumerateTargets}: build-all over a project with no
-     * external objects is not an error (an empty target list yields a clear "nothing to build" success),
-     * but a SPECIFIC requested object that the empty project cannot contain is a value-naming not-found.
-     *
-     * @param objectName the single object name requested, or {@code null} for build-all
-     * @param bmModel the resolved BM model (carried on the success result)
-     * @return an empty-targets success for build-all, or a ready-to-return not-found error
-     */
-    private static EnumerationResult enumerateEmpty(String objectName, IBmModel bmModel)
-    {
-        if (objectName == null)
-        {
-            // Build ALL of an empty project: not an error — an empty target list yields a
-            // clear "nothing to build" success (built=0/failed=0) in runBuild.
-            return EnumerationResult.ok(new ArrayList<>(), bmModel);
-        }
-        // A SPECIFIC object was requested but the project has none: a value-naming not-found.
-        return EnumerationResult.failure(ToolResult.error("External object not found: '" //$NON-NLS-1$
-            + objectName + "'. The external-object project has no external data " //$NON-NLS-1$
-            + "processors/reports.").toJson()); //$NON-NLS-1$
-    }
-
-    /**
-     * Walks the project's external objects (inside the BM read boundary opened by
-     * {@link #enumerateTargets}) and selects the build targets: when {@code objectName} is {@code null}
-     * every object is selected, otherwise only the one whose name matches. Each selected object's name,
-     * BM id, FQN and {@code .epf}/{@code .erf} file name are captured on a detached {@link Target}. When a
-     * specific {@code objectName} matched nothing, a value-naming not-found error (listing the available
-     * names) is returned instead.
-     *
-     * @param all the project's external objects (non-empty)
-     * @param objectName the single object name to match, or {@code null} for all
-     * @param bmModel the resolved BM model (carried on the success result)
-     * @return the matched targets, or a ready-to-return not-found error
-     */
-    private static EnumerationResult matchTargets(Collection<MdObject> all, String objectName, IBmModel bmModel)
-    {
-        List<Target> matched = new ArrayList<>();
-        List<String> available = new ArrayList<>();
-        for (MdObject object : all)
-        {
-            String name = object.getName();
-            available.add(name);
-            if (objectName == null || objectName.equals(name))
-            {
-                // Resolve name + extension (.epf for a data processor, .erf for a report) here, in
-                // the read boundary, so the file name is fully decided before the Job runs. Capture
-                // the BM id so the Job can re-resolve the object inside its own read transaction.
-                String fileName = ExternalObjectDumpSupport.outputFileName(name,
-                    ExternalObjectDumpSupport.extensionForObject(object));
-                matched.add(new Target(((IBmObject)object).bmGetId(),
-                    ((IBmObject)object).bmGetFqn(), name, fileName));
-            }
-        }
-        if (matched.isEmpty())
-        {
-            // Reachable only with a specific objectName that matched nothing (build-all over a
-            // non-empty project always matches >=1).
-            return EnumerationResult.failure(ToolResult.error("External object not found: '" //$NON-NLS-1$
-                + objectName + "'. Available external objects: " + available + ".").toJson()); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        return EnumerationResult.ok(matched, bmModel);
     }
 
     /**
@@ -1330,7 +1185,7 @@ public class BuildExternalObjectsTool implements IMcpTool
             + "set_infobase_credentials (user/password), then retry."; //$NON-NLS-1$
     }
 
-    /** Outcome of {@link #resolveExternalObjectProject}: the resolved project or a JSON error. */
+    /** Outcome of {@link Support#resolveExternalObjectProject}: the resolved project or a JSON error. */
     private static final class ResolvedProject
     {
         final IProject project;
@@ -1407,7 +1262,7 @@ public class BuildExternalObjectsTool implements IMcpTool
     }
 
     /**
-     * Outcome of {@link #enumerateTargets}: either the targets to build (with the resolved
+     * Outcome of {@link Support#enumerateTargets}: either the targets to build (with the resolved
      * {@link IBmModel}, so the Job can open its own read transaction to re-resolve each object) or a
      * ready-to-return error.
      */
@@ -1741,6 +1596,151 @@ public class BuildExternalObjectsTool implements IMcpTool
         void dump(BuildContext bc, EObject object, Path targetPath, IProgressMonitor monitor) throws Exception
         {
             bc.dumper.dump(bc.project, object, targetPath, monitor);
+        }
+
+        /**
+         * Resolves {@code projectName} to an open {@link IExternalObjectProject}: not-found / closed /
+         * service-unavailable / wrong-kind each yield a ready-to-return JSON error naming the bad value
+         * and the fix.
+         *
+         * @param projectName the project name argument
+         * @return the resolved project, or a ready-to-return JSON error
+         */
+        private static ResolvedProject resolveExternalObjectProject(String projectName)
+        {
+            ProjectContext ctx = ProjectContext.of(projectName);
+            if (!ctx.exists())
+            {
+                return ResolvedProject.failure(ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson());
+            }
+            if (!ctx.isOpen())
+            {
+                return ResolvedProject.failure(ToolResult.error("Project is closed: " + projectName //$NON-NLS-1$
+                    + ". Open it in EDT before building its external objects.").toJson()); //$NON-NLS-1$
+            }
+            IProject project = ctx.project();
+
+            IV8ProjectManager v8ProjectManager = EdtAccess.projects().getV8ProjectManager();
+            if (v8ProjectManager == null)
+            {
+                return ResolvedProject.failure(ToolResult.error(
+                    "IV8ProjectManager service not available. The EDT platform may not be ready.").toJson()); //$NON-NLS-1$
+            }
+            IV8Project v8project = v8ProjectManager.getProject(project);
+            if (!(v8project instanceof IExternalObjectProject))
+            {
+                return ResolvedProject.failure(ToolResult.error("Project '" + projectName //$NON-NLS-1$
+                    + "' is not an external-object project (external data processors/reports). " //$NON-NLS-1$
+                    + "build_external_objects requires a project created with create_project " //$NON-NLS-1$
+                    + "projectKind=externalObjects.").toJson()); //$NON-NLS-1$
+            }
+            return ResolvedProject.ok(project, (IExternalObjectProject)v8project);
+        }
+
+        /**
+         * Enumerates the external objects to build inside a BM read boundary (the model is read only
+         * there). When {@code objectName} is given, exactly that object is selected (a not-found error
+         * naming the value otherwise, including when the project is empty). When {@code objectName} is
+         * {@code null} (build ALL), every external object is selected; an empty project is NOT an error
+         * here — it yields an empty target list so the build reports a clear "nothing to build" success
+         * (built=0/failed=0) rather than failing, matching the headless build-all contract.
+         *
+         * @param resolved the resolved external-object project
+         * @param objectName the single object name to build, or {@code null} for all
+         * @return the resolved targets (possibly empty for build-all), or a ready-to-return JSON error
+         */
+        private static EnumerationResult enumerateTargets(ResolvedProject resolved, String objectName)
+        {
+            IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
+            if (bmModelManager == null)
+            {
+                return EnumerationResult.failure(ToolResult.error("IBmModelManager not available").toJson()); //$NON-NLS-1$
+            }
+            IBmModel bmModel = BmModelResolver.resolve(resolved.project, bmModelManager).getModel();
+            if (bmModel == null)
+            {
+                return EnumerationResult.failure(ToolResult.error(
+                    "BM model not available for project: " + resolved.project.getName()).toJson()); //$NON-NLS-1$
+            }
+
+            // Read EVERY model property (name, .epf/.erf extension -> file name) INSIDE the read boundary
+            // and carry it on a detached Target record. Each external object's BM id (bmGetId()) is also
+            // captured here so the Job can RE-RESOLVE a fresh object handle inside a short read transaction
+            // (a BM-model lookup must run in a transaction) before handing it to dump() — see dumpOne.
+            return BmTransactions.read(bmModel, "BuildExternalObjects.enumerate", (tx, pm) -> //$NON-NLS-1$
+            {
+                Collection<MdObject> all = resolved.externalObjectProject.getExternalObjects();
+                if (all == null || all.isEmpty())
+                {
+                    return enumerateEmpty(objectName, bmModel);
+                }
+                return matchTargets(all, objectName, bmModel);
+            });
+        }
+
+        /**
+         * Handles the empty-project branch of {@link Support#enumerateTargets}: build-all over a project with no
+         * external objects is not an error (an empty target list yields a clear "nothing to build" success),
+         * but a SPECIFIC requested object that the empty project cannot contain is a value-naming not-found.
+         *
+         * @param objectName the single object name requested, or {@code null} for build-all
+         * @param bmModel the resolved BM model (carried on the success result)
+         * @return an empty-targets success for build-all, or a ready-to-return not-found error
+         */
+        private static EnumerationResult enumerateEmpty(String objectName, IBmModel bmModel)
+        {
+            if (objectName == null)
+            {
+                // Build ALL of an empty project: not an error — an empty target list yields a
+                // clear "nothing to build" success (built=0/failed=0) in runBuild.
+                return EnumerationResult.ok(new ArrayList<>(), bmModel);
+            }
+            // A SPECIFIC object was requested but the project has none: a value-naming not-found.
+            return EnumerationResult.failure(ToolResult.error("External object not found: '" //$NON-NLS-1$
+                + objectName + "'. The external-object project has no external data " //$NON-NLS-1$
+                + "processors/reports.").toJson()); //$NON-NLS-1$
+        }
+
+        /**
+         * Walks the project's external objects (inside the BM read boundary opened by
+         * {@link Support#enumerateTargets}) and selects the build targets: when {@code objectName} is {@code null}
+         * every object is selected, otherwise only the one whose name matches. Each selected object's name,
+         * BM id, FQN and {@code .epf}/{@code .erf} file name are captured on a detached {@link Target}. When a
+         * specific {@code objectName} matched nothing, a value-naming not-found error (listing the available
+         * names) is returned instead.
+         *
+         * @param all the project's external objects (non-empty)
+         * @param objectName the single object name to match, or {@code null} for all
+         * @param bmModel the resolved BM model (carried on the success result)
+         * @return the matched targets, or a ready-to-return not-found error
+         */
+        private static EnumerationResult matchTargets(Collection<MdObject> all, String objectName, IBmModel bmModel)
+        {
+            List<Target> matched = new ArrayList<>();
+            List<String> available = new ArrayList<>();
+            for (MdObject object : all)
+            {
+                String name = object.getName();
+                available.add(name);
+                if (objectName == null || objectName.equals(name))
+                {
+                    // Resolve name + extension (.epf for a data processor, .erf for a report) here, in
+                    // the read boundary, so the file name is fully decided before the Job runs. Capture
+                    // the BM id so the Job can re-resolve the object inside its own read transaction.
+                    String fileName = ExternalObjectDumpSupport.outputFileName(name,
+                        ExternalObjectDumpSupport.extensionForObject(object));
+                    matched.add(new Target(((IBmObject)object).bmGetId(),
+                        ((IBmObject)object).bmGetFqn(), name, fileName));
+                }
+            }
+            if (matched.isEmpty())
+            {
+                // Reachable only with a specific objectName that matched nothing (build-all over a
+                // non-empty project always matches >=1).
+                return EnumerationResult.failure(ToolResult.error("External object not found: '" //$NON-NLS-1$
+                    + objectName + "'. Available external objects: " + available + ".").toJson()); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return EnumerationResult.ok(matched, bmModel);
         }
     }
 }

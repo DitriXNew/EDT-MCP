@@ -438,17 +438,6 @@ public final class BslWholeWordReplace
         return listing.text();
     }
 
-    /** A spelling quoted for a one-line message: line breaks shown as {@code \n}, a long one shortened. */
-    private static String quoted(String spelling)
-    {
-        String shown = spelling.replace("\r", "\\r").replace("\n", "\\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        if (shown.length() > MAX_SPELLING_LENGTH)
-        {
-            shown = shown.substring(0, MAX_SPELLING_LENGTH) + "..."; //$NON-NLS-1$
-        }
-        return "'" + shown + "'"; //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
     /**
      * Distinct ascending line numbers rendered as {@link #collapse}: the first {@link #MAX_LISTED_LINES} entries are
      * kept, every later line is only counted - bounded whatever the number of lines.
@@ -637,6 +626,17 @@ public final class BslWholeWordReplace
                 sb.append(" and ").append(otherOccurrences).append(" more in other spellings"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             return sb.toString();
+        }
+
+        /** A spelling quoted for a one-line message: line breaks shown as {@code \n}, a long one shortened. */
+        private static String quoted(String spelling)
+        {
+            String shown = spelling.replace("\r", "\\r").replace("\n", "\\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            if (shown.length() > MAX_SPELLING_LENGTH)
+            {
+                shown = shown.substring(0, MAX_SPELLING_LENGTH) + "..."; //$NON-NLS-1$
+            }
+            return "'" + shown + "'"; //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 

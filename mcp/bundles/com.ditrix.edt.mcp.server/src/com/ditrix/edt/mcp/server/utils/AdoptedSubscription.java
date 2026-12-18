@@ -172,32 +172,32 @@ final class AdoptedSubscription
             }
             return null;
         }
-    }
 
-    private static String notCarriedRefusal(String fqn, List<String> missing, String base)
-    {
-        List<String> objects = new ArrayList<>();
-        for (String name : missing)
+        private static String notCarriedRefusal(String fqn, List<String> missing, String base)
         {
-            objects.add(sourceObject(name));
+            List<String> objects = new ArrayList<>();
+            for (String name : missing)
+            {
+                objects.add(sourceObject(name));
+            }
+            return SOURCE_OF + fqn + " was not written: the base source " + AdoptedTypeNotes.quoted(missing) + " of the base " //$NON-NLS-1$ //$NON-NLS-2$
+                + "configuration" + AdoptedWriteRefusals.named(base) + " names " + String.join(", ", objects) + ", which the extension has " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                + "not adopted, and no earlier extended write left it in the subscription's own source in the extension; " //$NON-NLS-1$
+                + "written without it, the extended source would drop that base source. Adopt " //$NON-NLS-1$
+                + String.join(", ", objects) + " with adopt_metadata_object, then retry." + AdoptedWriteRefusals.NOTHING_CHANGED; //$NON-NLS-1$ //$NON-NLS-2$
         }
-        return SOURCE_OF + fqn + " was not written: the base source " + AdoptedTypeNotes.quoted(missing) + " of the base " //$NON-NLS-1$ //$NON-NLS-2$
-            + "configuration" + AdoptedWriteRefusals.named(base) + " names " + String.join(", ", objects) + ", which the extension has " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            + "not adopted, and no earlier extended write left it in the subscription's own source in the extension; " //$NON-NLS-1$
-            + "written without it, the extended source would drop that base source. Adopt " //$NON-NLS-1$
-            + String.join(", ", objects) + " with adopt_metadata_object, then retry." + AdoptedWriteRefusals.NOTHING_CHANGED; //$NON-NLS-1$ //$NON-NLS-2$
-    }
 
-    /** The metadata object a source type names: {@code DocumentObject.Invoice} names {@code Document.Invoice}. */
-    private static String sourceObject(String typeName)
-    {
-        int dot = typeName.indexOf('.');
-        if (dot <= 0)
+        /** The metadata object a source type names: {@code DocumentObject.Invoice} names {@code Document.Invoice}. */
+        private static String sourceObject(String typeName)
         {
-            return typeName;
+            int dot = typeName.indexOf('.');
+            if (dot <= 0)
+            {
+                return typeName;
+            }
+            MetadataTypeBuilder.ProducedTypeKind kind = MetadataTypeSplit.splitProducedTypeKind(typeName.substring(0, dot));
+            return kind != null && kind.englishMetadataType != null
+                ? kind.englishMetadataType + typeName.substring(dot) : typeName;
         }
-        MetadataTypeBuilder.ProducedTypeKind kind = MetadataTypeSplit.splitProducedTypeKind(typeName.substring(0, dot));
-        return kind != null && kind.englishMetadataType != null
-            ? kind.englishMetadataType + typeName.substring(dot) : typeName;
     }
 }

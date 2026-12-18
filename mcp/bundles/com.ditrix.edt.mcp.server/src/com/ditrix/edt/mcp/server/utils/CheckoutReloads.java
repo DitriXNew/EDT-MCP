@@ -172,17 +172,6 @@ public final class CheckoutReloads
     }
 
     /**
-     * Ends {@code entry}'s own hold on {@code name}: the registration it replaced takes the project back when that
-     * one is still pending ({@link Entry#ifPending}), otherwise the project is unregistered. An entry a newer
-     * checkout has replaced meanwhile is left alone - the newer one carries it as its {@code previous}.
-     */
-    private static void withdraw(String name, Entry entry, long nowNanos)
-    {
-        PENDING.computeIfPresent(name, (key, current) -> current != entry ? current
-            : Entry.handBack(entry.previous, nowNanos));
-    }
-
-    /**
      * Registers the projects a checkout is ABOUT to rewrite, before the checkout starts, so no write can slip in
      * between the checkout's end and the registration (#922). The caller then reports how the checkout went: the
      * registration is held (loading) until {@link Registration#done()}, kept until it expires after
@@ -295,6 +284,17 @@ public final class CheckoutReloads
                 own.withdrawn = true;
                 withdraw(e.getKey(), own, nowNanos);
             }
+        }
+
+        /**
+         * Ends {@code entry}'s own hold on {@code name}: the registration it replaced takes the project back when that
+         * one is still pending ({@link Entry#ifPending}), otherwise the project is unregistered. An entry a newer
+         * checkout has replaced meanwhile is left alone - the newer one carries it as its {@code previous}.
+         */
+        private static void withdraw(String name, Entry entry, long nowNanos)
+        {
+            PENDING.computeIfPresent(name, (key, current) -> current != entry ? current
+                : Entry.handBack(entry.previous, nowNanos));
         }
     }
 

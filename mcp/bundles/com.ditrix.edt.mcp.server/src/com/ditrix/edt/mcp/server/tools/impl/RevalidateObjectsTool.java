@@ -407,6 +407,16 @@ public class RevalidateObjectsTool implements IMcpTool
                     observed.buildFailed());
             return combineSettlementError(unsettled, operation);
         }
+
+        private static String unobservableSettlement(String projectName, Throwable failure, BuildUtils.BuildWait build,
+            BuildUtils.Validation validation, boolean buildFailed)
+        {
+            String detail = failure == null ? "" : ": " + PlatformFailures.describe(failure); //$NON-NLS-1$ //$NON-NLS-2$
+            return withSettlementObservations(ToolResult.errorWithUnknownMutationOutcome(
+                "Revalidation completion is unobservable for '" + projectName + "'" + detail //$NON-NLS-1$ //$NON-NLS-2$
+                    + ". Check get_project_errors and wait for EDT to settle before retrying revalidate_objects."), //$NON-NLS-1$
+                build, validation, buildFailed).toJson();
+        }
     }
 
     private static void checkBudget(IProgressMonitor monitor)
@@ -607,16 +617,6 @@ public class RevalidateObjectsTool implements IMcpTool
             PlatformFailures.restoreInterrupt(e);
             state.failure.set(e);
         }
-    }
-
-    private static String unobservableSettlement(String projectName, Throwable failure, BuildUtils.BuildWait build,
-        BuildUtils.Validation validation, boolean buildFailed)
-    {
-        String detail = failure == null ? "" : ": " + PlatformFailures.describe(failure); //$NON-NLS-1$ //$NON-NLS-2$
-        return withSettlementObservations(ToolResult.errorWithUnknownMutationOutcome(
-            "Revalidation completion is unobservable for '" + projectName + "'" + detail //$NON-NLS-1$ //$NON-NLS-2$
-                + ". Check get_project_errors and wait for EDT to settle before retrying revalidate_objects."), //$NON-NLS-1$
-            build, validation, buildFailed).toJson();
     }
 
     /** Last observations, not inferred current states: the validation probe also checks the build queue. */

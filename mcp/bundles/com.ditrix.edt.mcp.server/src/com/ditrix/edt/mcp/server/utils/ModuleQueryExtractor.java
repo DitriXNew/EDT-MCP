@@ -176,36 +176,36 @@ public final class ModuleQueryExtractor
             }
             return value;
         }
-    }
 
-    private static int number(Object value, int fallback)
-    {
-        return value instanceof Number number ? number.intValue() : fallback;
-    }
-
-    private static int offsetAt(String text, int line, int column)
-    {
-        int start = 0;
-        for (int current = 1; current < line; current++)
+        private static int number(Object value, int fallback)
         {
-            start = text.indexOf('\n', start);
-            if (start < 0) return -1;
-            start++;
+            return value instanceof Number number ? number.intValue() : fallback;
         }
-        return Math.min(text.length(), start + column - 1);
-    }
 
-    private static int lineAt(String text, int offset)
-    {
-        int line = 1;
-        for (int i = 0; i < offset; i++)
-            if (text.charAt(i) == '\n' || text.charAt(i) == '\r'
-                && (i + 1 >= text.length() || text.charAt(i + 1) != '\n')) line++;
-        return line;
-    }
+        private static int offsetAt(String text, int line, int column)
+        {
+            int start = 0;
+            for (int current = 1; current < line; current++)
+            {
+                start = text.indexOf('\n', start);
+                if (start < 0) return -1;
+                start++;
+            }
+            return Math.min(text.length(), start + column - 1);
+        }
 
-    private static int columnAt(String text, int offset)
-    {
-        return offset - Math.max(text.lastIndexOf('\n', offset - 1), text.lastIndexOf('\r', offset - 1));
+        private static int lineAt(String text, int offset)
+        {
+            int line = 1;
+            for (int i = 0; i < offset; i++)
+                if (text.charAt(i) == '\n' || text.charAt(i) == '\r'
+                    && (i + 1 >= text.length() || text.charAt(i + 1) != '\n')) line++;
+            return line;
+        }
+
+        private static int columnAt(String text, int offset)
+        {
+            return offset - Math.max(text.lastIndexOf('\n', offset - 1), text.lastIndexOf('\r', offset - 1));
+        }
     }
 }

@@ -230,74 +230,74 @@ final class DcsFieldFolderPlanner
             }
             return null;
         }
-    }
 
-    private static void mergeFolderRestrictionDefaults(JsonObject body,
-        DataCompositionSchemaDataSetFieldFolder folder)
-    {
-        if (!body.has(KEY_USE_RESTRICTION)
-            || !body.get(KEY_USE_RESTRICTION).isJsonObject()
-            || folder.getUseRestriction() == null)
+        private static void mergeFolderRestrictionDefaults(JsonObject body,
+            DataCompositionSchemaDataSetFieldFolder folder)
         {
-            return;
-        }
-        JsonObject value = body.getAsJsonObject(KEY_USE_RESTRICTION);
-        if (!value.has(DcsWriter.RESTRICTION_FIELD)) value.addProperty(DcsWriter.RESTRICTION_FIELD, folder.getUseRestriction().isField());
-        if (!value.has(DcsWriter.RESTRICTION_CONDITION)) value.addProperty(DcsWriter.RESTRICTION_CONDITION,
-            folder.getUseRestriction().isCondition());
-        if (!value.has(DcsWriter.RESTRICTION_GROUP)) value.addProperty(DcsWriter.RESTRICTION_GROUP, folder.getUseRestriction().isGroup());
-        if (!value.has(DcsWriter.RESTRICTION_ORDER)) value.addProperty(DcsWriter.RESTRICTION_ORDER, folder.getUseRestriction().isOrder());
-    }
-
-    private static String folderMembersError(JsonObject body, String where)
-    {
-        Set<String> allowed = new LinkedHashSet<>(Arrays.asList(KEY_KIND, KEY_DATA_PATH,
-            DcsWriter.KEY_TITLE, KEY_USE_RESTRICTION, KEY_FIELDS));
-        for (String member : body.keySet())
-        {
-            if (!allowed.contains(member))
+            if (!body.has(KEY_USE_RESTRICTION)
+                || !body.get(KEY_USE_RESTRICTION).isJsonObject()
+                || folder.getUseRestriction() == null)
             {
-                return "Unknown member '" + member + "' in field folder at '" + where //$NON-NLS-1$ //$NON-NLS-2$
-                    + "'. Accepted members: " + String.join(", ", allowed) + "."; //$NON-NLS-1$ //$NON-NLS-2$
+                return;
             }
+            JsonObject value = body.getAsJsonObject(KEY_USE_RESTRICTION);
+            if (!value.has(DcsWriter.RESTRICTION_FIELD)) value.addProperty(DcsWriter.RESTRICTION_FIELD, folder.getUseRestriction().isField());
+            if (!value.has(DcsWriter.RESTRICTION_CONDITION)) value.addProperty(DcsWriter.RESTRICTION_CONDITION,
+                folder.getUseRestriction().isCondition());
+            if (!value.has(DcsWriter.RESTRICTION_GROUP)) value.addProperty(DcsWriter.RESTRICTION_GROUP, folder.getUseRestriction().isGroup());
+            if (!value.has(DcsWriter.RESTRICTION_ORDER)) value.addProperty(DcsWriter.RESTRICTION_ORDER, folder.getUseRestriction().isOrder());
         }
-        return null;
-    }
 
-    private static RestrictionResult parseFolderRestriction(JsonObject body, String where)
-    {
-        if (!body.has(KEY_USE_RESTRICTION)) return RestrictionResult.success(null);
-        JsonElement raw = body.get(KEY_USE_RESTRICTION);
-        if (raw == null || raw.isJsonNull()) return RestrictionResult.success(null);
-        if (!raw.isJsonObject())
+        private static String folderMembersError(JsonObject body, String where)
         {
-            return RestrictionResult.failure("Field-folder useRestriction at '" + where //$NON-NLS-1$
-                + "' must be an object with boolean field, condition, group, and order flags."); //$NON-NLS-1$
-        }
-        JsonObject value = raw.getAsJsonObject();
-        Set<String> allowed = new LinkedHashSet<>(Arrays.asList(DcsWriter.RESTRICTION_FIELD, DcsWriter.RESTRICTION_CONDITION, DcsWriter.RESTRICTION_GROUP, DcsWriter.RESTRICTION_ORDER));
-        for (String member : value.keySet())
-        {
-            if (!allowed.contains(member) || !value.get(member).isJsonPrimitive()
-                || !value.get(member).getAsJsonPrimitive().isBoolean())
+            Set<String> allowed = new LinkedHashSet<>(Arrays.asList(KEY_KIND, KEY_DATA_PATH,
+                DcsWriter.KEY_TITLE, KEY_USE_RESTRICTION, KEY_FIELDS));
+            for (String member : body.keySet())
             {
-                return RestrictionResult.failure("Field-folder useRestriction member '" + member //$NON-NLS-1$
-                    + AT + where + "' must be one of " + String.join(", ", allowed) //$NON-NLS-1$ //$NON-NLS-2$
-                    + " with a boolean value."); //$NON-NLS-1$
+                if (!allowed.contains(member))
+                {
+                    return "Unknown member '" + member + "' in field folder at '" + where //$NON-NLS-1$ //$NON-NLS-2$
+                        + "'. Accepted members: " + String.join(", ", allowed) + "."; //$NON-NLS-1$ //$NON-NLS-2$
+                }
             }
+            return null;
         }
-        return buildRestriction(value);
-    }
 
-    private static RestrictionResult buildRestriction(JsonObject value)
-    {
-        DataCompositionSchemaFieldUseRestriction restriction = DcsFactory.eINSTANCE
-            .createDataCompositionSchemaFieldUseRestriction();
-        if (value.has(DcsWriter.RESTRICTION_FIELD)) restriction.setField(value.get(DcsWriter.RESTRICTION_FIELD).getAsBoolean());
-        if (value.has(DcsWriter.RESTRICTION_CONDITION)) restriction.setCondition(value.get(DcsWriter.RESTRICTION_CONDITION).getAsBoolean());
-        if (value.has(DcsWriter.RESTRICTION_GROUP)) restriction.setGroup(value.get(DcsWriter.RESTRICTION_GROUP).getAsBoolean());
-        if (value.has(DcsWriter.RESTRICTION_ORDER)) restriction.setOrder(value.get(DcsWriter.RESTRICTION_ORDER).getAsBoolean());
-        return RestrictionResult.success(restriction);
+        private static RestrictionResult parseFolderRestriction(JsonObject body, String where)
+        {
+            if (!body.has(KEY_USE_RESTRICTION)) return RestrictionResult.success(null);
+            JsonElement raw = body.get(KEY_USE_RESTRICTION);
+            if (raw == null || raw.isJsonNull()) return RestrictionResult.success(null);
+            if (!raw.isJsonObject())
+            {
+                return RestrictionResult.failure("Field-folder useRestriction at '" + where //$NON-NLS-1$
+                    + "' must be an object with boolean field, condition, group, and order flags."); //$NON-NLS-1$
+            }
+            JsonObject value = raw.getAsJsonObject();
+            Set<String> allowed = new LinkedHashSet<>(Arrays.asList(DcsWriter.RESTRICTION_FIELD, DcsWriter.RESTRICTION_CONDITION, DcsWriter.RESTRICTION_GROUP, DcsWriter.RESTRICTION_ORDER));
+            for (String member : value.keySet())
+            {
+                if (!allowed.contains(member) || !value.get(member).isJsonPrimitive()
+                    || !value.get(member).getAsJsonPrimitive().isBoolean())
+                {
+                    return RestrictionResult.failure("Field-folder useRestriction member '" + member //$NON-NLS-1$
+                        + AT + where + "' must be one of " + String.join(", ", allowed) //$NON-NLS-1$ //$NON-NLS-2$
+                        + " with a boolean value."); //$NON-NLS-1$
+                }
+            }
+            return buildRestriction(value);
+        }
+
+        private static RestrictionResult buildRestriction(JsonObject value)
+        {
+            DataCompositionSchemaFieldUseRestriction restriction = DcsFactory.eINSTANCE
+                .createDataCompositionSchemaFieldUseRestriction();
+            if (value.has(DcsWriter.RESTRICTION_FIELD)) restriction.setField(value.get(DcsWriter.RESTRICTION_FIELD).getAsBoolean());
+            if (value.has(DcsWriter.RESTRICTION_CONDITION)) restriction.setCondition(value.get(DcsWriter.RESTRICTION_CONDITION).getAsBoolean());
+            if (value.has(DcsWriter.RESTRICTION_GROUP)) restriction.setGroup(value.get(DcsWriter.RESTRICTION_GROUP).getAsBoolean());
+            if (value.has(DcsWriter.RESTRICTION_ORDER)) restriction.setOrder(value.get(DcsWriter.RESTRICTION_ORDER).getAsBoolean());
+            return RestrictionResult.success(restriction);
+        }
     }
 
     private static final class RestrictionResult
