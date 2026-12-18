@@ -79,6 +79,14 @@ import com.ditrix.edt.mcp.server.utils.RestartJobFailureSignal;
  */
 public class CleanProjectTool implements IMcpTool
 {
+    private static final String PROJECTS_CLEANED = "projectsCleaned"; //$NON-NLS-1$
+    private static final String PROJECTS = "projects"; //$NON-NLS-1$
+    private static final String RECOVERED = "recovered"; //$NON-NLS-1$
+    private static final String DEPENDENTS_STILL_BUILDING = "dependentsStillBuilding"; //$NON-NLS-1$
+    private static final String RESTART_FAILURE = "restartFailure"; //$NON-NLS-1$
+    private static final String ERROR_DURING_PROJECT_CLEAN = "Error during project clean"; //$NON-NLS-1$
+    private static final String THE_CLEAN_BUILD = "The clean build"; //$NON-NLS-1$
+
     public static final String NAME = "clean_project"; //$NON-NLS-1$
 
     /** Shared allowance for restart, recovery and derived data, added to the clean bound (3 minutes). */
@@ -196,16 +204,16 @@ public class CleanProjectTool implements IMcpTool
             .stringProperty(CleanProjectJobs.KEY_STATUS, "running on a pending answer") //$NON-NLS-1$
             .stringProperty(CleanProjectJobs.KEY_BLOCKING_JOB_ID, "On a refusal: the job that holds the project or " //$NON-NLS-1$
                 + "the clean slot; its result is not this call's answer.") //$NON-NLS-1$
-            .integerProperty("projectsCleaned", "Number of projects that were cleaned") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringArrayProperty("projects", "Names of the projects that were cleaned") //$NON-NLS-1$ //$NON-NLS-2$
+            .integerProperty(PROJECTS_CLEANED, "Number of projects that were cleaned") //$NON-NLS-1$
+            .stringArrayProperty(PROJECTS, "Names of the projects that were cleaned") //$NON-NLS-1$
             .stringArrayProperty("notRestarted", //$NON-NLS-1$
                 "Projects whose final context start or restart completion is unconfirmed.") //$NON-NLS-1$
-            .stringArrayProperty("recovered", "Dependent projects started after this call's recovery attempt following an incomplete EDT restart.") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringArrayProperty("dependentsStillBuilding", "Dependent projects restarted by this clean whose derived data had not settled when the wait ended.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringArrayProperty(RECOVERED, "Dependent projects started after this call's recovery attempt following an incomplete EDT restart.") //$NON-NLS-1$
+            .stringArrayProperty(DEPENDENTS_STILL_BUILDING, "Dependent projects restarted by this clean whose derived data had not settled when the wait ended.") //$NON-NLS-1$
             .stringArrayProperty("busyProjects", //$NON-NLS-1$
                 "On a refusal before the clean began: projects of the cleaned configuration that were still " //$NON-NLS-1$
                 + "building, or whose state or configuration could not be read.") //$NON-NLS-1$
-            .stringProperty("restartFailure", "Platform restart status and exception messages.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty(RESTART_FAILURE, "Platform restart status and exception messages.") //$NON-NLS-1$
             .stringProperty("phase", //$NON-NLS-1$
                 "The phase whose completion could not be confirmed: lifecycleRestart or derivedData.") //$NON-NLS-1$
             .booleanProperty("cleanBuildCompleted", //$NON-NLS-1$
@@ -308,7 +316,7 @@ public class CleanProjectTool implements IMcpTool
         }
         catch (Exception | Error e) // NOSONAR any failure, Errors included, must become a reported clean-build outcome
         {
-            Log.error("Error during project clean", e); //$NON-NLS-1$
+            Log.error(ERROR_DURING_PROJECT_CLEAN, e);
             if (!committed.get())
             {
                 throw new MarkedFailure(cleanBuildNotStarted(PlatformFailures.describe(e)).toJson(), null);
@@ -576,7 +584,7 @@ public class CleanProjectTool implements IMcpTool
         }
         catch (Exception e)
         {
-            Log.error("Error during project clean", e); //$NON-NLS-1$
+            Log.error(ERROR_DURING_PROJECT_CLEAN, e);
             return ToolResult.error(e.getMessage()).toJson();
         }
     }
@@ -698,7 +706,7 @@ public class CleanProjectTool implements IMcpTool
             {
                 return report.interrupted();
             }
-            Log.error("Error during project clean", e); //$NON-NLS-1$
+            Log.error(ERROR_DURING_PROJECT_CLEAN, e);
             if (!report.committed)
             {
                 return cleanBuildNotStarted(PlatformFailures.describe(e)).toJson();
@@ -1452,8 +1460,8 @@ public class CleanProjectTool implements IMcpTool
             }
             ToolResult result = ToolResult.errorWithUnknownMutationOutcome(message)
                 .put("cleanBuildCompleted", allCleaned) //$NON-NLS-1$
-                .put("projectsCleaned", cleanedProjects.size()) //$NON-NLS-1$
-                .put("projects", new ArrayList<>(cleanedProjects)); //$NON-NLS-1$
+                .put(PROJECTS_CLEANED, cleanedProjects.size())
+                .put(PROJECTS, new ArrayList<>(cleanedProjects));
             if (phase != null)
             {
                 result.put("phase", phase); //$NON-NLS-1$
@@ -1465,17 +1473,17 @@ public class CleanProjectTool implements IMcpTool
             }
             if (PHASE_LIFECYCLE.equals(phase) || !recoveryAttempted.isEmpty())
             {
-                result.put("recovered", recovered()); //$NON-NLS-1$
+                result.put(RECOVERED, recovered());
             }
             String restartFailure = restartFailure();
             if (restartFailure != null)
             {
-                result.put("restartFailure", restartFailure); //$NON-NLS-1$
+                result.put(RESTART_FAILURE, restartFailure);
             }
             if (!derivedData.isEmpty())
             {
                 result.put("derivedData", derivedData) //$NON-NLS-1$
-                    .put("dependentsStillBuilding", dependentsStillBuilding); //$NON-NLS-1$
+                    .put(DEPENDENTS_STILL_BUILDING, dependentsStillBuilding);
             }
             return result.toJson();
         }
@@ -2101,16 +2109,16 @@ public class CleanProjectTool implements IMcpTool
         ToolResult result = ToolResult.success();
         if (restartFailure != null)
         {
-            result.put("restartFailure", restartFailure); //$NON-NLS-1$
+            result.put(RESTART_FAILURE, restartFailure);
         }
         if (recoveryAttempted)
         {
-            result.put("recovered", recovered); //$NON-NLS-1$
+            result.put(RECOVERED, recovered);
         }
         return result
-            .put("projectsCleaned", cleanedProjects.size()) //$NON-NLS-1$
-            .put("projects", cleanedProjects) //$NON-NLS-1$
-            .put("dependentsStillBuilding", dependentsStillBuilding) //$NON-NLS-1$
+            .put(PROJECTS_CLEANED, cleanedProjects.size())
+            .put(PROJECTS, cleanedProjects)
+            .put(DEPENDENTS_STILL_BUILDING, dependentsStillBuilding)
             .put("message", message.toString()) //$NON-NLS-1$
             .toJson();
     }
@@ -2990,7 +2998,7 @@ public class CleanProjectTool implements IMcpTool
                 + onProject(info.name) + ". The clean may still be running in EDT — check the " //$NON-NLS-1$
                 + "project state with list_projects before retrying.").toJson(); //$NON-NLS-1$
         case NOT_RUN:
-            return ToolResult.error("The clean build" + onProject(info.name) + " was cancelled before " //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error(THE_CLEAN_BUILD + onProject(info.name) + " was cancelled before " //$NON-NLS-1$
                 + "it started, so nothing was cleaned. Retry; if it keeps happening, EDT is shutting " //$NON-NLS-1$
                 + "down or another operation is cancelling background jobs.").toJson(); //$NON-NLS-1$
         case COMPLETED:
@@ -3000,7 +3008,7 @@ public class CleanProjectTool implements IMcpTool
             // through to the no-error path below, which would report a clean that never happened
             // as a success — the exact failure mode this switch exists to prevent.
             return ToolResult.errorWithUnknownMutationOutcome(
-                "The clean build" + onProject(info.name) //$NON-NLS-1$
+                THE_CLEAN_BUILD + onProject(info.name)
                 + " ended in an " //$NON-NLS-1$
                 + "unrecognised state (" + result.getOutcome() + "), so whether it ran is unknown. " //$NON-NLS-1$ //$NON-NLS-2$
                 + "Check the project with list_projects before relying on the model.").toJson(); //$NON-NLS-1$
@@ -3010,7 +3018,7 @@ public class CleanProjectTool implements IMcpTool
         if (failure != null)
         {
             // Same shape as the surrounding catch: the clean build failed for a real reason.
-            Log.error("Error during project clean", failure); //$NON-NLS-1$
+            Log.error(ERROR_DURING_PROJECT_CLEAN, failure);
             return ToolResult.errorWithUnknownMutationOutcome(failure.getMessage()).toJson();
         }
         return null;
@@ -3030,7 +3038,7 @@ public class CleanProjectTool implements IMcpTool
     private static String notStartedError(String projectName, long timeoutMs)
     {
         long seconds = Math.max(1, Math.round(timeoutMs / 1000.0));
-        return ToolResult.error("The clean build" + onProject(projectName) + " did not START " //$NON-NLS-1$ //$NON-NLS-2$
+        return ToolResult.error(THE_CLEAN_BUILD + onProject(projectName) + " did not START " //$NON-NLS-1$
             + "within " + seconds + (seconds == 1 ? " second" : " seconds") + ": the deadline " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             + "elapsed while it was still queued, and cancelling it kept it from starting. " //$NON-NLS-1$
             + "NOTHING was cleaned and the project is untouched. EDT's job scheduler is " //$NON-NLS-1$

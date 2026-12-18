@@ -36,6 +36,11 @@ import com.ditrix.edt.mcp.server.utils.ProfilingSupport;
 /** Exchange persisted EDT measurements through a separate write permission. */
 public class ManageProfilingResultsTool implements IMcpTool
 {
+    private static final String EXPORT = "export";
+    private static final String IMPORT = "import";
+    private static final String EXPORT_PATH = "exportPath";
+    private static final String EXPORT_FORMAT = "exportFormat";
+
     public static final String NAME = "manage_profiling_results";
 
     @Override public String getName() { return NAME; }
@@ -54,10 +59,10 @@ public class ManageProfilingResultsTool implements IMcpTool
     @Override public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .enumProperty("mode", "Default: export.", "export", "import")
+            .enumProperty("mode", "Default: export.", EXPORT, IMPORT)
             .stringProperty("measurementId", "Export UUID; default: latest by session date. Use get_profiling_results mode=list.")
-            .stringProperty("exportPath", "Export only, required: absolute new CSV file (parent must exist) or EDT directory.")
-            .enumProperty("exportFormat", "Default: csv. Never overwrites.", "csv", "edt")
+            .stringProperty(EXPORT_PATH, "Export only, required: absolute new CSV file (parent must exist) or EDT directory.")
+            .enumProperty(EXPORT_FORMAT, "Default: csv. Never overwrites.", "csv", "edt")
             .stringProperty("importPath", "Import only, required: absolute directory holding EDT measurement folders.")
             .build();
     }
@@ -66,14 +71,14 @@ public class ManageProfilingResultsTool implements IMcpTool
     {
         try
         {
-            String mode = choice(JsonUtils.extractStringArgument(params, "mode"), "mode", "export", "export", "import");
+            String mode = choice(JsonUtils.extractStringArgument(params, "mode"), "mode", EXPORT, EXPORT, IMPORT);
             String measurementId = JsonUtils.extractStringArgument(params, "measurementId");
-            String exportPath = JsonUtils.extractStringArgument(params, "exportPath");
-            String format = choice(JsonUtils.extractStringArgument(params, "exportFormat"), "exportFormat", "csv", "csv", "edt");
+            String exportPath = JsonUtils.extractStringArgument(params, EXPORT_PATH);
+            String format = choice(JsonUtils.extractStringArgument(params, EXPORT_FORMAT), EXPORT_FORMAT, "csv", "csv", "edt");
             String importPath = JsonUtils.extractStringArgument(params, "importPath");
             // Validate parameters before EDT access or a consent dialog.
-            Path importing = mode.equals("import") ? ProfilingFiles.validateImport(importPath) : null;
-            if (mode.equals("export")) { ProfilingFiles.absolute(exportPath, "exportPath"); }
+            Path importing = mode.equals(IMPORT) ? ProfilingFiles.validateImport(importPath) : null;
+            if (mode.equals(EXPORT)) { ProfilingFiles.absolute(exportPath, EXPORT_PATH); }
             if (isReadOnlyPreset())
             {
                 return ToolResult.error(NAME + " writes and is unavailable in a read-only preset. "
@@ -81,7 +86,7 @@ public class ManageProfilingResultsTool implements IMcpTool
             }
             IProfilingService service = profilingService();
             List<IProfilingResult> results = ProfilingSupport.newest(service.getResults());
-            if (mode.equals("import")) { return importMeasurements(importing, service, results); }
+            if (mode.equals(IMPORT)) { return importMeasurements(importing, service, results); }
             IProfilingResult result = ProfilingSupport.select(results, measurementId);
             Path target = ProfilingFiles.validateExport(exportPath, format, result);
             String denied = consent("Export profiling measurement", target.toString(), 1, List.of(result.getName()));

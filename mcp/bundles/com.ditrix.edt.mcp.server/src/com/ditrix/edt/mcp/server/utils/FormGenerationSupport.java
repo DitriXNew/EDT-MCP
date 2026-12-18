@@ -39,6 +39,9 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 /** Wizard generation and purpose-specific default references. Call model operations in a BM transaction. */
 public final class FormGenerationSupport
 {
+    private static final String FORM_TYPE = "formType '"; //$NON-NLS-1$
+    private static final String TABLE = "Table"; //$NON-NLS-1$
+
     private FormGenerationSupport()
     {
     }
@@ -91,7 +94,7 @@ public final class FormGenerationSupport
         }
         if (!supported && (generateContent || setAsDefault || type != FormType.OBJECT))
         {
-            throw invalid("formType '" + type + "' is not supported for " + ownerEnglishType
+            throw invalid(FORM_TYPE + type + "' is not supported for " + ownerEnglishType
                 + ". Choose a matching formType (registers: LIST; independent InformationRegister: RECORD),"
                 + " or omit formType and set generateContent=false and setAsDefault=false for an empty form.");
         }
@@ -102,7 +105,7 @@ public final class FormGenerationSupport
         }
         if (setAsDefault && type != FormType.OBJECT && defaultFeature(owner, type) == null)
         {
-            throw invalid("formType '" + type + "' has no default-form slot on " + ownerEnglishType
+            throw invalid(FORM_TYPE + type + "' has no default-form slot on " + ownerEnglishType
                 + ". Set setAsDefault=false or choose LIST.");
         }
     }
@@ -115,7 +118,7 @@ public final class FormGenerationSupport
     {
         if (owner instanceof Table)
         {
-            return "Table"; //$NON-NLS-1$
+            return TABLE;
         }
         if (owner instanceof Cube)
         {
@@ -135,7 +138,7 @@ public final class FormGenerationSupport
     public static Set<FormType> nestedFormTypes(Object owner)
     {
         String kind = nestedOwnerKind(owner);
-        if ("Table".equals(kind)) //$NON-NLS-1$
+        if (TABLE.equals(kind))
         {
             Table table = (Table)owner;
             EnumSet<FormType> offered = EnumSet.of(FormType.LIST);
@@ -211,7 +214,7 @@ public final class FormGenerationSupport
     {
         if (requested != null)
         {
-            return resolveType(requested, "Table"); //$NON-NLS-1$
+            return resolveType(requested, TABLE);
         }
         if (owner instanceof Cube)
         {
@@ -241,7 +244,7 @@ public final class FormGenerationSupport
         if (!offered.contains(type))
         {
             String reason = owner instanceof Table ? tableReason((Table)owner, type) : null;
-            throw invalid("formType '" + type + "' is not offered for an external data source " + kind //$NON-NLS-1$ //$NON-NLS-2$
+            throw invalid(FORM_TYPE + type + "' is not offered for an external data source " + kind //$NON-NLS-1$
                 + (reason == null ? "" : " (" + reason + ")") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + ". The designer offers for this " + kind + ": " + offeredNames(offered) //$NON-NLS-1$ //$NON-NLS-2$
                 + ". Choose one of them."); //$NON-NLS-1$
@@ -254,7 +257,7 @@ public final class FormGenerationSupport
         }
         if (setAsDefault && type != FormType.OBJECT && defaultFeature(owner, type) == null)
         {
-            throw invalid("formType '" + type + "' has no default-form slot on an external data source " //$NON-NLS-1$ //$NON-NLS-2$
+            throw invalid(FORM_TYPE + type + "' has no default-form slot on an external data source " //$NON-NLS-1$
                 + kind + ". Set setAsDefault=false."); //$NON-NLS-1$
         }
     }

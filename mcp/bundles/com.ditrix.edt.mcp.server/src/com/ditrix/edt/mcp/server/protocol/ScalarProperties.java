@@ -14,7 +14,7 @@ interface ScalarProperties<B> extends PropertySink<B>
 {
     default B stringProperty(String name, String description)
     {
-        return scalar(name, description, "string", false);
+        return stringProperty(name, description, false);
     }
 
     default B stringProperty(String name, String description, boolean required)
@@ -24,7 +24,7 @@ interface ScalarProperties<B> extends PropertySink<B>
 
     default B booleanProperty(String name, String description)
     {
-        return scalar(name, description, "boolean", false);
+        return booleanProperty(name, description, false);
     }
 
     default B booleanProperty(String name, String description, boolean required)
@@ -34,7 +34,7 @@ interface ScalarProperties<B> extends PropertySink<B>
 
     default B integerProperty(String name, String description)
     {
-        return scalar(name, description, "integer", false);
+        return integerProperty(name, description, false);
     }
 
     default B integerProperty(String name, String description, boolean required)
@@ -53,7 +53,7 @@ interface ScalarProperties<B> extends PropertySink<B>
 
     default B numberProperty(String name, String description)
     {
-        return scalar(name, description, "number", false);
+        return numberProperty(name, description, false);
     }
 
     default B numberProperty(String name, String description, boolean required)
