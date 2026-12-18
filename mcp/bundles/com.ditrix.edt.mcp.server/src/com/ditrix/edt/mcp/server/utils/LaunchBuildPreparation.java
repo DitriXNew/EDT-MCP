@@ -33,6 +33,9 @@ public final class LaunchBuildPreparation
      */
     static final long BUILD_SETTLE_TIMEOUT_MS = 5L * 60 * 1000;
 
+    /** Bound on each open project's derived-data wait of a preparation; it joins a wait already out. */
+    static final long DERIVED_DATA_SETTLE_TIMEOUT_MS = 5L * 60 * 1000;
+
     private LaunchBuildPreparation() { }
 
     /**
@@ -221,7 +224,8 @@ public final class LaunchBuildPreparation
         }
         for (IProject project : open)
         {
-            if (!BuildUtils.awaitDerivedData(project))
+            if (BuildUtils.awaitDerivedDataJoining(project, DERIVED_DATA_SETTLE_TIMEOUT_MS)
+                != BuildUtils.DerivedDataState.COMPUTED)
             {
                 throw preparationIncomplete(project);
             }

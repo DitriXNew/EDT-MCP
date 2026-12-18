@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 DitriX
+package com.ditrix.edt.mcp.server.utils;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyZeroInteractions;
+import static org.mockito.Mockito.when;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+
+import org.junit.After;
+import org.junit.Test;
+
+import com._1c.g5.v8.derived.IDerivedDataManager;
+import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
+
+/**
+ * The caller-bounded derived-data wait that joins an outstanding one (#1361): the platform call's own timeout is not a
+ * bound, and a caller arriving while another wait is out takes that wait's answer within its own budget.
+ */
+public class BuildUtilsDerivedDataJoinTest
+{
+    private static final long LONG_BUDGET_MS = 60_000L;
+
+    private final CountDownLatch release = new CountDownLatch(1);
+    private Consumer<String> previousObserver;
+    private Thread owner;
+
+    @After
+    public void tearDown() throws Exception
+    {
+        release.countDown();
+        if (owner != null)
+        {
+            owner.join(TimeUnit.SECONDS.toMillis(30));
+        }
+        if (previousObserver != null)
+        {
+            BuildUtils.observeDerivedDataJoins(previousObserver);
+        }
+        BuildUtils.forgetExportWaits();
+    }
+
+    /** A manager whose wait counts down {@code entered}, then holds until {@link #release}, then answers. */
+    private IDerivedDataManager held(CountDownLatch entered, boolean answer) throws Exception
+    {
+        IDerivedDataManager manager = mock(IDerivedDataManager.class);
+        when(manager.waitAllComputations(anyLong())).thenAnswer(call -> {
+            entered.countDown();
+            assertTrue(release.await(LONG_BUDGET_MS, TimeUnit.MILLISECONDS));
+            return answer;
+        });
+        return manager;
+    }
+
+    /** Starts the owner's wait on a thread of its own and returns once its platform call is in. */
+    private AtomicReference<DerivedDataState> startOwner(String project, IDerivedDataManager manager,
+        CountDownLatch entered) throws Exception
+    {
+        AtomicReference<DerivedDataState> answer = new AtomicReference<>();
+        owner = new Thread(() -> answer.set(BuildUtils.derivedDataStateJoining(project, () -> manager,
+            LONG_BUDGET_MS)), "derived-data owner"); //$NON-NLS-1$
+        owner.start();
+        assertTrue("the owner's platform call started", entered.await(30, TimeUnit.SECONDS)); //$NON-NLS-1$
+        return answer;
+    }
+
+    /** Has the next join count down {@code joined}. */
+    private CountDownLatch observeJoins()
+    {
+        CountDownLatch joined = new CountDownLatch(1);
+        previousObserver = BuildUtils.observeDerivedDataJoins(name -> joined.countDown());
+        return joined;
+    }
+
+    /** Releases the held platform call once a joiner is in. */
+    private void releaseWhenJoined(CountDownLatch joined)
+    {
+        Thread releaser = new Thread(() -> {
+            try
+            {
+                if (joined.await(30, TimeUnit.SECONDS))
+                {
+                    release.countDown();
+                }
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+        }, "derived-data releaser"); //$NON-NLS-1$
+        releaser.setDaemon(true);
+        releaser.start();
+    }
+
+    @Test(timeout = 30_000)
+    public void aWaitWhosePlatformCallNeverReturnsEndsAtTheCallersBound() throws Exception
+    {
+        CountDownLatch entered = new CountDownLatch(1);
+        IDerivedDataManager stuck = held(entered, true);
+
+        assertEquals(DerivedDataState.PENDING, BuildUtils.derivedDataStateJoining("NeverReturns", () -> stuck, 300L)); //$NON-NLS-1$
+
+        assertTrue("the platform was asked", entered.await(30, TimeUnit.SECONDS)); //$NON-NLS-1$
+        assertEquals("the caller came back while the platform call was still in", 1L, release.getCount()); //$NON-NLS-1$
+    }
+
+    @Test(timeout = 30_000)
+    public void aSecondCallerJoinsTheOutstandingWaitAndTakesItsAnswer() throws Exception
+    {
+        CountDownLatch entered = new CountDownLatch(1);
+        IDerivedDataManager first = held(entered, true);
+        AtomicReference<DerivedDataState> ownerAnswer = startOwner("Joined", first, entered); //$NON-NLS-1$
+        CountDownLatch joined = observeJoins();
+        releaseWhenJoined(joined);
+        IDerivedDataManager second = mock(IDerivedDataManager.class);
+
+        assertEquals(DerivedDataState.COMPUTED,
+            BuildUtils.derivedDataStateJoining("Joined", () -> second, LONG_BUDGET_MS)); //$NON-NLS-1$
+
+        assertEquals("the answer came from the joined wait", 0L, joined.getCount()); //$NON-NLS-1$
+        verifyZeroInteractions(second);
+        owner.join(TimeUnit.SECONDS.toMillis(30));
+        assertEquals(DerivedDataState.COMPUTED, ownerAnswer.get());
+        verify(first, times(1)).waitAllComputations(anyLong());
+    }
+
+    @Test(timeout = 30_000)
+    public void aJoinerWhoseBudgetEndsFirstIsPendingAndStartsNoSecondWait() throws Exception
+    {
+        CountDownLatch entered = new CountDownLatch(1);
+        IDerivedDataManager first = held(entered, true);
+        startOwner("JoinTimesOut", first, entered); //$NON-NLS-1$
+        CountDownLatch joined = observeJoins();
+        IDerivedDataManager second = mock(IDerivedDataManager.class);
+
+        assertEquals(DerivedDataState.PENDING,
+            BuildUtils.derivedDataStateJoining("JoinTimesOut", () -> second, 300L)); //$NON-NLS-1$
+
+        assertEquals("it joined rather than answering at once", 0L, joined.getCount()); //$NON-NLS-1$
+        assertEquals("the outstanding wait is still in", 1L, release.getCount()); //$NON-NLS-1$
+        verifyZeroInteractions(second);
+    }
+
+    @Test(timeout = 30_000)
+    public void aJoinedWaitThatRanOutIsFollowedByOneOfTheJoinersOwn() throws Exception
+    {
+        CountDownLatch entered = new CountDownLatch(1);
+        IDerivedDataManager first = held(entered, false); // its own timeout passed: PENDING
+        startOwner("JoinThenOwn", first, entered); //$NON-NLS-1$
+        CountDownLatch joined = observeJoins();
+        releaseWhenJoined(joined);
+        IDerivedDataManager second = mock(IDerivedDataManager.class);
+        when(second.waitAllComputations(anyLong())).thenReturn(true);
+
+        assertEquals(DerivedDataState.COMPUTED,
+            BuildUtils.derivedDataStateJoining("JoinThenOwn", () -> second, LONG_BUDGET_MS)); //$NON-NLS-1$
+
+        assertEquals(0L, joined.getCount());
+        verify(second, times(1)).waitAllComputations(anyLong());
+    }
+
+    @Test
+    public void noTimeLeftNeverReachesThePlatform()
+    {
+        IDerivedDataManager untouched = mock(IDerivedDataManager.class);
+        assertEquals(DerivedDataState.PENDING, BuildUtils.derivedDataStateJoining("NoTime", () -> untouched, 0L)); //$NON-NLS-1$
+        assertEquals(DerivedDataState.PENDING, BuildUtils.derivedDataStateJoining("NoTime", () -> untouched, -1L)); //$NON-NLS-1$
+        verifyZeroInteractions(untouched);
+        assertEquals(DerivedDataState.UNOBSERVABLE,
+            BuildUtils.derivedDataStateJoining("NoManager", () -> null, 5_000L)); //$NON-NLS-1$
+    }
+}

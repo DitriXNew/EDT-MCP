@@ -126,9 +126,9 @@ per-object count of what changed, so verify the actual effect with
   steps 5). Never run on a real/large config.
 - **Cascade / blast radius.** `synchronizeProject` regenerates *all* translated
   artifacts the bound dictionaries cover for the requested languages, not a
-  single object — expect a broad diff. After it runs the tool calls
-  `BuildUtils.waitForDerivedData(project)`, so derived data is rebuilt before it
-  returns; a slow rebuild can make the call take a while (heavy operation).
+  single object — expect a broad diff. After it runs the tool's job waits for the
+  derived data (`BuildUtils.awaitDerivedDataJoining`, at most 5 minutes) before it
+  reports success; a slow rebuild can make the call take a while (heavy operation).
 - **Structured error contract.** Genuine failures return
   `{"success":false,"error":"..."}` with `isError:true` (via `ToolResult.error`),
   NOT the success markdown. Specific cases from source:

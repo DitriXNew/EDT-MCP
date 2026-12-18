@@ -2123,7 +2123,7 @@ public final class ProjectStateChecker
      * {@link #settleBeforeCascadeOrError(IProject, long,
      * CascadeEnvironment)}) with no live workspace. {@link #DEFAULT} delegates to the same EDT
      * services ({@link IDtProjectManager}, {@link ExtensionOriginUtils#resolveBaseProject(IProject)},
-     * {@link BuildUtils#waitForDerivedData(IProject, long)},
+     * {@link BuildUtils#awaitDerivedDataJoining(IProject, long)},
      * {@link BmModelResolver#resolveForRefactoring(IProject)}) these checks use.
      * <p>
      * Public (unlike the package-visible {@code settleBeforeCascadeOrError} overload that takes
@@ -2274,7 +2274,7 @@ public final class ProjectStateChecker
             @Override
             public void waitForDerivedData(IProject project, long timeoutMs)
             {
-                BuildUtils.waitForDerivedData(project, timeoutMs);
+                BuildUtils.awaitDerivedDataJoining(project, timeoutMs);
             }
 
             @Override

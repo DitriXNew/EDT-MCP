@@ -14,13 +14,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -48,9 +52,6 @@ import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
  */
 public final class BuildUtils
 {
-    /** Default timeout for waiting derived data computations (5 minutes) */
-    private static final long DEFAULT_DD_TIMEOUT_MS = 5L * 60 * 1000;
-
     /**
      * The derived-data segments the {@code .mdo} export runs under: objects and their external
      * blobs. Mirrored, not imported: EDT declares them as public constants
@@ -80,6 +81,15 @@ public final class BuildUtils
 
     /** Slot-key prefix of the per-object validation wait, kept apart from the export slot. */
     private static final String VALIDATION_SLOT_PREFIX = "validation:"; //$NON-NLS-1$
+
+    /** Slot-key prefix of the joinable wait for ALL of a project's derived data ({@link #awaitDerivedDataJoining}). */
+    private static final String DERIVED_DATA_SLOT_PREFIX = "derived-data:"; //$NON-NLS-1$
+
+    /** Told the project's name when a derived-data wait joins an outstanding one; only a test replaces it. */
+    private static final AtomicReference<Consumer<String>> derivedDataJoinObserver =
+        new AtomicReference<>(name -> {
+            // No observer outside tests.
+        });
 
     /** Slot-key prefix of the bounded marker read of a write, apart from both waits. */
     private static final String MARKER_READ_SLOT_PREFIX = "markers:"; //$NON-NLS-1$
@@ -904,47 +914,7 @@ public final class BuildUtils
 
     
     /**
-     * Waits for derived data computations to complete for a project.
-     * Uses default timeout of 5 minutes.
-     * 
-     * @param project the IProject to wait for
-     */
-    public static void waitForDerivedData(IProject project)
-    {
-        waitForDerivedData(project, DEFAULT_DD_TIMEOUT_MS);
-    }
-    
-    /**
-     * Waits for derived data computations to complete for a project.
-     * This includes validation, managed form computations, and other EDT-specific processing.
-     * 
-     * @param project the IProject to wait for
-     * @param timeoutMs timeout in milliseconds
-     */
-    public static void waitForDerivedData(IProject project, long timeoutMs)
-    {
-        awaitDerivedData(project, timeoutMs);
-    }
-
-    /** @return whether all queued derived data completed within the default timeout */
-    public static boolean awaitDerivedData(IProject project)
-    {
-        return awaitDerivedData(project, DEFAULT_DD_TIMEOUT_MS);
-    }
-
-    /**
-     * Drains the contexts already queued by EDT's resource/model listeners without scheduling
-     * new objects. A failed or interrupted drain must not authorise an infobase update.
-     *
-     * @return {@code true} only when the project's derived data completed
-     */
-    public static boolean awaitDerivedData(IProject project, long timeoutMs)
-    {
-        return awaitDerivedDataState(project, timeoutMs) == DerivedDataState.COMPUTED;
-    }
-
-    /**
-     * How a bounded wait for ALL of a project's derived data ended ({@link #awaitDerivedDataState}). Three states,
+     * How a bounded wait for ALL of a project's derived data ended ({@link #awaitDerivedDataJoining}). Three states,
      * not a boolean, for the reason given on {@link DiskExportState}: "it did not finish in time" and "it could not
      * be waited for at all" must not collapse onto one value - the first may finish if waited for longer, the
      * second cannot.
@@ -963,23 +933,10 @@ public final class BuildUtils
     }
 
     /**
-     * {@link #awaitDerivedData(IProject, long)} with the reason kept apart: a wait that timed out is
-     * {@link DerivedDataState#PENDING}, one that could not be made is {@link DerivedDataState#UNOBSERVABLE}. Never
-     * throws.
-     *
-     * @param project the project
-     * @param timeoutMs timeout in milliseconds
-     * @return how the wait ended; never {@code null}
-     */
-    public static DerivedDataState awaitDerivedDataState(IProject project, long timeoutMs)
-    {
-        return derivedDataStateOf(project == null ? "?" : project.getName(), //$NON-NLS-1$
-            () -> resolveDerivedDataManager(project), timeoutMs);
-    }
-
-    /**
-     * {@link #awaitDerivedDataState} over any derived-data source; package-visible so a test can drive every
-     * outcome without a live EDT.
+     * The platform's own wait for ALL of a project's derived data, run inside the bounded waits' jobs: a wait that
+     * timed out is {@link DerivedDataState#PENDING}, one that could not be made is {@link DerivedDataState#UNOBSERVABLE}.
+     * Never throws. Its timeout is not a bound (see {@link #awaitDerivedDataWithin}), so no caller waits on it directly;
+     * package-visible so a test can drive every outcome without a live EDT.
      *
      * @param projectName the project's name, for the log
      * @param derivedData the project's derived-data manager, or {@code null} when it is unavailable
@@ -1039,7 +996,7 @@ public final class BuildUtils
     }
 
     /**
-     * {@link #awaitDerivedDataState} with the deadline enforced on the CALLER. The platform's own timeout is not a
+     * {@link #derivedDataStateOf} with the deadline enforced on the CALLER. The platform's own timeout is not a
      * bound: its wait first drains the accumulated contexts on an {@code Object.wait()} that takes no timeout at
      * all, and only then starts counting the given time for the computations (see {@link #waitForDiskExport}). So
      * the platform wait runs in a {@link BoundedJob}; the caller is back at the deadline whatever the platform does,
@@ -1111,6 +1068,94 @@ public final class BuildUtils
             return DerivedDataState.UNOBSERVABLE;
         }
         return DerivedDataState.PENDING;
+    }
+
+    /**
+     * {@link #awaitDerivedDataWithin} for a caller that must not give up while another wait is out: instead of
+     * answering {@link DerivedDataState#PENDING} at once, it JOINS the project's outstanding wait for what is left of
+     * its own budget and takes that wait's answer. A joined wait that ran out first ({@code PENDING}) is followed by a
+     * new one with the rest of the budget. The caller is back by its deadline whatever the platform does, and at most
+     * one such platform wait per project is out at a time (its own slot, apart from {@link #awaitDerivedDataWithin}).
+     * Never call it on the UI thread or inside a BM transaction.
+     *
+     * @param project the project
+     * @param timeoutMs the caller's deadline in milliseconds; not positive = {@link DerivedDataState#PENDING} at once
+     * @return how the wait ended; never {@code null}
+     */
+    public static DerivedDataState awaitDerivedDataJoining(IProject project, long timeoutMs)
+    {
+        return derivedDataStateJoining(project == null ? "?" : project.getName(), //$NON-NLS-1$
+            () -> resolveDerivedDataManager(project), timeoutMs);
+    }
+
+    /** {@link #awaitDerivedDataJoining} over any derived-data source; package-visible for tests. */
+    static DerivedDataState derivedDataStateJoining(String projectName, Supplier<IDerivedDataManager> derivedData,
+        long timeoutMs)
+    {
+        if (timeoutMs <= 0)
+        {
+            return DerivedDataState.PENDING;
+        }
+        BoundedJob.Deadline deadline = new BoundedJob.Deadline(timeoutMs);
+        for (long left = timeoutMs; left > 0; left = deadline.remainingMs())
+        {
+            if (Thread.currentThread().isInterrupted())
+            {
+                return DerivedDataState.UNOBSERVABLE;
+            }
+            JoinableWait wait = beginJoinableWait(DERIVED_DATA_SLOT_PREFIX + projectName, left);
+            if (wait.owned())
+            {
+                return runJoinableWait(projectName, derivedData, left, wait);
+            }
+            derivedDataJoinObserver.get().accept(projectName);
+            DerivedDataState joined;
+            try
+            {
+                joined = wait.outcome.get(left, TimeUnit.MILLISECONDS);
+            }
+            catch (TimeoutException e)
+            {
+                return DerivedDataState.PENDING;
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                return DerivedDataState.UNOBSERVABLE;
+            }
+            catch (ExecutionException e)
+            {
+                return DerivedDataState.UNOBSERVABLE;
+            }
+            if (joined != DerivedDataState.PENDING)
+            {
+                return joined;
+            }
+        }
+        return DerivedDataState.PENDING;
+    }
+
+    /** The owner's side of {@link #derivedDataStateJoining}: the platform wait in a job, its answer published. */
+    private static DerivedDataState runJoinableWait(String projectName, Supplier<IDerivedDataManager> derivedData,
+        long timeoutMs, JoinableWait wait)
+    {
+        DerivedDataState[] answered = new DerivedDataState[1];
+        BoundedJob.Result result = BoundedJob.run("Waiting for the derived data of " + projectName, timeoutMs, //$NON-NLS-1$
+            monitor -> {
+                DerivedDataState state = DerivedDataState.UNOBSERVABLE;
+                try
+                {
+                    state = derivedDataStateOf(projectName, derivedData, timeoutMs);
+                    answered[0] = state;
+                }
+                finally
+                {
+                    wait.end(state);
+                }
+            },
+            // The job ended without running the wait: nothing is out, a joiner starts its own.
+            () -> wait.end(DerivedDataState.PENDING));
+        return derivedDataStateAfter(result, answered[0]);
     }
 
     /**
@@ -1678,21 +1723,53 @@ public final class BuildUtils
      */
     private static AtomicBoolean beginWait(String slotKey, long timeoutMs)
     {
-        AtomicBoolean[] granted = new AtomicBoolean[1];
+        ExportWaitSlot[] granted = new ExportWaitSlot[1];
+        claimSlot(slotKey, timeoutMs, null, granted);
+        return granted[0] == null ? null : granted[0].returned;
+    }
+
+    /**
+     * {@link #beginWait} for a wait others may join: the new claim carries the future its answer is published on, and
+     * a refused claim answers the future of the wait that holds the key.
+     *
+     * @param slotKey the slot's key: its prefix, then the project's name
+     * @param timeoutMs the holder's timeout, which sizes the hold
+     * @return the claim: owned, or the outcome of the wait to join
+     */
+    private static JoinableWait beginJoinableWait(String slotKey, long timeoutMs)
+    {
+        ExportWaitSlot[] granted = new ExportWaitSlot[1];
+        ExportWaitSlot held = claimSlot(slotKey, timeoutMs, new CompletableFuture<>(), granted);
+        if (granted[0] != null)
+        {
+            return new JoinableWait(granted[0].returned, granted[0].outcome);
+        }
+        // A key of its own: every holder carries a future.
+        return new JoinableWait(null, held.outcome);
+    }
+
+    /**
+     * The one claim decision behind every slot. Sets {@code granted[0]} to the new claim, or leaves it {@code null}
+     * when the key's last claim still holds.
+     *
+     * @return the slot that holds the key after the decision
+     */
+    private static ExportWaitSlot claimSlot(String slotKey, long timeoutMs,
+        CompletableFuture<DerivedDataState> outcome, ExportWaitSlot[] granted)
+    {
         long holdNanos = TimeUnit.MILLISECONDS.toNanos(slotHoldMs(timeoutMs));
         // compute(), not get()+put(): the map holds the bin lock across the whole decision, so two
         // writes finishing together cannot both see a free slot and both schedule a Job. A
         // check-then-act here would have made the limit hold only when it was not needed.
-        EXPORT_WAIT_RETURNED.compute(slotKey, (name, prior) -> {
+        return EXPORT_WAIT_RETURNED.compute(slotKey, (name, prior) -> {
             long now = slotClock.get().getAsLong();
             if (prior != null && !prior.returned.get() && now - prior.reopenAtNanos < 0)
             {
                 return prior;
             }
-            granted[0] = new AtomicBoolean();
-            return new ExportWaitSlot(granted[0], now + holdNanos);
+            granted[0] = new ExportWaitSlot(new AtomicBoolean(), now + holdNanos, outcome);
+            return granted[0];
         });
-        return granted[0];
     }
 
     /**
@@ -1713,16 +1790,41 @@ public final class BuildUtils
         return 3 * Math.max(1L, timeoutMs);
     }
 
-    /** A project's claim: the flag its holder sets, and when, on {@link #slotClock}, the claim lapses anyway. */
+    /**
+     * A project's claim: the flag its holder sets, when, on {@link #slotClock}, the claim lapses anyway, and - for a
+     * joinable wait only - the future its answer is published on.
+     */
     private static final class ExportWaitSlot
     {
         private final AtomicBoolean returned;
         private final long reopenAtNanos;
+        private final CompletableFuture<DerivedDataState> outcome;
 
-        ExportWaitSlot(AtomicBoolean returned, long reopenAtNanos)
+        ExportWaitSlot(AtomicBoolean returned, long reopenAtNanos,
+            CompletableFuture<DerivedDataState> outcome)
         {
             this.returned = returned;
             this.reopenAtNanos = reopenAtNanos;
+            this.outcome = outcome;
+        }
+    }
+
+    /**
+     * A claim on a joinable wait ({@link #beginJoinableWait}): owned - the holder runs the wait and ends it - or the
+     * outcome of the wait that holds the key, to join.
+     */
+    private record JoinableWait(AtomicBoolean returned, CompletableFuture<DerivedDataState> outcome)
+    {
+        boolean owned()
+        {
+            return returned != null;
+        }
+
+        /** Frees the key, then publishes the answer: a joiner woken by it can claim the key at once. */
+        void end(DerivedDataState state)
+        {
+            returned.set(true);
+            outcome.complete(state);
         }
     }
 
@@ -1744,6 +1846,18 @@ public final class BuildUtils
         LongSupplier previous = slotClock.get();
         slotClock.set(clock);
         return previous;
+    }
+
+    /**
+     * Has {@code observer} told the project's name each time a derived-data wait joins an outstanding one, and answers
+     * the observer it replaces - for a test, which releases the outstanding wait only once the joiner is in.
+     *
+     * @param observer what to tell
+     * @return the observer before
+     */
+    static Consumer<String> observeDerivedDataJoins(Consumer<String> observer)
+    {
+        return derivedDataJoinObserver.getAndSet(observer);
     }
 
     /**
