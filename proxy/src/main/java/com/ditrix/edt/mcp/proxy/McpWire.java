@@ -114,6 +114,9 @@ final class McpWire
     /** The {@code resources} capability of the initialize result. */
     static final String KEY_RESOURCES = "resources"; //$NON-NLS-1$
 
+    /** {@code tools/list}: a descriptor's schema of its structured result. */
+    static final String KEY_OUTPUT_SCHEMA = "outputSchema"; //$NON-NLS-1$
+
     /** {@code params.name} of a {@code tools/call}, and the name of whatever else has one. */
     static final String KEY_NAME = "name"; //$NON-NLS-1$
 
