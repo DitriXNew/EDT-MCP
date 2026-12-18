@@ -223,8 +223,8 @@ public class BuildUtilsDerivedDataJoinTest
         }
         finally
         {
+            Thread.interrupted(); // before the join, which would throw on the kept flag
             interrupter.join(TimeUnit.SECONDS.toMillis(30));
-            Thread.interrupted();
         }
     }
 
