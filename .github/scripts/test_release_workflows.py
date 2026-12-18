@@ -8,6 +8,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -206,8 +207,8 @@ class ReleaseSelectionTests(unittest.TestCase):
             # Git Bash does not normalize Windows paths supplied in environment
             # variables. Convert before dirname/PATH, and verify the fake gh is
             # selected so offline tests can never accidentally call live GitHub.
-            env = dict(os.environ, FIXTURE=str(fixture), GH_EXIT=str(gh_exit),
-                       GITHUB_REPOSITORY="test/repo")
+            env = stub_env(FIXTURE=str(fixture), GH_EXIT=str(gh_exit),
+                           GITHUB_REPOSITORY="test/repo")
             result = subprocess.run(["bash", "-c",
                 'set -e; if command -v cygpath >/dev/null; then '
                 'export FIXTURE="$(cygpath -u "$FIXTURE")"; fi; '
@@ -254,6 +255,133 @@ class ReleaseSelectionTests(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("simulated pagination failure", result.stderr)
         self.assertIn("Failed to fetch all GitHub release pages", result.stderr)
+
+
+def stub_env(**extra):
+    """A minimal environment for a stubbed run: nothing inherited can swap the stub."""
+    keep = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "HOME", "MSYSTEM")
+    return {**{k: os.environ[k] for k in keep if k in os.environ}, **extra}
+
+
+class MavenRetryTests(unittest.TestCase):
+    """The Maven retry wrapper must retry only unambiguously transient diagnostics."""
+    RETRY = ROOT / ".github/scripts/mvn-retry.sh"
+
+    # The Maven Central hiccup that produced six red CI runs (issue #1265).
+    TYCHO_LOG = (
+        "[ERROR] [ERROR] Some problems were encountered while processing the POMs:\n"
+        "[ERROR] Unresolveable build extension: Plugin "
+        "org.eclipse.tycho:tycho-maven-plugin:5.0.4 or one of its dependencies "
+        "could not be resolved:\n"
+        "\tFailed to read artifact descriptor for "
+        "org.eclipse.tycho:tycho-maven-plugin:jar:5.0.4\n"
+        "[ERROR] The build could not read 1 project -> [Help 1]\n"
+        "[ERROR]   The project com.ditrix.edt.mcp:parent:1.0.0-SNAPSHOT "
+        "(/home/runner/work/EDT-MCP/EDT-MCP/mcp/pom.xml) has 1 error\n"
+        "[ERROR]     Unresolveable build extension: Plugin "
+        "org.eclipse.tycho:tycho-maven-plugin:5.0.4 or one of its dependencies "
+        "could not be resolved:\n"
+        "[ERROR]     \tFailed to read artifact descriptor for "
+        "org.eclipse.tycho:tycho-maven-plugin:jar:5.0.4\n"
+        "[ERROR]     -> [Help 2]\n"
+    )
+    # Both must stay hard failures: they are real causes, not resolution hiccups.
+    NON_PARSEABLE_LOG = "[ERROR] Non-parseable POM /tmp/pom.xml: expected '}'\n"
+    MISSING_ARTIFACT_LOG = (
+        "[ERROR] Could not find artifact org.eclipse.tycho:tycho-maven-plugin:"
+        "jar:5.0.4 in central (https://repo.maven.apache.org/maven2)\n"
+    )
+
+    def run_retry(self, log, fail_through=3, extra_env=None):
+        """Run the real script with a stub mvn; return (CompletedProcess, invocations)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            stub_log = path / "stub.log"
+            stub_log.write_text(log, encoding="utf-8", newline="\n")
+            args_log = path / "args.log"
+            stub = path / "mvn"
+            stub.write_text(
+                '#!/usr/bin/env bash\n'
+                'printf "%s\\n" "$*" >> "$MVN_ARGS_LOG"\n'
+                'cat "$MVN_STUB_LOG"\n'
+                'n=$(wc -l < "$MVN_ARGS_LOG")\n'
+                'if [[ "$n" -le "$MVN_FAIL_THROUGH" ]]; then exit 1; fi\n'
+                'exit 0\n',
+                encoding="utf-8", newline="\n")
+            stub.chmod(0o755)
+            env = stub_env(MVN_RETRY_SLEEP_SECONDS="0",
+                           MVN_STUB_LOG=str(stub_log),
+                           MVN_ARGS_LOG=str(args_log),
+                           MVN_FAIL_THROUGH=str(fail_through),
+                           **(extra_env or {}))
+            # Git Bash does not normalize Windows paths from environment
+            # variables. Convert before PATH, and verify the stub is selected so
+            # an offline test can never call a real Maven installation.
+            script = (
+                'set -e; '
+                'export RUNNER_TEMP="$PWD"; '
+                'if command -v cygpath >/dev/null; then '
+                '  export MVN_STUB_LOG="$(cygpath -u "$MVN_STUB_LOG")"; '
+                '  export MVN_ARGS_LOG="$(cygpath -u "$MVN_ARGS_LOG")"; '
+                'fi; '
+                'export PATH="$(dirname "$MVN_STUB_LOG"):$PATH"; '
+                'test "$(command -v mvn)" = "$(dirname "$MVN_STUB_LOG")/mvn"; '
+                'bash "$1" clean verify --batch-mode'
+            )
+            result = subprocess.run(["bash", "-c", script, "_", str(self.RETRY)],
+                                    cwd=tmp, env=env, text=True, capture_output=True)
+            invocations = args_log.read_text().splitlines() if args_log.exists() else []
+            return result, invocations
+
+    def test_tycho_resolution_log_is_retried(self):
+        result, invocations = self.run_retry(self.TYCHO_LOG)
+        self.assertEqual(len(invocations), 3, result.stdout + result.stderr)
+        self.assertIn("transient p2 repository failure", result.stdout + result.stderr)
+
+    def test_retry_attempts_force_dependency_refresh(self):
+        result, invocations = self.run_retry(self.TYCHO_LOG, fail_through=2)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(invocations), 3)
+        # Attempt 1 preserves the caller's arguments; retries add -U.
+        self.assertNotIn("-U", invocations[0])
+        self.assertIn("-U", invocations[1])
+        self.assertIn("-U", invocations[2])
+
+    def test_an_inherited_bash_startup_file_cannot_swap_the_stub(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            decoy_dir = Path(tmp) / "decoy"
+            decoy_dir.mkdir()
+            called = Path(tmp) / "decoy-called"
+            decoy = decoy_dir / "mvn"
+            # Paths are written into the scripts: the probe depends on BASH_ENV alone.
+            decoy.write_text(f'#!/usr/bin/env bash\n: > "{called.as_posix()}"\nexit 1\n',
+                             encoding="utf-8", newline="\n")
+            decoy.chmod(0o755)
+            startup = Path(tmp) / "startup.sh"
+            startup.write_text(
+                f'd="{decoy_dir.as_posix()}"; '
+                'if command -v cygpath >/dev/null; then d="$(cygpath -u "$d")"; fi\n'
+                'export PATH="$d:$PATH"\n', encoding="utf-8", newline="\n")
+            inherited = {"BASH_ENV": startup.as_posix()}
+            # Control: handed to the run directly, the startup file must reach the decoy.
+            self.run_retry(self.TYCHO_LOG, extra_env=inherited)
+            if not called.exists():
+                self.skipTest("this bash ignores BASH_ENV, so the swap cannot be staged")
+            called.unlink()
+            with unittest.mock.patch.dict(os.environ, inherited):
+                result, invocations = self.run_retry(self.TYCHO_LOG)
+            self.assertFalse(called.exists(), result.stdout + result.stderr)
+            self.assertEqual(len(invocations), 3, result.stdout + result.stderr)
+
+    def test_real_failures_are_not_retried(self):
+        # Alone, and mixed into the transient log: every line must match to retry.
+        for log in (self.NON_PARSEABLE_LOG, self.MISSING_ARTIFACT_LOG):
+            for mixed in (log, self.TYCHO_LOG + log):
+                with self.subTest(log=mixed.strip()):
+                    result, invocations = self.run_retry(mixed)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(len(invocations), 1)
+                    self.assertIn("not retrying", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
