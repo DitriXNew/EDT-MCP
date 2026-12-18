@@ -189,6 +189,29 @@ def test_qualified_procedure_test_resolves_as_procedure():
 
 
 @e2e_test(tool="go_to_definition", kind="read")
+def test_intercepted_method_ends_with_the_read_method_source_footer():
+    """#1369: the extension intercepts Calc.Test with &ChangeAndValidate. go_to_definition ends with
+    the same footer read_method_source gives, from the base and from the extension project;
+    the unintercepted Calc.Add carries none."""
+    footer = ("\n> **Intercepted by extension** `" + PROJECT + ".tests`: `tests_Test` via "
+              "`&ChangeAndValidate`\n")
+    method = call("read_method_source", {"projectName": PROJECT, "modulePath": CALC_MODULE_PATH,
+                                         "methodName": "Test"})
+    assert_ok(method, "read_method_source Calc.Test")
+    assert method.text.endswith(footer), "the reference footer: " + method.text
+    for project in (PROJECT, PROJECT + ".tests"):
+        r = call("go_to_definition", {"projectName": project, "symbol": "Calc.Test"})
+        assert_ok(r, "go_to_definition Calc.Test from " + project)
+        assert r.text.endswith("Результат = Add(1, 2);\nКонецПроцедуры\n```\n" + footer), (
+            "the footer follows the body from " + project + ": " + r.text)
+    assert_contains(r.text, "> Declared in the base configuration.", "the extension answer keeps its notice")
+    plain = call("go_to_definition", {"projectName": PROJECT, "symbol": "Calc.Add"})
+    assert_ok(plain, "go_to_definition Calc.Add")
+    assert_not_contains(plain.text, "Intercepted by extension", "Add is not intercepted")
+    assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="go_to_definition", kind="read")
 def test_unqualified_method_with_modulepath_resolves_same_definition():
     """Unqualified "Add" + modulePath resolves the SAME Function Add as the
     qualified form. With no module prefix, qualifiedPrefix is null -> no
