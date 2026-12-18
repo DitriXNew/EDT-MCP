@@ -8,6 +8,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -307,6 +308,8 @@ class MavenRetryTests(unittest.TestCase):
                        MVN_STUB_LOG=str(stub_log),
                        MVN_ARGS_LOG=str(args_log),
                        MVN_FAIL_THROUGH=str(fail_through))
+            # A startup file would run again in the nested bash, after the stub check.
+            env.pop("BASH_ENV", None)
             # Git Bash does not normalize Windows paths from environment
             # variables. Convert before PATH, and verify the stub is selected so
             # an offline test can never call a real Maven installation.
@@ -339,6 +342,26 @@ class MavenRetryTests(unittest.TestCase):
         self.assertNotIn("-U", invocations[0])
         self.assertIn("-U", invocations[1])
         self.assertIn("-U", invocations[2])
+
+    def test_an_inherited_bash_startup_file_cannot_swap_the_stub(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            decoy_dir = Path(tmp) / "decoy"
+            decoy_dir.mkdir()
+            called = Path(tmp) / "decoy-called"
+            decoy = decoy_dir / "mvn"
+            decoy.write_text('#!/usr/bin/env bash\n: > "$DECOY_CALLED"\nexit 1\n',
+                             encoding="utf-8", newline="\n")
+            decoy.chmod(0o755)
+            startup = Path(tmp) / "startup.sh"
+            startup.write_text(
+                'd="$DECOY_DIR"; if command -v cygpath >/dev/null; then d="$(cygpath -u "$d")"; fi\n'
+                'export PATH="$d:$PATH"\n', encoding="utf-8", newline="\n")
+            inherited = {"BASH_ENV": startup.as_posix(), "DECOY_DIR": decoy_dir.as_posix(),
+                         "DECOY_CALLED": called.as_posix()}
+            with unittest.mock.patch.dict(os.environ, inherited):
+                result, invocations = self.run_retry(self.TYCHO_LOG)
+            self.assertFalse(called.exists(), result.stdout + result.stderr)
+            self.assertEqual(len(invocations), 3, result.stdout + result.stderr)
 
     def test_real_failures_are_not_retried(self):
         # Alone, and mixed into the transient log: every line must match to retry.
