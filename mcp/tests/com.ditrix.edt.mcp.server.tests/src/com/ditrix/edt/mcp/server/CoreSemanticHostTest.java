@@ -440,4 +440,25 @@ public class CoreSemanticHostTest
         assertFalse(CoreSemanticHost.loadingOrBuilding(
             new ProjectStateResult(ProjectState.NOT_AVAILABLE, NotReadyReason.NOT_EDT_PROJECT, "plain")));
     }
+
+    @Test public void savedSourceMethodsCoverAModuleEdtCannotParseInBothDialects()
+    {
+        for (var lines : java.util.List.of(com.ditrix.edt.mcp.server.utils.BslTestModules.RUSSIAN_MARKERS,
+            com.ditrix.edt.mcp.server.utils.BslTestModules.ENGLISH_MARKERS)) {
+            var module = com.ditrix.edt.mcp.server.utils.BslTestModules.parse(lines);
+            var methods = CoreSemanticHost.savedSourceMethods(module, lines);
+            assertNotNull(methods);
+            assertEquals(java.util.List.of(12, 24, 35, 43, 46), methods.stream().map(SemanticHost.SourceMethod::endLine).toList());
+            assertEquals(java.util.List.of(3, 15, 27, 38, 45),
+                methods.stream().map(SemanticHost.SourceMethod::declarationLine).toList());
+            assertTrue(methods.stream().allMatch(SemanticHost.SourceMethod::complete));
+            assertEquals(lines.get(2), methods.get(0).signature());
+            assertEquals(lines.get(44), methods.get(4).signature());
+            assertTrue(methods.get(4).export());
+            assertNotNull("EDT keeps the method it stopped inside", methods.get(0).model());
+            assertEquals(methods.get(0).name(), methods.get(0).model().getName());
+        }
+        var clean = java.util.List.of("Procedure Clean() Export", "EndProcedure");
+        assertNull(CoreSemanticHost.savedSourceMethods(com.ditrix.edt.mcp.server.utils.BslTestModules.parse(clean), clean));
+    }
 }

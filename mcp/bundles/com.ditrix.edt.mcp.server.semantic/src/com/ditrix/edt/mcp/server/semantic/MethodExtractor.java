@@ -15,6 +15,7 @@ import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.model.RegionPreprocessor;
 import com._1c.g5.v8.dt.bsl.documentation.comment.BslCommentUtils;
 import com._1c.g5.v8.dt.bsl.documentation.comment.BslDocumentationComment.Section;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticHost.SourceMethod;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.ModuleKind;
 
 final class MethodExtractor
@@ -31,13 +32,31 @@ final class MethodExtractor
         return hash(source);
     }
 
+    /** Saved-text declarations for a module EDT parsed with syntax errors; null for a clean parse. */
+    @FunctionalInterface
+    interface SourceText
+    {
+        List<SourceMethod> methods(Module module, List<String> lines);
+    }
+
+    static final SourceText MODEL_ONLY = (module, lines) -> null;
+
+    /** One method to index: its model node when EDT holds a usable one, its declaration either way. */
+    private record Candidate(String name, Method method, Declaration declaration, boolean export) { }
+
     static List<MethodDocument> extract(String project, String path, String language, boolean oldFormat, Module module)
     {
-        return extract(project, path, language, oldFormat, module, reason -> {});
+        return extract(project, path, language, oldFormat, module, MODEL_ONLY, reason -> {});
     }
 
     static List<MethodDocument> extract(String project, String path, String language, boolean oldFormat, Module module,
         java.util.function.Consumer<String> skipped)
+    {
+        return extract(project, path, language, oldFormat, module, MODEL_ONLY, skipped);
+    }
+
+    static List<MethodDocument> extract(String project, String path, String language, boolean oldFormat, Module module,
+        SourceText sourceText, java.util.function.Consumer<String> skipped)
     {
         INode root = NodeModelUtils.findActualNodeFor(module);
         if (root == null) { throw new IllegalArgumentException("Module has no source node: " + path); }
@@ -45,34 +64,32 @@ final class MethodExtractor
         List<String> lines = Arrays.asList(source.split("\\r\\n|\\r|\\n", -1));
         var kind = kind(path);
         var regions = regions(module, lines);
-        var methods = new ArrayList<Method>(module.allMethods());
-        methods.removeIf(method -> {
-            boolean incomplete = method.getName() == null || method.getName().isBlank()
-                || NodeModelUtils.findActualNodeFor(method) == null;
-            if (incomplete) { skipped.accept("Incomplete method declaration"); }
-            return incomplete;
-        });
-        methods.sort(Comparator.comparingInt(m -> NodeModelUtils.findActualNodeFor(m).getOffset()));
+        List<SourceMethod> saved = sourceText.methods(module, lines);
+        var candidates = saved == null ? modelCandidates(module.allMethods(), source, skipped)
+            : savedCandidates(module, saved, source, skipped);
+        candidates.sort(Comparator.comparingInt(c -> c.declaration().start()));
         var counts = new HashMap<String, Integer>();
         var ordinals = new HashMap<String, Integer>();
-        for (Method method : methods) { counts.merge(lower(method.getName()), 1, Integer::sum); }
+        for (Candidate candidate : candidates) { counts.merge(lower(candidate.name()), 1, Integer::sum); }
         var results = new ArrayList<MethodDocument>();
-        for (Method method : methods)
+        for (Candidate candidate : candidates)
         {
-            String name = method.getName();
+            String name = candidate.name();
+            Method method = candidate.method();
+            Declaration declaration = candidate.declaration();
             int ordinal = ordinals.merge(lower(name), 1, Integer::sum) - 1;
-            Declaration declaration;
-            try { declaration = declaration(method, source); }
-            catch (IllegalArgumentException e) { skipped.accept(e.getMessage()); continue; }
             List<String> chain = regions.stream().filter(r -> r.start < declaration.start && r.end >= declaration.end)
                 .map(Region::name).toList();
             int commentAnchor = declaration.start;
-            for (var pragma : method.getPragmas()) {
-                INode pragmaNode = NodeModelUtils.findActualNodeFor(pragma);
-                if (pragmaNode != null) { commentAnchor = Math.min(commentAnchor, pragmaNode.getStartLine()); }
+            if (method != null) {
+                for (var pragma : method.getPragmas()) {
+                    INode pragmaNode = NodeModelUtils.findActualNodeFor(pragma);
+                    if (pragmaNode != null) { commentAnchor = Math.min(commentAnchor, pragmaNode.getStartLine()); }
+                }
             }
             var comments = comments(lines, commentAnchor);
-            var doc = BslCommentUtils.parseTemplateComment(comments, method, oldFormat);
+            var doc = method != null ? BslCommentUtils.parseTemplateComment(comments, method, oldFormat)
+                : BslCommentUtils.parseTemplateComment(comments, oldFormat);
             // The parser supplies section boundaries; preserve the original comment text, including type declarations.
             var sections = new ArrayList<Section>();
             for (Section section : Arrays.asList(doc.getParametersSection(), doc.getReturnSection(),
@@ -87,11 +104,88 @@ final class MethodExtractor
                 r.equalsIgnoreCase("Deprecated") || r.equalsIgnoreCase("УстаревшиеПроцедурыИФункции"));
             results.add(new MethodDocument(project, path, name, ordinal, counts.get(lower(name)) > 1,
                 prefix(path, kind, language) + "." + name, IdentifierSplitter.words(name), declaration.signature,
-                description, parameters, returns, kind, method.isExport(), deprecated, chain,
+                description, parameters, returns, kind, candidate.export(), deprecated, chain,
                 declaration.start, declaration.end,
                 declaration.contentHash, language));
         }
         return results;
+    }
+
+    /** The model's methods: the whole module after a clean parse, the ones the saved text does not see otherwise. */
+    private static List<Candidate> modelCandidates(List<Method> methods, String source,
+        java.util.function.Consumer<String> skipped)
+    {
+        var candidates = new ArrayList<Candidate>();
+        for (Method method : methods)
+        {
+            if (method.getName() == null || method.getName().isBlank() || NodeModelUtils.findActualNodeFor(method) == null) {
+                skipped.accept("Incomplete method declaration");
+                continue;
+            }
+            try { candidates.add(new Candidate(method.getName(), method, declaration(method, source), method.isExport())); }
+            catch (IllegalArgumentException e) { skipped.accept(e.getMessage()); }
+        }
+        return candidates;
+    }
+
+    /**
+     * The saved text's methods, for a module EDT parsed with syntax errors: the model's declaration while it reaches
+     * the text's terminator, the text's otherwise; model methods the text scan does not see stay as they are.
+     */
+    private static List<Candidate> savedCandidates(Module module, List<SourceMethod> saved, String source,
+        java.util.function.Consumer<String> skipped)
+    {
+        var candidates = new ArrayList<Candidate>();
+        var covered = new java.util.HashSet<Method>();
+        for (SourceMethod method : saved)
+        {
+            if (method.model() != null) { covered.add(method.model()); }
+            if (!method.complete()) {
+                skipped.accept("Incomplete method declaration: " + method.name() + " (no "
+                    + (method.function() ? "EndFunction" : "EndProcedure") + " in the saved source)");
+                continue;
+            }
+            Declaration declaration = null;
+            if (method.model() != null && NodeModelUtils.findActualNodeFor(method.model()) != null) {
+                try { declaration = declaration(method.model(), source); }
+                catch (IllegalArgumentException e) { declaration = null; }
+            }
+            if (declaration != null && declaration.end == method.endLine()) {
+                candidates.add(new Candidate(method.name(), method.model(), declaration, method.model().isExport()));
+            } else if (method.signature() == null) {
+                skipped.accept("Incomplete method declaration: " + method.name() + " (unclosed parameter list)");
+            } else {
+                candidates.add(new Candidate(method.name(), method.model(), textDeclaration(method, source), method.export()));
+            }
+        }
+        var uncovered = new ArrayList<Method>(module.allMethods());
+        uncovered.removeAll(covered);
+        candidates.addAll(modelCandidates(uncovered, source, skipped));
+        return candidates;
+    }
+
+    /** The declaration as the saved text gives it: the declaration line through the terminator line. */
+    private static Declaration textDeclaration(SourceMethod method, String source)
+    {
+        int from = lineOffset(source, method.declarationLine());
+        int to = lineOffset(source, method.endLine() + 1);
+        while (to > from && (source.charAt(to - 1) == '\r' || source.charAt(to - 1) == '\n')) { to--; }
+        return new Declaration(method.declarationLine(), method.endLine(), method.signature(),
+            hash(source.substring(from, to)));
+    }
+
+    // The offset where a 1-based line starts, splitting as extract does; the source length past the last line.
+    private static int lineOffset(String source, int line)
+    {
+        int offset = 0;
+        for (int current = 1; current < line && offset < source.length(); current++)
+        {
+            while (offset < source.length() && source.charAt(offset) != '\r' && source.charAt(offset) != '\n') { offset++; }
+            if (offset < source.length() && source.charAt(offset) == '\r' && offset + 1 < source.length()
+                && source.charAt(offset + 1) == '\n') { offset++; }
+            offset++;
+        }
+        return Math.min(offset, source.length());
     }
 
     private static Declaration declaration(Method method, String source)
