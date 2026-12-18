@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.exportxml;
 import java.nio.file.Path;
 import java.util.List;
 
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 
@@ -19,7 +20,8 @@ final class ExportReport
     {
     }
 
-    static String success(String projectName, Path outputPath, boolean outsideWorkspace)
+    /** @param externalRoots the proven external roots, or {@code null} for a configuration or extension */
+    static String success(String projectName, Path outputPath, List<String> externalRoots, boolean outsideWorkspace)
     {
         FrontMatter fm = FrontMatter.create()
             .put("tool", XmlExport.NAME) //$NON-NLS-1$
@@ -32,9 +34,14 @@ final class ExportReport
         }
 
         StringBuilder body = new StringBuilder();
-        body.append("# Configuration exported to XML files\n\n"); //$NON-NLS-1$
+        body.append(externalRoots == null ? "# Configuration exported to XML files\n\n" //$NON-NLS-1$
+            : "# External objects exported to XML files\n\n"); //$NON-NLS-1$
         body.append("- Project: ").append(projectName).append('\n'); //$NON-NLS-1$
         body.append("- Output path: ").append(outputPath).append('\n'); //$NON-NLS-1$
+        if (externalRoots != null)
+        {
+            body.append("- Root files: ").append(ExportRoot.list(externalRoots)).append('\n'); //$NON-NLS-1$
+        }
         if (outsideWorkspace)
         {
             body.append('\n')
@@ -43,6 +50,14 @@ final class ExportReport
         }
 
         return fm.wrapContent(body.toString());
+    }
+
+    /** Some, not all, of the model's external roots were written: nothing is published. */
+    static String partialExportError(String projectName, List<String> missing, int expected)
+    {
+        return "EDT exported project '" + projectName + "' only partly: " + missing.size() + " of " + expected //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + " root files are missing (" + ExportRoot.list(missing) + "). " + McpConstants.EXPORT_NOT_PUBLISHED //$NON-NLS-1$ //$NON-NLS-2$
+            + " Check the EDT Error Log, wait until list_projects shows the project as ready, and retry."; //$NON-NLS-1$
     }
 
     /** The final error when no attempt proved the root. */

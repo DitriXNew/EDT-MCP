@@ -25,6 +25,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
 import com.ditrix.edt.mcp.server.utils.CliReflectionErrors;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.tools.exportxml.ExportPublication.PublicationRefusedException;
 
 /** Runs the staged CLI call and its single retry, publishing only a proven export. */
@@ -55,7 +56,7 @@ final class ExportAttempt
         this.state = state;
     }
 
-    void run(BasicFileAttributes destination, boolean externalObjects, boolean outsideWorkspace, Method method, Object api)
+    void run(BasicFileAttributes destination, ExportKind kind, boolean outsideWorkspace, Method method, Object api)
     {
         try
         {
@@ -68,11 +69,13 @@ final class ExportAttempt
                 return;
             }
             invokeExport(method, api, projectName, staging);
-            if (!confirmRoot(externalObjects, method, api))
+            List<String> roots = expectedRoots(kind);
+            boolean rootsRefused = kind.externalObjects() && roots == null;
+            if (rootsRefused || !confirmRoot(roots, method, api))
             {
                 return;
             }
-            publish(destination, externalObjects, outsideWorkspace);
+            publish(destination, kind.externalObjects(), roots, outsideWorkspace);
         }
         catch (PublicationRefusedException refused)
         {
@@ -99,16 +102,52 @@ final class ExportAttempt
         }
     }
 
-    private boolean confirmRoot(boolean externalObjects, Method method, Object api) throws Exception
+    /**
+     * The roots this export must prove: {@code null} for a configuration; for external objects the model's roots,
+     * read now when EDT had not started the project before handoff. Unreadable or empty roots settle a refusal.
+     */
+    private List<String> expectedRoots(ExportKind kind)
     {
-        ExportRoot root = ExportRoot.inspect(staging, externalObjects);
+        if (!kind.externalObjects())
+        {
+            return null; // NOSONAR null selects the Configuration.xml root
+        }
+        List<String> roots = kind.externalRoots();
+        String refusal = null;
+        try
+        {
+            roots = roots != null ? roots : support.externalRoots(projectName);
+        }
+        catch (IllegalStateException unreadable)
+        {
+            refusal = unreadable.getMessage();
+        }
+        if (refusal == null && roots == null)
+        {
+            refusal = ProjectContext.unreadableExternalRootMessage(projectName);
+        }
+        else if (refusal == null && roots.isEmpty())
+        {
+            refusal = XmlExport.emptyExternalProject(projectName);
+        }
+        if (refusal != null)
+        {
+            state.observeSettled(ToolResult.error(refusal + " " + McpConstants.EXPORT_NOT_PUBLISHED).toJson()); //$NON-NLS-1$
+            return null; // NOSONAR the settled refusal is the answer
+        }
+        return roots;
+    }
+
+    private boolean confirmRoot(List<String> externalRoots, Method method, Object api) throws Exception
+    {
+        ExportRoot root = ExportRoot.inspect(staging, externalRoots);
         boolean retried = false;
         List<String> notReady = List.of();
 
         if (root == ExportRoot.MISSING && !monitor.isCanceled() && awaitRetry())
         {
             notReady = settle.apply(projectName, Math.min(XmlExport.RETRY_SETTLE_TIMEOUT_MS, progress.remainingMillis()));
-            root = ExportRoot.inspect(staging, externalObjects);
+            root = ExportRoot.inspect(staging, externalRoots);
             if (root == ExportRoot.MISSING && !monitor.isCanceled())
             {
                 resetStage();
@@ -119,13 +158,18 @@ final class ExportAttempt
                     return false;
                 }
                 invokeExport(method, api, projectName, staging);
-                root = ExportRoot.inspect(staging, externalObjects);
+                root = ExportRoot.inspect(staging, externalRoots);
             }
         }
         checkBudget(monitor);
-        if (root != ExportRoot.PROVEN)
+        if (root == ExportRoot.PARTIAL)
         {
-            String expected = ExportRoot.expected(outputPath, externalObjects);
+            state.observeSettled(ToolResult.error(ExportReport.partialExportError(projectName,
+                ExportRoot.missing(staging, externalRoots), externalRoots.size())).toJson());
+        }
+        else if (root != ExportRoot.PROVEN)
+        {
+            String expected = ExportRoot.expected(outputPath, externalRoots);
             state.observeSettled(ToolResult.error(ExportReport.notExportedError(expected, projectName, retried, notReady))
                 .toJson());
         }
@@ -150,9 +194,10 @@ final class ExportAttempt
         staging = support.prepareStage(outputPath, () -> state.filesystemPrepared = true);
     }
 
-    private void publish(BasicFileAttributes destination, boolean externalObjects, boolean outsideWorkspace) throws IOException
+    private void publish(BasicFileAttributes destination, boolean externalObjects, List<String> externalRoots,
+        boolean outsideWorkspace) throws IOException
     {
-        String completed = ExportReport.success(projectName, outputPath, outsideWorkspace);
+        String completed = ExportReport.success(projectName, outputPath, externalRoots, outsideWorkspace);
         if (!state.allowPublication(monitor))
         {
             return;

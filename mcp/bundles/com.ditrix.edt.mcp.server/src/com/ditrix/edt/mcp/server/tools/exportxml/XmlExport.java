@@ -95,7 +95,7 @@ public final class XmlExport
             {
                 return state.finish(null);
             }
-            return runBounded(projectName, outputPath, destination, validation.externalObjects(), outsideWorkspace, method, api,
+            return runBounded(projectName, outputPath, destination, validation.kind(), outsideWorkspace, method, api,
                 progress, state);
         }
         catch (Exception e)
@@ -116,14 +116,14 @@ public final class XmlExport
         }
     }
 
-    private record Validation(boolean externalObjects, String refusal) { }
+    private record Validation(ExportKind kind, String refusal) { }
 
     private Validation validate(String projectName, Path outputPath, BasicFileAttributes destination)
         throws IOException
     {
         if (destination != null && !destination.isDirectory())
         {
-            return new Validation(false, ToolResult.error(
+            return new Validation(null, ToolResult.error(
                 "outputPath exists but is not a directory: " + outputPath //$NON-NLS-1$
                     + ". Pass a directory. " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson()); //$NON-NLS-1$
         }
@@ -141,8 +141,7 @@ public final class XmlExport
         }
         catch (IllegalArgumentException refusal)
         {
-            return new Validation(false, ToolResult.error(refusal.getMessage() + " " //$NON-NLS-1$
-                + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson());
+            return refused(refusal.getMessage());
         }
 
         // Publication replaces outputPath as a whole directory, so it must never be (or hold) the workspace
@@ -151,18 +150,47 @@ public final class XmlExport
         Path guarded = support.protectedOverlap(outputPath);
         if (guarded != null)
         {
-            return new Validation(false, ToolResult.error(String.format(Locale.ROOT, McpConstants.EXPORT_PROTECTED_DESTINATION,
-                outputPath, guarded) + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson()); //$NON-NLS-1$
+            return refused(String.format(Locale.ROOT, McpConstants.EXPORT_PROTECTED_DESTINATION, outputPath, guarded));
         }
-        if (externalObjects && destination != null && !ExportDestination.isEmptyDirectory(outputPath))
+        if (!externalObjects)
         {
-            return new Validation(false, ToolResult.error("For external-object projects, use a new or empty outputPath: " //$NON-NLS-1$
-                + outputPath + ". " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson()); //$NON-NLS-1$
+            return new Validation(ExportKind.CONFIGURATION, null);
         }
-        return new Validation(externalObjects, null);
+        if (destination != null && !ExportDestination.isEmptyDirectory(outputPath))
+        {
+            return refused("For external-object projects, use a new or empty outputPath: " + outputPath + "."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        // The expected roots come from the model; an unstarted project is read again after EDT starts it.
+        List<String> roots;
+        try
+        {
+            roots = support.externalRoots(projectName);
+        }
+        catch (IllegalStateException unreadable)
+        {
+            return refused(unreadable.getMessage());
+        }
+        if (roots != null && roots.isEmpty())
+        {
+            return refused(emptyExternalProject(projectName));
+        }
+        return new Validation(new ExportKind(true, roots), null);
     }
 
-    private String runBounded(String projectName, Path outputPath, BasicFileAttributes destination, boolean externalObjects,
+    private static Validation refused(String reason)
+    {
+        return new Validation(null, ToolResult.error(reason + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson()); //$NON-NLS-1$
+    }
+
+    /** An external-objects project with no object has no root to export or to prove. */
+    static String emptyExternalProject(String projectName)
+    {
+        return "Project '" + projectName + "' holds no external data processors or reports, so there is nothing " //$NON-NLS-1$ //$NON-NLS-2$
+            + "to export. Add one with create_metadata (ExternalDataProcessor.<Name> or ExternalReport.<Name>), " //$NON-NLS-1$
+            + "then retry."; //$NON-NLS-1$
+    }
+
+    private String runBounded(String projectName, Path outputPath, BasicFileAttributes destination, ExportKind kind,
         boolean outsideWorkspace, Method method, Object api, ProgressReporter progress, ExportState state)
     {
         IProgressMonitor monitor = BackgroundJobAdmission.deadlineMonitor(progress);
@@ -175,7 +203,7 @@ public final class XmlExport
                     try
                     {
                         new ExportAttempt(support, pause, settle, projectName, outputPath, progress, monitor, state)
-                            .run(destination, externalObjects, outsideWorkspace, method, api);
+                            .run(destination, kind, outsideWorkspace, method, api);
                     }
                     finally
                     {
