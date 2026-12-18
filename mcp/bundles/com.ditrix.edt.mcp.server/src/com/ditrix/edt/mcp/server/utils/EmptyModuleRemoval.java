@@ -42,6 +42,8 @@ import com.ditrix.edt.mcp.server.host.HostKind;
  */
 public final class EmptyModuleRemoval
 {
+    private static final String NOTHING_DELETED = "Nothing was deleted."; //$NON-NLS-1$
+
     private EmptyModuleRemoval() { }
 
     /** Only immutable identity and a resource handle leave the model read. */
@@ -117,7 +119,7 @@ public final class EmptyModuleRemoval
                 .resolve(file.getProjectRelativePath().toOSString())))
         {
             throw Refusals.argument("deleteModule requires a local, unlinked file inside the EDT project. "
-                + "Nothing was deleted.");
+                + NOTHING_DELETED);
         }
         requireEmptyRevision(BslModuleText.readFileText(file, true), expectedHash);
     }
@@ -220,6 +222,8 @@ public final class EmptyModuleRemoval
 
     static final class Windowed
     {
+        private Windowed() { }
+
         private static IStatus run(IWorkspace workspace, ICoreRunnable op, ISchedulingRule rule, WriteStartGate gate)
             throws Exception
         {
@@ -228,7 +232,7 @@ public final class EmptyModuleRemoval
             if (Display.getCurrent() != null)
             {
                 throw Refusals.state("Call deleteModule from the MCP client, not the EDT UI thread. "
-                    + "Nothing was deleted.");
+                    + NOTHING_DELETED);
             }
             if (Thread.currentThread().isInterrupted())
             {
@@ -238,7 +242,7 @@ public final class EmptyModuleRemoval
             if (rule != null && currentRule != null && currentRule.isConflicting(rule))
             {
                 throw Refusals.state("The caller already holds a conflicting workspace rule. "
-                    + "Nothing was deleted.");
+                    + NOTHING_DELETED);
             }
             var job = UIJob.create("Remove blank BSL module", (ICoreRunnable) monitor ->
                 workspace.run(op, rule, IWorkspace.AVOID_UPDATE, monitor));

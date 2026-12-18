@@ -34,6 +34,12 @@ public final class GitCommand
      */
     static final int MAX_COMMAND_CHARS = 4_000;
 
+    /** The subcommand that creates a repository in the project folder (#934). */
+    static final String INIT = "init"; //$NON-NLS-1$
+
+    /** The subcommand that copies a remote repository into a new directory (#934). */
+    static final String CLONE = "clone"; //$NON-NLS-1$
+
     /**
      * The git subcommands the parser accepts - a minimal dev-loop + inspection set. Anything else is
      * rejected with an actionable error (extend deliberately). Deliberately EXCLUDED: {@code config}
@@ -51,16 +57,10 @@ public final class GitCommand
      * {@link GitCloneGrammar#checkCloneGrammar}, and runs as a background job ({@link GitClone#executeClone}).
      */
     static final Set<String> ALLOWED_SUBCOMMANDS = Set.of(
-        "status", "diff", "log", "show", "blame", "ls-files", "rev-parse", "describe", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
+        "status", "diff", "log", "show", "blame", "ls-files", "rev-parse", "describe", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ // NOSONAR git subcommand, not the KEY_STATUS result key
         "add", "restore", "commit", "stash", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         "fetch", "pull", "push", MERGE, "cherry-pick", "revert", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-        "branch", "checkout", "switch", "tag", "remote", "init", "clone"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
-
-    /** The subcommand that creates a repository in the project folder (#934). */
-    static final String INIT = "init"; //$NON-NLS-1$
-
-    /** The subcommand that copies a remote repository into a new directory (#934). */
-    static final String CLONE = "clone"; //$NON-NLS-1$
+        "branch", "checkout", "switch", "tag", "remote", INIT, CLONE); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
 
     /** The result key naming the directory a clone went into. */
     public static final String KEY_DIRECTORY = "directory"; //$NON-NLS-1$

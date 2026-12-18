@@ -110,7 +110,7 @@ public class GetBmActivityTool implements IMcpTool
             .objectArrayProperty("blockedOnGate", "Threads parked in beginTransaction behind the gate") //$NON-NLS-1$ //$NON-NLS-2$
             .objectProperty("uiThread", "The UI thread; absent on a headless host") //$NON-NLS-1$ //$NON-NLS-2$
             .stringArrayProperty("startingProjects", "Projects whose lifecycle phase is starting or restarting") //$NON-NLS-1$ //$NON-NLS-2$
-            .integerProperty("sampleMs", "The sample length actually used") //$NON-NLS-1$ //$NON-NLS-2$
+            .integerProperty(KEY_SAMPLE_MS, "The sample length actually used") //$NON-NLS-1$
             .build();
     }
 
@@ -183,7 +183,7 @@ public class GetBmActivityTool implements IMcpTool
             .put("verdict", verdict.verdict()) //$NON-NLS-1$
             .put("verdictReason", verdict.reason()) //$NON-NLS-1$
             .put("advice", verdict.advice()) //$NON-NLS-1$
-            .put("sampleMs", sampleMs) //$NON-NLS-1$
+            .put(KEY_SAMPLE_MS, sampleMs)
             .put("gate", gate(snapshot, gateLock, maxFrames)); //$NON-NLS-1$
         List<Object> transactions = new ArrayList<>();
         for (Transaction transaction : snapshot.transactions())

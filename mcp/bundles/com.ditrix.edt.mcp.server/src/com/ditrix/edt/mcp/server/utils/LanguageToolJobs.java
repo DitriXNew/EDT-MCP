@@ -139,8 +139,15 @@ public final class LanguageToolJobs
         {
             String error = CliReflectionErrors.toErrorJson(e, work.action(), "LanguageTool"); //$NON-NLS-1$
             String answer = CliReflectionErrors.withLanguageToolOutcome(error, e, true, returned);
-            String marker = returned ? ToolResult.KEY_MUTATION_COMMITTED
-                : answer.equals(error) ? null : ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN;
+            String marker = null;
+            if (returned)
+            {
+                marker = ToolResult.KEY_MUTATION_COMMITTED;
+            }
+            else if (!answer.equals(error))
+            {
+                marker = ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN;
+            }
             throw new MarkedFailure(answer, marker);
         }
         if (settled != BuildUtils.DerivedDataState.COMPUTED)

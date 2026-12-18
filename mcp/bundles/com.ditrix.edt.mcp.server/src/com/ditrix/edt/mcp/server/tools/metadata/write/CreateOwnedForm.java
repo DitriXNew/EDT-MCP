@@ -270,10 +270,16 @@ final class CreateOwnedForm
                 ownerEnglishType, request.objectFields, formType,
                 wizardContent
                     ? (formOwner, mdForm) -> FormGenerationSupport.generate(formOwner, mdForm, formType,
-                        svc.v8Project, headless ? defaultLanguageCode : ctx.scope.resolveLanguageCode(null)) : null);
+                        svc.v8Project, generationLanguage(ctx)) : null);
             MetadataOrdering.positionCreated(txOwner, destination,
                 (MdObject)FormObjectWriter.findOwnedForm((MdObject)txOwner, formName), insertPosition);
             return contentFqn;
+        }
+
+        /** The language code the wizard generates content in. */
+        private String generationLanguage(ResolvedProject ctx)
+        {
+            return headless ? defaultLanguageCode : ctx.scope.resolveLanguageCode(null);
         }
 
         private FormType validatedType(MdObject owner)

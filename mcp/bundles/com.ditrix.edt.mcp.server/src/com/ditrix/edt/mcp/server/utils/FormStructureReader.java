@@ -475,7 +475,7 @@ public final class FormStructureReader
         }
         if (shown < attributes.size())
         {
-            appendCapNote(sb, "attributes", limit); //$NON-NLS-1$
+            appendCapNote(sb, "attributes", limit); //$NON-NLS-1$ // NOSONAR note text, not the FEATURE_ATTRIBUTES EMF feature
         }
         sb.append('\n');
     }
@@ -513,7 +513,7 @@ public final class FormStructureReader
         }
         if (shown < parameters.size())
         {
-            appendCapNote(sb, "parameters", limit); //$NON-NLS-1$
+            appendCapNote(sb, "parameters", limit); //$NON-NLS-1$ // NOSONAR note text, not the FEATURE_PARAMETERS EMF feature
         }
         sb.append('\n');
     }

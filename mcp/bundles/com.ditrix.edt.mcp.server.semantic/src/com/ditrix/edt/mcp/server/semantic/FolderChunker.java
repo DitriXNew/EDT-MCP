@@ -21,11 +21,20 @@ final class FolderChunker {
     static final String EXPORT_SCENARIOS = "@ExportScenarios";
     private static final int SCENARIO_TEXT_LIMIT = 4 * 768;
     private static final String SCENARIO = "Scenario Outline|Scenario Template|Scenario|Example|\\u0421\\u0442\\u0440\\u0443\\u043a\\u0442\\u0443\\u0440\\u0430 \\u0441\\u0446\\u0435\\u043d\\u0430\\u0440\\u0438\\u044f|\\u0428\\u0430\\u0431\\u043b\\u043e\\u043d \\u0441\\u0446\\u0435\\u043d\\u0430\\u0440\\u0438\\u044f|\\u0421\\u0446\\u0435\\u043d\\u0430\\u0440\\u0438\\u0439|\\u041f\\u0440\\u0438\\u043c\\u0435\\u0440";
-    private static final Pattern STEP = Pattern.compile("^\\s*(?:(?:Given|When|Then|And|But|\\*|"
-        + "\\u0414\\u0430\\u043d\\u043e|\\u041a\\u043e\\u0433\\u0434\\u0430|\\u0422\\u043e\\u0433\\u0434\\u0430|"
-        + "\\u0418|\\u041d\\u043e|\\u0414\\u043e\\u043f\\u0443\\u0441\\u0442\\u0438\\u043c|"
-        + "\\u041f\\u0443\\u0441\\u0442\\u044c|\\u0415\\u0441\\u043b\\u0438|\\u0422\\u043e|\\u0417\\u0430\\u0442\\u0435\\u043c|\\u0422\\u0430\\u043a\\u0436\\u0435|\\u041a \\u0442\\u043e\\u043c\\u0443 \\u0436\\u0435|\\u0410|\\u0418\\u043d\\u0430\\u0447\\u0435)\\s++|"
-        + "(?:Examples|Scenarios|\\u041f\\u0440\\u0438\\u043c\\u0435\\u0440\\u044b|\\u0417\\u043d\\u0430\\u0447\\u0435\\u043d\\u0438\\u044f)\\s*:).*");
+    /** A step keyword and whitespace, or an Examples heading; one Pattern per keyword group keeps each one simple. */
+    private static final List<Pattern> STEP = List.of(
+        stepKeyword("Given|When|Then|And|But|\\*"),
+        stepKeyword("\\u0414\\u0430\\u043d\\u043e|\\u041a\\u043e\\u0433\\u0434\\u0430|\\u0422\\u043e\\u0433\\u0434\\u0430|"
+            + "\\u0418|\\u041d\\u043e|\\u0414\\u043e\\u043f\\u0443\\u0441\\u0442\\u0438\\u043c|\\u041f\\u0443\\u0441\\u0442\\u044c"),
+        stepKeyword("\\u0415\\u0441\\u043b\\u0438|\\u0422\\u043e|\\u0417\\u0430\\u0442\\u0435\\u043c|\\u0422\\u0430\\u043a\\u0436\\u0435|"
+            + "\\u041a \\u0442\\u043e\\u043c\\u0443 \\u0436\\u0435|\\u0410|\\u0418\\u043d\\u0430\\u0447\\u0435"),
+        Pattern.compile("^\\s*(?:Examples|Scenarios|\\u041f\\u0440\\u0438\\u043c\\u0435\\u0440\\u044b|\\u0417\\u043d\\u0430\\u0447\\u0435\\u043d\\u0438\\u044f)\\s*:.*"));
+    private static Pattern stepKeyword(String keywords) {
+        return Pattern.compile("^\\s*(?:" + keywords + ")\\s++.*");
+    }
+    private static boolean isStep(String line) {
+        return STEP.stream().anyMatch(step -> step.matcher(line).matches());
+    }
     private static Pattern title(String keywords, String dialect) {
         var choices = java.util.Arrays.stream(keywords.split("\\|"))
             .filter(k -> dialect.isEmpty() || (dialect.equals("ru") == k.startsWith("\\u"))).toList();
@@ -295,7 +304,7 @@ final class FolderChunker {
     private static int descriptionEnd(String[] lines, int title, int end) {
         for (int i = title + 1; i < end; i++) {
             if (VARIABLES.matcher(lines[i]).matches() || IMPORT.matcher(lines[i]).matches() || docStringDelimiter(lines[i]) != null
-                || lines[i].strip().startsWith("|") || STEP.matcher(lines[i]).matches()) { return i; }
+                || lines[i].strip().startsWith("|") || isStep(lines[i])) { return i; }
         }
         return end;
     }
@@ -325,7 +334,7 @@ final class FolderChunker {
                 tokens.add(new BslHighlighter.Token(offset + lead, strip.length(), BslHighlighter.Kind.PREPROCESSOR));
             } else if (ANY_TITLE.matcher(line).matches()) {
                 tokens.add(new BslHighlighter.Token(offset + lead, line.indexOf(':') + 1 - lead, BslHighlighter.Kind.KEYWORD));
-            } else if (STEP.matcher(line).matches()) {
+            } else if (isStep(line)) {
                 tokens.add(new BslHighlighter.Token(offset + lead, stepKeywordLength(strip), BslHighlighter.Kind.KEYWORD));
             } else if (strip.startsWith("|")) {
                 for (int i = line.indexOf('|'); i >= 0; i = line.indexOf('|', i + 1)) {
@@ -417,7 +426,7 @@ final class FolderChunker {
             if (docString[i] || line.isEmpty() || line.startsWith("@") || line.startsWith("|")) { continue; }
             if (line.startsWith("#")) {
                 if (comment(line)) { kept.add(line); }
-            } else if (STEP.matcher(line).matches()) {
+            } else if (isStep(line)) {
                 steps = true;
             } else if (!steps) {
                 kept.add(line);
@@ -432,7 +441,7 @@ final class FolderChunker {
         if (!strip.startsWith("#")) { return false; }
         String body = strip.substring(1).strip();
         return !body.isEmpty() && !body.matches("language:.*") && !body.startsWith("|") && !body.startsWith("@")
-            && !STEP.matcher(body).matches() && !ANY_TITLE.matcher(body).matches();
+            && !isStep(body) && !ANY_TITLE.matcher(body).matches();
     }
 
     static String scenarioBody(String text, int part) {

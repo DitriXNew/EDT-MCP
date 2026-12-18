@@ -37,7 +37,7 @@ final class GitRemoteCheck
      * </ul>
      */
     static final Set<String> REMOTE_SUBCOMMANDS =
-        Set.of("remote", "push", "fetch", "pull"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        Set.of("remote", "push", "fetch", "pull"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ // NOSONAR git subcommand, not the REMOTE_SECTION config section
 
     /** The git config section that holds the remotes ({@code [remote "<name>"]}). */
     private static final String REMOTE_SECTION = "remote"; //$NON-NLS-1$

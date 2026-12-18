@@ -841,7 +841,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
             labels.add(m.location() + " — " + m.message); //$NON-NLS-1$
         }
         return ambiguousChoiceError(matches.size() + " markers match check '" + checkId + "'", //$NON-NLS-1$ //$NON-NLS-2$
-            "index", " (or narrow with modulePath/line)", labels); //$NON-NLS-1$ //$NON-NLS-2$
+            KEY_INDEX, " (or narrow with modulePath/line)", labels); //$NON-NLS-1$
     }
 
     /** Actionable "this fix has several variants — pick one" error. */
@@ -854,7 +854,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         }
         return ambiguousChoiceError("The fix for check '" + chosen.checkId + "' at " //$NON-NLS-1$ //$NON-NLS-2$
             + chosen.location() + " has " + variants.size() + " variants", //$NON-NLS-1$ //$NON-NLS-2$
-            "variant", "", labels); //$NON-NLS-1$ //$NON-NLS-2$
+            KEY_VARIANT, "", labels); //$NON-NLS-1$
     }
 
     /** Trailing " at <module>:<line>" / " at <module>" locator clause for an error message, or "". */
