@@ -2857,15 +2857,23 @@ public class CleanProjectTool implements IMcpTool
             {
                 return true;
             }
-            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+            LifecycleWaiter.QuietClock clock = quietClock();
+            long deadline = clock.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
             return LifecycleWaiter.waitForQuiescence(
-                () -> probe(realRemainingMs(deadline), () -> !Boolean.FALSE.equals(scopePending(scope)), true),
-                timeoutMs, restartQuietMs());
+                () -> probe(Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadline - clock.nanoTime())),
+                    () -> !Boolean.FALSE.equals(scopePending(scope)), true),
+                timeoutMs, restartQuietMs(), () -> false, clock);
         }
 
         long restartQuietMs()
         {
             return RESTART_QUIET_MS;
+        }
+
+        /** The clock the restart quiet window is measured and paced on; a seam for the headless tests. */
+        LifecycleWaiter.QuietClock quietClock()
+        {
+            return LifecycleWaiter.QuietClock.SYSTEM;
         }
 
         DerivedDataState awaitDerivedData(IProject project, long timeoutMs)
