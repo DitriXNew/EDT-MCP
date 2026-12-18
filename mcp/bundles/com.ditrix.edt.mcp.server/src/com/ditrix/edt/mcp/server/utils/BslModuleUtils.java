@@ -373,7 +373,12 @@ public final class BslModuleUtils
      */
     public static Unaddressable unaddressable(List<String> lines)
     {
-        List<String> scan = BslSyntaxChecker.maskLiteralsAndComments(lines);
+        return unaddressableMasked(BslSyntaxChecker.maskLiteralsAndComments(lines));
+    }
+
+    /** {@link #unaddressable} of lines whose literals and comments are already masked. */
+    static Unaddressable unaddressableMasked(List<String> scan)
+    {
         for (int i = 0; i < scan.size(); i++)
         {
             String line = scan.get(i);

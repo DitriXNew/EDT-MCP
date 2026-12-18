@@ -462,6 +462,18 @@ public class CoreSemanticHostTest
         assertNull(CoreSemanticHost.savedSourceMethods(com.ditrix.edt.mcp.server.utils.BslTestModules.parse(clean), clean));
     }
 
+    @Test public void savedSourceMethodsKeepTheModelWhenAnInlineTerminatorHidesABoundaryInBothDialects()
+    {
+        var english = java.util.List.of("Procedure Target() EndProcedure Procedure Other()", "EndProcedure",
+            "Procedure Broken()", "\tX = ;", "EndProcedure");
+        for (var lines : java.util.List.of(english, com.ditrix.edt.mcp.server.utils.BslMethodRecoveryTest.russian(english))) {
+            var module = com.ditrix.edt.mcp.server.utils.BslTestModules.parse(lines);
+            assertTrue(com.ditrix.edt.mcp.server.utils.BslMethodRecovery.isParseUnverified(module.eResource()));
+            // The text scan would end Target at Other's terminator; the model's bounds stand instead.
+            assertNull(CoreSemanticHost.savedSourceMethods(module, lines));
+        }
+    }
+
     @Test public void savedSourceMethodsReportAMethodWithoutItsTerminatorIncompleteInBothDialects()
     {
         for (var lines : java.util.List.of(com.ditrix.edt.mcp.server.utils.BslTestModules.RUSSIAN_MARKERS,

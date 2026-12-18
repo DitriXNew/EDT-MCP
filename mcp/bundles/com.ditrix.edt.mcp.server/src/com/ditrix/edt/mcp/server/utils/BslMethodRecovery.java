@@ -86,7 +86,8 @@ public final class BslMethodRecovery
         "&\\s*([\\p{L}_][\\p{L}\\p{N}_]*)(?:\\s*\\(([^)]*)\\))?", //$NON-NLS-1$
         Pattern.UNICODE_CASE);
 
-    public record TextScan(List<String> lines, List<String> masked, List<MethodSpan> spans)
+    /** @param addressable whether {@link BslModuleUtils#unaddressable} finds nothing, so the spans' bounds hold */
+    public record TextScan(List<String> lines, List<String> masked, List<MethodSpan> spans, boolean addressable)
     {
         public MethodSpan find(String name)
         {
@@ -137,13 +138,14 @@ public final class BslMethodRecovery
         /**
          * The saved-text span to report instead of a model method's, or {@code null} to keep the model's: only
          * when EDT's parse is incomplete and the text closes the method on another line (a syntax error inside
-         * the body, such as an extension marker within an expression, ends EDT's method node early).
+         * the body, such as an extension marker within an expression, ends EDT's method node early), and the
+         * text has no layout the line scanner cannot delimit, such as a terminator sharing its line.
          *
          * @param parseIncomplete {@link BslMethodRecovery#isParseUnverified} of the module's resource
          */
         public MethodSpan correctedSpan(boolean parseIncomplete, String name, int modelStartLine, int modelEndLine)
         {
-            if (!parseIncomplete)
+            if (!parseIncomplete || !addressable)
             {
                 return null;
             }
@@ -271,7 +273,8 @@ public final class BslMethodRecovery
     public static TextScan scan(List<String> lines)
     {
         List<String> masked = BslSyntaxChecker.maskLiteralsAndComments(lines);
-        return new TextScan(lines, masked, BslModuleUtils.findMethodSpansViaText(lines, masked));
+        return new TextScan(lines, masked, BslModuleUtils.findMethodSpansViaText(lines, masked),
+            BslModuleUtils.unaddressableMasked(masked) == null);
     }
 
     /**

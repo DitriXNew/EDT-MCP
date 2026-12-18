@@ -88,6 +88,69 @@ public class BslMethodRecoveryTest
         }
     }
 
+    /** The English layout in the Russian dialect: the terminator first, as it contains the declaration keyword. */
+    public static List<String> russian(List<String> lines)
+    {
+        return lines.stream().map(line -> line
+            .replace("EndProcedure", "\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B") //$NON-NLS-1$ //$NON-NLS-2$
+            .replace("Procedure", "\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430")).toList(); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A syntax error after the methods under test, so EDT's parse is incomplete. */
+    private static final List<String> BROKEN_TAIL = List.of("Procedure Broken()", "\tX = ;", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    private static List<String> withBrokenTail(String... lines)
+    {
+        List<String> all = new java.util.ArrayList<>(List.of(lines));
+        all.addAll(BROKEN_TAIL);
+        return all;
+    }
+
+    /** Layouts a whole-line scanner cannot address, the method under test, and the model's correct end line. */
+    private static final List<Object[]> INLINE_TERMINATORS = List.of(
+        new Object[] { withBrokenTail("Procedure Target() EndProcedure Procedure Other()", "EndProcedure"), 1 }, //$NON-NLS-1$ //$NON-NLS-2$
+        new Object[] { withBrokenTail("Procedure Target()", "EndProcedure Procedure Other()", "EndProcedure"), 2 }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        new Object[] { withBrokenTail("Procedure Target() EndProcedure", "Procedure Other()", "EndProcedure"), 1 }); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    @Test
+    public void anInlineTerminatorCannotOverrideACorrectModelEndInBothDialects()
+    {
+        for (Object[] layout : INLINE_TERMINATORS)
+        {
+            @SuppressWarnings("unchecked")
+            List<String> english = (List<String>)layout[0];
+            int modelEnd = (Integer)layout[1];
+            for (List<String> lines : List.of(english, russian(english)))
+            {
+                assertTrue(lines.toString(), BslModuleUtils.unaddressable(lines) != null);
+                var module = BslTestModules.parse(lines);
+                assertTrue(BslMethodRecovery.isParseUnverified(module.eResource()));
+                var target = module.allMethods().stream().filter(m -> "Target".equals(m.getName())).findFirst() //$NON-NLS-1$
+                    .orElseThrow();
+                assertEquals(lines.toString(), modelEnd, BslSourceLocations.getEndLine(target));
+
+                var text = BslMethodRecovery.scan(lines);
+                assertNull(lines.toString(), text.correctedSpan(true, "Target", 1, modelEnd)); //$NON-NLS-1$
+                assertEquals(lines.toString(), modelEnd,
+                    BslMethodRecovery.endLine(target, BslMethodRecovery.scanParsedText(target)));
+            }
+        }
+    }
+
+    @Test
+    public void aTerminatorInsideALiteralOrCommentStillLetsTheTextCorrectAnEarlyModelEnd()
+    {
+        List<String> english = List.of("Procedure Target()", "\tX = \"EndProcedure Procedure Other()\";", //$NON-NLS-1$ //$NON-NLS-2$
+            "\t// EndProcedure", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$
+        for (List<String> lines : List.of(english, russian(english)))
+        {
+            assertNull(BslModuleUtils.unaddressable(lines));
+            var text = BslMethodRecovery.scan(lines);
+            assertEquals(3, text.correctedSpan(true, "Target", 1, 2).endLine); //$NON-NLS-1$
+            assertNull(text.correctedSpan(true, "Target", 1, 4)); //$NON-NLS-1$
+        }
+    }
+
     @Test
     public void aMethodWithoutItsTerminatorStaysIncomplete()
     {

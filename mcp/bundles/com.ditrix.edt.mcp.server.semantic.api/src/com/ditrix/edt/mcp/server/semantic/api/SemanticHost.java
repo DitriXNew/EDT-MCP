@@ -62,9 +62,10 @@ public interface SemanticHost
 
     /**
      * Every method declaration of the saved text, when EDT's parse of the module has syntax errors and its
-     * model may end a method early or drop the ones after the error; null when the parse is clean.
+     * model may end a method early or drop the ones after the error; null, keeping the model's methods, when the
+     * parse is clean or the text's layout leaves its method bounds in doubt.
      */
-    default List<SourceMethod> sourceMethods(Module module, List<String> lines) { return null; } // NOSONAR null = clean parse
+    default List<SourceMethod> sourceMethods(Module module, List<String> lines) { return null; } // NOSONAR null = keep the model
 
     /**
      * Why automatic indexing should wait now (a project loading or building, a model-changing tool running),

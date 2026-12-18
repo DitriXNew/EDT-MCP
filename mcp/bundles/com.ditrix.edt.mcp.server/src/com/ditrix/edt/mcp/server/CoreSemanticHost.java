@@ -230,14 +230,21 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
         return savedSourceMethods(module, lines);
     }
 
-    /** The saved-text declarations through the shared recovery scan; null when EDT parsed the module cleanly. */
-    static List<SourceMethod> savedSourceMethods(Module module, List<String> lines) // NOSONAR null = clean parse
+    /**
+     * The saved-text declarations through the shared recovery scan; null, keeping the model's methods, when EDT
+     * parsed the module cleanly or the text has a layout the line scanner cannot delimit.
+     */
+    static List<SourceMethod> savedSourceMethods(Module module, List<String> lines) // NOSONAR null = keep the model
     {
         if (module == null || !BslMethodRecovery.isParseUnverified(module.eResource()))
         {
             return null;
         }
         BslMethodRecovery.TextScan text = BslMethodRecovery.scan(lines);
+        if (!text.addressable())
+        {
+            return null;
+        }
         List<Method> models = new ArrayList<>(module.allMethods());
         List<SourceMethod> methods = new ArrayList<>();
         for (BslModuleUtils.MethodSpan span : text.spans())

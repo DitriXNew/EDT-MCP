@@ -854,6 +854,23 @@ public class ReadMethodSourceToolTest
     }
 
     @Test
+    public void anInlineTerminatorDoesNotExtendACorrectModelEndInBothDialects()
+    {
+        List<String> english = List.of("Procedure Target() EndProcedure Procedure Other()", "EndProcedure", //$NON-NLS-1$ //$NON-NLS-2$
+            "Procedure Broken()", "\tX = ;", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (List<String> lines : List.of(english, com.ditrix.edt.mcp.server.utils.BslMethodRecoveryTest.russian(english)))
+        {
+            CountingAccess access = parsedAccess(lines);
+            assertEquals(1, access.endLine(method(access, "Target"))); //$NON-NLS-1$
+
+            String result = new ReadMethodSourceTool(access).readViaEmf(null, PROJECT, PATH, List.of("Target"), false); //$NON-NLS-1$
+            assertTrue(result, result.contains("\nendLine: 1\n")); //$NON-NLS-1$
+            assertFalse(result, result.contains(lines.get(1) + "\n```")); //$NON-NLS-1$
+            assertFalse(result, result.contains("EDT's parse of the module is incomplete")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
     public void aMethodEdtEndsAtAnExtensionMarkerIsReadToItsTerminatorInBothDialects()
     {
         for (List<String> lines : List.of(com.ditrix.edt.mcp.server.utils.BslTestModules.RUSSIAN_MARKERS,
