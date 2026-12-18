@@ -96,6 +96,20 @@ public final class FanOut
     static String mergeListings(List<ProjectListing> listings, Object requestId,
         boolean jsonFormat, boolean allowStructuredContent, List<String> warnings)
     {
+        return mergeListings(listings, requestId, jsonFormat, allowStructuredContent, false, warnings);
+    }
+
+    /**
+     * As {@link #mergeListings(List, Object, boolean, boolean, List)}, for a session of either endpoint: on
+     * {@code /mcp/plaintext} the answer is the one the plugin gives there - the machine payload as text (and in
+     * {@code structuredContent} when the client accepts it) for {@code format=json}, the table as a text block for
+     * {@code format=md}.
+     *
+     * @param plainTextSession whether the calling session is open on {@code /mcp/plaintext}
+     */
+    static String mergeListings(List<ProjectListing> listings, Object requestId,
+        boolean jsonFormat, boolean allowStructuredContent, boolean plainTextSession, List<String> warnings)
+    {
         JsonArray mergedProjects = new JsonArray();
         JsonObject firstEnvelope = null;
         int supportedBackends = 0;
@@ -154,7 +168,7 @@ public final class FanOut
         String warningText = warnings.isEmpty() ? ""
             : "**Warning: partial project list.**\n\n- " + String.join("\n- ", warnings) + "\n\n";
         JsonObject payload = machinePayload(Json.obj(result, McpWire.KEY_STRUCTURED_CONTENT), mergedProjects, warnings);
-        if (structuredJson)
+        if (structuredJson && !plainTextSession)
         {
             rebuildContent(result, capMarkdown(warningText + renderProjectsTable(mergedProjects), true));
         }
@@ -168,7 +182,8 @@ public final class FanOut
         else
         {
             String markdown = capMarkdown(warningText + renderProjectsTable(mergedProjects), false);
-            result.add(McpWire.KEY_CONTENT, plainText ? JsonRpc.textContent(markdown) : freshResourceContent(markdown));
+            result.add(McpWire.KEY_CONTENT,
+                plainText || plainTextSession ? JsonRpc.textContent(markdown) : freshResourceContent(markdown));
         }
         if (structuredJson)
         {

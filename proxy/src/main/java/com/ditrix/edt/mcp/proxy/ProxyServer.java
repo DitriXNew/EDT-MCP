@@ -30,8 +30,9 @@ import com.sun.net.httpserver.HttpServer;
  * <li>{@code GET /health} - liveness probe answered here:
  *     {@code {"status":"ok","role":"proxy","backends":N}} where {@code N} is the current number
  *     of live backends in the registry.</li>
- * <li>{@code /mcp} - the MCP Streamable HTTP endpoint, delegated entirely to
- *     {@link McpProxyHandler}.</li>
+ * <li>{@code /mcp} and {@code /mcp/plaintext} - the MCP Streamable HTTP endpoints, one per
+ *     {@link DeliveryMode}, delegated entirely to {@link McpProxyHandler}. Any other path under {@code /mcp/} is
+ *     served by the context the JDK server matches it to, as on the plugin, which registers the same two.</li>
  * <li>{@code POST /admin/shutdown} - the {@code stop} CLI subcommand's target (issue #253
  *     follow-up, spec section 7): gracefully stops the proxy. Accepted ONLY from a loopback
  *     remote address, REGARDLESS of {@code cfg.allowRemote}/{@code --bind} - the admin surface
@@ -167,7 +168,9 @@ public final class ProxyServer
         boolean remote = !httpServer.getAddress().getAddress().isLoopbackAddress();
         int listenerPort = httpServer.getAddress().getPort();
         httpServer.createContext("/health", guard(this::handleHealth, remote, listenerPort, true)); //$NON-NLS-1$
-        httpServer.createContext("/mcp", guard(handler, remote, listenerPort, true)); //$NON-NLS-1$
+        httpServer.createContext(DeliveryMode.STRUCTURED.path(), guard(handler, remote, listenerPort, true));
+        httpServer.createContext(DeliveryMode.PLAIN_TEXT.path(),
+            guard(exchange -> handler.handle(exchange, DeliveryMode.PLAIN_TEXT), remote, listenerPort, true));
         httpServer.createContext(CONTEXT_ADMIN_SHUTDOWN, guard(this::handleAdminShutdown, remote, listenerPort, true));
         httpServer.start();
         LOG.info("Proxy HTTP server binding to " //$NON-NLS-1$

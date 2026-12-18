@@ -38,7 +38,7 @@ import com.google.gson.JsonObject;
  * One discovered EDT-MCP instance, addressed by its port on localhost.
  * <p>
  * Owns the MCP client-side sessions against that instance - one shared by the proxy's own
- * traffic and one per proxy client, all of them a {@link SessionState}: established
+ * traffic and one per proxy client and endpoint ({@link DeliveryMode}), all of them a {@link SessionState}: established
  * lazily on first use, cached, and transparently re-established once when the backend reports
  * it stale (HTTP 404). All requests mirror the wire behaviour of the e2e harness client: JSON
  * body and the {@code Mcp-Session-Id} header echoed back verbatim once the backend issues one.
@@ -88,6 +88,7 @@ public final class Backend
     private final HttpClient client;
     private final int timeoutSeconds;
     private final URI mcpUri;
+    private final URI plainTextUri;
     private final URI healthUri;
     private final String authToken;
     private final AtomicLong authenticationRequestSequence = new AtomicLong();
@@ -114,10 +115,17 @@ public final class Backend
      */
     private final class SessionState
     {
+        /** The endpoint the session is opened on: every request under it, its DELETE too, goes there. */
+        private final DeliveryMode mode;
         private boolean open;
         private String id;
         private boolean handshaking;
         private boolean closed;
+
+        SessionState(DeliveryMode mode)
+        {
+            this.mode = mode;
+        }
 
         /**
          * Returns the session, performing the handshake first when there is none.
@@ -152,7 +160,7 @@ public final class Backend
             boolean published = false;
             try
             {
-                issued = handshake();
+                issued = handshake(mode);
                 synchronized (this)
                 {
                     if (!closed)
@@ -176,7 +184,7 @@ public final class Backend
                 // Closed while the handshake ran: nobody will hold this id, and no call went out on it.
                 if (issued != null)
                 {
-                    deleteBackendSession(issued, false);
+                    deleteBackendSession(issued, mode, false);
                 }
                 throw new ClientSessionClosedException();
             }
@@ -214,6 +222,12 @@ public final class Backend
          * @return the backend session id it held, for its one caller to delete on the backend; {@code null} when
          *         it held none
          */
+        /** @return the endpoint the session is opened on */
+        DeliveryMode mode()
+        {
+            return mode;
+        }
+
         synchronized String close()
         {
             closed = true;
@@ -230,14 +244,20 @@ public final class Backend
     }
 
     /** The session of the proxy's own traffic: discovery, {@code tools/list}, the fan-out. Never closed. */
-    private final SessionState shared = new SessionState();
+    private final SessionState shared = new SessionState(DeliveryMode.STRUCTURED);
 
     /**
-     * The backend sessions of the proxy's clients, by the client's proxy session id. A client's routed
+     * The backend sessions of the proxy's clients, by the client's proxy session id and endpoint. A client's routed
      * requests go out under its own backend session, so a request id - which only its client keeps unique -
-     * is unique on the backend too, and a cancellation can only reach that client's calls.
+     * is unique on the backend too, and a cancellation can only reach that client's calls. The endpoint is part of
+     * the key: a session of one endpoint is never used for a request of the other.
      */
-    private final ConcurrentHashMap<String, ClientSession> clientSessions = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<ClientKey, ClientSession> clientSessions = new ConcurrentHashMap<>();
+
+    /** Whose a client's backend session is: its proxy session, on one endpoint. */
+    private record ClientKey(String session, DeliveryMode mode)
+    {
+    }
 
     /**
      * The proxy client a forwarded request belongs to.
@@ -245,9 +265,20 @@ public final class Backend
      * @param session the client's proxy session id
      * @param open whether that proxy session is still open; once it answers {@code false} it never answers
      *            {@code true} again
+     * @param mode the endpoint the client's session is open on: its backend session is opened on the same one
      */
-    record Client(String session, java.util.function.BooleanSupplier open)
+    record Client(String session, java.util.function.BooleanSupplier open, DeliveryMode mode)
     {
+        /** A client of the {@code /mcp} endpoint. */
+        Client(String session, java.util.function.BooleanSupplier open)
+        {
+            this(session, open, DeliveryMode.STRUCTURED);
+        }
+
+        private ClientKey key()
+        {
+            return new ClientKey(session, mode);
+        }
     }
 
     /**
@@ -652,7 +683,8 @@ public final class Backend
         this.stopMark = stopMark;
         this.client = client;
         this.timeoutSeconds = timeoutSeconds;
-        this.mcpUri = URI.create("http://127.0.0.1:" + port + "/mcp"); //$NON-NLS-1$ //$NON-NLS-2$
+        this.mcpUri = URI.create("http://127.0.0.1:" + port + DeliveryMode.STRUCTURED.path()); //$NON-NLS-1$
+        this.plainTextUri = URI.create("http://127.0.0.1:" + port + DeliveryMode.PLAIN_TEXT.path()); //$NON-NLS-1$
         this.healthUri = URI.create("http://127.0.0.1:" + port + "/health"); //$NON-NLS-1$ //$NON-NLS-2$
         this.authToken = authToken;
         this.calls = DaemonThreads.pool(MAX_CALLS, new LinkedBlockingQueue<>(MAX_CALLS), ProxyServer.IDLE_THREAD_SECONDS,
@@ -798,7 +830,7 @@ public final class Backend
         while (true)
         {
             ClientSession session =
-                clientSessions.computeIfAbsent(client.session(), key -> new ClientSession(new SessionState()));
+                clientSessions.computeIfAbsent(client.key(), key -> new ClientSession(new SessionState(key.mode())));
             synchronized (session)
             {
                 if (!session.state.isClosed())
@@ -809,17 +841,17 @@ public final class Backend
                     break;
                 }
             }
-            clientSessions.remove(client.session(), session);
+            clientSessions.remove(client.key(), session);
         }
         // Asked only now that the session is in the map: a proxy session closed before this point is seen here,
         // and one closed after it finds the session there (closeClientSession) - neither order leaves one behind.
         if (!client.open().getAsBoolean())
         {
             releaseClientSession(acquired);
-            closeClientSession(client.session());
+            closeClientSession(client.session(), client.mode());
             throw new ClientSessionClosedException();
         }
-        while (clientSessions.size() > maxClientSessions && evictIdleClientSession(client.session()))
+        while (clientSessions.size() > maxClientSessions && evictIdleClientSession(client.key()))
         {
             // each round detaches one idle session
         }
@@ -847,7 +879,20 @@ public final class Backend
      */
     CompletableFuture<Void> closeClientSession(String client)
     {
-        ClientSession session = client == null ? null : clientSessions.remove(client);
+        return CompletableFuture.allOf(closeClientSession(client, DeliveryMode.STRUCTURED),
+            closeClientSession(client, DeliveryMode.PLAIN_TEXT));
+    }
+
+    /**
+     * As {@link #closeClientSession(String)}, for the client's backend session on one endpoint only.
+     *
+     * @param client the client's proxy session id
+     * @param mode the endpoint its proxy session is open on
+     * @return completes once the backend has the DELETE; at once when this client held no session there
+     */
+    CompletableFuture<Void> closeClientSession(String client, DeliveryMode mode)
+    {
+        ClientSession session = client == null ? null : clientSessions.remove(new ClientKey(client, mode));
         if (session == null)
         {
             return CompletableFuture.completedFuture(null);
@@ -857,17 +902,18 @@ public final class Backend
         {
             held = session.state.close();
         }
-        return deleteHeld(held, true);
+        return deleteHeld(held, mode, true);
     }
 
     /**
      * Deletes on the backend the id a client session held when it was closed, if it held one.
      *
+     * @param mode the endpoint the session was opened on
      * @param callsMayWait whether a call of that session may still wait in EDT's queue
      */
-    private CompletableFuture<Void> deleteHeld(String held, boolean callsMayWait)
+    private CompletableFuture<Void> deleteHeld(String held, DeliveryMode mode, boolean callsMayWait)
     {
-        return held == null ? CompletableFuture.completedFuture(null) : deleteBackendSession(held, callsMayWait);
+        return held == null ? CompletableFuture.completedFuture(null) : deleteBackendSession(held, mode, callsMayWait);
     }
 
     /** @return the milliseconds since {@code nanoTime} */
@@ -882,9 +928,9 @@ public final class Backend
      *
      * @return false when no idle session could be detached
      */
-    private boolean evictIdleClientSession(String keep)
+    private boolean evictIdleClientSession(ClientKey keep)
     {
-        String oldest = null;
+        ClientKey oldest = null;
         ClientSession victim = null;
         long oldestUse = Long.MAX_VALUE;
         for (var entry : clientSessions.entrySet())
@@ -918,7 +964,7 @@ public final class Backend
             held = victim.state.close();
         }
         // Idle: no call of it waits anywhere.
-        deleteHeld(held, false);
+        deleteHeld(held, oldest.mode(), false);
         return true;
     }
 
@@ -979,15 +1025,16 @@ public final class Backend
      * attempt is made. A proxy that stops sends none further.
      *
      * @param id the backend session id
+     * @param mode the endpoint that issued it: only that endpoint knows it
      * @param callsMayWait whether a call of the session may still wait in EDT's queue
      * @return completes when the backend answered the DELETE, or when the proxy gave it up
      */
-    private CompletableFuture<Void> deleteBackendSession(String id, boolean callsMayWait)
+    private CompletableFuture<Void> deleteBackendSession(String id, DeliveryMode mode, boolean callsMayWait)
     {
         CompletableFuture<Void> deleted = new CompletableFuture<>();
         deletesUnderWay.incrementAndGet();
         deleted.whenComplete((result, failure) -> deletesUnderWay.decrementAndGet());
-        sendDelete(id, deleted, callsMayWait ? System.nanoTime() : NO_RETRY);
+        sendDelete(id, mode, deleted, callsMayWait ? System.nanoTime() : NO_RETRY);
         return deleted;
     }
 
@@ -1006,7 +1053,7 @@ public final class Backend
     /**
      * @param firstAttempt {@link System#nanoTime()} of the first attempt, or {@link #NO_RETRY}
      */
-    private void sendDelete(String id, CompletableFuture<Void> deleted, long firstAttempt)
+    private void sendDelete(String id, DeliveryMode mode, CompletableFuture<Void> deleted, long firstAttempt)
     {
         boolean send;
         synchronized (deleteDecision)
@@ -1023,7 +1070,7 @@ public final class Backend
             return;
         }
         long attempt = System.nanoTime();
-        HttpRequest.Builder delete = HttpRequest.newBuilder(mcpUri)
+        HttpRequest.Builder delete = HttpRequest.newBuilder(endpoint(mode))
             .timeout(Duration.ofMillis(deleteAttemptMillis))
             .header(HEADER_PROTOCOL_VERSION, PROTOCOL_VERSION)
             .header(McpWire.HEADER_SESSION_ID, id)
@@ -1041,7 +1088,7 @@ public final class Backend
                         // not turn into a loop.
                         long pause = Math.max(0, deleteAttemptMillis - millisSince(attempt));
                         CompletableFuture.delayedExecutor(pause, TimeUnit.MILLISECONDS, Runnable::run)
-                            .execute(() -> sendDelete(id, deleted, firstAttempt));
+                            .execute(() -> sendDelete(id, mode, deleted, firstAttempt));
                         return;
                     }
                     LOG.info("The " + label(port) + " did not take the DELETE of a closed client's session within " //$NON-NLS-1$ //$NON-NLS-2$
@@ -1079,9 +1126,9 @@ public final class Backend
      *
      * @return the issued session id, or {@code null} for a session-less backend
      */
-    private String handshake() throws IOException, InterruptedException
+    private String handshake(DeliveryMode mode) throws IOException, InterruptedException
     {
-        HttpRequest initialize = newPostRequest(
+        HttpRequest initialize = newPostRequest(mode,
             buildJsonRpcRequest(McpWire.METHOD_INITIALIZE, McpRequests.initializeParams(CLIENT_NAME)), null,
             HANDSHAKE_TIMEOUT_SECONDS);
         HttpResponse<InputStream> response = sendMcpRequest(initialize, () -> InterruptibleBody.bounded(HANDSHAKE_TIMEOUT_SECONDS));
@@ -1117,7 +1164,7 @@ public final class Backend
             }
 
             String initialized = Json.compact(McpRequests.initializedNotification());
-            sendMcpRequest(newPostRequest(initialized, issued, HANDSHAKE_TIMEOUT_SECONDS),
+            sendMcpRequest(newPostRequest(mode, initialized, issued, HANDSHAKE_TIMEOUT_SECONDS),
                 HttpResponse.BodyHandlers::discarding);
             completed = true;
             return issued;
@@ -1128,13 +1175,14 @@ public final class Backend
             {
                 // Nobody will hold this id: close it now rather than leave it counting toward the backend's cap. No
                 // call went out on it, so one attempt does.
-                deleteBackendSession(issued, false);
+                deleteBackendSession(issued, mode, false);
             }
         }
     }
 
     /**
-     * Forwards a raw JSON-RPC request body to the backend's {@code /mcp} endpoint - the routed pass-through. On
+     * Forwards a raw JSON-RPC request body to the backend's endpoint of the client's {@link DeliveryMode} - the
+     * routed pass-through. On
      * HTTP 404 (the backend no longer knows the session, e.g. it was restarted) the session is re-established ONCE
      * (via {@link SessionState#invalidateIfCurrent}, a compare-and-invalidate so a concurrent caller's freshly
      * re-established session is not wiped out) and the request retried; a second 404 is returned to the caller
@@ -1357,7 +1405,18 @@ public final class Backend
      */
     void sendNotification(String rawBody, String session) throws IOException, InterruptedException
     {
-        sendMcpRequest(newPostRequest(rawBody, session, HANDSHAKE_TIMEOUT_SECONDS), HttpResponse.BodyHandlers::discarding);
+        sendNotification(rawBody, session, DeliveryMode.STRUCTURED);
+    }
+
+    /**
+     * As {@link #sendNotification(String, String)}, to the endpoint that issued the session.
+     *
+     * @param mode the endpoint the session was opened on
+     */
+    void sendNotification(String rawBody, String session, DeliveryMode mode) throws IOException, InterruptedException
+    {
+        sendMcpRequest(newPostRequest(mode, rawBody, session, HANDSHAKE_TIMEOUT_SECONDS),
+            HttpResponse.BodyHandlers::discarding);
     }
 
     private HttpResponse<InputStream> sendWithStaleSessionRetry(String rawBody, String acceptHeader,
@@ -1399,7 +1458,7 @@ public final class Backend
             // Nor does a proxy that stops: a session it opens now, it would never close.
             stopBeforeSend();
             String session = state.ensure();
-            if (workspacePath != null && !verifyWorkspace(session, workspacePath))
+            if (workspacePath != null && !verifyWorkspace(session, state.mode(), workspacePath))
             {
                 state.invalidateIfCurrent(session);
                 continue;
@@ -1416,7 +1475,8 @@ public final class Backend
                 dispatch.sending(session);
             }
             HttpResponse<InputStream> response =
-                dispatch(newPostRequest(rawBody, session, requestTimeoutSeconds, accept), requestTimeoutSeconds, sequence);
+                dispatch(newPostRequest(state.mode(), rawBody, session, requestTimeoutSeconds, accept), requestTimeoutSeconds,
+                    sequence);
             if (attempt == 0 && isStaleSession(response, session))
             {
                 closeQuietly(response.body());
@@ -1483,7 +1543,8 @@ public final class Backend
         return response.statusCode() == 404 || (response.statusCode() == 400 && session == null);
     }
 
-    private boolean verifyWorkspace(String session, String expected) throws IOException, InterruptedException
+    private boolean verifyWorkspace(String session, DeliveryMode mode, String expected)
+        throws IOException, InterruptedException
     {
         if (session == null)
         {
@@ -1498,7 +1559,7 @@ public final class Backend
         HttpResponse<InputStream> response;
         try
         {
-            response = sendMcpRequest(newPostRequest(listingRequest(id), session, workspaceCheckSeconds),
+            response = sendMcpRequest(newPostRequest(mode, listingRequest(id), session, workspaceCheckSeconds),
                 () -> InterruptibleBody.bounded(workspaceCheckSeconds));
         }
         catch (java.net.http.HttpTimeoutException | InterruptedException e)
@@ -1506,7 +1567,7 @@ public final class Backend
             // Given up on once sent: its wait is over, or the proxy stops. One that never connected was not sent.
             if (!(e instanceof java.net.http.HttpConnectTimeoutException))
             {
-                abandonListing(id, session);
+                abandonListing(id, session, mode);
             }
             throw e;
         }
@@ -1715,7 +1776,7 @@ public final class Backend
             // that EDT may be gone, and one that still queues the listing ends it at its own queue wait (MAX_CALLS).
             if (sent.sent && !e.connectionBroke())
             {
-                abandonListing(id, sent.session);
+                abandonListing(id, sent.session, DeliveryMode.STRUCTURED);
             }
             throw e;
         }
@@ -1753,10 +1814,11 @@ public final class Backend
      * @param id the id the proxy gave the listing
      * @param session the backend session it went out under; {@code null} for a session-less backend, which cannot
      *            tell whose request a cancellation names: nothing is sent there
+     * @param mode the endpoint the session was opened on
      */
-    private void abandonListing(String id, String session)
+    private void abandonListing(String id, String session, DeliveryMode mode)
     {
-        if (session != null && !cancelLater(Json.compact(McpRequests.cancellation(id)), session, () -> true))
+        if (session != null && !cancelLater(Json.compact(McpRequests.cancellation(id)), session, mode, () -> true))
         {
             LOG.info("Too many notifications waiting for the " + label(port) //$NON-NLS-1$
                 + "; the cancellation of a project listing the proxy gave up on is dropped"); //$NON-NLS-1$
@@ -1770,10 +1832,12 @@ public final class Backend
      *
      * @param cancellation the {@code notifications/cancelled}
      * @param session the backend session the request went out under
+     * @param mode the endpoint the session was opened on
      * @param stillWanted read when it is about to be sent: false drops it
      * @return false when too many notifications wait for this backend: it is dropped
      */
-    boolean cancelLater(String cancellation, String session, java.util.function.BooleanSupplier stillWanted)
+    boolean cancelLater(String cancellation, String session, DeliveryMode mode,
+        java.util.function.BooleanSupplier stillWanted)
     {
         return notifyLater(() -> {
             if (!stillWanted.getAsBoolean())
@@ -1782,7 +1846,7 @@ public final class Backend
             }
             try
             {
-                sendNotification(cancellation, session);
+                sendNotification(cancellation, session, mode);
             }
             catch (IOException e)
             {
@@ -1951,15 +2015,16 @@ public final class Backend
     }
 
     /** Builds a POST request with the default {@code Accept} header (the session handshake). */
-    private HttpRequest newPostRequest(String body, String session, int requestTimeoutSeconds)
+    private HttpRequest newPostRequest(DeliveryMode mode, String body, String session, int requestTimeoutSeconds)
     {
-        return newPostRequest(body, session, requestTimeoutSeconds, ACCEPT_JSON_AND_SSE);
+        return newPostRequest(mode, body, session, requestTimeoutSeconds, ACCEPT_JSON_AND_SSE);
     }
 
     /** Builds a POST request with an explicit {@code Accept} header (the routed pass-through). */
-    private HttpRequest newPostRequest(String body, String session, int requestTimeoutSeconds, String acceptHeader)
+    private HttpRequest newPostRequest(DeliveryMode mode, String body, String session, int requestTimeoutSeconds,
+        String acceptHeader)
     {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(mcpUri)
+        HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint(mode))
             .timeout(Duration.ofSeconds(requestTimeoutSeconds))
             .header(McpWire.HEADER_CONTENT_TYPE, McpWire.APPLICATION_JSON_UTF8)
             .header(McpWire.HEADER_ACCEPT, acceptHeader)
@@ -1970,6 +2035,12 @@ public final class Backend
             builder.header(McpWire.HEADER_SESSION_ID, session);
         }
         return BearerAuthentication.addHeader(builder, authToken).build();
+    }
+
+    /** @return this EDT's endpoint of a delivery mode */
+    private URI endpoint(DeliveryMode mode)
+    {
+        return mode.plainText() ? plainTextUri : mcpUri;
     }
 
     static void closeQuietly(InputStream in)
