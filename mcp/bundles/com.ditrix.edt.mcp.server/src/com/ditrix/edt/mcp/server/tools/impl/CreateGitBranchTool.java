@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.jgit.api.CheckoutResult;
@@ -348,7 +349,7 @@ public class CreateGitBranchTool implements IMcpTool
         String projectName = made.project().getName();
         GitCheckoutJobs.Call call = jobCall(projectName, made.branch(), made.startPoint(), made.applicationId());
         String notCheckedOut = notCheckedOutError(made.branch(), made.startPoint(), made.applicationId(),
-            "the job budget ran out while its checkout waited for the branch-binding lock"); //$NON-NLS-1$
+            "the job budget ran out before its checkout was scheduled"); //$NON-NLS-1$
         return GitCheckoutJobs.run(GitCheckoutJobs.admission(call, notCheckedOut), call,
             SwitchGitBranchTool.refreshingStage(made.branch()), waitSeconds,
             steps -> runJob(made, steps),
@@ -368,7 +369,7 @@ public class CreateGitBranchTool implements IMcpTool
                 + "lock (up to " + BranchBindingLock.WAIT_SECONDS + " s); until the checkout is scheduled the working " //$NON-NLS-1$ //$NON-NLS-2$
                 + "tree is untouched.", //$NON-NLS-1$
             notCheckedOutError(branch, startPoint, applicationId,
-                "its job was cancelled while the checkout waited for the branch-binding lock"), //$NON-NLS-1$
+                "its job was cancelled before its checkout was scheduled"), //$NON-NLS-1$
             BRANCH + branch + "' was created from '" + startPoint + "', but the job checking it out is no longer " //$NON-NLS-1$ //$NON-NLS-2$
                 + "available. " + McpConstants.OUTCOME_UNKNOWN_NO_TOOL + " " + GitCheckoutJobs.WHAT_TO_CHECK //$NON-NLS-1$ //$NON-NLS-2$
                 + " The branch does NOT need to be created again.", //$NON-NLS-1$
@@ -399,6 +400,29 @@ public class CreateGitBranchTool implements IMcpTool
         return error != null && error.isJsonPrimitive() ? error.getAsString() : errorJson;
     }
 
+    /**
+     * The job's answer once the attach may write a binding: a checkout that never ran left the job uncommitted, so it
+     * commits here first and {@code cancel_job} cannot win during the write. Package-visible for tests.
+     *
+     * @return the answer, or {@code null} when {@code cancel_job} or the budget won (the registry has answered)
+     */
+    static String finishCommitted(boolean attaches, GitCheckoutJobs.Steps steps, String attaching,
+        Supplier<String> finish)
+    {
+        if (attaches && !steps.beforeWrite(attaching))
+        {
+            return null;
+        }
+        return finish.get();
+    }
+
+    private static String attachingStage(Created made)
+    {
+        return "The checkout step ended; attaching application '" + made.applicationId() //$NON-NLS-1$
+            + "' to branch '" + made.branch() + "' (it waits for the branch-binding lock up to " //$NON-NLS-1$ //$NON-NLS-2$
+            + BranchBindingLock.WAIT_SECONDS + " s)."; //$NON-NLS-1$
+    }
+
     /** The job's work: the repository is resolved again on the job's own thread and closed by it. */
     private static String runJob(Created made, GitCheckoutJobs.Steps steps)
     {
@@ -409,7 +433,8 @@ public class CreateGitBranchTool implements IMcpTool
             warnings.add(CHECKOUT_OF_NEW_BRANCH + made.branch() + "' was skipped: the repository could not " //$NON-NLS-1$
                 + "be resolved again (" + errorText(resolution.errorJson()) //$NON-NLS-1$
                 + "); check it out with switch_git_branch."); //$NON-NLS-1$
-            return finish(made, null, false, warnings);
+            return finishCommitted(made.attaches(), steps, attachingStage(made),
+                () -> finish(made, null, false, warnings));
         }
         try
         {
@@ -425,13 +450,9 @@ public class CreateGitBranchTool implements IMcpTool
                 return notCheckedOutError(made.branch(), made.startPoint(), made.applicationId(),
                     "its job was interrupted while the checkout waited for the branch-binding lock"); //$NON-NLS-1$
             }
-            if (made.attaches())
-            {
-                steps.reached("The checkout step ended; attaching application '" + made.applicationId() //$NON-NLS-1$
-                    + "' to branch '" + made.branch() + "' (it waits for the branch-binding lock up to " //$NON-NLS-1$ //$NON-NLS-2$
-                    + BranchBindingLock.WAIT_SECONDS + " s)."); //$NON-NLS-1$
-            }
-            return finish(made, resolution.repository(), state == CheckoutState.CHECKED_OUT, warnings);
+            Repository repo = resolution.repository();
+            return finishCommitted(made.attaches(), steps, attachingStage(made),
+                () -> finish(made, repo, state == CheckoutState.CHECKED_OUT, warnings));
         }
         catch (RuntimeException e) // NOSONAR unattended-safety: no exception may escape the job
         {

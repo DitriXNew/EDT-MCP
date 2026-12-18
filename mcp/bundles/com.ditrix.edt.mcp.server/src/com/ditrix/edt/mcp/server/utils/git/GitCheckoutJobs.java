@@ -123,6 +123,23 @@ public final class GitCheckoutJobs
             return true;
         }
 
+        /**
+         * Commits the job before a binding write that no scheduled checkout committed (the lock was busy, the
+         * repository was not resolved), in one step with {@code cancel_job} and the budget, then records the stage.
+         *
+         * @param state what runs now
+         * @return {@code false} when one of them won: nothing may be written
+         */
+        public boolean beforeWrite(String state)
+        {
+            if (!committed && !progress.tryCommit())
+            {
+                return false;
+            }
+            reached(state);
+            return true;
+        }
+
         /** @return whether the checkout was scheduled: from then on the working tree may have changed */
         public boolean committed()
         {
