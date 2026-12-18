@@ -72,7 +72,7 @@ public class ReadMethodSourceUndelimitedTest
     {
         assertTrue(message, message.contains("Method 'Target' in " + PATH //$NON-NLS-1$
             + " is declared in saved source at line 5, but its bounds cannot be read")); //$NON-NLS-1$
-        assertTrue(message, message.contains(" at line 6 ('" + lines.get(5) + "')")); //$NON-NLS-1$ //$NON-NLS-2$
+        BslMethodRecoveryTest.assertQuotesNoSource(message);
         assertFalse(message, message.contains("lines 5-8")); //$NON-NLS-1$
         assertFalse(message, message.contains("\tB = 1;")); //$NON-NLS-1$
     }

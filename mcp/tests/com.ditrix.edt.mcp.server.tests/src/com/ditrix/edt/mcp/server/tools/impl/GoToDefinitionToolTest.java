@@ -147,7 +147,7 @@ public class GoToDefinitionToolTest
                 String message = error.get("error").getAsString();
                 assertTrue(message, message.startsWith("Method 'Target' in " + path
                     + " is declared in saved source at line 5, but its bounds cannot be read"));
-                assertTrue(message, message.contains(" at line 6 ('" + lines.get(5) + "')"));
+                com.ditrix.edt.mcp.server.utils.BslMethodRecoveryTest.assertQuotesNoSource(message);
                 assertFalse(message, message.contains("endLine"));
             }
         }

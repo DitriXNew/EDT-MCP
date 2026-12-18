@@ -548,7 +548,9 @@ def test_a_dropped_method_the_text_cannot_delimit_is_refused_without_borrowed_bo
         message = assert_error(single, "a dropped method whose terminator shares a line")
         assert_error_quality(message, names=["Цель", OVERLAP_PATH], suggests=["To read it", "syntax error"])
         assert_contains(message, "is declared in saved source at line 5, but its bounds cannot be read")
-        assert_contains(message, " at line 6 ('КонецПроцедуры Процедура Другая()')")
+        assert_contains(message, " at line 6, which a line scan cannot delimit.")
+        assert_not_contains(message, "СекретныйЛитерал42")
+        assert_not_contains(message, "СекретныйКомментарий42")
         assert_not_contains(message, "Б = 1;")
 
         multi = call("read_method_source", {**args, "methodNames": ["Сломанная", "Цель"]})
@@ -557,6 +559,7 @@ def test_a_dropped_method_the_text_cannot_delimit_is_refused_without_borrowed_bo
         assert_contains(multi.text, "### Сломанная\n")
         assert_contains(multi.text, "> Method 'Цель' in " + OVERLAP_PATH + " is declared in saved source at line 5")
         assert_not_contains(multi.text, "### Цель")
+        assert_not_contains(multi.text, "СекретныйЛитерал42")
     assert_no_diff("restored the original Calc module after reading an undelimited method")
 
 

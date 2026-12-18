@@ -109,7 +109,7 @@ public class GetModuleStructureToolTest
             assertTrue(result, result.contains("| Procedure | Target _(recovered from text, end line unknown)_ | - | - | 5-? | - |"));
             assertFalse(result, result.contains("5-8"));
             assertTrue(result, result.contains("Methods recovered from text have no end line: the module has "));
-            assertTrue(result, result.contains(" at line 6 ('" + source.get(5) + "'), which a line scan cannot delimit. To read it, "));
+            com.ditrix.edt.mcp.server.utils.BslMethodRecoveryTest.assertQuotesNoSource(result);
         }
     }
 

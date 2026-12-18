@@ -104,13 +104,13 @@ def test_overlapping_preprocessors_report_incomplete_structure_and_recover_metho
 
 
 # A stray terminator makes EDT drop Цель; its own terminator shares line 6 with Другая's declaration, so a line
-# scan would pair Цель with Другая's terminator on line 8.
+# scan would pair Цель with Другая's terminator on line 8. No diagnostic may quote line 6's literal or comment.
 UNDELIMITED_SOURCE = ("Процедура Сломанная()\n"
                       "\tА = 1;\n"
                       "КонецПроцедуры\n"
                       "КонецПроцедуры\n"
                       "Процедура Цель()\n"
-                      "КонецПроцедуры Процедура Другая()\n"
+                      "КонецПроцедуры Процедура Другая(П = \"СекретныйЛитерал42\") // СекретныйКомментарий42\n"
                       "\tБ = 1;\n"
                       "КонецПроцедуры\n")
 
@@ -125,7 +125,9 @@ def test_a_recovered_method_the_text_cannot_delimit_has_no_borrowed_end():
         assert_contains(result.text, "| Procedure | Цель _(recovered from text, end line unknown)_ | - | - | 5-? | - |")
         assert_not_contains(result.text, "5-8")
         assert_contains(result.text, "Methods recovered from text have no end line: the module has ")
-        assert_contains(result.text, " at line 6 ('КонецПроцедуры Процедура Другая()'), which a line scan cannot delimit.")
+        assert_contains(result.text, " at line 6, which a line scan cannot delimit.")
+        assert_not_contains(result.text, "СекретныйЛитерал42")
+        assert_not_contains(result.text, "СекретныйКомментарий42")
     assert_no_diff("restored the original Calc module after reading an undelimited structure")
 
 

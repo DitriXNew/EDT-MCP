@@ -131,16 +131,18 @@ public final class BslMethodRecovery
                 + undelimited() + ", or fix the syntax error that keeps the method out of EDT's model."; //$NON-NLS-1$
         }
 
-        /** The layout that hides every span's bounds and its fix, as a clause; {@code null} when addressable. */
+        /**
+         * The layout that hides every span's bounds and its fix, as a clause; {@code null} when addressable. Quotes
+         * no source: the line may hold literals or comments of code the answer does not return.
+         */
         public String undelimited()
         {
             if (unaddressable == null)
             {
                 return null;
             }
-            return "the module has " + unaddressable.what + " at line " + (unaddressable.line + 1) + " ('" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + lines.get(unaddressable.line).trim() + "'), which a line scan cannot delimit. To read it, " //$NON-NLS-1$
-                + unaddressable.fix;
+            return "the module has " + unaddressable.what + " at line " + (unaddressable.line + 1) //$NON-NLS-1$ //$NON-NLS-2$
+                + ", which a line scan cannot delimit. To read it, " + unaddressable.fix; //$NON-NLS-1$
         }
 
         public boolean exported(MethodSpan span)

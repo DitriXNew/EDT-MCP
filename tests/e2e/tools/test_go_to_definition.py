@@ -116,6 +116,8 @@ def test_a_dropped_method_the_text_cannot_delimit_is_refused_without_borrowed_bo
         assert_error_quality(message, names=["Цель", CALC_MODULE_PATH], suggests=["To read it"])
         assert_contains(message, "is declared in saved source at line 5, but its bounds cannot be read")
         assert_not_contains(message, "endLine")
+        assert_not_contains(message, "СекретныйЛитерал42")
+        assert_not_contains(message, "СекретныйКомментарий42")
     assert_no_diff("restored the original Calc module after an undelimited definition lookup")
 
 

@@ -139,10 +139,25 @@ public class BslMethodRecoveryTest
 
     /**
      * A stray terminator makes EDT drop every later method; Target's own terminator shares line 6 with Other's
-     * declaration, so the line scan pairs Target with Other's terminator on line 8.
+     * declaration, so the line scan pairs Target with Other's terminator on line 8. Line 6 also carries a literal and
+     * a comment no diagnostic may quote ({@link #QUOTED_LITERAL}, {@link #QUOTED_COMMENT}).
      */
     public static final List<String> DROPPED_UNDELIMITED = List.of("Procedure Broken()", "\tA = 1;", "EndProcedure", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        "EndProcedure", "Procedure Target()", "EndProcedure Procedure Other()", "\tB = 1;", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        "EndProcedure", "Procedure Target()", //$NON-NLS-1$ //$NON-NLS-2$
+        "EndProcedure Procedure Other(P = \"SecretLiteral42\") // SecretComment42", "\tB = 1;", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    public static final String QUOTED_LITERAL = "SecretLiteral42"; //$NON-NLS-1$
+
+    public static final String QUOTED_COMMENT = "SecretComment42"; //$NON-NLS-1$
+
+    /** A diagnostic about {@link #DROPPED_UNDELIMITED} names line 6 and quotes nothing of it. */
+    public static void assertQuotesNoSource(String diagnostic)
+    {
+        assertTrue(diagnostic, diagnostic.contains(" at line 6, which a line scan cannot delimit. To read it, ")); //$NON-NLS-1$
+        assertFalse(diagnostic, diagnostic.contains(QUOTED_LITERAL));
+        assertFalse(diagnostic, diagnostic.contains(QUOTED_COMMENT));
+        assertFalse(diagnostic, diagnostic.contains("Procedure Other(")); //$NON-NLS-1$
+    }
 
     /** The precondition every consumer test relies on: EDT dropped Target and the raw scan borrows line 8. */
     public static void assertDroppedAndBorrowed(List<String> lines, com._1c.g5.v8.dt.bsl.model.Module module)
@@ -167,14 +182,14 @@ public class BslMethodRecoveryTest
             String unbounded = text.unbounded("tARGET", "Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
             assertTrue(unbounded, unbounded.startsWith("Method 'Target' in Module.bsl is declared in saved source at " //$NON-NLS-1$
                 + "line 5, but its bounds cannot be read: EDT's model does not provide it, and the module has ")); //$NON-NLS-1$
-            assertTrue(unbounded, unbounded.contains(" at line 6 ('" + lines.get(5) //$NON-NLS-1$
-                + "'), which a line scan cannot delimit. To read it, ")); //$NON-NLS-1$
+            assertQuotesNoSource(unbounded);
             assertTrue(unbounded, unbounded.endsWith(", or fix the syntax error that keeps the method out of EDT's model.")); //$NON-NLS-1$
             assertNull(text.unbounded("Missing", "Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
 
             String analysis = BslMethodRecovery.missingMethodInScan(module, "Module.bsl", "Target", text); //$NON-NLS-1$ //$NON-NLS-2$
             assertTrue(analysis, analysis.startsWith(unbounded + "\n\n**Available methods**")); //$NON-NLS-1$
             assertFalse(analysis, analysis.contains("5-8")); //$NON-NLS-1$
+            assertQuotesNoSource(analysis);
             assertFalse(analysis, analysis.contains("not found")); //$NON-NLS-1$
         }
     }
