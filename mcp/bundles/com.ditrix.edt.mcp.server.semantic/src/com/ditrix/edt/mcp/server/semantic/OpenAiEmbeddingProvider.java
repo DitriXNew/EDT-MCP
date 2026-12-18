@@ -164,24 +164,21 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
                     inFlight.put(index, start(index, texts.subList(index * batch, Math.min(texts.size(), (index + 1) * batch)), completed));
                 }
                 var call = completed.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS);
-                if (call == null) { expire(inFlight.values()); continue; }
-                inFlight.remove(call.index);
-                var outcome = outcome(call);
-                var retry = outcome.retry();
-                if (retry == null) {
-                    vectors.set(call.index, outcome.vectors());
-                    done++;
-                    recordSuccess();
-                    continue;
+                if (call == null) {
+                    expire(inFlight.values());
+                } else {
+                    inFlight.remove(call.index);
+                    var outcome = outcome(call);
+                    if (outcome.retry() == null) {
+                        vectors.set(call.index, outcome.vectors());
+                        done++;
+                        recordSuccess();
+                    } else {
+                        long until = scheduleRetry(call, outcome.retry(), attempts);
+                        waiting.addFirst(call.index);
+                        resumeAt = resumeAt == 0 || until - resumeAt > 0 ? until : resumeAt;
+                    }
                 }
-                if (attempts[call.index] >= BULK_RETRIES || retry.retryAfter() > MAX_RETRY_AFTER_MILLIS) { throw retry.failure(); }
-                long pause = Math.max(Math.min(MAX_BACKOFF_MILLIS, 250L << attempts[call.index]), retry.retryAfter());
-                attempts[call.index]++;
-                if (retry.throttled()) { throttle(call.epoch); }
-                waiting.addFirst(call.index);
-                // Measured from the response, so failures of one window share a single pause.
-                long until = call.completedAt + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(pause);
-                resumeAt = resumeAt == 0 || until - resumeAt > 0 ? until : resumeAt;
             }
         } catch (InterruptedException e) {
             throw interrupted();
@@ -191,6 +188,16 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         var result = new ArrayList<float[]>(texts.size());
         for (var part : vectors) { result.addAll(part); }
         return result;
+    }
+
+    /** Counts the retry and returns when new requests may resume, or throws once the batch has no retries left. */
+    private long scheduleRetry(Call call, Retry retry, int[] attempts) throws IOException {
+        if (attempts[call.index] >= BULK_RETRIES || retry.retryAfter() > MAX_RETRY_AFTER_MILLIS) { throw retry.failure(); }
+        long pause = Math.max(Math.min(MAX_BACKOFF_MILLIS, 250L << attempts[call.index]), retry.retryAfter());
+        attempts[call.index]++;
+        if (retry.throttled()) { throttle(call.epoch); }
+        // Measured from the response, so failures of one window share a single pause.
+        return call.completedAt + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(pause);
     }
 
     private Call start(int index, List<String> texts, java.util.concurrent.BlockingQueue<Call> completed) throws IOException {

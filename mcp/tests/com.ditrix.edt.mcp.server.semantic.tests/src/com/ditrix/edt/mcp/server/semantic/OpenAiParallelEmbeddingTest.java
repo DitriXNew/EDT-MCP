@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.ditrix.edt.mcp.server.semantic;
+
+import static org.junit.Assert.*;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.After;
+import org.junit.Test;
+import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+public class OpenAiParallelEmbeddingTest {
+    static final ProviderDescriptor DESCRIPTOR = new ProviderDescriptor("test", "q:", "d:", "mean", 3, 2, "r", "");
+
+    interface Handler { void handle(List<String> input, HttpExchange exchange) throws IOException; }
+
+    /** A stub /v1/embeddings endpoint that tracks concurrent requests and records every request body in arrival order. */
+    static final class Stub implements AutoCloseable {
+        final HttpServer server;
+        final ExecutorService executor = Executors.newCachedThreadPool();
+        final AtomicInteger requests = new AtomicInteger();
+        final List<String> bodies = Collections.synchronizedList(new ArrayList<>());
+        final CountDownLatch release = new CountDownLatch(1);
+
+        Stub(Handler handler) throws IOException {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.setExecutor(executor);
+            server.createContext("/v1/embeddings", exchange -> {
+                try (exchange) {
+                    String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                    bodies.add(exchange.getRequestHeaders().getFirst("Authorization") + " " + body);
+                    requests.incrementAndGet();
+                    var input = new ArrayList<String>();
+                    for (var text : JsonParser.parseString(body).getAsJsonObject().getAsJsonArray("input")) {
+                        input.add(text.getAsString());
+                    }
+                    handler.handle(input, exchange);
+                }
+            });
+            server.start();
+        }
+        String url() { return "http://127.0.0.1:" + server.getAddress().getPort() + "/v1"; }
+        void await(CountDownLatch latch) {
+            try { latch.await(10, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
+        @Override public void close() { release.countDown(); server.stop(0); executor.shutdownNow(); }
+    }
+
+    /** Text "tK" embeds as [K, 1, 1]; rows come back in reverse index order to exercise the index mapping. */
+    static void ok(List<String> input, HttpExchange exchange) throws IOException {
+        var rows = new ArrayList<String>();
+        for (int i = input.size() - 1; i >= 0; i--) {
+            rows.add("{\"index\":" + i + ",\"embedding\":[" + input.get(i).substring(1) + ",1,1]}");
+        }
+        byte[] body = ("{\"data\":[" + String.join(",", rows) + "]}").getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(200, body.length);
+        exchange.getResponseBody().write(body);
+    }
+
+    static void status(HttpExchange exchange, int status, String retryAfter) throws IOException {
+        if (retryAfter != null) { exchange.getResponseHeaders().set("Retry-After", retryAfter); }
+        exchange.sendResponseHeaders(status, -1);
+    }
+
+    static List<String> texts(int count) {
+        var texts = new ArrayList<String>();
+        for (int i = 0; i < count; i++) { texts.add("t" + i); }
+        return texts;
+    }
+
+    /** Delegates to a real client, keeps every future it hands out and the most requests outstanding at once. */
+    static final class RecordingClient extends HttpClient {
+        final HttpClient delegate = HttpClient.newHttpClient();
+        final List<CompletableFuture<?>> futures = Collections.synchronizedList(new ArrayList<>());
+        final AtomicInteger maxInFlight = new AtomicInteger();
+        @Override public java.util.Optional<java.net.CookieHandler> cookieHandler() { return delegate.cookieHandler(); }
+        @Override public java.util.Optional<Duration> connectTimeout() { return delegate.connectTimeout(); }
+        @Override public Redirect followRedirects() { return delegate.followRedirects(); }
+        @Override public java.util.Optional<java.net.ProxySelector> proxy() { return delegate.proxy(); }
+        @Override public javax.net.ssl.SSLContext sslContext() { return delegate.sslContext(); }
+        @Override public javax.net.ssl.SSLParameters sslParameters() { return delegate.sslParameters(); }
+        @Override public java.util.Optional<java.net.Authenticator> authenticator() { return delegate.authenticator(); }
+        @Override public Version version() { return delegate.version(); }
+        @Override public java.util.Optional<java.util.concurrent.Executor> executor() { return delegate.executor(); }
+        @Override public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> handler)
+            throws IOException, InterruptedException { return delegate.send(request, handler); }
+        @Override public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<T> handler) {
+            var future = delegate.sendAsync(request, handler);
+            synchronized (futures) {
+                futures.add(future);
+                maxInFlight.accumulateAndGet((int) futures.stream().filter(f -> !f.isDone()).count(), Math::max);
+            }
+            return future;
+        }
+        @Override public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<T> handler,
+            HttpResponse.PushPromiseHandler<T> push) { return sendAsync(request, handler); }
+        // The client reports an aborted exchange as an exceptional completion.
+        long aborted() { synchronized (futures) { return futures.stream().filter(CompletableFuture::isCompletedExceptionally).count(); } }
+        boolean allDone() { synchronized (futures) { return futures.stream().allMatch(CompletableFuture::isDone); } }
+    }
+
+    private final List<AutoCloseable> resources = new ArrayList<>();
+    @After public void close() throws Exception { for (var resource : resources) { resource.close(); } }
+    private Stub stub(Handler handler) throws IOException { var stub = new Stub(handler); resources.add(stub); return stub; }
+
+    private static OpenAiEmbeddingProvider provider(Stub stub, int batch, HttpClient client, OpenAiEmbeddingProvider.Delay delay,
+        int parallelism) {
+        return new OpenAiEmbeddingProvider(DESCRIPTOR, stub.url(), "secret", batch, client, Duration.ofSeconds(20), false, delay, parallelism);
+    }
+
+    private static void assertOrdered(List<float[]> vectors, int count) {
+        assertEquals(count, vectors.size());
+        for (int i = 0; i < count; i++) { assertEquals("vector " + i, i, vectors.get(i)[0], 0f); }
+    }
+
+    @Test public void parallelRequestsOverlapUpToTheLimitAndKeepInputOrder() throws Exception {
+        var allArrived = new CountDownLatch(3);
+        var othersAnswered = new CountDownLatch(2);
+        var holder = new AtomicReference<Stub>();
+        var stub = stub((input, exchange) -> {
+            allArrived.countDown();
+            holder.get().await(allArrived);
+            // The first batch answers last, so completion order differs from input order.
+            if (input.contains("t0")) { holder.get().await(othersAnswered); }
+            ok(input, exchange);
+            othersAnswered.countDown();
+        });
+        holder.set(stub);
+        var client = new RecordingClient();
+        var provider = provider(stub, 2, client, millis -> fail("no backoff expected"), 3);
+        var vectors = provider.rawEmbed(texts(12));
+        assertOrdered(vectors, 12);
+        assertEquals(3, client.maxInFlight.get());
+        assertEquals(6, stub.requests.get());
+        assertEquals(3, provider.bulkFanOut());
+    }
+
+    @Test public void parallelismOneSendsTheSameRequestsInTheSameOrderAsBefore() throws Exception {
+        var stub = stub(OpenAiParallelEmbeddingTest::ok);
+        var legacy = new OpenAiEmbeddingProvider(DESCRIPTOR, stub.url(), "secret", 2, HttpClient.newHttpClient(),
+            Duration.ofSeconds(20), false, millis -> { });
+        assertOrdered(legacy.rawEmbed(texts(5)), 5);
+        var before = List.copyOf(stub.bodies);
+        stub.bodies.clear();
+        var client = new RecordingClient();
+        var one = provider(stub, 2, client, millis -> { }, 1);
+        assertOrdered(one.rawEmbed(texts(5)), 5);
+        assertEquals(3, before.size());
+        assertEquals(before, stub.bodies);
+        assertEquals(1, client.maxInFlight.get());
+        assertEquals(1, one.bulkFanOut());
+        assertFalse(one.status().contains("parallel"));
+    }
+
+    @Test public void queriesAndSingleBatchesDoNotUseTheBulkWindow() throws Exception {
+        var stub = stub(OpenAiParallelEmbeddingTest::ok);
+        var client = new RecordingClient();
+        var provider = provider(stub, 2, client, millis -> { }, 4);
+        var done = provider.beginQuery(Duration.ofSeconds(20));
+        try { assertOrdered(provider.rawEmbed(texts(5)), 5); }
+        finally { done.run(); }
+        assertEquals(1, client.maxInFlight.get());
+        assertEquals(3, stub.requests.get());
+        assertOrdered(provider.rawEmbed(texts(2)), 2);
+        assertEquals(4, stub.requests.get());
+        assertEquals(1, client.maxInFlight.get());
+    }
+
+    @Test public void failedBatchFailsTheCallAndCancelsTheRest() throws Exception {
+        var holder = new AtomicReference<Stub>();
+        var stub = stub((input, exchange) -> {
+            if (input.contains("t1")) { status(exchange, 400, null); return; }
+            holder.get().await(holder.get().release);
+            ok(input, exchange);
+        });
+        holder.set(stub);
+        var client = new RecordingClient();
+        var provider = provider(stub, 1, client, millis -> fail("a 400 is not retried"), 4);
+        var failure = assertThrows(IOException.class, () -> provider.rawEmbed(texts(8)));
+        assertEquals("Embedding endpoint HTTP 400", failure.getMessage());
+        // Four were in flight: the failed one answered, the other three were cancelled; nothing new was sent.
+        assertEquals(4, client.futures.size());
+        assertEquals(3, client.aborted());
+        assertTrue(client.allDone());
+        assertFalse(failure.getMessage().contains("secret"));
+    }
+
+    @Test public void retryAfterPausesNewRequestsAndThrottlingHalvesConcurrency() throws Exception {
+        var first = new AtomicBoolean(true);
+        var stub = stub((input, exchange) -> {
+            if (first.getAndSet(false)) { status(exchange, 429, "3"); return; }
+            ok(input, exchange);
+        });
+        var delays = Collections.synchronizedList(new ArrayList<Long>());
+        var limits = Collections.synchronizedList(new ArrayList<Integer>());
+        var self = new AtomicReference<OpenAiEmbeddingProvider>();
+        var provider = provider(stub, 1, HttpClient.newHttpClient(), millis -> {
+            delays.add(millis);
+            limits.add(self.get().concurrencyLimit());
+            assertTrue(self.get().status(), self.get().status().contains("reduced to 2"));
+        }, 4);
+        self.set(provider);
+        assertOrdered(provider.rawEmbed(texts(8)), 8);
+        assertEquals(1, delays.size());
+        assertTrue(delays.toString(), delays.get(0) > 2_000 && delays.get(0) <= 3_000);
+        assertEquals(List.of(2), limits);
+        assertEquals(9, stub.requests.get());
+    }
+
+    @Test public void retryAfterAsHttpDateIsHonoured() throws Exception {
+        var first = new AtomicBoolean(true);
+        var stub = stub((input, exchange) -> {
+            if (first.getAndSet(false)) {
+                status(exchange, 503, java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC).plusSeconds(3)
+                    .format(java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME));
+                return;
+            }
+            ok(input, exchange);
+        });
+        var delays = Collections.synchronizedList(new ArrayList<Long>());
+        var provider = provider(stub, 1, HttpClient.newHttpClient(), delays::add, 2);
+        assertOrdered(provider.rawEmbed(texts(4)), 4);
+        assertEquals(1, delays.size());
+        assertTrue(delays.toString(), delays.get(0) >= 1_000 && delays.get(0) <= 3_000);
+    }
+
+    @Test public void throttledConcurrencyRecoversAfterSuccesses() throws Exception {
+        var first = new AtomicBoolean(true);
+        var stub = stub((input, exchange) -> {
+            if (first.getAndSet(false)) { status(exchange, 429, null); return; }
+            ok(input, exchange);
+        });
+        var limits = Collections.synchronizedList(new ArrayList<Integer>());
+        var self = new AtomicReference<OpenAiEmbeddingProvider>();
+        var provider = provider(stub, 1, HttpClient.newHttpClient(), millis -> limits.add(self.get().concurrencyLimit()), 2);
+        self.set(provider);
+        assertOrdered(provider.rawEmbed(texts(4)), 4);
+        assertEquals(List.of(1), limits);
+        // The retried batch succeeds after the throttle: one success at limit 1 restores a slot.
+        assertEquals(2, provider.concurrencyLimit());
+        assertFalse(provider.status().contains("reduced"));
+    }
+
+    @Test public void retriesAreBoundedAndBackoffIsCapped() throws Exception {
+        var stub = stub((input, exchange) -> status(exchange, 503, null));
+        var delays = Collections.synchronizedList(new ArrayList<Long>());
+        var provider = provider(stub, 1, HttpClient.newHttpClient(), delays::add, 2);
+        var failure = assertThrows(IOException.class, () -> provider.rawEmbed(texts(2)));
+        assertEquals("Embedding endpoint HTTP 503", failure.getMessage());
+        assertFalse(delays.isEmpty());
+        assertTrue(delays.toString(), delays.stream().allMatch(d -> d <= OpenAiEmbeddingProvider.MAX_BACKOFF_MILLIS));
+        assertTrue(delays.toString(), delays.size() <= 2 * OpenAiEmbeddingProvider.BULK_RETRIES);
+        assertTrue(stub.requests.get() <= 2 * (OpenAiEmbeddingProvider.BULK_RETRIES + 1));
+    }
+
+    @Test public void oversizedRetryAfterFailsInsteadOfSleeping() throws Exception {
+        var stub = stub((input, exchange) -> status(exchange, 429, "120"));
+        var client = new RecordingClient();
+        var provider = provider(stub, 1, client, millis -> fail("must not sleep"), 2);
+        assertThrows(OpenAiEmbeddingProvider.RateLimited.class, () -> provider.rawEmbed(texts(4)));
+        assertTrue(client.futures.size() <= 2);
+        assertTrue(client.allDone());
+    }
+
+    @Test public void cancellationDuringBackoffStopsPromptly() throws Exception {
+        var stub = stub((input, exchange) -> status(exchange, 429, "30"));
+        var client = new RecordingClient();
+        var stopped = new AtomicBoolean();
+        var delays = Collections.synchronizedList(new ArrayList<Long>());
+        var provider = provider(stub, 1, client, millis -> { delays.add(millis); stopped.set(true); }, 2);
+        var done = provider.beginRun(stopped::get);
+        try {
+            assertThrows(EmbeddingProvider.Stopped.class, () -> provider.rawEmbed(texts(4)));
+        } finally { done.run(); }
+        assertFalse(Thread.interrupted());
+        // One 100 ms slice of the 30 s pause, then the stop: no retry was sent.
+        assertEquals(List.of(100L), delays);
+        assertTrue(client.futures.size() <= 2);
+        assertTrue(client.allDone());
+    }
+
+    @Test public void cancellationWhileRequestsAreInFlightCancelsThem() throws Exception {
+        var holder = new AtomicReference<Stub>();
+        var arrived = new CountDownLatch(2);
+        var stub = stub((input, exchange) -> {
+            arrived.countDown();
+            holder.get().await(holder.get().release);
+        });
+        holder.set(stub);
+        var client = new RecordingClient();
+        var stopped = new AtomicBoolean();
+        var provider = provider(stub, 1, client, millis -> { }, 2);
+        var executor = Executors.newSingleThreadExecutor();
+        resources.add(executor::shutdownNow);
+        var call = executor.submit(() -> {
+            var done = provider.beginRun(stopped::get);
+            try { return assertThrows(IOException.class, () -> provider.rawEmbed(texts(4))); }
+            finally { done.run(); }
+        });
+        assertTrue(arrived.await(10, TimeUnit.SECONDS));
+        stopped.set(true);
+        assertTrue(call.get(10, TimeUnit.SECONDS) instanceof EmbeddingProvider.Stopped);
+        assertEquals(2, client.futures.size());
+        assertEquals(2, client.aborted());
+    }
+
+    @Test public void remoteParallelismSettingFollowsThePrecedenceChain() {
+        assertEquals(1, SemanticSettings.from(Map.of()).remoteParallelism());
+        var env = Map.of("EDT_MCP_SEMANTIC_PROVIDER", "openai", "EDT_MCP_SEMANTIC_REMOTE_PARALLELISM", "2");
+        assertEquals(2, SemanticSettings.from(env, k -> null, Map.of(), 8).remoteParallelism());
+        var property = SemanticSettings.from(env, Map.of("edt.mcp.semantic.remoteParallelism", "3")::get, Map.of(), 8);
+        assertEquals(3, property.remoteParallelism());
+        assertTrue(property.status(), property.status().contains(
+            "Remote parallel requests: 3 (system property edt.mcp.semantic.remoteParallelism)"));
+        var preference = SemanticSettings.from(env, Map.of("edt.mcp.semantic.remoteParallelism", "3")::get,
+            Map.of("remoteParallelism", "5"), 8);
+        assertEquals(5, preference.remoteParallelism());
+        assertEquals("plugin preference remoteParallelism", preference.sources().get("EDT_MCP_SEMANTIC_REMOTE_PARALLELISM"));
+        for (String invalid : List.of("0", "33", "x")) {
+            var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_REMOTE_PARALLELISM", invalid), k -> null, Map.of(), 8);
+            assertEquals(1, settings.remoteParallelism());
+            assertTrue(settings.problems().toString(), settings.problems().stream()
+                .anyMatch(p -> p.contains("EDT_MCP_SEMANTIC_REMOTE_PARALLELISM") && p.contains("integer 1..32")));
+        }
+        assertFalse(SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_PROVIDER", "none")).status().contains("Remote parallel"));
+        assertTrue(SemanticPreferences.KEYS.contains(SemanticPreferences.REMOTE_PARALLELISM));
+        assertEquals("5", SemanticPreferencePage.hint(SemanticPreferences.REMOTE_PARALLELISM, preference));
+        assertThrows(IllegalArgumentException.class, () -> new OpenAiEmbeddingProvider(DESCRIPTOR, "http://127.0.0.1:1/v1", "",
+            2, HttpClient.newHttpClient(), Duration.ofSeconds(1), false, millis -> { }, 33));
+    }
+}
