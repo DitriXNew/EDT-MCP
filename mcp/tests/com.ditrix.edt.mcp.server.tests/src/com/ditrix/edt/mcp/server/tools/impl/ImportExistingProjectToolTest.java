@@ -215,7 +215,8 @@ public class ImportExistingProjectToolTest
         IProject existing = createWorkspaceProject(name);
         Path folder = project(name, EXTERNAL_NATURE, null);
         String message = assertRefused(run(folder.toString()), name, "already exists", "does not rename");
-        assertTrue(message, message.contains(existing.getLocation().toOSString()));
+        assertTrue(message, message.contains("in another folder"));
+        com.ditrix.edt.mcp.server.utils.LocationLeakAssert.assertNoProjectLocation(message, existing);
     }
 
     @Test
@@ -281,7 +282,7 @@ public class ImportExistingProjectToolTest
         Path innerFolder = folder.resolve("sub").resolve(inner);
         Files.createDirectories(innerFolder);
         createWorkspaceProjectAt(inner, innerFolder);
-        assertRefused(run(folder.toString()), "contains the workspace project '" + inner + "'");
+        assertRefused(run(folder.toString()), "contains the folder of the workspace project '" + inner + "'");
         assertTrue(registrar.folders.isEmpty());
     }
 

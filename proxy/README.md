@@ -364,8 +364,8 @@ only ever see the proxy's own `Mcp-Session-Id`.
 
 `list_projects` shows a **Workspace** column, and each project in its JSON response
 has `workspacePath` when the backend reports it. `router_status.backends` also carries
-the path, including for empty workspaces. Project `path` continues to mean the project
-location, which may be outside the workspace.
+the path, including for empty workspaces. Project rows name no project folder; the
+proxy drops the `path` an older plugin still reports.
 
 The proxy adds an optional `workspacePath` string to backend tool schemas in
 `tools/list`. Copy the path exactly from discovery; no path normalization or directory

@@ -57,7 +57,7 @@ public final class FanOut
     private static final String KEY_URI = "uri"; //$NON-NLS-1$
     private static final String KEY_MIME_TYPE = "mimeType"; //$NON-NLS-1$
     private static final String KEY_STATE = "state"; //$NON-NLS-1$
-    private static final String KEY_PATH = "path"; //$NON-NLS-1$
+    private static final String KEY_LEGACY_PROJECT_PATH = "path"; //$NON-NLS-1$
     private static final String KEY_OPEN = "open"; //$NON-NLS-1$
     private static final String KEY_EDT_PROJECT = "edtProject"; //$NON-NLS-1$
     private static final String KEY_NATURES = "natures"; //$NON-NLS-1$
@@ -346,8 +346,8 @@ public final class FanOut
             md.append("*No projects found.*\n"); //$NON-NLS-1$
             return md.toString();
         }
-        md.append("| Name | State | Path | Open | EDT Project | Natures | Workspace |\n"); //$NON-NLS-1$
-        md.append("|------|-------|------|------|-------------|--------|-----------|\n"); //$NON-NLS-1$
+        md.append("| Name | State | Open | EDT Project | Natures | Workspace |\n"); //$NON-NLS-1$
+        md.append("|------|-------|------|-------------|--------|-----------|\n"); //$NON-NLS-1$
         for (JsonElement element : projects)
         {
             if (!element.isJsonObject())
@@ -357,7 +357,6 @@ public final class FanOut
             JsonObject p = element.getAsJsonObject();
             md.append("| ").append(cell(Json.str(p, McpWire.KEY_NAME))) //$NON-NLS-1$
                 .append(" | ").append(cell(Json.str(p, KEY_STATE))) //$NON-NLS-1$
-                .append(" | ").append(cell(Json.str(p, KEY_PATH))) //$NON-NLS-1$
                 .append(" | ").append(boolCell(p, KEY_OPEN)) //$NON-NLS-1$
                 .append(" | ").append(edtCell(p)) //$NON-NLS-1$
                 .append(" | ").append(cell(Json.str(p, KEY_NATURES))) //$NON-NLS-1$
@@ -428,6 +427,8 @@ public final class FanOut
             if (copy.isJsonObject())
             {
                 JsonObject row = copy.getAsJsonObject();
+                // An older plugin still reports each project's folder; the merged list names none.
+                row.remove(KEY_LEGACY_PROJECT_PATH);
                 row.remove(WorkspaceRouting.WORKSPACE_PATH);
                 if (workspace != null)
                 {

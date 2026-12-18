@@ -9,6 +9,7 @@ from harness import (
     REPO_ROOT,
     _workspace_dir,
     assert_contains,
+    assert_names_no_location,
     assert_error,
     assert_error_quality,
     assert_no_diff,
@@ -30,7 +31,8 @@ def _assert_case_refusal(result, requested):
     # the refusal must not claim that both names share <workspace root>/<name>: they share no folder.
     # Eclipse refuses the case variant by its resource-tree rule, and the message says so.
     assert_contains(error, "one resource")
-    assert_contains(error.lower(), PROJECT_DIR.lower(), "the refusal names where the project really is")
+    assert_contains(error, "located outside the workspace folder", "the refusal says where the project lies")
+    assert_names_no_location(error, PROJECT_DIR, "the refusal names no project folder")
     workspace = _workspace_dir()
     assert workspace, "EDT workspace not found; set EDT_MCP_EDT_WORKSPACE to the -data directory"
     for name in (PROJECT, requested):

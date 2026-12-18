@@ -39,6 +39,8 @@ import org.junit.After;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
+import com.ditrix.edt.mcp.server.utils.LocationLeakAssert;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
@@ -204,7 +206,8 @@ public class CreateProjectToolTest
     {
         String schema = new CreateProjectTool().getOutputSchema();
         assertNotNull("outputSchema must not be null", schema); //$NON-NLS-1$
-        assertTrue(schema.contains("\"path\""));
+        assertTrue(schema.contains("\"placement\""));
+        assertFalse("no project folder in the answer", schema.contains("\"path\"")); //$NON-NLS-1$
         assertTrue("outputSchema must declare action", schema.contains("\"action\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("outputSchema must declare project", schema.contains("\"project\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("outputSchema must declare projectKind", schema.contains("\"projectKind\"")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -408,14 +411,49 @@ public class CreateProjectToolTest
         return JsonParser.parseString(result).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
     }
 
+    /** The created-project answer says where the folder lies by a word, never by its location. */
+    @Test
+    public void testCreatedProjectAnswerNamesPlacementNotFolder() throws Exception
+    {
+        NullProgressMonitor monitor = new NullProgressMonitor();
+        String insideName = uniqueName();
+        IProject inside = ResourcesPlugin.getWorkspace().getRoot().getProject(insideName);
+        Path folder = Files.createTempDirectory("nopath-create-"); //$NON-NLS-1$
+        directories.add(folder);
+        IProjectDescription description = ResourcesPlugin.getWorkspace().newProjectDescription(uniqueName());
+        description.setLocation(org.eclipse.core.runtime.Path.fromOSString(folder.resolve("P").toString())); //$NON-NLS-1$
+        IProject outside = ResourcesPlugin.getWorkspace().getRoot().getProject(description.getName());
+        try
+        {
+            inside.create(monitor);
+            outside.create(description, monitor);
+            String insideAnswer = CreateProjectTool.reportProject(ToolResult.success(), insideName, "done"); //$NON-NLS-1$
+            String outsideAnswer = CreateProjectTool.reportProject(ToolResult.success(), outside.getName(), "done"); //$NON-NLS-1$
+            assertEquals("workspace", JsonParser.parseString(insideAnswer).getAsJsonObject() //$NON-NLS-1$
+                .get("placement").getAsString()); //$NON-NLS-1$
+            assertEquals("external", JsonParser.parseString(outsideAnswer).getAsJsonObject() //$NON-NLS-1$
+                .get("placement").getAsString()); //$NON-NLS-1$
+            assertFalse(insideAnswer, insideAnswer.contains("\"path\"")); //$NON-NLS-1$
+            LocationLeakAssert.assertNoProjectLocation(insideAnswer, inside);
+            LocationLeakAssert.assertNoProjectLocation(outsideAnswer, outside);
+            assertTrue(outsideAnswer, outsideAnswer.contains("deleteExternalContent=true")); //$NON-NLS-1$
+        }
+        finally
+        {
+            inside.delete(true, true, monitor);
+            outside.delete(true, true, monitor);
+        }
+    }
+
     private static String refusalText(String projectName, Path directory)
     {
-        return "The directory " + directory + " of project '" + projectName + "' already exists on disk, " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNotNull(directory);
+        return "The workspace folder of project '" + projectName + "' already exists on disk, " //$NON-NLS-1$ //$NON-NLS-2$
             + "though the workspace has no project of that name"; //$NON-NLS-1$
     }
 
     @Test
-    public void testAnExistingDirectoryIsRefusedWithItsPathAndTheRecipe() throws IOException
+    public void testAnExistingDirectoryIsRefusedWithoutItsPathButWithTheRecipe() throws IOException
     {
         Path directory = Files.createTempDirectory("r7-747"); //$NON-NLS-1$
         directories.add(directory);
@@ -424,6 +462,7 @@ public class CreateProjectToolTest
 
         assertNotNull(refusal);
         assertTrue(refusal, refusal.startsWith(refusalText("Ext", directory))); //$NON-NLS-1$
+        LocationLeakAssert.assertNoLocation(refusal, directory.toString());
         assertTrue(refusal, refusal.contains("Nothing was created.")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("If a workspace project keeps its files there, delete it with " //$NON-NLS-1$
             + "delete_project and deleteContent=true; otherwise check what the directory holds and remove it. " //$NON-NLS-1$
@@ -487,6 +526,9 @@ public class CreateProjectToolTest
         String refusal = CreateProjectTool.takenProjectRefusal(name, null);
         assertNotNull("a directory with no workspace project behind it is refused", refusal); //$NON-NLS-1$
         assertTrue(refusal, errorOf(refusal).startsWith(refusalText(name, directory)));
+        LocationLeakAssert.assertNoLocation(refusal, directory.toString());
+        LocationLeakAssert.assertNoLocation(refusal,
+            ResourcesPlugin.getWorkspace().getRoot().getLocation().toOSString());
         assertNull("another name's directory is not this project's", //$NON-NLS-1$
             CreateProjectTool.takenProjectRefusal(name + "Other", null)); //$NON-NLS-1$
     }

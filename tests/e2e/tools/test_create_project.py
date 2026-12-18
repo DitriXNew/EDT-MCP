@@ -26,8 +26,8 @@ does not keep mapping by IDs - one an earlier create_project made - is mapped by
 adopt_metadata_object says so; it judges the COPY, which EDT links by ID only at adoption, so turning
 the root's flag on or off later moves no copy adopted before. And a create no longer waits out a 60 s
 lifecycle timeout: EDT starts the context inside create(), so the answer is 'ready' in seconds. The
-created projects' paths come from list_projects (the workspace differs per machine and CI runs on
-Linux), and every created project is removed in a finally block.
+created projects' folders are <workspace>/<name> (the workspace differs per machine and CI runs on
+Linux; no answer names a project folder), and every created project is removed in a finally block.
 """
 
 import os
@@ -46,11 +46,12 @@ from harness import (
     assert_error,
     assert_error_quality,
     assert_contains,
+    assert_names_no_location,
     assert_no_diff,
+    default_project_dir,
     read_disk,
     read_fixture_file,
     settle_or_fail,
-    split_markdown_row,
     wait_for_project_ready,
     e2e_test,
     PROJECT,
@@ -104,25 +105,11 @@ def _ensure_absent(name):
 
 
 def _project_dir(project):
-    """The project's directory as list_projects reports it (its Path column).
+    """The folder of a project created without a location: <workspace>/<name>.
 
-    Never derived from the fixture: EDT places a created project in ITS workspace, which differs per
-    machine, and CI runs on Linux."""
-    lp = call("list_projects", {})
-    assert_ok(lp, "list_projects for the created project's path")
-    columns = None
-    for line in (lp.text or "").splitlines():
-        cells = split_markdown_row(line)
-        if not cells:
-            continue
-        if columns is None:
-            lowered = [cell.lower() for cell in cells]
-            if "name" in lowered and "path" in lowered:
-                columns = (lowered.index("name"), lowered.index("path"))
-            continue
-        if len(cells) > max(columns) and cells[columns[0]] == project and cells[columns[1]]:
-            return cells[columns[1]]
-    raise AssertionError("list_projects has no row with a path for %r:\n%s" % (project, lp.text))
+    Never read from an answer (none names a project folder) and never derived from the fixture:
+    EDT places a created project in ITS workspace, which differs per machine."""
+    return default_project_dir(project)
 
 
 def _poll_file(path, needles, timeout=30, ctx=""):
@@ -816,6 +803,8 @@ def test_create_configuration_then_delete():
             "create must answer well under the old 60 s lifecycle wait, took %.1f s" % elapsed
         assert r.structured.get("projectKind") == "configuration", \
             "projectKind must be 'configuration', got %r" % r.structured.get("projectKind")
+        assert r.structured.get("placement") == "workspace" and "path" not in r.structured, r.structured
+        assert_names_no_location(r.text, default_project_dir(NEW_CONFIG), "the answer names no project folder")
         proj_name = r.structured.get("project")
         assert proj_name == NEW_CONFIG, \
             "project must default to 'name', got %r" % proj_name
@@ -842,22 +831,24 @@ def test_create_configuration_in_an_external_folder():
                                              "location": folder})
             assert_ok(result, "create a configuration at an explicit location")
             assert result.structured["project"] == name
-            assert result.structured["path"] == folder
+            assert result.structured["placement"] == "external" and "path" not in result.structured
             assert_contains(result.structured["message"], "deleteExternalContent=true")
             assert os.path.isfile(os.path.join(folder, ".project"))
             projects = call("list_projects", {"format": "json"})
             assert_ok(projects, "look up the new project independently")
             row = next(row for row in projects.structured["projects"] if row["name"] == name)
-            assert row["path"] == folder, row
-            assert not os.path.exists(os.path.join(projects.structured["workspacePath"], name))
+            assert "path" not in row, row
+            assert_names_no_location(projects.text, folder, "list_projects names no project folder")
+            assert not os.path.exists(default_project_dir(name))
         finally:
             projects = call("list_projects", {"format": "json"})
             assert_ok(projects, "find the throwaway project for cleanup")
-            default_folder = os.path.join(projects.structured["workspacePath"], name)
+            default_folder = default_project_dir(name)
             for row in projects.structured["projects"]:
                 if row["name"] == name:
+                    # Erase content only if EDT put it in the workspace folder despite the location.
                     assert_ok(call("delete_project", {"projectName": name, "confirm": True,
-                                                      "deleteContent": row["path"] == default_folder}),
+                                                      "deleteContent": os.path.isdir(default_folder)}),
                               "clean up the throwaway project")
     assert_no_diff("external creation must leave the fixture unchanged")
 

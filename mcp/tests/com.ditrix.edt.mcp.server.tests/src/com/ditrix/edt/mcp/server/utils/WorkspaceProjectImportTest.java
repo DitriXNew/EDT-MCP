@@ -118,7 +118,9 @@ public class WorkspaceProjectImportTest
         }
         catch (WorkspaceProjectImport.DescriptorChangedException e)
         {
-            assertTrue(e.getStatus().getMessage(), e.getStatus().getMessage().contains(otherLocation.toOSString()));
+            String message = e.getStatus().getMessage();
+            assertTrue(message, message.contains("in another folder than " + folder.toOSString()));
+            LocationLeakAssert.assertNoLocation(message, otherLocation.toOSString());
         }
         verify(project, never()).open(any());
         verify(project, never()).create(any(IProjectDescription.class), any());
@@ -220,6 +222,9 @@ public class WorkspaceProjectImportTest
         String problem = WorkspaceProjectImport.locationProblem(workspace, "Fixture", folder);
         assertTrue(problem, problem.contains("inside the folder"));
         assertTrue(problem, problem.contains("'Outer'"));
+        // The caller's own folder starts with the other project's; that location must not appear on its own.
+        String own = folder.toOSString();
+        LocationLeakAssert.assertNoLocation(problem.replace(own, ""), IPath.fromOSString("/clone").toOSString());
     }
 
     @Test
@@ -229,7 +234,8 @@ public class WorkspaceProjectImportTest
         IProject inner = projectAt("Inner", "/clone/Fixture/sub");
         when(root.getProjects(org.eclipse.core.resources.IContainer.INCLUDE_HIDDEN)).thenReturn(new IProject[] { inner });
         String problem = WorkspaceProjectImport.locationProblem(workspace, "Fixture", folder);
-        assertTrue(problem, problem.contains("contains the workspace project 'Inner'"));
+        assertTrue(problem, problem.contains("contains the folder of the workspace project 'Inner'"));
+        LocationLeakAssert.assertNoLocation(problem, IPath.fromOSString("/clone/Fixture/sub").toOSString());
     }
 
     @Test

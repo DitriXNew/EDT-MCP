@@ -2002,13 +2002,13 @@ def wait_for_server(timeout=60):
 def _workspace_dir(list_projects_markdown=None):
     """Locate the EDT workspace marked by a .metadata directory.
 
-    Explicit env wins. Otherwise infer it: a workspace almost always contains at least one
-    project of its own (the Servers container, for one), so walk each project's ancestors
-    looking for .metadata, Eclipse's workspace marker. Locating a workspace does not imply a
-    readable log: readers report unavailable sources, and any caller that certifies log contents
-    must check that it read at least one itself. A missing current .log is accepted here so its
-    rotated backups remain reachable. Returns None when the workspace cannot be found - callers
-    decide whether missing diagnostics should be skipped or merely reported as unavailable.
+    Explicit env wins. Otherwise the workspacePath of list_projects(format=json); answers name no
+    project folder, so an older plugin's Path column is the last source: each project's ancestors
+    are walked looking for .metadata, Eclipse's workspace marker. Locating a workspace does not imply a readable log:
+    readers report unavailable sources, and any caller that certifies log contents must check that
+    it read at least one itself. A missing current .log is accepted here so its rotated backups
+    remain reachable. Returns None when the workspace cannot be found - callers decide whether
+    missing diagnostics should be skipped or merely reported as unavailable.
 
     @param list_projects_markdown a list_projects table the caller ALREADY holds. Pass it from
     any path that must not touch the wire: a call() that times out arms the global abort latch
@@ -2022,10 +2022,30 @@ def _workspace_dir(list_projects_markdown=None):
     if list_projects_markdown is not None:
         text = list_projects_markdown
     else:
-        text = call("list_projects", {}).text or ""
-    # list_projects is a markdown table, and spaces are ordinary Path-cell content. Parse that
-    # column with the same escape-aware splitter used by the e2e tests so a literal '\|' is data,
-    # not a delimiter. If this is arbitrary non-table text, retain the historical path mining.
+        listing = call("list_projects", {"format": "json"})
+        reported = (listing.structured or {}).get("workspacePath")
+        if isinstance(reported, str) and os.path.isdir(os.path.join(reported, ".metadata")):
+            return reported
+        text = listing.text or ""
+    return _workspace_from_legacy_paths(text)
+
+
+def default_project_dir(project):
+    """The folder EDT gives a project created or imported without a location: <workspace>/<name>.
+
+    Answers name no project folder, so a test that must look at a created project's files derives
+    it from the workspace (EDT_MCP_EDT_WORKSPACE, else list_projects' workspacePath)."""
+    workspace = _workspace_dir()
+    if workspace is None:
+        raise AssertionError("EDT workspace not found; set EDT_MCP_EDT_WORKSPACE to the -data directory")
+    return os.path.join(workspace, project)
+
+
+def _workspace_from_legacy_paths(text):
+    """The workspace above a project folder an older plugin's table or text still names."""
+    # An older list_projects table has a Path column, and spaces are ordinary cell content. Parse
+    # that column with the same escape-aware splitter used by the e2e tests so a literal '\|' is
+    # data, not a delimiter. If this is arbitrary non-table text, retain the historical path mining.
     rows = [split_markdown_row(line) for line in text.splitlines()]
     path_column = None
     header_row = None
@@ -2087,13 +2107,21 @@ def _all_edt_projects_ready(list_projects_markdown, not_ready=None, ignore=()):
     projects carry two natures), but a project with more natures needs `ignore` or a wider cell.
     """
     rows = []
+    # Columns by header name: the current table has no Path column, an older plugin's has it third.
+    columns = {"open": 3, "edt project": 4, "natures": 5}
     for line in list_projects_markdown.splitlines():
         line = line.strip()
         if not line.startswith("|") or set(line) <= set("|- "):
             continue  # separator row (or an empty one)
         cells = [c.strip() for c in line.strip("|").split("|")]
-        if len(cells) < 5 or cells[0].lower() == "name":
-            continue  # header row, or a table shape this parse does not know
+        if cells and cells[0].lower() == "name":
+            header = [cell.lower() for cell in cells]
+            if "open" in header and "edt project" in header:
+                columns = {key: header.index(key) for key in ("open", "edt project", "natures")
+                           if key in header}
+            continue
+        if len(cells) < 5:
+            continue  # a table shape this parse does not know
         rows.append(cells)
     if not rows:
         low = list_projects_markdown.lower()
@@ -2105,9 +2133,10 @@ def _all_edt_projects_ready(list_projects_markdown, not_ready=None, ignore=()):
     for cells in rows:
         if cells[0] in ignore:
             continue
-        state, is_open = cells[1].strip().lower(), cells[3].strip().lower()
-        edt_project = cells[4].strip().lower()
-        natures = cells[5] if len(cells) > 5 else ""
+        state = cells[1].strip().lower()
+        is_open = _cell(cells, columns.get("open")).lower()
+        edt_project = _cell(cells, columns.get("edt project")).lower()
+        natures = _cell(cells, columns.get("natures"))
         edt_nature = any(token.strip().startswith("V8") and token.strip().endswith("Nature")
                          for token in natures.split(","))
         if edt_project == "no" and not edt_nature:
@@ -2119,6 +2148,11 @@ def _all_edt_projects_ready(list_projects_markdown, not_ready=None, ignore=()):
     if not_ready is not None:
         not_ready[:] = blocking_projects
     return not blocking_projects
+
+
+def _cell(cells, index):
+    """The stripped cell at index, or '' when the row is shorter or the column is absent."""
+    return cells[index].strip() if index is not None and index < len(cells) else ""
 
 
 def _projects_not_ready_message(timeout, projects):
@@ -3564,6 +3598,23 @@ def assert_contains(haystack, needle, ctx=""):
 def assert_not_contains(haystack, needle, ctx=""):
     if needle in (haystack or ""):
         _fail("expected text to NOT contain %r [%s]: %s" % (needle, ctx, (haystack or "")[:300]))
+
+
+def location_spellings(location):
+    """Every spelling of a folder an answer could carry: OS, both slash styles, JSON-escaped."""
+    normal = os.path.normpath(location)
+    forms = {normal, normal.replace("\\", "/"), normal.replace("/", "\\")}
+    forms |= {json.dumps(form)[1:-1] for form in list(forms)}
+    return sorted(form for form in forms if form)
+
+
+def assert_names_no_location(answer, location, ctx=""):
+    """The answer (text, or a structured payload) must not name `location` in any spelling."""
+    text = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
+    lowered = (text or "").lower()
+    for form in location_spellings(location):
+        if form.lower() in lowered:
+            _fail("expected no mention of the folder %r [%s]: %s" % (form, ctx, (text or "")[:300]))
 
 
 def assert_no_diff(ctx=""):

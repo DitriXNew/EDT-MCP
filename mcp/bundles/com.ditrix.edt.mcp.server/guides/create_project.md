@@ -257,7 +257,7 @@ On success the response includes:
   path); `verificationRequired` when a seeded create, or an extension's create, exceeded the
   wait window.
 - `project` — the workspace project name (the round-trip key for sibling tools).
-- `path` — the actual project folder. Erasing an external folder with `delete_project` requires `deleteExternalContent=true`.
+- `placement` — `workspace` or `external` (outside the workspace folder). Erasing an external folder with `delete_project` requires `deleteExternalContent=true`.
 - `projectKind` — kind of project created.
 - `name` — the Configuration name (configuration and extension only; not reported by a slow
   extension create).

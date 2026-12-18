@@ -58,7 +58,7 @@ If the job is not finished within `waitSeconds`, the call answers **Pending** wi
 
 ## The answer
 
-A finished job reports the actual project folder as `Path`, the project state (`ready` or `starting`), the source file and the conversion platform. The table includes the kind, configuration name, base and external objects as EDT makes them available. An external source file gets an `Outside workspace` row. Erasing an external project folder requires `deleteExternalContent=true` in `delete_project`.
+A finished job reports `Placement` (`workspace` or `external`), the project state (`ready` or `starting`), the source file and the conversion platform. The table includes the kind, configuration name, base and external objects as EDT makes them available. An external source file gets an `Outside workspace` row. Erasing an external project folder requires `deleteExternalContent=true` in `delete_project`.
 
 `ready` is about the project context; `list_projects` can still report `building` for a short while. Poll it until `ready` before calling model tools.
 

@@ -352,7 +352,8 @@ public class CreateProjectTool implements IMcpTool
                 "'created' on completion; 'verificationRequired' for every slow seeded create") //$NON-NLS-1$
             .stringProperty(McpKeys.PROJECT,
                 "EDT workspace project name of the created project (round-trip key for sibling tools)") //$NON-NLS-1$
-            .stringProperty(McpKeys.PATH, "Actual project folder.") //$NON-NLS-1$
+            .stringProperty(ProjectLocation.KEY_PLACEMENT,
+                "'workspace' when the project folder lies in the workspace folder, else 'external'") //$NON-NLS-1$
             .stringProperty(KEY_PROJECT_KIND, "Kind of project created: configuration, extension, or externalObjects") //$NON-NLS-1$
             .stringProperty("name", //$NON-NLS-1$
                 "Configuration name (configuration/extension) or the supplied identifier (externalObjects).") //$NON-NLS-1$
@@ -1292,7 +1293,7 @@ public class CreateProjectTool implements IMcpTool
         {
             return null;
         }
-        return "The directory " + directory + " of project '" + projectName + "' already exists on disk, though " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return "The workspace folder of project '" + projectName + "' already exists on disk, though " //$NON-NLS-1$ //$NON-NLS-2$
             + "the workspace has no project of that name (delete_project without deleteContent leaves one): EDT " //$NON-NLS-1$
             + "would create the new project over the files there, and delete them with it if that create failed. " //$NON-NLS-1$
             + "Nothing was created. If a workspace project keeps its files there, delete it with delete_project and " //$NON-NLS-1$
@@ -3096,12 +3097,13 @@ public class CreateProjectTool implements IMcpTool
         return true;
     }
 
-    private static String reportProject(ToolResult result, String name, String message)
+    /** Package-visible for tests: the answer names where the folder lies, never the folder. */
+    static String reportProject(ToolResult result, String name, String message)
     {
         IPath path = ProjectLocation.actual(ProjectContext.of(name).project());
         if (path != null)
         {
-            result.put(McpKeys.PATH, path.toOSString());
+            result.put(ProjectLocation.KEY_PLACEMENT, ProjectLocation.placement(path));
             String advice = ProjectLocation.externalDeleteAdvice(path);
             if (!advice.isEmpty())
             {

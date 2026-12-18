@@ -537,10 +537,10 @@ def test_clean_names_a_dependent_the_platform_could_not_restart_and_brings_the_s
         rows = listed.structured.get("projects") if isinstance(listed.structured, dict) else None
         assert isinstance(rows, list), "list_projects must return structured project rows"
         extension = next((row for row in rows if row.get("name") == name), None)
-        assert extension and extension.get("path"), "created extension must have a directory"
+        assert extension and "path" not in extension, "the created extension is listed without a folder"
         fixture_names = {row["name"] for row in rows if row["name"] in ALL_FIXTURE_PROJECTS}
         assert {PROJECT, TESTS_PROJECT} <= fixture_names, "both required fixture projects must exist"
-        manifest = os.path.join(extension["path"], "DT-INF", "PROJECT.PMF")
+        manifest = os.path.join(harness.default_project_dir(name), "DT-INF", "PROJECT.PMF")
         assert os.path.isfile(manifest), "expected the created extension's manifest: %s" % manifest
         os.remove(manifest)
 

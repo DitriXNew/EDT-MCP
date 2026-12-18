@@ -1923,4 +1923,34 @@ public class ImportConfigurationFromXmlToolTest
             return dtProject && checks > dtProjectAppearsAfterChecks;
         }
     }
+
+    /** The answer says where the project folder lies by a word; the folder itself stays out of it. */
+    @Test
+    public void testImportAnswerReportsPlacementWithoutTheProjectFolder() throws IOException
+    {
+        org.eclipse.core.runtime.IPath inside = ResourcesPlugin.getWorkspace().getRoot().getLocation().append("Imported"); //$NON-NLS-1$
+        Path external = Files.createTempDirectory("nopath-import-xml-"); //$NON-NLS-1$
+        try
+        {
+            org.eclipse.core.runtime.IPath outside = org.eclipse.core.runtime.Path.fromOSString(external.toString());
+            StartOutcome started = new StartOutcome(StartPhase.STARTED, null);
+            Path dump = java.nio.file.Paths.get("C:/dump"); //$NON-NLS-1$
+            String in = ImportConfigurationFromXmlTool.renderImportAnswer("Imported", dump, false, started, //$NON-NLS-1$
+                AMPLE_START_BUDGET_MS, inside);
+            String out = ImportConfigurationFromXmlTool.renderImportAnswer("Imported", dump, false, started, //$NON-NLS-1$
+                AMPLE_START_BUDGET_MS, outside);
+            assertTrue(in, in.contains("- Placement: workspace")); //$NON-NLS-1$
+            assertTrue(out, out.contains("- Placement: external")); //$NON-NLS-1$
+            assertTrue(out, out.contains("deleteExternalContent=true")); //$NON-NLS-1$
+            assertFalse(in, in.contains("- Path: ")); //$NON-NLS-1$
+            com.ditrix.edt.mcp.server.utils.LocationLeakAssert.assertNoLocation(in, inside.toOSString());
+            com.ditrix.edt.mcp.server.utils.LocationLeakAssert.assertNoLocation(in,
+                ResourcesPlugin.getWorkspace().getRoot().getLocation().toOSString());
+            com.ditrix.edt.mcp.server.utils.LocationLeakAssert.assertNoLocation(out, external.toString());
+        }
+        finally
+        {
+            Files.deleteIfExists(external);
+        }
+    }
 }

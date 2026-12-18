@@ -67,12 +67,11 @@ public class FanOutTest
         StringBuilder table = new StringBuilder();
         table.append("## Workspace Projects\n\n**Total:** ").append(projectNames.length) //$NON-NLS-1$
             .append(" projects\n\n") //$NON-NLS-1$
-            .append("| Name | State | Path | Open | EDT Project | Natures |\n") //$NON-NLS-1$
-            .append("|------|-------|------|------|-------------|--------|\n"); //$NON-NLS-1$
+            .append("| Name | State | Open | EDT Project | Natures | Reason |\n") //$NON-NLS-1$
+            .append("|------|-------|------|-------------|--------|--------|\n"); //$NON-NLS-1$
         for (String name : projectNames)
         {
-            table.append("| ").append(name).append(" | ready | /ws/").append(name) //$NON-NLS-1$ //$NON-NLS-2$
-                .append(" | Yes | Yes | Nature |\n"); //$NON-NLS-1$
+            table.append("| ").append(name).append(" | ready | Yes | Yes | Nature |  |\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         JsonObject result = new JsonObject();
         result.add(McpWire.KEY_CONTENT, JsonRpc.textContent(table.toString()));
@@ -91,6 +90,30 @@ public class FanOutTest
             names.add(project.getAsJsonObject().get("name").getAsString()); //$NON-NLS-1$
         }
         return names;
+    }
+
+    /** A row from an older plugin may still carry the project folder; neither merged format names it. */
+    @Test
+    public void mergedListNamesNoProjectFolderEvenFromAnOlderPlugin()
+    {
+        JsonObject backend = Json.parseObject(listProjectsResponse(1, "Legacy")); //$NON-NLS-1$
+        String folder = "C:\\Users\\someone\\ws\\Legacy"; //$NON-NLS-1$
+        Json.obj(Json.obj(backend, "result"), "structuredContent").getAsJsonArray("projects") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .get(0).getAsJsonObject().addProperty("path", folder); //$NON-NLS-1$
+        String raw = Json.compact(backend);
+        for (boolean jsonFormat : new boolean[] { true, false })
+        {
+            String merged = merge(List.of(raw), 7, jsonFormat);
+            JsonObject response = Json.parseObject(merged);
+            assertTrue(merged, contentTextOf(response).contains("| Legacy |")); //$NON-NLS-1$
+            assertFalse("no spelling of the folder survives: " + merged, merged.contains("someone")); //$NON-NLS-1$
+            assertFalse(merged, contentTextOf(response).contains("| Path |")); //$NON-NLS-1$
+            JsonObject structured = Json.obj(response.getAsJsonObject("result"), "structuredContent"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (structured != null)
+            {
+                assertFalse(merged, structured.getAsJsonArray("projects").get(0).getAsJsonObject().has("path")); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
     }
 
     @Test

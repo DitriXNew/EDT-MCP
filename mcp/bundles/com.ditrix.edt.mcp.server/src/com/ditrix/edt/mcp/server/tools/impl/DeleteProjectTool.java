@@ -161,7 +161,9 @@ public class DeleteProjectTool implements IMcpTool
         // resolves the project and reports what would be removed WITHOUT changing anything; only
         // confirm=true performs the removal. The project is confirmed to exist above, so the
         // preview is trustworthy.
-        String contentNote = deleteContent ? contentLocationNote(project) : ""; //$NON-NLS-1$
+        // The agent's preview names no folder; the IDE consent dialog shows it to the person who decides.
+        String contentNote = deleteContent ? contentLocationNote(project, false) : ""; //$NON-NLS-1$
+        String consentNote = deleteContent ? contentLocationNote(project, true) : ""; //$NON-NLS-1$
         if (!confirm)
         {
             return ToolResult.success()
@@ -185,7 +187,7 @@ public class DeleteProjectTool implements IMcpTool
         {
             consentSubtitle = "This removes project '" + projectName //$NON-NLS-1$
                 + "' from the workspace AND deletes its files from disk (irreversible)." //$NON-NLS-1$
-                + (contentNote.isEmpty() ? "" : " " + contentNote + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + (consentNote.isEmpty() ? "" : " " + consentNote + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         else
         {
@@ -258,7 +260,8 @@ public class DeleteProjectTool implements IMcpTool
         }
         catch (IOException | RuntimeException e)
         {
-            return ToolResult.error("Cannot verify the real project/workspace locations for folder " + folder //$NON-NLS-1$
+            return ToolResult.error("Cannot verify the real project/workspace locations for the folder of project '" //$NON-NLS-1$
+                + project.getName() + "'" //$NON-NLS-1$
                 + "; nothing was deleted. Use deleteContent=false to unregister the project and keep its files, " //$NON-NLS-1$
                 + "or restore accessible local locations before deleting content.").toJson(); //$NON-NLS-1$
         }
@@ -267,8 +270,8 @@ public class DeleteProjectTool implements IMcpTool
             return null;
         }
         boolean hasGit = Files.exists(folder.resolve(".git"), LinkOption.NOFOLLOW_LINKS); //$NON-NLS-1$
-        return ToolResult.error("Refusing deleteContent=true: project folder " + folder //$NON-NLS-1$
-            + " lies OUTSIDE the workspace. Deletion would erase the entire folder and all its files" //$NON-NLS-1$
+        return ToolResult.error("Refusing deleteContent=true: the folder of project '" + project.getName() //$NON-NLS-1$
+            + "' lies OUTSIDE the workspace. Deletion would erase the entire folder and all its files" //$NON-NLS-1$
             + (hasGit ? ", including .git (the Git checkout metadata)" : "") //$NON-NLS-1$ //$NON-NLS-2$
             + ", irreversibly. Nothing was deleted. Use deleteContent=false to only unregister the project " //$NON-NLS-1$
             + "and keep its files, or explicitly pass deleteExternalContent=true to allow content deletion " //$NON-NLS-1$
@@ -276,15 +279,16 @@ public class DeleteProjectTool implements IMcpTool
     }
 
     /**
-     * Names the folder a content delete would erase and warns whenever it is not the project's
+     * Describes the folder a content delete would erase and warns whenever it is not the project's
      * default place ({@code <workspace>/<name>}): a project imported from a git clone
      * ({@code import_existing_project}) or created at a custom location keeps its files there, and
      * {@code deleteContent=true} would wipe that whole folder.
      *
      * @param project the project about to be deleted
+     * @param nameFolder whether to spell the folder (the IDE consent dialog) or name it by its project (an answer)
      * @return a sentence without a trailing period, or an empty string when the location is unknown
      */
-    static String contentLocationNote(IProject project)
+    static String contentLocationNote(IProject project, boolean nameFolder)
     {
         IPath location = project.getLocation();
         if (location == null)
@@ -307,18 +311,19 @@ public class DeleteProjectTool implements IMcpTool
                 // A content delete with an unresolvable location was already refused by the strict guard.
             }
         }
-        return contentLocationNote(folder, nonDefault || outsideWorkspace, outsideWorkspace,
+        return contentLocationNote(nameFolder ? folder.toString() : "of project '" + project.getName() + "'", //$NON-NLS-1$ //$NON-NLS-2$
+            nonDefault || outsideWorkspace, outsideWorkspace,
             Files.exists(folder.resolve(".git"), LinkOption.NOFOLLOW_LINKS)); //$NON-NLS-1$
     }
 
     /**
-     * @param folder the project folder that would be erased
+     * @param folder the folder that would be erased, as the text after "The folder"
      * @param nonDefault whether it is not the project's default workspace folder
      * @param outsideWorkspace whether it lies outside the workspace folder
      * @param hasGit whether it holds a {@code .git}
      * @return the sentence (no trailing period) added to the preview and consent text
      */
-    static String contentLocationNote(Path folder, boolean nonDefault, boolean outsideWorkspace, boolean hasGit)
+    static String contentLocationNote(String folder, boolean nonDefault, boolean outsideWorkspace, boolean hasGit)
     {
         StringBuilder note = new StringBuilder("The folder ").append(folder).append(" will be erased"); //$NON-NLS-1$ //$NON-NLS-2$
         if (nonDefault)

@@ -100,8 +100,9 @@ public class ImportConfigurationFolderCaseTest extends ImportFolderCaseTestSuppo
         if (!caseSensitive())
         {
             // The existing project IS in its default folder, so that folder is really shared.
-            error(result, "Both would use the workspace folder " + defaultFolder(name) + ". ",
+            String message = error(result, "Both would use the same workspace folder. ",
                 "Import requires a new project name.");
+            com.ditrix.edt.mcp.server.utils.LocationLeakAssert.assertNoLocation(message, defaultFolder(name));
         }
     }
 
@@ -116,11 +117,12 @@ public class ImportConfigurationFolderCaseTest extends ImportFolderCaseTestSuppo
         if (!caseSensitive())
         {
             String message = error(result, "one resource", "refuses to create the second one",
-                "The existing project is located at " + location(existing) + ". ",
+                "The existing project is located outside the workspace folder. ",
                 "Import requires a new project name.");
+            com.ditrix.edt.mcp.server.utils.LocationLeakAssert.assertNoLocation(message, location(existing));
             assertFalse(message, message.contains(defaultFolder(name)));
             assertFalse(message, message.contains(defaultFolder(variant(name))));
-            assertFalse(message, message.contains("workspace folder"));
+            assertFalse(message, message.contains("same workspace folder"));
         }
     }
 

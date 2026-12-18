@@ -14,6 +14,8 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.eclipse.core.filesystem.EFS;
 import org.eclipse.core.resources.IContainer;
@@ -291,6 +293,38 @@ public final class WorkspacePaths
     {
         IPath loc = ResourcesPlugin.getWorkspace().getRoot().getLocation();
         return loc == null ? null : loc.toFile().toPath().resolve(name);
+    }
+
+    /**
+     * Replaces the workspace folder in a platform message with a word, keeping longer paths that merely start with
+     * it (a caller's own folder below the workspace stays as the caller spelled it).
+     *
+     * @param message a platform message, may be {@code null}
+     * @return the message without the bare workspace location
+     */
+    public static String withoutWorkspaceLocation(String message)
+    {
+        return withoutWorkspaceLocation(message,
+            message == null ? null : ResourcesPlugin.getWorkspace().getRoot().getLocation());
+    }
+
+    /** {@link #withoutWorkspaceLocation(String)} for the given workspace folder, may be {@code null}. */
+    public static String withoutWorkspaceLocation(String message, IPath workspaceLocation)
+    {
+        return workspaceLocation == null ? message
+            : withoutLocation(message, workspaceLocation.toOSString(), "the workspace folder"); //$NON-NLS-1$
+    }
+
+    /** Replaces {@code location} where it is not the start of a longer path. Package-visible for tests. */
+    static String withoutLocation(String message, String location, String replacement)
+    {
+        if (message == null || location == null || location.isEmpty())
+        {
+            return message;
+        }
+        Pattern bare = Pattern.compile(Pattern.quote(location)
+            + "(?![\\\\/\\w-]|\\.\\w)", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+        return bare.matcher(message).replaceAll(Matcher.quoteReplacement(replacement));
     }
 
     /**

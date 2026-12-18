@@ -81,7 +81,24 @@ public class WorkspacePathsProjectLocationTest
         assertFalse(status.isOK());
         String problem = ProjectLocation.validate("Probe", nested);
         assertTrue(problem, problem.contains(nested.toString()));
-        assertTrue(problem, problem.contains(status.getMessage()));
+        String workspaceRoot = workspace.getRoot().getLocation().toOSString();
+        assertTrue(problem, problem.contains(WorkspacePaths.withoutWorkspaceLocation(status.getMessage())));
+        // The caller's own folder starts with the workspace folder; the bare workspace folder must not appear.
+        LocationLeakAssert.assertNoLocation(problem.replace(nested.toString(), ""), workspaceRoot);
+    }
+
+    @Test
+    public void testBareWorkspaceLocationIsReplacedButLongerPathsAreKept()
+    {
+        String root = "C:\\Users\\someone\\ws";
+        assertEquals("D:\\x overlaps the workspace location: the workspace folder",
+            WorkspacePaths.withoutLocation("D:\\x overlaps the workspace location: " + root, root,
+                "the workspace folder"));
+        assertEquals(root + "\\Trade overlaps the workspace folder.",
+            WorkspacePaths.withoutLocation(root + "\\Trade overlaps " + root + ".", root, "the workspace folder"));
+        assertEquals(root + "Other", WorkspacePaths.withoutLocation(root + "Other", root, "x"));
+        assertNull(WorkspacePaths.withoutLocation(null, root, "x"));
+        assertEquals("text", WorkspacePaths.withoutWorkspaceLocation("text", null));
     }
 
     @Test
@@ -106,8 +123,9 @@ public class WorkspacePathsProjectLocationTest
             project.create(description, monitor);
             Path nested = folder.resolve("nested");
             String problem = ProjectLocation.validate("Probe", nested);
-            assertTrue(problem, problem.contains("overlaps project 'ExternalLocationOwner'")
+            assertTrue(problem, problem.contains("overlaps the folder of project 'ExternalLocationOwner'")
                 && problem.contains(nested.toString()));
+            LocationLeakAssert.assertNoLocation(problem.replace(nested.toString(), ""), folder.toString());
         }
         finally
         {

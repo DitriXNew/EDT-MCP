@@ -248,7 +248,6 @@ public class MirroredSourcesTest
         { PROXY_MAIN.resolve("WorkspaceRouting.java"), "WORKSPACE_PATH", PLUGIN_LIST_PROJECTS, "KEY_WORKSPACE_PATH" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_WIRE, "KEY_NAME", PLUGIN_LIST_PROJECTS, "KEY_NAME" }, //$NON-NLS-1$ //$NON-NLS-2$
         { PROXY_MAIN.resolve("FanOut.java"), "KEY_STATE", PLUGIN_LIST_PROJECTS, "KEY_STATE" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        { PROXY_MAIN.resolve("FanOut.java"), "KEY_PATH", PLUGIN_LIST_PROJECTS, "KEY_PATH" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_MAIN.resolve("FanOut.java"), "KEY_OPEN", PLUGIN_LIST_PROJECTS, "KEY_OPEN" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_MAIN.resolve("FanOut.java"), "KEY_EDT_PROJECT", PLUGIN_LIST_PROJECTS, "KEY_EDT_PROJECT" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_MAIN.resolve("FanOut.java"), "KEY_NATURES", PLUGIN_LIST_PROJECTS, "KEY_NATURES" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

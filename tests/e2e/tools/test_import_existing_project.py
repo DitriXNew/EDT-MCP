@@ -34,6 +34,7 @@ from harness import (
     assert_error_quality,
     assert_contains,
     assert_not_contains,
+    assert_names_no_location,
     assert_no_diff,
     settle_or_fail,
     follow_pending,
@@ -251,7 +252,8 @@ def test_a_taken_name_and_an_already_loaded_folder_are_refused():
     try:
         error = assert_error(call(TOOL, {"path": folder}), "import under a taken name")
         assert_error_quality(error, names=[PROJECT], suggests=["already exists", "does not rename"])
-        assert_contains(error, PROJECT_DIR, "the refusal says where the existing project lives")
+        assert_contains(error, "in another folder", "the refusal says the existing project lives elsewhere")
+        assert_names_no_location(error, PROJECT_DIR, "the refusal names no existing project's folder")
     finally:
         shutil.rmtree(root, ignore_errors=True)
     # The loaded fixture's own folder is reported as already imported, not as a conflict.

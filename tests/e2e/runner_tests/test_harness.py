@@ -2986,6 +2986,19 @@ class ReadinessRowSkipTest(unittest.TestCase):
         self.assertTrue(HARNESS._all_edt_projects_ready(self.table("ready"), not_ready=not_ready))
         self.assertEqual([], not_ready)
 
+    def test_the_current_table_without_a_path_column_is_read_by_its_header(self):
+        header = "| Name | State | Open | EDT Project | Natures | Reason |\n|---|---|---|---|---|---|\n"
+        building = header + "| Config | building | Yes | Yes | V8ConfigurationNature | stage SYNC |\n"
+        not_ready = []
+        self.assertFalse(HARNESS._all_edt_projects_ready(building, not_ready=not_ready))
+        self.assertEqual([("Config", "building")], not_ready)
+        closed = header + "| Config | not_available | No | - | - | closed |\n"
+        self.assertTrue(HARNESS._all_edt_projects_ready(closed))
+        servers = header + "| Servers | not_available | Yes | No | - | not an EDT project |\n"
+        self.assertTrue(HARNESS._all_edt_projects_ready(servers))
+        external = header + "| Ext | building | Yes | No | xtextNature, V8ExternalObjectsNature | |\n"
+        self.assertFalse(HARNESS._all_edt_projects_ready(external))
+
 
 if __name__ == "__main__":
     unittest.main()

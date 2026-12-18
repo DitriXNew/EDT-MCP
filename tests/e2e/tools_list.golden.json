@@ -1716,7 +1716,7 @@
           },
           "type": "array"
         },
-        "path": {
+        "placement": {
           "type": "string"
         },
         "prefix": {

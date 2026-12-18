@@ -33,8 +33,8 @@ public class ListProjectsTool implements IMcpTool
     public static final String NAME = "list_projects"; //$NON-NLS-1$
 
     /** Existing positional consumers require Reason to remain the last column. */
-    static final String TABLE_HEADER = "| Name | State | Path | Open | EDT Project | Natures | Reason |"; //$NON-NLS-1$
-    static final String TABLE_SEPARATOR = "|------|-------|------|------|-------------|--------|--------|"; //$NON-NLS-1$
+    static final String TABLE_HEADER = "| Name | State | Open | EDT Project | Natures | Reason |"; //$NON-NLS-1$
+    static final String TABLE_SEPARATOR = "|------|-------|------|-------------|--------|--------|"; //$NON-NLS-1$
 
     /** Output-format parameter: {@code md} (default, the human table) or {@code json}. */
     private static final String PARAM_FORMAT = "format"; //$NON-NLS-1$
@@ -50,7 +50,6 @@ public class ListProjectsTool implements IMcpTool
     private static final String KEY_WORKSPACE_PATH = "workspacePath"; //$NON-NLS-1$
     private static final String KEY_NAME = "name"; //$NON-NLS-1$
     private static final String KEY_STATE = "state"; //$NON-NLS-1$
-    private static final String KEY_PATH = "path"; //$NON-NLS-1$
     private static final String KEY_OPEN = "open"; //$NON-NLS-1$
     private static final String KEY_EDT_PROJECT = "edtProject"; //$NON-NLS-1$
     private static final String KEY_NATURES = "natures"; //$NON-NLS-1$
@@ -76,7 +75,7 @@ public class ListProjectsTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .enumProperty(PARAM_FORMAT,
                 "Output format: 'md' (default) renders the human Markdown table; 'json' returns " //$NON-NLS-1$
-                + "{projects:[{name, state, reason?, path, open, edtProject, natures, lifecycle}]} in " //$NON-NLS-1$
+                + "{projects:[{name, state, reason?, open, edtProject, natures, lifecycle}]} in " //$NON-NLS-1$
                 + "structuredContent for a programmatic consumer.", //$NON-NLS-1$
                 FORMAT_MD, FORMAT_JSON)
             .build();
@@ -103,7 +102,7 @@ public class ListProjectsTool implements IMcpTool
 
     /**
      * The machine-readable project list ({@code format=json}): the SAME rows the Markdown table
-     * renders, as {@code {projects:[{name, state, reason?, path, open, edtProject, natures, lifecycle}]}}.
+     * renders, as {@code {projects:[{name, state, reason?, open, edtProject, natures, lifecycle}]}}.
      * {@code lifecycle} is {@link ProjectLifecycle.Snapshot#toMap()}: {@code phase} and, for an EDT project,
      * each lifecycle fact as {@code true}/{@code false}/{@code "unknown"} (#1106).
      * {@code edtProject} is a boolean ONLY when the EDT nature was actually determined (an open
@@ -129,8 +128,6 @@ public class ListProjectsTool implements IMcpTool
                 ProjectStateResult stateResult = listing.state;
                 row.put(KEY_STATE, stateResult.getStateValue());
                 putReason(row, stateResult);
-                row.put(KEY_PATH, project.getLocation() != null
-                    ? project.getLocation().toOSString() : ""); //$NON-NLS-1$
                 row.put(KEY_OPEN, project.isOpen());
 
                 String edtStatus = "-"; //$NON-NLS-1$
@@ -205,9 +202,7 @@ public class ListProjectsTool implements IMcpTool
                         naturesStr = edtAndNatures[1];
                     }
 
-                    md.append(tableRow(project.getName(), stateResult,
-                        project.getLocation() == null ? "" : project.getLocation().toOSString(), //$NON-NLS-1$
-                        project.isOpen(), edtStatus, naturesStr));
+                    md.append(tableRow(project.getName(), stateResult, project.isOpen(), edtStatus, naturesStr));
                 }
             }
         }
@@ -220,12 +215,11 @@ public class ListProjectsTool implements IMcpTool
         return md.toString();
     }
 
-    /** Renders the seven columns in the same order as the header, with Reason last. */
-    static String tableRow(String name, ProjectStateResult state, String path, boolean open,
-        String edtStatus, String natures)
+    /** Renders the columns in the same order as the header, with Reason last; no project location. */
+    static String tableRow(String name, ProjectStateResult state, boolean open, String edtStatus, String natures)
     {
         return "| " + MarkdownUtils.escapeForTable(name) + " | " + state.getStateValue() //$NON-NLS-1$ //$NON-NLS-2$
-            + " | " + MarkdownUtils.escapeForTable(path) + " | " + (open ? "Yes" : "No") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            + " | " + (open ? "Yes" : "No") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + " | " + edtStatus + " | " + MarkdownUtils.escapeForTable(natures) //$NON-NLS-1$ //$NON-NLS-2$
             + " | " + reasonCell(state) + " |\n"; //$NON-NLS-1$ //$NON-NLS-2$
     }

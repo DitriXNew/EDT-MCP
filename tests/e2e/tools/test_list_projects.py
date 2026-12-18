@@ -6,7 +6,8 @@ non-destructive guardrail asserts the project tree is untouched (assert_no_diff)
 """
 
 import harness
-from harness import call, assert_ok, assert_contains, assert_no_diff, e2e_test, PROJECT
+from harness import (call, assert_ok, assert_contains, assert_names_no_location, assert_no_diff, e2e_test,
+                     PROJECT)
 
 
 @e2e_test(tool="list_projects", kind="read")
@@ -38,6 +39,29 @@ def test_format_json_returns_structured_projects():
     assert (repeated.structured or {}).get("workspacePath") == workspace, \
         "workspace identity must remain stable across requests"
     assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="list_projects", kind="read")
+def test_no_answer_names_a_project_folder():
+    # Agents work through the tools by project name; neither format may say where a project lives.
+    md = call("list_projects", {})
+    assert_ok(md, "list_projects md")
+    assert_contains(md.text, "| Name | State | Open | EDT Project | Natures | Reason |",
+                    "the table has no Path column")
+    js = call("list_projects", {"format": "json"})
+    assert_ok(js, "list_projects json")
+    rows = (js.structured or {}).get("projects") or []
+    assert rows, "format=json must list projects: %r" % (js.structured,)
+    assert all("path" not in row for row in rows if isinstance(row, dict)), rows
+    for folder in (harness.PROJECT_DIR,):
+        assert_names_no_location(md.text, folder, "md table")
+        assert_names_no_location(js.text, folder, "json text")
+        assert_names_no_location(rows, folder, "json rows")
+    # workspacePath stays for proxy routing; the Markdown table names no workspace folder either.
+    workspace = harness._workspace_dir()
+    if workspace:
+        assert_names_no_location(md.text, workspace, "md table")
+        assert_names_no_location(rows, workspace, "json rows")
 
 
 @e2e_test(tool="list_projects", kind="read")

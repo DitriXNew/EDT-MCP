@@ -593,8 +593,7 @@ public class ImportExistingProjectTool implements IMcpTool
                 return ToolResult.error(PROJECT_QUOTE + name + "' is already imported from " + folder.path() //$NON-NLS-1$
                     + " (" + stateOf(existing, lifecycle) + "). Nothing to do; do not import it again.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            String exact = PROJECT_QUOTE + name + "' already exists in the workspace" //$NON-NLS-1$
-                + (existing.getLocation() == null ? "" : ", located at " + existing.getLocation().toOSString()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String exact = PROJECT_QUOTE + name + "' already exists in the workspace in another folder" //$NON-NLS-1$
                 + ", so " + folder.path() + " cannot be imported under the same name. " + NO_RENAME_ADVICE; //$NON-NLS-1$ //$NON-NLS-2$
             return ToolResult.error(ImportConfigurationFromXmlTool.existingProjectMessage(name, existing, exact,
                 NO_RENAME_ADVICE)).toJson();

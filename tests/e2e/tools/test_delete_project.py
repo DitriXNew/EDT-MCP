@@ -37,7 +37,9 @@ from harness import (
     assert_error_quality,
     assert_contains,
     assert_not_contains,
+    assert_names_no_location,
     assert_no_diff,
+    default_project_dir,
     wait_for_project_ready,
     e2e_test,
     PROJECT,
@@ -158,9 +160,10 @@ def test_external_content_refuses_preview_and_confirm_then_unregister_keeps_all_
                     args["deleteExternalContent"] = False
                 result = call("delete_project", args)
                 error = assert_error(result, "external content requires explicit opt-in even for preview")
-                assert_error_quality(error, names=[str(folder)],
+                assert_error_quality(error, names=["the folder of project '%s'" % name],
                                      suggests=["deleteContent=false", "deleteExternalContent=true"],
                                      ctx="external deletion guard")
+                assert_names_no_location(error, str(folder), "the refusal names the project, not its folder")
                 for required in ("entire folder", ".git", "deleteContent=false", "deleteExternalContent=true"):
                     assert_contains(error, required, "refusal must disclose scope and both recovery choices")
                 _assert_external_files_kept(folder, before)
@@ -180,8 +183,9 @@ def test_external_content_explicit_opt_in_previews_then_erases_only_disposable_f
         preview = call("delete_project", args)
         assert_ok(preview, "preview explicitly authorized disposable external deletion")
         assert preview.structured["action"] == "preview", preview.structured
-        for warning in (str(folder), "OUTSIDE the workspace", ".git"):
+        for warning in ("The folder of project '%s' will be erased" % name, "OUTSIDE the workspace", ".git"):
             assert_contains(preview.structured["message"], warning, "preview must retain the location warning")
+        assert_names_no_location(preview.text, str(folder), "the preview names the project, not its folder")
         _assert_external_files_kept(folder, before)
         assert _project_registered(name), "explicit opt-in alone must not delete the project"
         deleted = call("delete_project", dict(args, confirm=True))
@@ -228,11 +232,10 @@ def test_export_import_roundtrip_then_delete_project():
             "no-confirm delete must be a preview"
         lp_after_prev = call("list_projects", {})
         assert_contains(lp_after_prev.text, NEW_PROJECT, "a preview must not delete the project")
-        paths = call("list_projects", {"format": "json"})
-        assert_ok(paths, "resolve the imported project's disk location")
-        project_path = Path(next(row["path"] for row in paths.structured["projects"]
-                                 if row["name"] == NEW_PROJECT))
+        # Imported without a location, so EDT placed it in the workspace folder under its name.
+        project_path = Path(default_project_dir(NEW_PROJECT))
         assert project_path.is_dir(), "the imported project must exist on disk before deletion"
+        assert_names_no_location(prev.text, str(project_path), "the preview names no project folder")
 
         dele = call("delete_project",
                     {"projectName": NEW_PROJECT, "deleteContent": True, "confirm": True})
