@@ -311,8 +311,7 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
                     + "longer matches. Call without " //$NON-NLS-1$
                     + "confirm to see the current plan."); //$NON-NLS-1$
             }
-            String action = request.confirm() ? unchanged ? "unchanged" : CHANGED //$NON-NLS-1$
-                : "preview"; //$NON-NLS-1$
+            String action = actionOf(request.confirm(), unchanged);
             if (request.confirm() && !unchanged)
             {
                 if (!call.enter())
@@ -422,6 +421,16 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
         return ToolResult.error(message.endsWith("Nothing was changed.") ? message : message //$NON-NLS-1$
             + NOTHING_CHANGED)
             .toJson();
+    }
+
+    /** The response's {@code action}: {@code preview} without confirm, else whether the plan changed anything. */
+    private static String actionOf(boolean confirm, boolean unchanged)
+    {
+        if (!confirm)
+        {
+            return "preview"; //$NON-NLS-1$
+        }
+        return unchanged ? "unchanged" : CHANGED; //$NON-NLS-1$
     }
 
     static String response(Request request, AdoptedMappingPlan plan, String action)

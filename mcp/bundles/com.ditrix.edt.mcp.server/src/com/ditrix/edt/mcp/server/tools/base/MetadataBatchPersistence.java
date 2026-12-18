@@ -34,7 +34,15 @@ final class MetadataBatchPersistence
         {
             worst = Math.max(worst, 2);
         }
-        return worst < 0 ? "unchanged" : worst == 0 ? PERSISTED : worst == 1 ? "exportPending" : "unknown"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (worst < 0)
+        {
+            return "unchanged"; //$NON-NLS-1$
+        }
+        if (worst == 0)
+        {
+            return PERSISTED;
+        }
+        return worst == 1 ? "exportPending" : "unknown"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static int persistenceRank(Map<String, Object> entry)
@@ -55,7 +63,11 @@ final class MetadataBatchPersistence
 
     private static int rank(String state)
     {
-        return PERSISTED.equals(state) ? 0 : "unknown".equals(state) ? 2 : 1; //$NON-NLS-1$
+        if (PERSISTED.equals(state))
+        {
+            return 0;
+        }
+        return "unknown".equals(state) ? 2 : 1; //$NON-NLS-1$
     }
 
     static List<String> written(List<Map<String, Object>> entries)

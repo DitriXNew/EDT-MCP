@@ -134,8 +134,19 @@ final class FormAdoptionFailure
     {
         return BmTransactions.read(model, "adopt_metadata_object: inspect completed adoption", (tx, monitor) -> { //$NON-NLS-1$
             URI uri = copy != null && copy.eIsProxy() ? ((InternalEObject)copy).eProxyURI() : null;
-            EObject inTx = uri != null ? (EObject)tx.getObjectByUri(uri)
-                : copy instanceof IBmObject ? (EObject)tx.getObjectById(((IBmObject)copy).bmGetId()) : null;
+            EObject inTx;
+            if (uri != null)
+            {
+                inTx = (EObject)tx.getObjectByUri(uri);
+            }
+            else if (copy instanceof IBmObject)
+            {
+                inTx = (EObject)tx.getObjectById(((IBmObject)copy).bmGetId());
+            }
+            else
+            {
+                inTx = null;
+            }
             IBmObject root = tx.getTopObjectByFqn(ConfigurationRoot.FQN);
             return dirtyFqns(inTx, root instanceof Configuration ? (Configuration)root : null);
         });
