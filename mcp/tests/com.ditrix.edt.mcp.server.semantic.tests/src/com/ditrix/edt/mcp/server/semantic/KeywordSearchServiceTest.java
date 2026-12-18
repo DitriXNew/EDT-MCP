@@ -1911,7 +1911,8 @@ public class KeywordSearchServiceTest
             assertEquals(1, service.status().coverage().sources().get(0).indexed());
             assertEquals(1, service.status().coverage().sources().get(0).skipped());
             assertTrue(service.status().coverage().sources().get(0).detail().contains("Partial extraction"));
-            assertTrue(service.status().coverage().sources().get(0).detail().contains("fix the module source"));
+            assertTrue(service.status().coverage().sources().get(0).detail().contains("Methods skipped in 1 modules: the saved source does not close"));
+            assertFalse(service.status().coverage().sources().get(0).detail().contains("fix the module source"));
             assertEquals(FreshnessState.upToDate, service.status().coverage().freshness().state());
         }
         try (var fresh = new KeywordSearchService(host, temp.newFolder().toPath(), keywordSettings())) {

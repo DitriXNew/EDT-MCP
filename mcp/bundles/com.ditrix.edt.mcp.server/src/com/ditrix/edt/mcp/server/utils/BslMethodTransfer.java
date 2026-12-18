@@ -36,7 +36,7 @@ public final class BslMethodTransfer
      * {@code &Around}/{@code &Вместо}, {@code &ChangeAndValidate}/{@code &ИзменениеИКонтроль}. Found ANYWHERE on a
      * masked preamble line: several pragmas may share one line ({@code &AtServer &Before("Base")}).
      */
-    private static final Pattern INTERCEPTION_ANNOTATION = Pattern.compile(
+    static final Pattern INTERCEPTION_ANNOTATION = Pattern.compile(
         "&\\s*(?:Before|After|Around|ChangeAndValidate" //$NON-NLS-1$
             + "|\u041F\u0435\u0440\u0435\u0434|\u041F\u043E\u0441\u043B\u0435|\u0412\u043C\u0435\u0441\u0442\u043E" //$NON-NLS-1$
             + "|\u0418\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u0435\u0418\u041A\u043E\u043D\u0442\u0440\u043E\u043B\u044C)" //$NON-NLS-1$

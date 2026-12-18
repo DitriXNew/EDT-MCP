@@ -735,7 +735,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                                 } else {
                                     var incomplete = new ArrayList<String>();
                                     var methods = MethodExtractor.extract(project, path, modules.codeLanguage(), modules.oldCommentFormat(),
-                                        module, incomplete::add);
+                                        module, host::sourceMethods, incomplete::add);
                                     if (fingerprint != null) {
                                         fingerprints.put(address, fingerprint);
                                         recent.put(address, fingerprint);
@@ -763,7 +763,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                             // Publish a small initial sample for first-use latency, then amortize fsync.
                             boolean due = (!existing && !resume && processed == 16) || processed - lastProcessed >= CHECKPOINT_MODULES
                                 || clock.getAsLong() - lastCheckpoint >= CHECKPOINT_MS;
-                            if (!job.stopping() && (due || pending.size() >= 256)) {
+                            if (!job.stopping() && (due || pending.size() >= Math.max(256, vectorChunk()))) {
                                 if (remote != null) {
                                     spool(remote, pending, job);
                                 } else if (!flush(build, pending, manifest, job, processed)) { return; }
@@ -855,7 +855,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         job.rate.get().moduleCompleted(countKey, count);
                         boolean due = processed + folderProcessed - lastProcessed >= CHECKPOINT_MODULES
                             || clock.getAsLong() - lastCheckpoint >= CHECKPOINT_MS;
-                        if (due || pending.size() >= 256) {
+                        if (due || pending.size() >= Math.max(256, vectorChunk())) {
                             if (remote != null) { spool(remote, pending, job); }
                             else if (!flush(build, pending, manifest, job, processed + folderProcessed)) { return; }
                             if (remote == null && due) {
@@ -876,7 +876,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         for (String line; (line = reader.readLine()) != null;) {
                             if (job.stopping()) { return; }
                             pending.add(line.startsWith("M") ? remote.gson.fromJson(line.substring(1), MethodDocument.class) : remote.gson.fromJson(line.substring(1), TextDocument.class));
-                            if (pending.size() >= settings.embeddingBatchSize()
+                            if (pending.size() >= vectorChunk()
                                 && !flush(build, pending, manifest, job, processed + folderProcessed)) { return; }
                         }
                     }
@@ -1246,12 +1246,16 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         catch (IOException invalid) { throw failure; }
     }
 
+    // A provider that embeds several batches concurrently receives them in one call.
+    private int vectorChunk() { return settings.embeddingBatchSize() * (vectors == null ? 1 : vectors.provider.bulkFanOut()); }
+
     private boolean flush(KeywordIndex.Build build, List<IndexedDocument> pending, Map<String, String> manifest, Job job, int processed)
         throws IOException
     {
-        for (int start = 0; start < pending.size(); start += settings.embeddingBatchSize()) {
+        int chunk = vectorChunk();
+        for (int start = 0; start < pending.size(); start += chunk) {
             if (job.stopping() && vectors != null && job.vectorError == null) { return false; }
-            var batch = pending.subList(start, Math.min(start + settings.embeddingBatchSize(), pending.size()));
+            var batch = pending.subList(start, Math.min(start + chunk, pending.size()));
             VectorSession.Batch result = null;
             var reused = new ArrayList<KeywordIndex.PriorVector>();
             var missing = new ArrayList<IndexedDocument>();
@@ -1727,7 +1731,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             var module = host.loadModule(selection.projectName(), selection.path());
             if (module == null) { throw new IllegalArgumentException("Saved module unavailable"); }
             methods = MethodExtractor.extract(selection.projectName(), selection.path(), host.codeLanguage(selection.projectName()),
-                host.oldCommentFormat(selection.projectName()), module);
+                host.oldCommentFormat(selection.projectName()), module, host::sourceMethods, reason -> { });
         } catch (RuntimeException e) {
             throw new IllegalStateException("Module not available yet; save it and wait for the project to load", e);
         }
@@ -1858,7 +1862,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (loading) { reason += " Workspace project list is still loading."; }
         if (membershipChanged && manifest != null) { reason += " Workspace project set changed; start indexing."; }
         long partial = Long.parseLong(data.getOrDefault("partialExtraction", "0"));
-        if (partial > 0) { detail += " Incomplete method declarations in " + partial + " modules; fix the module source."; }
+        if (partial > 0) { detail += " Methods skipped in " + partial + " modules: the saved source does not close their declaration"
+            + " (no matching EndProcedure/EndFunction or an unclosed parameter list), or EDT could not read it."; }
         if (skipped > 0) {
             detail += " Modules with coverage warnings: " + data.entrySet().stream().filter(e -> e.getKey().startsWith(KeywordIndex.SKIPPED))
                 .sorted(Map.Entry.comparingByKey()).limit(10)

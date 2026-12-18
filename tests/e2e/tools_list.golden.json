@@ -2729,7 +2729,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. After commit, cancel_job returns alreadyCommitted. Owner deadline prevents new retry/publication; an in-flight native call may continue, then its unpublished staging is discarded. Publication already in flight may complete; published output is not rolled back.",
+    "description": "Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. After commit, cancel_job returns alreadyCommitted. Owner deadline prevents new retry/publication; an in-flight native call may continue, then its unpublished staging is discarded. Publication already in flight may complete; published output is not rolled back. An external-objects project needs a new or empty outputPath and writes one ExternalDataProcessors|ExternalReports/<Name>.xml root per object, no Configuration.xml.",
     "inputSchema": {
       "properties": {
         "outputPath": {

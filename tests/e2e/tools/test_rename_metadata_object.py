@@ -776,6 +776,23 @@ def test_nonexistent_object_errors_and_is_actionable():
 
 
 @e2e_test(tool="rename_metadata_object", kind="write-metadata")
+def test_unknown_type_token_is_named_not_reported_as_a_missing_object():
+    for bad, token in (("NotAType.Whatever", "NotAType"), ("НеТип.Чтото", "НеТип")):
+        r = rename_call({
+            "projectName": PROJECT,
+            "objectFqn": bad,
+            "newName": "Whatever",
+            "confirm": True,
+        })
+        err = assert_error(r, "rename with an unknown type token")
+        assert_error_quality(err, names=[bad], suggests=["metadata type"],
+                             ctx="unknown type token names the value and the accepted type names")
+        assert_contains(err, f"Unknown metadata type '{token}'", "the reason names the bad type token")
+        assert_not_contains(err, "Object not found", "an unknown TYPE is not a missing object")
+    assert_no_diff("a rejected rename must not change the project on disk")
+
+
+@e2e_test(tool="rename_metadata_object", kind="write-metadata")
 def test_malformed_fqn_without_dot_errors():
     # No "Type.Name" separator -> resolveTarget returns null -> "Object not found".
     bad = "JustAName"

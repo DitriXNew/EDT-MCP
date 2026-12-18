@@ -19,6 +19,7 @@ import com.ditrix.edt.mcp.server.execution.InFlightToolCalls;
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
@@ -30,9 +31,11 @@ import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.UnknownArguments;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
+import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
@@ -220,6 +223,46 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
     {
         ensureOpen();
         return BslModuleModels.loadModuleForIndex(project(projectName), modulePath);
+    }
+
+    @Override public List<SourceMethod> sourceMethods(Module module, List<String> lines)
+    {
+        return savedSourceMethods(module, lines);
+    }
+
+    /**
+     * The saved-text declarations through the shared recovery scan; null, keeping the model's methods, when EDT
+     * parsed the module cleanly or the text has a layout the line scanner cannot delimit.
+     */
+    static List<SourceMethod> savedSourceMethods(Module module, List<String> lines) // NOSONAR null = keep the model
+    {
+        if (module == null || !BslMethodRecovery.isParseUnverified(module.eResource()))
+        {
+            return null;
+        }
+        BslMethodRecovery.TextScan text = BslMethodRecovery.scan(lines);
+        if (!text.addressable())
+        {
+            return null;
+        }
+        List<Method> models = new ArrayList<>(module.allMethods());
+        List<SourceMethod> methods = new ArrayList<>();
+        for (BslModuleUtils.MethodSpan span : text.spans())
+        {
+            Method model = null;
+            for (Method candidate : models)
+            {
+                if (text.matching(candidate.getName(), BslSourceLocations.getStartLine(candidate)) == span)
+                {
+                    model = candidate;
+                    break;
+                }
+            }
+            models.remove(model);
+            methods.add(new SourceMethod(span.name, span.isFunction, text.exported(span), span.declarationLine + 1,
+                span.endLine + 1, span.complete, text.signature(span), model));
+        }
+        return methods;
     }
 
     @Override public String busyReason()

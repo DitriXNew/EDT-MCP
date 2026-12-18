@@ -275,17 +275,26 @@ final class JsonRpc
 
     /**
      * A tool result: its payload in {@code structuredContent} with a one-line digest as text - or, for a client
-     * that opted out of {@code structuredContent}, the payload itself as text, capped like every text channel.
+     * that opted out of {@code structuredContent}, the payload itself as text, capped like every text channel. On
+     * {@code /mcp/plaintext} the text is the payload too and {@code structuredContent} stays, as the plugin
+     * delivers a JSON tool there.
      *
      * @param structured the payload
      * @param digest the text for a client that reads the payload from {@code structuredContent}
      * @param id the id to echo
      * @param allowStructuredContent whether the calling session accepts {@code structuredContent}
+     * @param plainText whether the calling session is open on {@code /mcp/plaintext}
      * @return the serialized response
      */
-    static String toolResult(JsonObject structured, String digest, Object id, boolean allowStructuredContent)
+    static String toolResult(JsonObject structured, String digest, Object id, boolean allowStructuredContent,
+        boolean plainText)
     {
-        return result(toolResultBody(structured, digest, allowStructuredContent), id);
+        JsonObject result = toolResultBody(structured, digest, allowStructuredContent);
+        if (plainText && allowStructuredContent)
+        {
+            result.add(McpWire.KEY_CONTENT, payloadAsText(structured));
+        }
+        return result(result, id);
     }
 
     /**

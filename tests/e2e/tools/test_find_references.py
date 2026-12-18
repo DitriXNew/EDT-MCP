@@ -302,15 +302,16 @@ def test_nonexistent_object_errors_and_names_value():
 
 @e2e_test(tool="find_references", kind="read")
 def test_bad_type_token_errors_and_names_value():
-    """An unrecognized type token ('NotAType') is not a known metadata type, so
-    findObject returns null and (2 parts) -> "Object not found: NotAType.Whatever".
-    Confirms an invalid TYPE prefix is rejected with the bad value named (not a
-    silent empty result)."""
-    bad = "NotAType.Whatever"
-    r = call("find_references", {"projectName": PROJECT, "objectFqn": bad})
-    e = assert_error(r, "unrecognized type token")
-    assert_error_quality(e, names=[bad], suggests=[],
-                         ctx="bad type token names the bad value")
+    """An unrecognized type token ('NotAType') is named as an unknown metadata
+    type, in either dialect, not reported as a missing object - so the caller
+    fixes the type instead of looking for an object."""
+    for bad, token in (("NotAType.Whatever", "NotAType"), ("НеТип.Чтото", "НеТип")):
+        r = call("find_references", {"projectName": PROJECT, "objectFqn": bad})
+        e = assert_error(r, "unrecognized type token")
+        assert_error_quality(e, names=[bad], suggests=[],
+                             ctx="bad type token names the bad value")
+        assert_contains(e, f"Unknown metadata type '{token}'", "the reason names the bad type token")
+        assert_not_contains(e, "Object not found", "an unknown TYPE is not a missing object")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 

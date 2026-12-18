@@ -16,10 +16,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.eclipse.xtext.resource.XtextResource;
 import org.junit.Test;
 
-import com._1c.g5.v8.dt.bsl.BslStandaloneSetup;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
@@ -35,26 +33,9 @@ import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
  */
 public class GetModuleStructureToolTest
 {
-    /** Loads through EDT's BSL resource, so its own syntax diagnostics (not the raw grammar's) apply. */
     private static Module parseModule(List<String> lines)
     {
-        new BslStandaloneSetup().createInjectorAndDoEMFRegistration();
-        var provider = org.eclipse.xtext.resource.IResourceServiceProvider.Registry.INSTANCE
-            .getResourceServiceProvider(com.ditrix.edt.mcp.server.utils.BslModuleUtils.BSL_LOOKUP_URI);
-        XtextResource resource = provider.get(XtextResource.class);
-        var set = provider.get(org.eclipse.xtext.resource.XtextResourceSet.class);
-        resource.setURI(com.ditrix.edt.mcp.server.utils.BslModuleUtils.BSL_LOOKUP_URI);
-        set.getResources().add(resource);
-        try (var input = new java.io.ByteArrayInputStream(
-            (String.join("\n", lines) + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8)))
-        {
-            resource.load(input, java.util.Map.of(XtextResource.OPTION_ENCODING, "UTF-8")); //$NON-NLS-1$
-        }
-        catch (java.io.IOException e)
-        {
-            throw new AssertionError(e);
-        }
-        return (Module)resource.getContents().get(0);
+        return com.ditrix.edt.mcp.server.utils.BslTestModules.parse(lines);
     }
 
     @Test
@@ -132,6 +113,45 @@ public class GetModuleStructureToolTest
         assertTrue(result, result.contains("EDT model methods: 1. Saved text declarations: 2."));
         assertTrue(result, result.contains("| Function | Added _(recovered from text)_ | Yes | - | 3-5 | - |"));
         assertFalse(result, result.contains("First syntax error"));
+    }
+
+    @Test
+    public void extensionMarkersInsideExpressionsKeepEveryMethodWholeInBothDialects()
+    {
+        for (List<String> source : List.of(com.ditrix.edt.mcp.server.utils.BslTestModules.RUSSIAN_MARKERS,
+            com.ditrix.edt.mcp.server.utils.BslTestModules.ENGLISH_MARKERS))
+        {
+            Module module = parseModule(source);
+            // EDT's parser itself fails on the marker inside the expression.
+            var syntax = BslMethodRecovery.firstSyntaxIssue(module.eResource());
+            assertNotNull(syntax);
+            assertEquals(7, syntax.line());
+
+            String result = new GetModuleStructureTool().formatStructure("Module.bsl", module, source, false, false, false);
+            var text = BslMethodRecovery.scan(source);
+            String[] expected = { "| 2-12 |", "| 14-24 |", "| 26-35 |", "| 37-43 |", "| 45-46 |" };
+            for (int i = 0; i < expected.length; i++)
+            {
+                String name = text.spans().get(i).name;
+                String row = result.lines().filter(line -> line.contains("| " + name + " ") || line.contains("| " + name + " _"))
+                    .findFirst().orElseThrow(() -> new AssertionError(name + " missing in\n" + result));
+                assertTrue(row + "\n" + result, row.contains(expected[i]));
+                String annotation = i < 3 ? (source == com.ditrix.edt.mcp.server.utils.BslTestModules.ENGLISH_MARKERS
+                    ? "&ChangeAndValidate" : "&\u0418\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u0435\u0418\u041A\u043E\u043D\u0442\u0440\u043E\u043B\u044C") //$NON-NLS-1$ //$NON-NLS-2$
+                    : i == 3 ? (source == com.ditrix.edt.mcp.server.utils.BslTestModules.ENGLISH_MARKERS ? "&After" : "&\u041F\u043E\u0441\u043B\u0435") : "-"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                assertTrue(row + "\n" + result, row.contains("| " + annotation + " |"));
+            }
+            // The first method's end comes from the saved text, and the answer says so.
+            assertTrue(result, result.contains(text.spans().get(0).name + " _(end line from saved text)_"));
+            assertTrue(result, result.contains("**Total:** 3 procedures, 2 functions"));
+            // Every interception is listed, the ones EDT's model lost included.
+            for (int i = 1; i < 4; i++)
+            {
+                String name = text.spans().get(i).name;
+                assertTrue(name + "\n" + result, result.contains("`" + name + "` -> intercepts core method `")
+                    || !result.contains(name + " _(recovered from text)_"));
+            }
+        }
     }
 
     @Test

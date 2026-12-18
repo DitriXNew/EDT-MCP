@@ -34,6 +34,8 @@ import com.sun.net.httpserver.HttpServer;
  * Mirrors the wire surface of the plugin's transport that the proxy relies on:
  * <ul>
  * <li>{@code GET /health} — {@code 200 {"status":"ok"}};</li>
+ * <li>{@code /mcp/plaintext} — the same surface; a session belongs to the endpoint that issued it, as on the
+ *     plugin, and {@code echo_port} there answers with its whole payload as text;</li>
  * <li>{@code POST /mcp initialize} — issues its own {@code Mcp-Session-Id} header
  *     ({@code fake-<port>}) and answers framed per the request's {@code Accept} header (see
  *     below);</li>
@@ -109,13 +111,29 @@ public final class FakeBackend
     private volatile boolean dropConnectionOnCancel;
     private volatile boolean endCallsOfDeletedSessions;
     private final java.util.Set<String> liveSessions = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** The endpoint that issued each session: only that endpoint knows it, as on the plugin. */
+    private final java.util.Map<String, String> sessionEndpoints = new java.util.concurrent.ConcurrentHashMap<>();
+    private final List<String> initializeEndpoints = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<String> deleteEndpoints = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final AtomicInteger distinctSessionCounter = new AtomicInteger();
     private final List<String> deletedSessions = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final List<ToolCall> toolCalls = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final List<String> cancelledCallIds = new java.util.concurrent.CopyOnWriteArrayList<>();
 
-    /** A {@code tools/call} this backend received: the tool and the session it came on. */
-    record ToolCall(String tool, String session, String id) { }
+    /** A {@code tools/call} this backend received: the tool, the session and the endpoint it came on. */
+    record ToolCall(String tool, String session, String id, String endpoint) { }
+
+    /** @return the endpoint path of each {@code initialize}, in arrival order */
+    List<String> initializeEndpoints()
+    {
+        return List.copyOf(initializeEndpoints);
+    }
+
+    /** @return the endpoint path of each session {@code DELETE}, in arrival order */
+    List<String> deleteEndpoints()
+    {
+        return List.copyOf(deleteEndpoints);
+    }
 
     int toolsListCount()
     {
@@ -337,7 +355,7 @@ public final class FakeBackend
         executor = Executors.newCachedThreadPool();
         server.setExecutor(executor);
         for (com.sun.net.httpserver.HttpContext context : List.of(server.createContext("/health", this::handleHealth),
-            server.createContext("/mcp", this::handleMcp)))
+            server.createContext("/mcp", this::handleMcp), server.createContext("/mcp/plaintext", this::handleMcp)))
         {
             context.getFilters().add(com.sun.net.httpserver.Filter.beforeHandler("Connection: close when asked", //$NON-NLS-1$
                 exchange -> {
@@ -720,9 +738,11 @@ public final class FakeBackend
                 sendPlain(exchange, rejectedStatus, McpWire.APPLICATION_JSON, "{\"error\":\"Unauthorized\"}");
                 return;
             }
+            String endpoint = exchange.getHttpContext().getPath();
             if (McpWire.HTTP_METHOD_DELETE.equals(exchange.getRequestMethod()))
             {
                 String closing = exchange.getRequestHeaders().getFirst(McpWire.HEADER_SESSION_ID);
+                deleteEndpoints.add(endpoint);
                 if (deletesToDrop.getAndUpdate(left -> Math.max(0, left - 1)) > 0)
                 {
                     droppedDeletes.incrementAndGet();
@@ -730,7 +750,7 @@ public final class FakeBackend
                 }
                 holdAt(nextDeleteGate.getAndSet(null));
                 holdAt(deleteGate);
-                if (closing != null)
+                if (closing != null && endpoint.equals(sessionEndpoints.getOrDefault(closing, endpoint)))
                 {
                     liveSessions.remove(closing);
                     deletedSessions.add(closing);
@@ -759,9 +779,10 @@ public final class FakeBackend
             {
                 holdAt(nextInitializeGate.getAndSet(null));
                 initializeCount.incrementAndGet();
+                initializeEndpoints.add(endpoint);
                 if (issuesSessions)
                 {
-                    exchange.getResponseHeaders().add(McpWire.HEADER_SESSION_ID, issueSessionId());
+                    exchange.getResponseHeaders().add(McpWire.HEADER_SESSION_ID, issueSessionId(endpoint));
                 }
                 if (refusesInitialize)
                 {
@@ -788,7 +809,8 @@ public final class FakeBackend
                     return;
                 }
                 String issued = currentSessionId;
-                boolean known = distinctSessions ? liveSessions.contains(presented) : presented.equals(issued);
+                boolean known = (distinctSessions ? liveSessions.contains(presented) : presented.equals(issued))
+                    && endpoint.equals(sessionEndpoints.getOrDefault(presented, endpoint));
                 if (!known)
                 {
                     // Mirrors the plugin: a call outside a known session is 404.
@@ -821,7 +843,7 @@ public final class FakeBackend
             }
             if (McpWire.METHOD_TOOLS_CALL.equals(method))
             {
-                handleToolCall(exchange, request, id, acceptsSse, presented);
+                handleToolCall(exchange, request, id, acceptsSse, presented, endpoint);
                 return;
             }
             if (METHOD_CUT_RESPONSE.equals(method))
@@ -839,7 +861,7 @@ public final class FakeBackend
     }
 
     private void handleToolCall(HttpExchange exchange, JsonObject request, JsonElement id, boolean acceptsSse,
-        String presented) throws IOException
+        String presented, String endpoint) throws IOException
     {
         JsonObject params = request.get(McpWire.KEY_PARAMS) != null && request.get(McpWire.KEY_PARAMS).isJsonObject()
             ? request.getAsJsonObject(McpWire.KEY_PARAMS) : new JsonObject();
@@ -847,7 +869,7 @@ public final class FakeBackend
         String toolName = params.get(McpWire.KEY_NAME) != null && params.get(McpWire.KEY_NAME).isJsonPrimitive()
             ? params.get(McpWire.KEY_NAME).getAsString() : "";
         // Recorded before anything a test waits on, so a snapshot taken after the wait includes it.
-        toolCalls.add(new ToolCall(toolName, String.valueOf(presented), String.valueOf(id)));
+        toolCalls.add(new ToolCall(toolName, String.valueOf(presented), String.valueOf(id), endpoint));
         if (ProjectRouter.TOOL_LIST_PROJECTS.equals(toolName))
         {
             if (queuesListings && awaitInQueue(presented, WireIds.key(id)))
@@ -912,7 +934,13 @@ public final class FakeBackend
         }
         if (TOOL_ECHO_PORT.equals(toolName))
         {
-            sendFramed(exchange, JsonRpc.result(echoPortResult(), JsonRpc.answerableId(id)), acceptsSse);
+            JsonObject echoed = echoPortResult();
+            if (DeliveryMode.PLAIN_TEXT.path().equals(endpoint))
+            {
+                // The plugin's plain-text delivery of a JSON tool: the whole payload as text, and structured.
+                echoed.add(McpWire.KEY_CONTENT, JsonRpc.textContent(Json.compact(echoed.get(McpWire.KEY_STRUCTURED_CONTENT))));
+            }
+            sendFramed(exchange, JsonRpc.result(echoed, JsonRpc.answerableId(id)), acceptsSse);
             return;
         }
         if (TOOL_CUT_RESPONSE.equals(toolName))
@@ -1188,7 +1216,7 @@ public final class FakeBackend
         }
     }
 
-    private String issueSessionId()
+    private String issueSessionId(String endpoint)
     {
         int generation = sessionGeneration.get();
         String issued = generation == 0 ? "fake-" + getPort() : "fake-" + getPort() + "-g" + generation;
@@ -1197,6 +1225,7 @@ public final class FakeBackend
             issued = issued + "-c" + distinctSessionCounter.incrementAndGet();
             liveSessions.add(issued);
         }
+        sessionEndpoints.put(issued, endpoint);
         currentSessionId = issued;
         return issued;
     }

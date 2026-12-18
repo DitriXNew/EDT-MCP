@@ -250,6 +250,7 @@ and in the status bar, so a stale index never looks finished.
 | API key | Bearer key for the server. It is kept in Eclipse secure storage, never in plain preferences. Leave it empty for a local server without a key. |
 | Model | Model name sent to the server. Default `PruhaNLP/USER2-1C-code`. A known model (`PruhaNLP/USER2-1C-code`, `intfloat/multilingual-e5-small`) brings its own templates and dimensions, shown greyed. |
 | Timeout (seconds) | Per-request timeout of one indexing batch. Default: 10 s plus one second per text in the batch (74 s for the default batch of 64). |
+| Parallel requests | Indexing batches sent to the server at the same time, 1 to 32. Default 1: one by one. Rate limiting (HTTP 429 or 5xx) halves it until requests succeed again; search queries are never queued behind indexing. See [the settings](semantic-embeddings.md#all-settings). |
 | Query template | Prefix added to a search query before embedding, as the model expects (for example `search_query: `). |
 | Document template | Prefix added to each indexed document before embedding (for example `search_document: `). |
 | Module chain | The model's pooling, as text: `endpoint` (the server returns a ready vector) or `mean+normalize` (the server averages token vectors). The plugin does no pooling: the server must return one vector per text, which the plugin truncates and normalizes either way. The value is part of the vector cache identity, so vectors of another chain are never mixed in. Known models fill it in. |

@@ -7,7 +7,9 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -97,5 +99,23 @@ public class MetadataReferenceServiceTest
         assertEquals("Configuration - Common modules", //$NON-NLS-1$
             new MetadataReferenceService.ReferenceInfo("Metadata", //$NON-NLS-1$
                 "Configuration - Common modules", "commonModules", null).identityPath); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void anUnknownTypeTokenIsNamedNotReportedAsAMissingObject()
+    {
+        for (String fqn : new String[] {"NotAType.Whatever", "\u041D\u0435\u0422\u0438\u043F.\u0427\u0442\u043E\u0442\u043E", "NotAType.X.Attribute.Y"}) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String message = MetadataReferenceService.notFoundMessage(fqn);
+            assertEquals("Cannot resolve objectFqn '" + fqn + "'. " + MetadataTypeUtils.unknownTypeTokenReason(fqn) + ".", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                message);
+            assertFalse(message, message.contains("Object not found")); //$NON-NLS-1$
+        }
+        assertEquals("Object not found: Catalog.Missing", MetadataReferenceService.notFoundMessage("Catalog.Missing")); //$NON-NLS-1$ //$NON-NLS-2$
+        // \u0421\u043F\u0440\u0430\u0432\u043E\u0447\u043D\u0438\u043A\u0438 = the Russian plural of Catalog
+        assertEquals("Object not found: \u0421\u043F\u0440\u0430\u0432\u043E\u0447\u043D\u0438\u043A\u0438.Missing", //$NON-NLS-1$
+            MetadataReferenceService.notFoundMessage("\u0421\u043F\u0440\u0430\u0432\u043E\u0447\u043D\u0438\u043A\u0438.Missing")); //$NON-NLS-1$
+        assertTrue(MetadataReferenceService.notFoundMessage("Catalog.X.Attribute.Y") //$NON-NLS-1$
+            .contains("find_references only supports top-level metadata objects")); //$NON-NLS-1$
     }
 }

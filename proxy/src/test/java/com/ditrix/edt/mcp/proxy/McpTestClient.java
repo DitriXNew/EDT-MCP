@@ -69,8 +69,36 @@ final class McpTestClient
 
     McpTestClient(int proxyPort, String authToken)
     {
-        mcpUri = URI.create("http://127.0.0.1:" + proxyPort + "/mcp"); //$NON-NLS-1$ //$NON-NLS-2$
+        this(proxyPort, authToken, DeliveryMode.STRUCTURED.path());
+    }
+
+    /**
+     * Creates a client for one path of the proxy - {@code /mcp/plaintext}, or any other.
+     *
+     * @param proxyPort the proxy's bound port
+     * @param authToken the bearer token, or {@code null}
+     * @param path the path its requests go to
+     */
+    McpTestClient(int proxyPort, String authToken, String path)
+    {
+        mcpUri = URI.create("http://127.0.0.1:" + proxyPort + path); //$NON-NLS-1$
         this.authToken = authToken;
+    }
+
+    /** @return the session the handshake issued, or the one {@link #useSession} set */
+    String sessionId()
+    {
+        return sessionId;
+    }
+
+    /**
+     * Presents another session from now on: one issued on another path, to see how this path takes it.
+     *
+     * @param session the {@code Mcp-Session-Id} to send
+     */
+    void useSession(String session)
+    {
+        sessionId = session;
     }
 
     /**

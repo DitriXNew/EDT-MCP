@@ -301,6 +301,62 @@ def test_multiple_fqns_one_valid_one_missing_split_into_two_channels():
     assert_no_diff("read with a partial miss must not change the project")
 
 
+# Every fixture kind in all four type spellings: English singular/plural, Russian
+# singular/plural (the platform's Метаданные collection name; issue #1354).
+_FOUR_SPELLINGS = (
+    ("AccumulationRegister", "AccumulationRegisters", "РегистрНакопления", "РегистрыНакопления", "QueryStock"),
+    ("Catalog", "Catalogs", "Справочник", "Справочники", "Catalog"),
+    ("CommonAttribute", "CommonAttributes", "ОбщийРеквизит", "ОбщиеРеквизиты", "CommonAttribute"),
+    ("CommonForm", "CommonForms", "ОбщаяФорма", "ОбщиеФормы", "Form"),
+    ("CommonModule", "CommonModules", "ОбщийМодуль", "ОбщиеМодули", "Calc"),
+    ("CommonTemplate", "CommonTemplates", "ОбщийМакет", "ОбщиеМакеты", "PrintForm"),
+    ("Document", "Documents", "Документ", "Документы", "QueryOrder"),
+    ("HTTPService", "HTTPServices", "HTTPСервис", "HTTPСервисы", "ProbeService"),
+    ("InformationRegister", "InformationRegisters", "РегистрСведений", "РегистрыСведений", "QueryPrices"),
+    ("SessionParameter", "SessionParameters", "ПараметрСеанса", "ПараметрыСеанса", "SessionParameter"),
+    ("Subsystem", "Subsystems", "Подсистема", "Подсистемы", "Subsystem"),
+)
+
+
+def _main_heading(text):
+    # The object's own heading: the first one after the report title (a form renders "# Form Structure: ...").
+    headings = [line for line in text.splitlines() if line.startswith("#")]
+    return headings[1] if len(headings) > 1 else None
+
+
+@e2e_test(tool="get_metadata_details", kind="read")
+def test_every_fixture_kind_resolves_in_all_four_type_spellings():
+    # The Russian plural used to answer "Object not found" for most kinds (#1354).
+    for spellings in _FOUR_SPELLINGS:
+        name = spellings[-1]
+        reference = call("get_metadata_details", {
+            "projectName": PROJECT, "objectFqns": [spellings[0] + "." + name]})
+        assert_ok(reference, "English singular " + spellings[0])
+        heading = _main_heading(reference.text)
+        assert heading and name in heading, "no main heading for %s.%s:\n%s" % (
+            spellings[0], name, reference.text[:400])
+        for token in spellings[1:-1]:
+            fqn = token + "." + name
+            r = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [fqn]})
+            assert_ok(r, "type spelling " + fqn)
+            assert_not_contains(r.text, "## Errors", "the spelling must resolve: " + fqn)
+            assert _main_heading(r.text) == heading, "%s rendered %r, expected %r" % (
+                fqn, _main_heading(r.text), heading)
+    assert_no_diff("bilingual type spellings are reads and must not change the project")
+
+
+@e2e_test(tool="get_metadata_details", kind="read")
+def test_unknown_type_token_is_named_not_reported_as_a_missing_object():
+    bad = "ПланыСчетовX.Main"
+    r = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [bad]})
+    assert_ok(r, "an unknown type token is a per-object failure, not a whole-call error")
+    assert_contains(r.text, "## Errors", "the unknown type token goes into the failures section")
+    assert_contains(r.text, "Unknown metadata type 'ПланыСчетовX'", "the reason must name the bad type token")
+    assert_not_contains(r.text, "Object not found",
+                        "an unknown TYPE must not send the caller looking for a missing object")
+    assert_no_diff("a refused type token must not change the project")
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # In-band per-object failure channel (call SUCCEEDS, failure reported as data)
 # ──────────────────────────────────────────────────────────────────────────────

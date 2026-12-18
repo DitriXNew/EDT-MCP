@@ -46,6 +46,17 @@ Then connect your MCP client (Claude, Copilot, Cursor, ...) to
 `http://127.0.0.1:8764/mcp` — exactly as you would connect it to a single EDT-MCP
 server, just a different port.
 
+A client that cannot read embedded resources connects to
+`http://127.0.0.1:8764/mcp/plaintext` instead, as it would to the plugin: each result
+arrives as text in `content[0].text` (JSON results keep `structuredContent` too), without
+turning on the plugin's global Plain Text Mode. The proxy opens that client's sessions on
+each EDT's `/mcp/plaintext`, and builds its own answers (`router_status`, `router_refresh`,
+the merged `list_projects`) in the same shape. A session belongs to the path its
+`initialize` came on and is unknown on the other path; any other path under `/mcp/` is
+served as `/mcp`, as on the plugin.
+An EDT with a plugin older than v2.26.1 has no `/mcp/plaintext` and serves that path as
+`/mcp`, so its results reach a plain-text client structured; update the plugin in that EDT.
+
 ## CLI subcommands
 
 Allure-style subcommands (a bare invocation with no subcommand — options only, or
@@ -484,6 +495,7 @@ Two extra tools are injected into `tools/list` (both take no parameters):
 | `GET /health`          | `200` with `{"status":"ok","role":"proxy","backends":<live count>}`  |
 | `POST /mcp`            | Requires the proxy token when configured; MCP Streamable HTTP with SSE `data:` frames and `Mcp-Session-Id` |
 | `DELETE /mcp`          | Requires the same authentication as POST; closes the client's session on the proxy and, at once, the backend sessions opened for it |
+| `POST`/`DELETE /mcp/plaintext` | As `/mcp`, for a client that takes its results as text; its sessions are its own and its backend sessions are opened on each EDT's `/mcp/plaintext` |
 | `POST /admin/shutdown` | Requires the proxy token when configured and an immediate loopback TCP peer: `200 {"status":"stopping"}` then graceful shutdown; authenticated non-loopback peers get `403`; other authenticated HTTP methods get `405`. Reverse proxies must never forward this path. This is the `stop` subcommand's target. |
 
 ## Zero-backend behaviour

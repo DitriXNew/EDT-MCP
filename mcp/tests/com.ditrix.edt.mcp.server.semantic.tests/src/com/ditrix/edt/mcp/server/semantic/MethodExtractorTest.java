@@ -153,4 +153,99 @@ public class MethodExtractorTest
         assertEquals("ExternalDataProcessors.Import.ObjectModule.ImportData", doc.callPath());
         assertEquals("external", doc.project());
     }
+
+    private static final String ENGLISH_MARKERS = """
+        // Checks the state.
+        &ChangeAndValidate("IsDone")
+        Function Ext_IsDone(State)
+            Return State = 1
+            OR State = 2
+            #Insert
+            OR State = 3
+            #EndInsert
+            OR State = 4;
+        EndFunction
+
+        // Writes the record.
+        Procedure Ext_After() Export
+        EndProcedure
+        """;
+
+    private static final String RUSSIAN_MARKERS = """
+        // Проверяет состояние.
+        &ИзменениеИКонтроль("ЭтоЗавершен")
+        Функция Ext_IsDone(Состояние)
+            Возврат Состояние = 1
+            ИЛИ Состояние = 2
+            #Вставка
+            ИЛИ Состояние = 3
+            #КонецВставки
+            ИЛИ Состояние = 4;
+        КонецФункции
+
+        // Записывает запись.
+        Процедура Ext_After() Экспорт
+        КонецПроцедуры
+        """;
+
+    /** What the host reads from the saved text of these fixtures; the EDT method of each name, if any. */
+    private static MethodExtractor.SourceText savedText(boolean complete)
+    {
+        return (module, lines) -> {
+            var methods = new java.util.ArrayList<com.ditrix.edt.mcp.server.semantic.api.SemanticHost.SourceMethod>();
+            methods.add(new com.ditrix.edt.mcp.server.semantic.api.SemanticHost.SourceMethod("Ext_IsDone", true, false,
+                3, 10, complete, lines.get(2).strip(), model(module, "Ext_IsDone")));
+            methods.add(new com.ditrix.edt.mcp.server.semantic.api.SemanticHost.SourceMethod("Ext_After", false, true,
+                13, 14, true, lines.get(12).strip(), model(module, "Ext_After")));
+            return methods;
+        };
+    }
+
+    private static com._1c.g5.v8.dt.bsl.model.Method model(Module module, String name)
+    {
+        return module.allMethods().stream().filter(m -> name.equals(m.getName())).findFirst().orElse(null);
+    }
+
+    @Test public void extensionMarkerInsideAnExpressionKeepsTheMethodAndEveryLaterOneInBothDialects()
+    {
+        for (String text : java.util.List.of(ENGLISH_MARKERS, RUSSIAN_MARKERS))
+        {
+            var result = parser.parse(new StringReader(text));
+            assertTrue("EDT's grammar rejects the marker inside the expression", result.hasSyntaxErrors());
+            Module module = (Module) result.getRootASTElement();
+            var before = MethodExtractor.extract("ext", "CommonModules/Test/Module.bsl", "English", false, module);
+            assertFalse("without the saved text the model loses a method or its end: " + before,
+                before.size() == 2 && before.get(0).end() == 10);
+
+            var skipped = new java.util.ArrayList<String>();
+            var docs = MethodExtractor.extract("ext", "CommonModules/Test/Module.bsl", "English", false, module,
+                savedText(true), skipped::add);
+            assertEquals(skipped.toString(), 0, skipped.size());
+            assertEquals(2, docs.size());
+            var first = docs.get(0);
+            assertEquals("Ext_IsDone", first.name());
+            assertEquals(3, first.start());
+            assertEquals(10, first.end());
+            assertTrue(first.description(), first.description().startsWith(text == ENGLISH_MARKERS ? "Checks" : "Проверяет"));
+            assertTrue(first.signature(), first.signature().endsWith(" Ext_IsDone(" + (text == ENGLISH_MARKERS ? "State" : "Состояние") + ")"));
+            var second = docs.get(1);
+            assertEquals("Ext_After", second.name());
+            assertEquals(13, second.start());
+            assertEquals(14, second.end());
+            assertTrue(second.description(), second.description().startsWith(text == ENGLISH_MARKERS ? "Writes" : "Записывает"));
+            assertEquals("exported", second.visibility());
+        }
+    }
+
+    // How the extractor consumes the host's flag; CoreSemanticHostTest proves the host sets it from real text.
+    @Test public void aSourceMethodTheHostMarksIncompleteIsSkippedWithItsReason()
+    {
+        Module module = (Module) parser.parse(new StringReader(ENGLISH_MARKERS)).getRootASTElement();
+        var skipped = new java.util.ArrayList<String>();
+        var docs = MethodExtractor.extract("ext", "CommonModules/Test/Module.bsl", "English", false, module,
+            savedText(false), skipped::add);
+        assertEquals(java.util.List.of("Incomplete method declaration: Ext_IsDone (no EndFunction in the saved source)"), skipped);
+        assertEquals(1, docs.size());
+        assertEquals("Ext_After", docs.get(0).name());
+    }
 }

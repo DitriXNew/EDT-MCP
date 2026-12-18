@@ -1491,4 +1491,122 @@ public class MetadataTypeUtilsTest
         }
     }
 
+    // ========== every type in all four spellings (issue #1354) ==========
+
+    /**
+     * English singular, English plural, Russian singular, Russian plural for every top-level type.
+     * The Russian plural is the platform's Metadata collection name (syntax assistant, ConfigurationMetadataObject).
+     */
+    private static final String[][] FOUR_SPELLINGS = {
+            { "Catalog", "Catalogs", "\u0421\u043F\u0440\u0430\u0432\u043E\u0447\u043D\u0438\u043A", "\u0421\u043F\u0440\u0430\u0432\u043E\u0447\u043D\u0438\u043A\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "Document", "Documents", "\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442", "\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "CommonModule", "CommonModules", "\u041E\u0431\u0449\u0438\u0439\u041C\u043E\u0434\u0443\u043B\u044C", "\u041E\u0431\u0449\u0438\u0435\u041C\u043E\u0434\u0443\u043B\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "InformationRegister", "InformationRegisters", "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u0421\u0432\u0435\u0434\u0435\u043D\u0438\u0439", "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u044B\u0421\u0432\u0435\u0434\u0435\u043D\u0438\u0439" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "AccumulationRegister", "AccumulationRegisters", "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u041D\u0430\u043A\u043E\u043F\u043B\u0435\u043D\u0438\u044F", "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u044B\u041D\u0430\u043A\u043E\u043F\u043B\u0435\u043D\u0438\u044F" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "Enum", "Enums", "\u041F\u0435\u0440\u0435\u0447\u0438\u0441\u043B\u0435\u043D\u0438\u0435", "\u041F\u0435\u0440\u0435\u0447\u0438\u0441\u043B\u0435\u043D\u0438\u044F" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "Report", "Reports", "\u041E\u0442\u0447\u0435\u0442", "\u041E\u0442\u0447\u0435\u0442\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "DataProcessor", "DataProcessors", "\u041E\u0431\u0440\u0430\u0431\u043E\u0442\u043A\u0430", "\u041E\u0431\u0440\u0430\u0431\u043E\u0442\u043A\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "ExchangePlan", "ExchangePlans", "\u041F\u043B\u0430\u043D\u041E\u0431\u043C\u0435\u043D\u0430", "\u041F\u043B\u0430\u043D\u044B\u041E\u0431\u043C\u0435\u043D\u0430" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "BusinessProcess", "BusinessProcesses", "\u0411\u0438\u0437\u043D\u0435\u0441\u041F\u0440\u043E\u0446\u0435\u0441\u0441", "\u0411\u0438\u0437\u043D\u0435\u0441\u041F\u0440\u043E\u0446\u0435\u0441\u0441\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "Task", "Tasks", "\u0417\u0430\u0434\u0430\u0447\u0430", "\u0417\u0430\u0434\u0430\u0447\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "Role", "Roles", "\u0420\u043E\u043B\u044C", "\u0420\u043E\u043B\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "Subsystem", "Subsystems", "\u041F\u043E\u0434\u0441\u0438\u0441\u0442\u0435\u043C\u0430", "\u041F\u043E\u0434\u0441\u0438\u0441\u0442\u0435\u043C\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "CommonCommand", "CommonCommands", "\u041E\u0431\u0449\u0430\u044F\u041A\u043E\u043C\u0430\u043D\u0434\u0430", "\u041E\u0431\u0449\u0438\u0435\u041A\u043E\u043C\u0430\u043D\u0434\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "CommonForm", "CommonForms", "\u041E\u0431\u0449\u0430\u044F\u0424\u043E\u0440\u043C\u0430", "\u041E\u0431\u0449\u0438\u0435\u0424\u043E\u0440\u043C\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "WebService", "WebServices", "\u0412\u0435\u0431\u0421\u0435\u0440\u0432\u0438\u0441", "Web\u0421\u0435\u0440\u0432\u0438\u0441\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "HTTPService", "HTTPServices", "HTTP\u0421\u0435\u0440\u0432\u0438\u0441", "HTTP\u0421\u0435\u0440\u0432\u0438\u0441\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "Constant", "Constants", "\u041A\u043E\u043D\u0441\u0442\u0430\u043D\u0442\u0430", "\u041A\u043E\u043D\u0441\u0442\u0430\u043D\u0442\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "ChartOfCharacteristicTypes", "ChartsOfCharacteristicTypes", "\u041F\u043B\u0430\u043D\u0412\u0438\u0434\u043E\u0432\u0425\u0430\u0440\u0430\u043A\u0442\u0435\u0440\u0438\u0441\u0442\u0438\u043A", "\u041F\u043B\u0430\u043D\u044B\u0412\u0438\u0434\u043E\u0432\u0425\u0430\u0440\u0430\u043A\u0442\u0435\u0440\u0438\u0441\u0442\u0438\u043A" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "ChartOfAccounts", "ChartsOfAccounts", "\u041F\u043B\u0430\u043D\u0421\u0447\u0435\u0442\u043E\u0432", "\u041F\u043B\u0430\u043D\u044B\u0421\u0447\u0435\u0442\u043E\u0432" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "ChartOfCalculationTypes", "ChartsOfCalculationTypes", "\u041F\u043B\u0430\u043D\u0412\u0438\u0434\u043E\u0432\u0420\u0430\u0441\u0447\u0435\u0442\u0430", "\u041F\u043B\u0430\u043D\u044B\u0412\u0438\u0434\u043E\u0432\u0420\u0430\u0441\u0447\u0435\u0442\u0430" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "AccountingRegister", "AccountingRegisters", "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u0411\u0443\u0445\u0433\u0430\u043B\u0442\u0435\u0440\u0438\u0438", "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u044B\u0411\u0443\u0445\u0433\u0430\u043B\u0442\u0435\u0440\u0438\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "CalculationRegister", "CalculationRegisters", "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u0420\u0430\u0441\u0447\u0435\u0442\u0430", "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u044B\u0420\u0430\u0441\u0447\u0435\u0442\u0430" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "DocumentJournal", "DocumentJournals", "\u0416\u0443\u0440\u043D\u0430\u043B\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u043E\u0432", "\u0416\u0443\u0440\u043D\u0430\u043B\u044B\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u043E\u0432" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "Sequence", "Sequences", "\u041F\u043E\u0441\u043B\u0435\u0434\u043E\u0432\u0430\u0442\u0435\u043B\u044C\u043D\u043E\u0441\u0442\u044C", "\u041F\u043E\u0441\u043B\u0435\u0434\u043E\u0432\u0430\u0442\u0435\u043B\u044C\u043D\u043E\u0441\u0442\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "FilterCriterion", "FilterCriteria", "\u041A\u0440\u0438\u0442\u0435\u0440\u0438\u0439\u041E\u0442\u0431\u043E\u0440\u0430", "\u041A\u0440\u0438\u0442\u0435\u0440\u0438\u0438\u041E\u0442\u0431\u043E\u0440\u0430" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "SettingsStorage", "SettingsStorages", "\u0425\u0440\u0430\u043D\u0438\u043B\u0438\u0449\u0435\u041D\u0430\u0441\u0442\u0440\u043E\u0435\u043A", "\u0425\u0440\u0430\u043D\u0438\u043B\u0438\u0449\u0430\u041D\u0430\u0441\u0442\u0440\u043E\u0435\u043A" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "ExternalDataSource", "ExternalDataSources", "\u0412\u043D\u0435\u0448\u043D\u0438\u0439\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0414\u0430\u043D\u043D\u044B\u0445", "\u0412\u043D\u0435\u0448\u043D\u0438\u0435\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438\u0414\u0430\u043D\u043D\u044B\u0445" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "CommonAttribute", "CommonAttributes", "\u041E\u0431\u0449\u0438\u0439\u0420\u0435\u043A\u0432\u0438\u0437\u0438\u0442", "\u041E\u0431\u0449\u0438\u0435\u0420\u0435\u043A\u0432\u0438\u0437\u0438\u0442\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "EventSubscription", "EventSubscriptions", "\u041F\u043E\u0434\u043F\u0438\u0441\u043A\u0430\u041D\u0430\u0421\u043E\u0431\u044B\u0442\u0438\u0435", "\u041F\u043E\u0434\u043F\u0438\u0441\u043A\u0438\u041D\u0430\u0421\u043E\u0431\u044B\u0442\u0438\u044F" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "ScheduledJob", "ScheduledJobs", "\u0420\u0435\u0433\u043B\u0430\u043C\u0435\u043D\u0442\u043D\u043E\u0435\u0417\u0430\u0434\u0430\u043D\u0438\u0435", "\u0420\u0435\u0433\u043B\u0430\u043C\u0435\u043D\u0442\u043D\u044B\u0435\u0417\u0430\u0434\u0430\u043D\u0438\u044F" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "SessionParameter", "SessionParameters", "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u0421\u0435\u0430\u043D\u0441\u0430", "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u044B\u0421\u0435\u0430\u043D\u0441\u0430" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "FunctionalOption", "FunctionalOptions", "\u0424\u0443\u043D\u043A\u0446\u0438\u043E\u043D\u0430\u043B\u044C\u043D\u0430\u044F\u041E\u043F\u0446\u0438\u044F", "\u0424\u0443\u043D\u043A\u0446\u0438\u043E\u043D\u0430\u043B\u044C\u043D\u044B\u0435\u041E\u043F\u0446\u0438\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "FunctionalOptionsParameter", "FunctionalOptionsParameters", "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u0424\u0443\u043D\u043A\u0446\u0438\u043E\u043D\u0430\u043B\u044C\u043D\u044B\u0445\u041E\u043F\u0446\u0438\u0439", "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u044B\u0424\u0443\u043D\u043A\u0446\u0438\u043E\u043D\u0430\u043B\u044C\u043D\u044B\u0445\u041E\u043F\u0446\u0438\u0439" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "CommonPicture", "CommonPictures", "\u041E\u0431\u0449\u0430\u044F\u041A\u0430\u0440\u0442\u0438\u043D\u043A\u0430", "\u041E\u0431\u0449\u0438\u0435\u041A\u0430\u0440\u0442\u0438\u043D\u043A\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "StyleItem", "StyleItems", "\u042D\u043B\u0435\u043C\u0435\u043D\u0442\u0421\u0442\u0438\u043B\u044F", "\u042D\u043B\u0435\u043C\u0435\u043D\u0442\u044B\u0421\u0442\u0438\u043B\u044F" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "PaletteColor", "PaletteColors", "\u0426\u0432\u0435\u0442\u041F\u0430\u043B\u0438\u0442\u0440\u044B", "\u0426\u0432\u0435\u0442\u0430\u041F\u0430\u043B\u0438\u0442\u0440\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "DefinedType", "DefinedTypes", "\u041E\u043F\u0440\u0435\u0434\u0435\u043B\u044F\u0435\u043C\u044B\u0439\u0422\u0438\u043F", "\u041E\u043F\u0440\u0435\u0434\u0435\u043B\u044F\u0435\u043C\u044B\u0435\u0422\u0438\u043F\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "CommonTemplate", "CommonTemplates", "\u041E\u0431\u0449\u0438\u0439\u041C\u0430\u043A\u0435\u0442", "\u041E\u0431\u0449\u0438\u0435\u041C\u0430\u043A\u0435\u0442\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "CommandGroup", "CommandGroups", "\u0413\u0440\u0443\u043F\u043F\u0430\u041A\u043E\u043C\u0430\u043D\u0434", "\u0413\u0440\u0443\u043F\u043F\u044B\u041A\u043E\u043C\u0430\u043D\u0434" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "DocumentNumerator", "DocumentNumerators", "\u041D\u0443\u043C\u0435\u0440\u0430\u0442\u043E\u0440\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u043E\u0432", "\u041D\u0443\u043C\u0435\u0440\u0430\u0442\u043E\u0440\u044B\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u043E\u0432" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "WSReference", "WSReferences", "WS\u0421\u0441\u044B\u043B\u043A\u0430", "WS\u0421\u0441\u044B\u043B\u043A\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "XDTOPackage", "XDTOPackages", "\u041F\u0430\u043A\u0435\u0442XDTO", "\u041F\u0430\u043A\u0435\u0442\u044BXDTO" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "Language", "Languages", "\u042F\u0437\u044B\u043A", "\u042F\u0437\u044B\u043A\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "Style", "Styles", "\u0421\u0442\u0438\u043B\u044C", "\u0421\u0442\u0438\u043B\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "Interface", "Interfaces", "\u0418\u043D\u0442\u0435\u0440\u0444\u0435\u0439\u0441", "\u0418\u043D\u0442\u0435\u0440\u0444\u0435\u0439\u0441\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "IntegrationService", "IntegrationServices", "\u0421\u0435\u0440\u0432\u0438\u0441\u0418\u043D\u0442\u0435\u0433\u0440\u0430\u0446\u0438\u0438", "\u0421\u0435\u0440\u0432\u0438\u0441\u044B\u0418\u043D\u0442\u0435\u0433\u0440\u0430\u0446\u0438\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "Bot", "Bots", "\u0411\u043E\u0442", "\u0411\u043E\u0442\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "WebSocketClient", "WebSocketClients", "WebSocket\u041A\u043B\u0438\u0435\u043D\u0442", "WebSocket\u041A\u043B\u0438\u0435\u043D\u0442\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "ExternalDataProcessor", "ExternalDataProcessors", "\u0412\u043D\u0435\u0448\u043D\u044F\u044F\u041E\u0431\u0440\u0430\u0431\u043E\u0442\u043A\u0430", "\u0412\u043D\u0435\u0448\u043D\u0438\u0435\u041E\u0431\u0440\u0430\u0431\u043E\u0442\u043A\u0438" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            { "ExternalReport", "ExternalReports", "\u0412\u043D\u0435\u0448\u043D\u0438\u0439\u041E\u0442\u0447\u0435\u0442", "\u0412\u043D\u0435\u0448\u043D\u0438\u0435\u041E\u0442\u0447\u0435\u0442\u044B" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    };
+
+    @Test
+    public void testEveryTypeResolvesInAllFourSpellings()
+    {
+        assertEquals("one row per type", MetadataTypeInfo.values().length, FOUR_SPELLINGS.length); //$NON-NLS-1$
+        for (String[] row : FOUR_SPELLINGS)
+        {
+            MetadataTypeInfo expected = MetadataTypeUtils.resolve(row[0]);
+            assertNotNull(row[0], expected);
+            assertEquals(row[0], expected.getEnglishSingular());
+            for (String spelling : row)
+            {
+                assertSame(spelling, expected, MetadataTypeUtils.resolve(spelling));
+                assertSame(spelling, expected, MetadataTypeUtils.resolve(spelling.toUpperCase(Locale.ROOT)));
+                assertEquals(spelling, row[0] + ".X", MetadataTypeUtils.normalizeFqn(spelling + ".X")); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            assertEquals(row[0], row[3], expected.getRussianPlural());
+        }
+    }
+
+    @Test
+    public void testIssueRussianPluralsResolve()
+    {
+        assertEquals("ChartOfAccounts", MetadataTypeUtils.toEnglishSingular("\u041F\u043B\u0430\u043D\u044B\u0421\u0447\u0435\u0442\u043E\u0432")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("CommonModule", MetadataTypeUtils.toEnglishSingular("\u041E\u0431\u0449\u0438\u0435\u041C\u043E\u0434\u0443\u043B\u0438")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("DocumentJournal", MetadataTypeUtils.toEnglishSingular("\u0416\u0443\u0440\u043D\u0430\u043B\u044B\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u043E\u0432")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testWebServiceAcceptsThePlatformLatinWebSingular()
+    {
+        // WebСервис: the platform's own type token, alongside the Cyrillic ВебСервис
+        assertSame(MetadataTypeInfo.WEB_SERVICE, MetadataTypeUtils.resolve("Web\u0421\u0435\u0440\u0432\u0438\u0441")); //$NON-NLS-1$
+        assertSame(MetadataTypeInfo.WEB_SERVICE, MetadataTypeUtils.resolve("\u0412\u0435\u0431\u0421\u0435\u0440\u0432\u0438\u0441")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testUnknownTypeTokenReasonNamesTheToken()
+    {
+        String bad = "\u041F\u043B\u0430\u043D\u044B\u0421\u0447\u0435\u0442\u043E\u0432X"; // ПланыСчетовX //$NON-NLS-1$
+        String reason = MetadataTypeUtils.unknownTypeTokenReason(bad + ".Main"); //$NON-NLS-1$
+        assertNotNull(reason);
+        assertTrue(reason, reason.startsWith("Unknown metadata type '" + bad + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(reason, reason.contains("Object not found")); //$NON-NLS-1$
+        assertNull(MetadataTypeUtils.unknownTypeTokenReason("\u041F\u043B\u0430\u043D\u044B\u0421\u0447\u0435\u0442\u043E\u0432.Main")); //$NON-NLS-1$
+        assertNull(MetadataTypeUtils.unknownTypeTokenReason("Catalog.Missing")); //$NON-NLS-1$
+        assertNull(MetadataTypeUtils.unknownTypeTokenReason("NoDot")); //$NON-NLS-1$
+        assertNull(MetadataTypeUtils.unknownTypeTokenReason(".Leading")); //$NON-NLS-1$
+        assertNull(MetadataTypeUtils.unknownTypeTokenReason(null));
+    }
+
+    @Test
+    public void testTheConfigurationRootTokenIsNotAnUnknownType()
+    {
+        assertNull(MetadataTypeUtils.unknownTypeTokenReason("Configuration.Main")); //$NON-NLS-1$
+        // Конфигурация.Main
+        assertNull(MetadataTypeUtils.unknownTypeTokenReason(
+            "\u041A\u043E\u043D\u0444\u0438\u0433\u0443\u0440\u0430\u0446\u0438\u044F.Main")); //$NON-NLS-1$
+    }
 }

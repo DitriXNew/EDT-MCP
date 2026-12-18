@@ -43,6 +43,35 @@ EndProcedure
 #КонецОбласти
 """
 
+# A module the platform accepts and EDT's parser does not: extension markers inside an expression
+# and inside an argument list, then a method without markers.
+MARKER_SOURCE = """// Комментарий метода.
+&ИзменениеИКонтроль("ЭтоЗавершен")
+Функция Расш_ЭтоЗавершен(Состояние)
+	Возврат Состояние = 1
+	ИЛИ Состояние = 2
+	#Вставка
+	ИЛИ Состояние = 3
+	#КонецВставки
+	ИЛИ Состояние = 4;
+КонецФункции
+
+&ИзменениеИКонтроль("Вызвать")
+Процедура Расш_Вызвать()
+	Выполнить(А,
+	#Удаление
+	Истина,
+	#КонецУдаления
+	#Вставка
+	Ложь,
+	#КонецВставки
+	Б);
+КонецПроцедуры
+
+Процедура БезМаркеров() Экспорт
+КонецПроцедуры
+"""
+
 
 @contextmanager
 def temporary_module_source(path, original, source, *, skip_syntax_check=False):
@@ -73,6 +102,21 @@ def test_overlapping_preprocessors_report_incomplete_structure_and_recover_metho
         assert_contains(result.text, "**Total:** 5 procedures, 1 functions | **Lines:** 19")
     assert_no_diff("restored the original Calc module after reading its incomplete structure")
 
+
+@e2e_test(tool="get_module_structure", kind="write-metadata")
+def test_extension_markers_inside_expressions_keep_every_method_whole():
+    original = read_disk("src/" + OVERLAP_PATH).removeprefix("\ufeff")
+    with temporary_module_source(OVERLAP_PATH, original, MARKER_SOURCE, skip_syntax_check=True):
+        result = call("get_module_structure", {"projectName": PROJECT, "modulePath": OVERLAP_PATH})
+        assert_ok(result, "read the structure of a module with markers inside expressions")
+        assert_contains(result.text, "**Incomplete EDT parse.**")
+        # Each method ends on its own terminator, the first one's end read from the saved text.
+        assert re.search(r"\| Расш_ЭтоЗавершен _\((?:end line from saved text|recovered from text)\)_ \| - "
+                         r"\| &ИзменениеИКонтроль \| 2-10 \|", result.text), result.text
+        assert re.search(r"\| Расш_Вызвать(?: _\([^)]*\)_)? \| - \| &ИзменениеИКонтроль \| 12-22 \|", result.text), result.text
+        assert re.search(r"\| БезМаркеров(?: _\([^)]*\)_)? \| Yes \| - \| 24-25 \|", result.text), result.text
+        assert_contains(result.text, "**Total:** 2 procedures, 1 functions")
+    assert_no_diff("restored the original Calc module after reading its marker structure")
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Happy paths

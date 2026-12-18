@@ -503,4 +503,20 @@ public class MetadataRenameMemberKindsTest
         assertEquals(message, "Object not found: Subsystem.Sales.Subsystem.Missing. " //$NON-NLS-1$
             + com.ditrix.edt.mcp.server.utils.SubsystemUtils.addressingHint() + ".", message); //$NON-NLS-1$
     }
+
+    @Test
+    public void testAnUnknownTypeTokenIsNamedNotReportedAsAMissingObject()
+    {
+        for (String fqn : new String[] {"NotAType.Whatever", "\u041D\u0435\u0422\u0438\u043F.\u0427\u0442\u043E\u0442\u043E"}) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String message = RenameTargets.notFoundMessage(scope, fqn);
+            assertEquals("Cannot rename '" + fqn + "'. " + MetadataTypeUtils.unknownTypeTokenReason(fqn) + ".", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                message);
+            assertTrue(message, message.contains("Unknown metadata type '" + fqn.substring(0, fqn.indexOf('.')) + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(message, message.contains("Object not found")); //$NON-NLS-1$
+        }
+        // Russian plural of a real type: a missing object, not an unknown type.
+        assertTrue(RenameTargets.notFoundMessage(scope, "\u0421\u043F\u0440\u0430\u0432\u043E\u0447\u043D\u0438\u043A\u0438.Missing") //$NON-NLS-1$
+            .startsWith("Object not found")); //$NON-NLS-1$
+    }
 }

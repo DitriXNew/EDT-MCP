@@ -320,7 +320,9 @@ public class ReadMethodSourceTool implements IMcpTool
         }
 
         List<Method> modelMethods = new ArrayList<>();
-        boolean needsText = false;
+        // A syntax error can end a method's node before its terminator: the saved text is checked then.
+        boolean parseIncomplete = BslMethodRecovery.isParseUnverified(module.eResource());
+        boolean needsText = parseIncomplete;
         for (String name : names)
         {
             Method method = BslMethodDescription.findMethod(module, name);
@@ -359,7 +361,13 @@ public class ReadMethodSourceTool implements IMcpTool
         for (int i = 0; i < names.size(); i++)
         {
             Method method = modelMethods.get(i);
-            if (method != null)
+            BslModuleUtils.MethodSpan corrected = method == null || text == null ? null
+                : text.correctedSpan(parseIncomplete, method.getName(), access.startLine(method), access.endLine(method));
+            if (corrected != null)
+            {
+                located.add(locateCorrected(module, method, allLines, corrected));
+            }
+            else if (method != null)
             {
                 located.add(locateFromModel(module, method, allLines));
             }
@@ -399,6 +407,17 @@ public class ReadMethodSourceTool implements IMcpTool
         int to = Math.min(allLines.size(), access.endLine(method));
         return new LocatedMethod(method.getName(), method instanceof Function, method.isExport(),
             from, to, BslRegions.findRegionForLine(allLines, startLine), access.footer(module, method));
+    }
+
+    /** The model's method with the end line its saved text gives, said so above the interception footer. */
+    private LocatedMethod locateCorrected(Module module, Method method, List<String> allLines,
+        BslModuleUtils.MethodSpan span)
+    {
+        LocatedMethod model = locateFromModel(module, method, allLines);
+        String notice = "\n> " + BslMethodRecovery.recoveredSpanNotice(span) + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        return new LocatedMethod(model.name, model.function, model.export, model.from,
+            Math.min(allLines.size(), span.endLine + 1), model.region,
+            model.footer == null ? notice : notice + model.footer);
     }
 
     private static LocatedMethod locateFromText(BslMethodRecovery.TextScan text, BslModuleUtils.MethodSpan span,

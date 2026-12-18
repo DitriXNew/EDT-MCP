@@ -20,6 +20,9 @@ import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 
+import com._1c.g5.v8.bm.integration.IBmModel;
+import com.ditrix.edt.mcp.server.utils.BmModelResolver;
+import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
@@ -115,6 +118,29 @@ public class ExportSupport
             throw new IllegalArgumentException(ProjectContext.notFoundMessage(projectName));
         }
         return MetadataScope.of(project, null).isExternalObjects();
+    }
+
+    /**
+     * The root XML files an export of this external-objects project must write, from its model.
+     *
+     * @return the sorted relative roots, or {@code null} while EDT has not started the project
+     * @throws IllegalStateException when the model cannot be read
+     */
+    protected List<String> externalRoots(String projectName)
+    {
+        IProject project = resolveProject.apply(projectName);
+        MetadataScope scope = MetadataScope.of(project, null);
+        if (scope.externalRootUnavailable())
+        {
+            return null; // NOSONAR null means "not readable yet", distinct from an empty project
+        }
+        IBmModel model = BmModelResolver.resolve(project).getModel();
+        if (model == null)
+        {
+            return null; // NOSONAR null means "not readable yet", distinct from an empty project
+        }
+        return BmTransactions.read(model, "ExportConfigurationToXml.externalRoots", //$NON-NLS-1$
+            (tx, monitor) -> ExportRoot.externalRoots(scope.allExternalObjects()));
     }
 
     protected Object exportApi()

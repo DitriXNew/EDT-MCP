@@ -509,3 +509,52 @@ def test_overlapping_preprocessors_recover_source_and_list_text_only_methods_on_
         assert_contains(message, "- Остаток")
         assert_contains(message, "- Tail")
     assert_no_diff("restored the original Calc module after reading recovered source")
+
+
+@e2e_test(tool="read_method_source", kind="write-metadata")
+def test_extension_markers_inside_expressions_read_each_method_to_its_terminator():
+    from harness import read_disk
+    from tools.test_get_module_structure import OVERLAP_PATH, MARKER_SOURCE, temporary_module_source
+
+    args = {"projectName": PROJECT, "modulePath": OVERLAP_PATH}
+    original = read_disk("src/" + OVERLAP_PATH).removeprefix("\ufeff")
+    with temporary_module_source(OVERLAP_PATH, original, MARKER_SOURCE, skip_syntax_check=True):
+        single = call("read_method_source", {**args, "methodName": "Расш_ЭтоЗавершен"})
+        assert_ok(single, "read the method EDT ends at the marker")
+        assert_contains(single.text, "startLine: 1\n")
+        assert_contains(single.text, "endLine: 10\n")
+        assert_contains(single.text, "\tИЛИ Состояние = 4;\nКонецФункции\n```")
+        assert_contains(single.text, "Span recovered from saved source text because EDT's parse of the module is incomplete.")
+
+        multi = call("read_method_source", {**args, "methodNames": ["БезМаркеров", "Расш_ЭтоЗавершен", "Расш_Вызвать"]})
+        assert_ok(multi, "read several methods of a module with markers")
+        assert_contains(multi.text, "methodsFound: 3")
+        assert_contains(multi.text, "### Расш_ЭтоЗавершен\nFunction · lines 1-10\n")
+        assert_contains(multi.text, "### Расш_Вызвать\nProcedure · lines 12-22\n")
+        assert_contains(multi.text, "\tБ);\nКонецПроцедуры\n```")
+        assert_contains(multi.text, "### БезМаркеров\nProcedure · export · lines 24-25\n")
+    assert_no_diff("restored the original Calc module after reading methods with markers")
+
+
+@e2e_test(tool="read_method_source", kind="write-metadata")
+def test_an_inline_terminator_does_not_extend_a_method_edt_ends_correctly():
+    from harness import read_disk
+    from tools.test_get_module_structure import OVERLAP_PATH, temporary_module_source
+
+    # Цель ends on line 1; the next terminator belongs to Другая, which shares that line.
+    source = ("Процедура Цель() КонецПроцедуры Процедура Другая()\n"
+              "КонецПроцедуры\n"
+              "\n"
+              "Процедура Сломанная()\n"
+              "\tХ = ;\n"
+              "КонецПроцедуры\n")
+    original = read_disk("src/" + OVERLAP_PATH).removeprefix("\ufeff")
+    with temporary_module_source(OVERLAP_PATH, original, source, skip_syntax_check=True):
+        result = call("read_method_source", {"projectName": PROJECT, "modulePath": OVERLAP_PATH,
+                                             "methodName": "Цель"})
+        assert_ok(result, "read a method whose terminator shares its line with the next declaration")
+        assert_contains(result.text, "startLine: 1\n")
+        assert_contains(result.text, "endLine: 1\n")
+        assert_contains(result.text, "Процедура Другая()\n```")
+        assert_not_contains(result.text, "Span recovered from saved source text")
+    assert_no_diff("restored the original Calc module after reading an inline terminator")

@@ -83,6 +83,10 @@ from harness import (
     settle_or_fail,
     e2e_test,
     PROJECT,
+    EXT_OBJECTS_PROJECT,
+    EXT_OBJECTS_REL,
+    assert_no_diff_rel,
+    wait_for_project_ready,
 )
 
 
@@ -677,3 +681,94 @@ def test_export_named_folders_without_root_refuse_publication_and_stay_intact():
     finally:
         if export_output_settled(out_dir):
             shutil.rmtree(parent, ignore_errors=True)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# EXTERNAL-OBJECTS PROJECTS (issue #1210): roots come from the project's model
+# ──────────────────────────────────────────────────────────────────────────────
+# The committed ExternalObjects fixture holds exactly these two objects.
+_EXT_FIXTURE_ROOTS = [("ExternalDataProcessors/ExtProc.xml", "ExternalDataProcessor"),
+                      ("ExternalReports/ExtReport.xml", "ExternalReport")]
+_EMPTY_EXT_PROJECT = "ExportExtObjEmpty_e2e"
+
+
+def _export_retrying_teardown_race(arguments, ctx):
+    """export_call, retried only on the known cross-test orchestrator teardown race."""
+    for attempt in range(3):
+        r = export_call(arguments)
+        if not r.is_error or not _is_transient_teardown_race(r.error_text()) or attempt == 2:
+            return r
+        time.sleep(3)
+    return r
+
+
+@e2e_test(tool="export_configuration_to_xml", kind="action")
+def test_external_objects_project_exports_every_model_root_without_configuration_xml():
+    """An external-objects project exports one root XML per object of its model into a new
+    directory; success lists exactly those roots and no Configuration.xml is written or demanded."""
+    import xml.etree.ElementTree as ET
+    parent = tempfile.mkdtemp(prefix="edt_export_extobj_e2e_")
+    out_dir = os.path.join(parent, "out")
+    try:
+        r = _export_retrying_teardown_race({"projectName": EXT_OBJECTS_PROJECT, "outputPath": out_dir},
+                                           "external-objects export")
+        if r.is_error and _API_ABSENT_MARKER in r.error_text():
+            assert_error_quality(r.error_text(), names=["IExportConfigurationFilesApi"], ctx="API-absent sentinel")
+            return
+        assert_ok(r, "external-objects export must succeed without Configuration.xml")
+        assert_contains(r.text, "status: success", "domain success")
+        assert_contains(r.text, "project: " + EXT_OBJECTS_PROJECT, "project identity")
+        assert_contains(r.text, "- Root files: " + ", ".join(rel for rel, _ in _EXT_FIXTURE_ROOTS),
+                        "success names exactly the model's roots")
+        assert not os.path.exists(os.path.join(out_dir, "Configuration.xml")), \
+            "an external-objects export has no Configuration.xml"
+        for relative, element in _EXT_FIXTURE_ROOTS:
+            path = os.path.join(out_dir, *relative.split("/"))
+            assert os.path.isfile(path), "export must write " + relative
+            root = ET.parse(path).getroot()
+            assert any(node.tag.rsplit("}", 1)[-1] == element for node in root.iter()), relative
+        assert os.listdir(parent) == ["out"], "success must leave no staging or retired directory"
+        assert_no_diff_rel(EXT_OBJECTS_REL, "export must not modify the external-objects fixture")
+    finally:
+        if export_output_settled(out_dir):
+            shutil.rmtree(parent, ignore_errors=True)
+
+
+def _remove_project(name, verify=False):
+    """Idempotent removal of the runtime-created project; verify waits for list_projects to drop it."""
+    call("delete_project", {"projectName": name, "deleteContent": True, "confirm": True})
+    if not verify:
+        return
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        listed = call("list_projects", {})
+        if not listed.is_error and (listed.text or "").strip() and name not in listed.text:
+            return
+        time.sleep(1)
+        call("delete_project", {"projectName": name, "deleteContent": True, "confirm": True})
+    raise AssertionError("a leftover project %r could not be removed" % name)
+
+
+@e2e_test(tool="export_configuration_to_xml", kind="action")
+def test_external_objects_project_without_objects_is_refused_before_handoff():
+    """A fresh external-objects project holds no object, so no root can prove an export: the tool refuses
+    before EDT handoff, names create_metadata, and creates neither outputPath nor staging."""
+    _remove_project(_EMPTY_EXT_PROJECT, verify=True)
+    parent = tempfile.mkdtemp(prefix="edt_export_extobj_empty_e2e_")
+    out_dir = os.path.join(parent, "out")
+    try:
+        assert_ok(call("create_project", {"projectKind": "externalObjects", "name": _EMPTY_EXT_PROJECT}),
+                  "seed an empty external-objects project")
+        wait_for_project_ready()
+        r = export_call({"projectName": _EMPTY_EXT_PROJECT, "outputPath": out_dir})
+        error = assert_error(r, "export of an external-objects project without objects")
+        assert_contains(error, "holds no external data processors or reports", "empty-project refusal")
+        assert_error_quality(error, names=[_EMPTY_EXT_PROJECT], suggests=["create_metadata"],
+                             ctx="empty-project refusal names the project and the fix")
+        assert "mutationOutcomeUnknown" not in r.text, "a refusal before handoff is settled: " + r.text
+        assert os.listdir(parent) == [], "a refusal before handoff creates neither outputPath nor staging"
+        assert_no_diff("exporting another project must not modify the source fixture")
+    finally:
+        if export_output_settled(out_dir):
+            shutil.rmtree(parent, ignore_errors=True)
+        _remove_project(_EMPTY_EXT_PROJECT)

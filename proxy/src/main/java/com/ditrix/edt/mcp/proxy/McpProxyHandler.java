@@ -31,7 +31,10 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 
 /**
- * The proxy's MCP Streamable HTTP transport: the single {@code /mcp} request handler.
+ * The proxy's MCP Streamable HTTP transport: the request handler of both MCP endpoints, {@code /mcp} and
+ * {@code /mcp/plaintext} ({@link DeliveryMode}). A session belongs to the endpoint its {@code initialize} came on,
+ * as on the plugin: it is unknown on the other one, its backend sessions are opened on the same endpoint of each EDT,
+ * and the answers the proxy builds itself take that endpoint's shape.
  * <p>
  * Mirrors the plugin's {@code McpHttpHandler} wire behaviour 1:1 (session issuance on
  * {@code initialize}, the SSE-vs-plain-JSON framing decided by the client's {@code Accept}
@@ -277,6 +280,17 @@ public final class McpProxyHandler implements HttpHandler
     @Override
     public void handle(HttpExchange exchange) throws IOException
     {
+        handle(exchange, DeliveryMode.STRUCTURED);
+    }
+
+    /**
+     * As {@link #handle(HttpExchange)}, for the endpoint of a delivery mode.
+     *
+     * @param exchange the HTTP exchange to serve
+     * @param mode the endpoint it came on
+     */
+    void handle(HttpExchange exchange, DeliveryMode mode) throws IOException
+    {
         boolean handedOver = false;
         try
         {
@@ -287,11 +301,11 @@ public final class McpProxyHandler implements HttpHandler
             String method = exchange.getRequestMethod();
             if (McpWire.HTTP_METHOD_DELETE.equals(method))
             {
-                handleDelete(exchange);
+                handleDelete(exchange, mode);
             }
             else if (McpWire.HTTP_METHOD_POST.equals(method))
             {
-                handedOver = handlePost(exchange);
+                handedOver = handlePost(exchange, mode);
             }
             else
             {
@@ -320,6 +334,14 @@ public final class McpProxyHandler implements HttpHandler
                 uninterrupted(exchange::close);
             }
         }
+    }
+
+    /**
+     * How the calling session takes a tool's result: whether its client accepts {@code structuredContent}, and the
+     * endpoint it is open on.
+     */
+    private record Delivery(boolean allowStructuredContent, DeliveryMode mode)
+    {
     }
 
     /** Logs an exchange whose answer could not be written, with whose side failed. */
@@ -361,13 +383,14 @@ public final class McpProxyHandler implements HttpHandler
      * id: its handshake is still under way - the id it obtains is deleted once it ends, in one attempt - or the proxy
      * closed that session earlier as idle, and deleted it then.
      */
-    private void handleDelete(HttpExchange exchange) throws IOException
+    private void handleDelete(HttpExchange exchange, DeliveryMode mode) throws IOException
     {
         String sessionId = sessionId(exchange);
-        sessions.close(sessionId);
+        // A session of the other endpoint is not closed here, and nothing of it is ended: as on the plugin.
+        SessionManager.Closure closure = sessions.close(sessionId, mode);
         // The client's own backend sessions go with its proxy session - before the answer, so a client that is
         // already gone cannot skip it.
-        if (sessionId != null)
+        if (sessionId != null && closure != SessionManager.Closure.OTHER_ENDPOINT)
         {
             // Cancellations that waited for a call of this session wait for nothing now.
             forwarded.forget(sessionId);
@@ -376,7 +399,9 @@ public final class McpProxyHandler implements HttpHandler
             List<CompletableFuture<Void>> deletes = new ArrayList<>();
             for (Backend backend : registry.known())
             {
-                deletes.add(backend.closeClientSession(sessionId));
+                // An id open nowhere, such as one reclaimed as idle, may still hold backend sessions on either endpoint.
+                deletes.add(closure == SessionManager.Closure.CLOSED ? backend.closeClientSession(sessionId, mode)
+                    : backend.closeClientSession(sessionId));
             }
             awaitDeletes(deletes);
         }
@@ -474,7 +499,7 @@ public final class McpProxyHandler implements HttpHandler
      *
      * @return whether the exchange was handed to an EDT's threads, which answer and close it
      */
-    private boolean handlePost(HttpExchange exchange) throws IOException
+    private boolean handlePost(HttpExchange exchange, DeliveryMode mode) throws IOException
     {
         String rawBody = readBody(exchange);
         if (rawBody == null)
@@ -487,7 +512,7 @@ public final class McpProxyHandler implements HttpHandler
         JsonRpc.Message message = JsonRpc.read(rawBody);
         try
         {
-            return dispatch(exchange, rawBody, message);
+            return dispatch(exchange, rawBody, message, mode);
         }
         catch (RuntimeException e)
         {
@@ -500,7 +525,8 @@ public final class McpProxyHandler implements HttpHandler
     }
 
     /** {@link #handlePost} for a message it has read. */
-    private boolean dispatch(HttpExchange exchange, String rawBody, JsonRpc.Message message) throws IOException
+    private boolean dispatch(HttpExchange exchange, String rawBody, JsonRpc.Message message, DeliveryMode mode)
+        throws IOException
     {
         Object requestId = message.id();
         if (!message.valid())
@@ -521,7 +547,7 @@ public final class McpProxyHandler implements HttpHandler
         // The session first: a closed one must get its 404 - a retry after a 503 could not revive it.
         String clientSession = isInitialize ? null : sessionId(exchange);
         Boolean sessionCapability = isInitialize ? null
-            : sessions.capabilityOf(clientSession);
+            : sessions.capabilityOf(clientSession, mode);
         if (!isInitialize && !requireValidSession(exchange, requestId, sessionCapability))
         {
             return false;
@@ -553,7 +579,7 @@ public final class McpProxyHandler implements HttpHandler
 
         if (isInitialize)
         {
-            handleInitialize(exchange, requestJson, requestId);
+            handleInitialize(exchange, requestJson, requestId, mode);
             return false;
         }
         if (notification)
@@ -561,8 +587,8 @@ public final class McpProxyHandler implements HttpHandler
             if (McpWire.METHOD_CANCELLED.equals(jsonRpcMethod))
             {
                 String session = sessionId(exchange);
-                relayCancellation(session, requestJson);
-                if (!sessions.isValid(session))
+                relayCancellation(session, requestJson, mode);
+                if (!sessions.isValid(session, mode))
                 {
                     // The session was closed after this request was let in, and that close dropped the session's
                     // marks before this one was added.
@@ -606,7 +632,8 @@ public final class McpProxyHandler implements HttpHandler
                 }
                 return false;
             }
-            return handleRouted(exchange, jsonRpcMethod, rawBody, requestJson, requestId, allowStructuredContent);
+            return handleRouted(exchange, jsonRpcMethod, rawBody, requestJson, requestId,
+                new Delivery(allowStructuredContent, mode));
         }
         finally
         {
@@ -764,7 +791,8 @@ public final class McpProxyHandler implements HttpHandler
      * cap, in which case {@link SessionManager#create()} returns {@code null} and this answers
      * a JSON-RPC error instead of a session (no {@code Mcp-Session-Id} header is issued).
      */
-    private void handleInitialize(HttpExchange exchange, JsonObject requestJson, Object requestId) throws IOException
+    private void handleInitialize(HttpExchange exchange, JsonObject requestJson, Object requestId, DeliveryMode mode)
+        throws IOException
     {
         String clientProtocolVersion = Json.str(Json.obj(requestJson, McpWire.KEY_PARAMS), McpWire.KEY_PROTOCOL_VERSION);
         String protocolVersion = clientProtocolVersion != null ? clientProtocolVersion : Backend.PROTOCOL_VERSION;
@@ -783,7 +811,7 @@ public final class McpProxyHandler implements HttpHandler
 
         // The session remembers ITS client's structuredContent capability: the proxy terminates the
         // handshake, so no backend ever sees it, and several clients can share one proxy.
-        String sessionId = sessions.create(readStructuredContentCapability(requestJson));
+        String sessionId = sessions.create(readStructuredContentCapability(requestJson), mode);
         if (sessionId == null)
         {
             sendMcpResponse(exchange, 200, JsonRpc.error(McpWire.ERROR_INTERNAL,
@@ -894,7 +922,7 @@ public final class McpProxyHandler implements HttpHandler
      * @return whether the exchange was handed to an EDT's threads, which answer and close it
      */
     private boolean handleRouted(HttpExchange exchange, String jsonRpcMethod, String rawBody, JsonObject requestJson,
-        Object requestId, boolean allowStructuredContent) throws IOException
+        Object requestId, Delivery delivery) throws IOException
     {
         boolean isToolCall = McpWire.METHOD_TOOLS_CALL.equals(jsonRpcMethod);
         String proxySession = sessionId(exchange);
@@ -941,10 +969,10 @@ public final class McpProxyHandler implements HttpHandler
                     return false;
                 }
                 handedOver = handOver(new EdtCall(exchange, route.backend, isToolCall, rawBody, requestJson, requestId,
-                    allowStructuredContent, local, proxySession, id), jsonRpcMethod);
+                    delivery, local, proxySession, id), jsonRpcMethod);
                 return handedOver;
             }
-            answerRouted(exchange, route, isToolCall, requestJson, requestId, allowStructuredContent, local);
+            answerRouted(exchange, route, isToolCall, requestJson, requestId, delivery, local);
         }
         catch (RuntimeException e)
         {
@@ -1012,7 +1040,7 @@ public final class McpProxyHandler implements HttpHandler
         final String rawBody;
         final JsonObject requestJson;
         final Object requestId;
-        final boolean allowStructuredContent;
+        final Delivery delivery;
         final ForwardedCalls.Call local;
         final String proxySession;
         final JsonElement id;
@@ -1021,8 +1049,7 @@ public final class McpProxyHandler implements HttpHandler
         final int requestBytes;
 
         EdtCall(HttpExchange exchange, Backend backend, boolean isToolCall, String rawBody, JsonObject requestJson,
-            Object requestId, boolean allowStructuredContent, ForwardedCalls.Call local, String proxySession,
-            JsonElement id)
+            Object requestId, Delivery delivery, ForwardedCalls.Call local, String proxySession, JsonElement id)
         {
             this.exchange = exchange;
             this.backend = backend;
@@ -1030,7 +1057,7 @@ public final class McpProxyHandler implements HttpHandler
             this.rawBody = rawBody;
             this.requestJson = requestJson;
             this.requestId = requestId;
-            this.allowStructuredContent = allowStructuredContent;
+            this.delivery = delivery;
             this.local = local;
             this.proxySession = proxySession;
             this.id = id;
@@ -1044,12 +1071,11 @@ public final class McpProxyHandler implements HttpHandler
             {
                 if (isToolCall)
                 {
-                    forwardToolCall(exchange, backend, rawBody, requestJson, requestId, allowStructuredContent, local,
-                        bytes);
+                    forwardToolCall(exchange, backend, rawBody, requestJson, requestId, delivery, local, bytes);
                 }
                 else
                 {
-                    forwardToBackend(exchange, backend, rawBody, null, false, requestId, allowStructuredContent, null,
+                    forwardToBackend(exchange, backend, rawBody, null, false, requestId, delivery, null,
                         proxySession, bytes);
                 }
             }
@@ -1154,7 +1180,7 @@ public final class McpProxyHandler implements HttpHandler
      * take one of the {@link #FAN_OUTS} first.
      */
     private void answerRouted(HttpExchange exchange, ProjectRouter.RouteResult route, boolean isToolCall,
-        JsonObject requestJson, Object requestId, boolean allowStructuredContent,
+        JsonObject requestJson, Object requestId, Delivery delivery,
         ForwardedCalls.Call local) throws IOException
     {
         boolean everyEdt = route.kind == ProjectRouter.RouteResult.Kind.FAN_OUT_LIST_PROJECTS
@@ -1171,7 +1197,7 @@ public final class McpProxyHandler implements HttpHandler
         }
         try
         {
-            answerRoutedHere(exchange, route, isToolCall, requestJson, requestId, allowStructuredContent, local);
+            answerRoutedHere(exchange, route, isToolCall, requestJson, requestId, delivery, local);
         }
         finally
         {
@@ -1183,7 +1209,7 @@ public final class McpProxyHandler implements HttpHandler
     }
 
     private void answerRoutedHere(HttpExchange exchange, ProjectRouter.RouteResult route, boolean isToolCall,
-        JsonObject requestJson, Object requestId, boolean allowStructuredContent,
+        JsonObject requestJson, Object requestId, Delivery delivery,
         ForwardedCalls.Call local) throws IOException
     {
         switch (route.kind)
@@ -1192,11 +1218,11 @@ public final class McpProxyHandler implements HttpHandler
                 // The fan-out always ASKS the backends for the machine listing (the merge needs it), but answers in
                 // the format the client asked for: the human table by default, the machine payload only on request.
                 handleFanOut(exchange, requestId, ProjectListing.asksForJson(WorkspaceRouting.arguments(requestJson)),
-                    allowStructuredContent, route.backend,
+                    delivery, route.backend,
                     WorkspaceRouting.workspacePath(WorkspaceRouting.arguments(requestJson)), local);
                 break;
             case PROXY_SELF:
-                handleProxySelf(exchange, requestJson, requestId, allowStructuredContent, local);
+                handleProxySelf(exchange, requestJson, requestId, delivery, local);
                 break;
             case ERROR:
             default:
@@ -1324,15 +1350,16 @@ public final class McpProxyHandler implements HttpHandler
      * and it is under way: nothing replaces it, whichever side fails ({@link #relayLargeResponse}).
      */
     private void forwardToBackend(HttpExchange exchange, Backend backend, String rawBody, String workspacePath,
-        boolean isToolCall, Object requestId, boolean allowStructuredContent, ForwardedCalls.Call call, String client,
+        boolean isToolCall, Object requestId, Delivery delivery, ForwardedCalls.Call call, String client,
         Semaphore bytes) throws IOException
     {
         HttpResponse<InputStream> response;
         try
         {
             String clientAccept = exchange.getRequestHeaders().getFirst(McpWire.HEADER_ACCEPT);
+            DeliveryMode mode = delivery.mode();
             response = backend.forward(rawBody, clientAccept, workspacePath, call,
-                client == null ? null : new Backend.Client(client, () -> sessions.isValid(client)));
+                client == null ? null : new Backend.Client(client, () -> sessions.isValid(client, mode), mode));
         }
         catch (Backend.AuthenticationException e)
         {
@@ -1408,7 +1435,7 @@ public final class McpProxyHandler implements HttpHandler
         try
         {
             answerOnce(call, true, () -> relayBackendResponse(exchange, backend, response, backendBody, isToolCall,
-                requestId, allowStructuredContent, call, bytes));
+                requestId, delivery, call, bytes));
         }
         finally
         {
@@ -1422,12 +1449,12 @@ public final class McpProxyHandler implements HttpHandler
      * ({@link #answerOnce}).
      */
     private void relayBackendResponse(HttpExchange exchange, Backend backend, HttpResponse<InputStream> response,
-        InputStream backendBody, boolean isToolCall, Object requestId, boolean allowStructuredContent,
+        InputStream backendBody, boolean isToolCall, Object requestId, Delivery delivery,
         ForwardedCalls.Call call, Semaphore bytes) throws IOException
     {
         if (response.statusCode() == 202)
         {
-            if (call != null && !call.isCancelled() && sessions.isValid(sessionId(exchange)))
+            if (call != null && !call.isCancelled() && sessions.isValid(sessionId(exchange), delivery.mode()))
             {
                 // No JSON-RPC message for a call nobody ended: its client did not cancel it and did not close its
                 // session. A backend that ends a call nobody cancelled with an empty 202 - a plugin older than the
@@ -1446,7 +1473,7 @@ public final class McpProxyHandler implements HttpHandler
         // this client opted out of structuredContent - and a byte-for-byte relay would hand it the very field it
         // declared it cannot accept. Its tool calls are rewritten instead, whatever the HTTP status: a non-200 body
         // can carry the field just as well.
-        boolean rewrite = isToolCall && !allowStructuredContent;
+        boolean rewrite = isToolCall && !delivery.allowStructuredContent();
         long length = response.headers().firstValueAsLong(McpWire.HEADER_CONTENT_LENGTH).orElse(-1L);
         // What is held of it: all of it, up to MAX_BODY_BYTES, and one byte more of one that may be larger.
         int hold = length >= 0 && length <= MAX_BODY_BYTES ? (int)length : MAX_BODY_BYTES + 1;
@@ -1624,12 +1651,12 @@ public final class McpProxyHandler implements HttpHandler
      * can follow it to the backend. A call its session cancelled before it arrived is not forwarded.
      */
     private void forwardToolCall(HttpExchange exchange, Backend backend, String rawBody, JsonObject requestJson,
-        Object requestId, boolean allowStructuredContent, ForwardedCalls.Call call, Semaphore bytes) throws IOException
+        Object requestId, Delivery delivery, ForwardedCalls.Call call, Semaphore bytes) throws IOException
     {
         // The call was registered by handleRouted and handed to this backend there; EdtCall closes it.
         forwardToBackend(exchange, backend, WorkspaceRouting.backendRequest(rawBody, requestJson),
             WorkspaceRouting.workspacePath(WorkspaceRouting.arguments(requestJson)), true, requestId,
-            allowStructuredContent, call, sessionId(exchange), bytes);
+            delivery, call, sessionId(exchange), bytes);
     }
 
     /**
@@ -1637,7 +1664,7 @@ public final class McpProxyHandler implements HttpHandler
      * under the backend session that call went out on and with the client's own request id. A failure
      * is logged: the notification has no response to carry it.
      */
-    private void relayCancellation(String proxySession, JsonObject requestJson)
+    private void relayCancellation(String proxySession, JsonObject requestJson, DeliveryMode mode)
     {
         JsonObject params = Json.obj(requestJson, McpWire.KEY_PARAMS);
         JsonElement requestId = params != null ? params.get(McpWire.KEY_REQUEST_ID) : null;
@@ -1652,7 +1679,8 @@ public final class McpProxyHandler implements HttpHandler
         String relayed = Json.compact(McpRequests.cancellation(params));
         // A call that finished while this relay waited in the pool is not cancelled: its id may already name another
         // request of the client on that backend session.
-        boolean accepted = target.backend().cancelLater(relayed, target.session(), target::stillOpen);
+        // The session of a call of this client was opened on this client's endpoint.
+        boolean accepted = target.backend().cancelLater(relayed, target.session(), mode, target::stillOpen);
         if (!accepted)
         {
             // A burst of cancellations is something clients do; the call it names runs on, and a repeated
@@ -1705,7 +1733,7 @@ public final class McpProxyHandler implements HttpHandler
      * itself, so the backends never saw the capability and the gate has to be applied here.
      */
     private void handleFanOut(HttpExchange exchange, Object requestId, boolean jsonFormat,
-        boolean allowStructuredContent, Backend only, String workspacePath, ForwardedCalls.Call local)
+        Delivery delivery, Backend only, String workspacePath, ForwardedCalls.Call local)
         throws IOException
     {
         List<BackendRegistry.BackendView> views = registry.backendViews();
@@ -1771,8 +1799,8 @@ public final class McpProxyHandler implements HttpHandler
         {
             registry.refresh();
         }
-        answerLocal(exchange, FanOut.mergeListings(listings, requestId, jsonFormat, allowStructuredContent,
-            warnings), local);
+        answerLocal(exchange, FanOut.mergeListings(listings, requestId, jsonFormat, delivery.allowStructuredContent(),
+            delivery.mode().plainText(), warnings), local);
     }
 
     /** The fan-out's warning for an EDT a stopping proxy did not list. */
@@ -1790,11 +1818,12 @@ public final class McpProxyHandler implements HttpHandler
 
     /** Answers {@code router_status} / {@code router_refresh} itself via {@link RouterTools}. */
     private void handleProxySelf(HttpExchange exchange, JsonObject requestJson, Object requestId,
-        boolean allowStructuredContent, ForwardedCalls.Call local) throws IOException
+        Delivery delivery, ForwardedCalls.Call local) throws IOException
     {
+        boolean plainText = delivery.mode().plainText();
         String body = ProjectRouter.TOOL_ROUTER_REFRESH.equals(ProjectRouter.toolName(requestJson))
-            ? RouterTools.routerRefresh(registry, requestId, allowStructuredContent)
-            : RouterTools.routerStatus(registry, requestId, allowStructuredContent);
+            ? RouterTools.routerRefresh(registry, requestId, delivery.allowStructuredContent(), plainText)
+            : RouterTools.routerStatus(registry, requestId, delivery.allowStructuredContent(), plainText);
         answerLocal(exchange, body, local);
     }
 

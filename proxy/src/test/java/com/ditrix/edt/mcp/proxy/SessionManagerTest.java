@@ -249,4 +249,23 @@ public class SessionManagerTest
             sessions.capabilityOf(optedOut));
         assertNull("a null id must be reported as unknown", sessions.capabilityOf(null)); //$NON-NLS-1$
     }
+
+    @Test
+    public void aSessionIsKnownAndClosedOnlyOnTheEndpointThatOpenedIt()
+    {
+        SessionManager sessions = new SessionManager();
+        String plain = sessions.create(false, DeliveryMode.PLAIN_TEXT);
+        assertEquals(Boolean.FALSE, sessions.capabilityOf(plain, DeliveryMode.PLAIN_TEXT));
+        assertNull(sessions.capabilityOf(plain, DeliveryMode.STRUCTURED));
+        assertFalse(sessions.isValid(plain));
+
+        assertEquals("a DELETE on the other endpoint keeps it", SessionManager.Closure.OTHER_ENDPOINT, //$NON-NLS-1$
+            sessions.close(plain, DeliveryMode.STRUCTURED));
+        assertTrue(sessions.isValid(plain, DeliveryMode.PLAIN_TEXT));
+        assertEquals(SessionManager.Closure.CLOSED, sessions.close(plain, DeliveryMode.PLAIN_TEXT));
+        assertFalse(sessions.isValid(plain, DeliveryMode.PLAIN_TEXT));
+        assertEquals("an id open nowhere is unknown on both endpoints", SessionManager.Closure.UNKNOWN, //$NON-NLS-1$
+            sessions.close(plain, DeliveryMode.STRUCTURED));
+        assertEquals(SessionManager.Closure.UNKNOWN, sessions.close(plain, DeliveryMode.PLAIN_TEXT));
+    }
 }
