@@ -24,6 +24,51 @@ public final class CallerReport
     }
 
     /**
+     * The line for a transitive walk that reported no callers. A walk that did not complete (the
+     * time or node budget ran out, a level was cut short, or something could not be read - for
+     * example a budget consumed by a root retry while EDT restarted the project) must not read as
+     * the negative answer "no callers".
+     *
+     * @param complete whether the walk was complete through its depth
+     *            ({@link CallGraphTraversal.Result#isComplete()})
+     * @return the line to render, without a trailing newline
+     */
+    public static String emptyTransitiveCallersLine(boolean complete, String modulePath, String methodName)
+    {
+        return complete
+            ? noStaticCallersLine(modulePath, methodName)
+            : "No callers were found, but the search did not complete (see 'Complete through depth' above), " //$NON-NLS-1$
+                + "so this is NOT evidence that nothing calls this method - retry the call."; //$NON-NLS-1$
+    }
+
+    /**
+     * The line for a complete caller search that found nothing, shared by the flat and the
+     * transitive answers: it names the calls a static search cannot see and the next step.
+     *
+     * @param modulePath the module declaring the analyzed method
+     * @param methodName the analyzed method
+     * @return the line, without a trailing newline
+     */
+    public static String noStaticCallersLine(String modulePath, String methodName)
+    {
+        return "No static callers found. A call by name from a string (a background or scheduled job, " //$NON-NLS-1$
+            + "an update handler, Execute or ExecuteConfigurationMethod) is not traced: search the code " //$NON-NLS-1$
+            + "(search_in_code) for \"" + stringCallName(modulePath, methodName) //$NON-NLS-1$
+            + "\" before concluding the method is unused. An extension interceptor " //$NON-NLS-1$
+            + "(&Around/&Before/&After/&ChangeAndValidate) is run by the platform in place of or around " //$NON-NLS-1$
+            + "its base method, so list the base method's callers instead."; //$NON-NLS-1$
+    }
+
+    /** The name a string call uses: {@code Module.Method} for a common module, else a placeholder. */
+    private static String stringCallName(String modulePath, String methodName)
+    {
+        String[] segments = modulePath == null ? new String[0] : modulePath.split("/"); //$NON-NLS-1$
+        String module = segments.length == 3 && "CommonModules".equals(segments[0]) //$NON-NLS-1$
+            ? segments[1] : "Module"; //$NON-NLS-1$
+        return module + "." + methodName; //$NON-NLS-1$
+    }
+
+    /**
      * Renders a transitive caller walk: one row per unique CALLER - a method, or a module body
      * when the call sits outside any method - with the level it was reached at and the row that led
      * there.
@@ -39,24 +84,6 @@ public final class CallerReport
      * @param result the finished traversal
      * @return the rendered Markdown
      */
-    /**
-     * The line for a transitive walk that reported no callers. A walk that did not complete (the
-     * time or node budget ran out, a level was cut short, or something could not be read - for
-     * example a budget consumed by a root retry while EDT restarted the project) must not read as
-     * the negative answer "no callers".
-     *
-     * @param complete whether the walk was complete through its depth
-     *            ({@link CallGraphTraversal.Result#isComplete()})
-     * @return the line to render, without a trailing newline
-     */
-    public static String emptyTransitiveCallersLine(boolean complete)
-    {
-        return complete
-            ? "No callers found." //$NON-NLS-1$
-            : "No callers were found, but the search did not complete (see 'Complete through depth' above), " //$NON-NLS-1$
-                + "so this is NOT evidence that nothing calls this method - retry the call."; //$NON-NLS-1$
-    }
-
     static String formatTransitiveCallersOutput(String modulePath, String methodName,
         RequestArgs request, CallGraphTraversal.Result result)
     {
@@ -85,7 +112,7 @@ public final class CallerReport
 
         if (nodes.isEmpty())
         {
-            sb.append(emptyTransitiveCallersLine(result.isComplete())).append('\n');
+            sb.append(emptyTransitiveCallersLine(result.isComplete(), modulePath, methodName)).append('\n');
             return sb.toString();
         }
 
@@ -277,8 +304,8 @@ public final class CallerReport
         }
         if (callers.isEmpty())
         {
-            sb.append(incompleteReason.isEmpty() ? "No callers found.\n" //$NON-NLS-1$
-                : "No callers were found, but the search is incomplete; retry the call.\n"); //$NON-NLS-1$
+            sb.append(incompleteReason.isEmpty() ? noStaticCallersLine(modulePath, methodName)
+                : "No callers were found, but the search is incomplete; retry the call.").append('\n'); //$NON-NLS-1$
             return sb.toString();
         }
 

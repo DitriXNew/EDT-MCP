@@ -544,7 +544,7 @@ public class GetMethodCallHierarchyResolutionTest
                 String output = (String)invoke(tool, "formatCallersOutput", path, NAME, found, 0,
                     CallerReport.semanticGapReason(gaps));
                 assertTrue(output, output.contains("**Complete:** no"));
-                assertFalse(output, output.contains("No callers found."));
+                assertFalse(output, output.contains("No static callers found."));
             }
         }
     }
@@ -589,11 +589,40 @@ public class GetMethodCallHierarchyResolutionTest
         String output = (String)invoke(tool, "formatCallersOutput", OBJECT, NAME, found, 0,
             CallerReport.semanticGapReason(1));
         assertTrue(output, output.contains("**Complete:** no - 1 same-name call(s) could not be resolved"));
-        assertFalse(output, output.contains("No callers found."));
+        assertFalse(output, output.contains("No static callers found."));
         assertTrue(output, output.contains("the search is incomplete; retry the call"));
         String clean = (String)invoke(tool, "formatCallersOutput", OBJECT, NAME, found, 0, "");
-        assertTrue(clean, clean.contains("No callers found."));
+        assertTrue(clean, clean.endsWith("\n\n" + CallerReport.noStaticCallersLine(OBJECT, NAME) + "\n"));
         assertFalse(clean, clean.contains("**Complete:**"));
+    }
+
+    @Test
+    public void cleanEmptyAnswerNamesTheStaticScopeInBothModes() throws Exception
+    {
+        var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));
+        for (String module : List.of("Callee", "ОбщегоНазначения")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String path = "CommonModules/" + module + "/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            String line = CallerReport.noStaticCallersLine(path, "Target"); //$NON-NLS-1$
+            assertTrue(line, line.startsWith("No static callers found. A call by name from a string")); //$NON-NLS-1$
+            assertTrue(line, line.contains("search the code (search_in_code) for \"" + module + ".Target\"")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(line, line.contains("(&Around/&Before/&After/&ChangeAndValidate)")); //$NON-NLS-1$
+            assertTrue(line, line.endsWith("list the base method's callers instead.")); //$NON-NLS-1$
+
+            String flat = (String)invoke(tool, "formatCallersOutput", path, "Target", new ArrayList<>(), 0, ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertTrue(flat, flat.endsWith("**Total references found:** 0\n\n" + line + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+
+            var root = new CallGraphTraversal.Node("root", null, true); //$NON-NLS-1$
+            var result = CallGraphTraversal.traverse(root, 2, 100, () -> false,
+                (frontier, budget, expired) -> new CallGraphTraversal.Expansion(List.of(),
+                    new CallGraphTraversal.Diagnostics(), false));
+            assertTrue(result.isComplete());
+            var request = construct("RequestArgs", "callers", "Target", "API", 100, 2); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String transitive = (String)invoke(tool, "formatTransitiveCallersOutput", path, "Target", request, result); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(transitive, transitive.endsWith("\n\n" + line + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(transitive, transitive.contains("No callers found.")); //$NON-NLS-1$
+        }
+        assertTrue(CallerReport.noStaticCallersLine(MANAGER, NAME).contains("for \"Module." + NAME + "\"")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -642,7 +671,7 @@ public class GetMethodCallHierarchyResolutionTest
         var request = construct("RequestArgs", "callers", NAME, "API", 100, 2);
         String output = (String)invoke(tool, "formatTransitiveCallersOutput", OBJECT, NAME, request, result);
         assertTrue(output, output.contains("**Complete through depth 2:** no - 1 same-name call(s)"));
-        assertFalse(output, output.contains("No callers found."));
+        assertFalse(output, output.contains("No static callers found."));
     }
 
     @Test
@@ -683,7 +712,7 @@ public class GetMethodCallHierarchyResolutionTest
         String output = (String)invoke(tool, "formatCallersOutput", MANAGER, NAME, found, 0,
             "the 45s time budget cut the search, so the true number of callers is unknown");
         assertTrue(output, output.contains("**Complete:** no - the 45s time budget"));
-        assertFalse(output, output.contains("No callers found."));
+        assertFalse(output, output.contains("No static callers found."));
     }
 
     @Test
@@ -722,7 +751,7 @@ public class GetMethodCallHierarchyResolutionTest
                 String output = (String)invoke(tool, "formatCallersOutput", MANAGER, NAME, found, 0, //$NON-NLS-1$
                     "the 45s time budget cut the search, so the true number of callers is unknown"); //$NON-NLS-1$
                 assertTrue(output, output.contains("**Complete:** no - the 45s time budget")); //$NON-NLS-1$
-                assertFalse(output, output.contains("No callers found.")); //$NON-NLS-1$
+                assertFalse(output, output.contains("No static callers found.")); //$NON-NLS-1$
             }
         }
     }
