@@ -70,7 +70,6 @@ from harness import (
     settle_or_fail,
     e2e_test,
     calls_aborted,
-    split_markdown_row,
     PROJECT,
     PROJECT_DIR,
     REPO_ROOT,
@@ -390,22 +389,8 @@ _EXTENSION_NATURE = "com._1c.g5.v8.dt.core.V8ExtensionNature"
 
 
 def _project_dir(project):
-    """Use list_projects' Path column; imported projects need not share the fixture's parent."""
-    projects = call("list_projects", {})
-    assert_ok(projects, "locate the imported project's directory")
-    columns = None
-    for line in (projects.text or "").splitlines():
-        cells = split_markdown_row(line)
-        if not cells:
-            continue
-        if columns is None:
-            lowered = [cell.lower() for cell in cells]
-            if "name" in lowered and "path" in lowered:
-                columns = (lowered.index("name"), lowered.index("path"))
-            continue
-        if len(cells) > max(columns) and cells[columns[0]] == project and cells[columns[1]]:
-            return cells[columns[1]]
-    raise AssertionError("list_projects has no path for %r:\n%s" % (project, projects.text))
+    """The imported project's folder: an import without projectPath uses the workspace default."""
+    return default_project_dir(project)
 
 
 def _assert_runtime_reaches_manifest(version_key):

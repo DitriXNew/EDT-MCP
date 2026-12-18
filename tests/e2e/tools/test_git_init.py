@@ -22,13 +22,13 @@ import os
 import time
 
 from harness import (
+    default_project_dir,
     E2ESkip,
     call,
     assert_ok,
     assert_error,
     assert_error_quality,
     assert_no_diff,
-    split_markdown_row,
     e2e_test,
     PROJECT,
 )
@@ -51,22 +51,8 @@ def _ensure_absent(name):
 
 
 def _project_dir(project):
-    """The project's directory as list_projects reports it (its Path column)."""
-    lp = call("list_projects", {})
-    assert_ok(lp, "list_projects for the created project's path")
-    columns = None
-    for line in (lp.text or "").splitlines():
-        cells = split_markdown_row(line)
-        if not cells:
-            continue
-        if columns is None:
-            lowered = [cell.lower() for cell in cells]
-            if "name" in lowered and "path" in lowered:
-                columns = (lowered.index("name"), lowered.index("path"))
-            continue
-        if len(cells) > max(columns) and cells[columns[0]] == project and cells[columns[1]]:
-            return cells[columns[1]]
-    raise AssertionError("list_projects has no row with a path for %r:\n%s" % (project, lp.text))
+    """The created project's folder: create_project without a location uses the workspace default."""
+    return default_project_dir(project)
 
 
 @e2e_test(tool="git", kind="read")
