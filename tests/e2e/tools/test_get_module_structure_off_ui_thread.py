@@ -14,6 +14,7 @@ from contextlib import contextmanager
 
 from harness import (
     PROJECT,
+    assert_contains,
     assert_ok,
     call,
     close_raw_session,
@@ -83,18 +84,32 @@ def _seed_big_module():
 def _short_reads():
     """One short get_module_structure and one short read_method_source; their total seconds."""
     started = time.monotonic()
-    assert_ok(call("get_module_structure", {"projectName": PROJECT, "modulePath": _SHORT_PATH}),
-              "short get_module_structure")
-    assert_ok(call("read_method_source", {"projectName": PROJECT, "modulePath": _SHORT_PATH,
-                                          "methodName": _SHORT_METHOD}), "short read_method_source")
-    return time.monotonic() - started
+    structure = call("get_module_structure", {"projectName": PROJECT, "modulePath": _SHORT_PATH})
+    method = call("read_method_source", {"projectName": PROJECT, "modulePath": _SHORT_PATH,
+                                         "methodName": _SHORT_METHOD})
+    seconds = time.monotonic() - started
+    assert_ok(structure, "short get_module_structure")
+    assert_contains(structure.text, "## Module Structure: " + _SHORT_PATH, "short get_module_structure header")
+    assert_contains(structure.text, "### Methods", "short get_module_structure methods table")
+    for name in (_SHORT_METHOD, "Test"):
+        assert_contains(structure.text, name, "short get_module_structure must list %s" % name)
+    assert_ok(method, "short read_method_source")
+    assert_contains(method.text, "method: " + _SHORT_METHOD, "short read_method_source front matter")
+    assert_contains(method.text, "Функция Add(A, B) Экспорт",
+                    "short read_method_source signature")
+    assert_contains(method.text, "Возврат A + B;", "short read_method_source body")
+    return seconds
 
 
 def _ui_probe():
     """edt_dialog list runs on EDT's UI thread; its seconds."""
     started = time.monotonic()
-    assert_ok(call("edt_dialog", {"action": "list"}), "EDT's UI thread must answer")
-    return time.monotonic() - started
+    listed = call("edt_dialog", {"action": "list"})
+    seconds = time.monotonic() - started
+    assert_ok(listed, "EDT's UI thread must answer")
+    assert isinstance(listed.structured, dict) and isinstance(listed.structured.get("dialogs"), list), (
+        "edt_dialog list must answer its dialogs list: %r" % (listed.structured,))
+    return seconds
 
 
 @contextmanager
