@@ -246,11 +246,25 @@ public class CreateGitBranchTool implements IMcpTool
         }
     }
 
-    /** @param checkoutWait the job wait when the new branch is to be checked out, {@code null} for no checkout */
-    private String createBranch(IProject project, Repository repo, String branch, String startPoint,
+    /**
+     * Package-visible for tests.
+     *
+     * @param checkoutWait the job wait when the new branch is to be checked out, {@code null} for no checkout
+     */
+    String createBranch(IProject project, Repository repo, String branch, String startPoint,
         Integer checkoutWait, String applicationId, boolean setDefault) throws Exception
     {
-        // --- pre-check (before ANY mutation) ---
+        // --- pre-check (before ANY mutation); a checkout waits for no active job of the project ---
+
+        if (checkoutWait != null)
+        {
+            String busy = GitCheckoutJobs.activeJobRefusal(project.getName(),
+                reason -> GitCheckoutJobs.nothingChanged(NAME, reason));
+            if (busy != null)
+            {
+                return busy;
+            }
+        }
 
         Ref existing = repo.findRef(branch);
         if (existing != null)

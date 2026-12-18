@@ -144,25 +144,57 @@ public final class BackgroundJobAdmission
         return requested.equals(held);
     }
 
+    /**
+     * The active job that holds {@code projectName} in {@code jobs}, or {@code null}: a read-only look at the
+     * exclusion {@link #startProject} applies, for a caller whose pre-checks would read what that job is changing.
+     *
+     * @param jobs the registry
+     * @param projectName the project
+     * @return the job holding the project, or {@code null}
+     */
+    public static JobSnapshot activeProjectJob(BackgroundJobs jobs, String projectName)
+    {
+        Map<Object, String> held;
+        synchronized (RESOURCES)
+        {
+            held = RESOURCES.get(jobs);
+        }
+        if (held == null)
+        {
+            return null;
+        }
+        synchronized (held)
+        {
+            return conflicting(jobs, held, List.of(new ProjectTarget(projectName)));
+        }
+    }
+
+    /** The active job holding one of {@code targets}; prunes ended entries. Called under the map's monitor. */
+    private static JobSnapshot conflicting(BackgroundJobs jobs, Map<Object, String> running, List<Object> targets)
+    {
+        JobSnapshot existing = null;
+        for (Iterator<Map.Entry<Object, String>> entries = running.entrySet().iterator(); entries.hasNext();)
+        {
+            Map.Entry<Object, String> entry = entries.next();
+            JobSnapshot job = jobs.get(entry.getValue());
+            if (job == null || (!job.isClaimed() && !job.isSlotHeld()))
+            {
+                entries.remove();
+            }
+            else if (targets.stream().anyMatch(target -> conflicts(target, entry.getKey())))
+            {
+                existing = job;
+            }
+        }
+        return existing;
+    }
+
     private Submission startResources(List<Object> targets, BackgroundJobs.CancellationCapability cancellation,
         JobWork work)
     {
         synchronized (running)
         {
-            JobSnapshot existing = null;
-            for (Iterator<Map.Entry<Object, String>> entries = running.entrySet().iterator(); entries.hasNext();)
-            {
-                Map.Entry<Object, String> entry = entries.next();
-                JobSnapshot job = jobs.get(entry.getValue());
-                if (job == null || (!job.isClaimed() && !job.isSlotHeld()))
-                {
-                    entries.remove();
-                }
-                else if (targets.stream().anyMatch(target -> conflicts(target, entry.getKey())))
-                {
-                    existing = job;
-                }
-            }
+            JobSnapshot existing = conflicting(jobs, running, targets);
             if (existing != null)
             {
                 return new Submission(existing, false);

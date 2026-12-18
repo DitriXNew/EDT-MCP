@@ -221,11 +221,37 @@ public final class GitCheckoutJobs
         String jobId = submission.job().getId();
         if (!submission.admitted())
         {
-            return notQueued.apply("project '" + call.projectName() + "' already has an active project job '" + jobId //$NON-NLS-1$ //$NON-NLS-2$
-                + "' (poll it with get_job_status)"); //$NON-NLS-1$
+            return notQueued.apply(activeJobReason(call.projectName(), jobId));
         }
         JobSnapshot latest = admission.await(jobId, waitSeconds);
         return render(call, stage.get(), latest);
+    }
+
+    /**
+     * The refusal of a call whose project already has an active project job, or {@code null}. Asked before the call's
+     * own pre-checks: they would read a repository that job may be moving.
+     *
+     * @param projectName the project
+     * @param notQueued the answer when the registry refuses the job, given why (as {@link #run} takes it)
+     * @return the refusal, or {@code null} when no job holds the project
+     */
+    public static String activeJobRefusal(String projectName, java.util.function.Function<String, String> notQueued)
+    {
+        return activeJobRefusal(BackgroundJobs.shared(), projectName, notQueued);
+    }
+
+    /** {@link #activeJobRefusal(String, java.util.function.Function)} over a given registry; package-visible for tests. */
+    static String activeJobRefusal(BackgroundJobs jobs, String projectName,
+        java.util.function.Function<String, String> notQueued)
+    {
+        JobSnapshot active = BackgroundJobAdmission.activeProjectJob(jobs, projectName);
+        return active == null ? null : notQueued.apply(activeJobReason(projectName, active.getId()));
+    }
+
+    private static String activeJobReason(String projectName, String jobId)
+    {
+        return "project '" + projectName + "' already has an active project job '" + jobId //$NON-NLS-1$ //$NON-NLS-2$
+            + "' (poll it with get_job_status)"; //$NON-NLS-1$
     }
 
     /** The job's work: an error answer fails the job with its own marker, so get_job_status keeps it. */

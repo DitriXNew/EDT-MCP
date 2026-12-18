@@ -209,9 +209,17 @@ public class SwitchGitBranchTool implements IMcpTool
         }
     }
 
-    private String switchBranch(IProject project, Repository repo, String branch, int waitSeconds) throws Exception
+    /** Package-visible for tests. */
+    String switchBranch(IProject project, Repository repo, String branch, int waitSeconds) throws Exception
     {
-        // --- pre-checks (before ANY mutation) ---
+        // --- pre-checks (before ANY mutation); an active job may be moving the repository they read ---
+
+        String busy = GitCheckoutJobs.activeJobRefusal(project.getName(),
+            reason -> GitCheckoutJobs.nothingChanged(NAME, reason));
+        if (busy != null)
+        {
+            return busy;
+        }
 
         Ref targetRef = repo.findRef(branch);
         if (targetRef == null)
