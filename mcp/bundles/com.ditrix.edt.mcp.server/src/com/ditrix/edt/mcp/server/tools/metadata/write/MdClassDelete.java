@@ -286,7 +286,7 @@ public final class MdClassDelete
             subtitle = "This deletes '" + fqn + "'" //$NON-NLS-1$ //$NON-NLS-2$
                 + (descendants.isEmpty() ? "" //$NON-NLS-1$
                     : " and its " + descendants.size() + " nested subsystem(s)") //$NON-NLS-1$ //$NON-NLS-2$
-                + " and cascades reference cleanup (BSL, forms, metadata)."; //$NON-NLS-1$
+                + " and cascades reference cleanup (forms, metadata; BSL code is not rewritten)."; //$NON-NLS-1$
         }
         List<String> deletionTargets = new ArrayList<>();
         deletionTargets.add(fqn);

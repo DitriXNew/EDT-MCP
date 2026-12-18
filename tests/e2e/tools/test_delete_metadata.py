@@ -71,6 +71,15 @@ def _list_commonmodules():
     return r.text
 
 
+def _uncalled_module(name):
+    """A fresh common module nothing calls: a BSL caller would block its plain delete (#1371)."""
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + name}),
+              "create the uncalled CommonModule." + name)
+    wait_for_project_ready()
+    assert_contains(_list_commonmodules(), "| " + name + " ", "baseline: CommonModule.%s must exist" % name)
+    return "CommonModule." + name
+
+
 def _list_catalogs():
     r = call("get_metadata_objects", {"projectName": PROJECT, "metadataType": "catalogs"})
     assert_ok(r, "read-back: list catalogs")
@@ -342,24 +351,25 @@ def test_preview_accepts_explicit_timeout_and_clamps_out_of_range_value():
 @e2e_test(tool="delete_metadata", kind="write-metadata")
 def test_wait_for_ready_zero_and_small_value_proceed_on_a_ready_project():
     # #582: on a ready project the wait is a no-op - 0 and a small positive value behave as an omitted one.
+    fqn = _uncalled_module("E2EReadyWaitDel")
     settle_or_fail("wait_for_ready delete")
-    assert_contains(_list_commonmodules(), "Calc", "baseline: CommonModule.Calc must exist")
+    before = tree_snapshot()
     for seconds in (0, 2):
-        r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc",
+        r = call("delete_metadata", {"projectName": PROJECT, "fqn": fqn,
                                      "waitForReadySeconds": seconds})
         assert_ok(r, "preview with waitForReadySeconds=%s" % seconds)
         assert r.structured.get("action") == "preview", r.structured
         # A ready project: the job (seconds > 0) ends within the default waitSeconds and answers inline.
         assert "jobId" not in r.structured and "status" not in r.structured, r.structured
-    assert_no_diff("a preview with waitForReadySeconds must not touch the project")
+    assert_tree_unchanged(before, "a preview with waitForReadySeconds must not touch the project")
 
     # The confirm job may outlive the default waitSeconds (export barrier): wait the maximum, poll if still pending.
-    r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True,
+    r = call("delete_metadata", {"projectName": PROJECT, "fqn": fqn, "confirm": True,
                                  "waitForReadySeconds": 2, "waitSeconds": 45})
     assert_ok(r, "confirm delete with waitForReadySeconds=2")
     result = _final_delete_answer(r, "confirm delete with waitForReadySeconds=2")
     assert result.get("action") == "executed", result
-    assert_not_contains(_list_commonmodules(), "| Calc ", "CommonModule.Calc must be gone")
+    assert_not_contains(_list_commonmodules(), "| E2EReadyWaitDel ", fqn + " must be gone")
     g = call("get_tool_guide", {"toolName": "delete_metadata"})
     assert_ok(g, "the delete_metadata guide must be readable")
     assert_contains(g.text, "waitForReadySeconds", "the guide must document waitForReadySeconds")
@@ -1800,12 +1810,15 @@ def test_preview_of_a_collection_attribute_lists_its_columns():
 def test_delete_success_carries_no_marker_fields():
     """#643 reports markers for create/modify only: a delete's consequences land on its REFERRERS,
     which blockingReferences already names, so a delete success carries none of the four members."""
+    fqn = _uncalled_module("E2ENoMarkersDel")
     settle_or_fail("this delete")
-    r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True})
-    assert_ok(r, "delete CommonModule.Calc (confirm=true)")
+    r = call("delete_metadata", {"projectName": PROJECT, "fqn": fqn, "confirm": True})
+    assert_ok(r, "delete %s (confirm=true)" % fqn)
     assert r.structured.get("action") == "executed", "must take the execute branch: %r" % (r.structured,)
+    assert r.structured.get("forced") is False and "blockingReferences" not in r.structured, \
+        "a plain success, not a forced one: %r" % (r.structured,)
     assert_no_marker_fields(r.structured, "a delete success reports no written-object markers")
-    assert_not_contains(_list_commonmodules(), "| Calc ", "MODEL read-back: CommonModule.Calc is gone")
+    assert_not_contains(_list_commonmodules(), "| E2ENoMarkersDel ", "MODEL read-back: %s is gone" % fqn)
 
 
 # Nested subsystems (#734). The orchestrator owns fixture and model restoration.
