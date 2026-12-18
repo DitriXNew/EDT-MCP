@@ -667,12 +667,12 @@ public class LaunchToolTest
         try
         {
             assertTrue(running.await(5, TimeUnit.SECONDS));
-            AtomicBoolean terminated = new AtomicBoolean();
+            RestartTermination terminated = new RestartTermination();
             String result = ClientLaunchSessions.handleExistingClientSession(
                 new ExistingClientSession(starting, null, "debug"), "launch:IRP thin", true, terminated,
                 new AlreadyRunningContext("unused"));
             assertNotNull(result);
-            assertFalse("a refused restart terminated nothing", terminated.get());
+            assertEquals("a refused restart terminated nothing", RestartTermination.State.NONE, terminated.state());
             assertTrue(result, result.contains("still starting") && result.contains("force=true"));
             assertFalse("the start must not be cancelled", job.getResult() != null
                 && job.getResult().getSeverity() == IStatus.CANCEL);
@@ -2207,10 +2207,10 @@ public class LaunchToolTest
         AlreadyRunningContext ctx = new AlreadyRunningContext("already running msg"); //$NON-NLS-1$
         ctx.launchConfiguration = "MyApp / Client"; //$NON-NLS-1$
         ctx.project = "MyProject"; //$NON-NLS-1$
-        AtomicBoolean terminated = new AtomicBoolean();
+        RestartTermination terminated = new RestartTermination();
         String json = ClientLaunchSessions.handleExistingClientSession(session, "app-1", false, terminated, ctx); //$NON-NLS-1$
         assertNotNull("restartIfRunning=false must short-circuit (non-null JSON)", json);
-        assertFalse("the short-circuit terminated nothing", terminated.get());
+        assertEquals("the short-circuit terminated nothing", RestartTermination.State.NONE, terminated.state());
         JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
         assertTrue("must report alreadyRunning:true", obj.get("alreadyRunning").getAsBoolean()); //$NON-NLS-1$
         assertFalse("alreadyRunning short-circuit must NOT carry status:launching",
@@ -2235,12 +2235,13 @@ public class LaunchToolTest
         when(client.isTerminated()).thenReturn(false, true); // dies right after terminate()
         ExistingClientSession session = new ExistingClientSession(null, client, "debug"); //$NON-NLS-1$
         AlreadyRunningContext ctx = new AlreadyRunningContext("msg"); //$NON-NLS-1$
-        AtomicBoolean terminated = new AtomicBoolean();
+        RestartTermination terminated = new RestartTermination();
         String result = ClientLaunchSessions.handleExistingClientSession(session, "app-2", true, terminated, ctx); //$NON-NLS-1$
         assertNull("restartIfRunning=true must proceed to relaunch (null), not short-circuit",
             result);
         verify(client, times(1)).terminate();
-        assertTrue("the restart leaves the evidence a later refusal reports", terminated.get());
+        assertEquals("the restart leaves the evidence a later refusal reports", RestartTermination.State.CONFIRMED,
+            terminated.state());
     }
 
     @Test
@@ -2257,7 +2258,7 @@ public class LaunchToolTest
             {
                 AtomicBoolean lookedUp = new AtomicBoolean();
                 assertNull(ClientLaunchSessions.handleExistingNamedClientSession(true, "app-3", restart, //$NON-NLS-1$
-                    new AtomicBoolean(), attachConfig,
+                    new RestartTermination(), attachConfig,
                     "com._1c.g5.v8.dt.debug.core.RemoteRuntime", "MyProject", appId -> //$NON-NLS-1$ //$NON-NLS-2$
                     {
                         lookedUp.set(true);
@@ -2282,11 +2283,38 @@ public class LaunchToolTest
         when(runLaunch.isTerminated()).thenReturn(false, true);
         ExistingClientSession session = new ExistingClientSession(runLaunch, null, "run"); //$NON-NLS-1$
         AlreadyRunningContext ctx = new AlreadyRunningContext("msg"); //$NON-NLS-1$
-        AtomicBoolean terminated = new AtomicBoolean();
+        RestartTermination terminated = new RestartTermination();
         String result = ClientLaunchSessions.handleExistingClientSession(session, "app-3", true, terminated, ctx); //$NON-NLS-1$
         assertNull(result);
         verify(runLaunch, times(1)).terminate();
-        assertTrue(terminated.get());
+        assertEquals(RestartTermination.State.CONFIRMED, terminated.state());
+    }
+
+    @Test
+    public void aRestartWhoseDebugTargetDoesNotConfirmItsEndIsUnconfirmed() throws Exception
+    {
+        // The termination probe throws: the wait breaks at once and the end is not confirmed.
+        IDebugTarget client = targetWithThreads(liveThread());
+        when(client.canTerminate()).thenReturn(true);
+        when(client.isTerminated()).thenThrow(new IllegalStateException("target gone")); //$NON-NLS-1$
+        RestartTermination terminated = new RestartTermination();
+        assertNull(ClientLaunchSessions.handleExistingClientSession(new ExistingClientSession(null, client, "debug"), //$NON-NLS-1$
+            "app-5", true, terminated, new AlreadyRunningContext("msg"))); //$NON-NLS-1$ //$NON-NLS-2$
+        verify(client, times(1)).terminate();
+        assertEquals(RestartTermination.State.UNCONFIRMED, terminated.state());
+    }
+
+    @Test
+    public void aRestartWhoseRunModeLaunchCannotTerminateIsUnconfirmed() throws Exception
+    {
+        ILaunch runLaunch = mock(ILaunch.class);
+        when(runLaunch.canTerminate()).thenReturn(false);
+        when(runLaunch.isTerminated()).thenThrow(new IllegalStateException("launch gone")); //$NON-NLS-1$
+        RestartTermination terminated = new RestartTermination();
+        assertNull(ClientLaunchSessions.handleExistingClientSession(new ExistingClientSession(runLaunch, null, "run"), //$NON-NLS-1$
+            "app-6", true, terminated, new AlreadyRunningContext("msg"))); //$NON-NLS-1$ //$NON-NLS-2$
+        verify(runLaunch, never()).terminate();
+        assertEquals(RestartTermination.State.UNCONFIRMED, terminated.state());
     }
 
     @Test
@@ -2298,7 +2326,7 @@ public class LaunchToolTest
         ILaunch runLaunch = mock(ILaunch.class);
         ExistingClientSession session = new ExistingClientSession(runLaunch, null, "run"); //$NON-NLS-1$
         AlreadyRunningContext ctx = new AlreadyRunningContext("msg"); //$NON-NLS-1$
-        String json = ClientLaunchSessions.handleExistingClientSession(session, "app-4", false, new AtomicBoolean(), ctx); //$NON-NLS-1$
+        String json = ClientLaunchSessions.handleExistingClientSession(session, "app-4", false, new RestartTermination(), ctx); //$NON-NLS-1$
         JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
         assertTrue(obj.get("alreadyRunning").getAsBoolean()); //$NON-NLS-1$
         assertEquals("run", obj.get("mode").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$

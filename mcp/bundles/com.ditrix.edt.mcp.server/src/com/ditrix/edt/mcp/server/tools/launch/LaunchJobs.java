@@ -78,8 +78,8 @@ final class LaunchJobs
     }
 
     /** Production registries. */
-    static String run(LaunchOperation held, Lease lease, boolean updates, boolean restarted, String configName,
-        int waitSeconds, Function<LaunchOperation, String> dispatch)
+    static String run(LaunchOperation held, Lease lease, boolean updates, RestartTermination.State restarted,
+        String configName, int waitSeconds, Function<LaunchOperation, String> dispatch)
     {
         return run(BackgroundJobs.shared(), ApplicationUpdateJobs.shared(), held, lease, updates, restarted,
             configName, waitSeconds, dispatch);
@@ -93,14 +93,14 @@ final class LaunchJobs
      * @param held the caller's lease, released here once the job is admitted or refused (may be {@code null})
      * @param lease what the job takes before dispatching
      * @param updates whether the launch loads the configuration into the infobase first
-     * @param restarted whether restartIfRunning already terminated the target's running session for this call
+     * @param restarted what restartIfRunning's stop of the target's running session left, for this call
      * @param configName the launch configuration, as the answer names it
      * @param waitSeconds the validated per-call wait
      * @param dispatch the dispatch under the job's lease; answers as the inline launch did
      * @return the launch answer, or the running answer with the {@code jobId}
      */
     static String run(BackgroundJobs jobs, ApplicationUpdateJobs updateJobs, LaunchOperation held, Lease lease,
-        boolean updates, boolean restarted, String configName, int waitSeconds,
+        boolean updates, RestartTermination.State restarted, String configName, int waitSeconds,
         Function<LaunchOperation, String> dispatch)
     {
         boolean updating = updates && lease.keyed();
@@ -151,21 +151,29 @@ final class LaunchJobs
     }
 
     /**
-     * A refusal on which no new client was launched. After restartIfRunning terminated the target's session the
-     * call did change something, so the answer says so instead of {@code unrestartedTail}.
+     * A refusal on which no new client was launched. After restartIfRunning stopped the target's session the call
+     * did change something, so the answer says so instead of {@code unrestartedTail}; a stop whose end was not
+     * confirmed is an unknown outcome.
      */
-    private static ToolResult notLaunched(String reason, String unrestartedTail, boolean restarted, String configName)
+    private static ToolResult notLaunched(String reason, String unrestartedTail, RestartTermination.State restarted,
+        String configName)
     {
-        if (!restarted)
+        switch (restarted)
         {
+        case CONFIRMED:
+            return ToolResult.errorAfterMutation(reason + " restartIfRunning=true already terminated the running " //$NON-NLS-1$
+                + "session of '" + configName + "', and no new client was launched; call launch again to start one."); //$NON-NLS-1$ //$NON-NLS-2$
+        case UNCONFIRMED:
+            return ToolResult.errorWithUnknownMutationOutcome(reason + " restartIfRunning=true tried to terminate the " //$NON-NLS-1$
+                + "running session of '" + configName + "', but its end was not confirmed: it may still be running " //$NON-NLS-1$ //$NON-NLS-2$
+                + "and hold the infobase. No new client was launched; check debug_status before launching again."); //$NON-NLS-1$
+        default:
             return ToolResult.error(reason + " " + unrestartedTail); //$NON-NLS-1$
         }
-        return ToolResult.errorAfterMutation(reason + " restartIfRunning=true already terminated the running " //$NON-NLS-1$
-            + "session of '" + configName + "', and no new client was launched; call launch again to start one."); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    private static String dispatchAfterRelease(CountDownLatch released, Lease lease, boolean restarted,
-        String configName, Function<LaunchOperation, String> dispatch)
+    private static String dispatchAfterRelease(CountDownLatch released, Lease lease,
+        RestartTermination.State restarted, String configName, Function<LaunchOperation, String> dispatch)
     {
         try
         {
@@ -191,7 +199,7 @@ final class LaunchJobs
     }
 
     /** The answer of a job snapshot; package-visible for tests. */
-    static String render(JobSnapshot latest, String configName, boolean updating, boolean restarted)
+    static String render(JobSnapshot latest, String configName, boolean updating, RestartTermination.State restarted)
     {
         if (latest == null)
         {

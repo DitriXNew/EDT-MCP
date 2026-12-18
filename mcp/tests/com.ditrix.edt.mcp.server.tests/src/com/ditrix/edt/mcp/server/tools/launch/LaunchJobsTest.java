@@ -10,6 +10,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.util.Map;
 import java.util.UUID;
@@ -18,16 +20,19 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.eclipse.debug.core.ILaunch;
 import org.junit.After;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.launch.ClientLaunchResult.AlreadyRunningContext;
 import com.ditrix.edt.mcp.server.utils.ApplicationUpdateJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils.LaunchOperation;
+import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils.ExistingClientSession;
 import com.ditrix.edt.mcp.server.utils.clientwindow.WindowRequest;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -62,7 +67,7 @@ public class LaunchJobsTest
     @Test
     public void aLaunchFinishedWithinTheWaitAnswersAsTheInlineLaunch()
     {
-        String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, false, "Cfg", 10, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, RestartTermination.State.NONE, "Cfg", 10, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             held -> DONE);
         assertEquals(DONE, answer);
     }
@@ -71,7 +76,7 @@ public class LaunchJobsTest
     public void aLongLaunchReturnsItsJobAsTheTargetsUpdateJobAndFinishesThroughThePoll() throws Exception
     {
         CountDownLatch release = new CountDownLatch(1);
-        String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, false, "Cfg", 0, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, RestartTermination.State.NONE, "Cfg", 0, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             await(release);
             return DONE;
         });
@@ -98,7 +103,7 @@ public class LaunchJobsTest
         CountDownLatch release = new CountDownLatch(1);
         try
         {
-            String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), false, false, "Cfg", 0, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), false, RestartTermination.State.NONE, "Cfg", 0, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 await(release);
                 return DONE;
             });
@@ -125,7 +130,7 @@ public class LaunchJobsTest
         try
         {
             AtomicBoolean dispatched = new AtomicBoolean();
-            String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, false, "Cfg", 5, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, RestartTermination.State.NONE, "Cfg", 5, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 dispatched.set(true);
                 return DONE;
             });
@@ -152,7 +157,7 @@ public class LaunchJobsTest
         try
         {
             AtomicBoolean dispatched = new AtomicBoolean();
-            String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, true, "Cfg", 5, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, RestartTermination.State.CONFIRMED, "Cfg", 5, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 dispatched.set(true);
                 return DONE;
             });
@@ -164,6 +169,40 @@ public class LaunchJobsTest
             assertFalse(answer, answer.contains("Nothing was launched")); //$NON-NLS-1$
             assertFalse(answer, answer.contains(McpConstants.NOTHING_RAN));
             assertFalse(dispatched.get());
+        }
+        finally
+        {
+            release.countDown();
+        }
+    }
+
+    @Test
+    public void aRefusalAfterAnUnconfirmedRestartIsAnUnknownOutcome() throws Exception
+    {
+        // restartIfRunning met a client whose end was not confirmed, then the job was refused admission.
+        ILaunch running = mock(ILaunch.class);
+        when(running.canTerminate()).thenReturn(true);
+        when(running.isTerminated()).thenThrow(new IllegalStateException("launch gone")); //$NON-NLS-1$
+        RestartTermination terminated = new RestartTermination();
+        assertNull(ClientLaunchSessions.handleExistingClientSession(new ExistingClientSession(running, null, "run"), //$NON-NLS-1$
+            "app", true, terminated, new AlreadyRunningContext("msg"))); //$NON-NLS-1$ //$NON-NLS-2$
+        CountDownLatch release = new CountDownLatch(1);
+        updates.start("P", "app", () -> { //$NON-NLS-1$ //$NON-NLS-2$
+            await(release);
+            return DONE;
+        });
+        try
+        {
+            String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, terminated.state(), "Cfg", 5, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                held -> DONE);
+            JsonObject json = JsonParser.parseString(answer).getAsJsonObject();
+            assertTrue(answer, ToolResult.isErrorPayload(answer));
+            assertTrue(answer, json.get(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN).getAsBoolean());
+            assertFalse(answer, json.has(ToolResult.KEY_MUTATION_COMMITTED));
+            assertFalse(answer, answer.contains("already terminated")); //$NON-NLS-1$
+            assertTrue(answer, answer.contains("restartIfRunning=true tried to terminate the running session of 'Cfg', " //$NON-NLS-1$
+                + "but its end was not confirmed")); //$NON-NLS-1$
+            assertFalse(answer, answer.contains(McpConstants.NOTHING_RAN));
         }
         finally
         {
@@ -187,11 +226,11 @@ public class LaunchJobsTest
         JobSnapshot cancelled = jobs.await(started.getId(), 10_000L);
         assertEquals(BackgroundJobs.Status.CANCELLED, cancelled.getStatus());
 
-        String plain = LaunchJobs.render(cancelled, "Cfg", false, false); //$NON-NLS-1$
+        String plain = LaunchJobs.render(cancelled, "Cfg", false, RestartTermination.State.NONE); //$NON-NLS-1$
         assertTrue(plain, plain.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
         assertFalse(plain, JsonParser.parseString(plain).getAsJsonObject().has(ToolResult.KEY_MUTATION_COMMITTED));
 
-        String restarted = LaunchJobs.render(cancelled, "Cfg", false, true); //$NON-NLS-1$
+        String restarted = LaunchJobs.render(cancelled, "Cfg", false, RestartTermination.State.CONFIRMED); //$NON-NLS-1$
         JsonObject json = JsonParser.parseString(restarted).getAsJsonObject();
         assertTrue(restarted, json.get(ToolResult.KEY_MUTATION_COMMITTED).getAsBoolean());
         assertTrue(restarted, restarted.contains("already terminated the running session of 'Cfg'")); //$NON-NLS-1$
@@ -202,7 +241,7 @@ public class LaunchJobsTest
     @Test
     public void aDispatchFailureInTheJobIsAnUnknownOutcome()
     {
-        String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), false, false, "Cfg", 10, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), false, RestartTermination.State.NONE, "Cfg", 10, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             throw new IllegalStateException("delegate broke"); //$NON-NLS-1$
         });
         JsonObject json = JsonParser.parseString(answer).getAsJsonObject();
@@ -224,7 +263,7 @@ public class LaunchJobsTest
         AtomicReference<String> jobLease = new AtomicReference<>("unset"); //$NON-NLS-1$
         String answer = LaunchJobs.run(held,
             new LaunchJobs.Lease(project, app, () -> LaunchLifecycleUtils.tryLaunchOperation(project, app)), true,
-            false, "Cfg", 0, operation -> { //$NON-NLS-1$
+            RestartTermination.State.NONE, "Cfg", 0, operation -> { //$NON-NLS-1$
                 try (operation)
                 {
                     jobLease.set(operation.error());

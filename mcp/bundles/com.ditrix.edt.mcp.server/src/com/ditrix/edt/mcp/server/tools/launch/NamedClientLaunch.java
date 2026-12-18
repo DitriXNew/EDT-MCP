@@ -170,7 +170,7 @@ final class NamedClientLaunch
         if (LaunchJobs.synchronous(options.windowRequest()))
         {
             return LaunchJobs.run(operation, lease, !attach && options.updateBeforeLaunch(),
-                options.terminated().get(), config.getName(),
+                options.terminated().state(), config.getName(),
                 options.waitSeconds(), held -> dispatchClient(held, config, attach, options, watchDialogs, success));
         }
         return dispatchClient(operation, config, attach, options, watchDialogs, success);

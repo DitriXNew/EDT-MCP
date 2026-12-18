@@ -8,7 +8,6 @@ package com.ditrix.edt.mcp.server.tools.launch;
 
 import com.ditrix.edt.mcp.server.utils.LaunchApplications;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.debug.core.ILaunchConfiguration;
@@ -64,12 +63,12 @@ final class LaunchRequest
 
     /**
      * Caller choices shared by both addressing modes, validated before either can stop a session. {@code terminated}
-     * is this call's evidence: set once restartIfRunning has stopped a running session of the target.
+     * is this call's evidence of each restartIfRunning stop of a running session of the target.
      */
     record LaunchOptions(boolean updateBeforeLaunch, boolean restartIfRunning,
         ExternalInfobaseChangesPolicy policy, StandaloneServerPortConflictPolicy portPolicy,
         LaunchOverrides overrides, LaunchOverrides.Prepared prepared, String mode, WindowRequest windowRequest,
-        int waitSeconds, AtomicBoolean terminated)
+        int waitSeconds, RestartTermination terminated)
     {
     }
 
