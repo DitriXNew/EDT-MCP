@@ -54,9 +54,6 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.MarkedFailure;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BmActivityReader;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.ditrix.edt.mcp.server.utils.CleanProjectJobs;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BoundedProbe;
@@ -356,70 +353,27 @@ public class CleanProjectTool implements IMcpTool
     }
 
     /**
-     * Cleans project and triggers revalidation, bounding the clean build with the
-     * configured per-tool default.
+     * The revalidation clean of {@code resync_to_disk}: a clean job of this tool, bounded by the configured clean
+     * timeout, waited for up to {@code waitMs}. It takes the same reservation as the tool, so it cannot run on top of
+     * a clean job (or the other way round).
      *
-     * @param projectName name of the project to clean (null for all projects)
-     * @return JSON string with result
+     * @param projectName the project to clean
+     * @param waitMs how long the caller waits for the job
+     * @return this tool's own answer: the clean's JSON, a refusal, or the pending answer naming the job
      */
-    public static String cleanProject(String projectName)
+    public static String revalidationClean(String projectName, long waitMs)
     {
         int configured = ToolParameterSettings.getInstance()
             .getParameterValue(NAME, KEY_TIMEOUT, DEFAULT_CLEAN_TIMEOUT_SECONDS);
-        return cleanProject(projectName, clampTimeoutSeconds(configured) * 1000L);
+        return revalidationClean(BackgroundJobs.shared(), CleanProjectTool::cleanProjectImpl, projectName,
+            clampTimeoutSeconds(configured) * 1000L, waitMs);
     }
 
-    /**
-     * Cleans project and triggers revalidation.
-     *
-     * <p>To avoid race conditions, lifecycle listeners are registered BEFORE
-     * triggering the clean build operation.
-     *
-     * @param projectName name of the project to clean (null for all projects)
-     * @param cleanTimeoutMs bound on the clean-build phase, in milliseconds
-     * @return JSON string with result
-     */
-    public static String cleanProject(String projectName, long cleanTimeoutMs)
+    /** {@link #revalidationClean(String, long)} over a given registry and runner; package-visible for tests. */
+    static String revalidationClean(BackgroundJobs registry, CleanRunner runner, String projectName,
+        long cleanTimeoutMs, long waitMs)
     {
-        // The internal clean of resync_to_disk takes the same reservation as the tool, so it cannot run on top of a
-        // clean job (or the other way round); a refusal is an error envelope the caller reports as a warning.
-        return cleanProject(BackgroundJobs.shared(), CleanProjectTool::cleanProjectImpl, projectName, cleanTimeoutMs,
-            cleanTimeoutMs + DEFAULT_LIFECYCLE_TIMEOUT_MS + 5_000L);
-    }
-
-    /**
-     * The synchronous caller's answer: the clean's own JSON, a refusal, or - when the job outlived the wait - an error
-     * envelope naming the job. The pending answer of the tool is a success shape; a caller that reads only
-     * {@code success} would take a clean that is still running for a finished one.
-     */
-    static String cleanProject(BackgroundJobs registry, CleanRunner runner, String projectName, long cleanTimeoutMs,
-        long waitMs)
-    {
-        String answer = submit(registry, runner, projectName, cleanTimeoutMs, waitMs);
-        try
-        {
-            JsonObject obj = JsonParser.parseString(answer).getAsJsonObject();
-            JsonElement success = obj.get("success"); //$NON-NLS-1$
-            JsonElement status = obj.get(CleanProjectJobs.KEY_STATUS);
-            JsonElement id = obj.get(CleanProjectJobs.KEY_JOB_ID);
-            if (isPrimitive(success) && success.getAsBoolean() && isPrimitive(status)
-                && "running".equals(status.getAsString()) && isPrimitive(id)) //$NON-NLS-1$
-            {
-                return ToolResult.error("The revalidation clean is still running as job " + id.getAsString() //$NON-NLS-1$
-                    + "; its result is not known yet. Poll get_job_status with this jobId.") //$NON-NLS-1$
-                    .put(CleanProjectJobs.KEY_JOB_ID, id.getAsString()).toJson();
-            }
-        }
-        catch (RuntimeException e) // NOSONAR not an envelope: hand the answer on unchanged
-        {
-            return answer;
-        }
-        return answer;
-    }
-
-    private static boolean isPrimitive(JsonElement value)
-    {
-        return value != null && value.isJsonPrimitive();
+        return submit(registry, runner, projectName, cleanTimeoutMs, waitMs);
     }
 
     /** Runs the whole clean for one request; production is {@link #cleanProjectImpl}, tests substitute a latch. */

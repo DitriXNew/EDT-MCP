@@ -33,7 +33,7 @@ public class ResyncToDiskRevalidateAdmissionTest
             }).job().getId();
         try
         {
-            String warning = ResyncRevalidation.revalidateWarningFrom(CleanProjectTool.cleanProject(project));
+            String warning = ResyncRevalidation.revalidateWarningFrom(CleanProjectTool.revalidationClean(project, 1000));
             assertNotNull("a refused revalidation is surfaced, not silently skipped", warning);
             assertTrue(warning, warning.startsWith("Revalidation after resync did not complete: "));
             assertTrue(warning, warning.contains(id));

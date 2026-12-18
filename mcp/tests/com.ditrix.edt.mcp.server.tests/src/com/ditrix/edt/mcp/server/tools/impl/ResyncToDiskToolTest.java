@@ -709,6 +709,8 @@ public class ResyncToDiskToolTest
     {
         private final List<String> order;
         private final DiskExportState answer;
+        final List<Integer> waits = new ArrayList<>();
+        String cleanAnswer = "{\"success\":true}"; //$NON-NLS-1$
 
         RecordingResync(List<String> order)
         {
@@ -747,11 +749,12 @@ public class ResyncToDiskToolTest
         }
 
         @Override
-        UnaryOperator<String> revalidator()
+        UnaryOperator<String> revalidator(int waitSeconds)
         {
             return projectName -> {
                 order.add("revalidated"); //$NON-NLS-1$
-                return "{\"success\":true}"; //$NON-NLS-1$
+                waits.add(waitSeconds);
+                return cleanAnswer;
             };
         }
     }
@@ -857,6 +860,102 @@ public class ResyncToDiskToolTest
 
         assertEquals("a no-op must still revalidate, and must not wait for anything", //$NON-NLS-1$
             Collections.singletonList("revalidated"), order); //$NON-NLS-1$
+    }
+
+    // ---- revalidation as a clean_project job (#1080) -------------------------------------------
+
+    private static Map<String, String> revalidateParams(String... extra)
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("projectName", "TestConfiguration"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("revalidate", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        for (int i = 0; i < extra.length; i += 2)
+        {
+            params.put(extra[i], extra[i + 1]);
+        }
+        return params;
+    }
+
+    private static String exported()
+    {
+        JsonObject json = new JsonObject();
+        json.addProperty("success", true); //$NON-NLS-1$
+        json.addProperty("objectsExported", 3); //$NON-NLS-1$
+        json.addProperty("danglingRemovedCount", 0); //$NON-NLS-1$
+        return json.toString();
+    }
+
+    @Test
+    public void testAStillRunningCleanHandsItsJobToTheCallerAndKeepsTheExportReport()
+    {
+        RecordingResync tool = new RecordingResync(new ArrayList<>());
+        tool.cleanAnswer = "{\"success\":true,\"jobId\":\"clean-42\",\"status\":\"running\",\"message\":\"pending\"}"; //$NON-NLS-1$
+
+        JsonObject out = JsonParser.parseString(tool.drive(revalidateParams("waitSeconds", "0"), exported())) //$NON-NLS-1$ //$NON-NLS-2$
+            .getAsJsonObject();
+
+        assertTrue("the export happened: the call is a success", out.get("success").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("the export report stays", 3, out.get("objectsExported").getAsInt()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("the clean's job is handed over", "clean-42", out.get("jobId").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("running", out.get("revalidateStatus").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("resync's own status is not the clean's", out.has("status")); //$NON-NLS-1$ //$NON-NLS-2$
+        String warning = out.get("revalidateWarning").getAsString(); //$NON-NLS-1$
+        assertTrue(warning, warning.contains("clean-42") && warning.contains("get_job_status")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("it says the export is done and not undone: " + warning, //$NON-NLS-1$
+            warning.contains("already on disk and stays there") && warning.contains("cancel_job")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("the call's wait reaches the clean", Collections.singletonList(0), tool.waits); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testACleanThatEndsInTimeAnswersInlineWithoutAJob()
+    {
+        RecordingResync tool = new RecordingResync(new ArrayList<>());
+        tool.cleanAnswer = "{\"success\":true,\"projectsCleaned\":1,\"projects\":[\"TestConfiguration\"]}"; //$NON-NLS-1$
+
+        JsonObject out = JsonParser.parseString(tool.drive(revalidateParams(), exported())).getAsJsonObject();
+
+        assertTrue(out.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(out.toString(), out.has("jobId")); //$NON-NLS-1$
+        assertFalse(out.toString(), out.has("revalidateStatus")); //$NON-NLS-1$
+        assertFalse(out.toString(), out.has("revalidateWarning")); //$NON-NLS-1$
+        assertEquals("the default wait is 20 s", Collections.singletonList(20), tool.waits); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAFailedCleanIsAWarningWithoutAJobHandOff()
+    {
+        RecordingResync tool = new RecordingResync(new ArrayList<>());
+        tool.cleanAnswer = "{\"success\":false,\"error\":\"Clean build did not finish within 120 seconds\",\"jobId\":\"c1\"}"; //$NON-NLS-1$
+
+        JsonObject out = JsonParser.parseString(tool.drive(revalidateParams("waitSeconds", "45"), exported())) //$NON-NLS-1$ //$NON-NLS-2$
+            .getAsJsonObject();
+
+        assertTrue("the export stands", out.get("success").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(out.get("revalidateWarning").getAsString().contains("did not complete")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("a finished clean is no running job", out.has("revalidateStatus")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(out.has("jobId")); //$NON-NLS-1$
+        assertEquals(Collections.singletonList(45), tool.waits);
+    }
+
+    @Test
+    public void testWaitSecondsIsDeclaredAndAnInvalidValueIsRefusedBeforeAnything()
+    {
+        ResyncToDiskTool tool = new ResyncToDiskTool();
+        JsonObject wait = JsonParser.parseString(tool.getInputSchema()).getAsJsonObject()
+            .getAsJsonObject("properties").getAsJsonObject("waitSeconds"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull("waitSeconds is declared", wait); //$NON-NLS-1$
+        assertEquals(0, wait.get("minimum").getAsInt()); //$NON-NLS-1$
+        assertEquals(45, wait.get("maximum").getAsInt()); //$NON-NLS-1$
+        String output = tool.getOutputSchema();
+        assertTrue(output, output.contains("\"revalidateStatus\"") && output.contains("\"jobId\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        for (String bad : new String[] { "-1", "46", "1.5", "x" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            String error = tool.validateRequest(revalidateParams("waitSeconds", bad)); //$NON-NLS-1$
+            assertNotNull(bad, error);
+            assertTrue(error, error.contains("waitSeconds") && error.contains("0 to 45")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        assertNull(tool.validateRequest(revalidateParams("waitSeconds", "0"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(tool.validateRequest(revalidateParams()));
     }
 
     // ---- orphaned role rights (issue #462) -----------------------------------------------------
