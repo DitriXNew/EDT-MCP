@@ -83,6 +83,40 @@ public class SessionManagerTest
     }
 
     @Test
+    public void aSessionWithARequestInFlightIsNotIdleAndItsIdleTimeStartsWhenTheRequestEnds()
+    {
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+        SessionManager sessions = new SessionManager(clock::get);
+        String busy = sessions.create();
+        org.junit.Assert.assertEquals(Boolean.TRUE, sessions.enter(busy, DeliveryMode.STRUCTURED));
+        org.junit.Assert.assertEquals(Boolean.TRUE, sessions.enter(busy, DeliveryMode.STRUCTURED));
+        fill(sessions);
+        java.util.List<String> reclaimed = new java.util.ArrayList<>();
+        sessions.onReclaim((id, mode) -> reclaimed.add(id));
+        clock.set(java.time.Duration.ofHours(2).toNanos());
+
+        org.junit.Assert.assertNotNull(sessions.create());
+        org.junit.Assert.assertEquals("every idle session but the busy one", SessionManager.MAX_SESSIONS - 1, reclaimed.size()); //$NON-NLS-1$
+        org.junit.Assert.assertFalse(reclaimed.contains(busy));
+        sessions.leave(busy);
+        sessions.leave(busy);
+        fill(sessions);
+        clock.set(java.time.Duration.ofHours(2).toNanos() + java.time.Duration.ofMinutes(59).toNanos());
+        org.junit.Assert.assertNull("idle for 59 minutes since its last request ended", sessions.create()); //$NON-NLS-1$
+        clock.set(java.time.Duration.ofHours(3).toNanos());
+        org.junit.Assert.assertNotNull(sessions.create());
+        org.junit.Assert.assertTrue(reclaimed.contains(busy));
+    }
+
+    private static void fill(SessionManager sessions)
+    {
+        while (sessions.activeCount() < SessionManager.MAX_SESSIONS)
+        {
+            sessions.create();
+        }
+    }
+
+    @Test
     public void testCreateIssuesAValidSession()
     {
         SessionManager sessions = new SessionManager();

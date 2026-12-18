@@ -34,6 +34,7 @@ import java.time.Duration;
  *
  * <p>Admission and activity updates share a monitor. At capacity, reclaim sessions idle
  * for an hour before refusing a new connection, and tell {@link #onReclaim} of each one outside the monitor.
+ * A session with a request in flight ({@link #enter}/{@link #leave}) is not idle, however long that request runs.
  * No sweep is needed below capacity.</p>
  */
 public final class SessionManager
@@ -49,6 +50,9 @@ public final class SessionManager
     private static final long IDLE = Duration.ofHours(1).toNanos();
 
     private record Session(boolean structured, DeliveryMode mode, long touched) {}
+
+    /** Session id -> how many of its requests are in flight; absent at zero. */
+    private final Map<String, Integer> inFlight = new HashMap<>();
 
     /** Told of each session reclaimed as idle: its id and endpoint. */
     private volatile BiConsumer<String, DeliveryMode> reclaimed = (id, mode) -> {
@@ -148,7 +152,7 @@ public final class SessionManager
             for (Iterator<Map.Entry<String, Session>> it = sessions.entrySet().iterator(); it.hasNext();)
             {
                 Map.Entry<String, Session> session = it.next();
-                if (now - session.getValue().touched() >= IDLE)
+                if (now - session.getValue().touched() >= IDLE && !inFlight.containsKey(session.getKey()))
                 {
                     it.remove();
                     idle.add(Map.entry(session.getKey(), session.getValue().mode()));
@@ -207,6 +211,39 @@ public final class SessionManager
         }
         sessions.put(sessionId, new Session(session.structured(), mode, clock.getAsLong()));
         return session.structured();
+    }
+
+    /**
+     * As {@link #capabilityOf(String, DeliveryMode)}, and counts a request of the session in flight until
+     * {@link #leave}: such a session is not reclaimed as idle.
+     *
+     * @param sessionId the session id from the {@code Mcp-Session-Id} header (may be {@code null})
+     * @param mode the endpoint the request came on
+     * @return the capability of a session open on that endpoint, or {@code null} - and nothing counted - otherwise
+     */
+    synchronized Boolean enter(String sessionId, DeliveryMode mode)
+    {
+        Boolean capability = capabilityOf(sessionId, mode);
+        if (capability != null)
+        {
+            inFlight.merge(sessionId, 1, Integer::sum);
+        }
+        return capability;
+    }
+
+    /**
+     * Ends a request counted by {@link #enter}; the session's idle time starts again from here.
+     *
+     * @param sessionId the session the request was counted for
+     */
+    synchronized void leave(String sessionId)
+    {
+        inFlight.computeIfPresent(sessionId, (id, count) -> count > 1 ? count - 1 : null);
+        Session session = sessions.get(sessionId);
+        if (session != null)
+        {
+            sessions.put(sessionId, new Session(session.structured(), session.mode(), clock.getAsLong()));
+        }
     }
 
     /**

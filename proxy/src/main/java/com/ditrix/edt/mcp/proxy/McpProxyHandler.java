@@ -545,8 +545,31 @@ public final class McpProxyHandler implements HttpHandler
         }
     }
 
-    /** {@link #handlePost} for a message it has read. */
+    /**
+     * {@link #handlePost} for a message it has read. A request of an open session is counted in flight until its
+     * exchange is closed, here or by the EDT's threads it is handed to ({@link EdtCall#end}).
+     */
     private boolean dispatch(HttpExchange exchange, String rawBody, JsonRpc.Message message, DeliveryMode mode)
+        throws IOException
+    {
+        boolean entered = message.valid() && !McpWire.METHOD_INITIALIZE.equals(message.method())
+            && sessions.enter(sessionId(exchange), mode) != null;
+        boolean handedOver = false;
+        try
+        {
+            handedOver = dispatchMessage(exchange, rawBody, message, mode);
+            return handedOver;
+        }
+        finally
+        {
+            if (entered && !handedOver)
+            {
+                sessions.leave(sessionId(exchange));
+            }
+        }
+    }
+
+    private boolean dispatchMessage(HttpExchange exchange, String rawBody, JsonRpc.Message message, DeliveryMode mode)
         throws IOException
     {
         Object requestId = message.id();
@@ -1137,6 +1160,7 @@ public final class McpProxyHandler implements HttpHandler
 
         private void end()
         {
+            sessions.leave(proxySession);
             bytes.release(requestBytes);
             if (local != null)
             {
