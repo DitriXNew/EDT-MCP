@@ -14,6 +14,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -36,12 +37,12 @@ import com._1c.g5.v8.bm.integration.AbstractBmTask;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.common.StringUtils;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
-import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.mcore.Field;
 import com._1c.g5.v8.dt.mcore.FieldSource;
 import com._1c.g5.v8.dt.mcore.NamedElement;
 import com._1c.g5.v8.dt.mcore.TypeItem;
 import com._1c.g5.v8.dt.md.PredefinedItemUtil;
+import com._1c.g5.v8.dt.md.extension.adopt.IModelObjectAdopter;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicRegister;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
@@ -110,27 +111,19 @@ public class MetadataReferenceService
         // Collect all references
         ReferenceCollector collector =
             new ReferenceCollector(project, bmModel, (IBmObject)targetObject, bound.limit(), bound, config);
-        IProject baseProject = adoptedCopyBase(project, targetObject);
-        IBmModel baseModel = baseProject == null ? null
-            : BmModelResolver.resolve(baseProject, bmModelManager).getModel();
-        collector.bslFromBase = baseModel != null;
-
         try
         {
+            IProject baseProject = adoptedCopyBase(project, targetObject);
+            IBmModel baseModel = baseProject == null ? null
+                : BmModelResolver.resolve(baseProject, bmModelManager).getModel();
+            collector.bslFromBase = baseModel != null;
             // Execute as BM task
             bmModel.executeReadonlyTask(collector, true);
             if (baseModel != null)
             {
-                // A separate, non-nested read: the base object's callers live in the base scope.
-                String fqn = objectFqn;
-                BmTransactions.read(baseModel, "Find references to the base of " + fqn, //$NON-NLS-1$
-                    (transaction, monitor) -> {
-                        IConfigurationProvider provider = EdtAccess.projects().getConfigurationProvider();
-                        Configuration baseConfig = provider == null ? null : provider.getConfiguration(baseProject);
-                        MdObject baseObject = baseConfig == null ? null : findMdObjectByFqn(baseConfig, fqn);
-                        collector.collectBslReferencesFromBase(baseProject, (IBmObject)baseObject);
-                        return null;
-                    });
+                // A separate read, after the extension's: the base object's callers live in the base scope.
+                searchBaseOfAdoptedCopy(baseProject, baseModel, ExtensionServices.modelObjectAdopter(), targetObject,
+                    collector::collectBslReferencesFromBase);
             }
         }
         catch (Exception e)
@@ -227,6 +220,29 @@ public class MetadataReferenceService
         ReferenceCollector collector = new ReferenceCollector(project, bmModel, target, limit);
         collector.collect();
         return new ReferenceScanResult(collector.getAllReferences(), collector.isBslScanComplete());
+    }
+
+    /**
+     * Runs {@code pass} on the base object EDT links the adopted copy to (its UUID link, not its name, which
+     * the copy may have changed), inside a read of the base model; a {@code null} object when EDT finds none.
+     */
+    static void searchBaseOfAdoptedCopy(IProject baseProject, IBmModel baseModel, IModelObjectAdopter adopter,
+        MdObject adopted, BiConsumer<IProject, IBmObject> pass)
+    {
+        if (adopter == null)
+        {
+            pass.accept(baseProject, null);
+            return;
+        }
+        AdoptedPropertyRouter.BaseValue<Boolean> found = AdoptedBaseReads.readBaseValue(baseModel, adopter, adopted,
+            base -> {
+                pass.accept(baseProject, base instanceof IBmObject bm ? bm : null);
+                return Boolean.TRUE;
+            });
+        if (found.status() != AdoptedPropertyRouter.BaseRead.Status.FOUND)
+        {
+            pass.accept(baseProject, null);
+        }
     }
 
     /**
@@ -1410,7 +1426,7 @@ public class MetadataReferenceService
             if (baseTarget == null)
             {
                 markBslScanIncomplete();
-                bslTargetFailure = "base project " + adoptedFromBase + " holds no object of the same name"; //$NON-NLS-1$
+                bslTargetFailure = "EDT finds no base object of the adopted copy in base project " + adoptedFromBase; //$NON-NLS-1$
                 return;
             }
             collectBslReferences(baseTarget, searchLookup, searchScopeLookup, checksDisabled);

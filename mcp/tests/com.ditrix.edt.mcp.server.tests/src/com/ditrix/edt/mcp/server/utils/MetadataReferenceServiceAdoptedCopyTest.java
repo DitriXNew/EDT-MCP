@@ -10,6 +10,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
@@ -30,7 +33,10 @@ import org.junit.Test;
 
 import com._1c.g5.v8.bm.core.IBmEngine;
 import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.bm.integration.IBmTask;
+import com._1c.g5.v8.dt.md.extension.adopt.IModelObjectAdopter;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
@@ -96,7 +102,8 @@ public class MetadataReferenceServiceAdoptedCopyTest
         assertFalse(collector.isBslScanComplete());
         String report = MetadataReferenceService.formatOutput(FQN, collector);
         assertTrue(report, report.contains("**Scan incomplete:** BSL targets for " + FQN //$NON-NLS-1$
-            + " could not be fully resolved (base project " + BASE + " holds no object of the same name)")); //$NON-NLS-1$ //$NON-NLS-2$
+            + " could not be fully resolved (EDT finds no base object of the adopted copy in base project " + BASE //$NON-NLS-1$
+            + ")")); //$NON-NLS-1$
     }
 
     @Test
@@ -118,6 +125,50 @@ public class MetadataReferenceServiceAdoptedCopyTest
     {
         CommonModule own = MdClassFactory.eINSTANCE.createCommonModule();
         assertNull(MetadataReferenceService.adoptedCopyBase(project(EXTENSION), own));
+    }
+
+    @Test
+    public void theBaseOfARenamedCopyIsTheObjectEdtLinksItToNotAnObjectOfItsName()
+    {
+        boolean[] inBaseRead = { false };
+        IBmModel baseModel = mock(IBmModel.class);
+        IBmTransaction tx = mock(IBmTransaction.class);
+        doAnswer(invocation -> {
+            inBaseRead[0] = true;
+            try
+            {
+                return ((IBmTask<?>)invocation.getArgument(0)).execute(tx, null);
+            }
+            finally
+            {
+                inBaseRead[0] = false;
+            }
+        }).when(baseModel).executeReadonlyTask(any());
+        // The copy was renamed: the base object of its UUID link keeps the old name, and another base
+        // object now holds the copy's name.
+        CommonModule copy = module("bm://" + EXTENSION + "/CommonModule.CalcRenamed"); //$NON-NLS-1$ //$NON-NLS-2$
+        copy.setName("CalcRenamed"); //$NON-NLS-1$
+        CommonModule linked = module("bm://" + BASE + "/CommonModule.Calc"); //$NON-NLS-1$ //$NON-NLS-2$
+        CommonModule source = mock(CommonModule.class, withSettings().extraInterfaces(IBmObject.class));
+        doReturn(Long.valueOf(42L)).when((IBmObject)source).bmGetId();
+        doReturn(linked).when(tx).getObjectById(42L);
+        CommonModule sameName = module("bm://" + BASE + "/CommonModule.CalcRenamed"); //$NON-NLS-1$ //$NON-NLS-2$
+        doReturn(sameName).when(tx).getObjectByUri(any());
+        IModelObjectAdopter adopter = mock(IModelObjectAdopter.class);
+        doReturn(source).when(adopter).getSource(copy);
+        List<Object> passes = new ArrayList<>();
+
+        MetadataReferenceService.searchBaseOfAdoptedCopy(project(BASE), baseModel, adopter, copy,
+            (base, target) -> passes.add(inBaseRead[0] ? target : "outside the base read")); //$NON-NLS-1$
+
+        assertEquals("one pass, on the linked base object, inside the base model's read", List.of(linked), passes); //$NON-NLS-1$
+
+        passes.clear();
+        doReturn(null).when(adopter).getSource(copy);
+        MetadataReferenceService.searchBaseOfAdoptedCopy(project(BASE), baseModel, adopter, copy,
+            (base, target) -> passes.add(String.valueOf(target)));
+        assertEquals("no link: one pass without a target, which reports the scan incomplete", //$NON-NLS-1$
+            List.of("null"), passes); //$NON-NLS-1$
     }
 
     private static IProject project(String name)
