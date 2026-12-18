@@ -36,6 +36,7 @@ import com._1c.g5.v8.bm.integration.AbstractBmTask;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.common.StringUtils;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.mcore.Field;
 import com._1c.g5.v8.dt.mcore.FieldSource;
 import com._1c.g5.v8.dt.mcore.NamedElement;
@@ -46,6 +47,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.EventSubscription;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
 import com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob;
 import com._1c.g5.v8.dt.metadata.mdclass.util.MdClassUtil;
@@ -108,11 +110,28 @@ public class MetadataReferenceService
         // Collect all references
         ReferenceCollector collector =
             new ReferenceCollector(project, bmModel, (IBmObject)targetObject, bound.limit(), bound, config);
+        IProject baseProject = adoptedCopyBase(project, targetObject);
+        IBmModel baseModel = baseProject == null ? null
+            : BmModelResolver.resolve(baseProject, bmModelManager).getModel();
+        collector.bslFromBase = baseModel != null;
 
         try
         {
             // Execute as BM task
             bmModel.executeReadonlyTask(collector, true);
+            if (baseModel != null)
+            {
+                // A separate, non-nested read: the base object's callers live in the base scope.
+                String fqn = objectFqn;
+                BmTransactions.read(baseModel, "Find references to the base of " + fqn, //$NON-NLS-1$
+                    (transaction, monitor) -> {
+                        IConfigurationProvider provider = EdtAccess.projects().getConfigurationProvider();
+                        Configuration baseConfig = provider == null ? null : provider.getConfiguration(baseProject);
+                        MdObject baseObject = baseConfig == null ? null : findMdObjectByFqn(baseConfig, fqn);
+                        collector.collectBslReferencesFromBase(baseProject, (IBmObject)baseObject);
+                        return null;
+                    });
+            }
         }
         catch (Exception e)
         {
@@ -211,6 +230,20 @@ public class MetadataReferenceService
     }
 
     /**
+     * The base project of an extension's ADOPTED object, whose BSL callers are searched from there;
+     * {@code null} for any other object or when the base is not wired.
+     */
+    static IProject adoptedCopyBase(IProject project, MdObject target)
+    {
+        if (target.getObjectBelonging() != ObjectBelonging.ADOPTED || !ExtensionOriginUtils.isExtensionProject(project))
+        {
+            return null;
+        }
+        IProject base = ExtensionOriginUtils.resolveBaseProject(project);
+        return base == null || base.equals(project) ? null : base;
+    }
+
+    /**
      * Finds MdObject by FQN in configuration.
      * Delegates to {@link MetadataTypeUtils} which supports English, Russian,
      * singular and plural forms.
@@ -275,6 +308,12 @@ public class MetadataReferenceService
         if (note == null && collector.bslScanIncompleteForReport)
         {
             note = genericIncompleteScanNote(objectFqn);
+        }
+        String adoption = adoptionNote(objectFqn, collector.sourceProject == null ? null
+            : collector.sourceProject.getName(), collector.adoptedFromBase, collector.adopters);
+        if (adoption != null)
+        {
+            note = note == null ? adoption : note + "\n\n" + adoption; //$NON-NLS-1$
         }
         ReferenceSearchBound bound = collector.bound;
         List<ReferenceInfo> refs = collector.getAllReferences();
@@ -417,6 +456,29 @@ public class MetadataReferenceService
      */
     private static final String INDEXED_AFTER_CHECKS = "Manager and Metadata references (such as " //$NON-NLS-1$
         + "Catalogs.<Name>) reach the BSL code index only after EDT checks a module"; //$NON-NLS-1$
+
+    /**
+     * Names the adopted side of the scan: the base project an adopted copy was searched from, or the
+     * extensions whose adopted copies a base object's scan included; {@code null} when neither applies.
+     */
+    static String adoptionNote(String objectFqn, String projectName, String baseProject,
+        Collection<String> adopters)
+    {
+        if (baseProject != null)
+        {
+            return "**Adopted object:** " + objectFqn + " in " + projectName //$NON-NLS-1$ //$NON-NLS-2$
+                + " is an adopted copy of the object in base project " + baseProject //$NON-NLS-1$
+                + ". BSL references were searched from the base project: rows prefixed " + baseProject //$NON-NLS-1$
+                + "/ are callers in the base, rows of another extension carry its project, and the metadata " //$NON-NLS-1$
+                + "references are this project's."; //$NON-NLS-1$
+        }
+        if (adopters.isEmpty())
+        {
+            return null;
+        }
+        return "**Adopted copies:** " + objectFqn + " is adopted by " + String.join(", ", adopters) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "; BSL references to the copies are listed with the project prefix."; //$NON-NLS-1$
+    }
 
     /** The note for an EDT started with project checks disabled: deep analysis never indexes those references. */
     static String checksDisabledScanNote(String objectFqn)
@@ -750,6 +812,14 @@ public class MetadataReferenceService
     {
 
         private final IProject sourceProject;
+        /** The project whose search scope the BSL step uses: the base project for an adopted copy. */
+        private IProject bslScope;
+        /** The base project an adopted copy's BSL references were searched from, or {@code null}. */
+        private String adoptedFromBase;
+        /** Extensions holding an adopted copy whose BSL references the scan included. */
+        private final java.util.Set<String> adopters = new java.util.LinkedHashSet<>();
+        /** Whether {@link #collect} leaves the BSL step to {@link #collectBslReferencesFromBase}. */
+        boolean bslFromBase;
         private final IBmModel bmModel;
         private final IBmObject target;
         /** Non-null exactly when {@code target instanceof MdObject} - see the class comment. */
@@ -851,6 +921,7 @@ public class MetadataReferenceService
         {
             super("Find references to " + safeTargetName(target)); //$NON-NLS-1$
             this.sourceProject = sourceProject;
+            this.bslScope = sourceProject;
             this.bmModel = bmModel;
             this.target = target;
             this.targetAsMdObject = (target instanceof MdObject) ? (MdObject)target : null;
@@ -949,7 +1020,7 @@ public class MetadataReferenceService
 
             // 6. Collect BSL code references - applies to ANY IBmObject. MdObject targets add their
             // produced types; MdObject and PredefinedItem targets can add adopted-extension copies.
-            if (!stopped())
+            if (!stopped() && !bslFromBase)
             {
                 collectBslReferences(target, searchLookup, searchScopeLookup);
             }
@@ -1253,7 +1324,7 @@ public class MetadataReferenceService
          */
         ScanGap captureScanGap(SearchDependenciesResult searchDependencies)
         {
-            bslScanGap = ScanGap.of(safeProjectName(sourceProject), searchDependencies);
+            bslScanGap = ScanGap.of(safeProjectName(bslScope), searchDependencies);
             return bslScanGap;
         }
 
@@ -1290,7 +1361,7 @@ public class MetadataReferenceService
                     return;
                 }
 
-                SearchDependenciesResult searchDependencies = searchScopeLookup.apply(sourceProject);
+                SearchDependenciesResult searchDependencies = searchScopeLookup.apply(bslScope);
                 captureScanGap(searchDependencies);
 
                 BslReferenceTargets.Resolution baseTargets = BslReferenceTargets.resolve(target);
@@ -1300,6 +1371,7 @@ public class MetadataReferenceService
                 AdoptedReferenceTargets.Resolution adoptedTargets =
                     AdoptedReferenceTargets.resolve(target, searchDependencies);
                 targetURIs.addAll(adoptedTargets.getTargetURIs());
+                adopters.addAll(adoptedTargets.getAdopters());
                 recordAdoptedTargetsOutcome(adoptedTargets.isComplete(), searchDependencies);
                 if (!adoptedTargets.isComplete())
                 {
@@ -1307,7 +1379,7 @@ public class MetadataReferenceService
                     // Strict destructive callers must not interpret a failed augmentation as proof
                     // that the missing extension contains no adopted counterpart or BSL reference.
                     Log.info("BSL adopted-target augmentation incomplete for project '" //$NON-NLS-1$
-                        + safeProjectName(sourceProject) + "' (" //$NON-NLS-1$
+                        + safeProjectName(bslScope) + "' (" //$NON-NLS-1$
                         + adoptedTargets.getFailureReason() + "); continuing with resolved targets."); //$NON-NLS-1$
                 }
 
@@ -1319,6 +1391,38 @@ public class MetadataReferenceService
                 Log.error("Error finding BSL references", e); //$NON-NLS-1$
                 markBslScanIncomplete();
             }
+        }
+
+        /**
+         * The BSL step of an adopted copy, run for its base object from the base project: that scope
+         * holds the base callers and every extension's adopted copy. Rows keep this project's prefixes.
+         */
+        void collectBslReferencesFromBase(IProject baseProject, IBmObject baseTarget,
+            Supplier<BslReferenceSearch> searchLookup, Function<IProject, SearchDependenciesResult> searchScopeLookup,
+            BooleanSupplier checksDisabled)
+        {
+            if (stopped())
+            {
+                return;
+            }
+            bslScope = baseProject;
+            adoptedFromBase = safeProjectName(baseProject);
+            if (baseTarget == null)
+            {
+                markBslScanIncomplete();
+                bslTargetFailure = "base project " + adoptedFromBase + " holds no object of the same name"; //$NON-NLS-1$
+                return;
+            }
+            collectBslReferences(baseTarget, searchLookup, searchScopeLookup, checksDisabled);
+        }
+
+        /** Production lookups for {@link #collectBslReferencesFromBase}. */
+        void collectBslReferencesFromBase(IProject baseProject, IBmObject baseTarget)
+        {
+            collectBslReferencesFromBase(baseProject, baseTarget,
+                () -> BslReferenceSearch.from(IResourceServiceProvider.Registry.INSTANCE
+                    .getResourceServiceProvider(BslModuleUtils.BSL_LOOKUP_URI)),
+                ProjectStateChecker::determineSearchDependencies, WrittenObjectMarkers.PLATFORM::checksDisabled);
         }
 
         /** Searches the index; a result built on a dependency snapshot that changed is marked incomplete. */
@@ -1339,7 +1443,7 @@ public class MetadataReferenceService
                     // Not our stop: a cancellation from elsewhere is a failed scan, as before.
                     throw e;
                 }
-                Log.info("BSL reference scan for project '" + safeProjectName(sourceProject) //$NON-NLS-1$
+                Log.info("BSL reference scan for project '" + safeProjectName(bslScope) //$NON-NLS-1$
                     + "' stopped early (" + bound.stopReason() + ") after " + references.size() //$NON-NLS-1$ //$NON-NLS-2$
                     + " reference(s)."); //$NON-NLS-1$
                 return;
@@ -1352,7 +1456,7 @@ public class MetadataReferenceService
                 markBslScanIncomplete();
                 Log.info("BSL dependency membership, extension kind, or readiness changed " //$NON-NLS-1$
                     + "during adopted-target " //$NON-NLS-1$
-                    + "and source resolution for project '" + safeProjectName(sourceProject) //$NON-NLS-1$
+                    + "and source resolution for project '" + safeProjectName(bslScope) //$NON-NLS-1$
                     + "'; the reference result is best-effort only."); //$NON-NLS-1$
             }
         }
@@ -1368,7 +1472,7 @@ public class MetadataReferenceService
             // A bounded search hands the finder a monitor that reads "cancelled" once the bound
             // says stop: Xtext polls it per candidate resource, so the INDEX WALK ends there,
             // not just the collection. An unbounded scan gets a monitor that never cancels.
-            boolean dependencySnapshotStable = search.findReferences(sourceProject, targetURIs,
+            boolean dependencySnapshotStable = search.findReferences(bslScope, targetURIs,
                 this::collectBslReferenceDescription, bound.monitor(references::size),
                 searchDependencies);
             if (target instanceof BasicRegister)
@@ -1377,7 +1481,7 @@ public class MetadataReferenceService
                     search.provider(), searchDependencies, targetURIs,
                     this::collectBslReferenceDescription, bound.monitor(references::size));
                 if (!recordsComplete || !searchDependencies.hasSameSnapshot(
-                    searchScopeLookup.apply(sourceProject)))
+                    searchScopeLookup.apply(bslScope)))
                 {
                     markBslScanIncomplete();
                 }
