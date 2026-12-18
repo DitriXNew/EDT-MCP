@@ -224,14 +224,36 @@ public class ReadToolExecutionTest
     {
         var slots = new java.util.concurrent.Semaphore(1, true);
         slots.acquire();
+        var now = new java.util.concurrent.atomic.AtomicLong();
         var ran = new java.util.concurrent.atomic.AtomicBoolean();
-        assertNull(ReadToolExecution.parseBy(slots, "bounded parse", new BoundedJob.Deadline(50), () -> {
-            ran.set(true);
-            return "late";
-        }));
+        var answer = new java.util.concurrent.atomic.AtomicReference<Object>("unset");
+        // The clock stands still until the worker is seen waiting for the slot: the deadline cannot pass earlier.
+        Thread caller = new Thread(() -> answer.set(ReadToolExecution.parseBy(slots, "bounded parse",
+            new BoundedJob.Deadline(50, now::get), () -> {
+                ran.set(true);
+                return "late";
+            })));
+        caller.start();
+        awaitCondition(slots::hasQueuedThreads, "the worker never queued for the slot");
+        now.set(java.util.concurrent.TimeUnit.MINUTES.toNanos(1));
+        caller.join(10_000);
+        assertFalse(caller.isAlive());
+        assertNull(answer.get());
+        awaitCondition(() -> !slots.hasQueuedThreads(), "the abandoned worker still waits for the slot");
+        assertEquals(0, slots.availablePermits());
         slots.release();
-        assertTrue(slots.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS));
-        assertFalse("work that missed its deadline must not run once a slot frees", ran.get());
+        assertEquals(1, slots.availablePermits());
+        assertFalse("work that missed its deadline must not run", ran.get());
+    }
+
+    private static void awaitCondition(java.util.function.BooleanSupplier condition, String failure)
+    {
+        long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        while (!condition.getAsBoolean())
+        {
+            assertTrue(failure, System.nanoTime() - end < 0);
+            Thread.onSpinWait();
+        }
     }
 
     @Test(timeout = 30_000) public void abandonedBoundedParseReleasesItsSlotWhenItsParseEnds() throws Exception

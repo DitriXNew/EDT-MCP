@@ -32,6 +32,7 @@ import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.Refusals;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 
 /**
  * Tool to read BSL module source code (whole file or line range).
@@ -294,8 +295,8 @@ public class ReadModuleSourceTool implements IMcpTool
 
     /**
      * Optional windowed enrichment for the file already selected by the caller. It parses the module
-     * inside a BM read and a heavy-parse slot, bounded by the footer deadline; a failure or a late
-     * footer only omits it.
+     * from its saved file inside a BM read and a heavy-parse slot, bounded by the footer deadline; a
+     * failure or a late footer only omits it.
      */
     private String interceptionFooter(IFile file)
     {
@@ -305,8 +306,14 @@ public class ReadModuleSourceTool implements IMcpTool
         }
         try
         {
-            return ReadToolExecution.parseOnHostBy(file.getProject(), NAME, footerDeadline.get(),
-                () -> InterceptionUtils.moduleFooter(BslModuleModels.loadModule(file)));
+            // The saved-source scope is per thread, so it opens on the job that parses; its note rides with
+            // the footer, and an abandoned footer brings neither.
+            String footer = ReadToolExecution.parseOnHostBy(file.getProject(), NAME, footerDeadline.get(),
+                () -> SavedModuleSource.noteUnsavedEditors(() -> {
+                    String section = InterceptionUtils.moduleFooter(BslModuleModels.loadModule(file));
+                    return section != null ? section : ""; //$NON-NLS-1$
+                }));
+            return footer == null || footer.isEmpty() ? null : footer;
         }
         catch (RuntimeException e)
         {

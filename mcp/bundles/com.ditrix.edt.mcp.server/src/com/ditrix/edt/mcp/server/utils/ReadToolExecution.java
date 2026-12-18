@@ -139,17 +139,25 @@ public final class ReadToolExecution
         return value.get();
     }
 
-    /** On a fresh job worker: waits for a slot only until {@code deadline}; past it the work does not run. */
+    /**
+     * On a fresh job worker: waits for a slot only while {@code deadline} admits; past it the work does
+     * not run. Each wait lasts the deadline's remainder, re-read when it ends.
+     */
     private static <T> T withParseSlotBy(Semaphore slots, BoundedJob.Deadline deadline, Supplier<T> work)
     {
+        boolean acquired = false;
         try
         {
-            if (!slots.tryAcquire(deadline.remainingMs(), TimeUnit.MILLISECONDS))
+            while (!acquired && deadline.admit())
             {
-                return null;
+                acquired = slots.tryAcquire(deadline.remainingMs(), TimeUnit.MILLISECONDS);
             }
         }
         catch (InterruptedException e) // NOSONAR the job ends here; a pooled Job worker must not keep the flag
+        {
+            return null;
+        }
+        if (!acquired)
         {
             return null;
         }

@@ -530,6 +530,76 @@ public class ReadModuleSourceToolTest
     }
 
     @Test(timeout = 60_000)
+    public void windowedFooterParsesTheSavedFileAndCarriesTheUnsavedEditorNoteUnlessAbandoned() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            String modulePath = "CommonModules/\u041a\u043e\u0434/Module.bsl"; //$NON-NLS-1$
+            var file = fixture.project().getFile("src/" + modulePath); //$NON-NLS-1$
+            var uri = org.eclipse.emf.common.util.URI.createPlatformResourceURI(file.getFullPath().toString(), true);
+            // An open editor holds unsaved text of the module, as EDT's dirty-state manager reports it.
+            var editor = new org.eclipse.xtext.resource.IExternalContentSupport.IExternalContentProvider()
+            {
+                @Override public String getContent(org.eclipse.emf.common.util.URI u)
+                {
+                    return hasContent(u) ? "Procedure Unsaved()\nEndProcedure\n" : null; //$NON-NLS-1$
+                }
+                @Override public boolean hasContent(org.eclipse.emf.common.util.URI u) { return uri.equals(u); }
+                @Override public org.eclipse.xtext.resource.IExternalContentSupport.IExternalContentProvider getActualContentProvider()
+                {
+                    return this;
+                }
+            };
+            var services = org.mockito.Mockito.mock(org.eclipse.xtext.resource.IResourceServiceProvider.class);
+            org.mockito.Mockito.when(services.get(
+                org.eclipse.xtext.resource.IExternalContentSupport.IExternalContentProvider.class)).thenReturn(editor);
+            var registry = org.eclipse.xtext.resource.IResourceServiceProvider.Registry.INSTANCE.getExtensionToFactoryMap();
+            Object previous = registry.put("bsl", services); //$NON-NLS-1$
+            var release = new java.util.concurrent.CountDownLatch(1);
+            try
+            {
+                var parsed = new java.util.concurrent.atomic.AtomicReference<String>();
+                Runnable parse = () -> {
+                    var set = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
+                    new org.eclipse.xtext.resource.ExternalContentSupport().configureResourceSet(set, editor);
+                    com.ditrix.edt.mcp.server.utils.SavedModuleSource.readSavedText(set);
+                    try (var in = set.getURIConverter().createInputStream(uri))
+                    {
+                        parsed.set(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                    catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+                };
+                fixture.onParse = parse;
+                String result = fixture.callWindowed(new ReadModuleSourceTool(), Map.of("modulePath", modulePath)); //$NON-NLS-1$
+                assertEquals("the footer must parse the saved file", //$NON-NLS-1$
+                    com.ditrix.edt.mcp.server.utils.BslModuleText.readFileText(file), parsed.get());
+                assertTrue(result, result.endsWith("\n\n> **Unsaved editor changes:** An open editor has unsaved changes in " //$NON-NLS-1$
+                    + file.getFullPath() + "; this answer shows the saved file. Save the editor to read its text.\n")); //$NON-NLS-1$
+
+                var now = new java.util.concurrent.atomic.AtomicLong();
+                fixture.onParse = () -> {
+                    parse.run();
+                    now.set(java.util.concurrent.TimeUnit.MINUTES.toNanos(1));
+                    try { release.await(10, java.util.concurrent.TimeUnit.SECONDS); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                };
+                String late = fixture.callWindowed(new ReadModuleSourceTool(
+                    com.ditrix.edt.mcp.server.utils.BslModuleText::readFileText,
+                    () -> new com.ditrix.edt.mcp.server.utils.BoundedJob.Deadline(50, now::get)),
+                    Map.of("modulePath", modulePath)); //$NON-NLS-1$
+                assertTrue(late, late.contains("totalLines: 3")); //$NON-NLS-1$
+                assertFalse("an abandoned footer brings no note: " + late, late.contains("Unsaved editor changes")); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            finally
+            {
+                release.countDown();
+                if (previous == null) { registry.remove("bsl"); } //$NON-NLS-1$
+                else { registry.put("bsl", previous); } //$NON-NLS-1$
+            }
+        }
+    }
+
+    @Test(timeout = 60_000)
     public void windowedReadAnswersWithoutTheFooterWhileItsParseIsHeld() throws Exception
     {
         try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
