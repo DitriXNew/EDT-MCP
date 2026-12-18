@@ -75,7 +75,7 @@ final class ApplicationLaunch
                 + ", project=" + projectName //$NON-NLS-1$
                 + ", application=" + applicationId); //$NON-NLS-1$
             String duplicate = ClientLaunchSessions.handleDelegateDuplicateSession(config, projectName,
-                false, LaunchConfigUtils.getConfigTypeId(config), options.restartIfRunning());
+                false, LaunchConfigUtils.getConfigTypeId(config), options.restartIfRunning(), options.terminated());
             if (duplicate != null) { return duplicate; }
 
             // Apply last so the guards above read the saved runtime-client config.

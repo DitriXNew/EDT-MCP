@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.launch;
 import com.ditrix.edt.mcp.server.utils.LaunchSessionLookup;
 import com.ditrix.edt.mcp.server.utils.LaunchApplications;
 import com.ditrix.edt.mcp.server.utils.LaunchTermination;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import org.eclipse.debug.core.ILaunchConfiguration;
@@ -32,7 +33,7 @@ final class ClientLaunchSessions
      * carry the same real application ID, but that ID is only their infobase identity here.
      */
     static String handleExistingNamedClientSession(boolean attach, String applicationId, boolean restartIfRunning,
-        ILaunchConfiguration config, String typeId, String projectName,
+        AtomicBoolean terminated, ILaunchConfiguration config, String typeId, String projectName,
         Function<String, ExistingClientSession> lookup)
     {
         if (attach)
@@ -49,7 +50,7 @@ final class ClientLaunchSessions
         ctx.configurationType = typeId;
         ctx.attach = Boolean.FALSE;
         ctx.project = projectName;
-        return handleExistingClientSession(existing, applicationId, restartIfRunning, ctx);
+        return handleExistingClientSession(existing, applicationId, restartIfRunning, terminated, ctx);
     }
 
     /**
@@ -64,11 +65,12 @@ final class ClientLaunchSessions
      * @param applicationId the application id to match an existing client session on
      * @param projectName the project name echoed into the already-running payload
      * @param restartIfRunning whether to terminate an existing client and relaunch
+     * @param terminated set when an existing client was terminated
      * @return the short-circuit / already-running payload, or {@code null} to fall through
      *     and (re)launch (no existing client, or restartIfRunning terminated the old one)
      */
     static String handleExistingByAppSession(String applicationId, String projectName,
-        boolean restartIfRunning)
+        boolean restartIfRunning, AtomicBoolean terminated)
     {
         ExistingClientSession existingByApp =
             LaunchSessionLookup.resolveExistingClientSession(applicationId);
@@ -84,7 +86,7 @@ final class ClientLaunchSessions
                 runningCtx.launchConfiguration = activeConfig.getName();
             }
             String shortCircuit = handleExistingClientSession(existingByApp, applicationId,
-                restartIfRunning, runningCtx);
+                restartIfRunning, terminated, runningCtx);
             if (shortCircuit != null)
             {
                 return shortCircuit;
@@ -116,11 +118,12 @@ final class ClientLaunchSessions
      * @param session the resolved live client session (never {@code null})
      * @param applicationId the application id under which the session was found
      * @param restartIfRunning the flag from the request
+     * @param terminated set before a session is terminated or a leftover launch removed
      * @param ctx identity fields to echo into the {@code alreadyRunning} payload
      * @return the short-circuit JSON, or {@code null} to proceed with the launch
      */
     static String handleExistingClientSession(ExistingClientSession session, String applicationId,
-        boolean restartIfRunning, AlreadyRunningContext ctx)
+        boolean restartIfRunning, AtomicBoolean terminated, AlreadyRunningContext ctx)
     {
         if (!restartIfRunning)
         {
@@ -140,6 +143,7 @@ final class ClientLaunchSessions
         {
             Log.info("launch restartIfRunning: terminating existing client debug " //$NON-NLS-1$
                 + "target: applicationId=" + applicationId); //$NON-NLS-1$
+            terminated.set(true);
             LaunchTermination.terminateExistingSessionAndWait(session.liveTarget, applicationId);
         }
         else if (LaunchSessionLookup.emptyLaunch(session.launch))
@@ -152,6 +156,7 @@ final class ClientLaunchSessions
             // The start ended without a client (or is foreign): remove what is left of it.
             Log.info("launch restartIfRunning: removing a launch whose start ended without a client: " //$NON-NLS-1$
                 + "applicationId=" + applicationId); //$NON-NLS-1$
+            terminated.set(true);
             String refusal = StartingClientLaunch.cancelStartingLaunch(session.launch, applicationId, StartingClientLaunch.CANCEL_WAIT_MS);
             if (refusal != null)
             {
@@ -162,6 +167,7 @@ final class ClientLaunchSessions
         {
             Log.info("launch restartIfRunning: terminating existing client launch " //$NON-NLS-1$
                 + "(mode=" + session.mode + "): applicationId=" + applicationId); //$NON-NLS-1$ //$NON-NLS-2$
+            terminated.set(true);
             LaunchTermination.terminateExistingLaunchAndWait(session.launch, applicationId);
         }
         return null;
@@ -191,7 +197,7 @@ final class ClientLaunchSessions
      * @return the short-circuit JSON, or {@code null} to proceed with the launch
      */
     static String handleDelegateDuplicateSession(ILaunchConfiguration config, String projectName,
-        boolean isAttach, String typeId, boolean restartIfRunning)
+        boolean isAttach, String typeId, boolean restartIfRunning, AtomicBoolean terminated)
     {
         String delegateAppId = LaunchApplications.resolveDelegateApplicationId(config, projectName);
         IDebugTarget existing =
@@ -231,6 +237,6 @@ final class ClientLaunchSessions
         ctx.project = projectName;
         // Force mode "debug" in the short-circuit payload (this path is the runtime-
         // client DEBUG delegate) regardless of the synthetic launch's reported mode.
-        return handleExistingClientSession(session, delegateAppId, restartIfRunning, ctx);
+        return handleExistingClientSession(session, delegateAppId, restartIfRunning, terminated, ctx);
     }
 }

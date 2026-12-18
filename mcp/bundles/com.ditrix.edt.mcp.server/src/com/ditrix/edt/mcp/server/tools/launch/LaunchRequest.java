@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.launch;
 
 import com.ditrix.edt.mcp.server.utils.LaunchApplications;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.debug.core.ILaunchConfiguration;
@@ -61,11 +62,14 @@ final class LaunchRequest
         return JsonUtils.extractBooleanArgument(params, "restartIfRunning", false); //$NON-NLS-1$
     }
 
-    /** Caller choices shared by both addressing modes, validated before either can stop a session. */
+    /**
+     * Caller choices shared by both addressing modes, validated before either can stop a session. {@code terminated}
+     * is this call's evidence: set once restartIfRunning has stopped a running session of the target.
+     */
     record LaunchOptions(boolean updateBeforeLaunch, boolean restartIfRunning,
         ExternalInfobaseChangesPolicy policy, StandaloneServerPortConflictPolicy portPolicy,
         LaunchOverrides overrides, LaunchOverrides.Prepared prepared, String mode, WindowRequest windowRequest,
-        int waitSeconds)
+        int waitSeconds, AtomicBoolean terminated)
     {
     }
 

@@ -78,11 +78,11 @@ final class LaunchJobs
     }
 
     /** Production registries. */
-    static String run(LaunchOperation held, Lease lease, boolean updates, String configName, int waitSeconds,
-        Function<LaunchOperation, String> dispatch)
+    static String run(LaunchOperation held, Lease lease, boolean updates, boolean restarted, String configName,
+        int waitSeconds, Function<LaunchOperation, String> dispatch)
     {
-        return run(BackgroundJobs.shared(), ApplicationUpdateJobs.shared(), held, lease, updates, configName,
-            waitSeconds, dispatch);
+        return run(BackgroundJobs.shared(), ApplicationUpdateJobs.shared(), held, lease, updates, restarted,
+            configName, waitSeconds, dispatch);
     }
 
     /**
@@ -93,17 +93,19 @@ final class LaunchJobs
      * @param held the caller's lease, released here once the job is admitted or refused (may be {@code null})
      * @param lease what the job takes before dispatching
      * @param updates whether the launch loads the configuration into the infobase first
+     * @param restarted whether restartIfRunning already terminated the target's running session for this call
      * @param configName the launch configuration, as the answer names it
      * @param waitSeconds the validated per-call wait
      * @param dispatch the dispatch under the job's lease; answers as the inline launch did
      * @return the launch answer, or the running answer with the {@code jobId}
      */
     static String run(BackgroundJobs jobs, ApplicationUpdateJobs updateJobs, LaunchOperation held, Lease lease,
-        boolean updates, String configName, int waitSeconds, Function<LaunchOperation, String> dispatch)
+        boolean updates, boolean restarted, String configName, int waitSeconds,
+        Function<LaunchOperation, String> dispatch)
     {
         boolean updating = updates && lease.keyed();
         CountDownLatch released = new CountDownLatch(1);
-        Supplier<String> work = () -> dispatchAfterRelease(released, lease, configName, dispatch);
+        Supplier<String> work = () -> dispatchAfterRelease(released, lease, restarted, configName, dispatch);
         JobSnapshot job;
         try
         {
@@ -113,15 +115,15 @@ final class LaunchJobs
                     lease.project(), lease.applicationId(), work, List.of(lease.project()));
                 if (submission.reservedBy() != null)
                 {
-                    return ToolResult.error(PublicationAdmission.refusal(submission.reservedBy(), lease.project())
-                        + " Nothing was launched.").toJson(); //$NON-NLS-1$
+                    return notLaunched(PublicationAdmission.refusal(submission.reservedBy(), lease.project()),
+                        "Nothing was launched.", restarted, configName).toJson(); //$NON-NLS-1$
                 }
                 if (!submission.admitted())
                 {
-                    return ToolResult.error("Application '" + lease.applicationId() //$NON-NLS-1$
-                        + "' already has a running update job '" + submission.job().getId() //$NON-NLS-1$
-                        + "'. Nothing was launched; poll get_job_status with that jobId and launch after it " //$NON-NLS-1$
-                        + "finishes.").put(LaunchTool.KEY_JOB_ID, submission.job().getId()).toJson(); //$NON-NLS-1$
+                    return notLaunched("Application '" + lease.applicationId() //$NON-NLS-1$
+                        + "' already has a running update job '" + submission.job().getId() + "'.", //$NON-NLS-1$ //$NON-NLS-2$
+                        "Nothing was launched; poll get_job_status with that jobId and launch after it finishes.", //$NON-NLS-1$
+                        restarted, configName).put(LaunchTool.KEY_JOB_ID, submission.job().getId()).toJson();
                 }
                 job = submission.job();
             }
@@ -133,8 +135,8 @@ final class LaunchJobs
         }
         catch (RejectedExecutionException e)
         {
-            return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, LaunchTool.NAME,
-                PlatformFailures.describe(e)) + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(); //$NON-NLS-1$
+            return notLaunched(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, LaunchTool.NAME,
+                PlatformFailures.describe(e)), McpConstants.NOTHING_RAN_RETRY_IS_SAFE, restarted, configName).toJson();
         }
         finally
         {
@@ -145,11 +147,25 @@ final class LaunchJobs
             }
             released.countDown();
         }
-        return render(BackgroundJobPolling.await(jobs, job.getId(), waitSeconds), configName, updating);
+        return render(BackgroundJobPolling.await(jobs, job.getId(), waitSeconds), configName, updating, restarted);
     }
 
-    private static String dispatchAfterRelease(CountDownLatch released, Lease lease, String configName,
-        Function<LaunchOperation, String> dispatch)
+    /**
+     * A refusal on which no new client was launched. After restartIfRunning terminated the target's session the
+     * call did change something, so the answer says so instead of {@code unrestartedTail}.
+     */
+    private static ToolResult notLaunched(String reason, String unrestartedTail, boolean restarted, String configName)
+    {
+        if (!restarted)
+        {
+            return ToolResult.error(reason + " " + unrestartedTail); //$NON-NLS-1$
+        }
+        return ToolResult.errorAfterMutation(reason + " restartIfRunning=true already terminated the running " //$NON-NLS-1$
+            + "session of '" + configName + "', and no new client was launched; call launch again to start one."); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static String dispatchAfterRelease(CountDownLatch released, Lease lease, boolean restarted,
+        String configName, Function<LaunchOperation, String> dispatch)
     {
         try
         {
@@ -158,8 +174,8 @@ final class LaunchJobs
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            return ToolResult.error("The launch job of '" + configName + "' was interrupted while waiting for " //$NON-NLS-1$ //$NON-NLS-2$
-                + "its lease. " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(); //$NON-NLS-1$
+            return notLaunched("The launch job of '" + configName + "' was interrupted while waiting for its lease.", //$NON-NLS-1$ //$NON-NLS-2$
+                McpConstants.NOTHING_RAN_RETRY_IS_SAFE, restarted, configName).toJson();
         }
         try
         {
@@ -175,7 +191,7 @@ final class LaunchJobs
     }
 
     /** The answer of a job snapshot; package-visible for tests. */
-    static String render(JobSnapshot latest, String configName, boolean updating)
+    static String render(JobSnapshot latest, String configName, boolean updating, boolean restarted)
     {
         if (latest == null)
         {
@@ -190,8 +206,8 @@ final class LaunchJobs
         case FAILED:
             return BackgroundJobPolling.failedAnswer(latest);
         case CANCELLED:
-            return ToolResult.error("cancel_job stopped the launch job of '" + configName + "' before EDT had " //$NON-NLS-1$ //$NON-NLS-2$
-                + "the launch. " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE) //$NON-NLS-1$
+            return notLaunched("cancel_job stopped the launch job of '" + configName + "' before EDT had the launch.", //$NON-NLS-1$ //$NON-NLS-2$
+                McpConstants.NOTHING_RAN_RETRY_IS_SAFE, restarted, configName)
                 .put(LaunchTool.KEY_JOB_ID, latest.getId()).toJson();
         default:
             String started = updating

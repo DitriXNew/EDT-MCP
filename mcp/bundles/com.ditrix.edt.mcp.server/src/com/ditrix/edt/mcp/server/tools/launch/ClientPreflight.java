@@ -59,7 +59,8 @@ final class ClientPreflight
     static ConfigurationResolution prepareApplication(ApplicationTarget target, LaunchOptions options)
     {
         if (target.resolved().error != null) { return new ConfigurationResolution(null, target.resolved().error); }
-        String existing = ClientLaunchSessions.handleExistingByAppSession(target.applicationId(), target.projectName(), options.restartIfRunning());
+        String existing = ClientLaunchSessions.handleExistingByAppSession(target.applicationId(), target.projectName(),
+            options.restartIfRunning(), options.terminated());
         if (existing != null) { return new ConfigurationResolution(null, existing); }
         ConfigurationResolution resolution = target.configuration();
         if (resolution.error() != null) { return resolution; }
@@ -71,7 +72,8 @@ final class ClientPreflight
     {
         if (trackedId != null)
         {
-            String existing = ClientLaunchSessions.handleExistingByAppSession(trackedId, target.projectName(), options.restartIfRunning());
+            String existing = ClientLaunchSessions.handleExistingByAppSession(trackedId, target.projectName(),
+                options.restartIfRunning(), options.terminated());
             if (existing != null) { return existing; }
         }
         if (target.appManager() == null || target.resolved().application == null) { return null; }

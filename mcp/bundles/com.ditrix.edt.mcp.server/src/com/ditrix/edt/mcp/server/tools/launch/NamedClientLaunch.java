@@ -120,7 +120,7 @@ final class NamedClientLaunch
             {
                 return ToolResult.error(operation.error()).toJson();
             }
-            String existing = existingNamedSession(target, options.restartIfRunning());
+            String existing = existingNamedSession(target, options);
             if (existing != null) { return existing; }
             String preflight = ClientPreflight.runUpdatePreflight(target.attach(), options.updateBeforeLaunch(),
                 target.project(), target.applicationId());
@@ -145,10 +145,10 @@ final class NamedClientLaunch
         }
     }
 
-    private static String existingNamedSession(NamedTarget target, boolean restartIfRunning)
+    private static String existingNamedSession(NamedTarget target, LaunchOptions options)
     {
         String existing = ClientLaunchSessions.handleExistingNamedClientSession(target.attach(), target.applicationId(),
-            restartIfRunning, target.config(), target.typeId(), target.project(),
+            options.restartIfRunning(), options.terminated(), target.config(), target.typeId(), target.project(),
             LaunchSessionLookup::resolveExistingClientSession);
         if (existing != null || target.attach() || target.project() == null || target.project().isEmpty())
         {
@@ -156,7 +156,8 @@ final class NamedClientLaunch
         }
         // EDT's delegate scans its own target manager and uses the default application for
         // unbound configurations. ILaunchManager alone misses some UI-started debug sessions.
-        return ClientLaunchSessions.handleDelegateDuplicateSession(target.config(), target.project(), false, target.typeId(), restartIfRunning);
+        return ClientLaunchSessions.handleDelegateDuplicateSession(target.config(), target.project(), false, target.typeId(),
+            options.restartIfRunning(), options.terminated());
     }
 
     /**
@@ -168,7 +169,8 @@ final class NamedClientLaunch
     {
         if (LaunchJobs.synchronous(options.windowRequest()))
         {
-            return LaunchJobs.run(operation, lease, !attach && options.updateBeforeLaunch(), config.getName(),
+            return LaunchJobs.run(operation, lease, !attach && options.updateBeforeLaunch(),
+                options.terminated().get(), config.getName(),
                 options.waitSeconds(), held -> dispatchClient(held, config, attach, options, watchDialogs, success));
         }
         return dispatchClient(operation, config, attach, options, watchDialogs, success);

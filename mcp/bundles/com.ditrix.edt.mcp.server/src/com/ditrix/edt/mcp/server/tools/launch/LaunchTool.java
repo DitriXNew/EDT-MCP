@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.launch;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -313,7 +314,7 @@ public class LaunchTool implements IMcpTool
         if (windowPreflight != null) { return ToolResult.error(windowPreflight).toJson(); }
 
         LaunchOptions options = new LaunchOptions(updateBeforeLaunch, restartIfRunning, policy,
-            portPolicy, overrides, prepared, mode, windowRequest, waitSeconds.intValue());
+            portPolicy, overrides, prepared, mode, windowRequest, waitSeconds.intValue(), new AtomicBoolean());
         return launchTarget(configName, projectName, applicationId, updateRequested, policyRequested, options);
     }
 
