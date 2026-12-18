@@ -126,6 +126,18 @@ public final class RouterTools
     public static String routerStatus(BackendRegistry registry, Object requestId,
         boolean allowStructuredContent)
     {
+        return routerStatus(registry, requestId, allowStructuredContent, false);
+    }
+
+    /**
+     * As {@link #routerStatus(BackendRegistry, Object, boolean)}, for a session of either endpoint: on
+     * {@code /mcp/plaintext} the payload is also the text, as the plugin delivers a JSON tool there.
+     *
+     * @param plainText whether the calling session is open on {@code /mcp/plaintext}
+     */
+    static String routerStatus(BackendRegistry registry, Object requestId, boolean allowStructuredContent,
+        boolean plainText)
+    {
         JsonArray backends = new JsonArray();
         // One read of the registry: the backends, the duplicates among them and why a backend cannot be routed
         // all describe the same snapshot.
@@ -194,7 +206,7 @@ public final class RouterTools
             cfg != null ? cfg.scanFrom + "-" + cfg.scanTo : ""); //$NON-NLS-1$ //$NON-NLS-2$
 
         return JsonRpc.toolResult(structured, "OK - backends: " + backends.size(), requestId, //$NON-NLS-1$
-            allowStructuredContent);
+            allowStructuredContent, plainText);
     }
 
     /** The ports, among the backends of one read, whose project listing ended one way. */
@@ -218,8 +230,20 @@ public final class RouterTools
     public static String routerRefresh(BackendRegistry registry, Object requestId,
         boolean allowStructuredContent)
     {
+        return routerRefresh(registry, requestId, allowStructuredContent, false);
+    }
+
+    /**
+     * As {@link #routerRefresh(BackendRegistry, Object, boolean)}, in the shape of the calling session's endpoint
+     * ({@link #routerStatus(BackendRegistry, Object, boolean, boolean)}).
+     *
+     * @param plainText whether the calling session is open on {@code /mcp/plaintext}
+     */
+    static String routerRefresh(BackendRegistry registry, Object requestId, boolean allowStructuredContent,
+        boolean plainText)
+    {
         registry.refresh();
-        return routerStatus(registry, requestId, allowStructuredContent);
+        return routerStatus(registry, requestId, allowStructuredContent, plainText);
     }
 
     /**

@@ -39,7 +39,7 @@ public final class SessionManager
     private final LongSupplier clock;
     private static final long IDLE = Duration.ofHours(1).toNanos();
 
-    private record Session(boolean structured, long touched) {}
+    private record Session(boolean structured, DeliveryMode mode, long touched) {}
 
     public SessionManager()
     {
@@ -64,14 +64,26 @@ public final class SessionManager
     }
 
     /**
+     * As {@link #create(boolean, DeliveryMode)}, on the {@code /mcp} endpoint.
+     *
+     * @param allowsStructuredContent whether this client accepts {@code structuredContent}
+     * @return the session id, or {@code null} at the session cap
+     */
+    public String create(boolean allowsStructuredContent)
+    {
+        return create(allowsStructuredContent, DeliveryMode.STRUCTURED);
+    }
+
+    /**
      * Creates a new client session that remembers the client's {@code structuredContent}
      * capability, unless the proxy already holds {@value #MAX_SESSIONS} open sessions.
      *
      * @param allowsStructuredContent whether this client accepts {@code structuredContent}
+     * @param mode the endpoint the session is opened on: it is known there only
      * @return the freshly issued random UUID session id, or {@code null} when the session cap
      *         ({@value #MAX_SESSIONS}) has been reached
      */
-    public synchronized String create(boolean allowsStructuredContent)
+    synchronized String create(boolean allowsStructuredContent, DeliveryMode mode)
     {
         long now = clock.getAsLong();
         if (sessions.size() >= MAX_SESSIONS)
@@ -83,7 +95,7 @@ public final class SessionManager
             return null;
         }
         String sessionId = UUID.randomUUID().toString();
-        sessions.put(sessionId, new Session(allowsStructuredContent, now));
+        sessions.put(sessionId, new Session(allowsStructuredContent, mode, now));
         return sessionId;
     }
 
@@ -108,15 +120,28 @@ public final class SessionManager
      * @param sessionId the session id from the {@code Mcp-Session-Id} header (may be {@code null})
      * @return {@code TRUE}/{@code FALSE} for an open session, or {@code null} when the id is unknown
      */
-    public synchronized Boolean capabilityOf(String sessionId)
+    public Boolean capabilityOf(String sessionId)
     {
-        if (sessionId == null)
+        return capabilityOf(sessionId, DeliveryMode.STRUCTURED);
+    }
+
+    /**
+     * As {@link #capabilityOf(String)}, on one endpoint: a session opened on the other one is unknown here, as the
+     * plugin's endpoints each know only their own sessions.
+     *
+     * @param sessionId the session id from the {@code Mcp-Session-Id} header (may be {@code null})
+     * @param mode the endpoint the request came on
+     * @return {@code TRUE}/{@code FALSE} for a session open on that endpoint, or {@code null} otherwise
+     */
+    synchronized Boolean capabilityOf(String sessionId, DeliveryMode mode)
+    {
+        Session session = sessionId == null ? null : sessions.get(sessionId);
+        if (session == null || session.mode() != mode)
         {
             return null;
         }
-        Session session = sessions.computeIfPresent(sessionId,
-            (key, old) -> new Session(old.structured(), clock.getAsLong()));
-        return session == null ? null : session.structured();
+        sessions.put(sessionId, new Session(session.structured(), mode, clock.getAsLong()));
+        return session.structured();
     }
 
     /**
@@ -127,7 +152,17 @@ public final class SessionManager
      */
     public boolean isValid(String sessionId)
     {
-        return capabilityOf(sessionId) != null;
+        return isValid(sessionId, DeliveryMode.STRUCTURED);
+    }
+
+    /**
+     * @param sessionId the session id (may be {@code null})
+     * @param mode the endpoint the request came on
+     * @return {@code true} when the id belongs to a session open on that endpoint
+     */
+    boolean isValid(String sessionId, DeliveryMode mode)
+    {
+        return capabilityOf(sessionId, mode) != null;
     }
 
     /**
@@ -135,12 +170,32 @@ public final class SessionManager
      *
      * @param sessionId the session id to close (may be {@code null})
      */
-    public synchronized void close(String sessionId)
+    public void close(String sessionId)
     {
-        if (sessionId != null)
+        close(sessionId, DeliveryMode.STRUCTURED);
+    }
+
+    /**
+     * Closes a session on one endpoint. A session open on the other endpoint is not closed, as the plugin's
+     * {@code DELETE} closes only its own endpoint's sessions.
+     *
+     * @param sessionId the session id to close (may be {@code null})
+     * @param mode the endpoint the {@code DELETE} came on
+     * @return {@code false} when the id names a session open on the other endpoint, which is kept; {@code true}
+     *         otherwise - closed now, or not open anywhere
+     */
+    synchronized boolean close(String sessionId, DeliveryMode mode)
+    {
+        Session session = sessionId == null ? null : sessions.get(sessionId);
+        if (session != null && session.mode() != mode)
+        {
+            return false;
+        }
+        if (session != null)
         {
             sessions.remove(sessionId);
         }
+        return true;
     }
 
     /**
