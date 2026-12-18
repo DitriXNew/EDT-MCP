@@ -32,7 +32,8 @@ final class UiState {
         for (String project : projects) { memento.createChild("projectFilter", project); }
     }
     static String projectLabel(java.util.Set<String> projects) {
-        return projects.isEmpty() ? text("allProjects") : projects.size() == 1 ? projects.iterator().next() : text("projectCount", projects.size());
+        if (projects.isEmpty()) { return text("allProjects"); }
+        return projects.size() == 1 ? projects.iterator().next() : text("projectCount", projects.size());
     }
     static String state(Coverage coverage) {
         if (coverage.problem() != null || coverage.message().contains("breaker open")) { return text("error"); }
@@ -103,6 +104,11 @@ final class UiState {
         return reason.replace("indexing scope", text("changedScope"))
             .replace("documentation folders", text("changedDocs")).replace("test folders", text("changedTests"));
     }
+    // The note after a folder source's counts: its folders look swapped, or none of them holds a matching file.
+    private static String folderNote(SourceCoverage s, String detail, boolean sourceSwapped, java.util.regex.Matcher other) {
+        if (sourceSwapped) { return " - " + text("foldersSwapped", other.group(1), other.group(2)); }
+        return s.indexed() == 0 && detail.contains(" files found in ") ? " - " + text("noFolderFiles") : "";
+    }
     // A few short lines for a tooltip; the full coverage report stays in semantic_index status.
     static String detail(Coverage c) {
         var lines = new java.util.ArrayList<String>();
@@ -130,8 +136,7 @@ final class UiState {
                 + (s.pending() > 0 ? ", " + text("briefPending", s.pending()) : "")
                 + (s.skipped() > 0 ? ", " + text("briefSkipped", s.skipped()) : "")
                 + (ignored(detail) > 0 ? ", " + text("briefIgnored", ignored(detail)) : "")
-                + (sourceSwapped ? " - " + text("foldersSwapped", other.group(1), other.group(2))
-                    : s.indexed() == 0 && detail.contains(" files found in ") ? " - " + text("noFolderFiles") : ""));
+                + folderNote(s, detail, sourceSwapped, other));
         }
         // One actionable line, not one per swapped source.
         if (swapped) { lines.add(text("foldersSwappedFix")); }

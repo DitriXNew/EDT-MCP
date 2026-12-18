@@ -83,13 +83,17 @@ final class IndexingStatusPanel {
         if (state.isDisposed()) { return; }
         rows = List.copyOf(next);
         var row = selected();
-        state.setText(row == null ? text("unknown")
-            : row.status() == null ? SemanticStatusContribution.line(row) : UiState.detail(row.status().coverage()));
+        state.setText(stateText(row));
         var data = (GridData) state.getLayoutData();
         int width = state.getSize().x > 0 ? state.getSize().x : data.widthHint;
         data.heightHint = Math.max(reserved, state.computeSize(width, SWT.DEFAULT).y);
         group.requestLayout();
         update();
+    }
+    /** The status line for the selected row, or the unknown state when there is none. */
+    private static String stateText(StatusWatcher.Row row) {
+        if (row == null) { return text("unknown"); }
+        return row.status() == null ? SemanticStatusContribution.line(row) : UiState.detail(row.status().coverage());
     }
     StatusWatcher.Row selected() {
         return rows.isEmpty() ? null : rows.get(0);

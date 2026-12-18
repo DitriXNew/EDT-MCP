@@ -43,7 +43,8 @@ final class FolderChunker {
         long ru = text.codePoints().filter(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.CYRILLIC).count();
         long en = text.codePoints().filter(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.LATIN).count();
         long other = text.codePoints().filter(Character::isLetter).count() - ru - en;
-        return ru == 0 && en == 0 || other > Math.max(ru, en) ? "other" : ru >= en ? "ru" : "en";
+        if (ru == 0 && en == 0 || other > Math.max(ru, en)) { return "other"; }
+        return ru >= en ? "ru" : "en";
     }
     private static List<Block> paragraphs(String[] lines, int from, int to) {
         var out = new ArrayList<Block>();
@@ -151,7 +152,7 @@ final class FolderChunker {
                 && lines[i + 1].matches(" {0,3}(=+|-+)[ \t]*");
             if (fence == null && (atx || setext)) {
                 markdownSection(result, ordinals, project, folder, relative, chain, lines, section, i);
-                int depth = atx ? heading.group(1).length() : lines[i + 1].strip().startsWith("=") ? 1 : 2;
+                int depth = atx ? heading.group(1).length() : setextDepth(lines[i + 1]);
                 while (depths.get(depths.size() - 1) >= depth) { chain.remove(chain.size() - 1); depths.remove(depths.size() - 1); }
                 depths.add(depth);
                 chain.add(atx ? heading.group(2).replaceFirst("\\s+#+\\s*$", "").strip() : lines[i].strip());
@@ -162,6 +163,10 @@ final class FolderChunker {
         }
         markdownSection(result, ordinals, project, folder, relative, chain, lines, section, lines.length);
         return result;
+    }
+    /** The heading depth a setext underline gives: 1 for a line of '=', else 2. */
+    private static int setextDepth(String underline) {
+        return underline.strip().startsWith("=") ? 1 : 2;
     }
     // The first line after a YAML front matter that opens on line 0, or 0 when it is not one.
     private static int frontMatterEnd(String[] lines) {
@@ -318,11 +323,7 @@ final class FolderChunker {
             } else if (ANY_TITLE.matcher(line).matches()) {
                 tokens.add(new BslHighlighter.Token(offset + lead, line.indexOf(':') + 1 - lead, BslHighlighter.Kind.KEYWORD));
             } else if (STEP.matcher(line).matches()) {
-                int space = strip.indexOf(' ');
-                int length = strip.startsWith(AND_ALSO) ? AND_ALSO.length()
-                    : strip.indexOf(':') >= 0 && (space < 0 || strip.indexOf(':') < space) ? strip.indexOf(':') + 1
-                    : space < 0 ? strip.length() : space;
-                tokens.add(new BslHighlighter.Token(offset + lead, length, BslHighlighter.Kind.KEYWORD));
+                tokens.add(new BslHighlighter.Token(offset + lead, stepKeywordLength(strip), BslHighlighter.Kind.KEYWORD));
             } else if (strip.startsWith("|")) {
                 for (int i = line.indexOf('|'); i >= 0; i = line.indexOf('|', i + 1)) {
                     tokens.add(new BslHighlighter.Token(offset + i, 1, BslHighlighter.Kind.OPERATOR));
@@ -331,6 +332,15 @@ final class FolderChunker {
             offset += line.length() + 1;
         }
         return tokens;
+    }
+
+    /** The length of a step's keyword: the "and also" phrase, the text through a colon before the first space, or the first word. */
+    private static int stepKeywordLength(String strip) {
+        if (strip.startsWith(AND_ALSO)) { return AND_ALSO.length(); }
+        int space = strip.indexOf(' ');
+        int colon = strip.indexOf(':');
+        if (colon >= 0 && (space < 0 || colon < space)) { return colon + 1; }
+        return space < 0 ? strip.length() : space;
     }
 
     /**

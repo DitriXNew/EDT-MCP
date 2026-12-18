@@ -79,10 +79,11 @@ final class SidecarStore {
                 if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                     throw new IOException("Not a regular sidecar file: " + path);
                 }
-                if (path.equals(root.resolve(RECEIPT))) { continue; }
-                String name = root.relativize(path).toString().replace(File.separatorChar, '/');
-                if (!remaining.remove(name) || !fingerprint(path).equals(hashes.get(name))) {
-                    throw new IOException("Extracted sidecar differs from pinned archive: " + name);
+                if (!path.equals(root.resolve(RECEIPT))) {
+                    String name = root.relativize(path).toString().replace(File.separatorChar, '/');
+                    if (!remaining.remove(name) || !fingerprint(path).equals(hashes.get(name))) {
+                        throw new IOException("Extracted sidecar differs from pinned archive: " + name);
+                    }
                 }
             }
         }

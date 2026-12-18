@@ -152,9 +152,13 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
     // Wave 5 hook: pass only explicitly set IDE preferences, keyed by lowerCamelName.
     // Do not pass the preference store's defaults or plaintext credentials.
     static SemanticSettings from(Map<String, String> env, Map<String, String> explicitPreferences) {
-        return from(env, key -> PROPERTY_PREFIX.concat("apiKey").equals(key)
-            ? (System.getProperties().containsKey(key) ? "" : null)
-            : System.getProperty(key), explicitPreferences, Runtime.getRuntime().availableProcessors());
+        return from(env, SemanticSettings::systemProperty, explicitPreferences, Runtime.getRuntime().availableProcessors());
+    }
+
+    // A system property as the settings read it; for the API key only whether it is set, never its value.
+    private static String systemProperty(String key) {
+        if (PROPERTY_PREFIX.concat("apiKey").equals(key)) { return System.getProperties().containsKey(key) ? "" : null; }
+        return System.getProperty(key);
     }
 
     static SemanticSettings from(Map<String, String> env, java.util.function.UnaryOperator<String> property,
@@ -241,15 +245,20 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         });
         validate(values, sources, problems, OUTPUT_DIM, "positive integer", v -> Integer.parseInt(v) > 0);
         String model = values.getOrDefault(PREFIX + MODEL, ProviderDescriptor.USER2.model());
-        int output = model.equals(ProviderDescriptor.USER2.model()) ? ProviderDescriptor.USER2.outputDim()
-            : model.equals(ProviderDescriptor.E5.model()) ? ProviderDescriptor.E5.outputDim()
-            : Integer.parseInt(values.getOrDefault(PREFIX + OUTPUT_DIM, "1536"));
+        int output = outputDimension(model, values);
         validate(values, sources, problems, TRUNCATE_DIM, "integer 1.." + Math.min(1024, output),
             v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= Math.min(1024, output));
         return new SemanticSettings(Boolean.parseBoolean(values.getOrDefault(PREFIX + ENABLED, "true")),
             Scope.valueOf(values.getOrDefault(PREFIX + SCOPES, SCOPE_DEFAULT).toUpperCase(java.util.Locale.ROOT)),
             Duration.ofMinutes(Long.parseLong(values.getOrDefault(PREFIX + MAX_RUN_MINUTES, "360"))),
             Map.copyOf(values), List.copyOf(problems), Map.copyOf(sources), cores);
+    }
+
+    // The output dimension of a built-in model, else the configured one.
+    private static int outputDimension(String model, Map<String, String> values) {
+        if (model.equals(ProviderDescriptor.USER2.model())) { return ProviderDescriptor.USER2.outputDim(); }
+        return model.equals(ProviderDescriptor.E5.model()) ? ProviderDescriptor.E5.outputDim()
+            : Integer.parseInt(values.getOrDefault(PREFIX + OUTPUT_DIM, "1536"));
     }
 
     private static void validate(Map<String, String> values, Map<String, String> sources, List<Problem> problems, String suffix,

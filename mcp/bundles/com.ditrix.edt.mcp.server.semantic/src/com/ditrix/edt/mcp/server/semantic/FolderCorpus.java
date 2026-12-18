@@ -78,48 +78,32 @@ final class FolderCorpus {
             } else {
                 for (String project : projects) {
                     if (stopping.getAsBoolean()) { break; }
-                    Path root;
-                    try {
-                        Path location = host.projectRoot(project);
-                        if (location == null) {
-                            missing.add(project + "/" + folder + " (project location unavailable)");
-                            continue;
-                        }
-                        root = location.resolve(path);
-                    } catch (RuntimeException e) {
-                        missing.add(project + "/" + folder + " (" + cause(e) + ")");
-                        continue;
-                    }
-                    candidates.putIfAbsent(root.toAbsolutePath().normalize(), project);
+                    Path root = projectFolder(host, project, folder, path, missing);
+                    if (root != null) { candidates.putIfAbsent(root.toAbsolutePath().normalize(), project); }
                 }
             }
             for (var candidate : candidates.entrySet()) {
                 if (!include.wildcard()) { roots.putIfAbsent(candidate.getKey(), candidate.getValue()); continue; }
                 Path base = candidate.getKey();
                 String refused = baseRefusal(base, rules);
-                if (refused != null) { missing.add(base + ": " + include.line() + " (" + refused + ")"); continue; }
-                int found = expand(include, base, rules, stopping, ignored, missing, incomplete,
-                    dir -> roots.putIfAbsent(dir, candidate.getValue()));
-                if (found == 0) { missing.add(base + ": " + include.line() + " (no matching folder)"); }
+                if (refused != null) {
+                    missing.add(base + ": " + include.line() + " (" + refused + ")");
+                } else if (expand(include, base, rules, stopping, ignored, missing, incomplete,
+                    dir -> roots.putIfAbsent(dir, candidate.getValue())) == 0) {
+                    missing.add(base + ": " + include.line() + " (no matching folder)");
+                }
             }
         }
         var searched = new ArrayList<String>();
         var files = new LinkedHashMap<Path, FileEntry>();
         var realRoots = new HashSet<Path>();
         int[] otherKind = {0};
-        for (var entry : roots.entrySet()) {
-            if (stopping.getAsBoolean()) { break; }
+        // Stops before the next root once stopping is requested.
+        for (var it = roots.entrySet().iterator(); it.hasNext() && !stopping.getAsBoolean();) {
+            var entry = it.next();
             Path folder = entry.getKey();
             try {
-                String exclusion = exclusion(folder);
-                if (exclusion != null) { missing.add(folder + " (" + exclusion + ")"); continue; }
-                if (!Files.isDirectory(folder)) {
-                    // readAttributes distinguishes denial from a missing/non-directory root.
-                    Files.readAttributes(folder, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                    missing.add(folder + " (not a directory)");
-                    continue;
-                }
-                if (!realRoots.add(folder.toRealPath())) { continue; }
+                if (!walkableRoot(folder, missing, realRoots)) { continue; }
                 searched.add(folder.toString());
                 walker.walk(folder, new SimpleFileVisitor<Path>() {
                     private FileVisitResult failed(Path path, Throwable e) {
@@ -130,7 +114,7 @@ final class FolderCorpus {
                     @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
                         if (stopping.getAsBoolean()) { return FileVisitResult.TERMINATE; }
                         try {
-                            String reason = excluded(dir) ? "hidden or excluded directory" : linked(dir, attrs) ? "linked directory" : null;
+                            String reason = walkRefusal(dir, attrs);
                             if (reason == null) {
                                 // An indexed folder itself is never ignored: a +: line beats a -: line above it.
                                 if (dir.equals(folder) || rules.ignoredBy(folder, dir, true) == null) { return FileVisitResult.CONTINUE; }
@@ -145,7 +129,8 @@ final class FolderCorpus {
                     }
                     @Override public FileVisitResult visitFileFailed(Path path, IOException e) { return failed(path, e); }
                     @Override public FileVisitResult postVisitDirectory(Path dir, IOException e) {
-                        return e == null ? (stopping.getAsBoolean() ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE) : failed(dir, e);
+                        if (e != null) { return failed(dir, e); }
+                        return stopping.getAsBoolean() ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE;
                     }
                     @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
                         if (stopping.getAsBoolean()) { return FileVisitResult.TERMINATE; }
@@ -177,6 +162,34 @@ final class FolderCorpus {
         missing.sort(String::compareTo);
         String stamp = scanStamp(searched, missing, sorted);
         return new Scan(sorted, List.copyOf(searched), List.copyOf(missing), List.copyOf(incomplete), stamp, otherKind[0], ignored[0]);
+    }
+
+    /** The folder a relative +: line names in a project; null, with the reason added to missing, when it cannot be resolved. */
+    private static Path projectFolder(SemanticHost host, String project, String folder, Path path, List<String> missing) {
+        try {
+            Path location = host.projectRoot(project);
+            if (location == null) {
+                missing.add(project + "/" + folder + " (project location unavailable)");
+                return null;
+            }
+            return location.resolve(path);
+        } catch (RuntimeException e) {
+            missing.add(project + "/" + folder + " (" + cause(e) + ")");
+            return null;
+        }
+    }
+
+    /** Whether a root is walked: not excluded, a directory, and not already walked under another name; adds why not to missing. */
+    private static boolean walkableRoot(Path folder, List<String> missing, Set<Path> realRoots) throws IOException {
+        String exclusion = exclusion(folder);
+        if (exclusion != null) { missing.add(folder + " (" + exclusion + ")"); return false; }
+        if (!Files.isDirectory(folder)) {
+            // readAttributes distinguishes denial from a missing/non-directory root.
+            Files.readAttributes(folder, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            missing.add(folder + " (not a directory)");
+            return false;
+        }
+        return realRoots.add(folder.toRealPath());
     }
 
     /** Why a wildcard base is not entered: hidden, linked or ignored by an absolute -: line; null when it is. */
@@ -241,6 +254,11 @@ final class FolderCorpus {
     private static boolean excluded(Path dir) throws IOException {
         String name = dir.getFileName() == null ? "" : dir.getFileName().toString();
         return name.startsWith(".") || name.equalsIgnoreCase("node_modules") || Files.isHidden(dir);
+    }
+    /** Why the walk does not enter a directory: hidden or excluded, or linked; null when it does. */
+    private static String walkRefusal(Path dir, BasicFileAttributes attrs) throws IOException {
+        if (excluded(dir)) { return "hidden or excluded directory"; }
+        return linked(dir, attrs) ? "linked directory" : null;
     }
     static boolean linked(Path path, BasicFileAttributes attrs) throws IOException {
         return attrs.isSymbolicLink() || attrs.isOther() &&

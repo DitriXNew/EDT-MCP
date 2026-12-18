@@ -409,7 +409,7 @@ public final class SemanticSearchView extends ViewPart {
         var shown = showAll.getSelection() ? all : all.stream().filter(h -> !SemanticUi.weak(h, best, percent)).toList();
         showAll.setEnabled(weak > 0);
         showAll.setText(weak > 0 ? text("showAllCount", weak) : text("showAllLabel"));
-        showAll.setToolTipText(weak > 0 ? text(showAll.getSelection() ? "showAllPressed" : "showAll", weak, percent) : null);
+        showAll.setToolTipText(weak > 0 ? showAllTip(weak, percent) : null);
         showAll.getParent().getParent().layout(true);
         results = shown;
         searchOutput = false;
@@ -427,12 +427,10 @@ public final class SemanticSearchView extends ViewPart {
                 var node = nodes.get(key);
                 if (node == null) {
                     node = parent == null ? new TreeItem(hits, SWT.NONE) : new TreeItem(parent, SWT.NONE);
-                    node.setText(level == 0 && path.get(level).isEmpty() ? text("workspaceFolders")
-                        : level == 2 && shared.contains(path.get(level)) ? SemanticUi.fileWithFolder(shown.get(i)) : path.get(level));
+                    node.setText(groupLabel(path, level, shared, shown.get(i)));
                     var keys = SemanticUi.groupIcons(shown.get(i));
                     Image projectIcon = sharedImage(org.eclipse.ui.ide.IDE.SharedImages.IMG_OBJ_PROJECT);
-                    node.setImage(level == 0 ? (projectIcon == null ? image("icons/project.png") : projectIcon)
-                        : image(keys.get(Math.min(level - 1, keys.size() - 1))));
+                    node.setImage(level == 0 ? projectImage(projectIcon) : image(keys.get(Math.min(level - 1, keys.size() - 1))));
                     nodes.put(key, node);
                 }
                 parent = node;
@@ -455,8 +453,22 @@ public final class SemanticSearchView extends ViewPart {
         kinds.forEach((kind, button) -> button.setText(counted(kind.name(), counts.get(kind.name()), shown)));
         sources.values().iterator().next().getParent().layout();
     }
+    // The Show all tooltip, pressed or not, with the weak-hit count and the cutoff.
+    private String showAllTip(long weak, int percent) {
+        return text(showAll.getSelection() ? "showAllPressed" : "showAll", weak, percent);
+    }
+    // A group node's label: the workspace folders root, a file name shared by several folders with its folder, or the path segment.
+    private static String groupLabel(List<String> path, int level, Set<String> shared, Hit hit) {
+        if (level == 0 && path.get(level).isEmpty()) { return text("workspaceFolders"); }
+        return level == 2 && shared.contains(path.get(level)) ? SemanticUi.fileWithFolder(hit) : path.get(level);
+    }
+    // The workbench's project icon, or this bundle's when the workbench has none.
+    private Image projectImage(Image projectIcon) {
+        return projectIcon == null ? image("icons/project.png") : projectIcon;
+    }
     private static String counted(String key, Integer count, java.util.List<Hit> found) {
-        return found.isEmpty() ? text(key) : text(key) + " (" + (count == null ? 0 : count) + ")";
+        if (found.isEmpty()) { return text(key); }
+        return text(key) + " (" + (count == null ? 0 : count) + ")";
     }
     private static Image sharedImage(String id) {
         return PlatformUI.isWorkbenchRunning() ? PlatformUI.getWorkbench().getSharedImages().getImage(id) : null;

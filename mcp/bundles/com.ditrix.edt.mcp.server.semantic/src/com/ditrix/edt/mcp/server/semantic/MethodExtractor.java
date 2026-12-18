@@ -108,25 +108,31 @@ final class MethodExtractor
                 if (token.equals("async") || token.equals("асинх")) {
                     start = leaf.getOffset(); line = leaf.getStartLine();
                 }
-                if (!List.of("function", "procedure", "функция", "процедура").contains(token)) { continue; }
-                if (start < 0) { start = leaf.getOffset(); line = leaf.getStartLine(); }
-                started = true;
+                if (List.of("function", "procedure", "функция", "процедура").contains(token))
+                {
+                    if (start < 0) { start = leaf.getOffset(); line = leaf.getStartLine(); }
+                    started = true;
+                }
             }
-            if (!closed)
+            // Tokens before the function or procedure keyword are not part of the declaration.
+            if (started)
             {
-                if (token.equals("(")) { depth++; }
-                else if (token.equals(")") && --depth == 0) {
-                    signatureEnd = leaf.getEndOffset(); closed = true;
+                if (!closed)
+                {
+                    if (token.equals("(")) { depth++; }
+                    else if (token.equals(")") && --depth == 0) {
+                        signatureEnd = leaf.getEndOffset(); closed = true;
+                    }
                 }
-            }
-            else if (!checkedExport) {
-                checkedExport = true;
-                if (token.equals("export") || token.equals("экспорт")) {
-                    signatureEnd = leaf.getEndOffset();
+                else if (!checkedExport) {
+                    checkedExport = true;
+                    if (token.equals("export") || token.equals("экспорт")) {
+                        signatureEnd = leaf.getEndOffset();
+                    }
                 }
-            }
-            if (List.of("endfunction", "endprocedure", "конецфункции", "конецпроцедуры").contains(token)) {
-                end = leaf.getEndLine(); endOffset = leaf.getEndOffset();
+                if (List.of("endfunction", "endprocedure", "конецфункции", "конецпроцедуры").contains(token)) {
+                    end = leaf.getEndLine(); endOffset = leaf.getEndOffset();
+                }
             }
         }
         if (line < 1 || signatureEnd < start || end < line) {
@@ -186,21 +192,32 @@ final class MethodExtractor
         {
             if (!(iter.next() instanceof RegionPreprocessor region)) { continue; }
             INode node = NodeModelUtils.findActualNodeFor(region);
-            if (node == null || region.getName() == null) { continue; }
-            int start = node.getStartLine(), depth = 0;
-            for (int i = start - 1; i < lines.size(); i++)
+            if (node != null && region.getName() != null)
             {
-                String marker = lower(lines.get(i).stripLeading());
-                if (!marker.startsWith("#")) { continue; }
-                marker = marker.substring(1).stripLeading();
-                if (markerKeyword(marker).equals("region") || markerKeyword(marker).equals("область")) { depth++; }
-                else if (markerKeyword(marker).equals("endregion") || markerKeyword(marker).equals("конецобласти")) {
-                    if (--depth == 0) { result.add(new Region(region.getName(), start, i + 1)); break; }
-                }
+                int start = node.getStartLine();
+                int end = regionEnd(lines, start);
+                if (end > 0) { result.add(new Region(region.getName(), start, end)); }
             }
         }
         result.sort(Comparator.comparingInt(Region::start));
         return result;
+    }
+
+    // The line of the end marker that closes a region opened on the start line; -1 when none does.
+    private static int regionEnd(List<String> lines, int start)
+    {
+        int depth = 0;
+        for (int i = start - 1; i < lines.size(); i++)
+        {
+            String marker = lower(lines.get(i).stripLeading());
+            if (!marker.startsWith("#")) { continue; }
+            marker = marker.substring(1).stripLeading();
+            if (markerKeyword(marker).equals("region") || markerKeyword(marker).equals("область")) { depth++; }
+            else if ((markerKeyword(marker).equals("endregion") || markerKeyword(marker).equals("конецобласти")) && --depth == 0) {
+                return i + 1;
+            }
+        }
+        return -1;
     }
 
     private static String markerKeyword(String text)

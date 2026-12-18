@@ -208,8 +208,10 @@ final class IndexRate
             if (remaining == 0) { eta = 0L; }
             else if (rate != null && rate > 0) { eta = (long) Math.ceil(remaining / rate); }
         }
-        String state = remaining != null && remaining == 0 ? "Checkpointing"
-            : warming ? "Warming up" : rate > 0 ? "Embedding" : "Waiting for embeddings";
+        String state;
+        if (remaining != null && remaining == 0) { state = "Checkpointing"; }
+        else if (warming) { state = "Warming up"; }
+        else { state = rate > 0 ? "Embedding" : "Waiting for embeddings"; }
         return new PhaseProgress(state, rate, remaining, eta, null, null, percent());
     }
 }

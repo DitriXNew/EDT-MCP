@@ -89,7 +89,10 @@ public final class SemanticStatusContribution extends WorkbenchWindowControlCont
             return keyword != null && keyword.state().startsWith("Automatic refresh") ? Kind.REFRESHING : Kind.RUNNING;
         }
         return switch (coverage.readiness()) {
-            case ready -> UiState.incomplete(coverage) ? Kind.STOPPED : coverage.message().startsWith("Keyword-only") ? Kind.KEYWORD_ONLY : Kind.READY;
+            case ready -> {
+                if (UiState.incomplete(coverage)) { yield Kind.STOPPED; }
+                yield coverage.message().startsWith("Keyword-only") ? Kind.KEYWORD_ONLY : Kind.READY;
+            }
             case stopped -> Kind.STOPPED;
             case indexing -> Kind.RUNNING;
             case notIndexed -> Kind.IDLE;
