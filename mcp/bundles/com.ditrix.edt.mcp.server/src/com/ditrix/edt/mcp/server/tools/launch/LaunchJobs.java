@@ -115,12 +115,12 @@ final class LaunchJobs
                     lease.project(), lease.applicationId(), work, List.of(lease.project()));
                 if (submission.reservedBy() != null)
                 {
-                    return notLaunched(PublicationAdmission.refusal(submission.reservedBy(), lease.project()),
+                    return RestartTermination.notLaunched(PublicationAdmission.refusal(submission.reservedBy(), lease.project()),
                         "Nothing was launched.", restarted, configName).toJson(); //$NON-NLS-1$
                 }
                 if (!submission.admitted())
                 {
-                    return notLaunched("Application '" + lease.applicationId() //$NON-NLS-1$
+                    return RestartTermination.notLaunched("Application '" + lease.applicationId() //$NON-NLS-1$
                         + "' already has a running update job '" + submission.job().getId() + "'.", //$NON-NLS-1$ //$NON-NLS-2$
                         "Nothing was launched; poll get_job_status with that jobId and launch after it finishes.", //$NON-NLS-1$
                         restarted, configName).put(LaunchTool.KEY_JOB_ID, submission.job().getId()).toJson();
@@ -135,7 +135,7 @@ final class LaunchJobs
         }
         catch (RejectedExecutionException e)
         {
-            return notLaunched(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, LaunchTool.NAME,
+            return RestartTermination.notLaunched(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, LaunchTool.NAME,
                 PlatformFailures.describe(e)), McpConstants.NOTHING_RAN_RETRY_IS_SAFE, restarted, configName).toJson();
         }
         finally
@@ -152,31 +152,9 @@ final class LaunchJobs
         return render(BackgroundJobPolling.await(jobs, job.getId(), waitSeconds), configName, updating, restarted);
     }
 
-    /**
-     * A refusal on which no new client was launched. After restartIfRunning stopped the target's session the call
-     * did change something, so the answer says so instead of {@code unrestartedTail}; a stop whose end was not
-     * confirmed is an unknown outcome.
-     */
-    private static ToolResult notLaunched(String reason, String unrestartedTail, RestartTermination.State restarted,
-        String configName)
-    {
-        switch (restarted)
-        {
-        case CONFIRMED:
-            return ToolResult.errorAfterMutation(reason + " restartIfRunning=true already terminated the running " //$NON-NLS-1$
-                + "session of '" + configName + "', and no new client was launched; call launch again to start one."); //$NON-NLS-1$ //$NON-NLS-2$
-        case UNCONFIRMED:
-            return ToolResult.errorWithUnknownMutationOutcome(reason + " restartIfRunning=true tried to terminate the " //$NON-NLS-1$
-                + "running session of '" + configName + "', but its end was not confirmed: it may still be running " //$NON-NLS-1$ //$NON-NLS-2$
-                + "and hold the infobase. No new client was launched; check debug_status before launching again."); //$NON-NLS-1$
-        default:
-            return ToolResult.error(unrestartedTail.isEmpty() ? reason : reason + " " + unrestartedTail); //$NON-NLS-1$
-        }
-    }
-
     private static String cancelled(String jobId, String configName, RestartTermination.State restarted)
     {
-        return notLaunched("cancel_job stopped the launch job of '" + configName + "' before EDT had the launch.", //$NON-NLS-1$ //$NON-NLS-2$
+        return RestartTermination.notLaunched("cancel_job stopped the launch job of '" + configName + "' before EDT had the launch.", //$NON-NLS-1$ //$NON-NLS-2$
             McpConstants.NOTHING_RAN_RETRY_IS_SAFE, restarted, configName)
             .put(LaunchTool.KEY_JOB_ID, jobId).toJson();
     }
@@ -191,7 +169,7 @@ final class LaunchJobs
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            return notLaunched("The launch job of '" + configName + "' was interrupted while waiting for its lease.", //$NON-NLS-1$ //$NON-NLS-2$
+            return RestartTermination.notLaunched("The launch job of '" + configName + "' was interrupted while waiting for its lease.", //$NON-NLS-1$ //$NON-NLS-2$
                 McpConstants.NOTHING_RAN_RETRY_IS_SAFE, restarted, configName).toJson();
         }
         try
@@ -201,7 +179,7 @@ final class LaunchJobs
             {
                 // Another operation took the target between the caller's release and this job's re-take.
                 operation.close();
-                return notLaunched(operation.error(), "", restarted, configName).toJson(); //$NON-NLS-1$
+                return RestartTermination.notLaunched(operation.error(), "", restarted, configName).toJson(); //$NON-NLS-1$
             }
             return dispatch.apply(operation);
         }

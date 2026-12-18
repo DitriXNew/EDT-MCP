@@ -35,22 +35,23 @@ final class ClientPreflight
     /**
      * Runtime-client DB-update preflight for the by-name path. Returns a ready
      * error-JSON string when the project is not ready or the deferred update cannot
-     * proceed ({@link #updateDatabaseIfNeeded}), or {@code null} to proceed.
+     * proceed ({@link #updateDatabaseIfNeeded}), or {@code null} to proceed. Both checks only read, so a refusal
+     * launched nothing; it still reports a restartIfRunning stop of this call.
      */
     static String runUpdatePreflight(boolean isAttach, boolean updateBeforeLaunch, String configProject,
-        String effectiveAppId)
+        String effectiveAppId, RestartTermination.State restarted, String configName)
     {
         if (!isAttach && updateBeforeLaunch && configProject != null && !configProject.isEmpty())
         {
             String notReady = ProjectStateChecker.checkReadyOrError(configProject);
             if (notReady != null)
             {
-                return ToolResult.error(notReady).toJson();
+                return RestartTermination.notLaunched(ToolResult.error(notReady).toJson(), restarted, configName);
             }
             String updateError = updateDatabaseIfNeeded(configProject, effectiveAppId);
             if (updateError != null)
             {
-                return ToolResult.error(updateError).toJson();
+                return RestartTermination.notLaunched(ToolResult.error(updateError).toJson(), restarted, configName);
             }
         }
         return null;
@@ -62,13 +63,22 @@ final class ClientPreflight
         String existing = ClientLaunchSessions.handleExistingByAppSession(target.applicationId(), target.projectName(),
             options.restartIfRunning(), options.terminated());
         if (existing != null) { return new ConfigurationResolution(null, existing); }
+        // Past the session check a restart may have stopped a client; both lookups below launch nothing.
+        RestartTermination.State restarted = options.terminated().state();
         ConfigurationResolution resolution = target.configuration();
-        if (resolution.error() != null) { return resolution; }
+        if (resolution.error() != null)
+        {
+            return new ConfigurationResolution(null,
+                RestartTermination.notLaunched(resolution.error(), restarted, target.applicationId()));
+        }
         String refusal = ClientWindowLaunch.configurationRefusal(resolution.config(), options.windowRequest());
-        return refusal == null ? resolution : new ConfigurationResolution(null, refusal);
+        return refusal == null ? resolution : new ConfigurationResolution(null,
+            RestartTermination.notLaunched(refusal, restarted, resolution.config().getName()));
     }
 
-    static String applicationPreflight(ApplicationTarget target, String trackedId, LaunchOptions options)
+    /** The by-application pre-launch checks; the update step only reads ({@link #runPreLaunchUpdateStep}). */
+    static String applicationPreflight(ApplicationTarget target, String trackedId, LaunchOptions options,
+        String configName)
     {
         if (trackedId != null)
         {
@@ -79,7 +89,8 @@ final class ClientPreflight
         if (target.appManager() == null || target.resolved().application == null) { return null; }
         String error = runPreLaunchUpdateStep(target.project(), target.applicationId(),
             target.appManager(), options.updateBeforeLaunch());
-        return error == null ? null : ToolResult.error(error).toJson();
+        return error == null ? null
+            : RestartTermination.notLaunched(ToolResult.error(error).toJson(), options.terminated().state(), configName);
     }
 
     /**

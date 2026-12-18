@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.launch;
 
 import com.ditrix.edt.mcp.server.utils.LaunchSessionLookup;
 import com.ditrix.edt.mcp.server.utils.LaunchApplications;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 import org.eclipse.debug.core.ILaunchConfiguration;
@@ -113,7 +114,9 @@ final class NamedClientLaunch
     private static String launchNamedClient(NamedTarget target, LaunchOptions options)
     {
         String leaseId = target.delegateId();
+        String configName = target.config().getName();
         LaunchOperation operation = target.acquire(leaseId);
+        boolean dispatching = false;
         try
         {
             if (operation != null && operation.error() != null)
@@ -123,21 +126,31 @@ final class NamedClientLaunch
             String existing = existingNamedSession(target, options);
             if (existing != null) { return existing; }
             String preflight = ClientPreflight.runUpdatePreflight(target.attach(), options.updateBeforeLaunch(),
-                target.project(), target.applicationId());
+                target.project(), target.applicationId(), options.terminated().state(), configName);
             if (preflight != null) { return preflight; }
 
             // Every guard above must read the saved identity. Only dispatch uses the overrides.
             LaunchOverrides.Applied applied = options.prepared().applyTo(target.config(), target.attach());
-            if (applied.errorJson != null) { return applied.errorJson; }
+            if (applied.errorJson != null)
+            {
+                // An unsaved working copy: nothing was launched.
+                return RestartTermination.notLaunched(applied.errorJson, options.terminated().state(), configName);
+            }
             boolean watch = LaunchDialogReport.dialogWatchNeeded(options.updateBeforeLaunch(), target.attach(),
                 target.project(), target.applicationId());
             LaunchOperation dispatchOperation = operation;
             operation = null;
+            dispatching = true;
             return dispatchClient(dispatchOperation,
                 new LaunchJobs.Lease(target.project(), leaseId, () -> target.acquire(leaseId)),
                 applied.config, target.attach(), options, watch,
                 () -> ClientLaunchResult.buildLaunchSuccess(applied.config, target.typeId(), target.attach(),
                     target.project(), target.applicationId(), options.overrides(), options.prepared(), options.mode()));
+        }
+        catch (RuntimeException e)
+        {
+            Log.error("Unexpected error during launch by name", e); //$NON-NLS-1$
+            return unexpected(e, dispatching, options, configName);
         }
         finally
         {
@@ -161,6 +174,17 @@ final class NamedClientLaunch
     }
 
     /**
+     * The catch-all answer of a launch: once dispatch began EDT may have the launch, before it nothing was launched.
+     */
+    static String unexpected(Exception e, boolean dispatching, LaunchOptions options, String configName)
+    {
+        String error = ToolResult.error("Unexpected error: " + PlatformFailures.describe(e)).toJson(); //$NON-NLS-1$
+        RestartTermination.State restarted = options.terminated().state();
+        return dispatching ? RestartTermination.mayHaveLaunched(error, restarted, configName)
+            : RestartTermination.notLaunched(error, restarted, configName);
+    }
+
+    /**
      * Takes ownership of the operation. Window adjustment and response formatting run after release. A dispatch
      * that holds the caller until the client is up runs as a job under the same lease, re-taken by the job.
      */
@@ -181,16 +205,22 @@ final class NamedClientLaunch
     {
         // Attach neither updates the DB nor starts a server. Leave both modal matchers unarmed
         // so a concurrent launch's server cannot be cancelled or re-addressed.
+        AtomicBoolean handedOver = new AtomicBoolean();
         ClientWindowLaunch.Execution execution = ClientLaunchDispatch.startClientWindow(operation, () ->
             ClientWindowLaunch.start(config, options.windowRequest(), LaunchRequest.eclipseLaunchMode(options.mode()),
                 options.updateBeforeLaunch(), options.policy(), options.portPolicy(), options.prepared(),
                 windowConfig -> ClientLaunchDispatch.performLaunch(windowConfig, options.updateBeforeLaunch(),
-                    attach ? null : options.policy(), attach ? null : options.portPolicy(), LaunchRequest.eclipseLaunchMode(options.mode()))));
+                    attach ? null : options.policy(), attach ? null : options.portPolicy(),
+                    LaunchRequest.eclipseLaunchMode(options.mode()), () -> handedOver.set(true))));
         String error = execution.error();
         if (error != null)
         {
-            return ToolResult.error("Failed to launch " + options.mode() + " session: " //$NON-NLS-1$ //$NON-NLS-2$
+            String failed = ToolResult.error("Failed to launch " + options.mode() + " session: " //$NON-NLS-1$ //$NON-NLS-2$
                 + error).toJson();
+            RestartTermination.State restarted = options.terminated().state();
+            return execution.launchHandedOver() || handedOver.get()
+                ? RestartTermination.mayHaveLaunched(failed, restarted, config.getName())
+                : RestartTermination.notLaunched(failed, restarted, config.getName());
         }
         return execution.decorate(LaunchDialogReport.reportLaunchDialogs(success.get(), watchDialogs, EdtDialogs.getInstance()));
     }

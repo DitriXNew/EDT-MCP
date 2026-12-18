@@ -159,10 +159,21 @@ final class ClientLaunchDispatch
         ExternalInfobaseChangesPolicy policy, StandaloneServerPortConflictPolicy portPolicy,
         String launchMode)
     {
+        return performLaunch(config, autoConfirmUpdateDialog, policy, portPolicy, launchMode, () -> { });
+    }
+
+    /**
+     * Same launch, telling {@code handingOver} right before EDT gets it: an error answered before that call
+     * launched nothing.
+     */
+    static String performLaunch(ILaunchConfiguration config, boolean autoConfirmUpdateDialog,
+        ExternalInfobaseChangesPolicy policy, StandaloneServerPortConflictPolicy portPolicy,
+        String launchMode, Runnable handingOver)
+    {
         try (LaunchOperation operation = ClientLaunchJob.configuredLaunchOperation(config))
         {
             if (operation != null && operation.error() != null) { return operation.error(); }
-            return performLaunchLocked(config, autoConfirmUpdateDialog, policy, portPolicy, launchMode);
+            return performLaunchLocked(config, autoConfirmUpdateDialog, policy, portPolicy, launchMode, handingOver);
         }
     }
 
@@ -184,7 +195,7 @@ final class ClientLaunchDispatch
 
     private static String performLaunchLocked(ILaunchConfiguration config, boolean autoConfirmUpdateDialog,
         ExternalInfobaseChangesPolicy policy, StandaloneServerPortConflictPolicy portPolicy,
-        String launchMode)
+        String launchMode, Runnable handingOver)
     {
         // Workbench-aware probe: never creates a display. It
         // decides Job-vs-headless ONLY: with a live workbench the launch is
@@ -216,6 +227,7 @@ final class ClientLaunchDispatch
                 }
             };
             job.setPriority(Job.INTERACTIVE);
+            handingOver.run();
             McpJobs.schedule(job);
             return null;
         }
@@ -243,8 +255,11 @@ final class ClientLaunchDispatch
         try
         {
             SavedAttachBinding.dispatchWithAttachBinding(config, ProjectStateChecker::checkoutReloadErrorOrNull,
-                SavedAttachBinding::validateSavedAttachBinding,
-                () -> StartingClientLaunch.recordFinishedLaunch(StandaloneServerStateRecovery.launchWithRecovery(config, launchMode, null)));
+                SavedAttachBinding::validateSavedAttachBinding, () -> {
+                    handingOver.run();
+                    StartingClientLaunch.recordFinishedLaunch(
+                        StandaloneServerStateRecovery.launchWithRecovery(config, launchMode, null));
+                });
             return null;
         }
         catch (AttachRefusal e)

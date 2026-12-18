@@ -38,6 +38,7 @@ final class IsolatedClientDispatch
         IsolatedClientLauncher.OwnedClient owner = null;
         OwnedClientProcess process = null;
         ILaunch launch = null;
+        boolean handedOver = false;
         var manager = LaunchConfigUtils.getLaunchManager();
         try
         {
@@ -50,6 +51,8 @@ final class IsolatedClientDispatch
             }
             launch = ownedLaunch(config, mode, monitoring);
             DebugSessionRegistry.get().ensureListenerRegistered();
+            // From here EDT holds the launch and the preparation may update the infobase.
+            handedOver = true;
             manager.addLaunch(launch);
             InfobaseAuthDialogSuppressor.markActivityStart();
             EdtClientCommand.Command command;
@@ -69,7 +72,7 @@ final class IsolatedClientDispatch
         {
             if (e instanceof InterruptedException) { Thread.currentThread().interrupt(); }
             String reason = "Could not launch the isolated client: " + message(e);
-            return error(cleanup(reason, process, owner, launch, manager));
+            return new Execution(cleanup(reason, process, owner, launch, manager), Map.of(), handedOver);
         }
     }
 
