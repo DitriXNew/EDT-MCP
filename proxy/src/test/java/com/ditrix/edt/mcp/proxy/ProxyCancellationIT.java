@@ -231,6 +231,43 @@ public class ProxyCancellationIT extends ProxyRoutingIT.TwoEdts
     }
 
     @Test
+    public void aSessionReclaimedAsIdleHasItsBackendSessionDeletedAndALiveOneKeepsItsOwn() throws Exception
+    {
+        McpTestClient idle = connect();
+        assertEquals(200, idle.send(echoCall(1, PROJECT_A)).statusCode());
+        String idleOnA = backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).get(0);
+        proxy.sessionClockAhead.set(Duration.ofHours(2).toNanos());
+        McpTestClient live = connect();
+        assertEquals(200, live.send(echoCall(1, PROJECT_A)).statusCode());
+        String liveOnA = backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).get(1);
+        fillTheSessionCap();
+
+        try (FakeBackend.RequestGate held = backendA.holdDeletes())
+        {
+            long started = System.nanoTime();
+            connect();
+            assertTrue("the admission that reclaims does not wait for an EDT that holds the DELETE", //$NON-NLS-1$
+                Duration.ofNanos(System.nanoTime() - started).toMillis() < Backend.DELETE_ATTEMPT_MILLIS / 2);
+            assertTrue("the DELETE is under way", held.entered.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
+        }
+
+        Poller.waitUntil("backend A gets the DELETE of the reclaimed client's session", //$NON-NLS-1$
+            () -> backendA.deletedSessions().contains(idleOnA));
+        assertFalse("a live client's backend session is kept", backendA.deletedSessions().contains(liveOnA)); //$NON-NLS-1$
+        assertEquals("the live client keeps its backend session", 200, live.send(echoCall(2, PROJECT_A)).statusCode()); //$NON-NLS-1$
+        assertEquals(liveOnA, backendA.toolCallSessions(FakeBackend.TOOL_ECHO_PORT).get(2));
+    }
+
+    /** Opens sessions until the proxy holds as many as it admits; they are not idle. */
+    private void fillTheSessionCap()
+    {
+        while (proxy.activeSessions() < SessionManager.MAX_SESSIONS)
+        {
+            proxy.sessions().create();
+        }
+    }
+
+    @Test
     public void closesPastTheirLaneAreAnsweredWithoutWaitingAndTheirEdtStillGetsTheDelete() throws Exception
     {
         List<McpTestClient> clients = new java.util.ArrayList<>();

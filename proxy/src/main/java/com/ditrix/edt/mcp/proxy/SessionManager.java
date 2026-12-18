@@ -6,10 +6,16 @@
 
 package com.ditrix.edt.mcp.proxy;
 
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.HashMap;
+import java.util.function.BiConsumer;
 import java.util.function.LongSupplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import java.time.Duration;
 
 /**
@@ -27,10 +33,13 @@ import java.time.Duration;
  * must be per session rather than per server.</p>
  *
  * <p>Admission and activity updates share a monitor. At capacity, reclaim sessions idle
- * for an hour before refusing a new connection. No sweep is needed below capacity.</p>
+ * for an hour before refusing a new connection, and tell {@link #onReclaim} of each one outside the monitor.
+ * No sweep is needed below capacity.</p>
  */
 public final class SessionManager
 {
+    private static final Logger LOG = Logger.getLogger(SessionManager.class.getName());
+
     /** Hard cap on concurrently open sessions; {@link #create()} returns {@code null} past it. */
     static final int MAX_SESSIONS = 10_000;
 
@@ -40,6 +49,11 @@ public final class SessionManager
     private static final long IDLE = Duration.ofHours(1).toNanos();
 
     private record Session(boolean structured, DeliveryMode mode, long touched) {}
+
+    /** Told of each session reclaimed as idle: its id and endpoint. */
+    private volatile BiConsumer<String, DeliveryMode> reclaimed = (id, mode) -> {
+        // nobody holds anything for it
+    };
 
     /** What a {@code DELETE} found for its session id. */
     enum Closure
@@ -60,6 +74,17 @@ public final class SessionManager
     SessionManager(LongSupplier clock)
     {
         this.clock = clock;
+    }
+
+    /**
+     * Sets who ends what the proxy holds for a session reclaimed as idle. It is called on the admitting thread,
+     * outside this manager's monitor, and must not block; what it throws is logged.
+     *
+     * @param listener told of each reclaimed session's id and endpoint
+     */
+    void onReclaim(BiConsumer<String, DeliveryMode> listener)
+    {
+        reclaimed = listener;
     }
 
     /**
@@ -94,12 +119,41 @@ public final class SessionManager
      * @return the freshly issued random UUID session id, or {@code null} when the session cap
      *         ({@value #MAX_SESSIONS}) has been reached
      */
-    synchronized String create(boolean allowsStructuredContent, DeliveryMode mode)
+    String create(boolean allowsStructuredContent, DeliveryMode mode)
+    {
+        List<Map.Entry<String, DeliveryMode>> idle = new ArrayList<>();
+        String sessionId = admit(allowsStructuredContent, mode, idle);
+        BiConsumer<String, DeliveryMode> listener = reclaimed;
+        for (Map.Entry<String, DeliveryMode> session : idle)
+        {
+            try
+            {
+                listener.accept(session.getKey(), session.getValue());
+            }
+            catch (RuntimeException e)
+            {
+                LOG.log(Level.WARNING, "Could not close the backend sessions of a client session reclaimed as idle", e); //$NON-NLS-1$
+            }
+        }
+        return sessionId;
+    }
+
+    /** Admits a session under the monitor, collecting the idle ones reclaimed to make room. */
+    private synchronized String admit(boolean allowsStructuredContent, DeliveryMode mode,
+        List<Map.Entry<String, DeliveryMode>> idle)
     {
         long now = clock.getAsLong();
         if (sessions.size() >= MAX_SESSIONS)
         {
-            sessions.values().removeIf(session -> now - session.touched() >= IDLE);
+            for (Iterator<Map.Entry<String, Session>> it = sessions.entrySet().iterator(); it.hasNext();)
+            {
+                Map.Entry<String, Session> session = it.next();
+                if (now - session.getValue().touched() >= IDLE)
+                {
+                    it.remove();
+                    idle.add(Map.entry(session.getKey(), session.getValue().mode()));
+                }
+            }
         }
         if (sessions.size() >= MAX_SESSIONS)
         {

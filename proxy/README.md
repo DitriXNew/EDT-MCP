@@ -270,7 +270,8 @@ Two further limits guard against resource exhaustion regardless of the bind addr
   moment, and rewriting it for a client that opted out of `structuredContent` a few times that);
   what happens to one larger is said under "Other MCP methods" below.
 - **Session cap** - the proxy tracks at most 10,000 concurrently open client sessions;
-  at capacity it reclaims sessions idle for an hour. If still full,
+  at capacity it reclaims sessions idle for an hour and closes their backend sessions as a
+  `DELETE /mcp` would, without waiting for any EDT. If still full,
   `initialize` past that cap is refused with a JSON-RPC error asking idle sessions to be closed
   (`DELETE /mcp`) first.
 - **Admin endpoint checks the immediate TCP peer** - `POST /admin/shutdown` (the `stop`

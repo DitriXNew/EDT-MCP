@@ -45,6 +45,44 @@ public class SessionManagerTest
     }
 
     @Test
+    public void aReclaimedSessionIsReportedOutsideTheMonitorAndAFailingListenerDoesNotFailAdmission()
+        throws Exception
+    {
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+        SessionManager sessions = new SessionManager(clock::get);
+        String idle = sessions.create(true, DeliveryMode.PLAIN_TEXT);
+        while (sessions.activeCount() < SessionManager.MAX_SESSIONS)
+        {
+            sessions.create();
+        }
+        clock.set(java.time.Duration.ofHours(1).toNanos());
+        java.util.List<String> reported = new java.util.ArrayList<>();
+        sessions.onReclaim((id, mode) -> {
+            reported.add(id + " " + mode); //$NON-NLS-1$
+            if (!id.equals(idle))
+            {
+                return;
+            }
+            // Another thread can use the manager meanwhile: the listener does not hold its monitor.
+            java.util.concurrent.CompletableFuture<Integer> other =
+                java.util.concurrent.CompletableFuture.supplyAsync(sessions::activeCount);
+            try
+            {
+                other.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            catch (Exception e)
+            {
+                throw new IllegalStateException(e);
+            }
+            throw new IllegalStateException("an EDT failed"); //$NON-NLS-1$
+        });
+
+        org.junit.Assert.assertNotNull("admitted although the listener failed", sessions.create()); //$NON-NLS-1$
+        org.junit.Assert.assertEquals(SessionManager.MAX_SESSIONS, reported.size());
+        org.junit.Assert.assertTrue(reported.contains(idle + " " + DeliveryMode.PLAIN_TEXT)); //$NON-NLS-1$
+    }
+
+    @Test
     public void testCreateIssuesAValidSession()
     {
         SessionManager sessions = new SessionManager();

@@ -499,6 +499,8 @@ public class ProxyRoutingIT
         private final McpProxyHandler handler;
         private final ProxyServer server;
         private final SessionManager sessions;
+        /** How far the clock of the proxy's client sessions is moved ahead, in nanoseconds. */
+        final java.util.concurrent.atomic.AtomicLong sessionClockAhead = new java.util.concurrent.atomic.AtomicLong();
 
         /**
          * Builds the proxy bound to an ephemeral port, scanning exactly the given range.
@@ -527,7 +529,7 @@ public class ProxyRoutingIT
         {
             this.config = config;
             registry = new BackendRegistry(config);
-            sessions = new SessionManager();
+            sessions = new SessionManager(() -> System.nanoTime() + sessionClockAhead.get());
             handler = new McpProxyHandler(config, registry, sessions);
             server = new ProxyServer(config, registry, handler);
         }

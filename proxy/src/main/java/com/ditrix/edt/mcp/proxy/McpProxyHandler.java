@@ -213,6 +213,7 @@ public final class McpProxyHandler implements HttpHandler
     {
         this.registry = registry;
         this.sessions = sessions;
+        sessions.onReclaim(this::closeReclaimed);
         this.router = new ProjectRouter(registry);
         this.authentication = new BearerAuthentication(cfg.credentials.clientToken());
         RouterTools.configure(cfg);
@@ -392,20 +393,40 @@ public final class McpProxyHandler implements HttpHandler
         // already gone cannot skip it.
         if (sessionId != null && closure != SessionManager.Closure.OTHER_ENDPOINT)
         {
-            // Cancellations that waited for a call of this session wait for nothing now.
-            forwarded.forget(sessionId);
-            // Every backend the registry knows, not only the live ones: a backend a scan missed for a moment
-            // keeps its client sessions until it is closed here.
-            List<CompletableFuture<Void>> deletes = new ArrayList<>();
-            for (Backend backend : registry.known())
-            {
-                // An id open nowhere, such as one reclaimed as idle, may still hold backend sessions on either endpoint.
-                deletes.add(closure == SessionManager.Closure.CLOSED ? backend.closeClientSession(sessionId, mode)
-                    : backend.closeClientSession(sessionId));
-            }
-            awaitDeletes(deletes);
+            // An id open nowhere may still hold backend sessions on either endpoint.
+            awaitDeletes(closeBackendSessions(sessionId, closure == SessionManager.Closure.CLOSED ? mode : null));
         }
         sendPlain(exchange, 200, ""); //$NON-NLS-1$
+    }
+
+    /**
+     * Ends what the proxy holds for a closed client session: the cancellations that waited for its calls, and its
+     * backend session on every EDT, each DELETE sent at once without waiting ({@link Backend#closeClientSession}).
+     *
+     * @param sessionId the client's proxy session id
+     * @param mode the endpoint it was open on, or {@code null} for both
+     * @return one future per EDT, completing when that EDT has the DELETE
+     */
+    private List<CompletableFuture<Void>> closeBackendSessions(String sessionId, DeliveryMode mode)
+    {
+        forwarded.forget(sessionId);
+        // Every backend the registry knows, not only the live ones: a backend a scan missed for a moment
+        // keeps its client sessions until it is closed here.
+        List<CompletableFuture<Void>> deletes = new ArrayList<>();
+        for (Backend backend : registry.known())
+        {
+            deletes.add(mode != null ? backend.closeClientSession(sessionId, mode) : backend.closeClientSession(sessionId));
+        }
+        return deletes;
+    }
+
+    /**
+     * Closes the backend sessions of a client session reclaimed as idle, as its {@code DELETE} would, without waiting
+     * for any EDT: the admission that reclaimed it must not wait on a slow one.
+     */
+    private void closeReclaimed(String sessionId, DeliveryMode mode)
+    {
+        closeBackendSessions(sessionId, mode);
     }
 
     /**
