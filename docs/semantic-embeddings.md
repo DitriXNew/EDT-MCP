@@ -127,7 +127,7 @@ fallback keeps the fp16 index, while moving between a CPU-only and a GPU machine
 | --- | --- |
 | `EDT_MCP_SEMANTIC_PROVIDER` | `builtin`; use `openai` for an embeddings server, `none` for keyword only |
 | `EDT_MCP_SEMANTIC_SIDECAR_DIR` | Self-provided directory containing the executable and adjacent runtime files; overrides downloads |
-| `EDT_MCP_SEMANTIC_SIDECAR_MIRROR` | Base URL of the pinned release semantic-sidecar-rcore-0.1.0 |
+| `EDT_MCP_SEMANTIC_SIDECAR_MIRROR` | Base URL of the pinned release semantic-sidecar-rcore-0.1.1 |
 | `EDT_MCP_SEMANTIC_DEVICE` | `auto` (default), `cpu`, or `gpu` (Windows only) |
 | `EDT_MCP_SEMANTIC_GPU_BATCH` | 16, integer 1–32; document micro-batch on DirectML |
 | `EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE` | 80, integer 0–100; the Semantic search view hides dense matches below this % of the best (0 hides nothing) |
@@ -224,7 +224,7 @@ source by `semantic_index action=status`.
 | `EDT_MCP_SEMANTIC_INTRA_THREADS` | `-Dedt.mcp.semantic.intraThreads` | min(2, logical cores) |
 | `EDT_MCP_SEMANTIC_IDLE_MINUTES` | `-Dedt.mcp.semantic.idleMinutes` | 10 |
 | `EDT_MCP_SEMANTIC_SIDECAR_DIR` | `-Dedt.mcp.semantic.sidecarDir` | Self-provided sidecar directory, otherwise pinned download |
-| `EDT_MCP_SEMANTIC_SIDECAR_MIRROR` | `-Dedt.mcp.semantic.sidecarMirror` | Pinned sidecar release URL (semantic-sidecar-rcore-0.1.0) |
+| `EDT_MCP_SEMANTIC_SIDECAR_MIRROR` | `-Dedt.mcp.semantic.sidecarMirror` | Pinned sidecar release URL (semantic-sidecar-rcore-0.1.1) |
 | `EDT_MCP_SEMANTIC_DEVICE` | `-Dedt.mcp.semantic.device` | `auto`; `cpu` or `gpu` (Windows only) |
 | `EDT_MCP_SEMANTIC_GPU_BATCH` | `-Dedt.mcp.semantic.gpuBatch` | 16 (1–32); DirectML document micro-batch |
 | `EDT_MCP_SEMANTIC_MIN_RELATIVE_SCORE` | `-Dedt.mcp.semantic.minRelativeScore` | 80 (0–100); the Semantic search view hides dense matches below this % of the best |
@@ -312,7 +312,7 @@ The built-in provider reports a keyword-only fallback if the sidecar or model is
 The plugin and product p2 repository contain no native payload. The sidecar
 is an independent versioned GitHub release, installed to
 `<user>/.edt-mcp/sidecar/<version>/<os>-x86_64/` (`win32` or `linux`).
-The pinned release is `semantic-sidecar-rcore-0.1.0`; a build whose pins are
+The pinned release is `semantic-sidecar-rcore-0.1.1`; a build whose pins are
 missing reports "Sidecar release not yet published" (use a self-provided
 directory then). Both managed assets use pinned sizes and SHA-256,
 resumable downloads and verified, atomic extraction (no symlinks or traversal).
