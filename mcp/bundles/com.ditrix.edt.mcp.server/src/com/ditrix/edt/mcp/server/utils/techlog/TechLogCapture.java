@@ -140,7 +140,7 @@ public final class TechLogCapture
             + "\n\n" + TechLogAnalysis.header(index);
     }
 
-    public synchronized String stop(Supplier<String> refusal) throws Exception
+    public synchronized String stop(Supplier<String> refusal) throws Exception // NOSONAR passes on IOException, ParserConfigurationException and SAXException
     {
         JsonObject orphan = null;
         if (!Files.exists(files.state()))

@@ -77,19 +77,19 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     private final FolderCorpus.Opener folderOpener;
     private final Path root;
     static final String WORKSPACE = ":workspace:";
-    private final SemanticSettings settings;
+    private final SemanticSettings startupSettings;
     private final AtomicReference<java.util.function.Supplier<SemanticSettings>> currentSettings = new AtomicReference<>();
     private final ThreadLocal<SemanticSettings> settingsSnapshot = new ThreadLocal<>();
     void currentSettings(java.util.function.Supplier<SemanticSettings> supplier) { currentSettings.set(supplier); }
     /** True when {@code next} binds other startup values than this running service did. */
-    boolean needsRestart(SemanticSettings next) { return !settings.startupBound().equals(next.startupBound()); }
+    boolean needsRestart(SemanticSettings next) { return !startupSettings.startupBound().equals(next.startupBound()); }
     private SemanticSettings effectiveSettings() {
         var run = settingsSnapshot.get();
         return run != null ? run : readCurrentSettings();
     }
     private SemanticSettings readCurrentSettings() {
         var supplier = currentSettings.get();
-        return supplier == null ? settings : supplier.get();
+        return supplier == null ? startupSettings : supplier.get();
     }
     private <T> T withCurrentSettings(java.util.function.Supplier<T> read) {
         var previous = settingsSnapshot.get();
@@ -167,7 +167,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     void changed(Set<String> projects) { changed(projects, Set.of()); }
 
     synchronized void changed(Set<String> projects, Set<Path> files) {
-        if (draining || !settings.enabled()) { return; }
+        if (draining || !startupSettings.enabled()) { return; }
         changedProjects.addAll(projects);
         files.forEach(file -> changedFolderFiles.add(file.toAbsolutePath().normalize()));
         // A refresh already waiting for EDT picks this change up; restarting its debounce would extend the bound.
@@ -251,7 +251,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         unavailable = new PhaseProgress(providerReason.isBlank() ? "Warming up" : providerReason, null, null, null);
         this.host = host;
         this.root = root;
-        this.settings = settings;
+        this.startupSettings = settings;
         KeywordIndex.cleanLegacy(root, WORKSPACE);
         try { jobSource = host.registerJobSource(this); }
         catch (RuntimeException e) { if (vectors != null) { vectors.provider.close(); } executor.shutdown(); throw e; }
@@ -282,7 +282,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 
     private Submission request(boolean clear, boolean force, boolean download)
     {
-        if (!settings.enabled()) { throw new IllegalStateException("Semantic search disabled by EDT_MCP_SEMANTIC_ENABLED"); }
+        if (!startupSettings.enabled()) { throw new IllegalStateException("Semantic search disabled by EDT_MCP_SEMANTIC_ENABLED"); }
         List<String> projectNames = clear ? List.of() : host.workspaceProjects();
         synchronized (this) {
             paused.remove(WORKSPACE);
@@ -360,7 +360,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 }
             }
             if (job.stopping()) { result = State.CANCELLED; message = job.stopReason; return; }
-            try (var lease = host.acquireLease(settings.maximumRun(),
+            try (var lease = host.acquireLease(startupSettings.maximumRun(),
                 () -> job.stop("Maximum run time reached; resume with semantic_index action=start"))) {
                 if (!job.stopping()) {
                     var index = index(job.base);
@@ -1192,7 +1192,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
     }
     private boolean remoteCapExceeded(RemotePending remote, Job job) {
-        if (job.vectorError != null || remote.dirty <= settings.remoteDirtyCap()) { return false; }
+        if (job.vectorError != null || remote.dirty <= startupSettings.remoteDirtyCap()) { return false; }
         synchronized (this) { paused.add(job.base); }
         job.stop("Remote embedding paused: " + remote.dirty + " dirty documents (approximately "
             + Math.round(remote.chars / 3.0) + " tokens); confirm with semantic_index action=start");
@@ -1200,8 +1200,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     }
 
     private void countRemoteDirty(RemotePending remote, List<IndexedDocument> pending, Job job) {
-        for (int start = 0; start < pending.size() && job.vectorError == null; start += settings.embeddingBatchSize()) {
-            var batch = pending.subList(start, Math.min(start + settings.embeddingBatchSize(), pending.size()));
+        for (int start = 0; start < pending.size() && job.vectorError == null; start += startupSettings.embeddingBatchSize()) {
+            var batch = pending.subList(start, Math.min(start + startupSettings.embeddingBatchSize(), pending.size()));
             try {
                 var texts = batch.stream().filter(method -> job.matchingPrior(method) == null)
                     .map(IndexedDocument::embedText).toList();
@@ -1248,7 +1248,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     }
 
     // A provider that embeds several batches concurrently receives them in one call.
-    private int vectorChunk() { return settings.embeddingBatchSize() * (vectors == null ? 1 : vectors.provider.bulkFanOut()); }
+    private int vectorChunk() { return startupSettings.embeddingBatchSize() * (vectors == null ? 1 : vectors.provider.bulkFanOut()); }
 
     private boolean flush(KeywordIndex.Build build, List<IndexedDocument> pending, Map<String, String> manifest, Job job, int processed)
         throws IOException
@@ -1649,7 +1649,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         && sourceCount(manifest.data(), source, INDEXED) > 0) { searchableSource = true; }
                 }
             }
-            if (settings.enabled() && searchableSource && manifest != null && vectors != null &&
+            if (startupSettings.enabled() && searchableSource && manifest != null && vectors != null &&
                 manifest.data().containsKey(VECTOR_IDENTITY) &&
                 HALF_16.equals(manifest.data().get(VECTOR_STORAGE)) &&
                 Long.parseLong(manifest.data().getOrDefault(VECTOR_COUNT, "0")) > 0) {
@@ -1696,7 +1696,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 }
             }
             synchronized (ioLock) {
-                if (settings.enabled()) {
+                if (startupSettings.enabled()) {
                     var snapshot = index.searchSnapshot(request, request.projects(), queryVector, hybrid,
                         manifest == null ? null : manifest.data().get(GENERATION), selected, expectedFolders);
                     if (snapshot.generationChanged()) {
@@ -1916,7 +1916,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 + "; requested route " + (request.hybrid() && java.util.Arrays.asList(codeScript.split(",")).contains(script) ? "hybrid" : "dense");
         }
         String message;
-        if (settings.enabled()) {
+        if (startupSettings.enabled()) {
             message = mode + ". "
                 + (refreshing ? "Automatic refresh in progress; published generation remains available. " : "")
                 + (running && request == null ? job.liveVectorCoverage() : "")
@@ -1926,14 +1926,14 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         } else {
             message = "Semantic search disabled by EDT_MCP_SEMANTIC_ENABLED.";
         }
-        String providerStatus = vectors != null ? vectors.provider.status() : settings.providerKind();
-        if (vectors == null && "builtin".equals(settings.providerKind())) {
+        String providerStatus = vectors != null ? vectors.provider.status() : startupSettings.providerKind();
+        if (vectors == null && "builtin".equals(startupSettings.providerKind())) {
             providerStatus = "builtin; model " + ProviderDescriptor.USER2.model() + "; revision " + ModelStore.REVISION
                 + "; fingerprint not loaded";
         }
         message += " Provider: " + providerStatus + ".";
-        if (request == null) { message += " " + settings.status() + "."; }
-        if (!settings.problems().isEmpty()) { message += " Settings: " + String.join("; ", settings.problems()); }
+        if (request == null) { message += " " + startupSettings.status() + "."; }
+        if (!startupSettings.problems().isEmpty()) { message += " Settings: " + String.join("; ", startupSettings.problems()); }
         PhaseProgress keyword = running ? job.phase() : idlePhase(readiness);
         if (refreshing && stopReason == null) {
             keyword = new PhaseProgress("Automatic refresh: " + keyword.state(), keyword.documentsPerSecond(),
@@ -1954,7 +1954,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
 
     /** The readiness when no job is indexing: stopped when disabled, ready when current, else not indexed or stopped. */
     private Readiness idleReadiness(boolean complete, List<String> changedSettings, boolean loading, KeywordIndex.Manifest manifest, Job job) {
-        if (!settings.enabled()) { return Readiness.stopped; }
+        if (!startupSettings.enabled()) { return Readiness.stopped; }
         if (complete && changedSettings.isEmpty() && !loading) { return Readiness.ready; }
         return manifest == null && (job == null || !job.modified) ? Readiness.notIndexed : Readiness.stopped;
     }
@@ -2037,7 +2037,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         Long indexedAt = null;
         try { if (data.containsKey(INDEXED_AT)) { indexedAt = Long.valueOf(data.get(INDEXED_AT)); } }
         catch (NumberFormatException e) { /* An unreadable time reads as unknown. */ }
-        if (!settings.enabled()) { return new Freshness(FreshnessState.disabled, indexedAt, null, false, null, List.of()); }
+        if (!startupSettings.enabled()) { return new Freshness(FreshnessState.disabled, indexedAt, null, false, null, List.of()); }
         if (running) {
             Job queuedNext = job.followUp.get();
             Job queued = queuedNext == null || queuedNext.stopping() ? null : queuedNext;

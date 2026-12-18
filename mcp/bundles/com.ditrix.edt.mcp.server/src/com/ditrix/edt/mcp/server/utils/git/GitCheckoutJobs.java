@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.UnaryOperator;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -205,7 +206,7 @@ public final class GitCheckoutJobs
      * @return the answer
      */
     public static String run(BackgroundJobAdmission admission, Call call, String refreshing, int waitSeconds,
-        Work work, java.util.function.Function<String, String> notQueued)
+        Work work, UnaryOperator<String> notQueued)
     {
         AtomicReference<String> stage = new AtomicReference<>(call.accepted());
         BackgroundJobAdmission.Submission submission;
@@ -235,14 +236,14 @@ public final class GitCheckoutJobs
      * @param notQueued the answer when the registry refuses the job, given why (as {@link #run} takes it)
      * @return the refusal, or {@code null} when no job holds the project
      */
-    public static String activeJobRefusal(String projectName, java.util.function.Function<String, String> notQueued)
+    public static String activeJobRefusal(String projectName, UnaryOperator<String> notQueued)
     {
         return activeJobRefusal(BackgroundJobs.shared(), projectName, notQueued);
     }
 
-    /** {@link #activeJobRefusal(String, java.util.function.Function)} over a given registry; package-visible for tests. */
+    /** {@link #activeJobRefusal(String, UnaryOperator)} over a given registry; package-visible for tests. */
     static String activeJobRefusal(BackgroundJobs jobs, String projectName,
-        java.util.function.Function<String, String> notQueued)
+        UnaryOperator<String> notQueued)
     {
         JobSnapshot active = BackgroundJobAdmission.activeProjectJob(jobs, projectName);
         return active == null ? null : notQueued.apply(activeJobReason(projectName, active.getId()));

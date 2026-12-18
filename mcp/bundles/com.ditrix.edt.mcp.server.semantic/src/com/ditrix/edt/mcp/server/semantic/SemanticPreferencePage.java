@@ -45,8 +45,8 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     static final String DOCUMENTATION_URL = "https://github.com/DitriXNew/EDT-MCP/blob/master/docs/semantic-search.md";
 
     private final Map<String, Text> fields = new LinkedHashMap<>();
-    private Button builtin, openai, none, local;
-    private Combo scope, device;
+    private Button builtinRadio, openaiRadio, none, local;
+    private Combo scopeCombo, device;
     private Text key;
     private Label cache, warningLabel; // NOSONAR widgets updated later by refresh and refreshWarnings
     Label gpu;
@@ -112,15 +112,15 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         tab(text("generalTab"), generalPage).setToolTipText(text("generalTabTip"));
         tabs.setSelection(0);
         var provider = group(generalPage, "provider");
-        builtin = radio(provider, BUILTIN); builtin.setEnabled(problem.isEmpty());
-        openai = radio(provider, OPENAI); none = radio(provider, "none");
+        builtinRadio = radio(provider, BUILTIN); builtinRadio.setEnabled(problem.isEmpty());
+        openaiRadio = radio(provider, OPENAI); none = radio(provider, "none");
         if (!problem.isEmpty()) { new Label(provider, SWT.WRAP).setText(problem); }
         switch (settings.providerKind()) {
-            case OPENAI -> openai.setSelection(true);
+            case OPENAI -> openaiRadio.setSelection(true);
             case "none" -> none.setSelection(true);
-            default -> builtin.setSelection(true);
+            default -> builtinRadio.setSelection(true);
         }
-        for (var radio : List.of(builtin, openai, none)) { radio.addListener(SWT.Selection, e -> updateZones()); }
+        for (var radio : List.of(builtinRadio, openaiRadio, none)) { radio.addListener(SWT.Selection, e -> updateZones()); }
         builtinGroup = section(tabs, "builtinGroup");
         builtinGroup.setVisible(false);
         tip(new Label(builtinGroup, SWT.NONE), DEVICE).setText(text(DEVICE));
@@ -169,10 +169,10 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         }
         var indexing = section(generalPage, "indexingGroup");
         tip(new Label(indexing, SWT.NONE), SCOPE).setText(text(SCOPE));
-        scope = new Combo(indexing, SWT.READ_ONLY);
-        tip(scope, SCOPE);
-        scope.setItems(new String[] { text("scopeDefault"), text("scopeExported"), text("scopeAll") });
-        scope.select(Math.max(0, List.of(SemanticSettings.SCOPE_DEFAULT, "exported", "all")
+        scopeCombo = new Combo(indexing, SWT.READ_ONLY);
+        tip(scopeCombo, SCOPE);
+        scopeCombo.setItems(new String[] { text("scopeDefault"), text("scopeExported"), text("scopeAll") });
+        scopeCombo.select(Math.max(0, List.of(SemanticSettings.SCOPE_DEFAULT, "exported", "all")
             .indexOf(effective.getOrDefault(SemanticPreferences.PREFIX + SCOPES, SemanticSettings.SCOPE_DEFAULT))));
         field(indexing, DOC_DIRS, "", values, true);
         field(indexing, TEST_DIRS, "", values, true);
@@ -183,7 +183,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         rules.setText(text("folderRules"));
         // Say at once, before Apply, that an edited scope or folder list needs an indexing pass.
         indexingBaseline = indexingInput();
-        scope.addListener(SWT.Selection, e -> indexingEdited());
+        scopeCombo.addListener(SWT.Selection, e -> indexingEdited());
         fields.get(DOC_DIRS).addModifyListener(e -> indexingEdited());
         fields.get(TEST_DIRS).addModifyListener(e -> indexingEdited());
         var search = section(generalPage, "searchGroup");
@@ -222,7 +222,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         }
     }
     private String indexingInput() {
-        return scope.getSelectionIndex() + "|" + folders(DOC_DIRS) + "|" + folders(TEST_DIRS);
+        return scopeCombo.getSelectionIndex() + "|" + folders(DOC_DIRS) + "|" + folders(TEST_DIRS);
     }
     private String folders(String id) {
         return String.join(java.io.File.pathSeparator, fields.get(id).getText().lines().map(String::strip).filter(v -> !v.isEmpty()).toList());
@@ -317,13 +317,13 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     }
     // Only the selected provider's zone is editable; dormant values are still kept and saved.
     private void updateZones() {
-        engineTab = toggle(engineTab, builtin.getSelection(), "builtinGroup", builtinGroup);
-        connectionTab = toggle(connectionTab, openai.getSelection(), "openaiGroup", openaiGroup);
+        engineTab = toggle(engineTab, builtinRadio.getSelection(), "builtinGroup", builtinGroup);
+        connectionTab = toggle(connectionTab, openaiRadio.getSelection(), "openaiGroup", openaiGroup);
         for (var child : builtinGroup.getChildren()) {
-            child.setEnabled(builtin.getSelection() && (child != fields.get(MODEL_DIR) || local.getSelection()));
+            child.setEnabled(builtinRadio.getSelection() && (child != fields.get(MODEL_DIR) || local.getSelection()));
         }
         for (var child : openaiGroup.getChildren()) {
-            child.setEnabled(openai.getSelection() && (child != key || originalKey != null));
+            child.setEnabled(openaiRadio.getSelection() && (child != key || originalKey != null));
         }
     }
     private CTabItem toggle(CTabItem item, boolean show, String label, Composite control) {
@@ -479,11 +479,11 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         });
     }
     @Override protected void performDefaults() {
-        if (root == null || builtin == null) { return; }
+        if (root == null || builtinRadio == null) { return; }
         stored = Map.of();
         inherited = SemanticSettings.from(env);
-        builtin.setSelection(inherited.providerKind().equals(BUILTIN));
-        openai.setSelection(inherited.providerKind().equals(OPENAI));
+        builtinRadio.setSelection(inherited.providerKind().equals(BUILTIN));
+        openaiRadio.setSelection(inherited.providerKind().equals(OPENAI));
         none.setSelection(inherited.providerKind().equals("none"));
         fields.forEach((id, field) -> {
             field.setText("");
@@ -495,7 +495,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         local.setSelection(inherited.environment().containsKey(SemanticPreferences.PREFIX + MODEL_DIR));
         updateZones();
         device.select(List.of("auto", "cpu", "gpu").indexOf(inherited.device()));
-        scope.select(inherited.scope().ordinal());
+        scopeCombo.select(inherited.scope().ordinal());
         indexingEdited();
         setErrorMessage(null);
         refreshWarnings(inherited);
@@ -503,7 +503,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     }
     /** The provider kind the radio buttons select. */
     private String selectedProvider() {
-        if (openai.getSelection()) { return OPENAI; }
+        if (openaiRadio.getSelection()) { return OPENAI; }
         return none.getSelection() ? "none" : BUILTIN;
     }
     private void rememberChoice(Map<String, String> values, String id, String value, String fallback) {
@@ -525,7 +525,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         else if (!values.containsKey(MODEL_DIR) && !inherited.environment().containsKey(SemanticPreferences.PREFIX + MODEL_DIR)) { setErrorMessage(text("folderRequired")); return false; }
         rememberChoice(values, PROVIDER, selectedProvider(), inherited.providerKind());
         rememberChoice(values, DEVICE, device.getText(), inherited.device());
-        rememberChoice(values, SCOPES, List.of(SemanticSettings.SCOPE_DEFAULT, "exported", "all").get(scope.getSelectionIndex()),
+        rememberChoice(values, SCOPES, List.of(SemanticSettings.SCOPE_DEFAULT, "exported", "all").get(scopeCombo.getSelectionIndex()),
             inherited.scope().name().toLowerCase(Locale.ROOT));
         var prefixed = new HashMap<String, String>();
         values.forEach((id, value) -> prefixed.put(SemanticPreferences.PREFIX + id, value));

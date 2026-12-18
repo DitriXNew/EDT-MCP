@@ -2,9 +2,12 @@
 // Copyright (C) 2025-2026 DitriX
 package com.ditrix.edt.mcp.server.utils.techlog;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class TechLogSql
@@ -16,12 +19,18 @@ final class TechLogSql
      * scanned by {@link #quotedEnd}: as a regex, {@code '(?:''|\\.|[^'\\])*'} recurses once per
      * character in java.util.regex and threw StackOverflowError on a literal of about two thousand
      * characters, which a real statement or exception text easily carries.
+     * <p>
+     * The parts of one ordered alternation: {@link #tokenEnd} tries them in this order, and the first
+     * that matches at a position wins, exactly as the alternation's own lookingAt did.
      */
-    private static final Pattern SQL_TOKEN = Pattern.compile(
-        "--[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|"
-        + "\\$([A-Za-z_]\\w*|)\\$[\\s\\S]*?\\$\\1\\$|"
-        + "#t(?:t\\d+|[0-9a-f]{32})(?![\\w])|(?<![\\w])\\d+:[0-9a-f]{32}(?![\\w])|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:@|&)\\w+|0x[0-9a-f]+|(?<![\\w])\\d+(?:\\.\\d+)?(?:[eE][-+]?\\d+)?(?![\\w])",
-        Pattern.CASE_INSENSITIVE);
+    private static final List<Pattern> SQL_TOKEN = List.of(
+        Pattern.compile("--[^\\r\\n]*|/\\*[\\s\\S]*?\\*/", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("\\$([a-z_]\\w*|)\\$[\\s\\S]*?\\$\\1\\$", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("#t(?:t\\d+|[0-9a-f]{32})(?![\\w])", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("(?<![\\w])\\d+:[0-9a-f]{32}(?![\\w])", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("[@&]\\w+|0x[0-9a-f]+", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("(?<![\\w])\\d+(?:\\.\\d+)?(?:e[-+]?\\d+)?(?![\\w])", Pattern.CASE_INSENSITIVE));
 
     private static final Pattern PARAMETERS = Pattern.compile("(?is)\\n\\s*(?:Parameters|Params)\\s*:.*$");
     /** {@link #quotedEnd}: no quoted form opens at the position. */
@@ -33,7 +42,8 @@ final class TechLogSql
         var parameters = PARAMETERS.matcher(sql);
         if (parameters.find()) sql = sql.substring(0, parameters.start());
         // lookingAt only where a token can start: find() would try every alternative at every position.
-        var matcher = SQL_TOKEN.matcher(sql).useTransparentBounds(true).useAnchoringBounds(false);
+        List<Matcher> matchers = new ArrayList<>(SQL_TOKEN.size());
+        for (Pattern token : SQL_TOKEN) matchers.add(token.matcher(sql).useTransparentBounds(true).useAnchoringBounds(false));
         StringBuilder out = new StringBuilder(Math.min(sql.length(), 1 << 16));
         Map<String, String> tables = new LinkedHashMap<>();
         int last = 0;
@@ -41,8 +51,8 @@ final class TechLogSql
         while (at < sql.length())
         {
             int end = quotedEnd(sql, at);
-            if (end == NOT_QUOTED && tokenMayStart(sql, at) && matcher.region(at, sql.length()).lookingAt())
-                end = matcher.end();
+            if (end == NOT_QUOTED && tokenMayStart(sql, at))
+                end = tokenEnd(matchers, at, sql.length());
             // An unclosed quote is not a token, exactly as the regex alternative failed on it.
             if (end < 0) { at++; continue; }
             appendCollapsed(out, sql, last, at);
@@ -51,6 +61,16 @@ final class TechLogSql
         }
         appendCollapsed(out, sql, last, sql.length());
         return collapseOutsideIdentifiers(out.toString());
+    }
+
+    /** End of the first {@link #SQL_TOKEN} part that matches at {@code at}, or {@code -1} when none does. */
+    private static int tokenEnd(List<Matcher> matchers, int at, int length)
+    {
+        for (Matcher matcher : matchers)
+        {
+            if (matcher.region(at, length).lookingAt()) return matcher.end();
+        }
+        return -1;
     }
 
     private static String replacement(String token, Map<String, String> tables)

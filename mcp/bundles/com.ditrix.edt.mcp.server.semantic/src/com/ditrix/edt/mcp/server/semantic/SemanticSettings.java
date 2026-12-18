@@ -47,6 +47,8 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
     static final String SCOPE_DEFAULT = "default";
     private static final String SOURCE_DEFAULT = "default";
     private static final String VALID_FILESYSTEM_PATH = "valid filesystem path";
+    /** The PROVIDER value of the OpenAI-compatible provider. */
+    private static final String OPENAI = "openai";
 
     private static final String PREFIX = "EDT_MCP_SEMANTIC_";
     private static final String PROPERTY_PREFIX = "edt.mcp.semantic.";
@@ -105,7 +107,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         var overrides = new java.util.TreeMap<>(sources);
         return "Device: " + device() + " (" + source(DEVICE) + "); GPU batch: " + gpuBatch() + " (" + source(GPU_BATCH) + "); Bulk sessions x intra threads: " + bulkSessions() + " x " + intraThreads()
             + " (" + source(BULK_SESSIONS) + ", " + source(INTRA_THREADS) + ")"
-            + ("openai".equals(providerKind()) ? "; Remote parallel requests: " + remoteParallelism() + " (" + source(REMOTE_PARALLELISM) + ")" : "")
+            + (OPENAI.equals(providerKind()) ? "; Remote parallel requests: " + remoteParallelism() + " (" + source(REMOTE_PARALLELISM) + ")" : "")
             + (overrides.isEmpty() ? "" : "; non-default setting sources: "
                 + String.join(", ", overrides.entrySet().stream()
                     .map(e -> e.getKey() + " (" + e.getValue() + ")").toList()));
@@ -176,7 +178,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         if (provider == null) { provider = env.get(PREFIX + PROVIDER); }
         // The default (including invalid provider fallback) is built-in. Dormant IDE
         // endpoint preferences remain stored, but never mask operator overrides.
-        boolean builtin = !"openai".equals(provider) && !"none".equals(provider);
+        boolean builtin = !OPENAI.equals(provider) && !"none".equals(provider);
         for (String name : NAMES) {
             String key = PREFIX + name;
             String camel = camelName(name);
@@ -207,7 +209,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         validate(values, sources, problems, ENABLED, "true or false", v -> Set.of("true", "false").contains(v.toLowerCase(java.util.Locale.ROOT)));
         validate(values, sources, problems, SCOPES, "default, exported or all", Set.of(SCOPE_DEFAULT, "exported", "all")::contains);
         validate(values, sources, problems, MAX_RUN_MINUTES, "positive integer minutes", v -> Long.parseLong(v) > 0 && Long.parseLong(v) <= Long.MAX_VALUE / 60_000);
-        validate(values, sources, problems, PROVIDER, "builtin, openai or none", Set.of("builtin", "openai", "none")::contains);
+        validate(values, sources, problems, PROVIDER, "builtin, openai or none", Set.of("builtin", OPENAI, "none")::contains);
         validate(values, sources, problems, BULK_SESSIONS, "integer 1..4", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 4);
         validate(values, sources, problems, INTRA_THREADS, "positive integer up to available processors",
             v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= cores);

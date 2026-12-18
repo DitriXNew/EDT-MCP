@@ -78,6 +78,9 @@ public class CreateGitBranchTool implements IMcpTool
 {
     private static final String BRANCH = "Branch '"; //$NON-NLS-1$
 
+    /** Joins the new branch's name and its start point in the answers. */
+    private static final String WAS_CREATED_FROM = "' was created from '"; //$NON-NLS-1$
+
     /** MCP tool name. */
     public static final String NAME = "create_git_branch"; //$NON-NLS-1$
 
@@ -232,7 +235,7 @@ public class CreateGitBranchTool implements IMcpTool
         try
         {
             return createBranch(resolution.project(), resolution.repository(), branch, startPoint,
-                checkout ? Integer.valueOf(waitSeconds.intValue()) : null, applicationId, setDefault);
+                checkout ? waitSeconds : null, applicationId, setDefault);
         }
         catch (Exception e) // NOSONAR unattended-safety: no exception may escape the tool (CLAUDE.md #8)
         {
@@ -379,12 +382,12 @@ public class CreateGitBranchTool implements IMcpTool
         identity.put(KEY_CREATED, Boolean.TRUE);
         identity.put(KEY_START_POINT, startPoint);
         return new GitCheckoutJobs.Call(NAME, projectName,
-            BRANCH + branch + "' was created from '" + startPoint + "'. Its checkout waits for the branch-binding " //$NON-NLS-1$ //$NON-NLS-2$
+            BRANCH + branch + WAS_CREATED_FROM + startPoint + "'. Its checkout waits for the branch-binding " //$NON-NLS-1$
                 + "lock (up to " + BranchBindingLock.WAIT_SECONDS + " s); until the checkout is scheduled the working " //$NON-NLS-1$ //$NON-NLS-2$
                 + "tree is untouched.", //$NON-NLS-1$
             notCheckedOutError(branch, startPoint, applicationId,
                 "its job was cancelled before its checkout was scheduled"), //$NON-NLS-1$
-            BRANCH + branch + "' was created from '" + startPoint + "', but the job checking it out is no longer " //$NON-NLS-1$ //$NON-NLS-2$
+            BRANCH + branch + WAS_CREATED_FROM + startPoint + "', but the job checking it out is no longer " //$NON-NLS-1$
                 + "available. " + McpConstants.OUTCOME_UNKNOWN_NO_TOOL + " " + GitCheckoutJobs.WHAT_TO_CHECK //$NON-NLS-1$ //$NON-NLS-2$
                 + " The branch does NOT need to be created again.", //$NON-NLS-1$
             identity);
@@ -397,7 +400,7 @@ public class CreateGitBranchTool implements IMcpTool
     static String notCheckedOutError(String branch, String startPoint, String applicationId, String why)
     {
         boolean attaches = applicationId != null && !applicationId.isEmpty();
-        return ToolResult.errorAfterMutation(BRANCH + branch + "' was created from '" + startPoint + "', but " + why //$NON-NLS-1$ //$NON-NLS-2$
+        return ToolResult.errorAfterMutation(BRANCH + branch + WAS_CREATED_FROM + startPoint + "', but " + why //$NON-NLS-1$
             + ": the branch is not checked out and the working tree was not touched" //$NON-NLS-1$
             + (attaches ? ", and application '" + applicationId + "' was not attached" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + ". Check it out with switch_git_branch" //$NON-NLS-1$

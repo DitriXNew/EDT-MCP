@@ -607,9 +607,13 @@ public class RevalidateObjectsTool implements IMcpTool
                 support.pause();
             }
         }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            state.failure.set(e);
+        }
         catch (Exception e)
         {
-            PlatformFailures.restoreInterrupt(e);
             state.failure.set(e);
         }
     }

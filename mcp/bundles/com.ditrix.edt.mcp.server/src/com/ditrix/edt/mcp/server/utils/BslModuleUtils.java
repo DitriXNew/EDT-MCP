@@ -116,7 +116,7 @@ public final class BslModuleUtils
      */
     // A declaration cannot start with ampersand, so a complete pragma never needs to be given back.
     static final Pattern PRAGMA_ON_DECLARATION_LINE_PATTERN = Pattern.compile(
-        "^\\s*(?:&[\\p{L}\\p{N}_]+(?:\\([^)]*\\))?\\s+)++"
+        "^\\s*(?:&[\\p{L}\\p{N}_]+(?:\\([^)]*\\))?\\s+)++" // NOSONAR one anchored match of pragmas + keyword; BslModuleUtilsSonarFindingsTest pins it
             + "(?:\u0410\u0441\u0438\u043D\u0445\\s+|Async\\s+)?(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)"
             + "(?![\\p{L}\\p{N}_])", //$NON-NLS-1$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);

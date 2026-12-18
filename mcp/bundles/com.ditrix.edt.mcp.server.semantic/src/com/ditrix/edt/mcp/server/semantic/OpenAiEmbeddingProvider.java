@@ -31,12 +31,12 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
     private int concurrency;
     private int streak;
     private long epoch;
-    private final ThreadLocal<Long> queryDeadline = new ThreadLocal<>();
+    private final ThreadLocal<Long> queryDeadline = new ThreadLocal<>(); // NOSONAR removed by the Runnable beginQuery returns; callers run it in finally
     @Override public Runnable beginQuery(Duration budget) {
         queryDeadline.set(System.nanoTime() + budget.toNanos());
         return queryDeadline::remove;
     }
-    private final ThreadLocal<java.util.function.BooleanSupplier> cancellation = new ThreadLocal<>();
+    private final ThreadLocal<java.util.function.BooleanSupplier> cancellation = new ThreadLocal<>(); // NOSONAR removed by the Runnable beginRun returns; callers run it in finally
 
     @Override public Runnable beginRun(java.util.function.BooleanSupplier cancelled) {
         cancellation.set(cancelled);
@@ -83,7 +83,7 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         this.scaleTimeout = scaleTimeout;
         this.delay = delay;
         try {
-            endpoint = URI.create(url.replaceAll("/+$", "") + "/embeddings");
+            endpoint = URI.create(withoutTrailingSlashes(url) + "/embeddings");
             if (endpoint.getHost() == null || endpoint.getUserInfo() != null || endpoint.getQuery() != null
                 || endpoint.getFragment() != null || !List.of("http", "https").contains(endpoint.getScheme())) {
                 throw new IllegalArgumentException();
@@ -95,14 +95,22 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         this.concurrency = parallelism;
     }
 
+    /** The URL without its trailing slashes; a URL with a line terminator fails URI.create either way. */
+    private static String withoutTrailingSlashes(String url) {
+        int end = url.length();
+        while (end > 0 && url.charAt(end - 1) == '/') { end--; }
+        return url.substring(0, end);
+    }
+
     @Override public ProviderDescriptor descriptor() { return descriptor; }
     @Override public boolean remote() {
         return !List.of("localhost", "127.0.0.1", "::1", "[::1]").contains(endpoint.getHost().toLowerCase(Locale.ROOT));
     }
     @Override public String status() {
         int current = concurrencyLimit();
-        return EmbeddingProvider.super.status() + (parallelism == 1 ? "" : "; parallel requests " + parallelism
-            + (current < parallelism ? " (reduced to " + current + " after rate limiting)" : ""));
+        if (parallelism == 1) { return EmbeddingProvider.super.status(); }
+        String reduced = current < parallelism ? " (reduced to " + current + " after rate limiting)" : "";
+        return EmbeddingProvider.super.status() + "; parallel requests " + parallelism + reduced;
     }
     @Override public int bulkFanOut() { return parallelism; }
     int concurrencyLimit() { synchronized (throttleLock) { return concurrency; } }
