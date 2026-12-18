@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -132,6 +133,110 @@ public final class WorkspacePaths
             existing = existing.getParent();
         }
         return existing == null ? absolute : existing.toRealPath().resolve(existing.relativize(absolute));
+    }
+
+    /**
+     * Whether {@code resource} lies physically inside {@code project}: no ancestor (nor the resource) is an Eclipse
+     * linked resource, and its real location - links and junctions resolved; for a missing file, the nearest
+     * existing ancestor - is inside the project's real location. Anything that cannot be determined (no local
+     * location, an unresolvable or dangling link) answers {@code false}.
+     *
+     * @param project the project the resource must belong to
+     * @param resource the resolved resource, which may not exist yet
+     * @return whether reading or writing the resource stays inside the project
+     */
+    public static boolean physicallyInside(IProject project, IResource resource)
+    {
+        if (project == null || resource == null)
+        {
+            return false;
+        }
+        try
+        {
+            if (resource.isLinked(IResource.CHECK_ANCESTORS))
+            {
+                return false;
+            }
+            Path root = localPath(project.getLocation());
+            Path path = localPath(resource.getLocation());
+            if (root == null || path == null || !path.isAbsolute() || !contains(root, path))
+            {
+                return false;
+            }
+            return startsWith(realLocation(path), realLocation(root), projectFoldersAreCaseSensitive());
+        }
+        catch (IOException | RuntimeException e)
+        {
+            return false;
+        }
+    }
+
+    /** Why a walk skipped a resource {@link #leavesProject} refused; content-free. */
+    public static final String LEAVES_PROJECT =
+        "it leads outside the project through a linked resource, a symbolic link or a junction"; //$NON-NLS-1$
+
+    /**
+     * Whether a walk of a project must skip {@code resource} rather than follow it: an Eclipse linked resource, or a
+     * symbolic link, junction or other reparse point whose real location is outside the project. A plain folder or
+     * file costs one attribute read without following links; a resource without a local location is judged by the
+     * linked flag alone, and a failed check skips (fail closed).
+     *
+     * @param resource a folder or file met during the walk
+     * @return whether the walk must not descend into or read it
+     */
+    public static boolean leavesProject(IResource resource)
+    {
+        if (resource == null)
+        {
+            return false;
+        }
+        try
+        {
+            if (resource.isLinked())
+            {
+                return true;
+            }
+            Path path = localPath(resource.getLocation());
+            IProject project = resource.getProject();
+            Path root = project == null ? null : localPath(project.getLocation());
+            if (path == null || root == null)
+            {
+                return false;
+            }
+            BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return isLink(attributes) && leavesRoot(path, attributes, realLocation(root));
+        }
+        catch (NoSuchFileException e)
+        {
+            // Nothing on disk to read through: the walk meets only what Eclipse still lists.
+            return false;
+        }
+        catch (IOException | RuntimeException e)
+        {
+            return true;
+        }
+    }
+
+    /**
+     * Whether a walk entry is a symbolic link, junction or other reparse point whose real location is outside
+     * {@code realRoot}. Only such entries are resolved, so a plain folder or file costs nothing beyond the
+     * attributes the walk already read without following links.
+     *
+     * @param entry the entry met during the walk
+     * @param attributes its attributes, read without following links
+     * @param realRoot the real location of the root being walked
+     * @return whether the walk must not follow the entry
+     * @throws IOException when a link cannot be resolved
+     */
+    public static boolean leavesRoot(Path entry, BasicFileAttributes attributes, Path realRoot) throws IOException
+    {
+        return isLink(attributes) && !startsWith(entry.toRealPath(), realRoot, projectFoldersAreCaseSensitive());
+    }
+
+    /** A symbolic link, or a junction or other reparse point (which Java reports as "other", not as a link). */
+    private static boolean isLink(BasicFileAttributes attributes)
+    {
+        return attributes.isSymbolicLink() || attributes.isOther();
     }
 
     /** Whether the entry itself exists (a dangling link counts); errors other than "missing" propagate. */
@@ -524,6 +629,93 @@ public final class WorkspacePaths
         return null;
     }
 
+    /** The Allowed roots by name: the configured list, else the workspace and its parent; empty when unusable. */
+    private static List<Path> allowedRoots(Path workspace, String configured)
+    {
+        List<Path> roots = new ArrayList<>();
+        if (configured.isBlank())
+        {
+            if (workspace != null)
+            {
+                roots.add(workspace);
+                if (workspace.getParent() != null)
+                {
+                    roots.add(workspace.getParent());
+                }
+            }
+            return roots;
+        }
+        for (String item : configured.split(";", -1)) //$NON-NLS-1$
+        {
+            Path root = Path.of(item.strip());
+            if (!root.isAbsolute() || !root.equals(root.normalize()))
+            {
+                return List.of();
+            }
+            roots.add(root);
+        }
+        return roots;
+    }
+
+    /**
+     * Refuses a network share or device path ({@link PathSpelling#isNetworkOrDevice}) by its spelling, before
+     * anything opens it, unless it lies by name inside an Allowed root. For tools that accept a local absolute
+     * path outside the Allowed roots; nothing is probed.
+     *
+     * @param raw the caller's path exactly as given
+     * @param parameter the parameter name, for the message
+     * @return the refusal, or {@code null} when the path is not such a path or is under an Allowed root
+     */
+    public static String networkPathProblem(String raw, String parameter)
+    {
+        if (!PathSpelling.isNetworkOrDevice(raw))
+        {
+            return null;
+        }
+        try
+        {
+            String configured = InstanceScope.INSTANCE.getNode(PluginContext.PLUGIN_ID)
+                .get(ToolPreferences.PREF_ALLOWED_ROOTS, ToolPreferences.DEFAULT_ALLOWED_ROOTS);
+            Path workspace = configured.isBlank()
+                ? localPath(ResourcesPlugin.getWorkspace().getRoot().getLocation()) : null;
+            if (isUnderAllowedRootByName(raw, workspace, configured))
+            {
+                return null;
+            }
+        }
+        catch (RuntimeException unavailable)
+        {
+            // Refuse: the roots cannot be read, and the path must not be opened to find out more.
+        }
+        return parameter + " '" + raw + "' is a network share or device path, which this tool does not open. " //$NON-NLS-1$ //$NON-NLS-2$
+            + "Pass a local path, or add the share to Allowed roots in MCP preferences (mcpAllowedRoots)."; //$NON-NLS-1$
+    }
+
+    static boolean isUnderAllowedRootByName(String raw, Path workspace, String configured)
+    {
+        Path path;
+        try
+        {
+            path = Path.of(raw);
+        }
+        catch (InvalidPathException e)
+        {
+            return false;
+        }
+        if (!path.isAbsolute() || !path.equals(path.normalize()))
+        {
+            return false;
+        }
+        for (Path root : allowedRoots(workspace, configured))
+        {
+            if (path.startsWith(root))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Authorize caller paths before even existence checks. Uncertainty is a uniform refusal. */
     public static String allowedRootProblem(Path path, String parameter)
     {
@@ -563,34 +755,10 @@ public final class WorkspacePaths
 
     static boolean isAllowed(Path path, Path workspace, String configured) throws IOException
     {
-        if (!path.isAbsolute() || !path.equals(path.normalize()))
+        List<Path> roots = allowedRoots(workspace, configured);
+        if (roots.isEmpty() || !path.isAbsolute() || !path.equals(path.normalize()))
         {
             return false;
-        }
-        List<Path> roots = new ArrayList<>();
-        if (configured.isBlank())
-        {
-            if (workspace == null)
-            {
-                return false;
-            }
-            roots.add(workspace);
-            if (workspace.getParent() != null)
-            {
-                roots.add(workspace.getParent());
-            }
-        }
-        else
-        {
-            for (String item : configured.split(";", -1)) //$NON-NLS-1$
-            {
-                Path root = Path.of(item.strip());
-                if (!root.isAbsolute() || !root.equals(root.normalize()))
-                {
-                    return false;
-                }
-                roots.add(root);
-            }
         }
         for (Path root : roots)
         {

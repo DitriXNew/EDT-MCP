@@ -13,6 +13,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper.CaptureResult;
+import com.ditrix.edt.mcp.server.utils.PathSpelling;
 import com.ditrix.edt.mcp.server.utils.TemplateScreenshotHelper;
 
 /**
@@ -67,7 +68,7 @@ public class GetTemplateScreenshotTool implements IMcpTool
         if (templatePath != null && !templatePath.isEmpty())
         {
             String[] parts = templatePath.split("\\."); //$NON-NLS-1$
-            if (parts.length > 0)
+            if (parts.length > 0 && PathSpelling.isNameSegment(parts[parts.length - 1]))
             {
                 return parts[parts.length - 1] + ".png"; //$NON-NLS-1$
             }
@@ -89,6 +90,15 @@ public class GetTemplateScreenshotTool implements IMcpTool
         if (templatePath == null || templatePath.isEmpty())
         {
             return ToolResult.error("templatePath is required").toJson(); //$NON-NLS-1$
+        }
+        for (String part : templatePath.split("\\.", -1)) //$NON-NLS-1$
+        {
+            if (!PathSpelling.isNameSegment(part))
+            {
+                return ToolResult.error("templatePath '" + PathSpelling.display(templatePath) + "' is not a template FQN: each dotted " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "part must be a name without '/', '\\', ':' or control characters, e.g. " //$NON-NLS-1$
+                    + "'CommonTemplate.Name' or 'Catalog.Products.Template.Name'.").toJson(); //$NON-NLS-1$
+            }
         }
 
         AtomicReference<CaptureResult> resultRef = new AtomicReference<>();

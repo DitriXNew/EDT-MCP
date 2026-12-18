@@ -16,6 +16,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BreakpointUtils;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 
 /**
@@ -47,7 +48,7 @@ public class RemoveBreakpointTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .integerProperty("breakpointId", "Marker id returned by set_breakpoint") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("projectName", "EDT project name (when looking up by coordinates)") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("modulePath", "EDT module path or absolute path (when looking up by coordinates)") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("modulePath", "Module path from src/ (when looking up by coordinates)") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("module", "Legacy alias for modulePath (deprecated)") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("lineNumber", "1-based line number (when looking up by coordinates)") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
@@ -93,10 +94,21 @@ public class RemoveBreakpointTool implements IMcpTool
                 {
                     return ToolResult.error("Provide either breakpointId or modulePath+lineNumber").toJson(); //$NON-NLS-1$
                 }
+                String problem = BslModuleFiles.modulePathProblem(module, "modulePath"); //$NON-NLS-1$
+                if (problem != null)
+                {
+                    return ToolResult.error(problem).toJson();
+                }
+                if (projectName == null || projectName.isEmpty())
+                {
+                    return ToolResult.error("projectName is required with modulePath+lineNumber: " //$NON-NLS-1$
+                        + "modulePath is relative to the project's src folder").toJson(); //$NON-NLS-1$
+                }
                 IFile file = BreakpointUtils.resolveModuleFile(projectName, module);
                 if (file == null || !file.exists())
                 {
-                    return ToolResult.error("Module file not found: " + module).toJson(); //$NON-NLS-1$
+                    return ToolResult.error("Module file not found: " + module + " in project " + projectName //$NON-NLS-1$ //$NON-NLS-2$
+                        + ". Use list_modules to select a module.").toJson(); //$NON-NLS-1$
                 }
                 removed = BreakpointUtils.removeBreakpointAt(file, lineNumber);
             }

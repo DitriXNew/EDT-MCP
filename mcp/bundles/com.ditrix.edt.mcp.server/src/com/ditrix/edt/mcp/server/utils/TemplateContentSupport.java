@@ -657,6 +657,7 @@ public final class TemplateContentSupport
 
     private static String writeTextContents(IFile file, String text, Context context)
     {
+        requireInsideProject(file);
         try
         {
             boolean exists = file.exists();
@@ -713,6 +714,7 @@ public final class TemplateContentSupport
         {
             return ""; //$NON-NLS-1$
         }
+        requireInsideProject(file);
         try
         {
             return BslModuleText.readFileText(file, true);
@@ -753,6 +755,16 @@ public final class TemplateContentSupport
         }
     }
 
+    /** Template text is read and written only inside its project ({@link WorkspacePaths#physicallyInside}). */
+    private static void requireInsideProject(IFile file)
+    {
+        if (!WorkspacePaths.physicallyInside(file.getProject(), file))
+        {
+            throw Refusals.state("Template.txt resolves outside the project (a linked folder, a symbolic link or a " //$NON-NLS-1$
+                + "junction); nothing was read or written. Check the project folders in EDT."); //$NON-NLS-1$
+        }
+    }
+
     /** Resolve the same project filesystem service the creation wizards use. */
     public static IFile contentFile(IProject project, BasicTemplate template)
     {
@@ -782,16 +794,10 @@ public final class TemplateContentSupport
         {
             throw Refusals.state("Cannot resolve a local binary template file inside the project."); //$NON-NLS-1$
         }
-        try
+        if (!WorkspacePaths.physicallyInside(project, file))
         {
-            if (!WorkspacePaths.realLocation(path).startsWith(WorkspacePaths.realLocation(root)))
-            {
-                throw Refusals.state("Binary template file resolves outside the project."); //$NON-NLS-1$
-            }
-        }
-        catch (IOException e)
-        {
-            throw Refusals.state("Cannot verify the binary template destination. Check the project folders."); //$NON-NLS-1$
+            throw Refusals.state("Binary template file resolves outside the project or cannot be verified. " //$NON-NLS-1$
+                + "Check the project folders."); //$NON-NLS-1$
         }
         if (file.exists() || !Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
         {

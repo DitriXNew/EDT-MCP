@@ -127,13 +127,12 @@ public final class BreakpointUtils
     }
 
     /**
-     * Resolves a "module" parameter — either an EDT module-relative path or an
-     * absolute filesystem path — to a workspace {@link IFile}.
+     * Resolves a module path relative to the project's {@code src} folder to a workspace {@link IFile}, by the
+     * rules of {@link BslModuleFiles#resolveModuleFile(IProject, String)}.
      *
-     * @param projectName project name (required for relative paths, enforced whenever supplied)
-     * @param module      either {@code "CommonModules/Foo/Module.bsl"} or
-     *                    {@code "C:/full/path/to/Module.bsl"}
-     * @return resolved IFile (may not exist; caller should check)
+     * @param projectName the project the module belongs to
+     * @param module      a module path such as {@code "CommonModules/Foo/Module.bsl"}
+     * @return resolved IFile (may not exist; caller should check), or {@code null} without an existing project
      */
     public static IFile resolveModuleFile(String projectName, String module)
     {
@@ -141,27 +140,21 @@ public final class BreakpointUtils
         {
             return null;
         }
-        // A project is optional only for an absolute debugger path.
-        IProject project = null;
-        if (projectName != null && !projectName.isEmpty())
+        String problem = BslModuleFiles.modulePathProblem(module, "modulePath"); //$NON-NLS-1$
+        if (problem != null)
         {
-            project = ProjectContext.of(projectName).project();
-            if (project == null || !project.exists())
-            {
-                return null;
-            }
+            throw Refusals.argument(problem);
+        }
+        if (projectName == null || projectName.isEmpty())
+        {
+            return null;
+        }
+        IProject project = ProjectContext.of(projectName).project();
+        if (project == null || !project.exists())
+        {
+            return null;
         }
         return BslModuleFiles.resolveModuleFile(project, module);
-    }
-
-    /**
-     * Heuristic: a string is treated as an absolute path if it starts with a slash,
-     * a backslash, or matches a Windows drive prefix like {@code C:}. Delegates to
-     * the single implementation in {@link BslModuleFiles#looksLikeAbsolutePath(String)}.
-     */
-    public static boolean looksLikeAbsolutePath(String s)
-    {
-        return BslModuleFiles.looksLikeAbsolutePath(s);
     }
 
     /**

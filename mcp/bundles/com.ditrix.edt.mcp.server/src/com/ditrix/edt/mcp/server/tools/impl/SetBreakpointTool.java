@@ -28,6 +28,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BreakpointUtils;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.ExecutingToolCall;
 import com.ditrix.edt.mcp.server.utils.Refusals;
@@ -35,9 +36,8 @@ import com.ditrix.edt.mcp.server.utils.Refusals;
 /**
  * Sets a 1C BSL line breakpoint via the Eclipse breakpoint framework.
  *
- * <p>Accepts either an EDT module-relative path
- * ({@code "CommonModules/MyModule/Module.bsl"}) or an absolute filesystem path
- * to a {@code .bsl} file. The tool delegates to {@link BreakpointUtils}, which
+ * <p>Accepts a module path relative to the project's {@code src} folder
+ * ({@code "CommonModules/MyModule/Module.bsl"}). The tool delegates to {@link BreakpointUtils}, which
  * tries the EDT BSL breakpoint class first and falls back to a marker-based
  * implementation if the class is not available on the runtime classpath.
  */
@@ -79,9 +79,9 @@ public class SetBreakpointTool implements IMcpTool
     public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .stringProperty("projectName", "EDT project name (required when modulePath is module-relative)") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("projectName", "EDT project name", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.MODULE_PATH,
-                "Module identifier — EDT module path (CommonModules/Foo/Module.bsl) or absolute file path (required)") //$NON-NLS-1$
+                "Module path from src/, e.g. CommonModules/Foo/Module.bsl (required)") //$NON-NLS-1$
             .stringProperty(KEY_MODULE, "Legacy alias for modulePath (deprecated)") //$NON-NLS-1$
             .integerProperty(KEY_LINE_NUMBER, "1-based line number (required)", true) //$NON-NLS-1$
             .stringProperty(KEY_CONDITION,
@@ -101,7 +101,7 @@ public class SetBreakpointTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("breakpointId", "Eclipse marker id of the created breakpoint (-1 if none)") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty(McpKeys.MODULE_PATH, "Module identifier as supplied (EDT path or absolute path)") //$NON-NLS-1$
+            .stringProperty(McpKeys.MODULE_PATH, "Module path as supplied") //$NON-NLS-1$
             .stringProperty(KEY_MODULE, "Legacy alias echo of the module identifier") //$NON-NLS-1$
             .stringProperty("resolvedFile", "Workspace-relative path of the resolved .bsl file") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty(KEY_LINE_NUMBER, "1-based line number where the breakpoint was set") //$NON-NLS-1$
@@ -531,17 +531,21 @@ public class SetBreakpointTool implements IMcpTool
             return ResolvedTarget.failed(ToolResult.error("lineNumber must be >= 1").toJson()); //$NON-NLS-1$
         }
 
-        boolean modulePathStyle = !BreakpointUtils.looksLikeAbsolutePath(module);
-        if (modulePathStyle && (projectName == null || projectName.isEmpty()))
+        String problem = BslModuleFiles.modulePathProblem(module, "modulePath"); //$NON-NLS-1$
+        if (problem != null)
+        {
+            return ResolvedTarget.failed(ToolResult.error(problem).toJson());
+        }
+        if (projectName == null || projectName.isEmpty())
         {
             return ResolvedTarget.failed(ToolResult.error(
-                "projectName is required when modulePath is given as an EDT module path").toJson()); //$NON-NLS-1$
+                "projectName is required: modulePath is relative to the project's src folder").toJson()); //$NON-NLS-1$
         }
 
-        return resolveBreakpointFile(projectName, module, modulePathStyle);
+        return resolveBreakpointFile(projectName, module);
     }
 
-    private static ResolvedTarget resolveBreakpointFile(String projectName, String module, boolean modulePathStyle)
+    private static ResolvedTarget resolveBreakpointFile(String projectName, String module)
     {
         IFile file;
         try
@@ -556,7 +560,7 @@ public class SetBreakpointTool implements IMcpTool
         if (file == null || !file.exists())
         {
             return ResolvedTarget.failed(ToolResult.error("Module file not found: " + module //$NON-NLS-1$
-                + (modulePathStyle ? " in project " + projectName : "")).toJson()); //$NON-NLS-1$ //$NON-NLS-2$
+                + " in project " + projectName + ". Use list_modules to select a module.").toJson()); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return ResolvedTarget.of(file);
     }
