@@ -277,6 +277,92 @@ public class OpenAiParallelEmbeddingTest {
         assertEquals(OpenAiEmbeddingProvider.BULK_RETRIES + 2, sent.get("d:t2").get());
     }
 
+    /** A stub that counts each text sent and fails the batch of each named text past its bulk retries, once. */
+    private Stub failingPastRetries(Map<String, AtomicInteger> sent, String... failing) throws IOException {
+        var failures = new java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>();
+        for (String text : failing) { failures.put(text, new AtomicInteger(OpenAiEmbeddingProvider.BULK_RETRIES + 1)); }
+        return stub((input, exchange) -> {
+            input.forEach(text -> sent.computeIfAbsent(text, t -> new AtomicInteger()).incrementAndGet());
+            for (String text : input) {
+                var left = failures.get(text);
+                if (left != null && left.getAndDecrement() > 0) { status(exchange, 503, null); return; }
+            }
+            ok(input, exchange);
+        });
+    }
+
+    private static List<String> texts(int from, int count) {
+        var texts = new ArrayList<String>();
+        for (int i = from; i < from + count; i++) { texts.add("t" + i); }
+        return texts;
+    }
+
+    private static void assertVectorsOf(List<String> texts, List<float[]> vectors) {
+        assertEquals(texts.size(), vectors.size());
+        for (int i = 0; i < texts.size(); i++) {
+            assertEquals(texts.get(i), Float.parseFloat(texts.get(i).substring(1)), vectors.get(i)[0], 0f);
+        }
+    }
+
+    @Test public void theKeptBatchesServeOnlyTheNextCall() throws Exception {
+        var sent = new java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>();
+        var provider = provider(failingPastRetries(sent, "t2"), 1, HttpClient.newHttpClient(), millis -> { }, 4);
+
+        assertThrows(IOException.class, () -> provider.rawEmbed(texts(0, 4)));
+        assertVectorsOf(texts(10, 4), provider.rawEmbed(texts(10, 4)));
+        assertVectorsOf(texts(0, 4), provider.rawEmbed(texts(0, 4)));
+
+        // The unrelated call in between ended the kept batches: the third call sends every batch again.
+        assertEquals(sent.toString(), 2, sent.get("t0").get());
+        assertEquals(sent.toString(), 2, sent.get("t1").get());
+        assertEquals(sent.toString(), 2, sent.get("t3").get());
+    }
+
+    @Test public void concurrentCallsKeepTheirOwnBatches() throws Exception {
+        var sent = new java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>();
+        var provider = provider(failingPastRetries(sent, "t2", "t6"), 1, HttpClient.newHttpClient(), millis -> { }, 4);
+        var first = Executors.newSingleThreadExecutor();
+        var second = Executors.newSingleThreadExecutor();
+        resources.add(first::shutdownNow);
+        resources.add(second::shutdownNow);
+        var start = new CountDownLatch(1);
+        // Both calls fail before either retries: each retry must still find its own call's batches.
+        var bothFailed = new java.util.concurrent.CyclicBarrier(2);
+        java.util.function.Function<List<String>, java.util.concurrent.Callable<List<float[]>>> failThenRetry = texts -> () -> {
+            start.await(10, TimeUnit.SECONDS);
+            assertThrows(IOException.class, () -> provider.rawEmbed(texts));
+            bothFailed.await(10, TimeUnit.SECONDS);
+            return provider.rawEmbed(texts);
+        };
+        var a = first.submit(failThenRetry.apply(texts(0, 4)));
+        var b = second.submit(failThenRetry.apply(texts(4, 4)));
+        start.countDown();
+
+        assertVectorsOf(texts(0, 4), a.get(30, TimeUnit.SECONDS));
+        assertVectorsOf(texts(4, 4), b.get(30, TimeUnit.SECONDS));
+        for (String done : List.of("t0", "t1", "t3", "t4", "t5", "t7")) {
+            assertEquals(done + " is sent once: " + sent, 1, sent.get(done).get());
+        }
+    }
+
+    @Test public void anotherThreadDoesNotTakeTheBatchesKeptForARetry() throws Exception {
+        var sent = new java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>();
+        var provider = provider(failingPastRetries(sent, "t2"), 1, HttpClient.newHttpClient(), millis -> { }, 4);
+        var failing = Executors.newSingleThreadExecutor();
+        var other = Executors.newSingleThreadExecutor();
+        resources.add(failing::shutdownNow);
+        resources.add(other::shutdownNow);
+
+        failing.submit(() -> assertThrows(IOException.class, () -> provider.rawEmbed(texts(0, 4)))).get(30, TimeUnit.SECONDS);
+        assertVectorsOf(texts(0, 4), other.submit(() -> provider.rawEmbed(texts(0, 4))).get(30, TimeUnit.SECONDS));
+        assertEquals("the other thread sent every batch itself: " + sent, 2, sent.get("t0").get()); //$NON-NLS-1$
+        assertVectorsOf(texts(0, 4), failing.submit(() -> provider.rawEmbed(texts(0, 4))).get(30, TimeUnit.SECONDS));
+
+        // The other thread sent its own; the failed call's retry still reused what that call had answered.
+        assertEquals(sent.toString(), 2, sent.get("t0").get());
+        assertEquals(sent.toString(), OpenAiEmbeddingProvider.BULK_RETRIES + 3, sent.get("t2").get());
+    }
+
     @Test public void retryAfterPausesNewRequestsAndThrottlingHalvesConcurrency() throws Exception {
         var first = new AtomicBoolean(true);
         var stub = stub((input, exchange) -> {

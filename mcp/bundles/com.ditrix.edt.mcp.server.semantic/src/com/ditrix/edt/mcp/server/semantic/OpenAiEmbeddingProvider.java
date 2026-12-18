@@ -40,7 +40,7 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
 
     @Override public Runnable beginRun(java.util.function.BooleanSupplier cancelled) {
         cancellation.set(cancelled);
-        return cancellation::remove;
+        return () -> { cancellation.remove(); salvaged.remove(); };
     }
     private void checkCancelled() throws InterruptedException {
         var token = cancellation.get();
@@ -140,8 +140,11 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
     private record Retry(IOException failure, long retryAfter, boolean throttled) { }
     private record Outcome(List<float[]> vectors, Retry retry) { }
 
-    /** The answered batches of the last bulk call that failed, by their texts: a retry of that call reuses them. */
-    private final Map<List<String>, List<float[]>> salvaged = new java.util.HashMap<>();
+    /**
+     * The answered batches of this thread's last bulk call, if it failed, by their texts: only the thread's next call
+     * may reuse them. The configuration is final, so the same texts embed to the same vectors.
+     */
+    private final ThreadLocal<Map<List<String>, List<float[]>>> salvaged = new ThreadLocal<>();
 
     // The calling thread coordinates: it keeps up to the adaptive limit of requests in flight on the
     // client's own async machinery, so no thread is created and a stop cancels every request.
@@ -151,8 +154,10 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         int[] attempts = new int[count];
         var waiting = new java.util.ArrayDeque<Integer>();
         int done = 0;
+        var kept = salvaged.get();
+        salvaged.remove();
         for (int i = 0; i < count; i++) {
-            var reused = takeSalvaged(batchOf(texts, i));
+            var reused = kept == null ? null : kept.get(batchOf(texts, i));
             if (reused != null) { vectors.set(i, reused); done++; } else { waiting.add(i); }
         }
         var inFlight = new java.util.HashMap<Integer, Call>();
@@ -207,18 +212,13 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         return texts.subList(index * batch, Math.min(texts.size(), (index + 1) * batch));
     }
 
-    private List<float[]> takeSalvaged(List<String> texts) {
-        synchronized (salvaged) { return salvaged.remove(texts); }
-    }
-
-    /** Keeps the answered batches of a failed call, replacing those of an earlier one. */
+    /** Keeps the answered batches of a failed call for this thread's next call. */
     private void salvage(List<String> texts, List<List<float[]>> vectors) {
-        synchronized (salvaged) {
-            salvaged.clear();
-            for (int i = 0; i < vectors.size(); i++) {
-                if (vectors.get(i) != null) { salvaged.put(List.copyOf(batchOf(texts, i)), vectors.get(i)); }
-            }
+        var kept = new java.util.HashMap<List<String>, List<float[]>>();
+        for (int i = 0; i < vectors.size(); i++) {
+            if (vectors.get(i) != null) { kept.put(List.copyOf(batchOf(texts, i)), vectors.get(i)); }
         }
+        if (!kept.isEmpty()) { salvaged.set(kept); }
     }
 
     /**
