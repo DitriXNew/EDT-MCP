@@ -735,7 +735,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                                 } else {
                                     var incomplete = new ArrayList<String>();
                                     var methods = MethodExtractor.extract(project, path, modules.codeLanguage(), modules.oldCommentFormat(),
-                                        module, incomplete::add);
+                                        module, host::sourceMethods, incomplete::add);
                                     if (fingerprint != null) {
                                         fingerprints.put(address, fingerprint);
                                         recent.put(address, fingerprint);
@@ -1727,7 +1727,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             var module = host.loadModule(selection.projectName(), selection.path());
             if (module == null) { throw new IllegalArgumentException("Saved module unavailable"); }
             methods = MethodExtractor.extract(selection.projectName(), selection.path(), host.codeLanguage(selection.projectName()),
-                host.oldCommentFormat(selection.projectName()), module);
+                host.oldCommentFormat(selection.projectName()), module, host::sourceMethods, reason -> { });
         } catch (RuntimeException e) {
             throw new IllegalStateException("Module not available yet; save it and wait for the project to load", e);
         }
@@ -1858,7 +1858,8 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (loading) { reason += " Workspace project list is still loading."; }
         if (membershipChanged && manifest != null) { reason += " Workspace project set changed; start indexing."; }
         long partial = Long.parseLong(data.getOrDefault("partialExtraction", "0"));
-        if (partial > 0) { detail += " Incomplete method declarations in " + partial + " modules; fix the module source."; }
+        if (partial > 0) { detail += " Methods skipped in " + partial + " modules: the saved source does not close their declaration"
+            + " (no matching EndProcedure/EndFunction or an unclosed parameter list), or EDT could not read it."; }
         if (skipped > 0) {
             detail += " Modules with coverage warnings: " + data.entrySet().stream().filter(e -> e.getKey().startsWith(KeywordIndex.SKIPPED))
                 .sorted(Map.Entry.comparingByKey()).limit(10)

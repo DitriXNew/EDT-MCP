@@ -231,9 +231,7 @@ public final class BslSyntaxChecker
             // genuinely unclosed string) - reset so it does not mask the real code that follows,
             // which would hide real block keywords (and their imbalance).
             String trimmedLine = BslLiteralScanner.withoutIndent(lines.get(i));
-            boolean ignorableTrivia = (trimmedLine.isEmpty() || trimmedLine.startsWith("//")) //$NON-NLS-1$
-                && lines.get(i).indexOf('\r') < 0;
-            if (stringState.insideString && ignorableTrivia)
+            if (stringState.insideString && isHiddenInsideLiteral(lines.get(i), trimmedLine))
             {
                 // Hidden between two parts of a literal: it carries no code, and lexing it would
                 // let a quote inside the comment close the literal early.
@@ -616,9 +614,7 @@ public final class BslSyntaxChecker
             // A bare carriage return can pack SEVERAL physical lines into one element (the
             // splitter cuts on the newline only), so a line that merely STARTS with a
             // comment may carry real code after it. Such an element is not ignorable trivia.
-            boolean ignorable = (trimmed.isEmpty() || trimmed.startsWith("//")) //$NON-NLS-1$
-                && line.indexOf('\r') < 0;
-            if (state.insideString && ignorable)
+            if (state.insideString && isHiddenInsideLiteral(line, trimmed))
             {
                 // And it is not MASKED either: a quote inside such a comment would toggle the
                 // literal state, after which the real closing quote reads as an opener and the
@@ -635,6 +631,27 @@ public final class BslSyntaxChecker
         }
         return masked;
     }
+    /**
+     * An extension marker alone on its line: {@code #Insert}/{@code #EndInsert}/{@code #Delete}/{@code #EndDelete}
+     * and their Russian spellings. The platform accepts one between the parts of a multi-line literal.
+     */
+    private static final Pattern EXTENSION_MARKER_LINE = Pattern.compile(
+        "^#[ \\t]*(?:\u0412\u0441\u0442\u0430\u0432\u043A\u0430|\u041A\u043E\u043D\u0435\u0446\u0412\u0441\u0442\u0430\u0432\u043A\u0438" //$NON-NLS-1$
+            + "|\u0423\u0434\u0430\u043B\u0435\u043D\u0438\u0435|\u041A\u043E\u043D\u0435\u0446\u0423\u0434\u0430\u043B\u0435\u043D\u0438\u044F" //$NON-NLS-1$
+            + "|Insert|EndInsert|Delete|EndDelete)(?![\\p{L}\\p{N}_])\\s*(?://.*)?$", //$NON-NLS-1$
+        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    /**
+     * Whether a line inside an open multi-line literal carries no code and keeps the literal open:
+     * a blank line, a comment or an extension marker. A bare carriage return can pack several physical
+     * lines into one element (the splitter cuts on the newline only), so such an element never qualifies.
+     */
+    static boolean isHiddenInsideLiteral(String line, String trimmed)
+    {
+        return line.indexOf('\r') < 0 && (trimmed.isEmpty() || trimmed.startsWith("//") //$NON-NLS-1$
+            || EXTENSION_MARKER_LINE.matcher(trimmed).matches());
+    }
+
     /**
      * Normalize a source line for keyword matching by masking any string-literal
      * (and comment) content via {@link #maskStringLiterals}.

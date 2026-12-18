@@ -458,6 +458,18 @@ public class GoToDefinitionTool implements IMcpTool
             Log.warning("Failed to read file for source: " + e.getMessage()); //$NON-NLS-1$
         }
 
+        // A syntax error inside the body can end EDT's method node before its terminator.
+        String notice = null;
+        if (allLines != null && BslMethodRecovery.isParseUnverified(method.eResource()))
+        {
+            var corrected = BslMethodRecovery.scan(allLines).correctedSpan(true, method.getName(), startLine, endLine);
+            if (corrected != null)
+            {
+                endLine = corrected.endLine + 1;
+                notice = BslMethodRecovery.recoveredSpanNotice(corrected);
+            }
+        }
+
         // Include doc-comment block above the method
         int from = startLine;
         int to = endLine;
@@ -497,6 +509,7 @@ public class GoToDefinitionTool implements IMcpTool
         }
 
         return fm.wrapContent((base ? BASE_NOTICE : "") //$NON-NLS-1$
+            + (notice != null ? "> " + notice + "\n\n" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + buildMethodSource(includeSource, allLines, from, to, method));
     }
 

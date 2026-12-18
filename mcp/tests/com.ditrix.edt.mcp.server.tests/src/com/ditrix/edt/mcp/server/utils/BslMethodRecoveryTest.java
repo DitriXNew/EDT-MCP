@@ -6,7 +6,10 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.util.List;
@@ -41,5 +44,104 @@ public class BslMethodRecoveryTest
         String missing = BslMethodRecovery.missingMethodInScan(module, "Module.bsl", "Missing", text);
         assertTrue(missing, missing.contains("Method 'Missing' not found in Module.bsl"));
         assertTrue(missing, missing.contains("**Available methods** (3):\n\n- Before\n- Пропущенная\n- Tail\n"));
+    }
+
+    /** Declaration line, end line (1-based) and kind of every method of both marker fixtures. */
+    private static final int[][] MARKER_SPANS = { { 2, 3, 12 }, { 14, 15, 24 }, { 26, 27, 35 }, { 37, 38, 43 }, { 45, 45, 46 } };
+
+    @Test
+    public void markerModulesScanToTheRealTerminatorsInBothDialects()
+    {
+        for (List<String> lines : List.of(BslTestModules.RUSSIAN_MARKERS, BslTestModules.ENGLISH_MARKERS))
+        {
+            var text = BslMethodRecovery.scan(lines);
+            assertEquals(MARKER_SPANS.length, text.spans().size());
+            for (int i = 0; i < MARKER_SPANS.length; i++)
+            {
+                var span = text.spans().get(i);
+                assertTrue(span.name, span.complete);
+                assertEquals(span.name, MARKER_SPANS[i][0], text.firstCodeLine(span) + 1);
+                assertEquals(span.name, MARKER_SPANS[i][1], span.declarationLine + 1);
+                assertEquals(span.name, MARKER_SPANS[i][2], span.endLine + 1);
+            }
+        }
+    }
+
+    @Test
+    public void aModelSpanEndedEarlyIsCorrectedOnlyWhenTheParseIsIncomplete()
+    {
+        for (List<String> lines : List.of(BslTestModules.RUSSIAN_MARKERS, BslTestModules.ENGLISH_MARKERS))
+        {
+            var text = BslMethodRecovery.scan(lines);
+            for (int i = 0; i < MARKER_SPANS.length; i++)
+            {
+                var span = text.spans().get(i);
+                String upper = span.name.toUpperCase(java.util.Locale.ROOT);
+                // EDT's node starts at the annotation and stops before the terminator.
+                assertSame(span, text.correctedSpan(true, upper, MARKER_SPANS[i][0], MARKER_SPANS[i][1]));
+                assertNull(text.correctedSpan(false, span.name, MARKER_SPANS[i][0], MARKER_SPANS[i][1]));
+                // A model that already reaches the terminator, or a node of another name, keeps its span.
+                assertNull(text.correctedSpan(true, span.name, MARKER_SPANS[i][0], MARKER_SPANS[i][2]));
+                assertNull(text.correctedSpan(true, span.name + "X", MARKER_SPANS[i][0], 1)); //$NON-NLS-1$
+                assertNull(text.correctedSpan(true, span.name, MARKER_SPANS[i][2], 1));
+            }
+        }
+    }
+
+    @Test
+    public void aMethodWithoutItsTerminatorStaysIncomplete()
+    {
+        for (List<String> lines : List.of(
+            List.of("Function Broken(State)", "\tReturn State", "\t#Insert", "\tOR True;", "\t#EndInsert"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            List.of("\u0424\u0443\u043D\u043A\u0446\u0438\u044F \u0421\u043B\u043E\u043C\u0430\u043D\u0430()", //$NON-NLS-1$
+                "\t\u0412\u043E\u0437\u0432\u0440\u0430\u0442 1;", "\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B"))) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            var text = BslMethodRecovery.scan(lines);
+            var span = text.spans().get(0);
+            assertFalse(span.complete);
+            assertNull(text.correctedSpan(true, span.name, 1, 2));
+        }
+    }
+
+    @Test
+    public void annotationsAndSignaturesReadFromSavedText()
+    {
+        var text = BslMethodRecovery.scan(BslTestModules.ENGLISH_MARKERS);
+        var first = text.spans().get(0);
+        assertEquals(List.of(new BslMethodRecovery.Annotation("ChangeAndValidate", "IsDone", true)), //$NON-NLS-1$ //$NON-NLS-2$
+            text.annotations(first));
+        assertEquals("Function Ext_IsDone(State)", text.signature(first)); //$NON-NLS-1$
+        assertEquals(new BslMethodRecovery.Annotation("After", "Write", true), text.annotations(text.spans().get(3)).get(0)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Procedure NoMarkers() Export", text.signature(text.spans().get(4))); //$NON-NLS-1$
+        assertTrue(text.annotations(text.spans().get(4)).isEmpty());
+
+        var russian = BslMethodRecovery.scan(BslTestModules.RUSSIAN_MARKERS);
+        var annotation = russian.annotations(russian.spans().get(0)).get(0);
+        assertEquals("\u0418\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u0435\u0418\u041A\u043E\u043D\u0442\u0440\u043E\u043B\u044C", annotation.name()); //$NON-NLS-1$
+        assertEquals("\u042D\u0442\u043E\u0417\u0430\u0432\u0435\u0440\u0448\u0435\u043D", annotation.value()); //$NON-NLS-1$
+        assertTrue(annotation.interception());
+        assertEquals(BslTestModules.RUSSIAN_MARKERS.get(44), russian.signature(russian.spans().get(4)));
+
+        var other = BslMethodRecovery.scan(List.of("&AtServer", "&Around(\"Base\")", "Async Function Build(Val Text = \"a  b\", // note", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "\tDate = '20200101') // tail", "\tExport", "EndFunction")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        var span = other.spans().get(0);
+        assertEquals("Async Function Build(Val Text = \"a  b\", Date = '20200101') Export", other.signature(span)); //$NON-NLS-1$
+        assertEquals(List.of(new BslMethodRecovery.Annotation("AtServer", null, false), //$NON-NLS-1$
+            new BslMethodRecovery.Annotation("Around", "Base", true)), other.annotations(span)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(0, other.firstCodeLine(span));
+        assertNull(BslMethodRecovery.scan(List.of("Procedure Open(A,", "EndProcedure")).signature( //$NON-NLS-1$ //$NON-NLS-2$
+            BslMethodRecovery.scan(List.of("Procedure Open(A,", "EndProcedure")).spans().get(0))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void anExtensionMarkerInsideAMultiLineLiteralKeepsTheLiteralOpen()
+    {
+        for (List<String> lines : List.of(BslTestModules.RUSSIAN_MARKERS, BslTestModules.ENGLISH_MARKERS))
+        {
+            List<String> masked = BslSyntaxChecker.maskLiteralsAndComments(lines);
+            // The look-alike terminator in the continuation after the marker stays masked.
+            assertFalse(masked.get(30), masked.get(30).matches(".*[\\p{L}].*")); //$NON-NLS-1$
+            assertTrue(BslSyntaxChecker.check(lines).getErrors().toString(), BslSyntaxChecker.check(lines).isValid());
+        }
     }
 }

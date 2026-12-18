@@ -8,6 +8,7 @@ import java.util.function.BiFunction;
 import org.eclipse.core.runtime.IProgressMonitor;
 
 import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 
 /** Core-owned host operations; no dependency on core implementation packages. */
@@ -51,6 +52,19 @@ public interface SemanticHost
 
     /** Load a fresh module AST for a project-relative module path, or null if unavailable. */
     Module loadModule(String projectName, String modulePath);
+
+    /**
+     * A method declaration read from the saved text of a module EDT parsed with syntax errors. Lines are
+     * 1-based; {@code model} is the EDT method declaring it, or null when the model dropped it.
+     */
+    record SourceMethod(String name, boolean function, boolean export, int declarationLine, int endLine,
+        boolean complete, String signature, Method model) { }
+
+    /**
+     * Every method declaration of the saved text, when EDT's parse of the module has syntax errors and its
+     * model may end a method early or drop the ones after the error; null when the parse is clean.
+     */
+    default List<SourceMethod> sourceMethods(Module module, List<String> lines) { return null; } // NOSONAR null = clean parse
 
     /**
      * Why automatic indexing should wait now (a project loading or building, a model-changing tool running),

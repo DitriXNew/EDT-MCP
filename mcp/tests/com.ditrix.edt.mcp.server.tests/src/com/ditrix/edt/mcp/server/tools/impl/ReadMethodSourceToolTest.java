@@ -838,4 +838,46 @@ public class ReadMethodSourceToolTest
         assertTrue(missing, missing.contains("Остаток"));
         assertTrue(missing, missing.contains("AfterTail"));
     }
+
+    /** EDT's own parse of a marker module, with the model's start and end lines behind the seam. */
+    private static CountingAccess parsedAccess(List<String> lines)
+    {
+        CountingAccess access = new CountingAccess();
+        access.lines = lines;
+        access.module = com.ditrix.edt.mcp.server.utils.BslTestModules.parse(lines);
+        for (Method m : access.module.allMethods())
+        {
+            access.spans.put(m, new int[] { com.ditrix.edt.mcp.server.utils.BslSourceLocations.getStartLine(m),
+                com.ditrix.edt.mcp.server.utils.BslSourceLocations.getEndLine(m) });
+        }
+        return access;
+    }
+
+    @Test
+    public void aMethodEdtEndsAtAnExtensionMarkerIsReadToItsTerminatorInBothDialects()
+    {
+        for (List<String> lines : List.of(com.ditrix.edt.mcp.server.utils.BslTestModules.RUSSIAN_MARKERS,
+            com.ditrix.edt.mcp.server.utils.BslTestModules.ENGLISH_MARKERS))
+        {
+            CountingAccess access = parsedAccess(lines);
+            var text = com.ditrix.edt.mcp.server.utils.BslMethodRecovery.scan(lines);
+            String marked = text.spans().get(0).name;
+            Method model = method(access, marked);
+            assertTrue("EDT ends the method before its terminator", access.endLine(model) < 12);
+
+            String single = new ReadMethodSourceTool(access).readViaEmf(null, PROJECT, PATH, List.of(marked), false);
+            assertTrue(single, single.contains("\nstartLine: 1\n"));
+            assertTrue(single, single.contains("\nendLine: 12\n"));
+            assertTrue(single, single.contains(lines.get(9) + "\n\n" + lines.get(11) + "\n```"));
+            assertTrue(single, single.contains("EDT's parse of the module is incomplete"));
+
+            String multi = new ReadMethodSourceTool(access).readViaEmf(null, PROJECT, PATH,
+                List.of(text.spans().get(4).name, marked, text.spans().get(1).name, text.spans().get(2).name), true);
+            assertTrue(multi, multi.contains("methodsFound: 4\n"));
+            assertTrue(multi, multi.contains("### " + marked + "\nFunction · lines 1-12\n"));
+            assertTrue(multi, multi.contains("### " + text.spans().get(1).name + "\nProcedure · lines 14-24\n"));
+            assertTrue(multi, multi.contains("### " + text.spans().get(2).name + "\nFunction · lines 26-35\n"));
+            assertTrue(multi, multi.contains("### " + text.spans().get(4).name + "\nProcedure · export · lines 45-46\n"));
+        }
+    }
 }
