@@ -170,7 +170,7 @@ public class OpenAiParallelEmbeddingTest {
         assertFalse(one.status().contains("parallel"));
     }
 
-    @Test public void queriesAndSingleBatchesDoNotUseTheBulkWindow() throws Exception {
+    @Test public void queriesDoNotUseTheBulkWindowAndASingleBatchSendsOneRequest() throws Exception {
         var stub = stub(OpenAiParallelEmbeddingTest::ok);
         var client = new RecordingClient();
         var provider = provider(stub, 2, client, millis -> { }, 4);
@@ -182,6 +182,50 @@ public class OpenAiParallelEmbeddingTest {
         assertOrdered(provider.rawEmbed(texts(2)), 2);
         assertEquals(4, stub.requests.get());
         assertEquals(1, client.maxInFlight.get());
+    }
+
+    @Test public void aSingleBulkBatchGetsTheBulkRetriesAndThrottling() throws Exception {
+        var failures = new AtomicInteger(3);
+        var stub = stub((input, exchange) -> {
+            if (failures.getAndDecrement() > 0) { status(exchange, 503, null); return; }
+            ok(input, exchange);
+        });
+        var limits = Collections.synchronizedList(new ArrayList<Integer>());
+        var self = new AtomicReference<OpenAiEmbeddingProvider>();
+        var provider = provider(stub, 2, HttpClient.newHttpClient(), millis -> limits.add(self.get().concurrencyLimit()), 2);
+        self.set(provider);
+        // One batch of indexing work: three 503s exceed the query path's two retries but not the bulk six.
+        assertOrdered(provider.rawEmbed(texts(2)), 2);
+        assertEquals(4, stub.requests.get());
+        assertEquals(1, (int) limits.get(0));
+    }
+
+    @Test public void aNonRetryableAnswerDuringAPauseFailsWithoutWaitingItOut() throws Exception {
+        var paused = new CountDownLatch(1);
+        var holder = new AtomicReference<Stub>();
+        var stub = stub((input, exchange) -> {
+            if (input.contains("t0")) { status(exchange, 429, "30"); return; }
+            holder.get().await(paused);
+            status(exchange, 400, null);
+        });
+        holder.set(stub);
+        var client = new RecordingClient();
+        var delays = Collections.synchronizedList(new ArrayList<Long>());
+        var provider = provider(stub, 1, client, millis -> {
+            delays.add(millis);
+            paused.countDown();
+            // Let the second batch's 400 land while the 30 s pause is still running.
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (client.futures.size() < 2 || !client.futures.get(1).isDone()) {
+                if (System.nanoTime() > until) { break; }
+                Thread.onSpinWait();
+            }
+        }, 2);
+        var failure = assertThrows(IOException.class, () -> provider.rawEmbed(texts(2)));
+        assertEquals("Embedding endpoint HTTP 400", failure.getMessage());
+        assertTrue(delays.toString(), delays.stream().mapToLong(Long::longValue).sum() < 1_000);
+        // The throttled batch was not resent.
+        assertEquals(2, stub.requests.get());
     }
 
     @Test public void failedBatchFailsTheCallAndCancelsTheRest() throws Exception {
@@ -212,16 +256,20 @@ public class OpenAiParallelEmbeddingTest {
         var delays = Collections.synchronizedList(new ArrayList<Long>());
         var limits = Collections.synchronizedList(new ArrayList<Integer>());
         var self = new AtomicReference<OpenAiEmbeddingProvider>();
+        var statuses = Collections.synchronizedList(new ArrayList<String>());
         var provider = provider(stub, 1, HttpClient.newHttpClient(), millis -> {
             delays.add(millis);
             limits.add(self.get().concurrencyLimit());
-            assertTrue(self.get().status(), self.get().status().contains("reduced to 2"));
+            statuses.add(self.get().status());
         }, 4);
         self.set(provider);
         assertOrdered(provider.rawEmbed(texts(8)), 8);
-        assertEquals(1, delays.size());
-        assertTrue(delays.toString(), delays.get(0) > 2_000 && delays.get(0) <= 3_000);
-        assertEquals(List.of(2), limits);
+        // One pause, waited in slices so answers in flight are still read.
+        long total = delays.stream().mapToLong(Long::longValue).sum();
+        assertTrue(delays.toString(), total > 2_000 && total <= 3_000);
+        assertTrue(delays.toString(), delays.stream().allMatch(d -> d <= 100));
+        assertEquals(2, (int) limits.get(0));
+        assertTrue(statuses.get(0), statuses.get(0).contains("reduced to 2"));
         assertEquals(9, stub.requests.get());
     }
 
@@ -238,8 +286,8 @@ public class OpenAiParallelEmbeddingTest {
         var delays = Collections.synchronizedList(new ArrayList<Long>());
         var provider = provider(stub, 1, HttpClient.newHttpClient(), delays::add, 2);
         assertOrdered(provider.rawEmbed(texts(4)), 4);
-        assertEquals(1, delays.size());
-        assertTrue(delays.toString(), delays.get(0) >= 1_000 && delays.get(0) <= 3_000);
+        long total = delays.stream().mapToLong(Long::longValue).sum();
+        assertTrue(delays.toString(), total >= 1_000 && total <= 3_000);
     }
 
     @Test public void throttledConcurrencyRecoversAfterSuccesses() throws Exception {
@@ -253,7 +301,7 @@ public class OpenAiParallelEmbeddingTest {
         var provider = provider(stub, 1, HttpClient.newHttpClient(), millis -> limits.add(self.get().concurrencyLimit()), 2);
         self.set(provider);
         assertOrdered(provider.rawEmbed(texts(4)), 4);
-        assertEquals(List.of(1), limits);
+        assertEquals(1, (int) limits.get(0));
         // The retried batch succeeds after the throttle: one success at limit 1 restores a slot.
         assertEquals(2, provider.concurrencyLimit());
         assertFalse(provider.status().contains("reduced"));
@@ -267,7 +315,11 @@ public class OpenAiParallelEmbeddingTest {
         assertEquals("Embedding endpoint HTTP 503", failure.getMessage());
         assertFalse(delays.isEmpty());
         assertTrue(delays.toString(), delays.stream().allMatch(d -> d <= OpenAiEmbeddingProvider.MAX_BACKOFF_MILLIS));
-        assertTrue(delays.toString(), delays.size() <= 2 * OpenAiEmbeddingProvider.BULK_RETRIES);
+        long backoffs = 0;
+        for (int attempt = 0; attempt < OpenAiEmbeddingProvider.BULK_RETRIES; attempt++) {
+            backoffs += Math.min(OpenAiEmbeddingProvider.MAX_BACKOFF_MILLIS, 250L << attempt);
+        }
+        assertTrue(delays.toString(), delays.stream().mapToLong(Long::longValue).sum() <= 2 * backoffs);
         assertTrue(stub.requests.get() <= 2 * (OpenAiEmbeddingProvider.BULK_RETRIES + 1));
     }
 

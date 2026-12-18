@@ -108,8 +108,9 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
     int concurrencyLimit() { synchronized (throttleLock) { return concurrency; } }
 
     @Override public List<float[]> rawEmbed(List<String> texts) throws IOException {
-        // A query has its own budget and one text: it never joins the bulk window.
-        if (parallelism > 1 && texts.size() > batch && queryDeadline.get() == null) { return parallelEmbed(texts); }
+        // A query has its own budget and one text: it never joins the bulk window. Every other call is bulk work,
+        // so even a single batch gets the bulk retries and throttling.
+        if (parallelism > 1 && queryDeadline.get() == null) { return parallelEmbed(texts); }
         var result = new ArrayList<float[]>();
         for (int i = 0; i < texts.size(); i += batch) {
             result.addAll(request(texts.subList(i, Math.min(texts.size(), i + batch))));
@@ -155,29 +156,32 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
             while (done < count) {
                 checkCancelled();
                 if (resumeAt != 0) {
-                    long remaining = resumeAt - System.nanoTime();
-                    if (remaining > 0) { waitDelay(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(remaining + 999_999)); }
+                    // The pause withholds new sends only: answers already in flight are still read as they land.
+                    long left = millisUntil(resumeAt);
                     resumeAt = 0;
+                    while (left > 0) {
+                        checkCancelled();
+                        long part = Math.min(100, left);
+                        delay.waitMillis(part);
+                        left -= part;
+                        expire(inFlight.values());
+                        for (Call call; (call = completed.poll()) != null; ) {
+                            long until = settle(call, inFlight, vectors, attempts, waiting);
+                            if (until == 0) { done++; } else { left = Math.max(left, millisUntil(until)); }
+                        }
+                    }
                 }
                 while (!waiting.isEmpty() && inFlight.size() < concurrencyLimit()) {
                     int index = waiting.poll();
                     inFlight.put(index, start(index, texts.subList(index * batch, Math.min(texts.size(), (index + 1) * batch)), completed));
                 }
+                if (done == count) { break; }
                 var call = completed.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS);
                 if (call == null) {
                     expire(inFlight.values());
                 } else {
-                    inFlight.remove(call.index);
-                    var outcome = outcome(call);
-                    if (outcome.retry() == null) {
-                        vectors.set(call.index, outcome.vectors());
-                        done++;
-                        recordSuccess();
-                    } else {
-                        long until = scheduleRetry(call, outcome.retry(), attempts);
-                        waiting.addFirst(call.index);
-                        resumeAt = resumeAt == 0 || until - resumeAt > 0 ? until : resumeAt;
-                    }
+                    long until = settle(call, inFlight, vectors, attempts, waiting);
+                    if (until == 0) { done++; } else { resumeAt = resumeAt == 0 || until - resumeAt > 0 ? until : resumeAt; }
                 }
             }
         } catch (InterruptedException e) {
@@ -188,6 +192,29 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         var result = new ArrayList<float[]>(texts.size());
         for (var part : vectors) { result.addAll(part); }
         return result;
+    }
+
+    /**
+     * Takes one answered call: stores its vectors and returns 0, or requeues it and returns when new requests may resume.
+     * A non-retryable answer throws at once.
+     */
+    private long settle(Call call, java.util.Map<Integer, Call> inFlight, List<List<float[]>> vectors, int[] attempts,
+        java.util.Deque<Integer> waiting) throws IOException {
+        inFlight.remove(call.index);
+        var outcome = outcome(call);
+        if (outcome.retry() == null) {
+            vectors.set(call.index, outcome.vectors());
+            recordSuccess();
+            return 0;
+        }
+        long until = scheduleRetry(call, outcome.retry(), attempts);
+        waiting.addFirst(call.index);
+        return until == 0 ? 1 : until;
+    }
+
+    private static long millisUntil(long nanos) {
+        long remaining = nanos - System.nanoTime();
+        return remaining <= 0 ? 0 : java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(remaining + 999_999);
     }
 
     /** Counts the retry and returns when new requests may resume, or throws once the batch has no retries left. */
