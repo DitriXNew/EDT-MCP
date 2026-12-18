@@ -324,6 +324,11 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             // a file (not a directory) so failures are deterministic and
             // the AI agent gets a clear error instead of an opaque API
             // exception.
+            String network = WorkspacePaths.networkPathProblem(importPathStr, KEY_IMPORT_PATH);
+            if (network != null)
+            {
+                return ToolResult.error(network).toJson();
+            }
             Path importPath = Paths.get(importPathStr).toAbsolutePath().normalize();
             boolean outsideWorkspace = WorkspacePaths.isOutsideWorkspace(importPath);
             if (outsideWorkspace)

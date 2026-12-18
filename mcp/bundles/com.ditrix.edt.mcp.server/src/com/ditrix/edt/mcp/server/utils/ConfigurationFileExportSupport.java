@@ -151,6 +151,11 @@ public final class ConfigurationFileExportSupport
      */
     public static OutputFile validateOutputFile(String key, String raw)
     {
+        String network = WorkspacePaths.networkPathProblem(raw.trim(), key);
+        if (network != null)
+        {
+            return new OutputFile(null, network);
+        }
         Path path;
         try
         {

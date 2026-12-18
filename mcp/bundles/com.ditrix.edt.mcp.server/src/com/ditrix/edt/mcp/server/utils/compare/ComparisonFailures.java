@@ -11,6 +11,7 @@ import java.util.List;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 
 /**
  * The refusals this feature is allowed to produce, in one place, so that every comparison tool says
@@ -248,6 +249,11 @@ public final class ComparisonFailures
      */
     public static ToolResult relativePath(String parameter, String value, Path path)
     {
+        String network = WorkspacePaths.networkPathProblem(value, parameter);
+        if (network != null)
+        {
+            return ToolResult.error(network);
+        }
         if (path.isAbsolute())
         {
             return null;

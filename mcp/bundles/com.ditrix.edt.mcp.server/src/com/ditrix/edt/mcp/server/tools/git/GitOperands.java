@@ -14,6 +14,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
 
+import com.ditrix.edt.mcp.server.utils.PathSpelling;
+
 /** Checks command operands against the work tree before consent. */
 final class GitOperands
 {
@@ -184,6 +186,11 @@ final class GitOperands
         if (token.isEmpty())
         {
             return false;
+        }
+        if (PathSpelling.isNetworkOrDevice(token))
+        {
+            // A network share or device path is refused by its spelling: testing it would open a connection.
+            return true;
         }
         char first = token.charAt(0);
         boolean rootRelative = first == '/' || first == '\\';
