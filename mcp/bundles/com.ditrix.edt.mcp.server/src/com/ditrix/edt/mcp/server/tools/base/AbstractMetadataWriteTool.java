@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import org.eclipse.emf.ecore.EObject;
@@ -302,6 +303,45 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         return writePolicy().jobTarget(params);
     }
 
+    /** Where a writing background job stands, for the answer of a call that returns before it ends. */
+    public enum WriteJobStage
+    {
+        /** The write was not handed to EDT yet: cancel_job still stops it with nothing changed. */
+        NOT_HANDED_OFF,
+        /** The write was handed to EDT and can no longer be cancelled; no commit is recorded yet. */
+        HANDED_OFF,
+        /** The UI-thread work ended with a recorded commit; the job is finishing (export, verification). */
+        COMMITTED,
+        /** The UI-thread work ended without a recorded commit (refused, blocked or failed). */
+        NOT_COMMITTED
+    }
+
+    /**
+     * The answer of a call whose background job has not ended, or {@code null} (the default) for the shared one.
+     *
+     * @param params the raw tool arguments
+     * @param jobId the job
+     * @param status the job's status value
+     * @param stage where the write stands
+     * @return the pending JSON, or {@code null}
+     */
+    protected String jobPendingAnswer(Map<String, String> params, String jobId, String status, WriteJobStage stage)
+    {
+        return null;
+    }
+
+    /**
+     * The progress line a background job of this call records when it reaches {@code stage}, or {@code null} (the
+     * default) for none; {@code get_job_status} shows it while the job runs.
+     *
+     * @param stage the stage just reached
+     * @return the line, or {@code null}
+     */
+    protected String jobStageNote(WriteJobStage stage)
+    {
+        return null;
+    }
+
     /**
      * The total budget of this call as a background job: the readiness wait plus the synchronous phases. Writers
      * with a precise phase registry override it.
@@ -332,12 +372,23 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      * whether the run was cancelled, and the hold a bounded hand-off takes (a job retains its project reservation
      * until the UI work really ends, even when the bounded wait for it ends first; {@code null}: none).
      * {@link #DIRECT} is the synchronous call: no wait, the hand-off always allowed, nothing held.
-     * {@code precededByCommit}: an earlier step of the same batch already committed.
+     * {@code precededByCommit}: an earlier step of the same batch already committed. {@code afterUiWork}: told the
+     * call's scope once its UI-thread work has ended (a job reports from it whether the write committed).
      */
     record WriteRun(long readyWaitMs, BooleanSupplier beforeHandOff, BooleanSupplier cancelled,
-        Supplier<Runnable> handOffHold, BatchConsentGrant consentGrant, boolean precededByCommit)
+        Supplier<Runnable> handOffHold, BatchConsentGrant consentGrant, boolean precededByCommit,
+        Consumer<WriteScope> afterUiWork)
     {
         static final WriteRun DIRECT = new WriteRun(0L, () -> true, () -> false, () -> null, null);
+
+        /** A run nobody observes after its UI-thread work. */
+        WriteRun(long readyWaitMs, BooleanSupplier beforeHandOff, BooleanSupplier cancelled,
+            Supplier<Runnable> handOffHold, BatchConsentGrant consentGrant, boolean precededByCommit)
+        {
+            this(readyWaitMs, beforeHandOff, cancelled, handOffHold, consentGrant, precededByCommit, scope -> {
+                // not observed
+            });
+        }
 
         /** A run that follows no committed step. */
         WriteRun(long readyWaitMs, BooleanSupplier beforeHandOff, BooleanSupplier cancelled,
@@ -624,6 +675,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 {
                     return preMutationRefusal(refused);
                 }
+                run.afterUiWork().accept(scope);
                 return ConsentOperationBudget.markAfterAdmission(budget,
                     invocation.afterExport(params, awaitDiskExport(params, resultRef.get(), scope)));
             }
@@ -648,6 +700,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                     // finish later, so never proceed to the export barrier and never claim rollback.
                     return boundedOutcomeError(params, boundMs, bounded.getOutcome(), scope, call, budget);
                 }
+                run.afterUiWork().accept(scope);
                 if (bounded.getFailure() != null)
                 {
                     logExecutionFailure("Error finishing " + getName(), bounded.getFailure()); //$NON-NLS-1$
@@ -658,6 +711,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             else
             {
                 display.accept(uiThreadWork);
+                run.afterUiWork().accept(scope);
             }
 
             // Deliberately AFTER syncExec returns, i.e. off the UI thread: the export runs on EDT's

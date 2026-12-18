@@ -398,12 +398,14 @@ def test_wait_for_ready_batch_accepts_zero_and_small_value_and_refuses_invalid()
 
 @e2e_test(tool="delete_metadata", kind="write-metadata")
 def test_wait_for_ready_wait_seconds_without_a_ready_wait_is_refused():
-    # #582: waitSeconds belongs to the job a positive waitForReadySeconds starts; never silently ignored.
+    # #582/#1080: waitSeconds belongs to a job - a positive waitForReadySeconds or confirm=true starts one. An inline
+    # preview refuses it rather than silently ignoring it.
     settle_or_fail("wait_for_ready waitSeconds alone")
     for args in ({"waitSeconds": 5}, {"waitSeconds": 5, "waitForReadySeconds": 0}):
-        r = call("delete_metadata", dict({"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True}, **args))
+        r = call("delete_metadata", dict({"projectName": PROJECT, "fqn": "CommonModule.Calc"}, **args))
         message = assert_error(r, "waitSeconds with %r" % (args,))
-        assert_contains(message, "waitSeconds applies only with waitForReadySeconds > 0", "the refusal names the rule")
+        assert_contains(message, "waitSeconds applies only with waitForReadySeconds > 0 or confirm=true",
+                        "the refusal names the rule")
         assert "jobId" not in r.structured, r.structured
     for bad in (-1, 46):
         r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "confirm": True,
@@ -483,6 +485,44 @@ def test_wait_for_ready_confirm_job_deletes_once_and_duplicate_is_refused_naming
         assert_contains(message, "Repeat this call after that job ends", "the refusal says to repeat later")
     assert_not_contains(_list_catalogs(), "| " + cmd + " ", "the command row must be gone")
     poll_disk_lacks("src/Catalogs/Catalog/Catalog.mdo", cmd, ctx="the job-deleted command must be gone from the .mdo")
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_confirm_runs_as_a_job_without_a_ready_wait_and_deletes_once():
+    # #1080: a confirmed delete answers within waitSeconds. waitSeconds=0 returns either the finished answer or the
+    # pending jobId - which says whether cancel_job still stops it and whether the delete committed - and
+    # get_job_status then carries the final answer. The target is deleted exactly once.
+    cmd = "E2EConfirmJobCmd"
+    fqn = "Catalog.Catalog.Command." + cmd
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), "seed command for the confirm job")
+    wait_for_project_ready()
+    r = call("delete_metadata", {"projectName": PROJECT, "fqn": fqn, "confirm": True, "waitSeconds": 0})
+    assert_ok(r, "a confirm with waitSeconds=0")
+    s = r.structured
+    if s.get("status") == "running":
+        assert s.get("success") is True and s.get("jobId") and "action" not in s, s
+        assert isinstance(s.get("cancellable"), bool) and isinstance(s.get("deleteCommitted"), bool), s
+        assert not (s["cancellable"] and s["deleteCommitted"]), "a committed delete is not cancellable: %r" % (s,)
+        assert_contains(s.get("message") or "", "get_job_status", "the pending answer names the polling tool")
+        assert_contains(s.get("message") or "", "do not repeat the delete", "the pending answer forbids a repeat")
+    result = _final_delete_answer(r, "confirm job without a ready wait")
+    assert result.get("success") is True and result.get("action") == "executed", result
+    assert "jobId" not in result and "status" not in result, "the final answer is the delete's own: %r" % (result,)
+    assert_not_contains(_list_catalogs(), "| " + cmd + " ", "the command row must be gone")
+    poll_disk_lacks("src/Catalogs/Catalog/Catalog.mdo", cmd, ctx="the job-deleted command must be gone from the .mdo")
+    again = call("delete_metadata", {"projectName": PROJECT, "fqn": fqn, "confirm": True})
+    assert_error(again, "a repeated confirm finds nothing left to delete")
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_preview_without_a_ready_wait_still_answers_inline():
+    # #1080: only a confirm became a job; a preview stays an inline answer with no job fields.
+    settle_or_fail("inline preview")
+    r = call("delete_metadata", {"projectName": PROJECT, "fqn": "CommonModule.Calc"})
+    assert_ok(r, "an inline preview")
+    assert r.structured.get("action") == "preview", r.structured
+    assert "jobId" not in r.structured and "status" not in r.structured, r.structured
+    assert_no_diff("a preview must not touch the project")
 
 
 @e2e_test(tool="delete_metadata", kind="write-metadata")

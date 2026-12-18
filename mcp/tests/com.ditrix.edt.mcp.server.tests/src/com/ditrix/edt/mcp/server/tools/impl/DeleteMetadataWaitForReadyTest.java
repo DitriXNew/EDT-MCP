@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool.WriteJobStage;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataDeadline;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataPolicy;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -28,7 +29,8 @@ import com.google.gson.JsonParser;
  * #582 waitForReadySeconds on delete_metadata: omitted/0 is the old synchronous call (no job); positive runs the call as
  * a background job. A fake lifecycle that becomes ready after N reads proceeds, one that never does ends the job DONE
  * with the ordinary refusal naming the wait; the inline answer, the polled job result and the sync answer are the same
- * bytes; a second call on the project gets the running jobId; cancel_job stops the wait with nothing run.
+ * bytes; a second call on the project gets the running jobId; cancel_job stops the wait with nothing run. A confirmed
+ * delete runs as a job without the wait too (#1080), and its unfinished answer says whether it committed.
  */
 public class DeleteMetadataWaitForReadyTest
 {
@@ -58,6 +60,8 @@ public class DeleteMetadataWaitForReadyTest
     /** A UI-thread bound override ({@code -1}: the tool's own). */
     private volatile long boundMs = -1L;
     private volatile boolean onUiThread;
+    /** Runs in the worker in place of the post-delete export wait ({@code null}: the real one). */
+    private volatile Runnable atExport;
 
     private String previousApplication;
     private boolean headlessSet;
@@ -198,6 +202,19 @@ public class DeleteMetadataWaitForReadyTest
             {
                 registryAsked.incrementAndGet();
                 return jobs;
+            }
+
+            @Override
+            protected String awaitDiskExport(Map<String, String> params, String result,
+                com.ditrix.edt.mcp.server.utils.WriteScope scope)
+            {
+                Runnable hook = atExport;
+                if (hook == null)
+                {
+                    return super.awaitDiskExport(params, result, scope);
+                }
+                hook.run();
+                return result;
             }
 
             @Override
@@ -738,5 +755,180 @@ public class DeleteMetadataWaitForReadyTest
         assertTrue(message, message.startsWith(outsideRefusal));
         assertTrue(message, message.contains("Waited 1 s")); //$NON-NLS-1$
         assertEquals(0, settles.get() + uiWork.get());
+    }
+
+    private static final String EXECUTED = "{\"success\":true,\"action\":\"executed\",\"fqn\":\"CommonModule.Calc\"}"; //$NON-NLS-1$
+
+    private Map<String, String> confirmOnly(String waitSeconds)
+    {
+        Map<String, String> params = params(null);
+        params.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (waitSeconds != null)
+        {
+            params.put(WriteReadinessWait.KEY_WAIT_SECONDS, waitSeconds);
+        }
+        return params;
+    }
+
+    private static void await(java.util.function.BooleanSupplier condition, String what) throws InterruptedException
+    {
+        long start = System.nanoTime();
+        while (!condition.getAsBoolean() && (System.nanoTime() - start) < 10_000_000_000L)
+        {
+            Thread.sleep(10L);
+        }
+        assertTrue(what, condition.getAsBoolean());
+    }
+
+    private static boolean progressHas(BackgroundJobs.JobSnapshot job, String text)
+    {
+        return job.getProgress().stream().anyMatch(entry -> entry.getMessage().contains(text));
+    }
+
+    @Test
+    public void aConfirmWithoutReadyWaitRunsAsAJobAndAnswersInlineWhenItEndsInTime()
+    {
+        headless();
+        preUiOpen = true;
+        boundMs = 0L;
+        atExport = () -> {
+            // no workspace in a unit test
+        };
+        uiAnswer = () -> EXECUTED;
+        String answer = delete(0).execute(confirmOnly(null));
+        assertEquals("the final answer, inline", EXECUTED, answer); //$NON-NLS-1$
+        assertEquals("the confirm ran as a job", 1, registryAsked.get()); //$NON-NLS-1$
+        assertEquals("handed over once", 1, uiWork.get()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aPreviewWithoutReadyWaitStaysInline()
+    {
+        assertEquals("settled-refusal", error(delete(0).execute(params(null)))); //$NON-NLS-1$
+        assertEquals("a preview creates no job", 0, registryAsked.get()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void waitSecondsIsAcceptedWithConfirmAndStillRangeChecked()
+    {
+        assertEquals(null, DeleteMetadataPolicy.INSTANCE.validateRequest(confirmOnly("0"))); //$NON-NLS-1$
+        String message = error(delete(-1).execute(confirmOnly("46"))); //$NON-NLS-1$
+        assertTrue(message, message.startsWith("waitSeconds must be an integer from 0 to 45")); //$NON-NLS-1$
+        Map<String, String> batch = batch(null);
+        batch.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        batch.put(WriteReadinessWait.KEY_WAIT_SECONDS, "0"); //$NON-NLS-1$
+        assertTrue(MetadataDeleteBatch.parse(batch).errors.toString(), MetadataDeleteBatch.parse(batch).errors.isEmpty());
+        assertEquals(0, gateCalls.get() + registryAsked.get());
+    }
+
+    @Test
+    public void aPreviewIsStillRefusedWaitSecondsNamingConfirm()
+    {
+        String message = error(delete(-1).execute(params(null, "5"))); //$NON-NLS-1$
+        assertTrue(message, message.contains("confirm=true") && message.contains("Omit waitSeconds")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void anUnfinishedConfirmSaysItStartedAndIsNotCancellableThenThatItCommitted() throws Exception
+    {
+        headless();
+        preUiOpen = true;
+        boundMs = 0L;
+        java.util.concurrent.CountDownLatch uiEnds = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch exportEnds = new java.util.concurrent.CountDownLatch(1);
+        uiAnswer = () -> {
+            try
+            {
+                uiEnds.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            com.ditrix.edt.mcp.server.utils.WriteScope.recordMutationCommitted();
+            return EXECUTED;
+        };
+        atExport = () -> {
+            try
+            {
+                exportEnds.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+        };
+        try
+        {
+            JsonObject started = json(delete(0).execute(confirmOnly("2"))); //$NON-NLS-1$
+            String jobId = pendingJobId(started.toString());
+            assertFalse(started.toString(), started.get("cancellable").getAsBoolean()); //$NON-NLS-1$
+            assertFalse(started.toString(), started.get("deleteCommitted").getAsBoolean()); //$NON-NLS-1$
+            String message = started.get("message").getAsString(); //$NON-NLS-1$
+            assertTrue(message, message.contains("can no longer be cancelled") //$NON-NLS-1$
+                && message.contains("do not repeat the delete")); //$NON-NLS-1$
+            assertTrue(progressHas(jobs.get(jobId), "The delete started and can no longer be cancelled")); //$NON-NLS-1$
+            assertEquals("a started delete is not cancelled", BackgroundJobs.CancellationOutcome.ALREADY_COMMITTED, //$NON-NLS-1$
+                jobs.cancel(jobId).getOutcome());
+            uiEnds.countDown();
+            await(() -> progressHas(jobs.get(jobId), "The delete committed to the model"), "commit recorded"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(BackgroundJobs.Status.RUNNING, jobs.get(jobId).getStatus());
+            exportEnds.countDown();
+            BackgroundJobs.JobSnapshot done = finished(jobId);
+            assertEquals(BackgroundJobs.Status.DONE, done.getStatus());
+            assertEquals(EXECUTED, String.valueOf(done.getResult()));
+            assertEquals("handed over once", 1, uiWork.get()); //$NON-NLS-1$
+        }
+        finally
+        {
+            uiEnds.countDown();
+            exportEnds.countDown();
+        }
+    }
+
+    @Test
+    public void aRefusedConfirmRecordsThatNothingCommitted()
+    {
+        headless();
+        preUiOpen = true;
+        boundMs = 0L;
+        atExport = () -> {
+            // no workspace in a unit test
+        };
+        uiAnswer = () -> ToolResult.error("Consent was denied.").toJson(); //$NON-NLS-1$
+        String jobId = pendingJobId(delete(0).execute(confirmOnly("0"))); //$NON-NLS-1$
+        BackgroundJobs.JobSnapshot done = finished(jobId);
+        assertEquals(BackgroundJobs.Status.DONE, done.getStatus());
+        assertTrue(progressHas(done, "ended without a recorded commit")); //$NON-NLS-1$
+        assertFalse(progressHas(done, "committed to the model")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theConfirmPendingAnswerTracksEveryStage()
+    {
+        DeleteMetadataTool tool = delete(0);
+        Map<String, String> confirm = confirmOnly(null);
+        JsonObject queued = json(tool.jobPendingAnswer(confirm, "j", "running", WriteJobStage.NOT_HANDED_OFF)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(queued.get("cancellable").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(queued.get("deleteCommitted").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(queued.get("message").getAsString().contains("cancel_job stops it before the delete starts")); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject committed = json(tool.jobPendingAnswer(confirm, "j", "running", WriteJobStage.COMMITTED)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(committed.get("cancellable").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(committed.get("deleteCommitted").getAsBoolean()); //$NON-NLS-1$
+        JsonObject refused = json(tool.jobPendingAnswer(confirm, "j", "running", WriteJobStage.NOT_COMMITTED)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(refused.get("cancellable").getAsBoolean() || refused.get("deleteCommitted").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("a preview keeps the shared pending answer", null, //$NON-NLS-1$
+            tool.jobPendingAnswer(params("5"), "j", "running", WriteJobStage.NOT_HANDED_OFF)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void aCancelBeforeTheHandOffStillStopsAConfirmWithoutReadyWait()
+    {
+        preUiOpen = true;
+        atHandOff = () -> jobs.cancel(runningJobId());
+        JsonObject json = json(delete(0).execute(confirmOnly("10"))); //$NON-NLS-1$
+        assertFalse(json.toString(), json.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(BackgroundJobs.Status.CANCELLED, finished(json.get("jobId").getAsString()).getStatus()); //$NON-NLS-1$
+        assertEquals("nothing handed over", 0, uiWork.get()); //$NON-NLS-1$
     }
 }
