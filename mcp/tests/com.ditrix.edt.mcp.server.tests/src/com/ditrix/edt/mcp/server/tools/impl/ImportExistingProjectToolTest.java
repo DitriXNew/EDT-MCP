@@ -543,9 +543,8 @@ public class ImportExistingProjectToolTest
         FakeLifecycle lifecycle = new FakeLifecycle(false);
         try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
         {
-            Map<String, String> params = params(folder.toString());
-            params.put("waitSeconds", "1");
-            String pending = ImportExistingProjectTool.executeWith(params, registrar, lifecycle, 30_000L, jobs);
+            String pending = ImportExistingProjectTool.executeWith(params(folder.toString()), registrar, lifecycle,
+                30_000L, jobs, afterRegistration(lifecycle));
 
             assertTrue(pending, pending.contains("status: running"));
             assertTrue(pending, pending.contains("projectRegistered: true"));
@@ -570,10 +569,10 @@ public class ImportExistingProjectToolTest
         Path folder = project(name, EXTERNAL_NATURE, null);
         try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
         {
-            Map<String, String> params = params(folder.toString());
-            params.put("waitSeconds", "1");
-            String pending = ImportExistingProjectTool.executeWith(params, registrar, new FakeLifecycle(false),
-                60_000L, jobs);
+            FakeLifecycle lifecycle = new FakeLifecycle(false);
+            String pending = ImportExistingProjectTool.executeWith(params(folder.toString()), registrar, lifecycle,
+                60_000L, jobs, afterRegistration(lifecycle));
+            assertTrue(pending, pending.contains("projectRegistered: true"));
             String jobId = frontMatter(pending, "jobId");
 
             CancellationResult cancelled = jobs.cancel(jobId);
@@ -641,6 +640,23 @@ public class ImportExistingProjectToolTest
             assertTrue(failed.getErrorMessage(), failed.getErrorMessage().contains("is registered"));
             assertTrue(awaitClaimReleased(name));
         }
+    }
+
+    /** The call's wait, ended once the job has registered the project and polls its start: no wall-clock race. */
+    private static ImportExistingProjectTool.JobWait afterRegistration(FakeLifecycle lifecycle)
+    {
+        return (jobs, jobId, waitSeconds) -> {
+            try
+            {
+                assertTrue("the job registers the project", lifecycle.polled.await(30, TimeUnit.SECONDS));
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+            return jobs.get(jobId);
+        };
     }
 
     private static String frontMatter(String markdown, String key)
@@ -777,6 +793,8 @@ public class ImportExistingProjectToolTest
     {
         volatile boolean started;
         volatile boolean failing;
+        /** Counted down on the first start poll, which comes after the job recorded the registration. */
+        final java.util.concurrent.CountDownLatch polled = new java.util.concurrent.CountDownLatch(1);
 
         FakeLifecycle(boolean started)
         {
@@ -804,6 +822,7 @@ public class ImportExistingProjectToolTest
         @Override
         public boolean isStarted(IProject project)
         {
+            polled.countDown();
             if (failing)
             {
                 throw new IllegalStateException("service is stopping");

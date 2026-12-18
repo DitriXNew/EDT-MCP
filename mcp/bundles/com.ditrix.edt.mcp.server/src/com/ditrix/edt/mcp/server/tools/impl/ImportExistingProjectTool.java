@@ -171,6 +171,19 @@ public class ImportExistingProjectTool implements IMcpTool
     static String executeWith(Map<String, String> params, IProjectRegistrar registrar,
         IImportLifecycle lifecycle, long startBudgetMs, BackgroundJobs jobs)
     {
+        return executeWith(params, registrar, lifecycle, startBudgetMs, jobs, BackgroundJobPolling::await);
+    }
+
+    /** The call's wait for its job, as {@link BackgroundJobPolling#await}; a test seam. */
+    interface JobWait
+    {
+        JobSnapshot await(BackgroundJobs jobs, String jobId, int waitSeconds);
+    }
+
+    /** {@link #executeWith(Map, IProjectRegistrar, IImportLifecycle, long, BackgroundJobs)} with the wait supplied. */
+    static String executeWith(Map<String, String> params, IProjectRegistrar registrar,
+        IImportLifecycle lifecycle, long startBudgetMs, BackgroundJobs jobs, JobWait jobWait)
+    {
         String err = JsonUtils.requireArguments(params, KEY_PATH);
         if (err != null)
         {
@@ -243,11 +256,11 @@ public class ImportExistingProjectTool implements IMcpTool
             return refusal;
         }
         return start(new Request(project, registrar, lifecycle, startBudgetMs, outsideWorkspace), jobs,
-            waitSeconds.intValue());
+            waitSeconds.intValue(), jobWait);
     }
 
     /** Claims the name and starts the job as one step, then waits up to {@code waitSeconds} for it. */
-    private static String start(Request request, BackgroundJobs jobs, int waitSeconds)
+    private static String start(Request request, BackgroundJobs jobs, int waitSeconds, JobWait jobWait)
     {
         String name = request.folder.name();
         StartedImport started;
@@ -272,7 +285,7 @@ public class ImportExistingProjectTool implements IMcpTool
                 .toJson();
         }
         String jobId = started.job.getId();
-        JobSnapshot latest = BackgroundJobPolling.await(jobs, jobId, waitSeconds);
+        JobSnapshot latest = jobWait.await(jobs, jobId, waitSeconds);
         if (latest == null)
         {
             return ImportJobAnswers.unknownOutcome("The job " + jobId + " of project '" + name //$NON-NLS-1$ //$NON-NLS-2$
