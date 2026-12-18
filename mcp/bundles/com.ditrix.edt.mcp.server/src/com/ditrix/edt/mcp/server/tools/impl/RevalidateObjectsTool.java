@@ -577,7 +577,7 @@ public class RevalidateObjectsTool implements IMcpTool
                 }
                 if (progress.remainingMillis() <= 0)
                 {
-                    break;
+                    return;
                 }
                 checkBudget(monitor);
                 validation = support.validation(project);
@@ -597,31 +597,10 @@ public class RevalidateObjectsTool implements IMcpTool
                 BuildUtils.BuildWatch.Snapshot confirmed = watch.snapshot();
                 buildFailed = confirmed.failed();
                 state.observation.set(new SettlementObservation(build, validation, buildFailed));
-                if (pending || before.events() != after.events() || after.events() != confirmed.events()
-                    || after.unfinished() || confirmed.unfinished())
-                {
-                    support.pause();
-                    continue;
-                }
-                if (validation == BuildUtils.Validation.VALIDATED)
-                {
-                    // Settlement is proven at the stable confirmation, before any later exit can replace it.
-                    String refusal = buildFailed ? withSettlementObservations(ToolResult.error(
-                        "A project build failed for '" + projectName //$NON-NLS-1$
-                            + "'. Check get_project_errors and EDT services before retrying."), //$NON-NLS-1$
-                        build, validation, true).toJson() : null;
-                    state.observeSettled(combineSettlementError(refusal, state.operation));
-                    return;
-                }
-                if (Thread.currentThread().isInterrupted())
-                {
-                    throw new InterruptedException();
-                }
-                if (progress.remainingMillis() <= 0)
-                {
-                    break;
-                }
-                if (validation == BuildUtils.Validation.UNKNOWN)
+                boolean stable = !pending && before.events() == after.events()
+                    && after.events() == confirmed.events() && !after.unfinished() && !confirmed.unfinished();
+                if (stable && stopAfterStableObservation(projectName, progress, state, build, validation,
+                    buildFailed))
                 {
                     return;
                 }
@@ -633,6 +612,33 @@ public class RevalidateObjectsTool implements IMcpTool
             PlatformFailures.restoreInterrupt(e);
             state.failure.set(e);
         }
+    }
+
+    /**
+     * Decides what a stable confirmation means: a validated project settles the call, an unknown
+     * validation or a spent budget ends the wait, anything else polls again.
+     *
+     * @return {@code true} when the wait is over
+     */
+    private static boolean stopAfterStableObservation(String projectName, ProgressReporter progress,
+        PlatformState state, BuildUtils.BuildWait build, BuildUtils.Validation validation, boolean buildFailed)
+        throws InterruptedException
+    {
+        if (validation == BuildUtils.Validation.VALIDATED)
+        {
+            // Settlement is proven at the stable confirmation, before any later exit can replace it.
+            String refusal = buildFailed ? withSettlementObservations(ToolResult.error(
+                "A project build failed for '" + projectName //$NON-NLS-1$
+                    + "'. Check get_project_errors and EDT services before retrying."), //$NON-NLS-1$
+                build, validation, true).toJson() : null;
+            state.observeSettled(combineSettlementError(refusal, state.operation));
+            return true;
+        }
+        if (Thread.currentThread().isInterrupted())
+        {
+            throw new InterruptedException();
+        }
+        return progress.remainingMillis() <= 0 || validation == BuildUtils.Validation.UNKNOWN;
     }
 
     /** Last observations, not inferred current states: the validation probe also checks the build queue. */
