@@ -213,10 +213,10 @@ public class KeywordIndexTest
             build.add(selected, new float[]{1, 0}, "selected");
             build.add(doc("Similar", ModuleKind.common, false, true, "meaning"), new float[]{1, 0}, "similar");
             build.checkpoint(Map.of("generation", "test"));
-            assertArrayEquals(new float[]{1, 0}, index.storedVector(selected), 0.0001f);
-            assertNull(index.storedVector(doc("Needle", ModuleKind.common, false, true, "changed")));
+            assertArrayEquals(new float[]{1, 0}, index.storedVector(selected).orElseThrow(), 0.0001f);
+            assertTrue(index.storedVector(doc("Needle", ModuleKind.common, false, true, "changed")).isEmpty());
             var request = request("meaning", Set.of(), true, 0);
-            var dense = index.search(request, Set.of("base"), index.storedVector(selected), false, selected);
+            var dense = index.search(request, Set.of("base"), index.storedVector(selected).orElseThrow(), false, selected);
             assertEquals(1, dense.total());
             assertEquals("Similar", ((MethodHit)dense.hits().get(0)).methodName());
             var lexical = index.search(request, Set.of("base"), null, false, selected);

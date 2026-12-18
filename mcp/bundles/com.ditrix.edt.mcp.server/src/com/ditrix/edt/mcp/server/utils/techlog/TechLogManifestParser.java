@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
@@ -62,7 +63,7 @@ final class TechLogManifestParser
     private static Options options(JsonObject m, Path location)
     {
         if (!(m.get("overrides") instanceof JsonObject o)) return null;
-        List<String> extra = catalogNames(o.get("extraEvents")), events = strings(m.get("events"));
+        List<String> extra = catalogNames(o.get("extraEvents")), events = strings(m.get("events")).orElse(null);
         Integer threshold = integer(o, "thresholdMs"), history = integer(o, "historyHours"), rotation = integer(o, "rotationMb");
         if (TechLogKnowledge.key("profiles", string(m, PROFILE)) == null || extra == null || events == null
             || !validOverrides(o, threshold, history, rotation)) return null;
@@ -97,23 +98,22 @@ final class TechLogManifestParser
             ? JsonNumbers.parseIntegralInt(v.getAsString()) : null;
     }
 
-    /** The strings of a JSON array; {@code null} for anything else. */
-    private static List<String> strings(com.google.gson.JsonElement names)
+    /** The strings of a JSON array (possibly none); empty for anything else. */
+    private static Optional<List<String>> strings(com.google.gson.JsonElement names)
     {
-        if (names == null || !names.isJsonArray()) return null;
+        if (names == null || !names.isJsonArray()) return Optional.empty();
         List<String> out = new ArrayList<>();
         for (var name : names.getAsJsonArray())
         {
-            if (!name.isJsonPrimitive() || !name.getAsJsonPrimitive().isString()) return null;
+            if (!name.isJsonPrimitive() || !name.getAsJsonPrimitive().isString()) return Optional.empty();
             out.add(name.getAsString());
         }
-        return out;
+        return Optional.of(out);
     }
 
     /** Event names of the catalog, as written; {@code null} for anything else. */
     private static List<String> catalogNames(com.google.gson.JsonElement names)
     {
-        List<String> out = strings(names);
-        return out != null && out.stream().allMatch(n -> TechLogKnowledge.key("events", n) != null) ? out : null;
+        return strings(names).filter(out -> out.stream().allMatch(n -> TechLogKnowledge.key("events", n) != null)).orElse(null);
     }
 }

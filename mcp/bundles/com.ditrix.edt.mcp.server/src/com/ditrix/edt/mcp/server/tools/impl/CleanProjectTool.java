@@ -532,7 +532,7 @@ public class CleanProjectTool implements IMcpTool
             }
             catch (RuntimeException e)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = unknown (unreadable), distinct from TRUE/FALSE
             }
         }
 
@@ -2739,7 +2739,7 @@ public class CleanProjectTool implements IMcpTool
             catch (RuntimeException e)
             {
                 Log.warning("Could not read the restart scope: " + e.getMessage()); //$NON-NLS-1$
-                return null;
+                return null; // NOSONAR tri-state: null = unknown (unreadable), distinct from TRUE/FALSE; a test seam overridden in tests
             }
         }
 
@@ -2808,7 +2808,7 @@ public class CleanProjectTool implements IMcpTool
             }
             catch (RuntimeException e)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = unknown (unreadable), distinct from TRUE/FALSE; a test seam overridden in tests
             }
         }
 
@@ -2834,7 +2834,7 @@ public class CleanProjectTool implements IMcpTool
                 Object lock = fieldOf(bootstrap, "projectRestartQueueLock"); //$NON-NLS-1$
                 if (!(queue instanceof Map) || lock == null)
                 {
-                    return null;
+                    return null; // NOSONAR null = queue unreadable, distinct from an empty queue (nothing waiting)
                 }
                 List<String> names = new ArrayList<>();
                 synchronized (lock)
@@ -2843,12 +2843,12 @@ public class CleanProjectTool implements IMcpTool
                     {
                         if (!(key instanceof IDtProject))
                         {
-                            return null;
+                            return null; // NOSONAR null = queue unreadable, distinct from an empty queue (nothing waiting)
                         }
                         String name = ((IDtProject)key).getName();
                         if (name == null)
                         {
-                            return null;
+                            return null; // NOSONAR null = queue unreadable, distinct from an empty queue (nothing waiting)
                         }
                         names.add(name);
                     }
@@ -2857,7 +2857,7 @@ public class CleanProjectTool implements IMcpTool
             }
             catch (ReflectiveOperationException | RuntimeException e)
             {
-                return null;
+                return null; // NOSONAR null = queue unreadable, distinct from an empty queue (nothing waiting)
             }
         }
 
@@ -2893,7 +2893,7 @@ public class CleanProjectTool implements IMcpTool
             }
             catch (RuntimeException e)
             {
-                return null;
+                return null; // NOSONAR tri-state: null = unknown (unreadable), distinct from TRUE/FALSE; a test seam overridden in tests
             }
         }
 

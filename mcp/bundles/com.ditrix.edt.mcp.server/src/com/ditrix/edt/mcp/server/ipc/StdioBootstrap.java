@@ -213,7 +213,7 @@ public final class StdioBootstrap implements AutoCloseable
                 throw new IOException("Set -resultMode to plaintext or structured in the stdio launcher arguments.");
             }
         }
-        return null;
+        return null; // NOSONAR null = no -resultMode given (follow the host preference), distinct from TRUE/FALSE
     }
 
     public static void main(String[] args)

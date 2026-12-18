@@ -355,9 +355,9 @@ public final class ProjectMarkerDiff
             {
                 passes++;
                 // The same closing pass as ModuleMarkers.closingPass: wait, mark, probe, read, probe, one snapshot.
-                Boolean stopped = autoBuildOff || unobservable ? null : awaitValidation(deadlineAtMs);
+                ValidationWait stopped = autoBuildOff || unobservable ? ValidationWait.SKIPPED : awaitValidation(deadlineAtMs);
                 BuildUtils.BuildWatch.Snapshot mark =
-                    autoBuildOff || unobservable || stopped != null ? null : watchNow();
+                    autoBuildOff || unobservable || stopped != ValidationWait.DONE ? null : watchNow();
                 BuildUtils.Validation before = mark == null ? BuildUtils.Validation.UNKNOWN : probe();
                 // A read that failed closes the passes, and so does a pass with nothing to wait for.
                 try
@@ -379,13 +379,13 @@ public final class ProjectMarkerDiff
                     Log.warning("Could not read the markers of " + projectName + " after the change: " + e); //$NON-NLS-1$ //$NON-NLS-2$
                     closed = true;
                 }
-                if (!closed && stopped != null)
+                if (!closed && (stopped == ValidationWait.BUDGET_ENDED || stopped == ValidationWait.NOT_MADE))
                 {
-                    // A wait that ended early: true = the budget ran out, false = it could not be made. A failed
+                    // A wait that ended early: the budget ran out, or it could not be made. A failed
                     // build on record (or no watch to say) turns the budget exit into "unobservable": more time
                     // would not have made the list complete.
-                    pending |= stopped.booleanValue();
-                    unobservable |= !stopped.booleanValue();
+                    pending |= stopped == ValidationWait.BUDGET_ENDED;
+                    unobservable |= stopped == ValidationWait.NOT_MADE;
                     BuildUtils.BuildWatch.Snapshot last = watchNow();
                     if (last == null || last.failed() && !last.unfinished())
                     {
@@ -424,6 +424,19 @@ public final class ProjectMarkerDiff
                 + (added == null ? ", new markers unknown" : ", " + added.size() + " new marker(s)") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + " (budget " + budgetMs + "ms, " + remainingMs + "ms of it for this report)"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             return new Report(projectName, reason, added, budgetMs, false, false);
+        }
+
+        /** How the wait that opens a closing pass ended. */
+        private enum ValidationWait
+        {
+            /** No wait was made: auto-build is off or its setting is unreadable. */
+            SKIPPED,
+            /** The build and the derived data are done. */
+            DONE,
+            /** The budget ended first. */
+            BUDGET_ENDED,
+            /** The wait could not be made. */
+            NOT_MADE
         }
 
         /** How a closing pass whose waits both ended is judged after its read. */
@@ -468,38 +481,38 @@ public final class ProjectMarkerDiff
         }
 
         /**
-         * @return {@code null} when the build and the derived data are done, {@code TRUE} when the budget ended
-         *         first, {@code FALSE} when the wait could not be made
+         * @return {@code DONE} when the build and the derived data are done, {@code BUDGET_ENDED} when the budget
+         *         ended first, {@code NOT_MADE} when the wait could not be made
          */
-        private Boolean awaitValidation(long deadlineAtMs)
+        private ValidationWait awaitValidation(long deadlineAtMs)
         {
             try
             {
                 BuildUtils.BuildWait built = env.awaitBuild(Math.max(0L, deadlineAtMs - nowMs()));
                 if (built == BuildUtils.BuildWait.TIMED_OUT)
                 {
-                    return Boolean.TRUE;
+                    return ValidationWait.BUDGET_ENDED;
                 }
                 if (built != BuildUtils.BuildWait.DRAINED)
                 {
-                    return Boolean.FALSE;
+                    return ValidationWait.NOT_MADE;
                 }
                 long remainingMs = deadlineAtMs - nowMs();
                 if (remainingMs < MIN_USEFUL_WAIT_MS)
                 {
-                    return Boolean.TRUE;
+                    return ValidationWait.BUDGET_ENDED;
                 }
                 BuildUtils.DerivedDataState computed = env.awaitDerivedData(projectName, remainingMs);
                 if (computed == BuildUtils.DerivedDataState.COMPUTED)
                 {
-                    return null;
+                    return ValidationWait.DONE;
                 }
-                return computed == BuildUtils.DerivedDataState.PENDING ? Boolean.TRUE : Boolean.FALSE;
+                return computed == BuildUtils.DerivedDataState.PENDING ? ValidationWait.BUDGET_ENDED : ValidationWait.NOT_MADE;
             }
             catch (RuntimeException e)
             {
                 Log.warning("Could not wait for the validation of " + projectName + ": " + e); //$NON-NLS-1$ //$NON-NLS-2$
-                return Boolean.FALSE;
+                return ValidationWait.NOT_MADE;
             }
         }
 

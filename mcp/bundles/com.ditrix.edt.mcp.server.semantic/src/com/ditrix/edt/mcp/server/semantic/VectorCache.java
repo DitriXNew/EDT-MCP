@@ -290,10 +290,10 @@ final class VectorCache {
         EmbeddingProvider.validate(result, dim);
         return result;
     }
-    /** Reads one entry; null when it is corrupt or was replaced, which counts as a cache miss. */
-    private static float[] readEntryOrMiss(RandomAccessFile file, String key, Entry entry) {
-        try { return readEntry(file, key, entry); }
-        catch (IOException e) { return null; /* Corrupt or replaced entry is a cache miss. */ }
+    /** Reads one entry; empty when it is corrupt or was replaced, which counts as a cache miss. */
+    private static Optional<float[]> readEntryOrMiss(RandomAccessFile file, String key, Entry entry) {
+        try { return Optional.of(readEntry(file, key, entry)); }
+        catch (IOException e) { return Optional.empty(); /* Corrupt or replaced entry is a cache miss. */ }
     }
     private static void append(DataOutput file, String key, long timestamp, float[] vector) throws IOException {
         byte[] keyBytes = key.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
@@ -314,8 +314,7 @@ final class VectorCache {
             for (String key : keys) {
                 var entry = state.entries.get(key);
                 if (entry == null || entry.dim() != dim) { continue; }
-                float[] vector = readEntryOrMiss(file, key, entry);
-                if (vector != null) { result.put(key, vector); }
+                readEntryOrMiss(file, key, entry).ifPresent(vector -> result.put(key, vector));
             }
         } catch (FileNotFoundException | NoSuchFileException e) {
             indexes.remove(p); // Pruned between opening the path and acquiring the handle.
@@ -704,9 +703,9 @@ final class VectorCache {
                         var ordered = state.entries.entrySet().stream().sorted(Comparator.comparingLong(e -> e.getValue().offset())).toList();
                         for (var e : ordered) {
                             if (referenced.contains(e.getKey()) || e.getValue().timestamp() > cutoff) {
-                                float[] vector = readEntryOrMiss(file, e.getKey(), e.getValue());
-                                if (vector != null) {
-                                    append(output, e.getKey(), e.getValue().timestamp(), vector);
+                                var vector = readEntryOrMiss(file, e.getKey(), e.getValue());
+                                if (vector.isPresent()) {
+                                    append(output, e.getKey(), e.getValue().timestamp(), vector.get());
                                     after++;
                                 }
                             }
@@ -848,16 +847,16 @@ final class VectorCache {
         }
     }
 
-    // Reads an entry's vector and normalizes it; null, with the entry consumed, when its dimension differs or it is invalid.
-    private static float[] readVector(DataInputStream in, int length, int dim) throws IOException {
-        if (length != dim) { in.skipNBytes(4L * length); return null; }
+    // Reads an entry's vector and normalizes it; empty, with the entry consumed, when its dimension differs or it is invalid.
+    private static Optional<float[]> readVector(DataInputStream in, int length, int dim) throws IOException {
+        if (length != dim) { in.skipNBytes(4L * length); return Optional.empty(); }
         float[] v = new float[length];
         for (int j = 0; j < length; j++) { v[j] = in.readFloat(); }
         try {
             double norm = EmbeddingProvider.validate(v, dim);
             for (int j = 0; j < v.length; j++) { v[j] /= norm; }
-        } catch (IOException e) { return null; }
-        return v;
+        } catch (IOException e) { return Optional.empty(); }
+        return Optional.of(v);
     }
 
     private ImportResult importVerified(String id, Path file, int dim) throws IOException {
@@ -874,9 +873,9 @@ final class VectorCache {
                 String key = in.readUTF();
                 int length = in.readInt();
                 if (length < 0) { throw new IOException("Invalid cache entry dimension"); }
-                float[] v = readVector(in, length, dim);
-                if (v == null || !hash(key)) { skipped++; continue; }
-                batch.put(key, v); imported++;
+                var v = readVector(in, length, dim);
+                if (v.isEmpty() || !hash(key)) { skipped++; continue; }
+                batch.put(key, v.get()); imported++;
                 if (batch.size() >= 256) { put(id, expected.epoch(), batch); batch.clear(); }
             }
             if (!batch.isEmpty()) { put(id, expected.epoch(), batch); }
