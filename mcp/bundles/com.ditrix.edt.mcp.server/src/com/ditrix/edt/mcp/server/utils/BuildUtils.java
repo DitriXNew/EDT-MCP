@@ -1074,8 +1074,14 @@ public final class BuildUtils
      * {@link #awaitDerivedDataWithin} for a caller that must not give up while another wait is out: instead of
      * answering {@link DerivedDataState#PENDING} at once, it JOINS the project's outstanding wait for what is left of
      * its own budget and takes that wait's answer. A joined wait that ran out first ({@code PENDING}) is followed by a
-     * new one with the rest of the budget. The caller is back by its deadline whatever the platform does, and at most
-     * one such platform wait per project is out at a time (its own slot, apart from {@link #awaitDerivedDataWithin}).
+     * new one with the rest of the budget. The caller is back by its deadline whatever the platform does.
+     *
+     * <p>The platform wait cannot be stopped, so its job ends only when the platform call returns. A new one is started
+     * for a project only while no claim holds its slot (its own, apart from {@link #awaitDerivedDataWithin}): one
+     * that has not come back holds it for three times the budget of the caller that started it ({@link #beginWait}),
+     * then lapses, so a project is never shut out for good. So: at most one new platform wait per project per hold,
+     * not one ever - a wedged pipeline adds one unreturned job per lapsed hold. A lapsed wait still answers only its
+     * own joiners: it never touches the claim that replaced it.
      * Never call it on the UI thread or inside a BM transaction.
      *
      * @param project the project
@@ -1092,11 +1098,18 @@ public final class BuildUtils
     static DerivedDataState derivedDataStateJoining(String projectName, Supplier<IDerivedDataManager> derivedData,
         long timeoutMs)
     {
+        return derivedDataStateJoining(projectName, derivedData, timeoutMs, System::nanoTime);
+    }
+
+    /** {@link #derivedDataStateJoining} with the caller's deadline on {@code nanoTime}; a test steps it. */
+    static DerivedDataState derivedDataStateJoining(String projectName, Supplier<IDerivedDataManager> derivedData,
+        long timeoutMs, LongSupplier nanoTime)
+    {
         if (timeoutMs <= 0)
         {
             return DerivedDataState.PENDING;
         }
-        BoundedJob.Deadline deadline = new BoundedJob.Deadline(timeoutMs);
+        BoundedJob.Deadline deadline = new BoundedJob.Deadline(timeoutMs, nanoTime);
         for (long left = timeoutMs; left > 0; left = deadline.remainingMs())
         {
             if (Thread.currentThread().isInterrupted())
@@ -1106,7 +1119,7 @@ public final class BuildUtils
             JoinableWait wait = beginJoinableWait(DERIVED_DATA_SLOT_PREFIX + projectName, left);
             if (wait.owned())
             {
-                return runJoinableWait(projectName, derivedData, left, wait);
+                return runJoinableWait(projectName, derivedData, left, deadline, wait);
             }
             derivedDataJoinObserver.get().accept(projectName);
             DerivedDataState joined;
@@ -1137,10 +1150,11 @@ public final class BuildUtils
 
     /** The owner's side of {@link #derivedDataStateJoining}: the platform wait in a job, its answer published. */
     private static DerivedDataState runJoinableWait(String projectName, Supplier<IDerivedDataManager> derivedData,
-        long timeoutMs, JoinableWait wait)
+        long timeoutMs, BoundedJob.Deadline deadline, JoinableWait wait)
     {
         DerivedDataState[] answered = new DerivedDataState[1];
-        BoundedJob.Result result = BoundedJob.run("Waiting for the derived data of " + projectName, timeoutMs, //$NON-NLS-1$
+        BoundedJob.Result result = BoundedJob.runWithDeadline("Waiting for the derived data of " + projectName, //$NON-NLS-1$
+            deadline,
             monitor -> {
                 DerivedDataState state = DerivedDataState.UNOBSERVABLE;
                 try

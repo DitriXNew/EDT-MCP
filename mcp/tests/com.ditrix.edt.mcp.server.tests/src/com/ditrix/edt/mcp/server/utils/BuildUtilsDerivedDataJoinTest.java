@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -61,13 +62,16 @@ public class BuildUtilsDerivedDataJoinTest
         return manager;
     }
 
-    /** Starts the owner's wait on a thread of its own and returns once its platform call is in. */
+    /**
+     * Starts the owner's wait on a thread of its own and returns once its platform call is in. Its clock stands still,
+     * so it holds the slot until released, however late the job starts.
+     */
     private AtomicReference<DerivedDataState> startOwner(String project, IDerivedDataManager manager,
         CountDownLatch entered) throws Exception
     {
         AtomicReference<DerivedDataState> answer = new AtomicReference<>();
         owner = new Thread(() -> answer.set(BuildUtils.derivedDataStateJoining(project, () -> manager,
-            LONG_BUDGET_MS)), "derived-data owner"); //$NON-NLS-1$
+            LONG_BUDGET_MS, () -> 0L)), "derived-data owner"); //$NON-NLS-1$
         owner.start();
         assertTrue("the owner's platform call started", entered.await(30, TimeUnit.SECONDS)); //$NON-NLS-1$
         return answer;
@@ -104,12 +108,22 @@ public class BuildUtilsDerivedDataJoinTest
     @Test(timeout = 30_000)
     public void aWaitWhosePlatformCallNeverReturnsEndsAtTheCallersBound() throws Exception
     {
+        // The caller's clock stands still until the platform call is in, then passes the deadline: the deadline
+        // cannot expire before the job starts, however late a busy machine starts it.
+        AtomicLong now = new AtomicLong();
         CountDownLatch entered = new CountDownLatch(1);
-        IDerivedDataManager stuck = held(entered, true);
+        IDerivedDataManager stuck = mock(IDerivedDataManager.class);
+        when(stuck.waitAllComputations(anyLong())).thenAnswer(call -> {
+            now.addAndGet(TimeUnit.SECONDS.toNanos(1));
+            entered.countDown();
+            assertTrue(release.await(LONG_BUDGET_MS, TimeUnit.MILLISECONDS));
+            return true;
+        });
 
-        assertEquals(DerivedDataState.PENDING, BuildUtils.derivedDataStateJoining("NeverReturns", () -> stuck, 300L)); //$NON-NLS-1$
+        assertEquals(DerivedDataState.PENDING,
+            BuildUtils.derivedDataStateJoining("NeverReturns", () -> stuck, 300L, now::get)); //$NON-NLS-1$
 
-        assertTrue("the platform was asked", entered.await(30, TimeUnit.SECONDS)); //$NON-NLS-1$
+        assertEquals("the platform was asked", 0L, entered.getCount()); //$NON-NLS-1$
         assertEquals("the caller came back while the platform call was still in", 1L, release.getCount()); //$NON-NLS-1$
     }
 
@@ -162,10 +176,56 @@ public class BuildUtilsDerivedDataJoinTest
         when(second.waitAllComputations(anyLong())).thenReturn(true);
 
         assertEquals(DerivedDataState.COMPUTED,
-            BuildUtils.derivedDataStateJoining("JoinThenOwn", () -> second, LONG_BUDGET_MS)); //$NON-NLS-1$
+            BuildUtils.derivedDataStateJoining("JoinThenOwn", () -> second, LONG_BUDGET_MS, () -> 0L)); //$NON-NLS-1$
 
         assertEquals(0L, joined.getCount());
         verify(second, times(1)).waitAllComputations(anyLong());
+    }
+
+    @Test(timeout = 30_000)
+    public void aPlatformCallInterruptedOnTheWorkerIsUnobservableAndLeavesTheCallerAlone() throws Exception
+    {
+        IDerivedDataManager interrupted = mock(IDerivedDataManager.class);
+        when(interrupted.waitAllComputations(anyLong())).thenThrow(new InterruptedException());
+
+        assertEquals(DerivedDataState.UNOBSERVABLE,
+            BuildUtils.derivedDataStateJoining("WorkerInterrupted", () -> interrupted, 5_000L, () -> 0L)); //$NON-NLS-1$
+
+        assertEquals("the caller was not interrupted", false, Thread.currentThread().isInterrupted()); //$NON-NLS-1$
+    }
+
+    @Test(timeout = 30_000)
+    public void aCallerInterruptedWhileItWaitsGetsUnobservableWithItsInterruptKept() throws Exception
+    {
+        CountDownLatch entered = new CountDownLatch(1);
+        IDerivedDataManager stuck = held(entered, true);
+        Thread caller = Thread.currentThread();
+        Thread interrupter = new Thread(() -> {
+            try
+            {
+                if (entered.await(30, TimeUnit.SECONDS))
+                {
+                    caller.interrupt();
+                }
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+        }, "interrupter"); //$NON-NLS-1$
+        interrupter.start();
+        try
+        {
+            assertEquals(DerivedDataState.UNOBSERVABLE,
+                BuildUtils.derivedDataStateJoining("CallerInterrupted", () -> stuck, LONG_BUDGET_MS, () -> 0L)); //$NON-NLS-1$
+            assertTrue("the interrupt is kept", Thread.currentThread().isInterrupted()); //$NON-NLS-1$
+            assertEquals("back while the platform call was still in", 1L, release.getCount()); //$NON-NLS-1$
+        }
+        finally
+        {
+            interrupter.join(TimeUnit.SECONDS.toMillis(30));
+            Thread.interrupted();
+        }
     }
 
     @Test
@@ -175,7 +235,8 @@ public class BuildUtilsDerivedDataJoinTest
         assertEquals(DerivedDataState.PENDING, BuildUtils.derivedDataStateJoining("NoTime", () -> untouched, 0L)); //$NON-NLS-1$
         assertEquals(DerivedDataState.PENDING, BuildUtils.derivedDataStateJoining("NoTime", () -> untouched, -1L)); //$NON-NLS-1$
         verifyZeroInteractions(untouched);
+        // A clock that stands still: the deadline cannot pass before the job has asked for the manager.
         assertEquals(DerivedDataState.UNOBSERVABLE,
-            BuildUtils.derivedDataStateJoining("NoManager", () -> null, 5_000L)); //$NON-NLS-1$
+            BuildUtils.derivedDataStateJoining("NoManager", () -> null, 5_000L, () -> 0L)); //$NON-NLS-1$
     }
 }

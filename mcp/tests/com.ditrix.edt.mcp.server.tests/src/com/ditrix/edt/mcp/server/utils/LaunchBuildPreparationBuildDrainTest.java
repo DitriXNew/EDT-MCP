@@ -256,7 +256,9 @@ public class LaunchBuildPreparationBuildDrainTest
             return true;
         });
         IProject project = openProject();
-        Thread earlier = new Thread(() -> BuildUtils.awaitDerivedDataJoining(project, 30_000L), "earlier wait"); //$NON-NLS-1$
+        // The earlier wait's clock stands still, so it holds the project's slot until released, however late it starts.
+        Thread earlier = new Thread(() -> BuildUtils.derivedDataStateJoining(PROJECT_NAME, () -> derivedData, 30_000L,
+            () -> 0L), "earlier wait"); //$NON-NLS-1$
         earlier.start();
         CountDownLatch joined = new CountDownLatch(1);
         Consumer<String> previous = BuildUtils.observeDerivedDataJoins(name -> {

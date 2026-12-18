@@ -625,7 +625,8 @@ public class BuildUtilsWorkspaceBuildTest
             throw new IllegalStateException("no provider"); //$NON-NLS-1$
         }, 5L));
         assertEquals("a project that is gone", BuildUtils.DerivedDataState.UNOBSERVABLE, //$NON-NLS-1$
-            BuildUtils.awaitDerivedDataJoining(null, 5_000L));
+            BuildUtils.derivedDataStateJoining("?", () -> BuildUtils.resolveDerivedDataManager(null), 5_000L, //$NON-NLS-1$
+                () -> 0L));
         IDerivedDataManager untouched = mock(IDerivedDataManager.class);
         Thread.currentThread().interrupt();
         try
