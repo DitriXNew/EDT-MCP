@@ -353,15 +353,16 @@ class MavenRetryTests(unittest.TestCase):
             decoy_dir.mkdir()
             called = Path(tmp) / "decoy-called"
             decoy = decoy_dir / "mvn"
-            decoy.write_text('#!/usr/bin/env bash\n: > "$DECOY_CALLED"\nexit 1\n',
+            # Paths are written into the scripts: the probe depends on BASH_ENV alone.
+            decoy.write_text(f'#!/usr/bin/env bash\n: > "{called.as_posix()}"\nexit 1\n',
                              encoding="utf-8", newline="\n")
             decoy.chmod(0o755)
             startup = Path(tmp) / "startup.sh"
             startup.write_text(
-                'd="$DECOY_DIR"; if command -v cygpath >/dev/null; then d="$(cygpath -u "$d")"; fi\n'
+                f'd="{decoy_dir.as_posix()}"; '
+                'if command -v cygpath >/dev/null; then d="$(cygpath -u "$d")"; fi\n'
                 'export PATH="$d:$PATH"\n', encoding="utf-8", newline="\n")
-            inherited = {"BASH_ENV": startup.as_posix(), "DECOY_DIR": decoy_dir.as_posix(),
-                         "DECOY_CALLED": called.as_posix()}
+            inherited = {"BASH_ENV": startup.as_posix()}
             # Control: handed to the run directly, the startup file must reach the decoy.
             self.run_retry(self.TYCHO_LOG, extra_env=inherited)
             if not called.exists():
