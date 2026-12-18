@@ -175,7 +175,8 @@ final class CreateMetadataMember
             catch (Exception e)
             {
                 Refusals.log("Error creating metadata member", e); //$NON-NLS-1$
-                return ToolResult.error("Failed to create member: " + Session.failure(e)).toJson(); //$NON-NLS-1$
+                return TemplateContentSupport.failureAnswer(e,
+                    ToolResult.error("Failed to create member: " + Session.failure(e)).toJson()); //$NON-NLS-1$
             }
 
             boolean persisted = BmTransactions.forceExportToDisk(project, templateContentFqn[0] == null

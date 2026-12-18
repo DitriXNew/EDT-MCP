@@ -173,7 +173,7 @@ final class PropertyModification
             }
             catch (Exception e)
             {
-                return ModificationResult.propertyWriteFailure(e);
+                return TemplateContentSupport.failureAnswer(e, ModificationResult.propertyWriteFailure(e));
             }
 
             boolean persisted = BmTransactions.forceExportToDisk(ctx.project, outcome.exportFqns(changes));

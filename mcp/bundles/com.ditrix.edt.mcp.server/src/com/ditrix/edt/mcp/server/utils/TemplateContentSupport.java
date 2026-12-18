@@ -46,6 +46,7 @@ import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
@@ -799,6 +800,46 @@ public final class TemplateContentSupport
         return path.normalize().toString();
     }
 
+    /** {@link Context#close()} could not put every changed template file back after a failed transaction. */
+    public static final class RollbackFailure extends IllegalStateException
+    {
+        private static final long serialVersionUID = 1L;
+
+        RollbackFailure(String message, Throwable cause)
+        {
+            super(message, cause);
+        }
+    }
+
+    /**
+     * The answer for a write that failed inside a {@link Context}: {@code errorJson} unchanged, or, when the file
+     * rollback failed too, that error naming the files left changed and marked {@code mutationOutcomeUnknown}.
+     */
+    public static String failureAnswer(Throwable failure, String errorJson)
+    {
+        RollbackFailure rollback = rollbackFailure(failure);
+        return rollback == null ? errorJson
+            : MutationMarkers.markErrorWithUnknownMutationOutcome(ToolResult.appendErrorNote(errorJson,
+                rollback.getMessage()));
+    }
+
+    /** try-with-resources attaches the close failure to the body's failure as a suppressed exception. */
+    private static RollbackFailure rollbackFailure(Throwable failure)
+    {
+        if (failure == null || failure instanceof RollbackFailure)
+        {
+            return (RollbackFailure)failure;
+        }
+        for (Throwable suppressed : failure.getSuppressed())
+        {
+            if (suppressed instanceof RollbackFailure own)
+            {
+                return own;
+            }
+        }
+        return null;
+    }
+
     /**
      * File changes accompany a BM transaction. Restore original bytes if that transaction fails,
      * since Eclipse file operations are not rolled back by BM itself.
@@ -934,6 +975,8 @@ public final class TemplateContentSupport
             {
                 return;
             }
+            List<String> kept = new ArrayList<>();
+            Exception first = null;
             for (Map.Entry<IFile, byte[]> original : originals.entrySet())
             {
                 IFile file = original.getKey();
@@ -948,9 +991,15 @@ public final class TemplateContentSupport
                 }
                 catch (CoreException | RuntimeException error)
                 {
-                    throw new IllegalStateException("Cannot restore template content after a failed transaction; " //$NON-NLS-1$
-                        + file.getFullPath() + " keeps the content this call wrote: " + error.getMessage(), error); //$NON-NLS-1$
+                    kept.add(file.getFullPath() + " (" + error.getMessage() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+                    first = first == null ? error : first;
                 }
+            }
+            if (first != null)
+            {
+                throw new RollbackFailure("The template file rollback after the failed transaction failed too: " //$NON-NLS-1$
+                    + String.join(", ", kept) + " may keep the content this call wrote. Check those files on disk " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "(git status lists them) and restore them before retrying.", first); //$NON-NLS-1$
             }
         }
 
