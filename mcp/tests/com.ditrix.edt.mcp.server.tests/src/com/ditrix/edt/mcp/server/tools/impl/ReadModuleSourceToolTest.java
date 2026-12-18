@@ -13,10 +13,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
 
@@ -183,49 +179,6 @@ public class ReadModuleSourceToolTest
     {
         // MARKDOWN tools return content, not structuredContent → no output schema.
         assertNull(new ReadModuleSourceTool().getOutputSchema());
-    }
-
-    @Test
-    public void boundedFooterWaitReturnsTheComputedValue()
-    {
-        AtomicReference<String> value = new AtomicReference<>();
-        CountDownLatch finished = new CountDownLatch(1);
-        AtomicBoolean deadlineElapsed = new AtomicBoolean();
-        Thread computation = new Thread(() -> {
-            value.set("footer"); //$NON-NLS-1$
-            finished.countDown();
-        });
-        computation.start();
-
-        assertEquals("footer", ReadModuleSourceTool.awaitComputedValue( //$NON-NLS-1$
-            value, finished, 1, TimeUnit.SECONDS, deadlineElapsed));
-        assertFalse(deadlineElapsed.get());
-    }
-
-    @Test
-    public void boundedFooterWaitReturnsNullAtTheDeadline()
-    {
-        AtomicReference<String> value = new AtomicReference<>("late footer"); //$NON-NLS-1$
-        CountDownLatch unfinished = new CountDownLatch(1);
-        AtomicBoolean deadlineElapsed = new AtomicBoolean();
-
-        assertNull(ReadModuleSourceTool.awaitComputedValue(
-            value, unfinished, 1, TimeUnit.MILLISECONDS, deadlineElapsed));
-        assertTrue(deadlineElapsed.get());
-    }
-
-    @Test
-    public void expiredFooterTaskSkipsQueuedModelWork()
-    {
-        AtomicBoolean expired = new AtomicBoolean(true);
-        AtomicBoolean modelLoaded = new AtomicBoolean();
-        CountDownLatch finished = new CountDownLatch(1);
-
-        ReadModuleSourceTool.runFooterTaskUnlessExpired(expired, finished,
-            () -> modelLoaded.set(true));
-
-        assertFalse("expired UI work must not load the model", modelLoaded.get()); //$NON-NLS-1$
-        assertEquals(0L, finished.getCount());
     }
 
     // ==================== Required parameter validation ====================
@@ -526,6 +479,49 @@ public class ReadModuleSourceToolTest
                     assertTrue(result, result.contains("list_modules"));
                     assertFalse(result, result.contains("ForeignMarker"));
                 }
+            }
+        }
+    }
+
+    @Test
+    public void wholeAndRangeReadsReadTheFileOnceWithTheSameLinesAndHash() throws Exception
+    {
+        try (var project = SearchFixtureProject.create())
+        {
+            String path = "CommonModules/\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435/Module.bsl"; //$NON-NLS-1$
+            var file = project.file("src/" + path, //$NON-NLS-1$
+                "\uFEFF\u0424\u0443\u043d\u043a\u0446\u0438\u044f F()\r\n\tReturn 1;\r\rEndFunction\n\n"); //$NON-NLS-1$
+            List<String> lines = com.ditrix.edt.mcp.server.utils.BslModuleText.readFileLines(file);
+            String hash = com.ditrix.edt.mcp.server.utils.ContentHash.of(
+                com.ditrix.edt.mcp.server.utils.BslModuleText.readFileText(file).replace("\r\n", "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+            int[] reads = {0};
+            var tool = new ReadModuleSourceTool(read -> {
+                reads[0]++;
+                return com.ditrix.edt.mcp.server.utils.BslModuleText.readFileText(read);
+            });
+            String whole = tool.execute(Map.of("projectName", project.name(), "modulePath", path)); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(1, reads[0]);
+            assertEquals(ReadModuleSourceTool.formatOutput(project.name(), path, lines, 1, lines.size(),
+                lines.size(), false, hash), whole);
+            String range = tool.execute(Map.of("projectName", project.name(), "modulePath", path, //$NON-NLS-1$ //$NON-NLS-2$
+                "startLine", "2", "endLine", "3")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            assertEquals(2, reads[0]);
+            assertEquals(ReadModuleSourceTool.formatOutput(project.name(), path, lines, 2, 3,
+                lines.size(), false, hash), range);
+        }
+    }
+
+    @Test
+    public void windowedFooterParsesOnTheCallingThreadInsideABmRead() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            for (String name : new String[] { "EnglishName", "\u041a\u043e\u0434" }) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                String result = fixture.callWindowed(new ReadModuleSourceTool(),
+                    Map.of("modulePath", "CommonModules/" + name + "/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                assertTrue(result, result.contains("totalLines")); //$NON-NLS-1$
+                fixture.assertWindowedReadsStayedOnCaller(true);
             }
         }
     }

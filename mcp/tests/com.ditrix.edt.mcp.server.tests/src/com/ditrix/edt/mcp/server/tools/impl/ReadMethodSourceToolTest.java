@@ -897,4 +897,19 @@ public class ReadMethodSourceToolTest
             assertTrue(multi, multi.contains("### " + text.spans().get(4).name + "\nProcedure · export · lines 45-46\n"));
         }
     }
+
+    @Test
+    public void testWindowedReadParsesOnTheCallingThreadInsideABmRead() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            for (String name : new String[] { "EnglishName", "\u041a\u043e\u0434" }) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                String result = fixture.callWindowed(new ReadMethodSourceTool(), Map.of(
+                    "modulePath", "CommonModules/" + name + "/Module.bsl", "methodName", "\u041c\u0430\u0440\u043a\u0435\u0440")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+                assertTrue(result, result.contains("\u041c\u0430\u0440\u043a\u0435\u0440")); //$NON-NLS-1$
+                fixture.assertWindowedReadsStayedOnCaller(true);
+            }
+        }
+    }
 }

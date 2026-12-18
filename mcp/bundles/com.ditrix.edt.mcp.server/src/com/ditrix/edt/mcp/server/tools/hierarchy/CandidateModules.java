@@ -39,14 +39,14 @@ public final class CandidateModules
     }
 
     /**
-     * How many candidate modules are parsed and walked inside ONE {@link Display#syncExec}.
+     * How many candidate modules are parsed and walked inside ONE BM read and heavy-parse slot.
      *
-     * <p>The model work has to happen on the UI thread, but it does not have to happen in a single
-     * runnable: holding that thread for the whole traversal would freeze the IDE for up to the
-     * entire time budget. Chunking hands it back between batches. The value trades UI latency
-     * against thread-hop overhead; parsing one module dwarfs one hop, so a small batch is safe.
+     * <p>The model work has to happen inside a BM read, but not inside a single one: holding it for
+     * the whole traversal would keep BM writers waiting for up to the entire time budget. Chunking
+     * gives them a gap between batches. Parsing one module dwarfs opening one read, so a small batch
+     * is safe.
      */
-    static final int UI_CHUNK_SIZE = 25;
+    static final int READ_CHUNK_SIZE = 25;
 
     /**
      * Explanatory suffix appended to the module-load-failure error. Shared by every direction so

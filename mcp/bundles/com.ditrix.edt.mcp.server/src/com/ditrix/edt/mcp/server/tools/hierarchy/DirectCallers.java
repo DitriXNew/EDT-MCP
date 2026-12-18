@@ -65,13 +65,13 @@ final class DirectCallers
             String.join("; ", reasons), search.stoppedAtLimit); //$NON-NLS-1$
     }
 
-    /** Each chunk releases both the UI dispatcher and the BM read boundary before the next. */
+    /** Each chunk releases both its heavy-parse slot and the BM read boundary before the next. */
     private void scanSingleHopCandidates(TransitiveContext ctx, List<IFile> candidates, CallerSearch search,
         List<CallerInfo> callers, CallGraphTraversal.Diagnostics diag)
     {
-        for (int from = 0; from < candidates.size(); from += CandidateModules.UI_CHUNK_SIZE)
+        for (int from = 0; from < candidates.size(); from += CandidateModules.READ_CHUNK_SIZE)
         {
-            List<IFile> chunk = candidates.subList(from, Math.min(from + CandidateModules.UI_CHUNK_SIZE, candidates.size()));
+            List<IFile> chunk = candidates.subList(from, Math.min(from + CandidateModules.READ_CHUNK_SIZE, candidates.size()));
             if (search.expired.getAsBoolean())
             {
                 search.cutShort = true;

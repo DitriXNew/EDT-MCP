@@ -46,6 +46,7 @@ import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
@@ -195,9 +196,9 @@ public class GetOutgoingStructuresTool implements IMcpTool
         final String methodFilter = (method != null && !method.isEmpty()) ? method : null;
         final String qualifierFilter = (qualifier != null && !qualifier.isEmpty()) ? qualifier : null;
 
-        return ReadToolExecution.dispatchReadTool(projectName, "Error collecting outgoing structures", //$NON-NLS-1$
-            () -> ReadToolExecution.readOnHost(projectName, NAME,
-                () -> analyze(projectName, modulePath, methodFilter, qualifierFilter, maxResults)),
+        return ReadToolExecution.dispatchReadToolOnCaller(projectName, "Error collecting outgoing structures", //$NON-NLS-1$
+            () -> SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME,
+                () -> analyze(projectName, modulePath, methodFilter, qualifierFilter, maxResults))),
             e -> ToolResult.error(e.getMessage()).toJson());
     }
 

@@ -114,7 +114,7 @@ public class GetSubsystemContentTool implements IMcpTool
         final boolean recursiveMode = recursive;
         final String lang = language;
 
-        ReadToolExecution.dispatch(() -> {
+        ReadToolExecution.dispatchOnCaller(() -> {
             try
             {
                 resultRef.set(ReadToolExecution.readOnHost(projectName, NAME, () -> getSubsystemContentInternal(projectName, fqn, recursiveMode, lang)));

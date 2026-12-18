@@ -112,34 +112,114 @@ public class ReadToolExecutionTest
             "Prepare form element rename", new Wrapped(target)));
     }
 
-    @Test public void transitiveHierarchyKeepsOneWorkbenchDisplayForRootAndChunks() throws Exception
+    @Test public void windowedHierarchyChunksRunOnTheCallerEachInItsOwnBmRead() throws Exception
     {
-        String saved = System.getProperty("eclipse.application");
-        try (var first = new ReadTestWorkbench())
+        try (var fixture = new HeadlessReadFixture(); var workbench = new ReadTestWorkbench())
         {
             System.setProperty("eclipse.application", "org.eclipse.ui.ide.workbench");
             var method = com.ditrix.edt.mcp.server.tools.hierarchy.CallHierarchyService.class
                 .getDeclaredMethod("transitiveExecutor", String.class);
             method.setAccessible(true);
             @SuppressWarnings("unchecked")
-            var executor = (java.util.function.Consumer<Runnable>)method.invoke(null, "project");
-            try (var second = new ReadTestWorkbench())
-            {
-                int[] runs = {0};
-                executor.accept(() -> runs[0]++);
-                executor.accept(() -> runs[0]++);
-                assertEquals(2, runs[0]);
-                org.mockito.Mockito.verify(first.display, org.mockito.Mockito.times(2))
-                    .syncExec(org.mockito.ArgumentMatchers.any());
-                org.mockito.Mockito.verify(second.display, org.mockito.Mockito.never())
-                    .syncExec(org.mockito.ArgumentMatchers.any());
-            }
+            var executor = (java.util.function.Consumer<Runnable>)method.invoke(null, fixture.name());
+            Thread caller = Thread.currentThread();
+            int[] runs = {0};
+            Runnable chunk = () -> {
+                assertSame(caller, Thread.currentThread());
+                assertEquals(1, fixture.depth);
+                runs[0]++;
+            };
+            executor.accept(chunk);
+            executor.accept(chunk);
+            assertEquals(2, runs[0]);
+            assertEquals("one BM read per chunk", 2, fixture.reads);
+            org.mockito.Mockito.verify(workbench.display, org.mockito.Mockito.never())
+                .syncExec(org.mockito.ArgumentMatchers.any());
+            org.mockito.Mockito.verify(workbench.display, org.mockito.Mockito.never())
+                .asyncExec(org.mockito.ArgumentMatchers.any());
         }
-        finally
+    }
+
+    @Test(timeout = 30_000) public void parseSlotsBoundConcurrentParses() throws Exception
+    {
+        var slots = new java.util.concurrent.Semaphore(2, true);
+        var active = new java.util.concurrent.atomic.AtomicInteger();
+        var peak = new java.util.concurrent.atomic.AtomicInteger();
+        var entered = new java.util.concurrent.CountDownLatch(2);
+        var finish = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<Thread> workers = new java.util.ArrayList<>();
+        for (int i = 0; i < 4; i++)
         {
-            if (saved == null) System.clearProperty("eclipse.application");
-            else System.setProperty("eclipse.application", saved);
+            Thread worker = new Thread(() -> ReadToolExecution.withParseSlot(slots, () -> {
+                peak.accumulateAndGet(active.incrementAndGet(), Math::max);
+                entered.countDown();
+                try { finish.await(); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                active.decrementAndGet();
+                return null;
+            }));
+            workers.add(worker);
+            worker.start();
         }
+        entered.await();
+        while (slots.getQueueLength() < 2) { Thread.onSpinWait(); }
+        assertEquals(2, active.get());
+        finish.countDown();
+        for (Thread worker : workers) { worker.join(); }
+        assertEquals(2, peak.get());
+        assertEquals(2, slots.availablePermits());
+    }
+
+    @Test public void parseSlotIsReleasedOnFailureAndNotTakenTwiceWhenNested()
+    {
+        var slots = new java.util.concurrent.Semaphore(1, true);
+        var failure = new IllegalStateException("parse failed");
+        assertSame(failure, assertThrows(IllegalStateException.class, () ->
+            ReadToolExecution.withParseSlot(slots, () -> ReadToolExecution.withParseSlot(slots, () -> {
+                assertEquals(0, slots.availablePermits());
+                throw failure;
+            }))));
+        assertEquals(1, slots.availablePermits());
+    }
+
+    @Test(timeout = 30_000) public void interruptedWaitForAParseSlotRefusesKeepsTheFlagAndTakesNoSlot() throws Exception
+    {
+        var slots = new java.util.concurrent.Semaphore(1, true);
+        slots.acquire();
+        var outcome = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        boolean[] ran = {false};
+        boolean[] flagKept = {false};
+        Thread waiter = new Thread(() -> {
+            try { ReadToolExecution.withParseSlot(slots, () -> ran[0] = true); }
+            catch (RuntimeException e) { outcome.set(e); flagKept[0] = Thread.currentThread().isInterrupted(); }
+        });
+        waiter.start();
+        while (slots.getQueueLength() == 0) { Thread.onSpinWait(); }
+        waiter.interrupt();
+        waiter.join();
+        assertFalse(ran[0]);
+        assertTrue(flagKept[0]);
+        assertNotNull(Refusals.messageOf(outcome.get()));
+        assertTrue(outcome.get().getMessage(), outcome.get().getMessage().contains("Retry the call"));
+        assertEquals(0, slots.availablePermits());
+        slots.release();
+        assertEquals(1, slots.availablePermits());
+    }
+
+    @Test public void parseSlotIsReleasedWhenTheParseIsInterrupted()
+    {
+        var slots = new java.util.concurrent.Semaphore(1, true);
+        try
+        {
+            assertThrows(org.eclipse.core.runtime.OperationCanceledException.class, () ->
+                ReadToolExecution.withParseSlot(slots, () -> {
+                    Thread.currentThread().interrupt();
+                    throw new org.eclipse.core.runtime.OperationCanceledException();
+                }));
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertEquals(1, slots.availablePermits());
+        }
+        finally { Thread.interrupted(); }
     }
 
     @Test public void nestedPreparationBorrowsTheCapturedModelOnlyWhileItsReadIsActive() throws Exception

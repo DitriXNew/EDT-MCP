@@ -600,4 +600,33 @@ public class GoToDefinitionToolTest
             verify(fixture.configurations, times(1)).getConfiguration(fixture.project());
         }
     }
+
+    @Test
+    public void testWindowedReadParsesOnTheCallingThreadInsideABmRead() throws Exception
+    {
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            for (String name : new String[] { "EnglishName", "\u041a\u043e\u0434" }) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                String result = fixture.callWindowed(new GoToDefinitionTool(),
+                    Map.of("symbol", name + ".\u041c\u0430\u0440\u043a\u0435\u0440")); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(result, result.contains("\u041c\u0430\u0440\u043a\u0435\u0440")); //$NON-NLS-1$
+                fixture.assertWindowedReadsStayedOnCaller(true);
+            }
+        }
+    }
+
+    @Test
+    public void testWindowedRestartFailureIsRetriedOnTheCallingThread() throws Exception
+    {
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            fixture.failConfigurationLookups(HeadlessReadFixture.restartNpe());
+            String result = fixture.callWindowed(new GoToDefinitionTool(),
+                Map.of("symbol", "Catalog.Goods")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(result, result.contains("EDT was restarting")); //$NON-NLS-1$
+            verify(fixture.configurations, times(2)).getConfiguration(fixture.project());
+            fixture.assertWindowedReadsStayedOnCaller(false);
+        }
+    }
 }

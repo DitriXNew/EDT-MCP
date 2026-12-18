@@ -12,6 +12,7 @@ import java.util.function.UnaryOperator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
@@ -32,12 +33,86 @@ public final class ReadToolExecution
      */
     static final long RESTART_RETRY_PAUSE_MS = 750L;
 
+    /**
+     * BSL parses that may run at once on caller threads. On the UI thread they ran one at a time;
+     * off it, every execution slot could parse a multi-megabyte module at once (memory peak, and
+     * competition with EDT's own linking pool). 3 is a starting value: tune it from measurements of
+     * concurrent large-module parses, not by guess.
+     */
+    static final int HEAVY_PARSE_SLOTS = 3;
+
+    /** Fair, so a short read is not overtaken indefinitely by later heavy ones. */
+    private static final Semaphore PARSE_SLOTS = new Semaphore(HEAVY_PARSE_SLOTS, true);
+
+    /** The slots the current thread already holds one of; a nested parse must not take a second. */
+    private static final ThreadLocal<Semaphore> HELD_PARSE_SLOT = new ThreadLocal<>();
+
     private static final ThreadLocal<Map<IProject, IBmModel>> READ_SCOPES = new ThreadLocal<>();
     private ReadToolExecution() { }
 
     public static void dispatch(Runnable work)
     {
         dispatch(HostKind.current(), work, Windowed::dispatch);
+    }
+
+    /**
+     * Runs a read on the calling thread in both hosts. For reads EDT supports off the UI thread:
+     * the model is reached through {@link #readOnHost} / {@link #parseOnHost}, never through SWT.
+     */
+    public static void dispatchOnCaller(Runnable work)
+    {
+        work.run();
+    }
+
+    /**
+     * {@link #readOnHost(String, String, Supplier)} while holding one of the
+     * {@link #HEAVY_PARSE_SLOTS}: for a read that parses BSL on the calling thread. The slot is
+     * taken before the BM read opens and released after it closes.
+     */
+    public static <T> T parseOnHost(String projectName, String taskName, Supplier<T> work)
+    {
+        return withParseSlot(PARSE_SLOTS, () -> readOnHost(projectName, taskName, work));
+    }
+
+    /** As {@link #parseOnHost(String, String, Supplier)} for a resolved project. */
+    public static <T> T parseOnHost(IProject project, String taskName, Supplier<T> work)
+    {
+        return withParseSlot(PARSE_SLOTS, () -> readOnHost(project, taskName, work));
+    }
+
+    /**
+     * Seam. Runs {@code work} holding a slot of {@code slots}; a thread that already holds one runs
+     * it directly. Waiting is fair and interruptible: an interrupted caller keeps its interrupt flag
+     * and gets a refusal instead of the read. The slot is released in {@code finally}.
+     */
+    static <T> T withParseSlot(Semaphore slots, Supplier<T> work)
+    {
+        if (HELD_PARSE_SLOT.get() == slots)
+        {
+            return work.get();
+        }
+        try
+        {
+            slots.acquire();
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            throw Refusals.state("The call was cancelled while it waited for a free BSL parse slot " //$NON-NLS-1$
+                + "(other calls are parsing large modules). Retry the call."); //$NON-NLS-1$
+        }
+        Semaphore previous = HELD_PARSE_SLOT.get();
+        HELD_PARSE_SLOT.set(slots);
+        try
+        {
+            return work.get();
+        }
+        finally
+        {
+            if (previous == null) { HELD_PARSE_SLOT.remove(); }
+            else { HELD_PARSE_SLOT.set(previous); }
+            slots.release();
+        }
     }
 
     public static Consumer<Runnable> workbenchExecutor()
@@ -128,11 +203,38 @@ public final class ReadToolExecution
     public static String dispatchReadTool(String projectName, String settleProjectName,
         String logContext, Supplier<String> read, Function<Exception, String> failureJson)
     {
+        return dispatchReadTool(projectName, settleProjectName, logContext, read, failureJson,
+            ReadToolExecution::dispatch);
+    }
+
+    /**
+     * As {@link #dispatchReadTool(String, String, String, Supplier, Function)}, but the read runs on
+     * the calling thread in both hosts ({@link #dispatchOnCaller}): for reads EDT supports off the UI
+     * thread. The read opens its own BM boundary as before, typically through {@link #parseOnHost}.
+     */
+    public static String dispatchReadToolOnCaller(String projectName, String settleProjectName,
+        String logContext, Supplier<String> read, Function<Exception, String> failureJson)
+    {
+        return dispatchReadTool(projectName, settleProjectName, logContext, read, failureJson,
+            ReadToolExecution::dispatchOnCaller);
+    }
+
+    /** As {@link #dispatchReadToolOnCaller(String, String, String, Supplier, Function)} for one project. */
+    public static String dispatchReadToolOnCaller(String projectName, String logContext,
+        Supplier<String> read, Function<Exception, String> failureJson)
+    {
+        return dispatchReadToolOnCaller(projectName, projectName, logContext, read, failureJson);
+    }
+
+    private static String dispatchReadTool(String projectName, String settleProjectName,
+        String logContext, Supplier<String> read, Function<Exception, String> failureJson,
+        Consumer<Runnable> host)
+    {
         // Captured here, on the executor thread: the probe must stay valid inside the runnable
         // that the UI thread runs later, where the thread-local lookup finds no call.
         BooleanSupplier responseDelivered = ExecutingToolCall.capture();
         return dispatchReadTool(projectName, settleProjectName, logContext, read, failureJson,
-            ReadToolExecution::dispatch,
+            host,
             (name, budgetMs) -> ProjectStateChecker.awaitSearchScopeReady(name, budgetMs)
                 .getNotReadyProjectNames(),
             () -> HostKind.current() == HostKind.HEADLESS || Windowed.notOnUiThread(),

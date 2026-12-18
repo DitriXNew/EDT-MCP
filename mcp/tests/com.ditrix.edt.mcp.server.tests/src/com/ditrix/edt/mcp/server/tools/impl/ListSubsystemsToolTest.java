@@ -153,4 +153,15 @@ public class ListSubsystemsToolTest
         String result = new ListSubsystemsTool().execute(params);
         assertTrue(result.contains("projectName is required")); //$NON-NLS-1$
     }
+
+    @Test
+    public void testWindowedReadRunsOnTheCallingThreadInsideABmRead() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            String result = fixture.callWindowed(new ListSubsystemsTool(), Map.of());
+            assertNotNull(result);
+            fixture.assertWindowedReadsStayedOnCaller(false);
+        }
+    }
 }

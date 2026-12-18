@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 DitriX
+package com.ditrix.edt.mcp.server.utils;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentSkipListSet;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+
+import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IResource;
+import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.Path;
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.ResourceSet;
+import org.eclipse.emf.ecore.resource.URIConverter;
+import org.eclipse.emf.ecore.resource.URIHandler;
+import org.eclipse.xtext.resource.IExternalContentSupport;
+import org.eclipse.xtext.resource.IResourceServiceProvider;
+
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
+
+/**
+ * Which text the BSL read tools parse when an open editor holds unsaved changes of a module: the
+ * SAVED file, as read_module_source, the contentHash and the write tools see it, and the answer says
+ * that the editor differs. A resource set from EDT's provider would otherwise parse such a module from
+ * the editor's last reconciled buffer, while the tools cut source lines from the saved file. The choice
+ * lives in this class alone, so it can be switched to the editor's text.
+ */
+public final class SavedModuleSource
+{
+    private static final ThreadLocal<Scope> SCOPE = new ThreadLocal<>();
+
+    private SavedModuleSource()
+    {
+    }
+
+    /** The modules a read parsed while an editor held unsaved changes of them, and how that is asked. */
+    private record Scope(Set<String> unsaved, Predicate<URI> editorHasUnsavedChanges)
+    {
+    }
+
+    /**
+     * Runs a tool read on the calling thread so that the module parses it makes read saved files; when
+     * one of those modules has unsaved changes in an open editor, the answer says so. A read nested in
+     * another one joins it. A {@code null} answer passes through.
+     *
+     * @param read the read
+     * @return its answer, with the note when an editor holds unsaved changes of a parsed module
+     */
+    public static String noteUnsavedEditors(Supplier<String> read)
+    {
+        // No editor exists in the headless host: its reads stay exactly as they were.
+        return HostKind.current() == HostKind.HEADLESS ? read.get()
+            : noteUnsavedEditors(read, SavedModuleSource::editorHasUnsavedChanges);
+    }
+
+    /** Seam: {@code editorHasUnsavedChanges} stands for EDT's dirty-state manager. */
+    static String noteUnsavedEditors(Supplier<String> read, Predicate<URI> editorHasUnsavedChanges)
+    {
+        if (SCOPE.get() != null)
+        {
+            return read.get();
+        }
+        Scope scope = new Scope(new ConcurrentSkipListSet<>(), editorHasUnsavedChanges);
+        SCOPE.set(scope);
+        String answer;
+        try
+        {
+            answer = read.get();
+        }
+        finally
+        {
+            SCOPE.remove();
+        }
+        return withNote(answer, scope.unsaved());
+    }
+
+    /**
+     * Makes {@code resourceSet} read every BSL module from its saved file when called inside
+     * {@link #noteUnsavedEditors}; elsewhere it changes nothing. The set must be one the caller owns
+     * (EDT's provider builds a new one per request).
+     *
+     * @param resourceSet the request's resource set
+     */
+    public static void readSavedText(ResourceSet resourceSet)
+    {
+        Scope scope = SCOPE.get();
+        if (scope == null || resourceSet == null)
+        {
+            return;
+        }
+        URIConverter converter = resourceSet.getURIConverter();
+        List<URIHandler> handlers = converter == null ? null : converter.getURIHandlers();
+        if (handlers == null || !handlers.isEmpty() && handlers.get(0) instanceof SavedTextHandler)
+        {
+            return;
+        }
+        try
+        {
+            handlers.add(0, new SavedTextHandler(List.copyOf(handlers), scope));
+        }
+        catch (RuntimeException e)
+        {
+            // A set whose handlers cannot be changed keeps EDT's own choice of text.
+            Log.warning("Cannot make the resource set read saved BSL files: " + e); //$NON-NLS-1$
+        }
+    }
+
+    static String withNote(String answer, Set<String> unsaved)
+    {
+        if (answer == null || unsaved.isEmpty())
+        {
+            return answer;
+        }
+        String modules = String.join(", ", new TreeSet<>(unsaved)); //$NON-NLS-1$
+        String note = "An open editor has unsaved changes in " + modules //$NON-NLS-1$
+            + "; this answer shows the saved file. Save the editor to read its text."; //$NON-NLS-1$
+        return ToolResult.isErrorPayload(answer) ? ToolResult.appendErrorNote(answer, note)
+            : answer + "\n\n> **Unsaved editor changes:** " + note + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** EDT's dirty-state manager, through the BSL language's content provider; false when absent. */
+    static boolean editorHasUnsavedChanges(URI uri)
+    {
+        try
+        {
+            IResourceServiceProvider services =
+                IResourceServiceProvider.Registry.INSTANCE.getResourceServiceProvider(uri);
+            IExternalContentSupport.IExternalContentProvider provider = services == null ? null
+                : services.get(IExternalContentSupport.IExternalContentProvider.class);
+            return provider != null && provider.hasContent(uri);
+        }
+        catch (RuntimeException | LinkageError e)
+        {
+            // No dirty-state manager is bound for this language: no editor can hold unsaved changes.
+            return false;
+        }
+    }
+
+    static boolean isBslModule(URI uri)
+    {
+        return uri != null && uri.isPlatformResource() && "bsl".equals(uri.fileExtension()); //$NON-NLS-1$
+    }
+
+    /**
+     * Reads BSL modules from the workspace file the way EDT's platform handler does (refreshing a file
+     * that is out of sync first) instead of from an editor's unsaved buffer; every other operation, and
+     * every other URI, goes to the handler the set used before.
+     */
+    static final class SavedTextHandler
+        implements URIHandler
+    {
+        private final List<URIHandler> previous;
+        private final Scope scope;
+
+        SavedTextHandler(List<URIHandler> previous, Scope scope)
+        {
+            this.previous = previous;
+            this.scope = scope;
+        }
+
+        @Override
+        public boolean canHandle(URI uri)
+        {
+            return isBslModule(uri) && delegate(uri) != null;
+        }
+
+        @Override
+        public InputStream createInputStream(URI uri, Map<?, ?> options) throws IOException
+        {
+            String path = uri.toPlatformString(true);
+            if (scope.editorHasUnsavedChanges().test(uri))
+            {
+                scope.unsaved().add(path);
+            }
+            IFile file = ProjectContext.workspaceFile(new Path(path));
+            try
+            {
+                if (!file.isSynchronized(IResource.DEPTH_ZERO))
+                {
+                    file.refreshLocal(IResource.DEPTH_ZERO, null);
+                }
+                return file.getContents();
+            }
+            catch (CoreException e)
+            {
+                throw new Resource.IOWrappedException(e);
+            }
+        }
+
+        @Override
+        public Map<String, ?> contentDescription(URI uri, Map<?, ?> options) throws IOException
+        {
+            return delegate(uri).contentDescription(uri, options);
+        }
+
+        @Override
+        public java.io.OutputStream createOutputStream(URI uri, Map<?, ?> options) throws IOException
+        {
+            return delegate(uri).createOutputStream(uri, options);
+        }
+
+        @Override
+        public void delete(URI uri, Map<?, ?> options) throws IOException
+        {
+            delegate(uri).delete(uri, options);
+        }
+
+        @Override
+        public boolean exists(URI uri, Map<?, ?> options)
+        {
+            return delegate(uri).exists(uri, options);
+        }
+
+        @Override
+        public Map<String, ?> getAttributes(URI uri, Map<?, ?> options)
+        {
+            return delegate(uri).getAttributes(uri, options);
+        }
+
+        @Override
+        public void setAttributes(URI uri, Map<String, ?> attributes, Map<?, ?> options) throws IOException
+        {
+            delegate(uri).setAttributes(uri, attributes, options);
+        }
+
+        private URIHandler delegate(URI uri)
+        {
+            for (URIHandler handler : previous)
+            {
+                if (handler.canHandle(uri))
+                {
+                    return handler;
+                }
+            }
+            return null;
+        }
+    }
+}

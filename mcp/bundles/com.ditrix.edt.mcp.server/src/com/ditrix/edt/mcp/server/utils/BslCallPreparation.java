@@ -190,7 +190,9 @@ public final class BslCallPreparation
         {
             return Map.of();
         }
-        return prepareResource(snapshot, provider.get(project), expired);
+        ResourceSet resources = provider.get(project);
+        SavedModuleSource.readSavedText(resources);
+        return prepareResource(snapshot, resources, expired);
     }
 
     Map<Site, SemanticTargets> prepareResource(Snapshot snapshot, ResourceSet resources, BooleanSupplier expired)

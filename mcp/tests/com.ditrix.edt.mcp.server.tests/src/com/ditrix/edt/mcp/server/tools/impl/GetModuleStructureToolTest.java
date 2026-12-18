@@ -396,4 +396,19 @@ public class GetModuleStructureToolTest
         // A name that merely contains 'Region' as a substring is not a marker.
         assertFalse(GetModuleStructureTool.isRegionStart("Y = ConfigureRegion();")); //$NON-NLS-1$
     }
+
+    @Test
+    public void testWindowedReadParsesOnTheCallingThreadInsideABmRead() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            for (String name : new String[] { "EnglishName", "\u041a\u043e\u0434" }) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                String result = fixture.callWindowed(new GetModuleStructureTool(),
+                    Map.of("modulePath", "CommonModules/" + name + "/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                assertTrue(result, result.contains("BSL model is not available")); //$NON-NLS-1$
+                fixture.assertWindowedReadsStayedOnCaller(true);
+            }
+        }
+    }
 }

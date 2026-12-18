@@ -130,6 +130,7 @@ public final class BslModuleModels
             Log.warning("ResourceSet is null for project: " + project.getName()); //$NON-NLS-1$
             return null;
         }
+        SavedModuleSource.readSavedText(resourceSet);
 
         URI uri = moduleUri(file);
         if (logLoad) { Log.info("Loading BSL module: " + uri.toString()); } //$NON-NLS-1$
