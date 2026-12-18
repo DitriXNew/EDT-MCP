@@ -447,6 +447,19 @@ public class GetMetadataDetailsToolTest
         assertTrue(reason.contains("get_metadata_objects")); //$NON-NLS-1$
     }
 
+    /** An unrecognised TYPE token is named as such, not reported as a missing object (#1354). */
+    @Test
+    public void testResolutionFailureReasonNamesAnUnknownTypeToken()
+    {
+        MetadataScope scope =
+            MetadataScope.ofConfiguration(MdClassFactory.eINSTANCE.createConfiguration());
+        String reason = MetadataResolution.describeResolutionFailure("ChartsOfAccountsX.Main", scope); //$NON-NLS-1$
+        assertTrue(reason, reason.startsWith("Unknown metadata type 'ChartsOfAccountsX'")); //$NON-NLS-1$
+        assertFalse(reason, reason.contains("Object not found")); //$NON-NLS-1$
+        // The configuration root keeps its own handling.
+        assertFalse(MetadataResolution.describeResolutionFailure("Configuration.X").startsWith("Unknown")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     /**
      * An EXTERNAL-OBJECTS type asked of a CONFIGURATION project cannot resolve there at all, and
      * the reason says which project kind holds it instead of the bare "not found" that sent the

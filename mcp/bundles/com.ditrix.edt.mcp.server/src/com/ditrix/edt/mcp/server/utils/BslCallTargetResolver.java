@@ -10,7 +10,6 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
@@ -74,17 +73,6 @@ public final class BslCallTargetResolver
         MetadataTypeInfo.CHART_OF_CALCULATION_TYPES, MetadataTypeInfo.BUSINESS_PROCESS, MetadataTypeInfo.TASK,
         MetadataTypeInfo.REPORT, MetadataTypeInfo.DATA_PROCESSOR, MetadataTypeInfo.ENUM, MetadataTypeInfo.CONSTANT,
         MetadataTypeInfo.DOCUMENT_JOURNAL, MetadataTypeInfo.FILTER_CRITERION, MetadataTypeInfo.SETTINGS_STORAGE);
-
-    // The shared metadata catalogue lacks these plural BSL collection aliases.
-    private static final Map<String, MetadataTypeInfo> EXTRA_COLLECTIONS = Map.of(
-        "ПланыСчетов", MetadataTypeInfo.CHART_OF_ACCOUNTS, //$NON-NLS-1$
-        "ПланыВидовХарактеристик", MetadataTypeInfo.CHART_OF_CHARACTERISTIC_TYPES, //$NON-NLS-1$
-        "ПланыВидовРасчета", MetadataTypeInfo.CHART_OF_CALCULATION_TYPES, //$NON-NLS-1$
-        "РегистрыБухгалтерии", MetadataTypeInfo.ACCOUNTING_REGISTER, //$NON-NLS-1$
-        "РегистрыРасчета", MetadataTypeInfo.CALCULATION_REGISTER, //$NON-NLS-1$
-        "ЖурналыДокументов", MetadataTypeInfo.DOCUMENT_JOURNAL, //$NON-NLS-1$
-        "КритерииОтбора", MetadataTypeInfo.FILTER_CRITERION, //$NON-NLS-1$
-        "ХранилищаНастроек", MetadataTypeInfo.SETTINGS_STORAGE); //$NON-NLS-1$
 
     private final DynamicResolver dynamicResolver;
 
@@ -390,17 +378,9 @@ public final class BslCallTargetResolver
                 {
                     return type;
                 }
-                String[] russian = type.getRussianNames();
-                if (russian.length > 1 && russian[1].equalsIgnoreCase(token))
+                if (type.getRussianPlural().equalsIgnoreCase(token))
                 {
                     return type;
-                }
-            }
-            for (var entry : EXTRA_COLLECTIONS.entrySet())
-            {
-                if (entry.getKey().equalsIgnoreCase(token))
-                {
-                    return entry.getValue();
                 }
             }
             return null;

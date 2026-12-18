@@ -50,7 +50,8 @@ public final class MetadataTypeUtils
             "\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442", "\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u044B"), // Документ, Документы //$NON-NLS-1$ //$NON-NLS-2$
 
         COMMON_MODULE("CommonModule", "CommonModules", "commonModules", "CommonModules", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "\u041E\u0431\u0449\u0438\u0439\u041C\u043E\u0434\u0443\u043B\u044C"), // ОбщийМодуль //$NON-NLS-1$
+            "\u041E\u0431\u0449\u0438\u0439\u041C\u043E\u0434\u0443\u043B\u044C", // ОбщийМодуль //$NON-NLS-1$
+            "\u041E\u0431\u0449\u0438\u0435\u041C\u043E\u0434\u0443\u043B\u0438"), // ОбщиеМодули //$NON-NLS-1$
 
         INFORMATION_REGISTER("InformationRegister", "InformationRegisters", "informationRegisters", "InformationRegisters", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u0421\u0432\u0435\u0434\u0435\u043D\u0438\u0439", //$NON-NLS-1$
@@ -86,100 +87,130 @@ public final class MetadataTypeUtils
             "\u041F\u043E\u0434\u0441\u0438\u0441\u0442\u0435\u043C\u0430", "\u041F\u043E\u0434\u0441\u0438\u0441\u0442\u0435\u043C\u044B"), // Подсистема, Подсистемы //$NON-NLS-1$ //$NON-NLS-2$
 
         COMMON_COMMAND("CommonCommand", "CommonCommands", "commonCommands", "CommonCommands", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "\u041E\u0431\u0449\u0430\u044F\u041A\u043E\u043C\u0430\u043D\u0434\u0430"), // ОбщаяКоманда //$NON-NLS-1$
+            "\u041E\u0431\u0449\u0430\u044F\u041A\u043E\u043C\u0430\u043D\u0434\u0430", // ОбщаяКоманда //$NON-NLS-1$
+            "\u041E\u0431\u0449\u0438\u0435\u041A\u043E\u043C\u0430\u043D\u0434\u044B"), // ОбщиеКоманды //$NON-NLS-1$
 
         COMMON_FORM("CommonForm", "CommonForms", "commonForms", "CommonForms", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "\u041E\u0431\u0449\u0430\u044F\u0424\u043E\u0440\u043C\u0430"), // ОбщаяФорма //$NON-NLS-1$
+            "\u041E\u0431\u0449\u0430\u044F\u0424\u043E\u0440\u043C\u0430", // ОбщаяФорма //$NON-NLS-1$
+            "\u041E\u0431\u0449\u0438\u0435\u0424\u043E\u0440\u043C\u044B"), // ОбщиеФормы //$NON-NLS-1$
 
         WEB_SERVICE("WebService", "WebServices", "webServices", "WebServices", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "\u0412\u0435\u0431\u0421\u0435\u0440\u0432\u0438\u0441"), // ВебСервис //$NON-NLS-1$
+            "\u0412\u0435\u0431\u0421\u0435\u0440\u0432\u0438\u0441", // ВебСервис //$NON-NLS-1$
+            "Web\u0421\u0435\u0440\u0432\u0438\u0441\u044B", // WebСервисы //$NON-NLS-1$
+            // The platform spells the type token with a Latin "Web" (WebСервис); ВебСервис stays accepted.
+            "Web\u0421\u0435\u0440\u0432\u0438\u0441"), // WebСервис //$NON-NLS-1$
 
         HTTP_SERVICE("HTTPService", "HTTPServices", "httpServices", "HTTPServices", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "HTTP\u0421\u0435\u0440\u0432\u0438\u0441"), // HTTPСервис //$NON-NLS-1$
+            "HTTP\u0421\u0435\u0440\u0432\u0438\u0441", // HTTPСервис //$NON-NLS-1$
+            "HTTP\u0421\u0435\u0440\u0432\u0438\u0441\u044B"), // HTTPСервисы //$NON-NLS-1$
 
         CONSTANT("Constant", "Constants", "constants", "Constants", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "\u041A\u043E\u043D\u0441\u0442\u0430\u043D\u0442\u0430", "\u041A\u043E\u043D\u0441\u0442\u0430\u043D\u0442\u044B"), // Константа, Константы //$NON-NLS-1$ //$NON-NLS-2$
 
         CHART_OF_CHARACTERISTIC_TYPES("ChartOfCharacteristicTypes", "ChartsOfCharacteristicTypes", //$NON-NLS-1$ //$NON-NLS-2$
             "chartsOfCharacteristicTypes", "ChartsOfCharacteristicTypes", //$NON-NLS-1$ //$NON-NLS-2$
-            "\u041F\u043B\u0430\u043D\u0412\u0438\u0434\u043E\u0432\u0425\u0430\u0440\u0430\u043A\u0442\u0435\u0440\u0438\u0441\u0442\u0438\u043A"), // ПланВидовХарактеристик //$NON-NLS-1$
+            "\u041F\u043B\u0430\u043D\u0412\u0438\u0434\u043E\u0432\u0425\u0430\u0440\u0430\u043A\u0442\u0435\u0440\u0438\u0441\u0442\u0438\u043A", // ПланВидовХарактеристик //$NON-NLS-1$
+            "\u041F\u043B\u0430\u043D\u044B\u0412\u0438\u0434\u043E\u0432\u0425\u0430\u0440\u0430\u043A\u0442\u0435\u0440\u0438\u0441\u0442\u0438\u043A"), // ПланыВидовХарактеристик //$NON-NLS-1$
 
         CHART_OF_ACCOUNTS("ChartOfAccounts", "ChartsOfAccounts", "chartsOfAccounts", "ChartsOfAccounts", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "\u041F\u043B\u0430\u043D\u0421\u0447\u0435\u0442\u043E\u0432"), // ПланСчетов //$NON-NLS-1$
+            "\u041F\u043B\u0430\u043D\u0421\u0447\u0435\u0442\u043E\u0432", // ПланСчетов //$NON-NLS-1$
+            "\u041F\u043B\u0430\u043D\u044B\u0421\u0447\u0435\u0442\u043E\u0432"), // ПланыСчетов //$NON-NLS-1$
 
         CHART_OF_CALCULATION_TYPES("ChartOfCalculationTypes", "ChartsOfCalculationTypes", //$NON-NLS-1$ //$NON-NLS-2$
             "chartsOfCalculationTypes", "ChartsOfCalculationTypes", //$NON-NLS-1$ //$NON-NLS-2$
-            "\u041F\u043B\u0430\u043D\u0412\u0438\u0434\u043E\u0432\u0420\u0430\u0441\u0447\u0435\u0442\u0430"), // ПланВидовРасчета //$NON-NLS-1$
+            "\u041F\u043B\u0430\u043D\u0412\u0438\u0434\u043E\u0432\u0420\u0430\u0441\u0447\u0435\u0442\u0430", // ПланВидовРасчета //$NON-NLS-1$
+            "\u041F\u043B\u0430\u043D\u044B\u0412\u0438\u0434\u043E\u0432\u0420\u0430\u0441\u0447\u0435\u0442\u0430"), // ПланыВидовРасчета //$NON-NLS-1$
 
         ACCOUNTING_REGISTER("AccountingRegister", "AccountingRegisters", "accountingRegisters", "AccountingRegisters", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u0411\u0443\u0445\u0433\u0430\u043B\u0442\u0435\u0440\u0438\u0438"), // РегистрБухгалтерии //$NON-NLS-1$
+            "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u0411\u0443\u0445\u0433\u0430\u043B\u0442\u0435\u0440\u0438\u0438", // РегистрБухгалтерии //$NON-NLS-1$
+            "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u044B\u0411\u0443\u0445\u0433\u0430\u043B\u0442\u0435\u0440\u0438\u0438"), // РегистрыБухгалтерии //$NON-NLS-1$
 
         CALCULATION_REGISTER("CalculationRegister", "CalculationRegisters", "calculationRegisters", "CalculationRegisters", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u0420\u0430\u0441\u0447\u0435\u0442\u0430"), // РегистрРасчета //$NON-NLS-1$
+            "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u0420\u0430\u0441\u0447\u0435\u0442\u0430", // РегистрРасчета //$NON-NLS-1$
+            "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u044B\u0420\u0430\u0441\u0447\u0435\u0442\u0430"), // РегистрыРасчета //$NON-NLS-1$
 
         DOCUMENT_JOURNAL("DocumentJournal", "DocumentJournals", "documentJournals", "DocumentJournals", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "\u0416\u0443\u0440\u043D\u0430\u043B\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u043E\u0432"), // ЖурналДокументов //$NON-NLS-1$
+            "\u0416\u0443\u0440\u043D\u0430\u043B\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u043E\u0432", // ЖурналДокументов //$NON-NLS-1$
+            "\u0416\u0443\u0440\u043D\u0430\u043B\u044B\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u043E\u0432"), // ЖурналыДокументов //$NON-NLS-1$
 
         SEQUENCE("Sequence", "Sequences", "sequences", "Sequences", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "\u041F\u043E\u0441\u043B\u0435\u0434\u043E\u0432\u0430\u0442\u0435\u043B\u044C\u043D\u043E\u0441\u0442\u044C"), // Последовательность //$NON-NLS-1$
+            "\u041F\u043E\u0441\u043B\u0435\u0434\u043E\u0432\u0430\u0442\u0435\u043B\u044C\u043D\u043E\u0441\u0442\u044C", // Последовательность //$NON-NLS-1$
+            "\u041F\u043E\u0441\u043B\u0435\u0434\u043E\u0432\u0430\u0442\u0435\u043B\u044C\u043D\u043E\u0441\u0442\u0438"), // Последовательности //$NON-NLS-1$
 
         FILTER_CRITERION("FilterCriterion", "FilterCriteria", "filterCriteria", "FilterCriteria", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "\u041A\u0440\u0438\u0442\u0435\u0440\u0438\u0439\u041E\u0442\u0431\u043E\u0440\u0430"), // КритерийОтбора //$NON-NLS-1$
+            "\u041A\u0440\u0438\u0442\u0435\u0440\u0438\u0439\u041E\u0442\u0431\u043E\u0440\u0430", // КритерийОтбора //$NON-NLS-1$
+            "\u041A\u0440\u0438\u0442\u0435\u0440\u0438\u0438\u041E\u0442\u0431\u043E\u0440\u0430"), // КритерииОтбора //$NON-NLS-1$
 
         SETTINGS_STORAGE("SettingsStorage", "SettingsStorages", "settingsStorages", "SettingsStorages", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "\u0425\u0440\u0430\u043D\u0438\u043B\u0438\u0449\u0435\u041D\u0430\u0441\u0442\u0440\u043E\u0435\u043A"), // ХранилищеНастроек //$NON-NLS-1$
+            "\u0425\u0440\u0430\u043D\u0438\u043B\u0438\u0449\u0435\u041D\u0430\u0441\u0442\u0440\u043E\u0435\u043A", // ХранилищеНастроек //$NON-NLS-1$
+            "\u0425\u0440\u0430\u043D\u0438\u043B\u0438\u0449\u0430\u041D\u0430\u0441\u0442\u0440\u043E\u0435\u043A"), // ХранилищаНастроек //$NON-NLS-1$
 
         EXTERNAL_DATA_SOURCE("ExternalDataSource", "ExternalDataSources", "externalDataSources", "ExternalDataSources", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "\u0412\u043D\u0435\u0448\u043D\u0438\u0439\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0414\u0430\u043D\u043D\u044B\u0445"), // ВнешнийИсточникДанных //$NON-NLS-1$
+            "\u0412\u043D\u0435\u0448\u043D\u0438\u0439\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0414\u0430\u043D\u043D\u044B\u0445", // ВнешнийИсточникДанных //$NON-NLS-1$
+            "\u0412\u043D\u0435\u0448\u043D\u0438\u0435\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438\u0414\u0430\u043D\u043D\u044B\u0445"), // ВнешниеИсточникиДанных //$NON-NLS-1$
 
         COMMON_ATTRIBUTE("CommonAttribute", "CommonAttributes", "commonAttributes", "CommonAttributes", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "\u041E\u0431\u0449\u0438\u0439\u0420\u0435\u043A\u0432\u0438\u0437\u0438\u0442"), // ОбщийРеквизит //$NON-NLS-1$
+            "\u041E\u0431\u0449\u0438\u0439\u0420\u0435\u043A\u0432\u0438\u0437\u0438\u0442", // ОбщийРеквизит //$NON-NLS-1$
+            "\u041E\u0431\u0449\u0438\u0435\u0420\u0435\u043A\u0432\u0438\u0437\u0438\u0442\u044B"), // ОбщиеРеквизиты //$NON-NLS-1$
 
         EVENT_SUBSCRIPTION("EventSubscription", "EventSubscriptions", "eventSubscriptions", "EventSubscriptions", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "\u041F\u043E\u0434\u043F\u0438\u0441\u043A\u0430\u041D\u0430\u0421\u043E\u0431\u044B\u0442\u0438\u0435"), // ПодпискаНаСобытие //$NON-NLS-1$
+            "\u041F\u043E\u0434\u043F\u0438\u0441\u043A\u0430\u041D\u0430\u0421\u043E\u0431\u044B\u0442\u0438\u0435", // ПодпискаНаСобытие //$NON-NLS-1$
+            "\u041F\u043E\u0434\u043F\u0438\u0441\u043A\u0438\u041D\u0430\u0421\u043E\u0431\u044B\u0442\u0438\u044F"), // ПодпискиНаСобытия //$NON-NLS-1$
 
         SCHEDULED_JOB("ScheduledJob", "ScheduledJobs", "scheduledJobs", "ScheduledJobs", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "\u0420\u0435\u0433\u043B\u0430\u043C\u0435\u043D\u0442\u043D\u043E\u0435\u0417\u0430\u0434\u0430\u043D\u0438\u0435"), // РегламентноеЗадание //$NON-NLS-1$
+            "\u0420\u0435\u0433\u043B\u0430\u043C\u0435\u043D\u0442\u043D\u043E\u0435\u0417\u0430\u0434\u0430\u043D\u0438\u0435", // РегламентноеЗадание //$NON-NLS-1$
+            "\u0420\u0435\u0433\u043B\u0430\u043C\u0435\u043D\u0442\u043D\u044B\u0435\u0417\u0430\u0434\u0430\u043D\u0438\u044F"), // РегламентныеЗадания //$NON-NLS-1$
 
         SESSION_PARAMETER("SessionParameter", "SessionParameters", "sessionParameters", "SessionParameters", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u0421\u0435\u0430\u043D\u0441\u0430"), // ПараметрСеанса //$NON-NLS-1$
+            "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u0421\u0435\u0430\u043D\u0441\u0430", // ПараметрСеанса //$NON-NLS-1$
+            "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u044B\u0421\u0435\u0430\u043D\u0441\u0430"), // ПараметрыСеанса //$NON-NLS-1$
 
         FUNCTIONAL_OPTION("FunctionalOption", "FunctionalOptions", "functionalOptions", "FunctionalOptions", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "\u0424\u0443\u043D\u043A\u0446\u0438\u043E\u043D\u0430\u043B\u044C\u043D\u0430\u044F\u041E\u043F\u0446\u0438\u044F"), // ФункциональнаяОпция //$NON-NLS-1$
+            "\u0424\u0443\u043D\u043A\u0446\u0438\u043E\u043D\u0430\u043B\u044C\u043D\u0430\u044F\u041E\u043F\u0446\u0438\u044F", // ФункциональнаяОпция //$NON-NLS-1$
+            "\u0424\u0443\u043D\u043A\u0446\u0438\u043E\u043D\u0430\u043B\u044C\u043D\u044B\u0435\u041E\u043F\u0446\u0438\u0438"), // ФункциональныеОпции //$NON-NLS-1$
 
         FUNCTIONAL_OPTIONS_PARAMETER("FunctionalOptionsParameter", "FunctionalOptionsParameters", //$NON-NLS-1$ //$NON-NLS-2$
             "functionalOptionsParameters", "FunctionalOptionsParameters", //$NON-NLS-1$
-            "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u0424\u0443\u043D\u043A\u0446\u0438\u043E\u043D\u0430\u043B\u044C\u043D\u044B\u0445\u041E\u043F\u0446\u0438\u0439"), // ПараметрФункциональныхОпций //$NON-NLS-1$
+            "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u0424\u0443\u043D\u043A\u0446\u0438\u043E\u043D\u0430\u043B\u044C\u043D\u044B\u0445\u041E\u043F\u0446\u0438\u0439", // ПараметрФункциональныхОпций //$NON-NLS-1$
+            "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u044B\u0424\u0443\u043D\u043A\u0446\u0438\u043E\u043D\u0430\u043B\u044C\u043D\u044B\u0445\u041E\u043F\u0446\u0438\u0439"), // ПараметрыФункциональныхОпций //$NON-NLS-1$
 
         COMMON_PICTURE("CommonPicture", "CommonPictures", "commonPictures", "CommonPictures", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "\u041E\u0431\u0449\u0430\u044F\u041A\u0430\u0440\u0442\u0438\u043D\u043A\u0430"), // ОбщаяКартинка //$NON-NLS-1$
+            "\u041E\u0431\u0449\u0430\u044F\u041A\u0430\u0440\u0442\u0438\u043D\u043A\u0430", // ОбщаяКартинка //$NON-NLS-1$
+            "\u041E\u0431\u0449\u0438\u0435\u041A\u0430\u0440\u0442\u0438\u043D\u043A\u0438"), // ОбщиеКартинки //$NON-NLS-1$
 
         STYLE_ITEM("StyleItem", "StyleItems", "styleItems", "StyleItems", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "\u042D\u043B\u0435\u043C\u0435\u043D\u0442\u0421\u0442\u0438\u043B\u044F"), // ЭлементСтиля //$NON-NLS-1$
+            "\u042D\u043B\u0435\u043C\u0435\u043D\u0442\u0421\u0442\u0438\u043B\u044F", // ЭлементСтиля //$NON-NLS-1$
+            "\u042D\u043B\u0435\u043C\u0435\u043D\u0442\u044B\u0421\u0442\u0438\u043B\u044F"), // ЭлементыСтиля //$NON-NLS-1$
 
         PALETTE_COLOR("PaletteColor", "PaletteColors", "paletteColors", "PaletteColors", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "\u0426\u0432\u0435\u0442\u041F\u0430\u043B\u0438\u0442\u0440\u044B", // ЦветПалитры //$NON-NLS-1$
             "\u0426\u0432\u0435\u0442\u0430\u041F\u0430\u043B\u0438\u0442\u0440\u044B"), // ЦветаПалитры //$NON-NLS-1$
 
         DEFINED_TYPE("DefinedType", "DefinedTypes", "definedTypes", "DefinedTypes", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "\u041E\u043F\u0440\u0435\u0434\u0435\u043B\u044F\u0435\u043C\u044B\u0439\u0422\u0438\u043F"), // ОпределяемыйТип //$NON-NLS-1$
+            "\u041E\u043F\u0440\u0435\u0434\u0435\u043B\u044F\u0435\u043C\u044B\u0439\u0422\u0438\u043F", // ОпределяемыйТип //$NON-NLS-1$
+            "\u041E\u043F\u0440\u0435\u0434\u0435\u043B\u044F\u0435\u043C\u044B\u0435\u0422\u0438\u043F\u044B"), // ОпределяемыеТипы //$NON-NLS-1$
 
         COMMON_TEMPLATE("CommonTemplate", "CommonTemplates", "commonTemplates", "CommonTemplates", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "\u041E\u0431\u0449\u0438\u0439\u041C\u0430\u043A\u0435\u0442"), // ОбщийМакет //$NON-NLS-1$
+            "\u041E\u0431\u0449\u0438\u0439\u041C\u0430\u043A\u0435\u0442", // ОбщийМакет //$NON-NLS-1$
+            "\u041E\u0431\u0449\u0438\u0435\u041C\u0430\u043A\u0435\u0442\u044B"), // ОбщиеМакеты //$NON-NLS-1$
 
         COMMAND_GROUP("CommandGroup", "CommandGroups", "commandGroups", "CommandGroups", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "\u0413\u0440\u0443\u043F\u043F\u0430\u041A\u043E\u043C\u0430\u043D\u0434"), // ГруппаКоманд //$NON-NLS-1$
+            "\u0413\u0440\u0443\u043F\u043F\u0430\u041A\u043E\u043C\u0430\u043D\u0434", // ГруппаКоманд //$NON-NLS-1$
+            "\u0413\u0440\u0443\u043F\u043F\u044B\u041A\u043E\u043C\u0430\u043D\u0434"), // ГруппыКоманд //$NON-NLS-1$
 
         DOCUMENT_NUMERATOR("DocumentNumerator", "DocumentNumerators", "documentNumerators", "DocumentNumerators", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "\u041D\u0443\u043C\u0435\u0440\u0430\u0442\u043E\u0440\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u043E\u0432"), // НумераторДокументов //$NON-NLS-1$
+            "\u041D\u0443\u043C\u0435\u0440\u0430\u0442\u043E\u0440\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u043E\u0432", // НумераторДокументов //$NON-NLS-1$
+            "\u041D\u0443\u043C\u0435\u0440\u0430\u0442\u043E\u0440\u044B\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u043E\u0432"), // НумераторыДокументов //$NON-NLS-1$
 
         WS_REFERENCE("WSReference", "WSReferences", "wsReferences", "WSReferences", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "WS\u0421\u0441\u044B\u043B\u043A\u0430"), // WSСсылка //$NON-NLS-1$
+            "WS\u0421\u0441\u044B\u043B\u043A\u0430", // WSСсылка //$NON-NLS-1$
+            "WS\u0421\u0441\u044B\u043B\u043A\u0438"), // WSСсылки //$NON-NLS-1$
 
         // The Configuration collection feature is "xDTOPackages" (capital DTO), not "xdtoPackages" -
         // a casing mismatch made create_metadata fail to resolve the collection (verified live).
         XDTO_PACKAGE("XDTOPackage", "XDTOPackages", "xDTOPackages", "XDTOPackages", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "\u041F\u0430\u043A\u0435\u0442XDTO"), // ПакетXDTO //$NON-NLS-1$
+            "\u041F\u0430\u043A\u0435\u0442XDTO", // ПакетXDTO //$NON-NLS-1$
+            "\u041F\u0430\u043A\u0435\u0442\u044BXDTO"), // ПакетыXDTO //$NON-NLS-1$
 
         LANGUAGE("Language", "Languages", "languages", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "\u042F\u0437\u044B\u043A", "\u042F\u0437\u044B\u043A\u0438"), // Язык, Языки //$NON-NLS-1$ //$NON-NLS-2$
@@ -191,13 +222,15 @@ public final class MetadataTypeUtils
             "\u0418\u043D\u0442\u0435\u0440\u0444\u0435\u0439\u0441", "\u0418\u043D\u0442\u0435\u0440\u0444\u0435\u0439\u0441\u044B"), // Интерфейс, Интерфейсы //$NON-NLS-1$ //$NON-NLS-2$
 
         INTEGRATION_SERVICE("IntegrationService", "IntegrationServices", "integrationServices", "IntegrationServices", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "\u0421\u0435\u0440\u0432\u0438\u0441\u0418\u043D\u0442\u0435\u0433\u0440\u0430\u0446\u0438\u0438"), // СервисИнтеграции //$NON-NLS-1$
+            "\u0421\u0435\u0440\u0432\u0438\u0441\u0418\u043D\u0442\u0435\u0433\u0440\u0430\u0446\u0438\u0438", // СервисИнтеграции //$NON-NLS-1$
+            "\u0421\u0435\u0440\u0432\u0438\u0441\u044B\u0418\u043D\u0442\u0435\u0433\u0440\u0430\u0446\u0438\u0438"), // СервисыИнтеграции //$NON-NLS-1$
 
         BOT("Bot", "Bots", "bots", "Bots", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "\u0411\u043E\u0442", "\u0411\u043E\u0442\u044B"), // Бот, Боты //$NON-NLS-1$ //$NON-NLS-2$
 
         WEB_SOCKET_CLIENT("WebSocketClient", "WebSocketClients", "webSocketClients", "WebSocketClients", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "WebSocket\u041A\u043B\u0438\u0435\u043D\u0442"), // WebSocketКлиент //$NON-NLS-1$
+            "WebSocket\u041A\u043B\u0438\u0435\u043D\u0442", // WebSocketКлиент //$NON-NLS-1$
+            "WebSocket\u041A\u043B\u0438\u0435\u043D\u0442\u044B"), // WebSocketКлиенты //$NON-NLS-1$
 
         // The two STANDALONE types: an external data processor / report is a ROOT object of an
         // external-objects project (V8ExternalObjectsNature), not a member of any Configuration
@@ -219,6 +252,7 @@ public final class MetadataTypeUtils
         private final String directoryName; // null if type has no src/ directory
         /** A ROOT object of its own project (external data processor / report), not a Configuration member. */
         private final boolean standalone;
+        /** Russian singular, then the platform's Metadata collection plural, then extra aliases. */
         private final String[] russianNames;
 
         MetadataTypeInfo(String englishSingular, String englishPlural,
@@ -279,6 +313,12 @@ public final class MetadataTypeUtils
         public String[] getRussianNames()
         {
             return russianNames;
+        }
+
+        /** @return the Russian plural (the {@code Metadata} collection name, e.g. ОбщиеМодули) */
+        public String getRussianPlural()
+        {
+            return russianNames[1];
         }
     }
 
@@ -967,6 +1007,26 @@ public final class MetadataTypeUtils
             return null;
         }
         return LOOKUP.get(typeName.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * The failure reason for a {@code Type.Name...} address whose leading TYPE token is not a
+     * metadata type, so the caller is not sent to look for an object under a type that does not exist.
+     *
+     * @param fqn the address (may be {@code null})
+     * @return the reason naming the token, or {@code null} when the address has no {@code Type.}
+     *     prefix or its type token is recognized
+     */
+    public static String unknownTypeTokenReason(String fqn)
+    {
+        int dot = fqn == null ? -1 : fqn.indexOf('.');
+        if (dot <= 0 || resolve(fqn.substring(0, dot)) != null)
+        {
+            return null;
+        }
+        return "Unknown metadata type '" + fqn.substring(0, dot) + "': the first FQN segment must be a " //$NON-NLS-1$ //$NON-NLS-2$
+            + "metadata type name, English or Russian, singular or plural (e.g. Catalog, Catalogs, " //$NON-NLS-1$
+            + "CommonModule, CommonModules), followed by the object's programmatic Name"; //$NON-NLS-1$
     }
 
     /**
