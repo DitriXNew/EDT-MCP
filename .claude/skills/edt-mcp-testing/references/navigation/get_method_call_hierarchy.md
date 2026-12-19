@@ -39,7 +39,7 @@ Empty result (real — `OnStart` has no callers):
 **Direction:** Callers (who calls this method)
 **Total references found:** 0
 
-No callers found.
+No static callers found. A call by name from a string (...) is not traced: search the code (search_in_code) for "Module.OnStart" before concluding the method is unused. An extension interceptor (...) ... list the base method's callers instead.
 ```
 (Callees variant prints `No calls found in this method.`)
 

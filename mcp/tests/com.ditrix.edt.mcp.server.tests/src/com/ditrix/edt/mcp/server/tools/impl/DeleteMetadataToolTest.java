@@ -38,6 +38,7 @@ import org.junit.Test;
 import org.w3c.dom.Element;
 
 import com.ditrix.edt.mcp.server.tools.base.MetadataWriteTestAccess;
+import com.ditrix.edt.mcp.server.tools.metadata.write.BslDeleteReferences;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataDeadline;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteProblems;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteRegistration;
@@ -2085,6 +2086,7 @@ public class DeleteMetadataToolTest
         BmModelResolver.Resolution resolution;
         IRefactoring refactoring;
         List<IProject> participants = new ArrayList<>();
+        BslDeleteReferences.Scanner bslReferences;
 
         String run(String containerFqn, boolean confirm)
         {
@@ -2093,7 +2095,9 @@ public class DeleteMetadataToolTest
 
         String run(String containerFqn, boolean confirm, boolean force)
         {
-            return new MdClassDelete(tool).prepareMdClassDelete(project, "CommonModule.Calc", mock(MdObject.class), //$NON-NLS-1$
+            MdClassDelete delete = bslReferences == null ? new MdClassDelete(tool)
+                : new MdClassDelete(tool, bslReferences);
+            return delete.prepareMdClassDelete(project, "CommonModule.Calc", mock(MdObject.class), //$NON-NLS-1$
                 containerFqn, confirm, force, refactoringService, resolution);
         }
     }
@@ -2507,6 +2511,75 @@ public class DeleteMetadataToolTest
             + "\"fqn\":\"CommonModule.Calc\",\"forced\":true," //$NON-NLS-1$
             + "\"message\":\"Delete refactoring completed successfully.\"}").getAsJsonObject(); //$NON-NLS-1$
         assertEquals(expected, result);
+    }
+
+    /** A scan that reports one BSL caller of CommonModule.Calc (#1371). */
+    private static BslDeleteReferences.Scan oneBslCaller()
+    {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("problemType", "BSL modules"); //$NON-NLS-1$ //$NON-NLS-2$
+        row.put("referencingObject", "CommonModules/CalcUser/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        row.put("reference", "BSL code"); //$NON-NLS-1$ //$NON-NLS-2$
+        row.put("line", 2); //$NON-NLS-1$
+        row.put("targetObject", "CommonModule.Calc"); //$NON-NLS-1$ //$NON-NLS-2$
+        return new BslDeleteReferences.Scan(List.of(row), true);
+    }
+
+    @Test
+    public void testABslCallerIsPreviewedBlocksTheDeleteAndIsReportedDanglingWhenForced()
+    {
+        ExportOrderRecorder recorder = new ExportOrderRecorder();
+        GenericDeleteFixture fixture =
+            genericDelete(recorder, DestructiveConsentGate.ConsentDecision.ALLOW, null);
+        List<String> scannedFor = new ArrayList<>();
+        fixture.bslReferences = (project, model, object, fqn) -> {
+            scannedFor.add(fqn);
+            return oneBslCaller();
+        };
+
+        JsonObject preview = JsonParser.parseString(fixture.run("Configuration", false)).getAsJsonObject(); //$NON-NLS-1$
+        assertEquals("preview", preview.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(preview.get("blocking").getAsBoolean()); //$NON-NLS-1$
+        assertEquals(1, preview.get("blockingReferencesCount").getAsInt()); //$NON-NLS-1$
+        JsonObject row = preview.get("blockingReferences").getAsJsonArray().get(0).getAsJsonObject(); //$NON-NLS-1$
+        assertEquals("CommonModules/CalcUser/Module.bsl", row.get("referencingObject").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(2, row.get("line").getAsInt()); //$NON-NLS-1$
+        assertFalse(preview.has("bslReferenceScanComplete")); //$NON-NLS-1$
+
+        JsonObject blocked = JsonParser.parseString(fixture.run("Configuration", true)).getAsJsonObject(); //$NON-NLS-1$
+        assertFalse(blocked.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("blocked", blocked.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(1, blocked.get("blockingReferencesCount").getAsInt()); //$NON-NLS-1$
+        assertFalse("a blocked delete must not perform: " + recorder.calls, recorder.calls.contains("perform")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        JsonObject forced = JsonParser.parseString(fixture.run("Configuration", true, true)).getAsJsonObject(); //$NON-NLS-1$
+        assertEquals("executed", forced.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(recorder.calls.contains("perform")); //$NON-NLS-1$
+        assertEquals(1, forced.get("blockingReferencesCount").getAsInt()); //$NON-NLS-1$
+        String message = forced.get("message").getAsString(); //$NON-NLS-1$
+        assertTrue(message, message.startsWith("Delete refactoring completed (forced). 1 incoming reference(s) " //$NON-NLS-1$
+            + "were left dangling.")); //$NON-NLS-1$
+        assertEquals(List.of("CommonModule.Calc", "CommonModule.Calc", "CommonModule.Calc"), scannedFor); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void testAnIncompleteBslScanIsDisclosedWithoutBlocking()
+    {
+        ExportOrderRecorder recorder = new ExportOrderRecorder();
+        GenericDeleteFixture fixture =
+            genericDelete(recorder, DestructiveConsentGate.ConsentDecision.ALLOW, null);
+        fixture.bslReferences = (project, model, object, fqn) -> new BslDeleteReferences.Scan(List.of(), false);
+
+        JsonObject preview = JsonParser.parseString(fixture.run("Configuration", false)).getAsJsonObject(); //$NON-NLS-1$
+        assertFalse(preview.get("blocking").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(preview.get("bslReferenceScanComplete").getAsBoolean()); //$NON-NLS-1$
+        String message = preview.get("message").getAsString(); //$NON-NLS-1$
+        assertTrue(message, message.contains("The check for callers in BSL code did not complete")); //$NON-NLS-1$
+
+        JsonObject executed = JsonParser.parseString(fixture.run("Configuration", true)).getAsJsonObject(); //$NON-NLS-1$
+        assertEquals("executed", executed.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(executed.get("bslReferenceScanComplete").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(executed.get("message").getAsString().contains("check get_project_errors")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test

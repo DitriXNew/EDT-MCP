@@ -17,6 +17,7 @@ import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
 
+import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.md.refactoring.core.IMdRefactoringService;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
@@ -38,10 +39,18 @@ import com.ditrix.edt.mcp.server.utils.SubsystemUtils;
 public final class MdClassDelete
 {
     private final DeleteMetadataService service;
+    private final BslDeleteReferences.Scanner bslReferences;
 
     public MdClassDelete(DeleteMetadataService service)
     {
+        this(service, BslDeleteReferences::scan);
+    }
+
+    /** For tests: the incoming-BSL-reference scan is injected. */
+    public MdClassDelete(DeleteMetadataService service, BslDeleteReferences.Scanner bslReferences)
+    {
         this.service = service;
+        this.bslReferences = bslReferences;
     }
 
     java.util.function.Supplier<String> planGenericDelete(DeleteProject ctx, String fqn,
@@ -157,11 +166,12 @@ public final class MdClassDelete
             descendants = Collections.emptyList();
         }
 
-        return () -> createMdClassDelete(project, normFqn, registrationFqn, object, containerFqn,
+        IBmModel model = modelResolution.getModel();
+        return () -> createMdClassDelete(project, model, normFqn, registrationFqn, object, containerFqn,
             confirm, force, refactoringService, descendants);
     }
 
-    private String createMdClassDelete(IProject project, String normFqn, String registrationFqn,
+    private String createMdClassDelete(IProject project, IBmModel model, String normFqn, String registrationFqn,
         MdObject object, String containerFqn, boolean confirm, boolean force,
         IMdRefactoringService refactoringService, List<String> descendants)
     {
@@ -186,18 +196,21 @@ public final class MdClassDelete
         }
 
         return DeleteProject.<java.util.function.Supplier<String>>readPreparation(project, () -> {
+            // EDT's refactoring neither rewrites nor reports a BSL caller, so it is added as a reference.
+            RefactoringProblems problems = DeleteRefactoringReport.collect(refactoring);
+            bslReferences.scan(project, model, object, normFqn).addTo(problems);
             if (!confirm)
             {
-                String preview = buildPreview(normFqn, refactoring, descendants);
+                String preview = buildPreview(normFqn, refactoring, descendants, problems);
                 return () -> preview;
             }
-            RefactoringProblems problems = DeleteRefactoringReport.collect(refactoring);
             return () -> performDelete(project, normFqn, registrationFqn, containerFqn, refactoring, force,
                 descendants, problems);
         }).get();
     }
 
-    private String buildPreview(String fqn, IRefactoring refactoring, List<String> descendants)
+    private String buildPreview(String fqn, IRefactoring refactoring, List<String> descendants,
+        RefactoringProblems problems)
     {
         List<Map<String, Object>> allItems = new ArrayList<>();
 
@@ -216,10 +229,10 @@ public final class MdClassDelete
             }
         }
 
-        RefactoringProblems problems = DeleteRefactoringReport.collect(refactoring);
         boolean hasBlocking = problems.blocksDelete();
 
-        String message = DeleteRefactoringReport.previewMessage(problems);
+        String message = DeleteRefactoringReport.previewMessage(problems)
+            + DeleteRefactoringReport.bslScanNote(problems, false);
         if (!descendants.isEmpty())
         {
             message += " Deleting this subsystem also removes its nested subsystems: " //$NON-NLS-1$
@@ -273,7 +286,7 @@ public final class MdClassDelete
             subtitle = "This deletes '" + fqn + "'" //$NON-NLS-1$ //$NON-NLS-2$
                 + (descendants.isEmpty() ? "" //$NON-NLS-1$
                     : " and its " + descendants.size() + " nested subsystem(s)") //$NON-NLS-1$ //$NON-NLS-2$
-                + " and cascades reference cleanup (BSL, forms, metadata)."; //$NON-NLS-1$
+                + " and cascades reference cleanup (forms, metadata; BSL code is not rewritten)."; //$NON-NLS-1$
         }
         List<String> deletionTargets = new ArrayList<>();
         deletionTargets.add(fqn);

@@ -149,6 +149,7 @@ public final class RenamePreviewJobs
         String target = RenamePreviewIdentity.previewTarget(projectName, objectFqn, newName);
         String key = RenamePreviewIdentity.previewKey(projectName, objectFqn, newName, timeoutMs);
         JobSnapshot started;
+        boolean startedHere = false;
         try
         {
             synchronized (PREVIEW_JOBS_LOCK)
@@ -182,6 +183,7 @@ public final class RenamePreviewJobs
                             + "preview was not started. Nothing was renamed. Retry when one of " //$NON-NLS-1$
                             + "them finishes (get_job_status shows a job's state).").toJson(); //$NON-NLS-1$
                     }
+                    startedHere = true;
                 }
             }
         }
@@ -191,7 +193,8 @@ public final class RenamePreviewJobs
                 + "registry is full or stopping: " + e.getMessage() //$NON-NLS-1$
                 + ". Poll existing jobs with get_job_status and retry.").toJson(); //$NON-NLS-1$
         }
-        JobSnapshot latest = BackgroundJobPolling.await(jobs, started.getId(), waitSeconds);
+        // A call attached to an equivalent preview must not cancel that preview's job when it is cancelled.
+        JobSnapshot latest = BackgroundJobPolling.await(jobs, started.getId(), waitSeconds, startedHere);
         if (latest == null)
         {
             return ToolResult.error("The rename preview job '" + started.getId() //$NON-NLS-1$

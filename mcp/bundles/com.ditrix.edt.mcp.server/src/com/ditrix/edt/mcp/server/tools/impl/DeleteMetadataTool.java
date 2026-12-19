@@ -16,6 +16,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataDeadline;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataPolicy;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteMetadataService;
+import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteProblems;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
@@ -29,7 +30,7 @@ import com.google.gson.JsonParser;
 /**
  * Deletes a metadata node (a top-level object or a subordinate member) addressed by a 1C full-name
  * FQN. A TOP-LEVEL object, and an mdclass MEMBER of one, goes through EDT's md-refactoring
- * service, which cascades the cleanup of every reference it CAN clean (BSL code, forms, other
+ * service, which cascades the cleanup of every reference it CAN clean (forms, other
  * metadata); one it cannot blocks the delete instead. A member living inside another object's own
  * content (an owned form object, a form member, an XDTO package member) is removed from that
  * container directly, with no CROSS-object cascade - only the owner's own pointers (a default-form
@@ -97,7 +98,7 @@ public class DeleteMetadataTool extends DeleteMetadataService
     public String getDescription()
     {
         return "Delete a metadata object or member (FQN-addressed). DESTRUCTIVE and CASCADING: on the " //$NON-NLS-1$
-            + "md-refactoring path EDT cleans the REFERENCES to the deleted object across BSL, forms " //$NON-NLS-1$
+            + "md-refactoring path EDT cleans the REFERENCES to the deleted object across forms " //$NON-NLS-1$
             + "and metadata - the referring objects themselves are NOT deleted. Two-phase: call once " //$NON-NLS-1$
             + "WITHOUT confirm to preview what will be removed, then again with confirm=true to apply. A " //$NON-NLS-1$
             + "reference EDT cannot auto-clean leaves the delete BLOCKED and lists the referring " //$NON-NLS-1$
@@ -289,11 +290,13 @@ public class DeleteMetadataTool extends DeleteMetadataService
             .booleanProperty(KEY_BLOCKING, "Whether blockingReferences or platformProhibitions BLOCK " //$NON-NLS-1$
                 + "the delete; a confirm=true delete is refused unless force=true, and always when a " //$NON-NLS-1$
                 + "prohibition is a vendor-support lock") //$NON-NLS-1$
-            .objectArrayProperty("blockingReferences", "Genuine incoming references, represented only " //$NON-NLS-1$ //$NON-NLS-2$
-                + "by EDT CleanReferenceProblem entries, that the refactoring cannot auto-clean: listed " //$NON-NLS-1$
-                + "in the preview, the reason a delete is refused (action='blocked'), or left dangling " //$NON-NLS-1$
-                + "when force=true (action='executed')") //$NON-NLS-1$
+            .objectArrayProperty("blockingReferences", "Genuine incoming references the refactoring " //$NON-NLS-1$ //$NON-NLS-2$
+                + "cannot auto-clean - EDT CleanReferenceProblem entries and BSL callers (reference='BSL code', " //$NON-NLS-1$
+                + "line): listed in the preview, the reason a delete is refused (action='blocked'), or left " //$NON-NLS-1$
+                + "dangling when force=true (action='executed')") //$NON-NLS-1$
             .integerProperty("blockingReferencesCount", "Count of blocking references") //$NON-NLS-1$ //$NON-NLS-2$
+            .booleanProperty(DeleteProblems.KEY_BSL_SCAN_COMPLETE, "Present and false when the scan for BSL " //$NON-NLS-1$
+                + "callers did not complete, so a caller may be missing from blockingReferences") //$NON-NLS-1$
             .objectArrayProperty("affectedReferences", "Deprecated alias of blockingReferences (the " //$NON-NLS-1$ //$NON-NLS-2$
                 + "same list), kept for one release for wire compatibility") //$NON-NLS-1$
             .integerProperty("affectedReferencesCount", "Deprecated alias of blockingReferencesCount " //$NON-NLS-1$ //$NON-NLS-2$

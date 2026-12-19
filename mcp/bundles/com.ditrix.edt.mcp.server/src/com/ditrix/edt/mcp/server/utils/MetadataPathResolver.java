@@ -3,6 +3,8 @@
  */
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.List;
+
 /**
  * Resolves metadata FQN paths (e.g. "Catalog.Products.Forms.ItemForm") to
  * file system paths relative to the EDT project root.
@@ -109,23 +111,41 @@ public final class MetadataPathResolver
         {
             return null;
         }
-        String dirName = resolveMetadataDir(address.ownerParts.get(0));
+        String folder = objectFolder(address.ownerParts);
+        return folder == null ? null : "src/" + folder + "/Forms/" + address.formName + FORM_FORM; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The one construction of a metadata object's src/-relative folder from its FQN segments: the type's
+     * directory and Name, then {@code <Kind>s/<Name>} per nested pair ({@code ExternalDataSources/E/Tables/T},
+     * {@code Catalogs/C/Forms/F}). Type and kind tokens are read in either language; names are taken as given and
+     * not checked - callers decide which addresses they accept.
+     *
+     * @param segments {@code Type, Name[, Kind, Name]...}
+     * @return the folder, or {@code null} for an odd count, an unknown type or an unknown kind
+     */
+    public static String objectFolder(List<String> segments)
+    {
+        if (segments == null || segments.size() < 2 || segments.size() % 2 != 0)
+        {
+            return null;
+        }
+        String dirName = resolveMetadataDir(segments.get(0));
         if (dirName == null)
         {
             return null;
         }
-        StringBuilder path = new StringBuilder("src/").append(dirName).append('/') //$NON-NLS-1$
-            .append(address.ownerParts.get(1));
-        for (int i = 2; i + 1 < address.ownerParts.size(); i += 2)
+        StringBuilder folder = new StringBuilder(dirName).append('/').append(segments.get(1));
+        for (int i = 2; i + 1 < segments.size(); i += 2)
         {
-            MetadataTypeUtils.NestedKindInfo kind = MetadataTypeUtils.resolveNestedKind(address.ownerParts.get(i));
+            MetadataTypeUtils.NestedKindInfo kind = MetadataTypeUtils.resolveNestedKind(segments.get(i));
             if (kind == null)
             {
                 return null;
             }
-            path.append('/').append(kind.getEnglish()).append("s/").append(address.ownerParts.get(i + 1)); //$NON-NLS-1$
+            folder.append('/').append(kind.getEnglish()).append("s/").append(segments.get(i + 1)); //$NON-NLS-1$
         }
-        return path.append("/Forms/").append(address.formName).append(FORM_FORM).toString(); //$NON-NLS-1$
+        return folder.toString();
     }
 
     /**

@@ -104,6 +104,52 @@ public class GoToDefinitionToolTest
     }
 
     @Test
+    public void anInterceptedMethodEndsWithTheInterceptionFooterFromTheBaseAndTheExtension() throws Exception
+    {
+        String path = "CommonModules/Calc/Module.bsl";
+        String baseText = "Procedure Target() Export\nEndProcedure\n\nФункция Цель() Экспорт\nКонецФункции\n"
+            + "\nProcedure Plain() Export\nEndProcedure\n";
+        String extText = "&Around(\"Target\")\nProcedure tests_Target()\nEndProcedure\n";
+        var parser = new BslStandaloneSetup().createInjectorAndDoEMFRegistration().getInstance(IParser.class);
+        Module baseModule = parseModule(parser, "Base", path, baseText);
+        Module extModule = parseModule(parser, "Extension", path, extText);
+        IProject base = projectWithSource("Base", path, baseText);
+        IProject extension = projectWithSource("Extension", path, extText);
+        String around = "\n> **Intercepted by extension** `Extension`: `tests_Target` via `&Around`\n";
+        String russian = "\n> **Intercepted by extension** `Extension`: `tests_Цель` via `&Вместо`\n"
+            + "\n> **Intercepted by extension** `Extension`: `tests_ЦельПосле` via `&После`\n";
+        java.util.List<String> seen = new java.util.ArrayList<>();
+        java.util.function.BiFunction<Module, com._1c.g5.v8.dt.bsl.model.Method, String> footer = (module, method) -> {
+            seen.add(module.eResource().getURI().segment(1) + ":" + method.getName()); //$NON-NLS-1$
+            if (module != baseModule)
+            {
+                return null;
+            }
+            return "Target".equals(method.getName()) ? around : "Цель".equals(method.getName()) ? russian : null; //$NON-NLS-1$ //$NON-NLS-2$
+        };
+        var tool = new GoToDefinitionTool((project, modulePath) -> project == base ? baseModule : extModule,
+            (project, module, lookup) -> lookup.apply(base, baseModule), footer);
+
+        String fromBase = tool.resolveMethodInModule(base, "Base", path, "Target", true, "Calc");
+        assertTrue(fromBase, fromBase.endsWith("```bsl\nProcedure Target() Export\nEndProcedure\n```\n" + around));
+        assertFalse(fromBase, fromBase.contains("Declared in the base configuration."));
+
+        String fromExtension = tool.resolveMethodInModule(extension, "Extension", path, "target", false, "Calc");
+        assertTrue(fromExtension, fromExtension.contains("projectName: Base\n"));
+        assertTrue(fromExtension, fromExtension.contains("> Declared in the base configuration.\n"));
+        assertTrue(fromExtension, fromExtension.endsWith(around));
+
+        String cyrillic = tool.resolveMethodInModule(base, "Base", path, "цЕЛЬ", true, "Calc");
+        assertTrue(cyrillic, cyrillic.endsWith("```bsl\nФункция Цель() Экспорт\nКонецФункции\n```\n" + russian));
+
+        String plain = tool.resolveMethodInModule(base, "Base", path, "Plain", true, "Calc");
+        String unwired = new GoToDefinitionTool((project, modulePath) -> baseModule,
+            (project, module, lookup) -> null).resolveMethodInModule(base, "Base", path, "Plain", true, "Calc");
+        assertEquals(unwired, plain);
+        assertEquals(java.util.List.of("Base:Target", "Base:Target", "Base:Цель", "Base:Plain"), seen);
+    }
+
+    @Test
     public void anUnloadableBaseModuleIsReadFromItsSavedTextNotFromEdtsSourceModule() throws Exception
     {
         String localPath = "CommonModules/Calc/Module.bsl";

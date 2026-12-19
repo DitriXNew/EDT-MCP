@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiFunction;
 
 import org.eclipse.core.resources.IFile;
@@ -84,11 +85,14 @@ public class GoToDefinitionTool implements IMcpTool
 
     private final BiFunction<IProject, String, Module> moduleLoader;
     private final BaseModuleReader baseModuleReader;
+    /** The same extension-interception footer as read_method_source. */
+    private final BiFunction<Module, Method, String> interceptionFooter;
 
     public GoToDefinitionTool()
     {
         this(BslModuleModels::loadModuleOrThrowOnRestart,
-            (project, module, lookup) -> InterceptionUtils.readSourceModule(project, module, NAME, lookup));
+            (project, module, lookup) -> InterceptionUtils.readSourceModule(project, module, NAME, lookup),
+            InterceptionUtils::methodFooter);
     }
 
     GoToDefinitionTool(BiFunction<IProject, String, Module> moduleLoader)
@@ -98,8 +102,15 @@ public class GoToDefinitionTool implements IMcpTool
 
     GoToDefinitionTool(BiFunction<IProject, String, Module> moduleLoader, BaseModuleReader baseModuleReader)
     {
+        this(moduleLoader, baseModuleReader, (module, method) -> null);
+    }
+
+    GoToDefinitionTool(BiFunction<IProject, String, Module> moduleLoader, BaseModuleReader baseModuleReader,
+        BiFunction<Module, Method, String> interceptionFooter)
+    {
         this.moduleLoader = moduleLoader;
         this.baseModuleReader = baseModuleReader;
+        this.interceptionFooter = interceptionFooter;
     }
 
     @Override
@@ -428,7 +439,8 @@ public class GoToDefinitionTool implements IMcpTool
         if (method != null)
         {
             return new MethodLookup(formatMethodDefinition(project, projectName, modulePath, method,
-                includeSource, qualifiedPrefix, base), List.of());
+                includeSource, qualifiedPrefix, base) + Objects.toString(interceptionFooter.apply(module, method), ""), //$NON-NLS-1$
+                List.of());
         }
 
         BslMethodRecovery.TextScan text = BslMethodRecovery.scanSavedModule(project, modulePath);

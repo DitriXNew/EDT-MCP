@@ -125,7 +125,7 @@ public class DeleteMetadataToolSubsystemConsentTest
 
         assertCascade(preview, "Subsystem.A");
         assertEquals("This deletes 'Subsystem.A' and its 2 nested subsystem(s) and cascades "
-            + "reference cleanup (BSL, forms, metadata).", preview.getSubtitle());
+            + "reference cleanup (forms, metadata; BSL code is not rewritten).", preview.getSubtitle());
         verify(model).executeReadonlyTask(any());
     }
 
@@ -168,7 +168,7 @@ public class DeleteMetadataToolSubsystemConsentTest
 
         assertEquals(1, preview.getTotalCount());
         assertEquals(Collections.singletonList("Subsystem.A"), preview.getTopNames());
-        assertEquals("This deletes 'Subsystem.A' and cascades reference cleanup (BSL, forms, metadata).",
+        assertEquals("This deletes 'Subsystem.A' and cascades reference cleanup (forms, metadata; BSL code is not rewritten).",
             preview.getSubtitle());
     }
 

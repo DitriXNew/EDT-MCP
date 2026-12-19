@@ -1101,6 +1101,33 @@ public final class BackgroundJobs implements AutoCloseable
         return new CancellationResult(attempt.outcome, record.snapshot(), attempt.detail);
     }
 
+    /**
+     * As {@link #cancel}, but only while the owner has not handed the work over: committed work is left
+     * running and no owner cancellation handler runs. For a call that stops waiting for its own job
+     * before it could return the job's id.
+     *
+     * @param jobId job identifier
+     * @return the cancellation decision and latest snapshot, or {@code null} for an unknown id
+     */
+    public CancellationResult cancelBeforeCommit(String jobId)
+    {
+        JobRecord record;
+        synchronized (jobsLock)
+        {
+            record = jobs.get(jobId);
+        }
+        if (record == null)
+        {
+            return null;
+        }
+        CancellationAttempt attempt = record.cancelBeforeCommit();
+        if (attempt.outcome == CancellationOutcome.CANCELLED)
+        {
+            record.cancelWork();
+        }
+        return new CancellationResult(attempt.outcome, record.snapshot(), attempt.detail);
+    }
+
     private CancellationAttempt runCommittedCancellationHandler(JobRecord record,
         CommittedCancellationHandler handler)
     {
@@ -1749,7 +1776,29 @@ public final class BackgroundJobs implements AutoCloseable
                     + "handed the work over and it cannot be recalled."); //$NON-NLS-1$
                 return new CancellationAttempt(CancellationOutcome.ALREADY_COMMITTED, null);
             }
+            return requestUncommittedCancellation();
+        }
 
+        /** {@link #cancel} without the committed branch: committed work and its handler are left alone. */
+        synchronized CancellationAttempt cancelBeforeCommit()
+        {
+            if (cancellationHandlerInFlight || terminalOutcomeDeferred || committed)
+            {
+                return new CancellationAttempt(CancellationOutcome.ALREADY_COMMITTED, null);
+            }
+            if (status != Status.RUNNING)
+            {
+                return new CancellationAttempt(CancellationOutcome.ALREADY_TERMINAL, null);
+            }
+            if (cancellationRequested)
+            {
+                return new CancellationAttempt(cancellationOutcome, cancellationDetail);
+            }
+            return requestUncommittedCancellation();
+        }
+
+        private CancellationAttempt requestUncommittedCancellation()
+        {
             progress.add(new ProgressEntry(System.currentTimeMillis(),
                 "Cancellation requested before the owning tool handed the work over.")); //$NON-NLS-1$
             cancellationRequested = true;

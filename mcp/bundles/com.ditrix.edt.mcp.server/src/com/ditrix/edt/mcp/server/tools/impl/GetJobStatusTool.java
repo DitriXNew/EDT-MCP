@@ -127,7 +127,7 @@ public class GetJobStatusTool implements IMcpTool
                 AskWorkmateTool.MAX_WAIT_SECONDS);
         }
 
-        JobSnapshot snapshot = BackgroundJobPolling.await(jobs, jobId, waitSeconds.intValue());
+        JobSnapshot snapshot = BackgroundJobPolling.poll(jobs, jobId, waitSeconds.intValue());
         var validations = queryJobs.get();
         if (snapshot == null && validations != null)
         {
@@ -142,7 +142,7 @@ public class GetJobStatusTool implements IMcpTool
         {
             if (snapshot == null)
             {
-                snapshot = BackgroundJobPolling.await(dedicated, jobId, waitSeconds.intValue());
+                snapshot = BackgroundJobPolling.poll(dedicated, jobId, waitSeconds.intValue());
             }
         }
         if (snapshot == null)

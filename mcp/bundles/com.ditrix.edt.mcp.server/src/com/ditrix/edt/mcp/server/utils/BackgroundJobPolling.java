@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
 import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -78,11 +79,105 @@ public final class BackgroundJobPolling
         return integral == null ? value : integral.toString();
     }
 
-    /** Returns immediately for zero, otherwise waits up to the validated per-call budget. */
+    /**
+     * Waits for the job this call started: returns immediately for zero, otherwise waits up to the validated
+     * per-call budget. A client cancellation of the call ends the wait and cancels the job if its work was not
+     * handed over yet ({@link BackgroundJobs#cancelBeforeCommit}): the client never got its id.
+     */
     public static JobSnapshot await(BackgroundJobs jobs, String jobId, int waitSeconds)
+    {
+        return awaitFor(jobs, jobId, waitSeconds, ExecutingToolCall.current());
+    }
+
+    /** As {@link #await(BackgroundJobs, String, int)} for the given call. Package-visible for tests. */
+    static JobSnapshot awaitFor(BackgroundJobs jobs, String jobId, int waitSeconds, ActiveToolCall call)
+    {
+        if (waitSeconds == 0 || call == null)
+        {
+            return poll(jobs, jobId, waitSeconds);
+        }
+        ClientCancellation watch = new ClientCancellation(call);
+        call.whenSelected(watch);
+        JobSnapshot latest;
+        try
+        {
+            latest = jobs.await(jobId, TimeUnit.SECONDS.toMillis(waitSeconds));
+        }
+        finally
+        {
+            watch.stopWaiting();
+        }
+        if (!watch.cancelled())
+        {
+            return latest;
+        }
+        BackgroundJobs.CancellationResult result = jobs.cancelBeforeCommit(jobId);
+        return result == null ? latest : result.getSnapshot();
+    }
+
+    /**
+     * The wait of a call that either started its job or attached to an equivalent running one: only the call
+     * that started it cancels it on a client cancellation ({@link #await}); an attached call {@link #poll}s.
+     */
+    public static JobSnapshot await(BackgroundJobs jobs, String jobId, int waitSeconds, boolean startedByThisCall)
+    {
+        return startedByThisCall ? await(jobs, jobId, waitSeconds) : poll(jobs, jobId, waitSeconds);
+    }
+
+    /** Waits for a job the client already holds (get_job_status): a cancellation of this call leaves it alone. */
+    public static JobSnapshot poll(BackgroundJobs jobs, String jobId, int waitSeconds)
     {
         return waitSeconds == 0 ? jobs.get(jobId)
             : jobs.await(jobId, TimeUnit.SECONDS.toMillis(waitSeconds));
+    }
+
+    /**
+     * Wakes the waiting thread when its call is cancelled by the client while it waits. Runs on the selecting
+     * thread, so it only interrupts; the job is cancelled on the waiting thread.
+     */
+    private static final class ClientCancellation implements Runnable
+    {
+        private final ActiveToolCall call;
+        private final Thread waiter = Thread.currentThread();
+        private boolean waiting = true;
+        private boolean cancelled;
+
+        ClientCancellation(ActiveToolCall call)
+        {
+            this.call = call;
+        }
+
+        @Override
+        public void run()
+        {
+            if (call.getOutcome() != ActiveToolCall.Outcome.CANCELLED)
+            {
+                return;
+            }
+            synchronized (this)
+            {
+                if (waiting)
+                {
+                    cancelled = true;
+                    waiter.interrupt();
+                }
+            }
+        }
+
+        /** Ends the wait; clears the interrupt this watch raised. */
+        synchronized void stopWaiting()
+        {
+            waiting = false;
+            if (cancelled)
+            {
+                Thread.interrupted(); // NOSONAR the interrupt was this watch's own wake-up, not a request to stop
+            }
+        }
+
+        synchronized boolean cancelled()
+        {
+            return cancelled;
+        }
     }
 
     /**

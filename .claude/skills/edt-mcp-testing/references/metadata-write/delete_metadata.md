@@ -1,6 +1,6 @@
 # delete_metadata — how to test
 
-**Purpose.** Delete a metadata node — a top-level **object** or a subordinate **member** (attribute / tabular section / dimension / resource / enum value) — addressed by a 1C full-name FQN, **with full cascade refactoring**: EDT cleans up every reference to the node across BSL code, forms, and other metadata (via the EDT refactoring service). Two-phase contract: call **without** `confirm` to get a *preview* (the affected-references list/count), then call **with** `confirm=true` to apply. It is addressed by the unified `fqn` parameter and the shared metadata-node resolver.
+**Purpose.** Delete a metadata node — a top-level **object** or a subordinate **member** (attribute / tabular section / dimension / resource / enum value) — addressed by a 1C full-name FQN, **with full cascade refactoring**: EDT cleans up every reference to the node across forms and other metadata (via the EDT refactoring service); a BSL caller is never rewritten and blocks the delete. Two-phase contract: call **without** `confirm` to get a *preview* (the affected-references list/count), then call **with** `confirm=true` to apply. It is addressed by the unified `fqn` parameter and the shared metadata-node resolver.
 
 > **DESTRUCTIVE and hard to reverse (`destructiveHint`).** A confirmed delete removes the node *and* rewrites every referencing artifact across the configuration. It operates on the **source** tree (not the infobase DB), so `git reset -q -- tests/TestConfiguration && git checkout HEAD -- tests/TestConfiguration && git clean -fd -- tests/TestConfiguration` *does* undo it — **provided the deletion was done through MCP** so model + disk stayed in sync (after a `-clean` redeploy EDT discards unsaved in-memory edits). Treat as **explicit-request-only**; run happy paths **only on `TestConfiguration`** against a **throwaway target you created yourself**, and **only with `confirm=true` after** reviewing the preview.
 
@@ -46,8 +46,8 @@ FQN forms (EN/RU TYPE tokens both accepted):
 4. **Execute (`confirm=true`).** `delete_metadata(projectName="TestConfiguration", fqn="Catalog.Catalog.Attribute.E2EDelAttr", confirm=true)`. Expect `action:"executed"` and the echoed `fqn`.
 5. **Verify the deletion in BOTH model and disk.**
    - **Model (member):** `get_metadata_details(projectName="TestConfiguration", objectFqns=["Catalog.Catalog"])` — `E2EDelAttr` must be **gone** from the attribute list, and the **parent `Catalog.Catalog` must survive** the member delete (`get_metadata_objects(metadataType="catalogs")` still lists `Catalog`).
-   - **Model (top-level object):** for a whole-object delete (e.g. `CommonModule.Calc`), `get_metadata_objects(projectName="TestConfiguration", metadataType="commonModules")` no longer lists the object, while a **sibling survives** (e.g. `OK` still present).
-   - **Disk:** independently confirm the source tree changed. For a top-level object delete the object's own `.mdo` is removed (e.g. `src/CommonModules/Calc/Calc.mdo` gone) **and** the collection reference is stripped from `src/Configuration/Configuration.mdo`. For a member delete the owning `.mdo` (e.g. `Catalogs/Catalog/Catalog.mdo`) is modified — confirm via `git status -- tests/TestConfiguration`.
+   - **Model (top-level object):** for a whole-object delete (e.g. a throwaway `CommonModule.E2EDel` that nothing calls; `CommonModule.Calc` is called from BSL, so its plain delete is blocked), `get_metadata_objects(projectName="TestConfiguration", metadataType="commonModules")` no longer lists the object, while a **sibling survives** (e.g. `OK` still present).
+   - **Disk:** independently confirm the source tree changed. For a top-level object delete the object's own `.mdo` is removed (e.g. `src/CommonModules/E2EDel/E2EDel.mdo` gone) **and** the collection reference is stripped from `src/Configuration/Configuration.mdo`. For a member delete the owning `.mdo` (e.g. `Catalogs/Catalog/Catalog.mdo`) is modified — confirm via `git status -- tests/TestConfiguration`.
    - **Sanity:** `get_project_errors` / `get_problem_summary` — the cascade cleanup should leave no dangling-reference errors.
 6. **REVERT the source (mandatory).** `git reset -q -- tests/TestConfiguration && git checkout HEAD -- tests/TestConfiguration && git clean -fd -- tests/TestConfiguration`. Because the throwaway node was added and deleted entirely through MCP, the working tree returns to its committed state. Then realign the **in-memory model** with the reverted disk — a `pwsh D:\Soft\edt-redeploy.ps1` `-clean` relaunch reloads the model from disk. Do **not** leave EDT running with a model that no longer matches the reverted `.mdo` files.
 
@@ -81,7 +81,8 @@ Execute (`confirm=true`):
 {
   "success": true,
   "action": "executed",
-  "fqn": "CommonModule.Calc"
+  "fqn": "Catalog.Catalog.Attribute.E2EDelAttr",
+  "forced": false
 }
 ```
 
@@ -90,7 +91,7 @@ Field meaning:
 - **`fqn`** — canonical English type/member tokens with unchanged programmatic Names, including preview/execute echoes, hints and write refusals. Scope hashes include the canonical address and the removal scope; equivalent Russian/English spellings must share the token.
 - **`refactoringTitle`** — the refactoring title (preview only).
 - **`items`** — refactoring items: `name`, `optional`, `checked` (preview only).
-- **`blockingReferences`** — one entry per blocking cleanup problem: `referencingObject` (the artifact that points at the target), `reference` (the EMF feature name), `targetObject` (the node being deleted). Listed in the preview; also the refusal list (action='blocked') / dangler list (forced execute).
+- **`blockingReferences`** — one entry per blocking cleanup problem: `referencingObject` (the artifact that points at the target), `reference` (the EMF feature name), `targetObject` (the node being deleted); a BSL caller has `reference: "BSL code"` and its `line`. Listed in the preview; also the refusal list (action='blocked') / dangler list (forced execute).
 - **`blockingReferencesCount`** — size of `blockingReferences`; the e2e preview test asserts this key is present.
 - **`message`** — the preview hint; it **must** mention `confirm=true` (the e2e preview test asserts this).
 

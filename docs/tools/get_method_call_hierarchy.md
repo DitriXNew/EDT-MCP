@@ -49,7 +49,7 @@ The `Call Code` snippet is deliberately absent here: at a hundred rows the snipp
 
 ### Reading the header
 - `Complete through depth N: yes` means nothing was missed **within the depth you asked for and among static invocations**. Rows flagged `depth-limit` are the boundary of that answer, not a gap in it - that is why reaching the depth limit does not make the result incomplete.
-- `Complete through depth N: no` names the gaps: node/time budget, unreadable files, unloadable or unverified parses, or same-name calls without resolved targets. The true caller count is then unknown. A clean depth boundary is complete; a semantic gap is not. At `depth=1`, any search gap adds `Complete: no` above the call-site table; an empty partial answer never claims "No callers found."
+- `Complete through depth N: no` names the gaps: node/time budget, unreadable files, unloadable or unverified parses, or same-name calls without resolved targets. The true caller count is then unknown. A clean depth boundary is complete; a semantic gap is not. At `depth=1`, a search gap adds `Complete: no` above the table; an empty partial answer never claims "No static callers found."
 - `Repeat edges collapsed: N` counts edges that pointed at an already-listed caller. It is graph re-convergence (which includes recursion), and nothing was lost.
 
 ### Cost

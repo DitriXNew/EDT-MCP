@@ -541,3 +541,72 @@ def test_scan_of_a_scope_without_extensions_right_after_clean_is_complete_or_say
     assert_contains(settled.text, "CommonModules/tests_SampleTests/Module.bsl", "the BSL caller is listed")
     assert_not_contains(settled.text, "**Scan incomplete:**", "a ready scope has no incomplete-scan note")
     assert_no_diff("clean and reference scans must preserve the base fixture")
+
+
+@e2e_test(tool="find_references", kind="write-metadata")
+def test_scheduled_job_method_name_is_a_reference_to_its_common_module():
+    """#1368: ScheduledJob.methodName is a string, not a BM cross-reference. A job bound to
+    CommonModule.Calc.Add is listed next to Calc's three references; a job bound to nothing is not."""
+    bound_job, idle_job = "E2EFindRefsJob1368", "E2EFindRefsIdle1368"
+    for job in (bound_job, idle_job):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "ScheduledJob." + job}),
+                  "create ScheduledJob." + job)
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": "ScheduledJob." + bound_job,
+                                       "properties": [{"name": "methodName", "value": "CommonModule.Calc.Add"}]}),
+              "bind the job to Calc.Add")
+    wait_for_project_ready()
+    r = call("find_references", {"projectName": PROJECT, "objectFqn": "CommonModule.Calc"})
+    assert_ok(r, "find_references on CommonModule.Calc with a bound scheduled job")
+    assert_contains(r.text, "**Total references found:** 4", "Calc's 3 references plus the job")
+    assert_contains(r.text, "- ScheduledJob." + bound_job + " - Method name\n",
+                    "the bound job is a metadata reference to the module")
+    assert_contains(r.text, "TestConfiguration.tests/CommonModules/tests_SampleTests/Module.bsl",
+                    "the existing BSL reference is unchanged")
+    assert_not_contains(r.text, idle_job, "a job with no method name references nothing")
+
+
+def _references_until(project, fqn, needle, timeout=60):
+    """find_references until `needle` is listed: a freshly written caller reaches the index asynchronously."""
+    deadline = time.monotonic() + timeout
+    while True:
+        r = call("find_references", {"projectName": project, "objectFqn": fqn})
+        assert_ok(r, "find_references %s on %s" % (fqn, project))
+        if needle in r.text or time.monotonic() > deadline:
+            return r
+        time.sleep(2)
+
+
+@e2e_test(tool="find_references", kind="write-metadata")
+def test_adopted_object_from_the_extension_lists_base_callers_and_names_the_copy():
+    """#1373: Calc is adopted by the extension. Asked from the extension, the BSL step runs from the base
+    project, so a base caller is listed with its project; both answers name the adoption."""
+    user = "E2ECalcUser1373"
+    path = "CommonModules/%s/Module.bsl" % user
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + user}),
+              "create the base caller module")
+    assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": path, "mode": "replace",
+                                           "source": "Procedure Use() Export\n\tCalc.Add(1, 2);\nEndProcedure\n"}),
+              "write the base caller")
+    wait_for_named_projects_ready({PROJECT, TESTS_PROJECT, EXT_OBJECTS_PROJECT}, ctx="#1373 base caller")
+    base_row = PROJECT + "/" + path + " [Line 2]"
+    ext = _references_until(TESTS_PROJECT, "CommonModule.Calc", base_row)
+    assert_contains(ext.text, "- " + base_row + "\n", "the base caller is listed, prefixed with its project")
+    assert_contains(ext.text, "- CommonModules/tests_SampleTests/Module.bsl [Line 68]\n",
+                    "the extension's own caller stays unprefixed")
+    assert_contains(ext.text, "**Adopted object:** CommonModule.Calc in " + TESTS_PROJECT
+                    + " is an adopted copy of the object in base project " + PROJECT + ".",
+                    "the extension answer names the adopted copy and the base")
+    assert_contains(ext.text, "- Configuration - Common modules - commonModules",
+                    "the extension's own metadata references are kept")
+
+    base = _references_until(PROJECT, "CommonModule.Calc", "- " + path + " [Line 2]")
+    assert_contains(base.text, "- " + path + " [Line 2]\n", "from the base the caller is unprefixed")
+    assert_contains(base.text, "- " + TESTS_PROJECT + "/CommonModules/tests_SampleTests/Module.bsl [Line 68]\n",
+                    "from the base the extension caller carries its project")
+    assert_contains(base.text, "**Adopted copies:** CommonModule.Calc is adopted by " + TESTS_PROJECT + ";",
+                    "the base answer names the adopting extension")
+    assert_not_contains(base.text, "**Adopted object:**", "the base object is not an adopted copy")
+
+    own = call("find_references", {"projectName": TESTS_PROJECT, "objectFqn": "CommonModule.tests_MathHelper"})
+    assert_ok(own, "find_references on the extension's own module")
+    assert_not_contains(own.text, "**Adopted", "an extension's own object is unchanged")

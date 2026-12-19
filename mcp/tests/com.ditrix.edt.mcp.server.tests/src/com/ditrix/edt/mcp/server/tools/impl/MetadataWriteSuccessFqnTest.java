@@ -19,6 +19,7 @@ import com.ditrix.edt.mcp.server.tools.metadata.write.FormDeleteResult;
 import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberPreview;
 import com.ditrix.edt.mcp.server.tools.metadata.write.ModificationResult;
 import com.ditrix.edt.mcp.server.tools.metadata.write.FormMemberMessage;
+import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteProblems;
 import com.ditrix.edt.mcp.server.tools.metadata.write.MdClassDelete;
 import com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
@@ -125,12 +126,12 @@ public class MetadataWriteSuccessFqnTest
     public void testDeletePreviewEchoesCanonicalTokens() throws Exception
     {
         Method build = MdClassDelete.class.getDeclaredMethod("buildPreview",
-            String.class, IRefactoring.class, List.class);
+            String.class, IRefactoring.class, List.class, DeleteProblems.RefactoringProblems.class);
         build.setAccessible(true);
         for (String address : memberAddresses())
         {
             JsonObject result = parse((String)build.invoke(new MdClassDelete(new DeleteMetadataTool()), address,
-                mock(IRefactoring.class), List.of()));
+                mock(IRefactoring.class), List.of(), new DeleteProblems.RefactoringProblems()));
             assertEquals(MEMBER, result.get("fqn").getAsString());
             assertEquals("preview", result.get("action").getAsString());
             assertTrue(result.get("success").getAsBoolean());

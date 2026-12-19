@@ -253,23 +253,7 @@ public final class PredefinedDeleteReferences
     public static Map<String, Object> describePredefinedReferenceInfo(PredefinedItem item,
         MetadataReferenceService.ReferenceInfo info)
     {
-        Map<String, Object> map = new java.util.LinkedHashMap<>();
-        map.put("problemType", info.category != null ? info.category : "Reference"); //$NON-NLS-1$ //$NON-NLS-2$
-        if (info.sourcePath != null && !info.sourcePath.isEmpty())
-        {
-            map.put("referencingObject", info.sourcePath); //$NON-NLS-1$
-        }
-        if (info.isBslReference)
-        {
-            map.put(REFERENCE, "BSL code"); //$NON-NLS-1$
-            map.put("line", info.line); //$NON-NLS-1$
-        }
-        else if (info.feature != null && !info.feature.isEmpty())
-        {
-            map.put(REFERENCE, info.feature);
-        }
-        map.put("targetObject", item.getName()); //$NON-NLS-1$
-        return map;
+        return BslDeleteReferences.describe(item.getName(), info);
     }
 
     /**

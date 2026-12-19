@@ -24,7 +24,7 @@ Output contract (from formatCallersOutput / formatCalleesOutput):
               "**Total references found:** <n>", or "at least <n> (...)" when the walk
               stopped at `limit` with candidate modules unread (exactTotal=true reads all)
               then a table: "| # | Module | Method | Line | Call Code |"
-              or "No callers found." when n == 0.
+              or "No static callers found. ..." (the static-only scope) when n == 0.
   callees ->  "**Direction:** Callees (what this method calls)"
               "**Total calls found:** <n>"
               then a table: "| # | Called Method | Line | Call Code |"
@@ -41,7 +41,7 @@ TestConfiguration/src/CommonModules/Calc/Module.bsl (tab-indented, 7 lines):
 So the ground truth used for the asserts:
   - callers(Add)  -> exactly 1 reference: in module CommonModules/Calc/Module.bsl,
                      caller method "Test", line 6 (the "Результат = Add(1, 2);" call).
-  - callers(Test) -> 0 references ("No callers found.")  (nothing calls Test)
+  - callers(Test) -> 0 references ("No static callers found. ...")  (nothing calls Test)
   - callees(Test) -> 1 call: "Add" at line 6.
   - callees(Add)  -> 0 calls ("No calls found in this method.")
 Other modules: CommonModule.Error (body is the literal token "Error" — NO methods),
@@ -218,9 +218,9 @@ def test_callees_of_test_lists_add_at_line6():
 @e2e_test(tool="get_method_call_hierarchy", kind="read")
 def test_callers_of_uncalled_test_reports_none():
     """callers(Test): nothing in the fixture calls Test, so the tool must report the
-    EMPTY-but-valid result: total 0 + "No callers found." This is a real, deterministic
+    EMPTY-but-valid result: total 0 + the static-only no-callers line. This is a real, deterministic
     contract (not an error). Asserting "**Total references found:** 0" together with the
-    "No callers found." sentinel proves the tool genuinely searched and found nothing —
+    no-callers line proves the tool genuinely searched and found nothing —
     a broken finder that fabricates a caller (e.g. counts the definition) would NOT
     print 0 / the no-callers sentinel."""
     r = call("get_method_call_hierarchy", {
@@ -234,9 +234,30 @@ def test_callers_of_uncalled_test_reports_none():
                     "callers banner must be present even for zero results")
     assert_contains(r.text, "**Total references found:** 0",
                     "nothing calls Test -> zero references")
-    assert_contains(r.text, "No callers found.",
-                    "zero callers -> the explicit no-callers sentinel, not an empty table")
+    assert r.text.rstrip().endswith("**Total references found:** 0\n\n" + NO_STATIC_CALLERS_TEST), (
+        "zero callers -> the static-only no-callers line, not an empty table: " + r.text)
+    transitive = call("get_method_call_hierarchy", {
+        "projectName": PROJECT,
+        "modulePath": CALC,
+        "methodName": "Test",
+        "direction": "callers",
+        "depth": 2,
+    })
+    assert_ok(transitive, "transitive callers of the uncalled Test")
+    assert_contains(transitive.text, "**Complete through depth 2:** yes", "a clean walk is complete")
+    assert transitive.text.rstrip().endswith("\n\n" + NO_STATIC_CALLERS_TEST), (
+        "the transitive empty answer shares the flat line: " + transitive.text)
+    assert_not_contains(transitive.text, "No callers found.", "the bare line is gone from both modes")
     assert_no_diff("a read tool must not touch the project on disk")
+
+
+# The exact clean-empty line for callers of Calc.Test (CallerReport.noStaticCallersLine).
+NO_STATIC_CALLERS_TEST = (
+    'No static callers found. A call by name from a string (a background or scheduled job, '
+    'an update handler, Execute or ExecuteConfigurationMethod) is not traced: search the code '
+    '(search_in_code) for "Calc.Test" before concluding the method is unused. An extension interceptor '
+    '(&Around/&Before/&After/&ChangeAndValidate) is run by the platform in place of or around '
+    "its base method, so list the base method's callers instead.")
 
 
 @e2e_test(tool="get_method_call_hierarchy", kind="read")
@@ -1187,12 +1208,12 @@ EndProcedure
     assert not _sites1094(single), single
     assert_contains(single, "**Complete:** no - 1 same-name call(s) could not be resolved",
                     "unknown variable type must not look like a complete negative result")
-    assert_not_contains(single, "No callers found.", "an unresolved call is not proof of absence")
+    assert_not_contains(single, "No static callers found.", "an unresolved call is not proof of absence")
     transitive = _hierarchy1094(OBJECT_1094, depth=2)
     assert not _transitive_rows(transitive), transitive
     assert_contains(transitive, "**Complete through depth 2:** no - 1 same-name call(s) could not be resolved",
                     "semantic gap reaches the transitive header")
-    assert_not_contains(transitive, "No callers found.", "incomplete empty graph has no negative claim")
+    assert_not_contains(transitive, "No static callers found.", "incomplete empty graph has no negative claim")
     _unchanged1094(snapshot, {OK_MODULE: source, OBJECT_1094: probe})
 
 

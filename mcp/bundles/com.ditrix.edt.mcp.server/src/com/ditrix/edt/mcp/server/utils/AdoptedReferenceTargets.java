@@ -141,6 +141,7 @@ public final class AdoptedReferenceTargets
         }
 
         Set<URI> targetURIs = new LinkedHashSet<>();
+        List<String> adopters = new ArrayList<>();
         String firstFailure = null;
         for (IProject extension : extensionProjects)
         {
@@ -192,6 +193,10 @@ public final class AdoptedReferenceTargets
                         return Resolution.complete(Collections.emptyList());
                     });
                 targetURIs.addAll(extensionResult.targetURIs);
+                if (!extensionResult.targetURIs.isEmpty())
+                {
+                    adopters.add(extensionName);
+                }
                 if (!extensionResult.complete)
                 {
                     firstFailure = firstFailure(firstFailure,
@@ -207,8 +212,8 @@ public final class AdoptedReferenceTargets
         }
 
         List<URI> resolved = new ArrayList<>(targetURIs);
-        return firstFailure == null ? Resolution.complete(resolved)
-            : Resolution.incomplete(resolved, firstFailure);
+        return (firstFailure == null ? Resolution.complete(resolved)
+            : Resolution.incomplete(resolved, firstFailure)).withAdopters(adopters);
     }
 
     /**
@@ -292,12 +297,24 @@ public final class AdoptedReferenceTargets
         private final List<URI> targetURIs;
         private final boolean complete;
         private final String failureReason;
+        private final List<String> adopters;
 
-        private Resolution(List<URI> targetURIs, boolean complete, String failureReason)
+        private Resolution(List<URI> targetURIs, boolean complete, String failureReason, List<String> adopters)
         {
             this.targetURIs = Collections.unmodifiableList(new ArrayList<>(targetURIs));
             this.complete = complete;
             this.failureReason = failureReason;
+            this.adopters = Collections.unmodifiableList(new ArrayList<>(adopters));
+        }
+
+        private Resolution(List<URI> targetURIs, boolean complete, String failureReason)
+        {
+            this(targetURIs, complete, failureReason, Collections.emptyList());
+        }
+
+        private Resolution withAdopters(List<String> names)
+        {
+            return new Resolution(targetURIs, complete, failureReason, names);
         }
 
         private static Resolution complete(List<URI> targetURIs)
@@ -326,6 +343,12 @@ public final class AdoptedReferenceTargets
         public String getFailureReason()
         {
             return failureReason;
+        }
+
+        /** @return the extension projects in which an adopted copy was found */
+        public List<String> getAdopters()
+        {
+            return adopters;
         }
     }
 

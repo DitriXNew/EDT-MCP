@@ -1331,13 +1331,14 @@ public class GetMethodCallHierarchyToolTest
     @Test
     public void testEmptyIncompleteWalkIsNotReportedAsNoCallers()
     {
-        String incomplete = CallerReport.emptyTransitiveCallersLine(false);
-        assertFalse(incomplete, incomplete.startsWith("No callers found.")); //$NON-NLS-1$
+        String incomplete = CallerReport.emptyTransitiveCallersLine(false, "CommonModules/M/Module.bsl", "T"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(incomplete, incomplete.startsWith("No static callers found.")); //$NON-NLS-1$
         assertTrue(incomplete, incomplete.contains("did not complete")); //$NON-NLS-1$
         assertTrue(incomplete, incomplete.contains("NOT evidence")); //$NON-NLS-1$
         assertFalse(incomplete, incomplete.contains("time limit")); //$NON-NLS-1$
 
-        assertEquals("No callers found.", CallerReport.emptyTransitiveCallersLine(true)); //$NON-NLS-1$
+        assertEquals(CallerReport.noStaticCallersLine("CommonModules/M/Module.bsl", "T"), //$NON-NLS-1$ //$NON-NLS-2$
+            CallerReport.emptyTransitiveCallersLine(true, "CommonModules/M/Module.bsl", "T")); //$NON-NLS-1$ //$NON-NLS-2$
     }
     @Test
     public void testPartialResultCatchPropagatesStacklessFailureOnlyWithProjectEvidence() throws Exception

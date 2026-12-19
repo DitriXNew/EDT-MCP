@@ -30,9 +30,10 @@ import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.EventSubscription;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceCollector;
 
-/** String-valued handlers do not appear in BM's back-reference index (#998). */
+/** String-valued handlers and job methods do not appear in BM's back-reference index (#998, #1368). */
 public class EventSubscriptionReferencesTest
 {
     private static final String FQN = "CommonModule.MyEventHandlers"; //$NON-NLS-1$
@@ -91,10 +92,57 @@ public class EventSubscriptionReferencesTest
         assertTrue(MetadataReferenceService.formatOutput(FQN, collector).contains("Search stopped early")); //$NON-NLS-1$
     }
 
+    @Test
+    public void scheduledJobMethodAppearsNextToUnchangedSubscriptionRows()
+    {
+        EventSubscription handler = subscription("MyBeforeWrite", FQN + ".BeforeWriteDocument"); //$NON-NLS-1$ //$NON-NLS-2$
+        ScheduledJob job = job("NightlyJob", FQN + ".JobMethod"); //$NON-NLS-1$ //$NON-NLS-2$
+        ScheduledJob localized = job("LocalizedJob", "ОбщийМодуль.MyEventHandlers.JobMethod"); //$NON-NLS-1$ //$NON-NLS-2$
+        ScheduledJob bare = job("BareJob", "myeventhandlers.JobMethod"); //$NON-NLS-1$ //$NON-NLS-2$
+        ScheduledJob otherModule = job("OtherModuleJob", "CommonModule.MyEventHandlers2.JobMethod"); //$NON-NLS-1$ //$NON-NLS-2$
+        ScheduledJob empty = job("EmptyJob", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        ScheduledJob unset = job("UnsetJob", null); //$NON-NLS-1$
+        ScheduledJob noMethod = job("NoMethodJob", FQN + "."); //$NON-NLS-1$ //$NON-NLS-2$
+        ReferenceCollector collector = run(ReferenceSearchBound.of(10, 1000, () -> 0L),
+            List.of(handler), List.of(job, localized, bare, otherModule, empty, unset, noMethod));
+
+        assertEquals(4, collector.getTotalCount());
+        assertSame(handler, collector.getAllReferences().get(0).sourceObject);
+        assertSame(job, collector.getAllReferences().get(1).sourceObject);
+        assertEquals("Scheduled jobs", collector.getAllReferences().get(1).category); //$NON-NLS-1$
+        String report = MetadataReferenceService.formatOutput(FQN, collector);
+        assertTrue(report, report.contains("- EventSubscription.MyBeforeWrite - Handler\n")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- ScheduledJob.NightlyJob - Method name\n")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- ScheduledJob.LocalizedJob - Method name\n")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- ScheduledJob.BareJob - Method name\n")); //$NON-NLS-1$
+        for (String absent : List.of("OtherModuleJob", "EmptyJob", "UnsetJob", "NoMethodJob")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            assertFalse(report, report.contains(absent));
+        }
+    }
+
+    @Test
+    public void limitReachedOnSubscriptionsSkipsTheJobs()
+    {
+        EventSubscription first = subscription("First", FQN + ".Run"); //$NON-NLS-1$ //$NON-NLS-2$
+        EventSubscription second = subscription("Second", FQN + ".Run"); //$NON-NLS-1$ //$NON-NLS-2$
+        ScheduledJob unseen = job("Unseen", FQN + ".Run"); //$NON-NLS-1$ //$NON-NLS-2$
+        run(ReferenceSearchBound.of(1, 1000, () -> 0L), List.of(first, second), List.of(unseen));
+
+        verify(unseen, never()).getMethodName();
+    }
+
     private static ReferenceCollector run(ReferenceSearchBound bound, EventSubscription... subscriptions)
     {
+        return run(bound, List.of(subscriptions), List.of());
+    }
+
+    private static ReferenceCollector run(ReferenceSearchBound bound, List<EventSubscription> subscriptions,
+        List<ScheduledJob> jobs)
+    {
         Configuration config = mock(Configuration.class);
-        when(config.getEventSubscriptions()).thenReturn(new BasicEList<>(List.of(subscriptions)));
+        when(config.getEventSubscriptions()).thenReturn(new BasicEList<>(subscriptions));
+        when(config.getScheduledJobs()).thenReturn(new BasicEList<>(jobs));
         IBmModel model = mock(IBmModel.class);
         IBmEngine engine = mock(IBmEngine.class);
         CommonModule module = mock(CommonModule.class, withSettings().extraInterfaces(IBmObject.class));
@@ -117,5 +165,14 @@ public class EventSubscriptionReferencesTest
         when(subscription.getHandler()).thenReturn(value);
         when(subscription.eClass()).thenReturn(MdClassPackage.Literals.EVENT_SUBSCRIPTION);
         return subscription;
+    }
+
+    private static ScheduledJob job(String name, String methodName)
+    {
+        ScheduledJob job = mock(ScheduledJob.class, withSettings().extraInterfaces(IBmObject.class));
+        when(job.getName()).thenReturn(name);
+        when(job.getMethodName()).thenReturn(methodName);
+        when(job.eClass()).thenReturn(MdClassPackage.Literals.SCHEDULED_JOB);
+        return job;
     }
 }
