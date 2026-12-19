@@ -71,20 +71,35 @@ public final class CloneTemplateSet
     {
         final String fqn;
         final BasicTemplate source;
+        /** The destination owner; {@code null} for an adopted template whose owner the adoption adds. */
         final MdObject owner;
         final String ownerFqn;
         final EReference feature;
+        /** The base template an adopted source extends; {@code null} for an own template. */
+        final BasicTemplate base;
         /** Source content files by resource key: project-relative path under the owner folder and hash. */
         final Map<String, MetadataClonePlan.Resource> files = new LinkedHashMap<>();
         final Map<String, String> relative = new LinkedHashMap<>();
 
         Member(String fqn, BasicTemplate source, MdObject owner, String ownerFqn, EReference feature)
         {
+            this(fqn, source, owner, ownerFqn, feature, null);
+        }
+
+        Member(String fqn, BasicTemplate source, MdObject owner, String ownerFqn, EReference feature,
+            BasicTemplate base)
+        {
             this.fqn = fqn;
             this.source = source;
             this.owner = owner;
             this.ownerFqn = ownerFqn;
             this.feature = feature;
+            this.base = base;
+        }
+
+        boolean adopted()
+        {
+            return base != null;
         }
     }
 
@@ -112,7 +127,8 @@ public final class CloneTemplateSet
             return CloneSetProblems.previewError(e);
         }
         String fingerprint = preview.fingerprint.toString();
-        String warning = warning(targetName);
+        String warning = warning(targetName, preview.members.stream().anyMatch(member -> !member.adopted()),
+            preview.members.stream().anyMatch(Member::adopted));
         if (!request.confirm())
         {
             WriteScope.recordNothingQueued();
@@ -137,11 +153,15 @@ public final class CloneTemplateSet
         return new CloneTemplateWrite(s, projectName, targetName, request, evidence).run(warning);
     }
 
-    private static String warning(String targetName)
+    static String warning(String targetName, boolean own, boolean adopted)
     {
-        return "Each template is added to its owner in project '" + targetName + "'; its content is copied byte for "
-            + "byte and nothing in it is rewritten. Do not retry this non-idempotent operation after a timeout or "
-            + "partial error; inspect the owners in '" + targetName + "' first.";
+        return (own ? "Each own template is added to its owner in project '" + targetName + "'; its content is "
+                + "copied byte for byte and nothing in it is rewritten. " : "")
+            + (adopted ? "Each adopted template is adopted into project '" + targetName + "' (with its owner when "
+                + "needed) and gets the source's content, including the base sheet it extends, verified byte for "
+                + "byte. " : "")
+            + "Do not retry this non-idempotent operation after a timeout or partial error; inspect the owners in '"
+            + targetName + "' first.";
     }
 
     /** Reads every template and its destination owner in {@code tx}, refusing what cannot be cloned. */
@@ -160,8 +180,16 @@ public final class CloneTemplateSet
             Member member;
             try
             {
-                member = member(source, destination, targetName, fqn);
-                planFiles(s, member);
+                BasicTemplate template = sourceTemplate(source, fqn);
+                if (ExtensionServices.isAdopted(template))
+                {
+                    member = CloneAdoptedTemplate.member(tx, s, template, destination, projectName, targetName);
+                }
+                else
+                {
+                    member = member(template, destination, targetName);
+                    planFiles(s, member);
+                }
             }
             catch (RuntimeException e)
             {
@@ -169,36 +197,39 @@ public final class CloneTemplateSet
             }
             for (Member other : captured.members)
             {
-                if (other.owner == member.owner && other.source.getName().equalsIgnoreCase(member.source.getName()))
+                if (other.ownerFqn.equalsIgnoreCase(member.ownerFqn)
+                    && other.source.getName().equalsIgnoreCase(member.source.getName()))
                 {
                     throw new MetadataClonePlan.Refusal("fqns names " + member.fqn + " more than once.");
                 }
             }
             captured.members.add(member);
-            append(captured.fingerprint, member);
+            if (member.adopted())
+            {
+                CloneAdoptedTemplate.append(captured.fingerprint, member);
+            }
+            else
+            {
+                append(captured.fingerprint, member);
+            }
             JsonObject entry = new JsonObject();
             entry.addProperty("sourceFqn", member.fqn);
             entry.addProperty("fqn", member.fqn);
             entry.addProperty("renamed", false);
+            if (member.adopted())
+            {
+                entry.addProperty("adopted", true);
+            }
             captured.objects.add(entry);
         }
         return captured;
     }
 
-    private static Member member(Configuration source, MetadataCloneDestination destination, String targetName,
-        String fqn)
+    private static Member member(BasicTemplate template, MetadataCloneDestination destination, String targetName)
     {
-        BasicTemplate template = sourceTemplate(source, fqn);
         MdObject owner = (MdObject)template.eContainer();
         String ownerFqn = owner.eClass().getName() + "." + owner.getName();
         String address = ownerFqn + ".Template." + template.getName();
-        if (ExtensionServices.isAdopted(template))
-        {
-            throw new MetadataClonePlan.Refusal(address + " is adopted from the base configuration; only own "
-                + "templates are cloned, and no tool carries an adopted template's replaced content. Adopt the "
-                + "template into '" + targetName + "' with adopt_metadata_object and edit its content there with "
-                + "template_content, or use EDT's compare/merge.");
-        }
         if (template.getTemplateType() == TemplateType.DATA_COMPOSITION_SCHEMA)
         {
             throw new MetadataClonePlan.Refusal(address + " is a data composition schema: references inside it "
@@ -273,7 +304,7 @@ public final class CloneTemplateSet
         return template;
     }
 
-    private static boolean named(MdObject owner, EReference reference, String name)
+    static boolean named(MdObject owner, EReference reference, String name)
     {
         for (Object existing : (List<?>)owner.eGet(reference))
         {

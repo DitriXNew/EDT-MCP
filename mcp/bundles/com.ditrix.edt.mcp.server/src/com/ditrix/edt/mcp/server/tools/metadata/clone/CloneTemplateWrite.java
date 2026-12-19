@@ -21,9 +21,12 @@ import org.eclipse.core.resources.IFile;
 
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionTransaction;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetPlan.Request;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetPlan.Setup;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneTemplateSet.Captured;
@@ -50,6 +53,10 @@ final class CloneTemplateWrite
     private final AtomicReference<List<String>> dirty = new AtomicReference<>(List.of());
     private final AtomicBoolean started = new AtomicBoolean();
     private final CloneRollback rollback = new CloneRollback();
+    /** The top FQNs the adoptions of this call changed, Configuration last. */
+    private final List<String> adoption = new ArrayList<>();
+    private final AtomicReference<Set<Long>> attached = new AtomicReference<>();
+    private static final String CONFIGURATION = "Configuration";
 
     CloneTemplateWrite(Setup s, String projectName, String targetName, Request request, CloneCallEvidence evidence)
     {
@@ -69,8 +76,12 @@ final class CloneTemplateWrite
                 () -> evidence.write(() -> BmTransactions.writeInGlobalContext(s.model(), NAME, (tx, progress) -> {
                     evidence.enterTransaction();
                     return rollback.body(() -> apply(tx, warning));
-                }, event -> evidence.committed()))), result::set);
+                }, event -> {
+                    evidence.committed();
+                    attached.set(AdoptionTransaction.associated(event.getAssociationEvent()));
+                }))), result::set);
             WriteScope.recordWrite(s.target());
+            addCascade();
             if (!BmTransactions.forceExportToDisk(s.target(), dirty.get()))
             {
                 return CloneProblems.partialSet(created, "EDT did not accept all export requests", warning, true)
@@ -99,6 +110,33 @@ final class CloneTemplateWrite
         }
     }
 
+    /**
+     * Adds the top objects EDT's adopter attached beyond the requested ones (the adopted owner's chain, pictures
+     * and styles the content refers to) to the export, so the barrier covers them too.
+     */
+    private void addCascade()
+    {
+        Set<Long> ids = attached.get();
+        if (adoption.isEmpty() || ids == null || ids.isEmpty())
+        {
+            return;
+        }
+        List<String> exports = new ArrayList<>(dirty.get());
+        exports.remove(CONFIGURATION);
+        try
+        {
+            exports.addAll(BmTransactions.read(s.model(), NAME + ": read committed adoptions",
+                (tx, monitor) -> AdoptionTransaction.additions(tx, ids, new ArrayList<>(adoption)).dirty));
+        }
+        catch (RuntimeException e)
+        {
+            // EDT's commit schedules the cascade's export itself; only the barrier loses sight of it.
+            Log.info(NAME + ": could not read the committed adoptions: " + e);
+            return;
+        }
+        dirty.set(new ArrayList<>(new LinkedHashSet<>(exports)));
+    }
+
     private String apply(IBmTransaction tx, String warning)
     {
         Captured current = CloneTemplateSet.capture(tx, s, projectName, targetName, request.fqns());
@@ -113,8 +151,21 @@ final class CloneTemplateWrite
         JsonArray resources = new JsonArray();
         Set<String> exports = new LinkedHashSet<>();
         Set<String> owners = new LinkedHashSet<>();
+        adoption.clear(); // A deadlock retry executes the task again.
         for (Member member : current.members)
         {
+            if (member.adopted())
+            {
+                // EDT's adopter writes no file for a SpreadsheetDocument template, so a rollback leaves nothing.
+                WriteScope.recordUndeterminable("model-object adopter may mutate before throwing", List.of(targetName));
+                BasicTemplate adopted = CloneAdoptedTemplate.write(tx, s, member, adoption);
+                created.add(member.fqn);
+                owners.add(member.ownerFqn);
+                exports.add(((IBmObject)adopted.getTemplate()).bmGetFqn());
+                // The adopted owner's own model settles after the commit, so its hash is no check; the bytes are.
+                resources.add(CloneAdoptedTemplate.resource(s, member, adopted.getTemplate()));
+                continue;
+            }
             NativeMetadataClone copier = NativeMetadataClone.create(tx, s.model(), current.destination,
                 member.source, member.source.getName(), attached -> { });
             rollback.copiers.add(copier);
@@ -138,7 +189,15 @@ final class CloneTemplateWrite
         }
         for (Member member : current.members)
         {
-            CloneResources.addModelResource(resources, member.owner, s.targetFs());
+            if (!member.adopted())
+            {
+                CloneResources.addModelResource(resources, member.owner, s.targetFs());
+            }
+        }
+        exports.addAll(adoption);
+        if (exports.remove(CONFIGURATION))
+        {
+            exports.add(CONFIGURATION);
         }
         dirty.set(new ArrayList<>(exports));
         JsonArray objects = current.objects;
