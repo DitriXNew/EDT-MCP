@@ -240,7 +240,7 @@ public class WriteModuleSourceTool implements IMcpTool
     {
         return "Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT " //$NON-NLS-1$
             + "markers and newMarkers. " //$NON-NLS-1$
-            + "If semantic_search is available, search for an existing implementation before writing a new method. " //$NON-NLS-1$
+            + "Look for an existing method first: semantic_search when its index is ready, else search_in_code. " //$NON-NLS-1$
             + "Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. " //$NON-NLS-1$
             + "Parameters and examples: get_tool_guide('write_module_source')."; //$NON-NLS-1$
     }

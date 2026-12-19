@@ -127,7 +127,7 @@ public class WriteModuleSourceToolTest
     @Test
     public void testDescriptionContainsConditionalSearchFirstNudge()
     {
-        String sentence = "If semantic_search is available, search for an existing implementation before writing a new method."; //$NON-NLS-1$
+        String sentence = "Look for an existing method first: semantic_search when its index is ready, else search_in_code."; //$NON-NLS-1$
         String description = new WriteModuleSourceTool().getDescription();
         assertTrue(description.contains(sentence));
         assertEquals(description.indexOf(sentence), description.lastIndexOf(sentence));
