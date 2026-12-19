@@ -27,7 +27,7 @@ def test_get_job_status_unknown_id_is_actionable():
     assert_error_quality(
         error,
         names=["jobId", unknown],
-        suggests=["tool that originally created it", "new jobId", "get_job_status"],
+        suggests=["check the project's state", "tool that originally created it", "new jobId", "get_job_status"],
     )
     assert_no_diff()
 
