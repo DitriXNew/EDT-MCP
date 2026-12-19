@@ -65,7 +65,7 @@ final class StatelessResponse implements ToolCallResponder
             {
                 if (server.endCancelled(call))
                 {
-                    Log.debug("POST response stream disconnected.");
+                    Log.debug(McpConstants.POST_DISCONNECTED);
                 }
             }
         }).start();

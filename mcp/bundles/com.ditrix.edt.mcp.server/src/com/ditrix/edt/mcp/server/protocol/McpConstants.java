@@ -183,6 +183,8 @@ public final class McpConstants
     /** Resources read method (returns the Markdown body of one guide:// document) */
     public static final String METHOD_RESOURCES_READ = "resources/read"; //$NON-NLS-1$
 
+    public static final String POST_DISCONNECTED = "POST response stream disconnected."; //$NON-NLS-1$
+
     /** Ping utility method (MCP basic utilities): respond promptly with an empty result {}. */
     public static final String METHOD_PING = "ping"; //$NON-NLS-1$
 
