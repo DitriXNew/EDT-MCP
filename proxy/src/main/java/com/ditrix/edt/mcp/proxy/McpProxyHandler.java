@@ -834,7 +834,7 @@ public final class McpProxyHandler implements HttpHandler
     /**
      * Answers {@code initialize} itself: echoes the client's {@code protocolVersion} (falling
      * back to the version the proxy speaks to its backends when absent), advertises
-     * {@code capabilities: {"tools":{}}}, identifies as {@value #SERVER_NAME}, sends the plugin's
+     * {@code capabilities: {"tools":{}, "resources":{"listChanged":false}}}, identifies as {@value #SERVER_NAME}, sends the plugin's
      * {@code instructions}, and issues a
      * fresh {@code Mcp-Session-Id} - unless the proxy's {@link SessionManager} is at its session
      * cap, in which case {@link SessionManager#create()} returns {@code null} and this answers
@@ -848,6 +848,10 @@ public final class McpProxyHandler implements HttpHandler
 
         JsonObject capabilities = new JsonObject();
         capabilities.add(McpWire.KEY_TOOLS, new JsonObject());
+        // resources/* go to a backend like any unscoped method: its guide:// and skill:// documents.
+        JsonObject resources = new JsonObject();
+        resources.addProperty("listChanged", false); //$NON-NLS-1$
+        capabilities.add(McpWire.KEY_RESOURCES, resources);
 
         JsonObject serverInfo = new JsonObject();
         serverInfo.addProperty(McpWire.KEY_NAME, SERVER_NAME);

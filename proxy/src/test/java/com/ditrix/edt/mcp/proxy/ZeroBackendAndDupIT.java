@@ -93,6 +93,9 @@ public class ZeroBackendAndDupIT
             initResult.getAsJsonObject("serverInfo").get("name").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("initialize must carry the plugin's working rules", McpWire.SERVER_INSTRUCTIONS, //$NON-NLS-1$
             initResult.get(McpWire.KEY_INSTRUCTIONS).getAsString());
+        assertFalse("initialize must declare resources, which the instructions point at", //$NON-NLS-1$
+            initResult.getAsJsonObject(McpWire.KEY_CAPABILITIES).getAsJsonObject(McpWire.KEY_RESOURCES)
+                .get("listChanged").getAsBoolean()); //$NON-NLS-1$
 
         // tools/list: no backend and no cache -> the minimal router_*-only list.
         JsonObject toolsList = client.listTools();
