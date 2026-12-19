@@ -239,7 +239,6 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
             return AdoptionResults.notAdoptableError(source);
         }
 
-        String extName = target.getProject().getName();
         // The write gate asked about projectName - the BASE; the adoption writes into the EXTENSION, and one this server
         // just switched still holds the previous branch's model (#922).
         String extensionReload = ProjectStateChecker.checkoutReloadErrorOrNull(target.getProject());
@@ -249,7 +248,7 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
         }
 
         return AdoptionService.adopt(ctx.project, ctx.scope, () -> preparationScope(ctx), source, target,
-            adopter, extName, includeReferencedPictures);
+            adopter, includeReferencedPictures);
     }
 
     /** Validate the address before any project/model work; type tokens are bilingual. */

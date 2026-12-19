@@ -41,10 +41,13 @@ final class CloneSetInventory
     private final Set<String> exports = new LinkedHashSet<>();
     private final JsonArray resources = new JsonArray();
 
-    String collect(IBmTransaction tx, Setup s, Captured current, List<MdObject> clones,
-        List<NativeMetadataClone> copiers, AtomicReference<List<String>> dirty, String projectName, String targetName,
-        String warning, PrefixRename rename)
+    String collect(IBmTransaction tx, CloneSetCopy copy, List<MdObject> clones, AtomicReference<List<String>> dirty,
+        String projectName, String warning)
     {
+        Setup s = copy.s();
+        Captured current = copy.current();
+        List<NativeMetadataClone> copiers = copy.copiers();
+        PrefixRename rename = copy.rename();
         Configuration config = current.destination.configuration;
         for (int i = 0; i < current.items.size(); i++)
         {
@@ -54,7 +57,7 @@ final class CloneSetInventory
         dirty.set(new ArrayList<>(exports));
         CloneResources.addModelResource(resources, config, s.targetFs());
         ToolResult answer = ToolResult.success().put("action", "cloned")
-            .put(McpKeys.PROJECT_NAME, projectName).put(TARGET_PROJECT_NAME, targetName);
+            .put(McpKeys.PROJECT_NAME, projectName).put(TARGET_PROJECT_NAME, copy.targetName());
         if (rename.active())
         {
             answer.put(FROM_PREFIX, rename.from()).put(TO_PREFIX, rename.to());

@@ -60,12 +60,11 @@ final class StandaloneLaunch
             StartOutcome start = StandaloneStart.startStandaloneServerGuarded(configName, preparedLaunch.project,
                 () -> preparedLaunch.applyPreflight(
                     StandaloneServerStateRecovery::retainPreparedStop),
-                () -> StandaloneStart.startStandaloneServerWithPolicy(preparedLaunch.service,
-                    preparedLaunch.lookup.server(), configName,
+                () -> StandaloneStart.startStandaloneServerWithPolicy(new StandaloneStart.StartTarget(
+                    preparedLaunch.service, preparedLaunch.lookup.server(), preparedLaunch.lookup.infobaseName(),
+                    preparedLaunch.lookup.serverName()), configName,
                     // EDT ignores this argument and always starts standalone servers in debug.
-                    ILaunchManager.DEBUG_MODE, preparedLaunch.lookup.infobaseName(),
-                    preparedLaunch.lookup.serverName(), preparedLaunch.portPolicy,
-                    preparedLaunch.startClaim));
+                    ILaunchManager.DEBUG_MODE, preparedLaunch.portPolicy, preparedLaunch.startClaim));
             if (start.failure() != null)
             {
                 return StandaloneStartResult.standaloneStartFailure(start.failure(), start.portsReassigned(),
@@ -169,8 +168,9 @@ final class StandaloneLaunch
             {
                 return completedFailure(bounded, resolvedId);
             }
-            return StandaloneLaunchPublication.finishIncompleteStandalonePreparation(resolvedProject.get(), resolvedId,
-                staleServerStopped.get(), stage.get(), configName, projectName, timeoutMs, bounded);
+            return StandaloneLaunchPublication.finishIncompleteStandalonePreparation(
+                new StandaloneLaunchPublication.PreparationProgress(resolvedProject.get(), resolvedId,
+                    staleServerStopped.get(), stage.get()), configName, projectName, timeoutMs, bounded);
         }
 
         private StandalonePreparation completedFailure(BoundedJob.Result bounded, String resolvedId)
@@ -381,17 +381,22 @@ final class StandaloneLaunch
         private final boolean staleServerStopped;
         private final StandaloneServerStateRecovery.StartClaim startClaim;
 
-        private StandalonePreparation(IProject project, String applicationId,
-            StandaloneServerSupport.ApplicationLookup lookup, Object service,
-            StandaloneServerPortConflictPolicy portPolicy, String failure,
-            String preflightFailure, boolean staleServerStopped,
+        /** The resolved start services of a ready preparation; {@link #NONE} for a failed one. */
+        private record StartServices(StandaloneServerSupport.ApplicationLookup lookup, Object service,
+            StandaloneServerPortConflictPolicy portPolicy)
+        {
+            static final StartServices NONE = new StartServices(null, null, null);
+        }
+
+        private StandalonePreparation(IProject project, String applicationId, StartServices services,
+            String failure, String preflightFailure, boolean staleServerStopped,
             StandaloneServerStateRecovery.StartClaim startClaim)
         {
             this.project = project;
             this.applicationId = applicationId;
-            this.lookup = lookup;
-            this.service = service;
-            this.portPolicy = portPolicy;
+            this.lookup = services.lookup();
+            this.service = services.service();
+            this.portPolicy = services.portPolicy();
             this.failure = failure;
             this.preflightFailure = preflightFailure;
             this.staleServerStopped = staleServerStopped;
@@ -411,20 +416,20 @@ final class StandaloneLaunch
             StandaloneServerPortConflictPolicy portPolicy, boolean staleServerStopped,
             StandaloneServerStateRecovery.StartClaim startClaim)
         {
-            return new StandalonePreparation(project, applicationId, lookup, service, portPolicy,
+            return new StandalonePreparation(project, applicationId, new StartServices(lookup, service, portPolicy),
                 null, null, staleServerStopped, startClaim);
         }
 
         static StandalonePreparation failed(String failure)
         {
-            return new StandalonePreparation(null, null, null, null, null, failure, null, false,
+            return new StandalonePreparation(null, null, StartServices.NONE, failure, null, false,
                 null);
         }
 
         static StandalonePreparation preflightFailed(IProject project, String applicationId,
             String failure, boolean staleServerStopped)
         {
-            return new StandalonePreparation(project, applicationId, null, null, null, null,
+            return new StandalonePreparation(project, applicationId, StartServices.NONE, null,
                 failure, staleServerStopped, null);
         }
 

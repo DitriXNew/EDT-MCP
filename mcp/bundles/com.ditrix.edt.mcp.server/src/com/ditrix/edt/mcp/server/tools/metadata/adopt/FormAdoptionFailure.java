@@ -39,21 +39,22 @@ final class FormAdoptionFailure
 {
     private FormAdoptionFailure() { }
 
-    static String failedFormAdoption(AdoptionSource source, IExtensionProject target,
-        IModelObjectAdopter adopter, IBmModel model, boolean wasAdopted, List<String> found,
-        List<String> alreadyPresent, Map<String, EObject> missing, Set<String> completedDirty,
-        boolean completedPersisted, boolean formCommitted, Exception failure)
+    static String failedFormAdoption(FormPicturePlan plan, Set<String> completedDirty, boolean completedPersisted,
+        boolean formCommitted, Exception failure)
     {
+        AdoptionSource source = plan.source;
+        IExtensionProject target = plan.target;
+        List<String> found = plan.found;
+        List<String> alreadyPresent = plan.alreadyPresent;
         List<String> adoptedPictures = new ArrayList<>();
         Set<String> unresolved = new LinkedHashSet<>();
         Set<String> dirty = new LinkedHashSet<>();
-        Boolean formAdopted = wasAdopted || formCommitted ? Boolean.TRUE : null;
+        Boolean formAdopted = plan.alreadyAdopted || formCommitted ? Boolean.TRUE : null;
         if (formAdopted == null)
         {
-            formAdopted = inspectForm(model, adopter, source, target, dirty);
+            formAdopted = inspectForm(plan.extensionModel, plan.adopter, source, target, dirty);
         }
-        inspectPictures(model, adopter, target, missing, alreadyPresent, completedDirty,
-            adoptedPictures, dirty, unresolved);
+        inspectPictures(plan, completedDirty, adoptedPictures, dirty, unresolved);
         dirty.remove(ConfigurationRoot.FQN);
         boolean persisted = !completedDirty.isEmpty() && completedPersisted;
         if (!dirty.isEmpty())
@@ -96,13 +97,12 @@ final class FormAdoptionFailure
         return formAdopted;
     }
 
-    private static void inspectPictures(IBmModel model, IModelObjectAdopter adopter, IExtensionProject target,
-        Map<String, EObject> missing, List<String> alreadyPresent, Set<String> completedDirty,
-        List<String> adoptedPictures, Set<String> dirty, Set<String> unresolved)
+    private static void inspectPictures(FormPicturePlan plan, Set<String> completedDirty, List<String> adoptedPictures,
+        Set<String> dirty, Set<String> unresolved)
     {
-        for (Map.Entry<String, EObject> picture : missing.entrySet())
+        for (Map.Entry<String, EObject> picture : plan.missing.entrySet())
         {
-            if (alreadyPresent.contains(picture.getKey()))
+            if (plan.alreadyPresent.contains(picture.getKey()))
             {
                 continue;
             }
@@ -114,7 +114,8 @@ final class FormAdoptionFailure
             {
                 try
                 {
-                    if (isAdoptedInModel(model, adopter, picture.getValue(), picture.getKey(), target))
+                    if (isAdoptedInModel(plan.extensionModel, plan.adopter, picture.getValue(), picture.getKey(),
+                        plan.target))
                     {
                         adoptedPictures.add(picture.getKey());
                         dirty.add(picture.getKey());

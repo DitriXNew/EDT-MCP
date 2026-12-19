@@ -104,39 +104,47 @@ final class StandaloneStart
             portReassignmentOutcomeUnknown);
     }
 
+    /**
+     * What EDT's standalone-server service starts: the service, its server and the server's infobase and name.
+     *
+     * @param service the EDT standalone-server service
+     * @param server the server the service starts
+     * @param infobaseName the server's infobase name
+     * @param serverName the server's name
+     */
+    record StartTarget(Object service, Object server, String infobaseName, String serverName)
+    {
+    }
+
     /** Arms the targeted port-conflict answer while the bounded service start is running. */
     static StartOutcome startStandaloneServerWithPolicy(Object service, Object server, String configName,
         String launchMode, String infobaseName, String serverName,
         StandaloneServerPortConflictPolicy portPolicy)
     {
-        return startStandaloneServerWithPolicy(service, server, configName, launchMode, infobaseName,
-            serverName, portPolicy, StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS,
+        return startStandaloneServerWithPolicy(new StartTarget(service, server, infobaseName, serverName),
+            configName, launchMode, portPolicy, StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS,
             StandaloneServerSupport.INCONCLUSIVE_START_GUARD_CAP_MS);
     }
 
     /** Production start that hands its preparation claim to the underlying Job lifecycle. */
-    static StartOutcome startStandaloneServerWithPolicy(Object service, Object server,
-        String configName, String launchMode, String infobaseName, String serverName,
-        StandaloneServerPortConflictPolicy portPolicy,
-        StandaloneServerStateRecovery.StartClaim startClaim)
+    static StartOutcome startStandaloneServerWithPolicy(StartTarget target, String configName, String launchMode,
+        StandaloneServerPortConflictPolicy portPolicy, StandaloneServerStateRecovery.StartClaim startClaim)
     {
-        return startStandaloneServerWithPolicy(service, server, configName, launchMode, infobaseName,
-            serverName, portPolicy, StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS,
+        return startStandaloneServerWithPolicy(target, configName, launchMode, portPolicy,
+            StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS,
             StandaloneServerSupport.INCONCLUSIVE_START_GUARD_CAP_MS, startClaim);
     }
 
     /** Testable deadline form retaining both unattended-start guards under the same cleanup. */
-    static StartOutcome startStandaloneServerWithPolicy(Object service, Object server, String configName,
-        String launchMode, String infobaseName, String serverName,
+    static StartOutcome startStandaloneServerWithPolicy(StartTarget target, String configName, String launchMode,
         StandaloneServerPortConflictPolicy portPolicy, long timeoutMs, long cleanupCapMs)
     {
-        return startStandaloneServerWithPolicy(service, server, configName, launchMode, infobaseName,
-            serverName, portPolicy, timeoutMs, cleanupCapMs, null);
+        return startStandaloneServerWithPolicy(target, configName, launchMode, portPolicy, timeoutMs, cleanupCapMs,
+            null);
     }
 
     /** Same deadline form with an optional start claim sharing the deferred cleanup. */
-    static StartOutcome startStandaloneServerWithPolicy(Object service, Object server,
-        String configName, String launchMode, String infobaseName, String serverName,
+    static StartOutcome startStandaloneServerWithPolicy(StartTarget target, String configName, String launchMode,
         StandaloneServerPortConflictPolicy portPolicy, long timeoutMs, long cleanupCapMs,
         StandaloneServerStateRecovery.StartClaim startClaim)
     {
@@ -145,9 +153,9 @@ final class StandaloneStart
         StandaloneServerSupport.GuardedStartResult result;
         try
         {
-            result = StandaloneServerSupport.startServerGuarded(service, server,
-                "Starting standalone server: " + configName, launchMode, infobaseName, //$NON-NLS-1$
-                serverName, portPolicy, timeoutMs, cleanupCapMs, claimCleanup, claimHandoff);
+            result = StandaloneServerSupport.startServerGuarded(target.service(), target.server(),
+                "Starting standalone server: " + configName, launchMode, target.infobaseName(), //$NON-NLS-1$
+                target.serverName(), portPolicy, timeoutMs, cleanupCapMs, claimCleanup, claimHandoff);
         }
         catch (RuntimeException | Error failure) // NOSONAR undo the partial start, then rethrow the same failure
         {

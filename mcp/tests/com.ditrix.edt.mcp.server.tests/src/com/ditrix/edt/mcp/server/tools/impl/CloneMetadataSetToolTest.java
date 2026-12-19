@@ -180,9 +180,9 @@ public class CloneMetadataSetToolTest
     {
         assertNull(CloneSetValidation.requestError("Source", "Target",
             List.of("Справочник.Доп_Вид", "CommonModule.X"),
-            true, "Доп_", true, "ИИ_", false, null));
+            new CloneSetValidation.RequestedPrefixes(true, "Доп_", true, "ИИ_"), false, null));
         assertNull(CloneSetValidation.requestError("Source", "Target", List.of("Catalog.A"),
-            false, null, false, null, true, "abc"));
+            new CloneSetValidation.RequestedPrefixes(false, null, false, null), true, "abc"));
     }
 
     @Test

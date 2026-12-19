@@ -108,14 +108,22 @@ public final class CreateExternalRoot
         {
             return () -> bm.error;
         }
-        return planExternalRoot(ctx, projectName, normFqn, eClass, props, expectedNotExists,
-            normReport, name, synonymLanguage, bm);
+        return planExternalRoot(ctx, projectName, normFqn, expectedNotExists, normReport,
+            new NewRoot(eClass, name, props, synonymLanguage), bm);
     }
 
-    private Supplier<String> planExternalRoot(ResolvedProject ctx, String projectName,
-        String normFqn, EClass eClass, Props props, boolean expectedNotExists, MdNameNormalizer.Report normReport,
-        String name, String synonymLanguage, BmContext bm)
+    /** The root to attach: its type, its name, its scalar properties and the synonym's language. */
+    private record NewRoot(EClass eClass, String name, Props props, String synonymLanguage)
     {
+    }
+
+    private Supplier<String> planExternalRoot(ResolvedProject ctx, String projectName, String normFqn,
+        boolean expectedNotExists, MdNameNormalizer.Report normReport, NewRoot root, BmContext bm)
+    {
+        final EClass eClass = root.eClass();
+        final String name = root.name();
+        final Props props = root.props();
+        final String synonymLanguage = root.synonymLanguage();
         final IModelObjectFactory factory = bm.factory;
         final IV8Project v8Project = bm.v8Project;
         final String rootFqn = eClass.getName() + "." + name; //$NON-NLS-1$
@@ -127,7 +135,7 @@ public final class CreateExternalRoot
             {
                 BmTransactions.<Void>write(bm.bmModel, "CreateExternalObjectRoot", (tx, pm) -> //$NON-NLS-1$
                 {
-                    return attachExternalRoot(tx, factory, eClass, name, v8Project, props, synonymLanguage, rootFqn);
+                    return attachExternalRoot(tx, factory, v8Project, root, rootFqn);
                 });
             }
             catch (Exception e)
@@ -152,9 +160,11 @@ public final class CreateExternalRoot
         };
     }
 
-    private static Void attachExternalRoot(IBmTransaction tx, IModelObjectFactory factory,
-        EClass eClass, String name, IV8Project v8Project, Props props, String synonymLanguage, String rootFqn)
+    private static Void attachExternalRoot(IBmTransaction tx, IModelObjectFactory factory, IV8Project v8Project,
+        NewRoot newRoot, String rootFqn)
     {
+        EClass eClass = newRoot.eClass();
+        String name = newRoot.name();
         // Re-checked under the write lock: the project's root registry above may lag a commit
         // (EDT 2026.1 updates it asynchronously), and the attach only rejects the exact FQN.
         String taken = takenRootFqn(tx, name);
@@ -168,7 +178,7 @@ public final class CreateExternalRoot
             throw new IllegalStateException("the EDT factory cannot create a '" + eClass.getName() //$NON-NLS-1$
                 + "' object"); //$NON-NLS-1$
         }
-        CreationFeatures.applyScalarProps(root, props, synonymLanguage);
+        CreationFeatures.applyScalarProps(root, newRoot.props(), newRoot.synonymLanguage());
         tx.attachTopObject((IBmObject)root, rootFqn);
         factory.fillDefaultReferences(root);
         return null;

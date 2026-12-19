@@ -36,11 +36,23 @@ final class StandaloneLaunchPublication
         return StandalonePreparation.preflightFailed(project, applicationId, failure, true);
     }
 
+    /**
+     * How far an unfinished preparation got: its project and application, whether it stopped a stale server, and
+     * the step it was on.
+     */
+    record PreparationProgress(IProject project, String applicationId, boolean staleServerStopped,
+        StandalonePreparationStage stage)
+    {
+    }
+
     /** Classifies an inconclusive preparation while retaining any stop it actually completed. */
-    static StandalonePreparation finishIncompleteStandalonePreparation(IProject project,
-        String applicationId, boolean staleServerStopped, StandalonePreparationStage stage,
+    static StandalonePreparation finishIncompleteStandalonePreparation(PreparationProgress progress,
         String configName, String projectName, long timeoutMs, BoundedJob.Result bounded)
     {
+        IProject project = progress.project();
+        String applicationId = progress.applicationId();
+        boolean staleServerStopped = progress.staleServerStopped();
+        StandalonePreparationStage stage = progress.stage();
         if (stage == StandalonePreparationStage.APPLICATION && applicationId != null)
         {
             return standalonePreparationFailure(project, applicationId, staleServerStopped,

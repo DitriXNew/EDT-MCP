@@ -178,7 +178,8 @@ public class CloneMetadataObjectTool extends AbstractMetadataCloneTool
         {
             return executeIntoProject(ctx, target, fqn, newName, confirm, expectedHash, evidence);
         }
-        return LocalCloneProject.execute(ctx.project, projectName, fqn, newName, confirm, expectedHash, transfer, evidence);
+        return LocalCloneProject.execute(ctx.project, projectName,
+            new LocalCloneProject.CloneSubject(fqn, newName, transfer), confirm, expectedHash, evidence);
     }
 
     private String executeIntoProject(ProjectContext source, String targetName, String fqn, String newName,

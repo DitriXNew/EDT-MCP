@@ -41,8 +41,7 @@ record CloneSetCopy(Setup s, Captured current, PrefixRename rename, String targe
         MetadataCloneIdentities.validate(members);
         MetadataSetReferences.validateSet(members, s.sourceNamespace(), s.targetNamespace(), rename,
             tx::getObjectByUri);
-        return new CloneSetInventory().collect(tx, s, current, clones, copiers, dirty, projectName, targetName,
-            warning, rename);
+        return new CloneSetInventory().collect(tx, this, clones, dirty, projectName, warning);
     }
 
     private MdObject copyMember(IBmTransaction tx, Configuration config, Item item)

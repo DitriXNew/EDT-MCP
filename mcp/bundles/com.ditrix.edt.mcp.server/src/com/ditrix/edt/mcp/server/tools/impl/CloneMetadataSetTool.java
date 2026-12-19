@@ -123,9 +123,10 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
         }
         String error = CloneSetValidation.requestError(JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME),
             JsonUtils.extractStringArgument(params, TARGET_PROJECT_NAME),
-            JsonArrayArguments.extractArrayArgument(params, FQNS), params.containsKey(FROM_PREFIX),
-            JsonUtils.extractStringArgument(params, FROM_PREFIX), params.containsKey(TO_PREFIX),
-            JsonUtils.extractStringArgument(params, TO_PREFIX),
+            JsonArrayArguments.extractArrayArgument(params, FQNS),
+            new CloneSetValidation.RequestedPrefixes(params.containsKey(FROM_PREFIX),
+                JsonUtils.extractStringArgument(params, FROM_PREFIX), params.containsKey(TO_PREFIX),
+                JsonUtils.extractStringArgument(params, TO_PREFIX)),
             JsonUtils.extractBooleanArgument(params, CONFIRM, false),
             JsonUtils.extractStringArgument(params, EXPECTED_HASH));
         return error == null ? null : ToolResult.error(error).toJson();
