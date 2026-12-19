@@ -100,7 +100,17 @@ public final class CloneCallEvidence extends BoundedJob.CallEvidence
             // A successful return is also commit proof, even if the platform emitted no event for this task.
             committed();
             Snapshot committed = snapshot.get();
-            CommittedCloneInventory inventory = capture.apply(result);
+            CommittedCloneInventory inventory;
+            try
+            {
+                inventory = capture.apply(result);
+            }
+            catch (RuntimeException e)
+            {
+                // The commit stands; the caller gets a named state, not a raw exception message.
+                throw new IllegalStateException("The clone committed, but its result could not be recorded ("
+                    + e.getClass().getSimpleName() + ")", e);
+            }
             if (!snapshot.compareAndSet(committed,
                 new Snapshot(Phase.PUBLISHED, committed.single(), committed.fqns(), inventory)))
             {

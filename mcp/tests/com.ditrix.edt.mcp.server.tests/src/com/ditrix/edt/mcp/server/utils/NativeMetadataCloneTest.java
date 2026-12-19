@@ -453,6 +453,29 @@ public class NativeMetadataCloneTest
         assertTrue(copier.writtenFiles().isEmpty());
     }
 
+    /** A file on disk the workspace has not registered is refused too, so a rollback can never remove it. */
+    @Test
+    public void aTargetOnlyOnDiskIsRefusedAndNeverRecorded() throws Exception
+    {
+        java.nio.file.Path stray = java.nio.file.Files.createTempFile("clone-stray", ".mxlx");
+        try
+        {
+            IFile target = mock(IFile.class);
+            when(target.exists()).thenReturn(false);
+            when(target.getLocation()).thenReturn(new Path(stray.toString()));
+            when(target.getProjectRelativePath()).thenReturn(new Path("src/Catalogs/C/Templates/T/Template.mxlx"));
+            var copier = setCopier(MdClassFactory.eINSTANCE.createReport(), "Copy", PrefixRename.NONE);
+
+            assertThrows(IllegalStateException.class, () -> copier.copyResource(mock(IFile.class), target));
+            assertTrue(copier.writtenFiles().isEmpty());
+            assertTrue(copier.createdFolders().isEmpty());
+        }
+        finally
+        {
+            java.nio.file.Files.deleteIfExists(stray);
+        }
+    }
+
     /** Review 1 point 2: one CopyContext serves every owner of a copy, and its registry is scoped by EClass. */
     @Test
     public void everyMemberGetsItsPlannedNameSoTheSharedRegistryNeverAddsASuffix()

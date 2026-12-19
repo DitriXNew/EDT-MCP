@@ -2,6 +2,7 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -30,10 +31,22 @@ public final class CommittedCloneInventory
     private CommittedCloneInventory(JsonObject committed)
     {
         fqn = committed.has("fqn") ? committed.get("fqn").getAsString() : null;
-        fqns = fqn == null ? List.copyOf(committed.getAsJsonObject("cloneModelHashes").keySet()) : List.of(fqn);
+        fqns = fqn != null ? List.of(fqn) : setFqns(committed);
         objects = fqn == null ? GsonProvider.toJson(committed.getAsJsonArray("objects")) : null;
         resources = GsonProvider.toJson(committed.getAsJsonArray(KEY_RESOURCES));
         warning = committed.has(KEY_WARNING) ? committed.get(KEY_WARNING).getAsString() : null;
+    }
+
+    /** A set of top objects names them by model hash; a set of owned templates (no hashes) by its objects. */
+    private static List<String> setFqns(JsonObject committed)
+    {
+        if (committed.has("cloneModelHashes"))
+        {
+            return List.copyOf(committed.getAsJsonObject("cloneModelHashes").keySet());
+        }
+        List<String> names = new ArrayList<>();
+        committed.getAsJsonArray("objects").forEach(entry -> names.add(entry.getAsJsonObject().get("fqn").getAsString()));
+        return List.copyOf(names);
     }
 
     public static CommittedCloneInventory capture(String committed)

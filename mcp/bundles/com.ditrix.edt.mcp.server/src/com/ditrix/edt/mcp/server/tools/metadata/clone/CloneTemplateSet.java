@@ -43,6 +43,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.NativeMetadataClone;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.google.gson.JsonArray;
@@ -322,7 +323,7 @@ public final class CloneTemplateSet
             }
             member.relative.put(entry.getKey(), path);
             IFile target = targetRoot.getParent().getFile(new org.eclipse.core.runtime.Path(path));
-            if (target.exists())
+            if (target.exists() || NativeMetadataClone.onDisk(target))
             {
                 throw new MetadataClonePlan.Refusal("'" + target.getProjectRelativePath() + "' already exists in "
                     + "project '" + s.target().getName() + "' without a template in the model; clone never "

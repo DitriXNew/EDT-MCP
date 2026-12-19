@@ -380,7 +380,8 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
     @Override
     protected void copyResource(IFile sourceFile, IFile targetFile)
     {
-        if (targetFile.exists())
+        // Physical too: a file on disk the workspace has not seen yet is still not this call's to replace or remove.
+        if (targetFile.exists() || onDisk(targetFile))
         {
             throw new IllegalStateException("Clone would overwrite '" + targetFile.getProjectRelativePath()
                 + "'. Inspect the destination files and choose an unused name.");
@@ -544,6 +545,13 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
                 createdFolders.add(folder);
             }
         }
+    }
+
+    /** Whether {@code file} exists on disk, seen by the workspace or not. */
+    public static boolean onDisk(IFile file)
+    {
+        IPath location = file.getLocation();
+        return location != null && Files.exists(location.toFile().toPath(), LinkOption.NOFOLLOW_LINKS);
     }
 
     /** The engine id of the nearest attached object up the containment, or null when none is attached. */
