@@ -83,7 +83,12 @@ public class GitPathRefusalTest
             List.of("git", "log", "--author=//team"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             List.of("git", "log", "-S//192.0.2.1/share"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             List.of("git", "commit", "-m//host/x"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            List.of("git", "commit", "--message=//host/x"))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            List.of("git", "commit", "--message=//host/x"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            List.of("git", "commit", "-m//fix the build"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            List.of("git", "log", "-S// Deprecated"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            List.of("git", "log", "-G//x"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            List.of("git", "log", "--grep=//x"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            List.of("git", "log", "--author=//x"))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             RecordingProbe probe = new RecordingProbe();
             assertNull(argv.toString(), GitOperands.outsideRepositoryOperand(argv, workTree.toFile(), probe));
@@ -112,5 +117,40 @@ public class GitPathRefusalTest
         assertTrue("asked about " + probe.asked, probe.asked.isEmpty()); //$NON-NLS-1$
         assertNotNull(GitClone.targetRootProblem("relative-repo")); //$NON-NLS-1$
         assertNull(GitClone.targetRootProblem(workTree.resolve("repo").toString())); //$NON-NLS-1$
+    }
+
+    /** The attached spellings survive the command parser as one argument each, so git reads them as values. */
+    @Test
+    public void attachedValuesParseAsOneArgumentAndStayInside() throws Exception
+    {
+        for (String command : new String[] { "commit \"-m//fix the build\"", "log \"-S// Deprecated\"", //$NON-NLS-1$ //$NON-NLS-2$
+            "log -G//x", "log --grep=//x", "log --author=//x" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            List<String> argv = GitCommand.parseCommand(command);
+            assertTrue(argv.toString(), argv.size() == 3);
+            assertNull(command, GitOperands.outsideRepositoryOperand(argv, workTree.toFile(), new RecordingProbe()));
+        }
+    }
+
+    @Test
+    public void aSeparateValueOfAShortOptionIsRefusedWithItsAttachedSpelling()
+    {
+        String search = GitOperands.outsideRepositoryOperand(List.of("git", "log", "-S", "// Deprecated"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            workTree.toFile(), new RecordingProbe());
+        assertNotNull(search);
+        assertTrue(search, search.contains("'// Deprecated' points outside the repository")); //$NON-NLS-1$
+        assertTrue(search, search.endsWith("If it is the value of '-S' and not a path, attach it to the option as " //$NON-NLS-1$
+            + "one argument: '-S// Deprecated'.")); //$NON-NLS-1$
+        String message = GitOperands.outsideRepositoryOperand(List.of("git", "commit", "-am", "//api/v1"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            workTree.toFile(), new RecordingProbe());
+        assertTrue(message, message.endsWith("attach it to the option as one argument: '-am//api/v1'.")); //$NON-NLS-1$
+        // No hint after a token that is not a short option ending in a value-taking letter.
+        for (List<String> argv : List.of(List.of("git", "diff", "//host/x"), List.of("git", "log", "-p", "//host/x"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+            List.of("git", "log", "-Sp", "//host/x"), List.of("git", "log", "--", "//host/x"))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
+        {
+            String problem = GitOperands.outsideRepositoryOperand(argv, workTree.toFile(), new RecordingProbe());
+            assertNotNull(argv.toString(), problem);
+            assertTrue(problem, problem.endsWith("Pass a path inside the project.")); //$NON-NLS-1$
+        }
     }
 }

@@ -78,10 +78,36 @@ final class GitOperands
                 return "'" + GitRedaction.redactCredentialUrls(candidate) + "' points outside the repository '" + root //$NON-NLS-1$ //$NON-NLS-2$
                     + "'. git would read that file - 'diff' compares it on disk, and options such as " //$NON-NLS-1$
                     + "'blame --contents' or 'commit -F' take it as their value - and this tool governs " //$NON-NLS-1$
-                    + "only the project. Pass a path inside the project."; //$NON-NLS-1$
+                    + "only the project. Pass a path inside the project." //$NON-NLS-1$
+                    + attachHint(afterPathspecSeparator || token.startsWith("-") ? null : argv.get(i - 1), token, subcommand); //$NON-NLS-1$
             }
         }
         return null;
+    }
+
+    /**
+     * When a refused plain token follows a short option whose last letter takes a value, how to pass it as that
+     * option's value: attached, as one argument, which git reads as the value and never as a path.
+     */
+    private static String attachHint(String previous, String token, String subcommand)
+    {
+        if (previous == null || previous.length() < 2 || previous.charAt(0) != '-' || previous.charAt(1) == '-')
+        {
+            return ""; //$NON-NLS-1$
+        }
+        // The cluster's FIRST value-taking letter must be its last: an earlier one would already own the rest.
+        String valueTaking = GitOptions.VALUE_TAKING_SHORT_OPTIONS.getOrDefault(subcommand, ""); //$NON-NLS-1$
+        int first = 1;
+        while (first < previous.length() && valueTaking.indexOf(previous.charAt(first)) < 0)
+        {
+            first++;
+        }
+        if (first != previous.length() - 1)
+        {
+            return ""; //$NON-NLS-1$
+        }
+        return " If it is the value of '" + previous + "' and not a path, attach it to the option as one argument: '" //$NON-NLS-1$ //$NON-NLS-2$
+            + GitRedaction.redactCredentialUrls(previous + token) + "'."; //$NON-NLS-1$
     }
 
     private static Path repositoryRoot(File workTree)
