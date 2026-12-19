@@ -55,10 +55,10 @@ Other refusals, all before any write: a new name that is taken in the destinatio
 
 The apply is one BM transaction on the destination; files (modules, templates) are written inside it; a rollback removes what this call created. The result has `action:"cloned"`, `objects[]`, `resources[]` (each `verified` after export; a rewritten module has `rewritten:true` and its hash is that of the rewritten text) and `persisted:true` only after the export barrier, file checks and the `Configuration.mdo` registration check. The markers of the written objects are reported like for other metadata writers (`markersIncomplete`, `markerCount`, `markers`): errors there usually mean an entry of `unmatchedPrefixedNames`.
 
-A failure carries `fqns` and one flag (also when the export is not confirmed in time: then the error text is the barrier's and `resources[]` lists the expected files):
+A failure carries one flag (also when the export is not confirmed in time: then the error text is the barrier's and `resources[]` lists the expected files):
 
-- `mutationCommitted:true`: the model change is in, export or verification failed. Run `resync_to_disk`, or remove the set with `delete_metadata` on each FQN.
-- `rolledBack:true`: BM rolled back, `removedFiles` were deleted; fix the cause and preview again. Non-empty `remainingFiles` also sets `mutationOutcomeUnknown`: delete them first.
-- `mutationOutcomeUnknown:true` alone: `writtenFiles` may remain. Inspect `get_metadata_objects` and the project files, and do NOT repeat `confirm`.
+- `mutationCommitted:true` with `fqns`: the model change is in, export or verification failed. Run `resync_to_disk`, or remove the set with `delete_metadata` on each FQN.
+- `rolledBack:true`: BM rolled back and no object was created (no `fqns`); `removedFiles` were deleted. `remainingFiles` are files of this call that could not be removed (this also sets `mutationOutcomeUnknown`): delete exactly those (a folder only when empty). `keptFolders` hold content this call did not write: leave them.
+- `mutationOutcomeUnknown:true` alone, with `fqns`: `writtenFiles` may remain. Inspect `get_metadata_objects` and the project files, and do NOT repeat `confirm`.
 
 Incoming relations of the sources (subsystems, other roles, exchange plans) stay in the source project: look them up with `find_references` and add the clones with `modify_metadata`. Run `get_project_errors` on the destination afterwards.

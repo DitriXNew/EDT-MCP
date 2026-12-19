@@ -55,13 +55,19 @@ public final class CloneProblems
     static ToolResult rolledBack(String reason, String warning, CloneRollback.Outcome undone)
     {
         boolean clean = undone.remaining().isEmpty();
+        String kept = undone.kept().isEmpty() ? ""
+            : " These folders it created now hold files it did not write, so they were left as they are; do not "
+                + "delete them or their content: " + String.join(", ", undone.kept()) + ".";
         ToolResult result = ToolResult.error("Clone apply failed and was rolled back: "
-            + withoutTrailingPunctuation(reason) + ". The model was not changed; the " + undone.removed().size()
-            + " file(s) and folder(s) the copy had written were removed"
-            + (clean ? ". Nothing of this call is left. Fix the cause, then preview again."
-                : ", but these could not be removed: " + String.join(", ", undone.remaining())
-                    + ". Delete them before cloning again; do not repeat confirm."))
-            .put("rolledBack", true).put("removedFiles", undone.removed()).put("remainingFiles", undone.remaining());
+            + withoutTrailingPunctuation(reason) + ". The model was not changed and no object was created; the "
+            + undone.removed().size() + " file(s) and folder(s) the copy had written were removed."
+            + (clean ? kept + " Fix the cause, then preview again."
+                : " These files of this call could not be removed or confirmed absent: "
+                    + String.join(", ", undone.remaining()) + ". Delete exactly these before cloning again (a folder "
+                    + "ending in '/' only when empty; for a '*.xsd' pattern only the schemas this call copied); do "
+                    + "not repeat confirm." + kept))
+            .put("rolledBack", true).put("removedFiles", undone.removed()).put("remainingFiles", undone.remaining())
+            .put("keptFolders", undone.kept());
         // The apply warning's retry advice is for a clone that may exist; a clean rollback left none.
         if (!clean)
         {

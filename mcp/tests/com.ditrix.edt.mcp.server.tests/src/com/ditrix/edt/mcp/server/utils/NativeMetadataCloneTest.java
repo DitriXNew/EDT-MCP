@@ -121,6 +121,7 @@ public class NativeMetadataCloneTest
         when(generator.generateExternalPropertyFqn(sourceInfo, feature)).thenReturn(SOURCE_SHEET);
         when(generator.generateExternalPropertyFqn(targetInfo, feature)).thenReturn(targetSheet);
         var copier = proxyCopier(generator);
+        copier.namespaceOf = object -> "ExtA";
 
         var copied = copier.createProxy(null, sourceInfo,
             plainProxy(com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("ExtA", SOURCE_SHEET)), null,
@@ -142,6 +143,7 @@ public class NativeMetadataCloneTest
         when(generator.generateExternalPropertyFqn(sourceInfo, feature)).thenReturn(SOURCE_SHEET);
         when(generator.generateExternalPropertyFqn(targetInfo, feature)).thenReturn("Report.Copy.Other");
         var copier = proxyCopier(generator);
+        copier.namespaceOf = object -> "ExtA";
         var elsewhere = com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("ExtA", "CommonTemplate.Shared");
 
         var copied = copier.createProxy(null, sourceInfo, plainProxy(elsewhere), null, targetInfo, feature,
@@ -179,43 +181,102 @@ public class NativeMetadataCloneTest
             copier.writtenFiles());
     }
 
+    /** The same external-property FQN in another namespace (e.g. the base configuration) is not the source's own. */
     @Test
-    public void aWsdlsSchemaSiblingsThatEdtCopiesAreRecordedButNotOnesThatExist() throws Exception
+    public void aProxyWithTheSameAddressInAnotherNamespaceKeepsItsAddress()
     {
-        IFolder sourceFolder = mock(IFolder.class);
-        IFile schema = mock(IFile.class);
-        when(schema.getName()).thenReturn("types.xsd");
-        IFile other = mock(IFile.class);
-        when(other.getName()).thenReturn("readme.txt");
-        IFile present = mock(IFile.class);
-        when(present.getName()).thenReturn("shared.xsd");
-        when(sourceFolder.members()).thenReturn(new org.eclipse.core.resources.IResource[] {schema, other, present});
-        IFile source = mock(IFile.class);
-        when(source.getParent()).thenReturn(sourceFolder);
+        var generator = mock(com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator.class);
+        var sourceInfo = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var targetInfo = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var feature = com._1c.g5.v8.dt.form.model.FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA;
+        when(generator.generateExternalPropertyFqn(sourceInfo, feature)).thenReturn(SOURCE_SHEET);
+        when(generator.generateExternalPropertyFqn(targetInfo, feature)).thenReturn("Report.Copy.Sheet");
+        var copier = proxyCopier(generator);
+        copier.namespaceOf = object -> "ExtA";
+        var base = com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("Base", SOURCE_SHEET);
 
-        String folder = "src/WebServices/\u041a\u043e\u043f\u0438\u044f/Ext"; //$NON-NLS-1$
-        IFolder targetFolder = mock(IFolder.class);
-        IFile newSchema = targetFile(folder + "/types.xsd", false);
-        IFile oldSchema = targetFile(folder + "/shared.xsd", true);
-        when(targetFolder.getFile(new Path("types.xsd"))).thenReturn(newSchema);
-        when(targetFolder.getFile(new Path("shared.xsd"))).thenReturn(oldSchema);
-        IFile target = mock(IFile.class);
-        when(target.getParent()).thenReturn(targetFolder);
+        var copied = copier.createProxy(null, sourceInfo, plainProxy(base), null, targetInfo, feature,
+            new CopyContext());
 
-        var copier = setCopier(MdClassFactory.eINSTANCE.createReport(), "\u041a\u043e\u043f\u0438\u044f",
-            PrefixRename.NONE);
-        copier.recordSchemaSiblings(source, target);
-        copier.recordSchemaSiblings(source, target);
-
-        assertEquals(List.of(folder + "/types.xsd"), copier.writtenFiles());
+        assertEquals(base, ((org.eclipse.emf.ecore.InternalEObject)copied).eProxyURI());
     }
 
-    private static IFile targetFile(String path, boolean exists)
+    /** #1396: the .xsd files that appear beside a WSDL during its copy are recorded; ones there before are not. */
+    @Test
+    public void theSchemasThatAppearDuringAWsdlCopyAreRecordedButNotOnesThatExisted() throws Exception
     {
-        IFile file = mock(IFile.class);
-        when(file.exists()).thenReturn(exists);
-        when(file.getProjectRelativePath()).thenReturn(new Path(path));
-        return file;
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("clone-xsd");
+        try
+        {
+            String folder = "src/WebServices/\u041a\u043e\u043f\u0438\u044f/Ext"; //$NON-NLS-1$
+            IFolder target = schemaFolder(folder, dir);
+            java.nio.file.Files.writeString(dir.resolve("shared.xsd"), "old");
+            var copier = setCopier(MdClassFactory.eINSTANCE.createReport(), "\u041a\u043e\u043f\u0438\u044f",
+                PrefixRename.NONE);
+            var before = NativeMetadataClone.schemaNames(target);
+
+            java.nio.file.Files.writeString(dir.resolve("types.xsd"), "new");
+            java.nio.file.Files.writeString(dir.resolve("readme.txt"), "not a schema");
+            copier.recordNewSchemas(target, before, true);
+            copier.recordNewSchemas(target, before, true);
+
+            assertEquals(List.of(folder + "/types.xsd"), copier.writtenFiles());
+            assertTrue(copier.uncertainWrites().isEmpty());
+        }
+        finally
+        {
+            deleteTree(dir);
+        }
+    }
+
+    /** #1396: a folder that cannot be listed after the copy is an uncertain write and stops a clone still running. */
+    @Test
+    public void aSchemaFolderThatCannotBeListedAfterTheCopyIsAnUncertainWrite() throws Exception
+    {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("clone-xsd");
+        try
+        {
+            String folder = "src/WebServices/Copy/Ext"; //$NON-NLS-1$
+            IFolder target = schemaFolder(folder, dir);
+            var before = NativeMetadataClone.schemaNames(target);
+            when(target.getLocation()).thenReturn(null);
+            var copier = setCopier(MdClassFactory.eINSTANCE.createReport(), "Copy", PrefixRename.NONE);
+
+            assertThrows(IllegalStateException.class, () -> copier.recordNewSchemas(target, before, true));
+            copier.recordNewSchemas(target, before, false);
+
+            assertEquals(List.of(folder + "/*.xsd", folder + "/*.xsd"), copier.uncertainWrites());
+            assertTrue(copier.writtenFiles().isEmpty());
+        }
+        finally
+        {
+            deleteTree(dir);
+        }
+    }
+
+    private static IFolder schemaFolder(String folder, java.nio.file.Path dir)
+    {
+        IFolder target = mock(IFolder.class);
+        when(target.getLocation()).thenReturn(new Path(dir.toString()));
+        when(target.getProjectRelativePath()).thenReturn(new Path(folder));
+        when(target.getFile(any(org.eclipse.core.runtime.IPath.class))).thenAnswer(call -> {
+            IFile file = mock(IFile.class);
+            when(file.getProjectRelativePath()).thenReturn(
+                new Path(folder).append((org.eclipse.core.runtime.IPath)call.getArgument(0)));
+            return file;
+        });
+        return target;
+    }
+
+    private static void deleteTree(java.nio.file.Path dir) throws java.io.IOException
+    {
+        try (var entries = java.nio.file.Files.walk(dir))
+        {
+            for (var entry : entries.sorted(java.util.Comparator.reverseOrder()).toList())
+            {
+                java.nio.file.Files.deleteIfExists(entry);
+            }
+        }
     }
 
     @Test

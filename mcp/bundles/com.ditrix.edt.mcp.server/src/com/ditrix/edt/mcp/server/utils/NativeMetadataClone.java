@@ -6,16 +6,24 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
+import java.util.stream.Stream;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EAttribute;
@@ -28,8 +36,7 @@ import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.IResource;
-import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.IPath;
 
 import com._1c.g5.v8.bm.core.BmUriUtil;
 import com._1c.g5.v8.bm.core.IBmTransaction;
@@ -70,6 +77,11 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
     private final List<String> createdFolders = new ArrayList<>();
     private Map<String, FilePlan> filePlans;
     private boolean wsDefinitions;
+    private final List<String> uncertainWrites = new ArrayList<>();
+    private Set<String> schemasBefore;
+    private IContainer schemaFolder;
+    /** The BM namespace an object lives in; replaceable by tests. */
+    Function<EObject, String> namespaceOf = NativeMetadataClone::engineId;
 
     /**
      * The captured resource policy and output hash; only text {@code .bsl} files are rewritten. The copier writes
@@ -280,7 +292,8 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
             return null;
         }
         String sourceAddress = topObjectFqnGenerator.generateExternalPropertyFqn(sourceParent, reference);
-        String namespace = BmUriUtil.extractNamespace(uri);
+        // The source's own namespace: the same FQN in another model (e.g. the base) is not the source's property.
+        String namespace = namespaceOf.apply(sourceParent);
         if (sourceAddress == null || namespace == null
             || !uri.equals(BmUriUtil.createTopBmObjectUri(namespace, sourceAddress)))
         {
@@ -372,13 +385,15 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
             throw new IllegalStateException("Clone would overwrite '" + targetFile.getProjectRelativePath()
                 + "'. Inspect the destination files and choose an unused name.");
         }
+        if (wsDefinitions && schemasBefore == null)
+        {
+            // EDT copies the WSDL's .xsd siblings after this write; a before/after listing tracks exactly those.
+            schemaFolder = targetFile.getParent();
+            schemasBefore = schemaNames(schemaFolder);
+        }
         String path = targetFile.getProjectRelativePath().toPortableString();
         recordCreatedFolders(targetFile);
         writtenFiles.add(path);
-        if (wsDefinitions)
-        {
-            recordSchemaSiblings(sourceFile, targetFile);
-        }
         if (rename.active() && "bsl".equalsIgnoreCase(targetFile.getFileExtension()) && sourceFile.exists())
         {
             FilePlan plan = plannedFile(sourceFile);
@@ -427,42 +442,90 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
         EObject externalProperty)
     {
         wsDefinitions = externalProperty != null && "WSDefinitions".equals(externalProperty.eClass().getName());
+        schemasBefore = null;
+        schemaFolder = null;
+        boolean copied = false;
         try
         {
             super.copyExternalPropertyResource(context, projectFrom, projectTo, fsTo, fsFrom, owner, reference,
                 externalProperty);
+            copied = true;
         }
         finally
         {
             wsDefinitions = false;
+            if (schemasBefore != null)
+            {
+                recordNewSchemas(schemaFolder, schemasBefore, copied);
+            }
         }
     }
 
-    /** The {@code .xsd} files beside {@code source} that EDT copies next to {@code target} and that do not exist yet. */
-    void recordSchemaSiblings(IFile source, IFile target)
+    /**
+     * Records the {@code .xsd} files that appeared in {@code folder} since {@code before}. When the folder cannot be
+     * listed, its schemas are uncertain writes; that stops the clone unless it is already failing.
+     */
+    void recordNewSchemas(IContainer folder, Set<String> before, boolean failIfUnlisted)
     {
-        IResource[] members;
+        Set<String> after;
         try
         {
-            members = source.getParent().members();
+            after = schemaNames(folder);
         }
-        catch (CoreException e)
+        catch (IllegalStateException e)
         {
-            // EDT's copy cannot list them either, so it writes none.
+            uncertainWrites.add(folder.getProjectRelativePath().toPortableString() + "/*.xsd");
+            if (failIfUnlisted)
+            {
+                throw e;
+            }
             return;
         }
-        for (IResource member : members)
+        for (String name : after)
         {
-            if (member instanceof IFile && member.getName().endsWith(".xsd"))
+            String path =
+                folder.getFile(new org.eclipse.core.runtime.Path(name)).getProjectRelativePath().toPortableString();
+            if (!before.contains(name) && !writtenFiles.contains(path))
             {
-                IFile sibling = target.getParent().getFile(new org.eclipse.core.runtime.Path(member.getName()));
-                String path = sibling.getProjectRelativePath().toPortableString();
-                if (!sibling.exists() && !writtenFiles.contains(path))
-                {
-                    writtenFiles.add(path);
-                }
+                writtenFiles.add(path);
             }
         }
+    }
+
+    /** The {@code .xsd} file names physically in {@code folder}, sorted; empty when the folder does not exist yet. */
+    static Set<String> schemaNames(IContainer folder)
+    {
+        IPath location = folder.getLocation();
+        if (location == null)
+        {
+            throw new IllegalStateException("Cannot locate '" + folder.getProjectRelativePath()
+                + "' to track the schemas the clone copies. Inspect the destination files before retrying.");
+        }
+        java.nio.file.Path directory = location.toFile().toPath();
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
+        {
+            return new TreeSet<>();
+        }
+        try (Stream<java.nio.file.Path> entries = Files.list(directory))
+        {
+            Set<String> names = new TreeSet<>();
+            entries.map(entry -> entry.getFileName().toString())
+                .filter(name -> name.toLowerCase(Locale.ROOT).endsWith(".xsd"))
+                .forEach(names::add);
+            return names;
+        }
+        catch (IOException | UncheckedIOException e)
+        {
+            throw new IllegalStateException("Cannot list '" + folder.getProjectRelativePath()
+                + "' to track the schemas the clone copies: " + e.getMessage()
+                + ". Inspect the destination files before retrying.", e);
+        }
+    }
+
+    /** Folder patterns whose content this copier may have written but could not list; never confirmed absent. */
+    public List<String> uncertainWrites()
+    {
+        return List.copyOf(uncertainWrites);
     }
 
     /** The missing folders the write of {@code file} creates, outermost first; checked before anything is written. */
@@ -481,6 +544,19 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
                 createdFolders.add(folder);
             }
         }
+    }
+
+    /** The engine id of the nearest attached object up the containment, or null when none is attached. */
+    private static String engineId(EObject object)
+    {
+        for (EObject current = object; current != null; current = current.eContainer())
+        {
+            if (current instanceof IBmObject bm && bm.bmGetEngine() != null)
+            {
+                return bm.bmGetEngine().getId();
+            }
+        }
+        return null;
     }
 
     /** Project-relative folders this copier's writes created, outermost first. */
