@@ -15,17 +15,30 @@ import java.util.regex.Pattern;
 /**
  * The name a workspace is selected by without saying where it lives: the last segment of its folder, {@code ~},
  * and the first four hex digits of the SHA-256 of its normalised location - {@code edt-main~2120}. A Windows
- * location is case-folded, folder name included, and spelled with {@code \}, so every spelling of one folder gives
- * one id: it is computed from the string alone, as the proxy derives it from an older plugin's location.
+ * location - known by its root alone ({@link #isWindowsLocation}) - is case-folded, folder name included, and spelled
+ * with {@code \}, so every spelling of one folder gives one id; it is computed from the string alone, as the proxy
+ * derives it from an older plugin's location. Any other location keeps its case, and {@code \} is an ordinary
+ * filename character in it.
  */
 public final class WorkspaceId
 {
     private static final Pattern DRIVE = Pattern.compile("^[A-Za-z]:"); //$NON-NLS-1$
+    /** A drive followed by a separator or the end, or a UNC or {@code \\?\} / {@code \\.\} prefix. */
+    private static final Pattern WINDOWS_ROOT = Pattern.compile("^(?:[A-Za-z]:(?:[\\\\/]|$)|\\\\\\\\)"); //$NON-NLS-1$
     private static final String NO_SEGMENT = "workspace"; //$NON-NLS-1$
     private static final char[] HEX = "0123456789abcdef".toCharArray(); //$NON-NLS-1$
 
     private WorkspaceId()
     {
+    }
+
+    /**
+     * @param location an absolute location
+     * @return whether its root is a Windows one; a location starting with {@code /}, or with no root, is not
+     */
+    public static boolean isWindowsLocation(String location)
+    {
+        return location != null && WINDOWS_ROOT.matcher(location.strip()).lookingAt();
     }
 
     /**
@@ -39,14 +52,14 @@ public final class WorkspaceId
             return null;
         }
         String path = location.strip();
-        boolean windows = path.indexOf('\\') >= 0 || DRIVE.matcher(path).lookingAt();
+        boolean windows = isWindowsLocation(path);
         if (windows)
         {
             path = path.replace('/', '\\').toLowerCase(Locale.ROOT);
         }
-        path = withoutTrailingSeparators(path);
-        int cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-        String segment = path.substring(cut + 1);
+        char separator = windows ? '\\' : '/';
+        path = withoutTrailingSeparators(path, separator);
+        String segment = path.substring(path.lastIndexOf(separator) + 1);
         if (segment.isEmpty() || DRIVE.matcher(segment).matches())
         {
             segment = NO_SEGMENT;
@@ -54,10 +67,10 @@ public final class WorkspaceId
         return segment + '~' + hash(path);
     }
 
-    private static String withoutTrailingSeparators(String path)
+    private static String withoutTrailingSeparators(String path, char separator)
     {
         int end = path.length();
-        while (end > 1 && (path.charAt(end - 1) == '/' || path.charAt(end - 1) == '\\'))
+        while (end > 1 && path.charAt(end - 1) == separator)
         {
             end--;
         }

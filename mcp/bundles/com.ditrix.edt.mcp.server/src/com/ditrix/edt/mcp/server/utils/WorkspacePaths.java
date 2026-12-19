@@ -28,6 +28,7 @@ import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 
 import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.protocol.WorkspaceId;
 
 /**
  * Helpers for relating filesystem paths to the Eclipse workspace, shared by the
@@ -329,7 +330,7 @@ public final class WorkspacePaths
         {
             return message;
         }
-        boolean windows = location.indexOf('\\') >= 0 || WINDOWS_DRIVE.matcher(location).lookingAt();
+        boolean windows = WorkspaceId.isWindowsLocation(location);
         int flags = windows ? Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE : 0;
         String result = message;
         for (String spelling : spellings(location, windows))
@@ -350,18 +351,17 @@ public final class WorkspacePaths
         return result;
     }
 
-    private static final Pattern WINDOWS_DRIVE = Pattern.compile("^[A-Za-z]:"); //$NON-NLS-1$
     private static final String MENTION_OPENERS = "\"'`([{<=,;:"; //$NON-NLS-1$
     private static final String MENTION_CLOSERS = "\"'`)]}>,;:!?"; //$NON-NLS-1$
 
-    /** The location as written, JSON-escaped, and on Windows with each separator flipped; longest first. */
+    /** The location JSON-escaped and as written, and on Windows with each separator flipped; longest first. */
     private static List<String> spellings(String location, boolean windows)
     {
         List<String> spellings = new ArrayList<>();
         for (String spelling : windows
             ? List.of(location.replace("\\", "\\\\"), location.replace('/', '\\').replace("\\", "\\\\"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 location, location.replace('/', '\\'), location.replace('\\', '/'))
-            : List.of(location))
+            : List.of(location.replace("\\", "\\\\"), location)) //$NON-NLS-1$ //$NON-NLS-2$
         {
             if (!spellings.contains(spelling))
             {
@@ -410,7 +410,7 @@ public final class WorkspacePaths
         }
         String word = text.substring(start, end);
         boolean separated = word.indexOf('/') >= 0 || word.indexOf('\\') >= 0;
-        boolean absolute = word.startsWith("/") || word.startsWith("\\") || WINDOWS_DRIVE.matcher(word).lookingAt(); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean absolute = word.startsWith("/") || WorkspaceId.isWindowsLocation(word); //$NON-NLS-1$
         return separated && !absolute;
     }
 

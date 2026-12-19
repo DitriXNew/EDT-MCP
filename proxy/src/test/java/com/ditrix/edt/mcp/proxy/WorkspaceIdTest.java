@@ -8,7 +8,9 @@
 package com.ditrix.edt.mcp.proxy;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -26,6 +28,15 @@ public class WorkspaceIdTest
         { "/home/someone/EDT-main", "EDT-main~cf4c" },
         { "/home/someone/EDT-main/", "EDT-main~cf4c" },
         { "/home/someone/edt-main", "edt-main~f296" },
+        // on POSIX a backslash is a filename character: two folders, two ids, case kept
+        { "/tmp/Alpha\\ws", "Alpha\\ws~ce7f" },
+        { "/tmp/alpha\\ws", "alpha\\ws~4cb5" },
+        // a Windows location is known by its root: a drive, a UNC share, a \\?\ prefix
+        { "\\\\host\\share\\WS", "ws~e7be" },
+        { "\\\\?\\C:\\WS", "ws~953a" },
+        { "C:", "workspace~826c" },
+        // a rootless string is never a Windows location: kept as spelled
+        { "ws", "ws~50a6" },
         // a root has no last segment
         { "C:\\", "workspace~826c" },
         { "/", "workspace~8a5e" },
@@ -46,6 +57,19 @@ public class WorkspaceIdTest
         String id = WorkspaceId.of("C:\\Users\\someone\\EDT-main"); //$NON-NLS-1$
         assertEquals(id, WorkspaceId.of("c:/users/SOMEONE/edt-main/")); //$NON-NLS-1$
         assertEquals(id, WorkspaceId.of("C:/USERS/someone/EDT-MAIN")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void onlyAWindowsRootMakesAWindowsLocation()
+    {
+        for (String windows : new String[] { "C:\\ws", "c:/ws", "C:", "\\\\host\\share", "\\\\?\\C:\\ws", "\\\\.\\C:\\ws" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        {
+            assertTrue(windows, WorkspaceId.isWindowsLocation(windows));
+        }
+        for (String other : new String[] { "/tmp/Alpha\\ws", "/", "ws", "C:ws", "\\ws", null }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        {
+            assertFalse(String.valueOf(other), WorkspaceId.isWindowsLocation(other));
+        }
     }
 
     @Test

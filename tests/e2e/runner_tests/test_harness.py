@@ -1383,10 +1383,10 @@ class WorkspaceIdTest(unittest.TestCase):
 
     def test_every_vector_of_the_plugin_has_its_id(self):
         with open(self.VECTORS, encoding="utf-8") as source:
-            rows = re.findall(r'\{ "((?:[^"\\]|\\.)*)", "([^"]*)" \}', source.read())
+            rows = re.findall(r'\{ "((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)" \}', source.read())
         self.assertGreaterEqual(len(rows), 5, "the plugin's vector table was not found")
         for location, expected in rows:
-            location = location.replace("\\\\", "\\")
+            location, expected = location.replace("\\\\", "\\"), expected.replace("\\\\", "\\")
             self.assertEqual(expected, HARNESS.workspace_id(location), location)
 
 

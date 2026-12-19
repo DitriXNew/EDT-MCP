@@ -114,6 +114,11 @@ public class WorkspacePathsProjectLocationTest
         // A POSIX folder is case-sensitive: another case is another folder.
         assertEquals("in /home/someone/WS", WorkspacePaths.withoutLocation("in /home/someone/WS", "/home/someone/ws", word));
         assertEquals("in the workspace folder", WorkspacePaths.withoutLocation("in /home/someone/ws", "/home/someone/ws", word));
+        // On POSIX a backslash is a filename character: no flipped spelling, no case folding, JSON-escaped still found.
+        String posix = "/tmp/Alpha\\ws";
+        assertEquals("in /tmp/alpha\\ws", WorkspacePaths.withoutLocation("in /tmp/alpha\\ws", posix, word));
+        assertEquals("in /tmp/Alpha/ws", WorkspacePaths.withoutLocation("in /tmp/Alpha/ws", posix, word));
+        assertEquals("\"the workspace folder\"", WorkspacePaths.withoutLocation("\"/tmp/Alpha\\\\ws\"", posix, word));
     }
 
     @Test
