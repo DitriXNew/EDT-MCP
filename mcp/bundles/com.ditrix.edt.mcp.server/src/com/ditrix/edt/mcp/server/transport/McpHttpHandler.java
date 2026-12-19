@@ -192,7 +192,7 @@ public class McpHttpHandler implements HttpHandler
 
         if ("GET".equals(method) && !HttpRevision.modernHeader(exchange.getRequestHeaders())) //$NON-NLS-1$
         {
-            handleSseInDedicatedPool(exchange);
+            handleSseInDedicatedPool(exchange, null, false);
             return;
         }
 
@@ -316,7 +316,7 @@ public class McpHttpHandler implements HttpHandler
      * The exchange lifecycle (including close) is managed entirely by the SSE thread,
      * so the main pool thread is released immediately.
      */
-    private void handleSseInDedicatedPool(HttpExchange exchange)
+    private void handleSseInDedicatedPool(HttpExchange exchange, JsonRpcRequest subscription, boolean tools)
     {
         ExecutorService sse = server.getSseExecutor();
         if (sse == null || sse.isShutdown())
@@ -331,12 +331,12 @@ public class McpHttpHandler implements HttpHandler
                 try
                 {
                     // Validate Origin and add CORS headers
-                    if (!HttpTransport.addCorsHeaders(exchange))
+                    if (subscription == null && !HttpTransport.addCorsHeaders(exchange))
                     {
                         refuseOrigin(exchange);
                         return;
                     }
-                    handleSseStream(exchange);
+                    handleSseStream(exchange, subscription, tools);
                 }
                 catch (IOException e)
                 {
@@ -489,6 +489,19 @@ public class McpHttpHandler implements HttpHandler
                 return false;
             }
 
+            if (request != null && request.stateless() && "subscriptions/listen".equals(request.getMethod())
+                && request.answerBeforeDispatch() == null)
+            {
+                if (!acceptsSse(exchange) || !(request.getParams().get("notifications") instanceof java.util.Map<?, ?> filter)
+                    || filter.containsKey("toolsListChanged") && !(filter.get("toolsListChanged") instanceof Boolean))
+                {
+                    HttpRevision.send(exchange, 400, JsonRpcResponse.errorEnvelope(request.idToken(),
+                        McpConstants.ERROR_INVALID_PARAMS, "Accept text/event-stream and provide a notifications filter."));
+                    return false;
+                }
+                handleSseInDedicatedPool(exchange, request, Boolean.TRUE.equals(filter.get("toolsListChanged")));
+                return true;
+            }
             if (isToolCall)
             {
                 return startToolCall(exchange, requestBody, request, startNanos, sessionCapabilities,
@@ -651,28 +664,29 @@ public class McpHttpHandler implements HttpHandler
      * that require an established SSE stream before sending POST requests.
      * The server keeps the connection alive with periodic heartbeats.
      */
-    private void handleSseStream(HttpExchange exchange) throws IOException
+    private void handleSseStream(HttpExchange exchange, JsonRpcRequest subscription, boolean tools) throws IOException
     {
         if (acceptsSse(exchange))
         {
             Log.info("SSE GET request received - opening SSE stream"); //$NON-NLS-1$
 
-            ToolCallResponder.Http.streamHeaders(exchange);
-            exchange.sendResponseHeaders(200, 0);
+            ToolCallResponder.Http.openStream(exchange, subscription != null);
 
             // Register the stream so the server can PUSH notifications to it (e.g.
             // notifications/tools/list_changed), then keep it alive with heartbeat
             // comments. Both heartbeat and broadcast writes go through the registered
             // SseStream, which serializes them so frames never interleave.
             java.io.OutputStream os = exchange.getResponseBody();
-            SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(os);
+            SseStreamRegistry registry = SseStreamRegistry.getInstance();
+            SseStreamRegistry.SseStream stream = subscription == null ? registry.register(os)
+                : registry.subscribe(os, subscription.idToken(), tools);
             try
             {
                 while (!Thread.currentThread().isInterrupted()) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
                 {
                     try
                     {
-                        stream.write(": keep-alive\n\n"); //$NON-NLS-1$
+                        stream.write(ToolCallResponder.Http.HEARTBEAT); //$NON-NLS-1$
                         Thread.sleep(5000);
                     }
                     catch (InterruptedException e)

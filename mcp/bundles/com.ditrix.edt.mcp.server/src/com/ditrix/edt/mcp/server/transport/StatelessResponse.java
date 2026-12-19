@@ -1,6 +1,13 @@
 package com.ditrix.edt.mcp.server.transport;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
+import com.ditrix.edt.mcp.server.execution.ServerRuntime;
+import com.ditrix.edt.mcp.server.host.DaemonThreads;
 
 import com.ditrix.edt.mcp.server.execution.ToolCallResponder;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
@@ -22,7 +29,56 @@ final class StatelessResponse implements ToolCallResponder
         this.request = request;
     }
 
-    @Override public void send(String response) throws IOException
+    private boolean streaming;
+    private boolean finished;
+
+    // One writer per admitted deferred exchange. Never block the deadline timer on socket I/O.
+    void watch(ActiveToolCall call, ServerRuntime server)
+    {
+        CountDownLatch selected = new CountDownLatch(1);
+        call.whenSelected(selected::countDown);
+        DaemonThreads.named("MCP-Response-Heartbeat").newThread(() -> {
+            try
+            {
+                while (!selected.await(500, TimeUnit.MILLISECONDS))
+                {
+                    synchronized (this)
+                    {
+                        if (finished || call.hasResponded())
+                        {
+                            return;
+                        }
+                        if (!streaming)
+                        {
+                            Http.openStream(exchange, true);
+                            streaming = true;
+                        }
+                        write(Http.HEARTBEAT);
+                    }
+                }
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            catch (IOException e)
+            {
+                if (server.endCancelled(call))
+                {
+                    com.ditrix.edt.mcp.server.host.Log.debug("Disconnected POST ended the tool wait.");
+                }
+            }
+        }).start();
+    }
+
+    private void write(String frame) throws IOException
+    {
+        var out = exchange.getResponseBody();
+        out.write(frame.getBytes(StandardCharsets.UTF_8));
+        out.flush();
+    }
+
+    @Override public synchronized void send(String response) throws IOException
     {
         var message = JsonParser.parseString(response).getAsJsonObject();
         int status = 200;
@@ -35,7 +91,15 @@ final class StatelessResponse implements ToolCallResponder
         {
             status = 404;
         }
-        HttpRevision.send(exchange, status, message.toString());
+        finished = true;
+        if (streaming)
+        {
+            write(Http.sseEvent(message.toString()));
+        }
+        else
+        {
+            HttpRevision.send(exchange, status, message.toString());
+        }
     }
 
     @Override public void close()

@@ -203,4 +203,91 @@ public class ModernHttpTest
         assertEquals(405, get.answer().status());
         assertTrue(route.getSessions().isValid(session));
     }
+
+    @Test
+    public void disconnectCancelsOnlyThePublishedCall() throws Exception
+    {
+        var running = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var disconnected = new java.util.concurrent.atomic.AtomicBoolean();
+        var tool = new com.ditrix.edt.mcp.server.tools.IMcpTool() {
+            public String getName() { return "test_close"; }
+            public String getDescription() { return "Wait for release"; }
+            public String getInputSchema() { return StdioTestSupport.NO_PROPERTIES; }
+            public String execute(java.util.Map<String, String> params) {
+                running.countDown();
+                try { release.await(); }
+                catch (InterruptedException e) { throw new AssertionError(e); }
+                return "finished";
+            }
+        };
+        com.ditrix.edt.mcp.server.tools.McpToolRegistry.getInstance().replaceAll(java.util.List.of(tool));
+        var request = post("tools/call", "{\"name\":\"test_close\"}");
+        request.exchange.getRequestHeaders().set("Mcp-Name", "test_close");
+        org.mockito.Mockito.when(request.exchange.getResponseBody()).thenReturn(new java.io.OutputStream() {
+            @Override public void write(int b) throws java.io.IOException {
+                if (disconnected.get()) { throw new java.io.IOException(); }
+                request.output.write(b);
+            }
+        });
+        try
+        {
+            request.start();
+            assertTrue(running.await(MockedExchange.WAIT_S, java.util.concurrent.TimeUnit.SECONDS));
+            var active = server.getActiveToolCall();
+            assertNotNull(active);
+            disconnected.set(true);
+            request.awaitAnswer();
+            assertEquals(com.ditrix.edt.mcp.server.execution.ActiveToolCall.Outcome.CANCELLED, active.getOutcome());
+            assertFalse(request.body().contains("data:"));
+        }
+        finally
+        {
+            release.countDown();
+        }
+    }
+
+    @Test
+    public void listenAcknowledgesOnlyToolsAndTagsChanges() throws Exception
+    {
+        var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        var registry = com.ditrix.edt.mcp.server.execution.SseStreamRegistry.getInstance();
+        var listener = MockedExchange.route(new McpServer() {
+            @Override public java.util.concurrent.ExecutorService getSseExecutor() { return pool; }
+        }, new McpProtocolHandler());
+        var request = request(listener, "subscriptions/listen",
+            "{\"notifications\":{\"toolsListChanged\":true,\"promptsListChanged\":true}}", VERSION, "{}");
+        var ready = new java.util.concurrent.CountDownLatch(1);
+        org.mockito.Mockito.when(request.exchange.getResponseBody()).thenReturn(new java.io.OutputStream() {
+            @Override public void write(int b) { request.output.write(b); }
+            @Override public void flush() {
+                if (request.body().contains(": keep-alive")) { ready.countDown(); }
+            }
+        });
+        try
+        {
+            request.start();
+            assertTrue(ready.await(MockedExchange.WAIT_S, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(1, registry.notifyToolsListChanged());
+            var frames = request.body().lines().filter(line -> line.startsWith("data: "))
+                .map(line -> JsonParser.parseString(line.substring(6)).getAsJsonObject()).toList();
+            assertEquals(2, frames.size());
+            assertEquals("notifications/subscriptions/acknowledged", frames.get(0).get("method").getAsString());
+            assertEquals("{\"toolsListChanged\":true}",
+                frames.get(0).getAsJsonObject("params").get("notifications").toString());
+            assertEquals("notifications/tools/list_changed", frames.get(1).get("method").getAsString());
+            for (var frame : frames)
+            {
+                assertEquals("7", frame.getAsJsonObject("params").getAsJsonObject("_meta")
+                    .get(NS + "subscriptionId").toString());
+            }
+            assertFalse(request.body().contains("\nid: "));
+        }
+        finally
+        {
+            pool.shutdownNow();
+            request.awaitAnswer();
+        }
+        assertEquals(0, registry.activeStreamCount());
+    }
 }
