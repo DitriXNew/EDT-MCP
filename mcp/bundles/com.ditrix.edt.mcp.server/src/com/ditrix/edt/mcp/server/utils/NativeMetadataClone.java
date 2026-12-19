@@ -17,13 +17,19 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EAttribute;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EcorePackage;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
+import org.eclipse.emf.ecore.InternalEObject;
+import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IFolder;
+import org.eclipse.core.resources.IProject;
 
+import com._1c.g5.v8.bm.core.BmUriUtil;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
@@ -58,6 +64,7 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
     private final PrefixRename rename;
     private final Map<String, String> rewrittenHashes = new LinkedHashMap<>();
     private final List<String> writtenFiles = new ArrayList<>();
+    private final List<String> createdFolders = new ArrayList<>();
     private Map<String, FilePlan> filePlans;
 
     /**
@@ -238,6 +245,48 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
         return super.generateMdCopyName(original, target, parent, reference, copyContext);
     }
 
+    /**
+     * EDT keeps the address of an external-property proxy that is not a BM object (a form attribute's
+     * {@code spreadsheetData}), so the copy would still name the source's content; point it at the copy's own.
+     */
+    @Override
+    protected EObject createProxy(IProject sourceProject, EObject sourceParent, EObject source,
+        IProject targetProject, EObject targetParent, EReference targetReference, CopyContext context)
+    {
+        EObject proxy = super.createProxy(sourceProject, sourceParent, source, targetProject, targetParent,
+            targetReference, context);
+        URI own = ownExternalAddress(sourceParent, proxy, targetParent, targetReference);
+        if (own != null)
+        {
+            ((InternalEObject)proxy).eSetProxyURI(own);
+        }
+        return proxy;
+    }
+
+    /** The copy's own address of an external property still addressed at the source owner's; else null. */
+    private URI ownExternalAddress(EObject sourceParent, EObject proxy, EObject targetParent, EReference reference)
+    {
+        if (!MetadataClonePlan.external(reference) || reference.isMany() || !proxy.eIsProxy())
+        {
+            return null;
+        }
+        URI uri = ((InternalEObject)proxy).eProxyURI();
+        if (!BmUriUtil.isBmUri(uri) || uri.fragment() == null || !BmUriUtil.isTopObjectUri(uri))
+        {
+            return null;
+        }
+        String sourceAddress = topObjectFqnGenerator.generateExternalPropertyFqn(sourceParent, reference);
+        String namespace = BmUriUtil.extractNamespace(uri);
+        if (sourceAddress == null || namespace == null
+            || !uri.equals(BmUriUtil.createTopBmObjectUri(namespace, sourceAddress)))
+        {
+            return null;
+        }
+        String targetAddress = topObjectFqnGenerator.generateExternalPropertyFqn(targetParent, reference);
+        return targetAddress == null ? null
+            : BmUriUtil.createTopBmObjectUri(bmModel.getEngine().getId(), targetAddress);
+    }
+
     // Match IModelObjectCopySupport's configuration copier, which is private in EDT.
     @Override
     protected void copyAttribute(EObject original, EAttribute from, EObject target, EAttribute to,
@@ -320,6 +369,7 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
                 + "'. Inspect the destination files and choose an unused name.");
         }
         String path = targetFile.getProjectRelativePath().toPortableString();
+        recordCreatedFolders(targetFile);
         writtenFiles.add(path);
         if (rename.active() && "bsl".equalsIgnoreCase(targetFile.getFileExtension()) && sourceFile.exists())
         {
@@ -360,6 +410,30 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
             return;
         }
         super.copyResource(sourceFile, targetFile);
+    }
+
+    /** The missing folders the write of {@code file} creates, outermost first; checked before anything is written. */
+    private void recordCreatedFolders(IFile file)
+    {
+        List<String> missing = new ArrayList<>();
+        for (IContainer parent = file.getParent(); parent instanceof IFolder && !parent.exists();
+            parent = parent.getParent())
+        {
+            missing.add(0, parent.getProjectRelativePath().toPortableString());
+        }
+        for (String folder : missing)
+        {
+            if (!createdFolders.contains(folder))
+            {
+                createdFolders.add(folder);
+            }
+        }
+    }
+
+    /** Project-relative folders this copier's writes created, outermost first. */
+    public List<String> createdFolders()
+    {
+        return List.copyOf(createdFolders);
     }
 
     /** The preview's resource policy; refuses a module the preview did not see before opening its bytes. */

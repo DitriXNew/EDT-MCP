@@ -82,6 +82,103 @@ public class NativeMetadataCloneTest
         assertEquals("Unattached containment must not be added to the export roots", 4, copier.attachedTopFqns().size());
     }
 
+    private static final String SOURCE_SHEET =
+        "Report.\u041e\u0442\u0447\u0435\u0442.Form.\u0424\u043e\u0440\u043c\u0430\u041e\u0442\u0447\u0435\u0442\u0430"
+            + ".Form.Attributes.\u0420\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442.ExtInfo.SpreadsheetData";
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static NativeMetadataClone proxyCopier(com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator generator)
+    {
+        Injector services = mock(Injector.class);
+        when(services.getInstance(any(Class.class))).thenAnswer(call -> mock((Class)call.getArgument(0)));
+        when(services.getInstance(com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator.class)).thenReturn(generator);
+        IBmModel model = mock(IBmModel.class, RETURNS_DEEP_STUBS);
+        when(model.getEngine().getId()).thenReturn("ExtB");
+        return new NativeMetadataClone(services, mock(IBmTransaction.class), model, null,
+            MdClassFactory.eINSTANCE.createReport(), null);
+    }
+
+    private static org.eclipse.emf.ecore.EObject plainProxy(org.eclipse.emf.common.util.URI uri)
+    {
+        var proxy = (org.eclipse.emf.ecore.InternalEObject)org.eclipse.emf.ecore.EcoreFactory.eINSTANCE.createEObject();
+        proxy.eSetProxyURI(uri);
+        return proxy;
+    }
+
+    /**
+     * #1395: EDT's form loader points a SpreadsheetDocument attribute's spreadsheetData at its own content with a
+     * plain EObject proxy, which EDT's copier keeps verbatim; the copy must name its own content instead.
+     */
+    @Test
+    public void aSpreadsheetDataProxyNamesTheCopysOwnContent()
+    {
+        var generator = mock(com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator.class);
+        var sourceInfo = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var targetInfo = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var feature = com._1c.g5.v8.dt.form.model.FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA;
+        String targetSheet = SOURCE_SHEET.replace("Report.\u041e\u0442\u0447\u0435\u0442.",
+            "Report.\u041a\u043e\u043f\u0438\u044f.");
+        when(generator.generateExternalPropertyFqn(sourceInfo, feature)).thenReturn(SOURCE_SHEET);
+        when(generator.generateExternalPropertyFqn(targetInfo, feature)).thenReturn(targetSheet);
+        var copier = proxyCopier(generator);
+
+        var copied = copier.createProxy(null, sourceInfo,
+            plainProxy(com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("ExtA", SOURCE_SHEET)), null,
+            targetInfo, feature, new CopyContext());
+
+        assertTrue(copied.eIsProxy());
+        assertEquals(com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("ExtB", targetSheet),
+            ((org.eclipse.emf.ecore.InternalEObject)copied).eProxyURI());
+    }
+
+    /** Only the owner's own content is remapped: a proxy to anything else keeps the address EDT gave it. */
+    @Test
+    public void aProxyToAnotherAddressKeepsTheAddressEdtGaveIt()
+    {
+        var generator = mock(com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator.class);
+        var sourceInfo = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var targetInfo = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var feature = com._1c.g5.v8.dt.form.model.FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA;
+        when(generator.generateExternalPropertyFqn(sourceInfo, feature)).thenReturn(SOURCE_SHEET);
+        when(generator.generateExternalPropertyFqn(targetInfo, feature)).thenReturn("Report.Copy.Other");
+        var copier = proxyCopier(generator);
+        var elsewhere = com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("ExtA", "CommonTemplate.Shared");
+
+        var copied = copier.createProxy(null, sourceInfo, plainProxy(elsewhere), null, targetInfo, feature,
+            new CopyContext());
+
+        assertEquals(elsewhere, ((org.eclipse.emf.ecore.InternalEObject)copied).eProxyURI());
+    }
+
+    /** #1395: the folders a write creates are recorded before it runs, outermost first, so a rollback removes them. */
+    @Test
+    public void theFoldersAWriteCreatesAreRecordedOutermostFirst()
+    {
+        IFolder existing = mock(IFolder.class);
+        when(existing.exists()).thenReturn(true);
+        IFolder report = mock(IFolder.class);
+        when(report.getParent()).thenReturn(existing);
+        when(report.getProjectRelativePath()).thenReturn(new Path("src/Reports/\u041a\u043e\u043f\u0438\u044f"));
+        IFolder templates = mock(IFolder.class);
+        when(templates.getParent()).thenReturn(report);
+        when(templates.getProjectRelativePath()).thenReturn(
+            new Path("src/Reports/\u041a\u043e\u043f\u0438\u044f/Templates"));
+        IFile target = mock(IFile.class);
+        when(target.getParent()).thenReturn(templates);
+        when(target.getProjectRelativePath()).thenReturn(
+            new Path("src/Reports/\u041a\u043e\u043f\u0438\u044f/Templates/Template.mxlx"));
+        IFile source = mock(IFile.class);
+
+        var copier = setCopier(MdClassFactory.eINSTANCE.createReport(), "\u041a\u043e\u043f\u0438\u044f",
+            PrefixRename.NONE);
+        copier.copyResource(source, target);
+
+        assertEquals(List.of("src/Reports/\u041a\u043e\u043f\u0438\u044f",
+            "src/Reports/\u041a\u043e\u043f\u0438\u044f/Templates"), copier.createdFolders());
+        assertEquals(List.of("src/Reports/\u041a\u043e\u043f\u0438\u044f/Templates/Template.mxlx"),
+            copier.writtenFiles());
+    }
+
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void exchangePlanCopyPreservesTheInitializedThisNode()

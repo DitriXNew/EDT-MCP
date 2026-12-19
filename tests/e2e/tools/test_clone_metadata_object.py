@@ -1396,3 +1396,79 @@ def test_clone_functional_option_into_the_extension_keeps_location_and_content()
         assert _ext_state() == extension_after, "the refusal writes nothing into the extension"
         _assert_source_unchanged(source_before, "a refused clone inside the extension must not touch the base")
     _restoring_extension("a cross-project option clone", body)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# #1395: a form attribute of type SpreadsheetDocument keeps its content in ExtInfo/SpreadsheetData.mxlx, addressed
+# by a proxy that EDT's copier left pointing at the SOURCE form. The clone must name and own its copy.
+# ──────────────────────────────────────────────────────────────────────────────
+_SHEET_REPORT = "\u041e\u0442\u0447\u0435\u04421395"                            # Otchet1395
+_SHEET_FORM = "\u0424\u043e\u0440\u043c\u0430\u041e\u0442\u0447\u0435\u0442\u0430"   # FormaOtcheta
+_SHEET_ATTRIBUTE = "\u0420\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442"        # Rezultat
+
+
+def _sheet_path(report):
+    return "src/Reports/%s/Forms/%s/Attributes/%s/ExtInfo/SpreadsheetData.mxlx" % (
+        report, _SHEET_FORM, _SHEET_ATTRIBUTE)
+
+
+def _sheet_attribute(report):
+    return "Report.%s.Form.%s.Attribute.%s" % (report, _SHEET_FORM, _SHEET_ATTRIBUTE)
+
+
+def _sheet_text(project, report):
+    result = call("template_content", {"method": "read", "projectName": project, "fqn": _sheet_attribute(report)})
+    assert_ok(result, "read the spreadsheet attribute of " + report + " in " + project)
+    return [cell.get("text") for cell in result.structured["template"]["cells"]]
+
+
+def _write_sheet(text):
+    result = call("template_content", {"method": "modify", "projectName": PROJECT, "fqn": _sheet_attribute(
+        _SHEET_REPORT), "template": {"cells": [{"row": 0, "col": 0, "text": text}]}})
+    assert_ok(result, "write the source spreadsheet attribute")
+
+
+def _seed_sheet_report():
+    attribute = _sheet_attribute(_SHEET_REPORT)
+    _seed(("create_metadata", {"fqn": "Report." + _SHEET_REPORT}, "seed the report"),
+          ("create_metadata", {"fqn": "Report.%s.Form.%s" % (_SHEET_REPORT, _SHEET_FORM)}, "seed its form"),
+          ("create_metadata", {"fqn": attribute}, "seed the form attribute"),
+          ("modify_metadata", {"fqn": attribute, "properties": [
+              {"name": "valueType", "value": {"types": [{"kind": "SpreadsheetDocument"}]}}]},
+           "make the attribute a SpreadsheetDocument"))
+    _write_sheet("source-1395")
+    wait_for_project_ready()
+    assert _read_bytes(_sheet_path(_SHEET_REPORT)), "the seed wrote the attribute's spreadsheet content"
+
+
+@e2e_test(tool="clone_metadata_object", kind="write-metadata")
+def test_clone_report_with_a_spreadsheet_form_attribute_owns_its_content():
+    """Inside one project and into the extension, a report whose form holds a SpreadsheetDocument attribute clones
+    and verifies; the copy's content file is byte-equal, and a later change of the SOURCE content does not reach the
+    clone (the copy no longer addresses the source's content)."""
+    def body():
+        _seed_sheet_report()
+        settle_or_fail("the spreadsheet attribute clone")
+        source_bytes = _read_bytes(_sheet_path(_SHEET_REPORT))
+        local = _SHEET_REPORT + "\u041a\u043e\u043f\u0438\u044f"                  # Kopiya
+        data = _apply(_preview(fqn="Report." + _SHEET_REPORT, newName=local), fqn="Report." + _SHEET_REPORT,
+                      newName=local)
+        assert data["fqn"] == "Report." + local, data
+        assert _read_bytes(_sheet_path(local)) == source_bytes, "the content is copied byte for byte"
+
+        settle_or_fail("the cross-project spreadsheet attribute clone")
+        remote = "tests_" + _SHEET_REPORT
+        preview = _settled_cross_preview(PROJECT, fqn="Report." + _SHEET_REPORT, newName=remote,
+                                         targetProjectName=TESTS_PROJECT)
+        data = _cross_apply(PROJECT, preview, TESTS_PROJECT, fqn="Report." + _SHEET_REPORT, newName=remote,
+                            targetProjectName=TESTS_PROJECT)
+        assert data["fqn"] == "Report." + remote, data
+        assert _ext_bytes(_sheet_path(remote)) == source_bytes, "the content is copied byte for byte"
+
+        _write_sheet("changed-after-clone")
+        wait_for_project_ready()
+        assert _sheet_text(PROJECT, _SHEET_REPORT) == ["changed-after-clone"]
+        assert _sheet_text(PROJECT, local) == ["source-1395"], "the local clone reads its own content"
+        assert _sheet_text(TESTS_PROJECT, remote) == ["source-1395"], "the extension clone reads its own content"
+        assert _read_bytes(_sheet_path(local)) == source_bytes
+    _restoring_extension("a clone of a report with a spreadsheet form attribute", body)
