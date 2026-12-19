@@ -151,6 +151,32 @@ public class ModernHttpTest
     }
 
     @Test
+    public void earlierRevisionIgnoresNamespacedMetadata() throws Exception
+    {
+        String session = route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+        for (String version : McpConstants.SUPPORTED_VERSIONS)
+        {
+            var mirrored = request("tools/list", "{}", version, "{}");
+            mirrored.exchange.getRequestHeaders().set(McpConstants.HEADER_SESSION_ID, session);
+            assertEquals(200, mirrored.answer().status());
+            assertEquals(McpConstants.REFUSAL_MISSING_SESSION,
+                error(request("tools/list", "{}", version, "{}"), 400, -32600).get("message").getAsString());
+            for (String method : new String[] {"tools/list", "skills/list"})
+            {
+                var old = request(method, "{}", version, "{}");
+                var headers = old.exchange.getRequestHeaders();
+                headers.set(McpConstants.HEADER_SESSION_ID, session);
+                headers.remove("Mcp-Method");
+                headers.set("Accept", "application/json");
+                old.answer();
+                assertEquals(old.body(), 200, old.status());
+                String body = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"" + method + "\",\"params\":{}}";
+                assertEquals(new McpProtocolHandler().processRequest(body), old.body());
+            }
+        }
+    }
+
+    @Test
     public void validationPrecedesExecution() throws Exception
     {
         var wrong = post("tools/call", "{\"name\":\"wrong\"}");

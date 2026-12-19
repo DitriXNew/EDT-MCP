@@ -40,6 +40,12 @@ final class HttpRevision
         var headers = exchange.getRequestHeaders();
         Map<?, ?> meta = request.getParams() != null
             && request.getParams().get(McpRevision.META) instanceof Map<?, ?> fields ? fields : Map.of();
+        String headerVersion = single(headers, McpConstants.HEADER_PROTOCOL_VERSION);
+        // Legacy clients can send metadata. An explicit stateless version still needs a matching header.
+        if (McpConstants.isSupportedVersion(headerVersion) && !McpRevision.VERSION.equals(meta.get(McpRevision.PROTOCOL)))
+        {
+            return true;
+        }
         if (!meta.containsKey(McpRevision.PROTOCOL) && !meta.containsKey(McpRevision.CAPABILITIES)
             && !modernHeader(headers))
         {
@@ -52,7 +58,7 @@ final class HttpRevision
             return reject(exchange, JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INVALID_PARAMS,
                 "Set io.modelcontextprotocol/protocolVersion and io.modelcontextprotocol/clientCapabilities (object) in params._meta."));
         }
-        if (!version.equals(single(headers, McpConstants.HEADER_PROTOCOL_VERSION))
+        if (!version.equals(headerVersion)
             || !request.getMethod().equals(single(headers, METHOD)) || !matchesName(headers, request))
         {
             return reject(exchange, JsonRpcResponse.errorEnvelope(id, -32020, MISMATCH));

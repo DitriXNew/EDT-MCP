@@ -76,6 +76,23 @@ def test_initialize_issues_a_session_that_then_works():
 
 
 @e2e_test(tool="_transport_session", kind="read")
+def test_session_metadata_preserves_tools_list():
+    session = open_raw_session(CLIENT_NAME)
+    try:
+        plain = _tools_list(7, session)
+        assert plain.status == 200 and plain.body["result"]["tools"]
+        meta = {"io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+                "io.modelcontextprotocol/clientCapabilities": {}}
+        tagged = raw_request(rpc_message("tools/list", {"_meta": meta}, 7), session=session)
+        # SSE event ids advance independently of the JSON-RPC response.
+        assert tagged.status == 200 and tagged.body == plain.body
+    finally:
+        closed = close_raw_session(session)
+        assert closed.status == 200, closed.body
+    assert_no_diff()
+
+
+@e2e_test(tool="_transport_session", kind="read")
 def test_initialize_carries_the_working_rules_on_both_routes():
     texts = {}
     for url in (MCP_URL, MCP_URL + "/plaintext"):
