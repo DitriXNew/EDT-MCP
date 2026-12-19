@@ -47,6 +47,7 @@ import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.Refusals;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 
 /**
  * Tool to navigate to the definition of a symbol (method, metadata object).
@@ -176,12 +177,12 @@ public class GoToDefinitionTool implements IMcpTool
                 + symbol + "'. Or pass a qualified 'ModuleName.MethodName' or a metadata FQN like 'Catalog.Products'.").toJson(); //$NON-NLS-1$
         }
 
-        // Execute on the host (UI thread when windowed; required for EDT API access). An EDT
-        // context-restart failure is retried once by dispatchReadTool.
-        return ReadToolExecution.dispatchReadTool(projectName, settleProjectName(projectName),
+        // Execute on the calling thread inside a BM read; EDT resolves BSL off the UI thread. An
+        // EDT context-restart failure is retried once by the dispatcher.
+        return ReadToolExecution.dispatchReadToolOnCaller(projectName, settleProjectName(projectName),
             "Error resolving definition", //$NON-NLS-1$
-            () -> ReadToolExecution.readOnHost(projectName, NAME,
-                () -> resolveDefinition(projectName, symbol, modulePath, includeSource)),
+            () -> SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME,
+                () -> resolveDefinition(projectName, symbol, modulePath, includeSource))),
             e -> ToolResult.error(e.getMessage()).toJson());
     }
 

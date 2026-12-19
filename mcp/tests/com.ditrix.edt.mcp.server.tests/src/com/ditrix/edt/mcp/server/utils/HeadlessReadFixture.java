@@ -33,6 +33,14 @@ public final class HeadlessReadFixture implements AutoCloseable
     public final IConfigurationProvider configurations = mock(IConfigurationProvider.class);
     public int depth;
     public int reads;
+    /** The thread of every BM read, in order. */
+    public final java.util.List<Thread> readThreads = new java.util.ArrayList<>();
+    /** The BM read depth at every module parse of {@link #callWindowed}. */
+    public final java.util.List<Integer> parseDepths = new java.util.ArrayList<>();
+    /** Runs inside every module parse of {@link #callWindowed}, after it is recorded. */
+    public volatile Runnable onParse = () -> { };
+    /** UI-thread dispatches (syncExec and asyncExec) of the last {@link #callWindowed}. */
+    public int uiDispatches;
 
     public HeadlessReadFixture() throws Exception
     {
@@ -52,6 +60,7 @@ public final class HeadlessReadFixture implements AutoCloseable
         });
         when(model.executeReadonlyTask(any())).thenAnswer(inv -> {
             reads++; depth++;
+            readThreads.add(Thread.currentThread());
             try
             {
                 IBmTask<?> task = inv.getArgument(0);
@@ -133,19 +142,51 @@ public final class HeadlessReadFixture implements AutoCloseable
         var set = mock(org.eclipse.emf.ecore.resource.ResourceSet.class);
         var resource = mock(org.eclipse.emf.ecore.resource.Resource.class);
         when(resource.getContents()).thenReturn(new org.eclipse.emf.common.util.BasicEList<>());
-        when(set.getResource(any(org.eclipse.emf.common.util.URI.class), anyBoolean())).thenReturn(resource);
+        when(set.getResource(any(org.eclipse.emf.common.util.URI.class), anyBoolean())).thenAnswer(inv -> {
+            parseDepths.add(depth);
+            onParse.run();
+            return resource;
+        });
         when(provider.get(files.project())).thenReturn(set);
         when(Activator.getDefault().getResourceSetProvider()).thenReturn(provider);
         String saved = System.getProperty("eclipse.application");
         try (var workbench = new ReadTestWorkbench())
         {
             System.setProperty("eclipse.application", "org.eclipse.ui.ide.workbench");
-            return call(tool, arguments);
+            try
+            {
+                return call(tool, arguments);
+            }
+            finally
+            {
+                uiDispatches = (int)mockingDetails(workbench.display).getInvocations().stream()
+                    .filter(call -> call.getMethod().getName().endsWith("Exec")).count();
+            }
         }
         finally
         {
             if (saved == null) { System.clearProperty("eclipse.application"); }
             else { System.setProperty("eclipse.application", saved); }
+        }
+    }
+
+    /**
+     * Asserts the windowed calls so far reached the model only on the calling thread, inside a BM
+     * read, and never dispatched to the UI thread; with {@code parsed}, that a module parse ran
+     * and every parse ran inside a BM read.
+     */
+    public void assertWindowedReadsStayedOnCaller(boolean parsed)
+    {
+        assertEquals("UI-thread dispatches", 0, uiDispatches);
+        assertFalse("no BM read ran", readThreads.isEmpty());
+        for (Thread thread : readThreads)
+        {
+            assertSame(Thread.currentThread(), thread);
+        }
+        if (parsed)
+        {
+            assertFalse("no module parse ran", parseDepths.isEmpty());
+            assertFalse("a parse ran outside a BM read: " + parseDepths, parseDepths.contains(0));
         }
     }
 

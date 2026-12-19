@@ -111,7 +111,7 @@ public class ListSubsystemsTool implements IMcpTool
         final int maxResults = limit;
         final String lang = language;
 
-        ReadToolExecution.dispatch(() -> {
+        ReadToolExecution.dispatchOnCaller(() -> {
             try
             {
                 resultRef.set(ReadToolExecution.readOnHost(projectName, NAME, () -> listSubsystemsInternal(projectName, filter, recursiveMode, maxResults, lang)));

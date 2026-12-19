@@ -13,10 +13,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
 
@@ -183,49 +179,6 @@ public class ReadModuleSourceToolTest
     {
         // MARKDOWN tools return content, not structuredContent → no output schema.
         assertNull(new ReadModuleSourceTool().getOutputSchema());
-    }
-
-    @Test
-    public void boundedFooterWaitReturnsTheComputedValue()
-    {
-        AtomicReference<String> value = new AtomicReference<>();
-        CountDownLatch finished = new CountDownLatch(1);
-        AtomicBoolean deadlineElapsed = new AtomicBoolean();
-        Thread computation = new Thread(() -> {
-            value.set("footer"); //$NON-NLS-1$
-            finished.countDown();
-        });
-        computation.start();
-
-        assertEquals("footer", ReadModuleSourceTool.awaitComputedValue( //$NON-NLS-1$
-            value, finished, 1, TimeUnit.SECONDS, deadlineElapsed));
-        assertFalse(deadlineElapsed.get());
-    }
-
-    @Test
-    public void boundedFooterWaitReturnsNullAtTheDeadline()
-    {
-        AtomicReference<String> value = new AtomicReference<>("late footer"); //$NON-NLS-1$
-        CountDownLatch unfinished = new CountDownLatch(1);
-        AtomicBoolean deadlineElapsed = new AtomicBoolean();
-
-        assertNull(ReadModuleSourceTool.awaitComputedValue(
-            value, unfinished, 1, TimeUnit.MILLISECONDS, deadlineElapsed));
-        assertTrue(deadlineElapsed.get());
-    }
-
-    @Test
-    public void expiredFooterTaskSkipsQueuedModelWork()
-    {
-        AtomicBoolean expired = new AtomicBoolean(true);
-        AtomicBoolean modelLoaded = new AtomicBoolean();
-        CountDownLatch finished = new CountDownLatch(1);
-
-        ReadModuleSourceTool.runFooterTaskUnlessExpired(expired, finished,
-            () -> modelLoaded.set(true));
-
-        assertFalse("expired UI work must not load the model", modelLoaded.get()); //$NON-NLS-1$
-        assertEquals(0L, finished.getCount());
     }
 
     // ==================== Required parameter validation ====================
@@ -526,6 +479,155 @@ public class ReadModuleSourceToolTest
                     assertTrue(result, result.contains("list_modules"));
                     assertFalse(result, result.contains("ForeignMarker"));
                 }
+            }
+        }
+    }
+
+    @Test
+    public void wholeAndRangeReadsReadTheFileOnceWithTheSameLinesAndHash() throws Exception
+    {
+        try (var project = SearchFixtureProject.create())
+        {
+            String path = "CommonModules/\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435/Module.bsl"; //$NON-NLS-1$
+            var file = project.file("src/" + path, //$NON-NLS-1$
+                "\uFEFF\u0424\u0443\u043d\u043a\u0446\u0438\u044f F()\r\n\tReturn 1;\r\rEndFunction\n\n"); //$NON-NLS-1$
+            List<String> lines = com.ditrix.edt.mcp.server.utils.BslModuleText.readFileLines(file);
+            String hash = com.ditrix.edt.mcp.server.utils.ContentHash.of(
+                com.ditrix.edt.mcp.server.utils.BslModuleText.readFileText(file).replace("\r\n", "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+            int[] reads = {0};
+            var tool = new ReadModuleSourceTool(read -> {
+                reads[0]++;
+                return com.ditrix.edt.mcp.server.utils.BslModuleText.readFileText(read);
+            });
+            String whole = tool.execute(Map.of("projectName", project.name(), "modulePath", path)); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(1, reads[0]);
+            assertEquals(ReadModuleSourceTool.formatOutput(project.name(), path, lines, 1, lines.size(),
+                lines.size(), false, hash), whole);
+            String range = tool.execute(Map.of("projectName", project.name(), "modulePath", path, //$NON-NLS-1$ //$NON-NLS-2$
+                "startLine", "2", "endLine", "3")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            assertEquals(2, reads[0]);
+            assertEquals(ReadModuleSourceTool.formatOutput(project.name(), path, lines, 2, 3,
+                lines.size(), false, hash), range);
+        }
+    }
+
+    @Test
+    public void windowedFooterParsesOffTheUiThreadInsideABmRead() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            for (String name : new String[] { "EnglishName", "\u041a\u043e\u0434" }) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                String result = fixture.callWindowed(new ReadModuleSourceTool(),
+                    Map.of("modulePath", "CommonModules/" + name + "/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                assertTrue(result, result.contains("totalLines")); //$NON-NLS-1$
+                assertEquals("UI-thread dispatches", 0, fixture.uiDispatches); //$NON-NLS-1$
+                assertFalse("no module parse ran", fixture.parseDepths.isEmpty()); //$NON-NLS-1$
+                assertFalse("a parse ran outside a BM read: " + fixture.parseDepths, //$NON-NLS-1$
+                    fixture.parseDepths.contains(0));
+            }
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void windowedFooterParsesTheSavedFileAndCarriesTheUnsavedEditorNoteUnlessAbandoned() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            String modulePath = "CommonModules/\u041a\u043e\u0434/Module.bsl"; //$NON-NLS-1$
+            var file = fixture.project().getFile("src/" + modulePath); //$NON-NLS-1$
+            var uri = org.eclipse.emf.common.util.URI.createPlatformResourceURI(file.getFullPath().toString(), true);
+            // An open editor holds unsaved text of the module, as EDT's dirty-state manager reports it.
+            var editor = new org.eclipse.xtext.resource.IExternalContentSupport.IExternalContentProvider()
+            {
+                @Override public String getContent(org.eclipse.emf.common.util.URI u)
+                {
+                    return hasContent(u) ? "Procedure Unsaved()\nEndProcedure\n" : null; //$NON-NLS-1$
+                }
+                @Override public boolean hasContent(org.eclipse.emf.common.util.URI u) { return uri.equals(u); }
+                @Override public org.eclipse.xtext.resource.IExternalContentSupport.IExternalContentProvider getActualContentProvider()
+                {
+                    return this;
+                }
+            };
+            var services = org.mockito.Mockito.mock(org.eclipse.xtext.resource.IResourceServiceProvider.class);
+            org.mockito.Mockito.when(services.get(
+                org.eclipse.xtext.resource.IExternalContentSupport.IExternalContentProvider.class)).thenReturn(editor);
+            var registry = org.eclipse.xtext.resource.IResourceServiceProvider.Registry.INSTANCE.getExtensionToFactoryMap();
+            Object previous = registry.put("bsl", services); //$NON-NLS-1$
+            var release = new java.util.concurrent.CountDownLatch(1);
+            try
+            {
+                var parsed = new java.util.concurrent.atomic.AtomicReference<String>();
+                Runnable parse = () -> {
+                    var set = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
+                    new org.eclipse.xtext.resource.ExternalContentSupport().configureResourceSet(set, editor);
+                    com.ditrix.edt.mcp.server.utils.SavedModuleSource.readSavedText(set);
+                    try (var in = set.getURIConverter().createInputStream(uri))
+                    {
+                        parsed.set(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                    catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+                };
+                fixture.onParse = parse;
+                String result = fixture.callWindowed(new ReadModuleSourceTool(), Map.of("modulePath", modulePath)); //$NON-NLS-1$
+                assertEquals("the footer must parse the saved file", //$NON-NLS-1$
+                    com.ditrix.edt.mcp.server.utils.BslModuleText.readFileText(file), parsed.get());
+                assertTrue(result, result.endsWith("\n\n> **Unsaved editor changes:** An open editor has unsaved changes in " //$NON-NLS-1$
+                    + file.getFullPath() + "; this answer shows the saved file. Save the editor to read its text.\n")); //$NON-NLS-1$
+
+                var now = new java.util.concurrent.atomic.AtomicLong();
+                fixture.onParse = () -> {
+                    parse.run();
+                    now.set(java.util.concurrent.TimeUnit.MINUTES.toNanos(1));
+                    try { release.await(10, java.util.concurrent.TimeUnit.SECONDS); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                };
+                String late = fixture.callWindowed(new ReadModuleSourceTool(
+                    com.ditrix.edt.mcp.server.utils.BslModuleText::readFileText,
+                    () -> new com.ditrix.edt.mcp.server.utils.BoundedJob.Deadline(50, now::get)),
+                    Map.of("modulePath", modulePath)); //$NON-NLS-1$
+                assertTrue(late, late.contains("totalLines: 3")); //$NON-NLS-1$
+                assertFalse("an abandoned footer brings no note: " + late, late.contains("Unsaved editor changes")); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            finally
+            {
+                release.countDown();
+                if (previous == null) { registry.remove("bsl"); } //$NON-NLS-1$
+                else { registry.put("bsl", previous); } //$NON-NLS-1$
+            }
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void windowedReadAnswersWithoutTheFooterWhileItsParseIsHeld() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            var now = new java.util.concurrent.atomic.AtomicLong();
+            var release = new java.util.concurrent.CountDownLatch(1);
+            var parseEnded = new java.util.concurrent.atomic.AtomicBoolean();
+            fixture.onParse = () -> {
+                // The footer's time is up only once its parse holds: the caller cannot give up earlier.
+                now.set(java.util.concurrent.TimeUnit.MINUTES.toNanos(1));
+                try { release.await(10, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                parseEnded.set(true);
+            };
+            var tool = new ReadModuleSourceTool(com.ditrix.edt.mcp.server.utils.BslModuleText::readFileText,
+                () -> new com.ditrix.edt.mcp.server.utils.BoundedJob.Deadline(50, now::get));
+            try
+            {
+                String result = fixture.callWindowed(tool,
+                    Map.of("modulePath", "CommonModules/\u041a\u043e\u0434/Module.bsl")); //$NON-NLS-1$
+                assertFalse("the read waited for the held footer parse", parseEnded.get()); //$NON-NLS-1$
+                assertTrue(result, result.contains("totalLines: 3")); //$NON-NLS-1$
+                assertTrue(result, result.contains("\u0424\u0443\u043d\u043a\u0446\u0438\u044f \u041c\u0430\u0440\u043a\u0435\u0440() \u042d\u043a\u0441\u043f\u043e\u0440\u0442")); //$NON-NLS-1$
+                assertFalse("the footer parse never started", fixture.parseDepths.isEmpty()); //$NON-NLS-1$
+            }
+            finally
+            {
+                release.countDown();
             }
         }
     }

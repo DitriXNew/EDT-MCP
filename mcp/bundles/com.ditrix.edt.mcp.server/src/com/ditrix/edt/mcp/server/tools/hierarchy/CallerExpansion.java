@@ -223,9 +223,9 @@ public final class CallerExpansion
         // A prefilter that ran out of time left an unknown number of modules unexamined. That is the
         // same kind of silent hole as an unreadable file and must travel with the result.
         boolean cutShort = scan.cutShort;
-        for (int from = 0; from < candidates.size(); from += CandidateModules.UI_CHUNK_SIZE)
+        for (int from = 0; from < candidates.size(); from += CandidateModules.READ_CHUNK_SIZE)
         {
-            List<IFile> chunk = candidates.subList(from, Math.min(from + CandidateModules.UI_CHUNK_SIZE, candidates.size()));
+            List<IFile> chunk = candidates.subList(from, Math.min(from + CandidateModules.READ_CHUNK_SIZE, candidates.size()));
             if (expired.getAsBoolean() || CallerMatching.scanAndPrepareChunk(ctx, chunk, byName, found, diag, expired))
             {
                 cutShort = true;

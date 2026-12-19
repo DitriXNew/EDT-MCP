@@ -34,6 +34,7 @@ import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.Refusals;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 
 /** Dispatches hierarchy reads and scopes caller searches to the selected project. */
 public final class CallHierarchyService
@@ -83,8 +84,7 @@ public final class CallHierarchyService
             return validationError;
         }
 
-        // Caller searches must NOT run as one giant syncExec: they drive their own UI-thread slices
-        // so the IDE stays responsive (see runCallerSearch).
+        // Caller searches run as BM read slices so that BM writers get gaps (see runCallerSearch).
         if (request.depth > HierarchyRequest.DEFAULT_DEPTH)
         {
             return runCallerSearch(projectName, modulePath, request);
@@ -94,29 +94,29 @@ public final class CallHierarchyService
         {
             return findCallers(projectName, modulePath, request.methodName, request.limit, request.exactTotal);
         }
-        return runOnDisplay(projectName, modulePath, request);
+        return runDirectionRead(projectName, modulePath, request);
     }
 
     /**
-     * Runs the direction dispatch on the UI thread and returns its rendered result. All BSL model
-     * access happens inside {@link Display#syncExec} because it touches the shared EMF model.
+     * Runs the direction dispatch on the calling thread inside one BM read and returns its rendered
+     * result. The module is parsed into a resource set of this call alone.
      *
      * @param projectName the EDT project name (already validated as present)
      * @param modulePath the source-relative module path (already validated as present)
      * @param request the normalized/validated request arguments
      * @return the rendered Markdown, or a {@link ToolResult#error} JSON string on failure
      */
-    private String runOnDisplay(String projectName, String modulePath, RequestArgs request)
+    private String runDirectionRead(String projectName, String modulePath, RequestArgs request)
     {
-        return ReadToolExecution.dispatchReadTool(projectName, "Error finding call hierarchy", //$NON-NLS-1$
-            () -> ReadToolExecution.readOnHost(projectName, NAME,
-                () -> dispatch(projectName, modulePath, request)),
+        return ReadToolExecution.dispatchReadToolOnCaller(projectName, "Error finding call hierarchy", //$NON-NLS-1$
+            () -> SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME,
+                () -> dispatch(projectName, modulePath, request))),
             e -> ToolResult.error(e.getMessage()).toJson());
     }
 
     /**
      * Routes a normalized non-caller request to the outgoing or callees finder. Must be
-     * called on the UI thread (see {@link #runOnDisplay}).
+     * called inside the BM read of {@link #runDirectionRead}.
      *
      * @param projectName the EDT project name
      * @param modulePath the source-relative module path
@@ -155,12 +155,11 @@ public final class CallHierarchyService
     /**
      * Searches direct or transitive callers and renders the corresponding table.
      * <p>
-     * Caller searches at every depth do NOT run inside one {@link Display#syncExec}. The
-     * expensive half of a caller search is reading the project's sources, which touches no model at
-     * all, so it runs on the calling thread; only the parse-and-match half is handed to the UI
-     * thread, and even that in chunks. Holding the UI thread for a whole multi-level walk would
-     * freeze the IDE for up to the entire time budget, and a clock check cannot preempt a runnable
-     * that has already started.
+     * Caller searches at every depth run on the calling thread. The text prefilter of the
+     * project's sources touches no model at all; the parse-and-match half runs in chunks, each
+     * inside its own BM read and heavy-parse slot ({@link ReadToolExecution#parseOnHost}). Holding
+     * one read for a whole multi-level walk would keep BM writers waiting for up to the entire time
+     * budget, and a clock check cannot preempt a chunk that has already started.
      *
      * @param projectName the EDT project name
      * @param modulePath the source-relative path of the module DECLARING the method
@@ -187,7 +186,8 @@ public final class CallHierarchyService
             }
             String settleProject = baseName == null || baseName.isEmpty() ? projectName : baseName;
             return ProjectRestartEvidence.withReadScope(projectName, settleProject,
-                () -> runScopedCallerSearch(projectName, settleProject, modulePath, request, callStartedNanos));
+                () -> SavedModuleSource.noteUnsavedEditors(
+                    () -> runScopedCallerSearch(projectName, settleProject, modulePath, request, callStartedNanos)));
         }
         catch (Exception e)
         {
@@ -212,9 +212,9 @@ public final class CallHierarchyService
             // pause and answer as every other read tool): it runs before the traversal budget
             // starts, but its time (pause, settle, second attempt) is charged to the same 45 s budget
             // through callStartedNanos. Null means resolved.
-            String rootFailure = ReadToolExecution.dispatchReadTool(projectName, settleProject,
+            String rootFailure = ReadToolExecution.dispatchReadToolOnCaller(projectName, settleProject,
                 "Error resolving call-hierarchy root", //$NON-NLS-1$
-                () -> ReadToolExecution.readOnHost(projectName, NAME, () -> {
+                () -> ReadToolExecution.parseOnHost(projectName, NAME, () -> {
                     resolveRoot(ctx.project(), modulePath, request.methodName, root);
                     return root.error;
                 }),
@@ -266,7 +266,7 @@ public final class CallHierarchyService
     }
 
     /**
-     * Resolves the method being asked about, on the UI thread. Writes either an error JSON or the
+     * Resolves the method being asked about, inside the root's BM read. Writes either an error JSON or the
      * root identity into {@code out}; an unexpected failure propagates to the caller.
      *
      * @param project the EDT project
@@ -305,7 +305,7 @@ public final class CallHierarchyService
         out.initialResources = List.copyOf(out.resourceSet.getResources());
     }
 
-    /** Holder for the UI-thread resolution of the method the walk starts from. */
+    /** Holder for the resolution of the method the walk starts from. */
     private static final class RootResolution
     {
         String error;
@@ -318,8 +318,8 @@ public final class CallHierarchyService
 
     private static java.util.function.Consumer<Runnable> transitiveExecutor(String projectName)
     {
-        var display = ProjectRestartEvidence.propagateReadScope(ReadToolExecution.workbenchExecutor());
-        return work -> display.accept(() -> ReadToolExecution.readOnHost(projectName, NAME,
+        var host = ProjectRestartEvidence.propagateReadScope(ReadToolExecution::dispatchOnCaller);
+        return work -> host.accept(() -> ReadToolExecution.parseOnHost(projectName, NAME,
             () -> { work.run(); return null; }));
     }
 }

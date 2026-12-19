@@ -1041,6 +1041,16 @@ public class GetMethodCallHierarchyToolTest
     private static String callersWithLimitOne(String exactTotal, java.util.List<Integer> listingDepths)
         throws Exception
     {
+        return callersWithLimitOne(exactTotal, listingDepths, null);
+    }
+
+    /**
+     * As {@link #callersWithLimitOne(String, java.util.List)}; with {@code windowed} non-null, the
+     * call runs in the windowed host and the fixture's on-caller check is handed to it.
+     */
+    private static String callersWithLimitOne(String exactTotal, java.util.List<Integer> listingDepths,
+        java.util.function.Consumer<HeadlessReadFixture> windowed) throws Exception
+    {
         try (HeadlessReadFixture fixture = new HeadlessReadFixture())
         {
             var third = fixture.project().getFolder("src/CommonModules/Third"); //$NON-NLS-1$
@@ -1079,8 +1089,15 @@ public class GetMethodCallHierarchyToolTest
             var tool = new GetMethodCallHierarchyTool((project, path) -> root,
                 new com.ditrix.edt.mcp.server.utils.BslCallTargetResolver((access, expired) -> java.util.List.of()));
             armed[0] = true;
-            return fixture.call(tool, Map.of("modulePath", "CommonModules/EnglishName/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
-                "methodName", MARKER, "limit", "1", "exactTotal", exactTotal)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            Map<String, String> request = Map.of("modulePath", "CommonModules/EnglishName/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+                "methodName", MARKER, "limit", "1", "exactTotal", exactTotal); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            if (windowed == null)
+            {
+                return fixture.call(tool, request);
+            }
+            String result = fixture.callWindowed(tool, request);
+            windowed.accept(fixture);
+            return result;
         }
     }
 
@@ -1116,6 +1133,38 @@ public class GetMethodCallHierarchyToolTest
         assertTrue(result, result.contains("**Total references found:** 4")); //$NON-NLS-1$
         assertFalse(depths.isEmpty());
         assertFalse("listed outside a BM read: " + depths, depths.contains(0)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testWindowedCallersWalkParsesEveryChunkOnTheCallingThreadInsideABmRead() throws Exception
+    {
+        java.util.List<Integer> depths = new java.util.ArrayList<>();
+        String headless = callersWithLimitOne("true", new java.util.ArrayList<>()); //$NON-NLS-1$
+        String windowed = callersWithLimitOne("true", depths, //$NON-NLS-1$
+            fixture -> fixture.assertWindowedReadsStayedOnCaller(false));
+        assertEquals(headless, windowed);
+        assertFalse(depths.isEmpty());
+        assertFalse("listed outside a BM read: " + depths, depths.contains(0)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testWindowedOutgoingAndCalleesReadOnTheCallingThreadInsideABmRead() throws Exception
+    {
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            var module = BslFactory.eINSTANCE.createModule();
+            var method = BslFactory.eINSTANCE.createProcedure();
+            method.setName(MARKER);
+            module.getMethods().add(method);
+            var tool = new GetMethodCallHierarchyTool((project, path) -> module);
+            for (String direction : new String[] { "outgoing", "callees" }) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                String result = fixture.callWindowed(tool, Map.of("modulePath", "CommonModules/EnglishName/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+                    "methodName", MARKER, "direction", direction)); //$NON-NLS-1$ //$NON-NLS-2$
+                assertFalse(result, result.contains("\"success\":false")); //$NON-NLS-1$
+                fixture.assertWindowedReadsStayedOnCaller(false);
+            }
+        }
     }
 
     // ==================== helpers ====================

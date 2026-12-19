@@ -46,6 +46,7 @@ import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
@@ -167,6 +168,8 @@ public class GetOutgoingStructuresTool implements IMcpTool
                 "One record per outgoing qualified call, each with the collected literal keys") //$NON-NLS-1$
             .integerProperty(KEY_STRUCTURE_COUNT, "Number of records emitted") //$NON-NLS-1$
             .booleanProperty(KEY_TRUNCATED, "True when the record cap was hit") //$NON-NLS-1$
+            .stringProperty(ToolResult.KEY_NOTE,
+                "Present when an open editor holds unsaved changes of the module: the answer shows the saved file") //$NON-NLS-1$
             .build();
     }
 
@@ -195,9 +198,9 @@ public class GetOutgoingStructuresTool implements IMcpTool
         final String methodFilter = (method != null && !method.isEmpty()) ? method : null;
         final String qualifierFilter = (qualifier != null && !qualifier.isEmpty()) ? qualifier : null;
 
-        return ReadToolExecution.dispatchReadTool(projectName, "Error collecting outgoing structures", //$NON-NLS-1$
-            () -> ReadToolExecution.readOnHost(projectName, NAME,
-                () -> analyze(projectName, modulePath, methodFilter, qualifierFilter, maxResults)),
+        return ReadToolExecution.dispatchReadToolOnCaller(projectName, "Error collecting outgoing structures", //$NON-NLS-1$
+            () -> SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME,
+                () -> analyze(projectName, modulePath, methodFilter, qualifierFilter, maxResults))),
             e -> ToolResult.error(e.getMessage()).toJson());
     }
 

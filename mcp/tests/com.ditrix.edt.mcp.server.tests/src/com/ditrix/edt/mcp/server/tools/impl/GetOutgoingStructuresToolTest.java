@@ -601,4 +601,18 @@ public class GetOutgoingStructuresToolTest
             assertTrue(result, result.contains("\"success\":false"));
         }
     }
+
+    @Test
+    public void testWindowedReadParsesOnTheCallingThreadInsideABmRead() throws Exception
+    {
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            for (String name : new String[] { "EnglishName", "\u041a\u043e\u0434" }) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                fixture.callWindowed(new GetOutgoingStructuresTool(),
+                    Map.of("modulePath", "CommonModules/" + name + "/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                fixture.assertWindowedReadsStayedOnCaller(true);
+            }
+        }
+    }
 }

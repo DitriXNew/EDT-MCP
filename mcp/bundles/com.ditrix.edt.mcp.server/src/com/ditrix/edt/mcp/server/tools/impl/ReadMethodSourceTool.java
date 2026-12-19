@@ -41,6 +41,7 @@ import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.Refusals;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 
 /**
  * Tool to read procedures/functions from a BSL module by name.
@@ -191,14 +192,14 @@ public class ReadMethodSourceTool implements IMcpTool
         String methodName = JsonUtils.extractStringArgument(params, KEY_METHOD_NAME);
         List<String> names = multi ? requestedNames(methodName, listed) : List.of(methodName);
 
-        // Try EMF approach first (on UI thread)
+        // Try EMF approach first (on the calling thread; EDT parses BSL off the UI thread)
         AtomicReference<String> resultRef = new AtomicReference<>();
 
-        ReadToolExecution.dispatch(() -> {
+        ReadToolExecution.dispatchOnCaller(() -> {
             try
             {
-                String result = ReadToolExecution.readOnHost(projectName, NAME,
-                    () -> readMethodViaEmf(projectName, modulePath, names, multi));
+                String result = SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME,
+                    () -> readMethodViaEmf(projectName, modulePath, names, multi)));
                 resultRef.set(result);
             }
             catch (Exception e)

@@ -9,10 +9,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import java.util.Locale;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -27,6 +24,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
@@ -34,6 +32,7 @@ import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.Refusals;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 
 /**
  * Tool to read BSL module source code (whole file or line range).
@@ -54,8 +53,34 @@ public class ReadModuleSourceTool implements IMcpTool
     /** Fallback when the {@code maxLines} tool parameter is not configured */
     private static final int DEFAULT_MAX_LINES = 500;
 
-    /** Maximum time spent waiting for the optional UI-thread interception footer. */
-    private static final long INTERCEPTION_FOOTER_TIMEOUT_SECONDS = 3;
+    /** Reads a module file's whole text; a test substitutes it to count the reads. */
+    interface TextReader
+    {
+        String read(IFile file) throws Exception; // NOSONAR test seam over a platform read that throws unrelated checked exceptions
+    }
+
+    /** How long the read waits for the optional interception footer before it answers without it. */
+    private static final long INTERCEPTION_FOOTER_TIMEOUT_MS = 3_000L;
+
+    private final TextReader textReader;
+    private final Supplier<BoundedJob.Deadline> footerDeadline;
+
+    public ReadModuleSourceTool()
+    {
+        this(BslModuleText::readFileText);
+    }
+
+    ReadModuleSourceTool(TextReader textReader)
+    {
+        this(textReader, () -> new BoundedJob.Deadline(INTERCEPTION_FOOTER_TIMEOUT_MS));
+    }
+
+    /** Seam: a test injects the footer's deadline with its own clock. */
+    ReadModuleSourceTool(TextReader textReader, Supplier<BoundedJob.Deadline> footerDeadline)
+    {
+        this.textReader = textReader;
+        this.footerDeadline = footerDeadline;
+    }
 
     @Override
     public String getName()
@@ -150,8 +175,9 @@ public class ReadModuleSourceTool implements IMcpTool
             // Canonicalize the display path; the footer uses this same resolved file.
             String canonicalModulePath = BslModuleFiles.sourceRelativePath(file);
 
-            // Read file content with UTF-8 BOM detection
-            List<String> allLines = BslModuleText.readFileLines(file);
+            // Read the file once (UTF-8 BOM detection): the lines and the hash come from one text.
+            String text = textReader.read(file);
+            List<String> allLines = text.lines().toList();
 
             int totalLines = allLines.size();
 
@@ -160,7 +186,7 @@ public class ReadModuleSourceTool implements IMcpTool
             // recomputes (readFileText, \n-normalized), so a write with this exact
             // expectedHash matches when nothing changed. Whole-file even on a range read,
             // because a write targets the whole module.
-            String contentHash = ContentHash.of(BslModuleText.readFileText(file).replace("\r\n", "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+            String contentHash = ContentHash.of(text.replace("\r\n", "\n")); //$NON-NLS-1$ //$NON-NLS-2$
 
             // Handle empty file
             if (totalLines == 0)
@@ -194,7 +220,7 @@ public class ReadModuleSourceTool implements IMcpTool
             String output = formatOutput(projectName, canonicalModulePath, allLines, from, to, totalLines, truncated, contentHash);
 
             // Keep the optional model footer on the windowed path; file reads also work without it.
-            String interception = interceptionFooterOnUi(file);
+            String interception = interceptionFooter(file);
             return interception != null ? output + interception : output;
         }
         catch (Exception e)
@@ -267,99 +293,31 @@ public class ReadModuleSourceTool implements IMcpTool
         return fm.wrapContent(sb.toString());
     }
 
-    /** Optional windowed enrichment for the file already selected by the caller. */
-    private static String interceptionFooterOnUi(IFile file)
+    /**
+     * Optional windowed enrichment for the file already selected by the caller. It parses the module
+     * from its saved file inside a BM read and a heavy-parse slot, bounded by the footer deadline; a
+     * failure or a late footer only omits it.
+     */
+    private String interceptionFooter(IFile file)
     {
         if (HostKind.current() == HostKind.HEADLESS)
         {
             return null;
         }
-        AtomicReference<String> ref = new AtomicReference<>();
-        AtomicReference<RuntimeException> failure = new AtomicReference<>();
-        CountDownLatch finished = new CountDownLatch(1);
-        AtomicBoolean expired = new AtomicBoolean();
-        Runnable task = () -> runFooterTaskUnlessExpired(expired, finished, () -> {
-            try
-            {
-                ref.set(ReadToolExecution.read(file.getProject(), NAME,
-                    () -> InterceptionUtils.moduleFooter(BslModuleModels.loadModule(file))));
-            }
-            catch (RuntimeException e)
-            {
-                failure.set(e);
-            }
-        });
         try
         {
-            if (!ReadToolExecution.dispatchAsync(task))
-            {
-                String result = awaitComputedValue(ref, finished,
-                    INTERCEPTION_FOOTER_TIMEOUT_SECONDS, TimeUnit.SECONDS, expired);
-                if (expired.get() || Thread.currentThread().isInterrupted())
-                {
-                    String reason = Thread.currentThread().isInterrupted()
-                        ? "waiting was interrupted" //$NON-NLS-1$
-                        : "the UI thread did not respond within " //$NON-NLS-1$
-                            + INTERCEPTION_FOOTER_TIMEOUT_SECONDS + " seconds"; //$NON-NLS-1$
-                    Log.warning(READ_MODULE_SOURCE_INTERCEPTION_FOOTER
-                        + reason + "; returning the source without it"); //$NON-NLS-1$
-                    return null;
-                }
-                RuntimeException taskFailure = failure.get();
-                if (taskFailure != null)
-                {
-                    Log.warning(READ_MODULE_SOURCE_INTERCEPTION_FOOTER
-                        + taskFailure.getMessage());
-                }
-                return result;
-            }
+            // The saved-source scope is per thread, so it opens on the job that parses; its note rides with
+            // the footer, and an abandoned footer brings neither.
+            String footer = ReadToolExecution.parseOnHostBy(file.getProject(), NAME, footerDeadline.get(),
+                () -> SavedModuleSource.noteUnsavedEditors(() -> {
+                    String section = InterceptionUtils.moduleFooter(BslModuleModels.loadModule(file));
+                    return section != null ? section : ""; //$NON-NLS-1$
+                }));
+            return footer == null || footer.isEmpty() ? null : footer;
         }
         catch (RuntimeException e)
         {
             Log.warning(READ_MODULE_SOURCE_INTERCEPTION_FOOTER + e.getMessage());
-        }
-        RuntimeException taskFailure = failure.get();
-        if (taskFailure != null)
-        {
-            Log.warning(READ_MODULE_SOURCE_INTERCEPTION_FOOTER
-                + taskFailure.getMessage());
-        }
-        return ref.get();
-    }
-
-    /** Drops queued UI work whose caller has already stopped waiting. */
-    static void runFooterTaskUnlessExpired(AtomicBoolean expired, CountDownLatch finished,
-        Runnable work)
-    {
-        try
-        {
-            if (!expired.get())
-            {
-                work.run();
-            }
-        }
-        finally
-        {
-            finished.countDown();
-        }
-    }
-
-    static <T> T awaitComputedValue(AtomicReference<T> value, CountDownLatch finished,
-            long timeout, TimeUnit unit, AtomicBoolean deadlineElapsed)
-    {
-        try
-        {
-            if (finished.await(timeout, unit))
-            {
-                return value.get();
-            }
-            deadlineElapsed.set(true);
-            return null;
-        }
-        catch (InterruptedException e)
-        {
-            deadlineElapsed.set(true);
-            Thread.currentThread().interrupt();
             return null;
         }
     }

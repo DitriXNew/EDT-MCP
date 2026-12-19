@@ -284,4 +284,16 @@ public class GetSubsystemContentToolTest
             false, null);
         assertTrue(nested, nested.startsWith("# Subsystem: Orders")); //$NON-NLS-1$
     }
+
+    @Test
+    public void testWindowedReadRunsOnTheCallingThreadInsideABmRead() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            String result = fixture.callWindowed(new GetSubsystemContentTool(),
+                Map.of("subsystemFqn", "Subsystem.Sales")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertNotNull(result);
+            fixture.assertWindowedReadsStayedOnCaller(false);
+        }
+    }
 }

@@ -52,6 +52,7 @@ import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.Refusals;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 
 /**
  * Tool to get the structure of a BSL module: methods, signatures, regions, export flags.
@@ -135,13 +136,13 @@ public class GetModuleStructureTool implements IMcpTool
             return err;
         }
 
-        // Try EMF approach first (on UI thread)
+        // Try EMF approach first (on the calling thread; EDT parses BSL off the UI thread)
         AtomicReference<String> resultRef = new AtomicReference<>();
 
-        ReadToolExecution.dispatch(() -> {
+        ReadToolExecution.dispatchOnCaller(() -> {
             try
             {
-                String result = ReadToolExecution.readOnHost(projectName, NAME, () -> getStructureInternal(projectName, modulePath, includeVariables, includeComments, detailed));
+                String result = SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME, () -> getStructureInternal(projectName, modulePath, includeVariables, includeComments, detailed)));
                 resultRef.set(result);
             }
             catch (Exception e)

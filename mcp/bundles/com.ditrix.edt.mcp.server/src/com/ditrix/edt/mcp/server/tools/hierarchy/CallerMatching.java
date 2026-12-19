@@ -38,8 +38,9 @@ final class CallerMatching
     }
 
     /**
-     * Parses and searches one chunk of candidate modules. Runs ON the UI thread (the shared BSL
-     * resource set is not thread-safe), which is why it is a chunk and not the whole level.
+     * Parses and searches one chunk of candidate modules inside one BM read, which is why it is a
+     * chunk and not the whole level. The request's resource set is not thread-safe: only the calling
+     * thread uses it.
      *
      * @param ctx the per-request context
      * @param chunk the candidate files to search
