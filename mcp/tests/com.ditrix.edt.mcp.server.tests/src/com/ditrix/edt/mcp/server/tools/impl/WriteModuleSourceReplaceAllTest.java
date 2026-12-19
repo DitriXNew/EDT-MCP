@@ -275,8 +275,32 @@ public class WriteModuleSourceReplaceAllTest
     {
         tree.folder("src/CommonModules/Calc"); //$NON-NLS-1$
         String error = refused(write(Map.of("mode", "replaceAll", "oldSource", "OldName", "source", "NewName"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-        assertTrue(error, error.contains("File not found: src/" + MODULE)); //$NON-NLS-1$
+        // The object folder exists: the caller's path is right, only the module was never written.
+        assertEquals("Module " + MODULE + " has no source file yet: its object exists, the module was never " //$NON-NLS-1$ //$NON-NLS-2$
+            + "written. Create it with write_module_source mode=replace.", error); //$NON-NLS-1$
         assertFalse("nothing was created", tree.handle("src/" + MODULE).exists()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void aModuleOfAMissingObjectGetsTheAddressFormat() throws Exception
+    {
+        tree.folder("src/CommonModules"); //$NON-NLS-1$
+        String error = refused(write(Map.of("mode", "replaceAll", "oldSource", "OldName", "source", "NewName"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertTrue(error, error.startsWith("File not found: " + MODULE + ". Pass a src/-relative module path")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(error, error.contains("src/" + MODULE)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aMisspelledModuleNameInAnExistingObjectGetsTheAddressFormat() throws Exception
+    {
+        tree.module("src/" + MODULE, ENGLISH); //$NON-NLS-1$
+        Map<String, String> params = new HashMap<>(Map.of("mode", "replaceAll", "oldSource", "OldName", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "source", "NewName", "projectName", PROJECT, "modulePath", "CommonModules/Calc/Modul.bsl")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        String error = refused(new WriteModuleSourceTool().execute(params));
+        // The folder exists, but Modul.bsl is no module of a common module: never "create it here".
+        assertTrue(error, error.startsWith("File not found: CommonModules/Calc/Modul.bsl. Pass a src/-relative module path")); //$NON-NLS-1$
+        assertTrue(error, error.contains("list_modules")); //$NON-NLS-1$
+        assertFalse(error, error.contains("has no source file yet")); //$NON-NLS-1$
     }
 
     /**

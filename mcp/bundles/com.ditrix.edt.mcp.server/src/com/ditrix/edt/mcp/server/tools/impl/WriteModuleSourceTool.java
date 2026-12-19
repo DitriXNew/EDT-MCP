@@ -560,8 +560,7 @@ public class WriteModuleSourceTool implements IMcpTool
             // For non-replace modes, file must exist
             if (!fileExists && !MODE_REPLACE.equals(req.mode))
             {
-                return ToolResult.error("File not found: src/" + req.modulePath + //$NON-NLS-1$
-                    ". Only 'replace' mode can create new files.").toJson(); //$NON-NLS-1$
+                return ToolResult.error(BslModuleFiles.absentModuleFile(file, req.modulePath)).toJson();
             }
 
             // 6. The metadata root, resolved ONCE and here - where the vendor guard always resolved it, so

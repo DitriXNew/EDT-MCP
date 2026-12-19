@@ -79,8 +79,8 @@ public class SymbolInfoService
         }
         if (!file.exists())
         {
-            return Outcome.failure("File not found: " + file.getProjectRelativePath().toString() + //$NON-NLS-1$
-                   " in project " + projectName); //$NON-NLS-1$
+            return Outcome.failure(BslModuleFiles.absentModuleFile(file, filePath) + " Project: " + projectName //$NON-NLS-1$
+                + "."); //$NON-NLS-1$
         }
 
         Outcome result = lookup(project, filePath, file, line, column);

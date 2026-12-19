@@ -501,7 +501,7 @@ public class ReadMethodSourceTool implements IMcpTool
             }
             if (!file.exists())
             {
-                return ToolResult.error("File not found: src/" + modulePath).toJson(); //$NON-NLS-1$
+                return ToolResult.error(BslModuleFiles.absentModuleFile(file, modulePath)).toJson();
             }
 
             List<String> allLines = access.readLines(file);

@@ -16,7 +16,8 @@ Negative matrix targets the tool's REAL execute() errors (read from the Java):
   - missing projectName        -> "projectName is required"
   - missing modulePath         -> "modulePath is required. Example: ..."
   - non-existent project       -> "Project not found: <name>. Use list_projects ..."
-  - non-existent module path   -> "File not found: src/<path>. Use format ..."
+  - non-existent module path   -> "File not found: <path>. Pass a src/-relative module path ..."
+  - existing object, no module -> "Module <path> has no source file yet ... write_module_source mode=replace"
   - not a relative module path -> "modulePath <rule>: '<value>'. Use list_modules ..."
                                   (absolute, network share, device path, URI, ':',
                                   '..'), judged by spelling before any filesystem call
@@ -172,8 +173,8 @@ def test_nonexistent_module_path_errors_with_format_hint():
     bad = "Catalog/DoesNotExist/Module.bsl"
     r = call("read_module_source", {"projectName": PROJECT, "modulePath": bad})
     err = assert_error(r, "non-existent module path")
-    # Real message: "File not found: src/<path>. Use format like
-    # 'CommonModules/ModuleName/Module.bsl' or 'Documents/DocName/ObjectModule.bsl'".
+    # Real message: "File not found: <path>. Pass a src/-relative module path, e.g.
+    # 'CommonModules/ModuleName/Module.bsl' or 'Documents/DocName/ObjectModule.bsl'; list_modules lists them."
     # Names the bad path; the "File not found" + "CommonModules" format hint are
     # delimiter-free actionable anchors.
     # AUDIT: the hint shows the path FORMAT but names no sibling discovery tool
@@ -181,6 +182,35 @@ def test_nonexistent_module_path_errors_with_format_hint():
     assert_error_quality(err, names=[bad, "File not found"],
                          suggests=["CommonModules"],
                          ctx="non-existent module path names the value and the format")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_unwritten_module_of_an_existing_object_points_at_write_module_source():
+    """Catalog.Catalog exists but has no ManagerModule.bsl: the path is right, so the answer says the module
+    was never written and how to create it, echoing the caller's path without a src/ prefix."""
+    path = "Catalogs/Catalog/ManagerModule.bsl"
+    r = call("read_module_source", {"projectName": PROJECT, "modulePath": path})
+    err = assert_error(r, "an existing object's unwritten module")
+    assert_error_quality(err, names=["Module " + path + " has no source file yet"],
+                         suggests=["write_module_source mode=replace"],
+                         ctx="an unwritten module names the create route")
+    assert_not_contains(err, "src/" + path, "the caller's src-relative path is echoed as passed")
+    assert_not_contains(err, "Pass a src/-relative", "a well-formed path gets no format advice")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_misspelled_module_name_of_an_existing_object_gets_the_address_form():
+    """CommonModule.Calc exists, but Modul.bsl is no module of a common module: the answer must not
+    send the caller to create source there; it shows the address form and list_modules."""
+    path = "CommonModules/Calc/Modul.bsl"
+    r = call("read_module_source", {"projectName": PROJECT, "modulePath": path})
+    err = assert_error(r, "a misspelled module of an existing object")
+    assert_error_quality(err, names=["File not found: " + path],
+                         suggests=["Pass a src/-relative module path", "list_modules"],
+                         ctx="a misspelled module name gets the address form")
+    assert_not_contains(err, "has no source file yet", "a wrong file name is not an unwritten module")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 

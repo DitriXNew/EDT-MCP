@@ -167,9 +167,7 @@ public class ReadModuleSourceTool implements IMcpTool
             }
             if (!file.exists())
             {
-                return ToolResult.error("File not found: src/" + modulePath + //$NON-NLS-1$
-                       ". Use format like 'CommonModules/ModuleName/Module.bsl' or " + //$NON-NLS-1$
-                       "'Documents/DocName/ObjectModule.bsl'").toJson(); //$NON-NLS-1$
+                return ToolResult.error(BslModuleFiles.absentModuleFile(file, modulePath)).toJson();
             }
 
             // Canonicalize the display path; the footer uses this same resolved file.

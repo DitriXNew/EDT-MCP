@@ -48,7 +48,7 @@ public final class CreationResult
         info.normReport.addTo(result);
         String created = MetadataTypeUtils.toCanonicalEnglishFqn(info.fqn);
         String message = "Created " + created + templateNote(info.kind, info.props, created) //$NON-NLS-1$
-            + writerNote(info.props);
+            + writerNote(info.props) + moduleNote(info.kind, info.name);
         if (templateFilePath != null)
         {
             result.put("templateFilePath", templateFilePath); //$NON-NLS-1$
@@ -79,6 +79,14 @@ public final class CreationResult
                 result.put(KEY_LOCALE_UNUSED, true);
             }
         }
+    }
+
+    /** A new common module has no Module.bsl yet; empty for any other kind. */
+    static String moduleNote(EClass kind, String name)
+    {
+        return kind == MdClassPackage.Literals.COMMON_MODULE
+            ? ". Its module has no source file yet: create CommonModules/" + name //$NON-NLS-1$
+                + "/Module.bsl with write_module_source mode=replace" : ""; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** Names the properties a subsystem create set by modify_metadata's rules (issue #930); empty when none. */
