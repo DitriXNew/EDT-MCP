@@ -187,14 +187,8 @@ public final class CloneTemplateSet
     private static Member member(Configuration source, MetadataCloneDestination destination, String targetName,
         String fqn)
     {
-        MdObject found = MetadataNodeResolver.resolveAddress(MetadataScope.ofConfiguration(source),
-            MetadataTypeUtils.normalizeFqn(fqn), false);
-        if (!(found instanceof BasicTemplate template) || !(found.eContainer() instanceof MdObject owner)
-            || owner.eContainer() != source)
-        {
-            throw new IllegalArgumentException("Template not found: '" + fqn + "'. List the owner's templates with "
-                + "get_metadata_details; the names are programmatic identifiers, not synonyms.");
-        }
+        BasicTemplate template = sourceTemplate(source, fqn);
+        MdObject owner = (MdObject)template.eContainer();
         String ownerFqn = owner.eClass().getName() + "." + owner.getName();
         String address = ownerFqn + ".Template." + template.getName();
         if (ExtensionServices.isAdopted(template))
@@ -255,6 +249,27 @@ public final class CloneTemplateSet
             throw destination.missing(address, missing);
         }
         return new Member(address, template, targetOwner, ownerFqn, reference);
+    }
+
+    /**
+     * The owned template {@code fqn} addresses in {@code source}. A top object is referenced, not contained, by its
+     * Configuration, so the resolver's node (not {@code eContainer}) says that the owner is a top object.
+     */
+    static BasicTemplate sourceTemplate(Configuration source, String fqn)
+    {
+        String normalized = MetadataTypeUtils.normalizeFqn(fqn);
+        MetadataNodeResolver.MetadataNode node =
+            MetadataNodeResolver.resolveExisting(MetadataScope.ofConfiguration(source), normalized);
+        if (node == null || !(node.object instanceof BasicTemplate template) || !(node.owner instanceof MdObject owner)
+            || template.eContainer() != owner || normalized.split("\\.").length != 4)
+        {
+            String[] parts = normalized.split("\\.");
+            String ownerFqn = parts.length > 1 ? parts[0] + "." + parts[1] : normalized;
+            throw new IllegalArgumentException("Template not found: '" + fqn + "'. List the owner's templates with "
+                + "get_metadata_details on '" + ownerFqn + "'; the names are programmatic identifiers, not "
+                + "synonyms.");
+        }
+        return template;
     }
 
     private static boolean named(MdObject owner, EReference reference, String name)
