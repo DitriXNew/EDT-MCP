@@ -44,7 +44,7 @@ public final class MetadataPathResolver
      */
     public static String resolveFormFilePath(String formPath)
     {
-        if (formPath == null || formPath.isEmpty())
+        if (formPath == null || formPath.isEmpty() || !dottedNames(formPath))
         {
             return null;
         }
@@ -224,7 +224,7 @@ public final class MetadataPathResolver
      */
     public static String resolveTopObjectMdoPath(String fqn)
     {
-        if (fqn == null || fqn.isEmpty() || fqn.endsWith(".")) //$NON-NLS-1$
+        if (fqn == null || fqn.isEmpty() || !dottedNames(fqn))
         {
             return null;
         }
@@ -252,6 +252,19 @@ public final class MetadataPathResolver
             return null;
         }
         return "src/" + dir + "/" + name + "/" + name + ".mdo"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /** Every dot-separated part is one path segment ({@link PathSpelling#isNameSegment}), so no name can climb. */
+    private static boolean dottedNames(String fqn)
+    {
+        for (String part : fqn.split("\\.", -1)) //$NON-NLS-1$
+        {
+            if (!PathSpelling.isNameSegment(part))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

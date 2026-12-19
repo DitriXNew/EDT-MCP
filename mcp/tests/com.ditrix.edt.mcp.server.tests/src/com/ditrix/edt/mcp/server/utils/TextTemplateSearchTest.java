@@ -60,6 +60,10 @@ public class TextTemplateSearchTest
                         return displayPath.substring(displayPath.lastIndexOf('/') + 1);
                     case "getType": //$NON-NLS-1$
                         return IResource.FILE;
+                    case "isLinked": //$NON-NLS-1$
+                        return Boolean.FALSE;
+                    case "getProject": //$NON-NLS-1$
+                        return null;
                     case "getLocation": //$NON-NLS-1$
                         return org.eclipse.core.runtime.Path.fromOSString(disk.toString());
                     case "getProjectRelativePath": //$NON-NLS-1$

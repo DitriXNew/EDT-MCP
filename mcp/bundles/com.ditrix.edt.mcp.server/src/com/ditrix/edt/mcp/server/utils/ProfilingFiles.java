@@ -32,6 +32,11 @@ public final class ProfilingFiles
 
     public static Path absolute(String value, String parameter)
     {
+        String network = value == null ? null : WorkspacePaths.networkPathProblem(value, parameter);
+        if (network != null)
+        {
+            throw new IllegalArgumentException(network);
+        }
         if (value == null || value.isBlank() || !Path.of(value).isAbsolute())
         {
             throw new IllegalArgumentException(parameter + " '" + value + "' must be an absolute path. Supply a full path on the EDT host.");

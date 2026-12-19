@@ -9,18 +9,18 @@ package com.ditrix.edt.mcp.server.utils;
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.SOURCE_FOLDER;
 import static com.ditrix.edt.mcp.server.utils.BslPathLookup.resolveIgnoringCase;
 
-import java.io.File;
-
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
-import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.Path;
 
 public final class BslModuleFiles
 {
+    private static final String MODULE_PATH = "modulePath"; //$NON-NLS-1$
+    private static final String LIST_MODULES_HINT = ". Use list_modules to select a module."; //$NON-NLS-1$
+
     private BslModuleFiles()
     {
     }
@@ -44,43 +44,74 @@ public final class BslModuleFiles
      * segment is matched against real resource names, preferring an exact name over
      * a unique case-insensitive match. Ambiguity and unreadable resource trees are
      * refused before a write can mistake an existing module for a new file.
+     * <p>
+     * The path must be relative ({@link PathSpelling#relativeProblem}): it is refused by its spelling before any
+     * workspace call. The resolved file must lie physically inside the project
+     * ({@link WorkspacePaths#physicallyInside}): a linked folder, or a link or junction leading out of it, is refused.
      *
      * @param project    the EDT project
      * @param modulePath path from the source folder, e.g.
      *                   "CommonModules/MyModule/Module.bsl" (no leading "src/")
-     * @return the resolved IFile (may not exist)
-     * @throws IllegalArgumentException if case-insensitive lookup is ambiguous
+     * @return the resolved IFile (may not exist), or {@code null} without a project
+     * @throws IllegalArgumentException if the path is not a relative module path, the lookup is ambiguous, or the
+     *         file lies outside the project
      * @throws IllegalStateException if the resource tree cannot be read
      */
     public static IFile resolveModuleFile(IProject project, String modulePath)
+    {
+        return resolveModuleFile(project, modulePath, MODULE_PATH);
+    }
+
+    /**
+     * {@link #resolveModuleFile(IProject, String)} for the module named by {@code parameter}, so a refusal names
+     * the argument that carried the path ({@code fromModulePath}, {@code filePath}).
+     */
+    public static IFile resolveModuleFile(IProject project, String modulePath, String parameter)
+    {
+        IFile resolved = resolveByName(project, modulePath, parameter);
+        return resolved == null ? null : requireInsideProject(project, resolved, modulePath, parameter);
+    }
+
+    /**
+     * {@link #resolveModuleFile(IProject, String)} without the physical containment check, for a listing that
+     * builds the path from metadata names and reports only that path: the caller checks the folders it lists
+     * ({@link WorkspacePaths#leavesProject}) instead of resolving every file's real location.
+     */
+    public static IFile resolveModuleFileForListing(IProject project, String modulePath)
+    {
+        return resolveByName(project, modulePath, MODULE_PATH);
+    }
+
+    private static IFile resolveByName(IProject project, String modulePath, String parameter)
     {
         if (modulePath == null || modulePath.isEmpty())
         {
             return null;
         }
-        String problem = modulePathProblem(modulePath, "modulePath"); //$NON-NLS-1$
+        String problem = modulePathProblem(modulePath, parameter);
         if (problem != null)
         {
-            throw Refusals.argument(problem + ": '" + modulePath + "'. Use list_modules to select a module."); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        // Debugger calls may omit the project. A supplied project always scopes the lookup,
-        // including when several projects map the same physical file.
-        if (looksLikeAbsolutePath(modulePath))
-        {
-            IFile[] files = ResourcesPlugin.getWorkspace().getRoot()
-                .findFilesForLocationURI(new File(modulePath).toURI());
-            return moduleInProject(project, files);
+            throw Refusals.argument(problem);
         }
         if (project == null)
         {
             return null;
         }
         IFile inSourceFolder = project.getFile(new Path(SOURCE_FOLDER).append(modulePath));
-        if (inSourceFolder.exists())
+        return inSourceFolder.exists() ? inSourceFolder : resolveAlternative(project, modulePath, inSourceFolder);
+    }
+
+    /** Refuses a resolved file that leaves its project through a linked folder, a link or a junction. */
+    private static IFile requireInsideProject(IProject project, IFile file, String modulePath, String parameter)
+    {
+        if (file != null && !WorkspacePaths.physicallyInside(project, file))
         {
-            return inSourceFolder;
+            throw Refusals.argument(parameter + " '" + PathSpelling.display(modulePath) //$NON-NLS-1$
+                + "' resolves outside project '" + project.getName() //$NON-NLS-1$
+                + "' (through a linked folder, a symbolic link or a junction). Nothing was read or written. " //$NON-NLS-1$
+                + "Use list_modules to select a module of the project."); //$NON-NLS-1$
         }
-        return resolveAlternative(project, modulePath, inSourceFolder);
+        return file;
     }
 
     private static IFile resolveAlternative(IProject project, String modulePath, IFile inSourceFolder)
@@ -135,8 +166,7 @@ public final class BslModuleFiles
     /**
      * Heuristic: a string is treated as an absolute filesystem path if it starts
      * with a slash, a backslash, or matches a Windows drive prefix like {@code C:}.
-     * Used by {@link #resolveModuleFile(IProject, String)} to accept both
-     * src/-relative and absolute module paths.
+     * For locations EDT itself produced; a caller's path is judged by {@link PathSpelling#relativeProblem}.
      *
      * @param s the candidate path
      * @return true if it looks like an absolute path
@@ -184,53 +214,40 @@ public final class BslModuleFiles
      */
     public static IFile resolveReadableFile(IProject project, String modulePath)
     {
-        if (project != null && modulePath != null && !modulePath.contains("..") //$NON-NLS-1$
-            && TextTemplateSearch.isTemplate(modulePath))
+        if (project != null && modulePath != null && TextTemplateSearch.isTemplate(modulePath))
         {
-            return project.getFile(new Path(SOURCE_FOLDER).append(modulePath));
+            String problem = PathSpelling.relativeProblem(modulePath, MODULE_PATH);
+            if (problem != null)
+            {
+                throw Refusals.argument(problem + LIST_MODULES_HINT);
+            }
+            return requireInsideProject(project, project.getFile(new Path(SOURCE_FOLDER).append(modulePath)),
+                modulePath, MODULE_PATH);
         }
         return resolveModuleFile(project, modulePath);
     }
 
-    /** Validate before Eclipse normalizes the path or any workspace lookup runs. */
+    /**
+     * Validates a caller's module path by its spelling, before Eclipse normalizes it or any workspace lookup runs:
+     * a relative path ({@link PathSpelling#relativeProblem}) to a {@code .bsl} file.
+     *
+     * @return the refusal naming the parameter and the value, or {@code null}
+     */
     public static String modulePathProblem(String modulePath, String parameter)
     {
-        if (modulePath.contains("..")) //$NON-NLS-1$
+        String problem = PathSpelling.relativeProblem(modulePath, parameter);
+        if (problem != null)
         {
-            return parameter + " must not contain '..'"; //$NON-NLS-1$
+            return problem + LIST_MODULES_HINT;
         }
         if (!modulePath.toLowerCase(java.util.Locale.ROOT).endsWith(".bsl")) //$NON-NLS-1$
         {
-            return parameter + " accepts only .bsl module files"; //$NON-NLS-1$
+            return parameter + " accepts only .bsl module files: '" + modulePath + "'" + LIST_MODULES_HINT; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return null;
     }
 
-    /** The workspace file at an absolute path in any project; only to name its owner in a refusal. */
-    public static IFile workspaceFileAt(String modulePath)
-    {
-        if (modulePath == null || !looksLikeAbsolutePath(modulePath))
-        {
-            return null;
-        }
-        IFile[] files = ResourcesPlugin.getWorkspace().getRoot()
-            .findFilesForLocationURI(new File(modulePath).toURI());
-        return files.length > 0 ? files[0] : null;
-    }
-
-    static IFile moduleInProject(IProject project, IFile[] files)
-    {
-        for (IFile file : files)
-        {
-            if (project == null || project.equals(file.getProject()))
-            {
-                return file;
-            }
-        }
-        return null;
-    }
-
-    /** Actionable refusal when an absolute path has no workspace resource in the requested project. */
+    /** Actionable refusal when a module path has no file in the requested project. */
     public static String missingModule(String modulePath)
     {
         return "Module '" + modulePath + "' not found in this project. Use list_modules."; //$NON-NLS-1$ //$NON-NLS-2$

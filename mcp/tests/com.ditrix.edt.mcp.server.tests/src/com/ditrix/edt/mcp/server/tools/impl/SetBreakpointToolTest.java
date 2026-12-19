@@ -158,6 +158,9 @@ public class SetBreakpointToolTest
         assertTrue(schema.contains("\"hitCondition\"")); //$NON-NLS-1$
         assertTrue(schema.contains("EQUALS")); //$NON-NLS-1$
         assertTrue(schema.contains("EQUAL_OR_LESS")); //$NON-NLS-1$
+        com.google.gson.JsonArray required = com.google.gson.JsonParser.parseString(schema).getAsJsonObject()
+            .getAsJsonArray("required"); //$NON-NLS-1$
+        assertTrue(String.valueOf(required), required.contains(new com.google.gson.JsonPrimitive("projectName"))); //$NON-NLS-1$
         assertTrue(schema.contains("EQUAL_OR_HIGHER")); //$NON-NLS-1$
         assertTrue(schema.contains("MULTIPLIER")); //$NON-NLS-1$
         assertTrue(schema.contains("8.3.24")); //$NON-NLS-1$
@@ -194,7 +197,7 @@ public class SetBreakpointToolTest
         params.put("module", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("lineNumber", "10"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new SetBreakpointTool().execute(params);
-        assertTrue(result.contains("projectName is required when modulePath is given as an EDT module path")); //$NON-NLS-1$
+        assertTrue(result.contains("projectName is required: modulePath is relative to the project's src folder")); //$NON-NLS-1$
     }
 
     @Test
@@ -206,7 +209,7 @@ public class SetBreakpointToolTest
         params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("lineNumber", "10"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new SetBreakpointTool().execute(params);
-        assertTrue(result.contains("projectName is required when modulePath is given as an EDT module path")); //$NON-NLS-1$
+        assertTrue(result.contains("projectName is required: modulePath is relative to the project's src folder")); //$NON-NLS-1$
     }
 
     @Test

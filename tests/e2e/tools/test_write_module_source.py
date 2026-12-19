@@ -345,6 +345,45 @@ def test_invalid_wait_seconds_is_refused_and_nothing_is_written():
     assert_no_diff("a refused waitSeconds writes nothing")
 
 
+def _own_module_absolute(separator):
+    return os.path.join(PROJECT_DIR, "src", *MODULE.split("/")).replace(os.sep, separator)
+
+
+@e2e_test(tool="write_module_source", kind="write")
+def test_refuses_every_non_relative_address_by_spelling():
+    # Module addresses stay inside the project: modulePath and fromModulePath are relative to src/.
+    # Each form is refused by its spelling, naming the value, and nothing lands on disk.
+    module_forms = [
+        _own_module_absolute("/"),
+        _own_module_absolute("\\"),
+        "C:/no/such/dir/Module.bsl",
+        "/" + MODULE,
+        r"\\192.0.2.1\share\Module.bsl",
+        "//192.0.2.1/share/Module.bsl",
+        r"\\?\C:\no\such\Module.bsl",
+        r"\\.\pipe\e2e.bsl",
+        "file:///" + _own_module_absolute("/"),
+        MODULE + ":e2e_stream.bsl",
+        "CommonModules/../CommonModules/OK/Module.bsl",
+    ]
+    for form in module_forms:
+        r = call("write_module_source", {"projectName": PROJECT, "modulePath": form, "mode": "append",
+                                         "source": "// e2e_probe_address\n"})
+        err = assert_error(r, "modulePath %r is refused" % form)
+        assert_error_quality(err, names=[form, "modulePath"], suggests=["list_modules"],
+                             ctx="the refusal names the value and points to list_modules")
+    for form in (_own_module_absolute("/"), r"\\192.0.2.1\share\Module.bsl", "/" + MODULE):
+        r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "append",
+                                         "fromModulePath": form, "methodNames": ["Demo"]})
+        err = assert_error(r, "fromModulePath %r is refused" % form)
+        assert_error_quality(err, names=[form, "fromModulePath"], suggests=["list_modules"],
+                             ctx="the copy-source refusal names the value and points to list_modules")
+    stray = os.path.join(PROJECT_DIR, "src", "CommonModules", "OK", "Module.bsl:e2e_stream.bsl")
+    if os.path.exists(stray) or os.path.exists(os.path.join(PROJECT_DIR, "src", "e2e_stream.bsl")):
+        raise E2EAssertion("a refused modulePath left a file under src: " + stray)
+    assert_no_diff("refused module addresses write nothing")
+
+
 @e2e_test(tool="write_module_source", kind="write")
 def test_searchreplace_stale_oldsource_errors_and_no_write():
     # Default-ish mode that requires oldSource; against an empty module the marker

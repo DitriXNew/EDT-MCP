@@ -17,11 +17,16 @@ Negative matrix targets the tool's REAL execute() errors (read from the Java):
   - missing modulePath         -> "modulePath is required. Example: ..."
   - non-existent project       -> "Project not found: <name>. Use list_projects ..."
   - non-existent module path   -> "File not found: src/<path>. Use format ..."
+  - not a relative module path -> "modulePath <rule>: '<value>'. Use list_modules ..."
+                                  (absolute, network share, device path, URI, ':',
+                                  '..'), judged by spelling before any filesystem call
 """
+
+import os
 
 from harness import (
     call, assert_ok, assert_error, assert_error_quality,
-    assert_contains, assert_no_diff, e2e_test, PROJECT,
+    assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT, PROJECT_DIR,
 )
 
 # Fixture with real content: the file holds the single token "Error".
@@ -214,10 +219,40 @@ def test_windowed_formatter_contract():
 
 
 @e2e_test(tool="read_module_source", kind="read")
-def test_rejects_non_modules_traversal_and_unmapped_absolute_paths():
-    for path in ("../src/" + ERROR_MODULE, "../.project", "Configuration.mdo",
-                 "/missing-edt-mcp-module/Module.bsl"):
+def test_rejects_non_modules_and_traversal():
+    for path in ("../src/" + ERROR_MODULE, "../.project", "CommonModules/../../.project",
+                 "CommonModules\\..\\..\\.project", "Configuration.mdo"):
         result = call("read_module_source", {"projectName": PROJECT, "modulePath": path})
         error = assert_error(result, path)
-        assert_contains(error, "list_modules", "rejection must offer a valid module lookup")
+        assert_error_quality(error, names=[path, "modulePath"], suggests=["list_modules"],
+                             ctx="a traversal or non-module path is refused naming the value")
     assert_no_diff("rejected reads must leave the fixture unchanged")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_refuses_every_non_relative_address_by_spelling():
+    """Module addresses are relative to the project's src folder only. An absolute path
+    - even to this project's own module -, a network share, a device path, a URI and
+    any ':' are refused before any filesystem or workspace call, naming the value and
+    list_modules, and no module text is returned."""
+    own = os.path.join(PROJECT_DIR, "src", *ERROR_MODULE.split("/"))
+    forms = [
+        own,
+        own.replace("\\", "/"),
+        "/" + ERROR_MODULE,
+        "\\" + ERROR_MODULE.replace("/", "\\"),
+        r"\\192.0.2.1\share\Module.bsl",
+        "//192.0.2.1/share/Module.bsl",
+        r"\\?\C:\no\such\Module.bsl",
+        r"\\.\pipe\e2e.bsl",
+        "file:///" + own.replace("\\", "/"),
+        "X/Y.bsl:" + ERROR_MODULE,
+        ERROR_MODULE + ":stream.bsl",
+    ]
+    for path in forms:
+        result = call("read_module_source", {"projectName": PROJECT, "modulePath": path})
+        error = assert_error(result, path)
+        assert_error_quality(error, names=[path, "modulePath"], suggests=["list_modules"],
+                             ctx="a non-relative module address is refused by its spelling")
+        assert_not_contains(result.text or "", "```bsl", "a refused read must return no module text")
+    assert_no_diff("refused reads must leave the fixture unchanged")

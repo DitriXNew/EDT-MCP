@@ -34,6 +34,7 @@ import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.model.Pragma;
 import com._1c.g5.v8.dt.bsl.model.RegionPreprocessor;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -134,6 +135,12 @@ public class GetModuleStructureTool implements IMcpTool
         if (err != null)
         {
             return err;
+        }
+
+        String addressProblem = BslModuleFiles.modulePathProblem(modulePath, McpKeys.MODULE_PATH);
+        if (addressProblem != null)
+        {
+            return ToolResult.error(addressProblem).toJson();
         }
 
         // Try EMF approach first (on the calling thread; EDT parses BSL off the UI thread)

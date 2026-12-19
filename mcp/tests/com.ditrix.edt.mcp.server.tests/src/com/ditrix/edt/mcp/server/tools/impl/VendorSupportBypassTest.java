@@ -97,38 +97,43 @@ public class VendorSupportBypassTest
         when(file.getProject()).thenReturn(owner);
 
         String error = WriteModuleSourceTool.outsideProjectError(named, file,
-            "D:/ws/SupportedConfiguration/src/CommonModules/Locked/Module.bsl"); //$NON-NLS-1$
+            "CommonModules/Locked/Module.bsl"); //$NON-NLS-1$
 
-        assertNotNull("an absolute path into another project must not be judged as the named one", error); //$NON-NLS-1$
+        assertNotNull("a file of another project must not be judged as the named one", error); //$NON-NLS-1$
         assertTrue(error, error.contains("is a file of project 'SupportedConfiguration', not of 'ExternalObjects'")); //$NON-NLS-1$
         assertTrue(error, error.contains("Nothing was changed")); //$NON-NLS-1$
         assertTrue(error, error.contains("\"success\":false")); //$NON-NLS-1$
     }
 
     @Test
-    public void testAbsolutePathOfAnotherProjectNamesItsOwnerWhenTheScopedLookupMisses() throws Exception
+    public void testAbsolutePathOfAnotherProjectIsRefusedBySpelling() throws Exception
     {
         try (var own = com.ditrix.edt.mcp.server.utils.SearchFixtureProject.create();
             var other = com.ditrix.edt.mcp.server.utils.SearchFixtureProject.create())
         {
             String foreign = other.file("src/CommonModules/Locked/Module.bsl", "// vendor\n") //$NON-NLS-1$ //$NON-NLS-2$
                 .getLocation().toOSString();
-
-            String error = WriteModuleSourceTool.outsideProjectError(own.project(), null, foreign);
-
-            assertNotNull(error);
-            assertTrue(error, error.contains("is a file of project '" + other.name() + "', not of '" + own.name() + "'")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            assertTrue(error, error.contains("Nothing was changed")); //$NON-NLS-1$
+            try
+            {
+                com.ditrix.edt.mcp.server.utils.BslModuleFiles.resolveModuleFile(own.project(), foreign);
+                org.junit.Assert.fail("an absolute path must not resolve: " + foreign); //$NON-NLS-1$
+            }
+            catch (IllegalArgumentException expected)
+            {
+                String error = com.ditrix.edt.mcp.server.utils.Refusals.messageOf(expected);
+                assertTrue(error, error.contains("'" + foreign + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(error, error.contains("must be relative")); //$NON-NLS-1$
+            }
         }
     }
 
     @Test
     public void testModulePathResolvingToNoFileIsAnErrorNotACrash()
     {
-        String error = WriteModuleSourceTool.outsideProjectError(project("Cfg"), null, "C:/nowhere/Module.bsl"); //$NON-NLS-1$
+        String error = WriteModuleSourceTool.outsideProjectError(project("Cfg"), null, "CommonModules/Nowhere/Module.bsl"); //$NON-NLS-1$
 
         assertNotNull(error);
-        assertTrue(error, error.contains("File not found: C:/nowhere/Module.bsl")); //$NON-NLS-1$
+        assertTrue(error, error.contains("File not found: CommonModules/Nowhere/Module.bsl")); //$NON-NLS-1$
     }
 
     // ==================== modify_metadata: the XDTO namespace cascade ====================

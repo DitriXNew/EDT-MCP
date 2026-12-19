@@ -139,6 +139,7 @@ public final class ResourceTextSearch implements IResourceVisitor
     private int totalMatches;
     private int totalMatchedFiles;
     private int skippedFiles;
+    private int outsideProject;
     private int collectedMatches;
     private boolean interrupted;
     private int filesOfExtension;
@@ -342,6 +343,11 @@ public final class ResourceTextSearch implements IResourceVisitor
 
         if (resource.getType() != IResource.FILE)
         {
+            if (WorkspacePaths.leavesProject(resource))
+            {
+                skipOutside(displayPath(resource));
+                return false;
+            }
             return true; // Continue visiting children
         }
 
@@ -385,8 +391,32 @@ public final class ResourceTextSearch implements IResourceVisitor
         return false;
     }
 
+    /** A folder or file that leads outside the project is not searched, and is counted apart from read failures. */
+    private void skipOutside(String displayPath)
+    {
+        Log.warning("Search did not enter " + displayPath + ": " + WorkspacePaths.LEAVES_PROJECT); //$NON-NLS-1$ //$NON-NLS-2$
+        outsideProject++;
+    }
+
+    /** Thrown on the pool side for a file that leads outside the project. */
+    private static final class OutsideProject
+        extends IOException
+    {
+        private static final long serialVersionUID = 1L;
+
+        OutsideProject()
+        {
+            super(WorkspacePaths.LEAVES_PROJECT);
+        }
+    }
+
     private void skip(String displayPath, Exception e)
     {
+        if (e instanceof OutsideProject)
+        {
+            skipOutside(displayPath);
+            return;
+        }
         Log.warning("Failed to search in file: " + displayPath + " - " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
         skippedFiles++;
     }
@@ -397,6 +427,10 @@ public final class ResourceTextSearch implements IResourceVisitor
         List<String> lines;
         try
         {
+            if (WorkspacePaths.leavesProject(candidate.file()))
+            {
+                throw new OutsideProject();
+            }
             lines = lineReader.read(candidate.file());
         }
         catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
@@ -490,6 +524,10 @@ public final class ResourceTextSearch implements IResourceVisitor
 
     private void searchTemplate(IFile file, String displayPath) throws IOException
     {
+        if (WorkspacePaths.leavesProject(file))
+        {
+            throw new OutsideProject();
+        }
         List<String> lines = textTemplates.read(file);
         if (lines == null)
         {
@@ -557,6 +595,12 @@ public final class ResourceTextSearch implements IResourceVisitor
         return skippedFiles;
     }
 
+    /** @return the folders and files not searched because they lead outside the project */
+    public int getOutsideProjectEntries()
+    {
+        return outsideProject;
+    }
+
     /** @return whether the walk stopped on an interrupted thread */
     public boolean wasInterrupted()
     {
@@ -566,7 +610,7 @@ public final class ResourceTextSearch implements IResourceVisitor
     /** @return {@code true} when every candidate file was read and the walk was not interrupted */
     public boolean isComplete()
     {
-        return !interrupted && skippedFiles == 0 && (textTemplates == null || textTemplates.isComplete());
+        return !interrupted && skippedFiles == 0 && outsideProject == 0 && (textTemplates == null || textTemplates.isComplete());
     }
 
     /** @return the opt-in template budget/status, or null for the legacy scan */

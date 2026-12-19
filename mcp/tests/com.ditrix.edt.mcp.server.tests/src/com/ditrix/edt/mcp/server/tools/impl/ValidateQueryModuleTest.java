@@ -80,8 +80,9 @@ public class ValidateQueryModuleTest
     public void moduleReadUsesStoredFileContents()
         throws Exception
     {
-        IProject project = mock(IProject.class);
-        IFile file = mock(IFile.class);
+        IProject project = com.ditrix.edt.mcp.server.utils.MockLocations.stub(mock(IProject.class), "/P"); //$NON-NLS-1$
+        IFile file = com.ditrix.edt.mcp.server.utils.MockLocations.stub(mock(IFile.class),
+            "/P/src/CommonModules/Saved/Module.bsl"); //$NON-NLS-1$
         when(project.getFile(any(org.eclipse.core.runtime.IPath.class))).thenReturn(file);
         when(file.exists()).thenReturn(true);
         when(file.getCharset()).thenReturn("UTF-8");

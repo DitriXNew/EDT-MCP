@@ -639,9 +639,8 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     /**
-     * Refuses a module path that resolves to no file, or to a file of another project: an
-     * absolute path resolves across the whole workspace, so without this check the write -
-     * and its vendor-support guard - would judge the named project while changing another.
+     * Refuses a module path that resolves to no file, or to a file of another project, so the write - and its
+     * vendor-support guard - never judge the named project while changing another.
      *
      * @param project the named project
      * @param file the resolved module file, may be {@code null}
@@ -660,11 +659,6 @@ public class WriteModuleSourceTool implements IMcpTool
      */
     private static String outsideProjectError(IProject project, IFile file, String modulePath, String parameter)
     {
-        if (file == null)
-        {
-            // A project-scoped lookup misses another project's file; name its owner instead of "not found".
-            file = BslModuleFiles.workspaceFileAt(modulePath);
-        }
         if (file == null)
         {
             return ToolResult.error("File not found: " + modulePath //$NON-NLS-1$
@@ -743,7 +737,7 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "' already exists. Nothing was written. Copy into it with mode=append, insertBefore or " //$NON-NLS-1$
                 + "insertAfter.").toJson(); //$NON-NLS-1$
         }
-        IFile source = BslModuleFiles.resolveModuleFile(project, from);
+        IFile source = BslModuleFiles.resolveModuleFile(project, from, FROM_MODULE_PATH);
         String outside = outsideProjectError(project, source, from, FROM_MODULE_PATH);
         if (outside != null)
         {

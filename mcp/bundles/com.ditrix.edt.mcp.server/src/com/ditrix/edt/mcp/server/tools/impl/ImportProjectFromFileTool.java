@@ -224,6 +224,11 @@ public class ImportProjectFromFileTool implements IMcpTool
                 DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         }
 
+        String network = WorkspacePaths.networkPathProblem(filePathText, KEY_FILE_PATH);
+        if (network != null)
+        {
+            return ToolResult.error(network).toJson();
+        }
         Path file;
         try
         {

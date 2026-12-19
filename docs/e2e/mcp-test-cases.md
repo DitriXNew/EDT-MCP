@@ -382,7 +382,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 
 ### set_breakpoint
 - **Type:** write (marker; reversible) · **Runnable on IRP:** full
-- **Cases:** `{projectName:"IRP", module:"CommonModules/AccountingClientServer/Module.bsl", lineNumber:3}`; absolute path; bad line → error.
+- **Cases:** `{projectName:"IRP", module:"CommonModules/AccountingClientServer/Module.bsl", lineNumber:3}`; absolute or network path → refused by spelling; bad line → error.
 - **Assert:** `success:true`, returns numeric `breakpointId`, `resolvedFile` under `/IRP/src/…`.
 - **Validated 2026‑06‑01:** PASS — breakpointId 1793.
 

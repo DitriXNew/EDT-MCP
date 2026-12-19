@@ -316,11 +316,10 @@ public final class InputSchemaCompactor
         // and structure - and cannot tell that the signatures were dropped rather than
         // absent. includeComments=true does not bring them back.
         keep.put("get_module_structure", asSet(RESPONSE_FORMAT)); //$NON-NLS-1$
-        // A CONDITIONAL requirement the schema cannot state: with the advertised
-        // EDT-relative modulePath ('CommonModules/Foo/Module.bsl') the call is rejected
-        // unless projectName is also given. Compacted, projectName reads as independently
-        // optional, so the most typical call shape fails before setting anything.
+        // modulePath is relative to the project's src folder, so a breakpoint by
+        // coordinates is refused without projectName; remove_breakpoint cannot mark it required.
         keep.put("set_breakpoint", asSet(McpKeys.PROJECT_NAME)); //$NON-NLS-1$
+        keep.put("remove_breakpoint", asSet(McpKeys.PROJECT_NAME)); //$NON-NLS-1$
         keepProjectAndMetadataParameters(keep);
         return Collections.unmodifiableMap(keep);
     }

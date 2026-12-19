@@ -125,7 +125,7 @@ In the settings UI some tools have configurable limit defaults (applied when the
 
 | Tool | Purpose |
 |---|---|
-| `set_breakpoint` | Set a BSL line breakpoint (EDT module path or absolute path + line) |
+| `set_breakpoint` | Set a BSL line breakpoint (projectName + module path from `src/` + line) |
 | `remove_breakpoint` | Remove by id or by project+module+line |
 | `list_breakpoints` | Active breakpoints, optionally filtered by project |
 | `wait_for_break` | Blocking wait for suspend (e.g. breakpoint hit) |

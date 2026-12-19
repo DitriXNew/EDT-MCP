@@ -45,6 +45,8 @@ final class GitOptions
         // diff-operand guard cannot see these - the path is an option VALUE, not an operand.
         "--contents", "--file", "--template", "--pathspec-from-file", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         "--ignore-revs-file", "--exclude-from", //$NON-NLS-1$ //$NON-NLS-2$
+        // 'diff/log/show --orderfile=<file>' reads that file; the short '-O<file>' stays, checked for containment.
+        "--orderfile", //$NON-NLS-1$
         // A merge strategy is a PROGRAM: git runs 'git-<strategy>' from PATH, so '-s pwn' is an
         // arbitrary-program option in the same class as --upload-pack. The default strategy needs no
         // flag, so refusing the option costs nothing here. ('-X'/--strategy-option only configures

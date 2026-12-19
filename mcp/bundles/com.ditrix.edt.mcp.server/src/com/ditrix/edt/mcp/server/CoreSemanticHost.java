@@ -8,6 +8,7 @@ import java.util.function.BiFunction;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.ProjectScope;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -18,6 +19,7 @@ import org.osgi.util.tracker.ServiceTracker;
 import com.ditrix.edt.mcp.server.execution.InFlightToolCalls;
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
+import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
@@ -42,6 +44,7 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
 import com.ditrix.edt.mcp.server.utils.SemanticJobs;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 
 /** Owns the optional service connection and its registrations for one core lifetime. */
 final class CoreSemanticHost implements SemanticHost, AutoCloseable
@@ -172,6 +175,11 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
         }
         try {
             src.accept(resource -> {
+                if (resource.getType() != IResource.FILE ? WorkspacePaths.leavesProject(resource) : resource.isLinked()) {
+                    // Source outside the project never reaches the index or an embedding provider.
+                    Log.warning("Semantic index skipped '" + resource.getFullPath() + "': " + WorkspacePaths.LEAVES_PROJECT);
+                    return false;
+                }
                 if (resource instanceof IFile file && "bsl".equalsIgnoreCase(file.getFileExtension())) {
                     paths.add(file.getProjectRelativePath().removeFirstSegments(1).toPortableString());
                 }
@@ -193,8 +201,11 @@ final class CoreSemanticHost implements SemanticHost, AutoCloseable
     @Override public ModuleFingerprint moduleFingerprint(String projectName, String modulePath)
     {
         ensureOpen();
-        var file = BslModuleFiles.resolveModuleFile(project(projectName), modulePath);
+        // Only a hash leaves this method, and enumerateModules skipped folders outside the project; the module text
+        // itself is loaded through loadModule, which checks its real location.
+        var file = BslModuleFiles.resolveModuleFileForListing(project(projectName), modulePath);
         if (file == null || !file.exists()) { throw new IllegalStateException("Saved module disappeared: " + modulePath); }
+        if (WorkspacePaths.leavesProject(file)) { throw new IllegalStateException("Saved module " + modulePath + ": " + WorkspacePaths.LEAVES_PROJECT); }
         try (var in = file.getContents()) {
             byte[] bytes = in.readAllBytes();
             String source = new String(bytes, java.nio.charset.Charset.forName(file.getCharset()));

@@ -378,8 +378,8 @@ public class BslModulePathCaseTest
     /** An explicitly case-sensitive Eclipse tree, independent of the host filesystem. */
     private static final class Tree
     {
-        final IProject project = mock(IProject.class);
-        final IFile missing = mock(IFile.class);
+        final IProject project = MockLocations.stub(mock(IProject.class));
+        final IFile missing = MockLocations.stub(mock(IFile.class), "/CaseFixture/src/Missing/Module.bsl"); //$NON-NLS-1$
         final Map<String, IFolder> folders = new HashMap<>();
         final Map<IContainer, List<IResource>> children = new HashMap<>();
 
@@ -400,7 +400,7 @@ public class BslModulePathCaseTest
         IFolder folder(IContainer parent, String name) throws Exception
         {
             IPath fullPath = parent.getFullPath().append(name);
-            IFolder folder = mock(IFolder.class);
+            IFolder folder = MockLocations.stub(mock(IFolder.class));
             when(folder.getName()).thenReturn(name);
             when(folder.getType()).thenReturn(IResource.FOLDER);
             when(folder.exists()).thenReturn(true);
@@ -424,7 +424,7 @@ public class BslModulePathCaseTest
             }
             String name = segments[segments.length - 1];
             IPath fullPath = parent.getFullPath().append(name);
-            IFile file = mock(IFile.class);
+            IFile file = MockLocations.stub(mock(IFile.class));
             when(file.getName()).thenReturn(name);
             when(file.getType()).thenReturn(IResource.FILE);
             when(file.exists()).thenReturn(true);

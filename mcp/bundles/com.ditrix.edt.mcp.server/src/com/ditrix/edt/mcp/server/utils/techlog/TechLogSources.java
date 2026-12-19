@@ -3,13 +3,18 @@
 package com.ditrix.edt.mcp.server.utils.techlog;
 
 import java.io.IOException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.zip.ZipFile;
 
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.utils.techlog.TechLogReader.Capture;
 import com.ditrix.edt.mcp.server.utils.techlog.TechLogReader.Source;
 
@@ -41,24 +46,42 @@ final class TechLogSources
         return result;
     }
 
+    /** A folder link or junction leading outside the walked directory is skipped (Java walks junctions). */
     private static List<Path> discover(Path path, long deadline) throws IOException
     {
-        try (var walk = Files.walk(path))
+        Path realRoot = path.toRealPath();
+        List<Path> found = new ArrayList<>();
+        List<Path> skipped = new ArrayList<>();
+        Files.walkFileTree(path, new SimpleFileVisitor<Path>()
         {
-            List<Path> found = new ArrayList<>();
-            var iterator = walk.iterator();
-            while (iterator.hasNext())
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attributes) throws IOException
             {
                 checkDiscovery(path, deadline, found.size());
-                Path entry = iterator.next();
-                if (Files.isSymbolicLink(entry) && isLog(entry))
-                    throw new IOException("Linked log entries are not supported. Pass a regular file or directory.");
-                if (Files.isRegularFile(entry, java.nio.file.LinkOption.NOFOLLOW_LINKS) && isLog(entry))
-                    found.add(entry);
+                if (!dir.equals(path) && WorkspacePaths.leavesRoot(dir, attributes, realRoot))
+                {
+                    skipped.add(dir);
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                return FileVisitResult.CONTINUE;
             }
-            found.sort(Comparator.naturalOrder());
-            return found;
-        }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException
+            {
+                checkDiscovery(path, deadline, found.size());
+                if (attributes.isSymbolicLink() && isLog(file))
+                    throw new IOException("Linked log entries are not supported. Pass a regular file or directory.");
+                if (attributes.isRegularFile() && isLog(file))
+                    found.add(file);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        if (!skipped.isEmpty())
+            Log.warning("Tech log discovery under '" + path + "' skipped " + skipped.size()
+                + " folder(s) leading outside it through a link or junction, first '" + skipped.get(0) + "'.");
+        found.sort(Comparator.naturalOrder());
+        return found;
     }
 
     static void checkDiscovery(Path path, long deadline, int found) throws IOException

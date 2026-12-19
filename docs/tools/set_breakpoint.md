@@ -5,8 +5,8 @@ Pause BSL execution at a selected source line during debugging, optionally only 
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
-| projectName | — | string | EDT project name (required when modulePath is module-relative) |
-| modulePath | — | string | Module identifier — EDT module path (CommonModules/Foo/Module.bsl) or absolute file path (required) |
+| projectName | yes | string | EDT project name |
+| modulePath | — | string | Module path from src/, e.g. CommonModules/Foo/Module.bsl (required) |
 | module | — | string | Legacy alias for modulePath (deprecated) |
 | lineNumber | yes | integer | 1-based line number (required) |
 | condition | — | string | BSL boolean expression evaluated at the line; omit or pass an empty string to clear it |
@@ -21,8 +21,8 @@ Creates or updates a line breakpoint on a BSL module so the 1C application suspe
 - Setting up a debug session before `launch` (or before attaching to a running infobase).
 
 ## Parameter details
-- `modulePath` (required) - the module identifier: either an EDT module path like `CommonModules/Foo/Module.bsl` or an absolute filesystem path to a `.bsl` file. (`module` is a deprecated alias.)
-- `projectName` - required **when `modulePath` is an EDT module path** (to resolve it); not needed for an absolute path.
+- `modulePath` (required) - the `.bsl` path relative to the project's `src/` folder, e.g. `CommonModules/Foo/Module.bsl` (from `list_modules`); an absolute path, a network share or a `..` segment is refused. (`module` is a deprecated alias.)
+- `projectName` (required) - the project the module belongs to.
 - `lineNumber` (required) - 1-based line to break on.
 - `condition` - BSL boolean expression evaluated at the line; omit or pass an empty string to clear it.
 - `hitCount` - Positive hit count; omit or pass 0 to clear it. EDT transmits hit counts only to 1C:Enterprise 8.3.24 or newer.
@@ -37,7 +37,7 @@ JSON: `action` (`created` or `updated`), `breakpointId` (the Eclipse marker id -
 - Conditions are sent on every EDT debug model. Hit count and hit condition are sent only when the connected 1C:Enterprise runtime is 8.3.24 or newer. EDT chooses the runtime debug model when the session attaches, so `set_breakpoint` cannot know at creation time whether an older runtime will ignore the hit-count rule.
 - Calling the tool again for the same file and line updates the existing breakpoint instead of creating a duplicate; the result returns `action: "updated"`. Omitting `condition` and `hitCount` clears both settings.
 - Requires a debug session to be useful: pair with `launch` (or an Attach config), then `wait_for_break`. Inspect with `get_variables` / `evaluate_expression`, move with `step`, continue with `resume`.
-- The tool waits up to 45 seconds for the resolved module project context and its model. This applies to both relative and absolute paths. If the project is still unavailable, the tool returns an error before changing any breakpoints.
+- The tool waits up to 45 seconds for the module's project context and its model. If the project is still unavailable, the tool returns an error before changing any breakpoints.
 - Remove it with `remove_breakpoint` (by `breakpointId`, or by the same coordinates); list active ones with `list_breakpoints`.
 
 When an upgraded workspace holds legacy DUPLICATE breakpoints at the requested line, the same settings are REQUESTED for all of them and `reconciledBreakpoints` says how many. They do not always end up identical: a marker-only member takes no condition and no hit count, so a line holding one beside a native breakpoint answers `degraded: true` with `conditionApplied`/`hitCountApplied` false for the SET, and the warning says how many of them are native. `breakpointIds` then lists every reconciled marker: removing the singular `breakpointId` takes only ONE of them and leaves the others live, so clean up by passing each id in `breakpointIds` to `remove_breakpoint`. Do not clean up by COORDINATE: that removal takes the first line breakpoint it finds at the position and does not check the debug model, so where another Eclipse model has one on the same file and line it can take that one instead.

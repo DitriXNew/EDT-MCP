@@ -173,9 +173,48 @@ def test_dangerous_option_is_refused():
     assert_no_diff("a refused command must not touch the project on disk")
 
 
+@e2e_test(tool="git", kind="read")
+def test_network_share_operand_is_refused_by_spelling():
+    """A pathspec stays inside the repository: a network-share operand is refused by its spelling,
+    before git runs."""
+    _requires_enabled_git()
+
+    for operand in (r"\\192.0.2.1\share\x", "//192.0.2.1/share/x"):
+        err = assert_error(call("git", {"projectName": PROJECT, "command": "diff -- " + operand}),
+                           "network-share operand %r" % operand)
+        assert_error_quality(err, names=[operand, "outside the repository"],
+                             suggests=["inside the project"],
+                             ctx="the refusal must quote the operand and say where paths must point")
+
+    assert_no_diff("a refused command must not touch the project on disk")
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # HAPPY PATH (attended, READ-ONLY commands only — see module docstring)
 # ──────────────────────────────────────────────────────────────────────────────
+
+@e2e_test(tool="git", kind="read")
+def test_a_value_starting_with_slashes_is_passed_attached_to_its_option():
+    """A BSL comment searched with 'log -S' starts with '//'. As a separate token it is refused like a
+    network-share operand, and the refusal shows the attached spelling; attached, git runs it."""
+    _requires_enabled_git()
+
+    err = assert_error(call("git", {"projectName": PROJECT, "command": 'log -S "// e2e_absent_marker"'}),
+                       "a separate '//' value after -S")
+    assert_error_quality(err, names=["// e2e_absent_marker", "outside the repository"],
+                         suggests=["-S// e2e_absent_marker"],
+                         ctx="the refusal must show how to pass the value attached")
+
+    r = call("git", {"projectName": PROJECT, "command": 'log --oneline "-S// e2e_absent_marker"'})
+    assert_ok(r, "the attached -S value runs")
+    data = r.structured or {}
+    if data.get("exitCode") != 0:
+        raise AssertionError("an attached pickaxe search must exit 0, got %r" % data.get("exitCode"))
+    if "-S// e2e_absent_marker" not in (data.get("command") or ""):
+        raise AssertionError("git must receive the value attached to -S, got %r" % data.get("command"))
+
+    assert_no_diff("a log search must not touch the project on disk")
+
 
 @e2e_test(tool="git", kind="read")
 def test_status_runs_and_reports_the_real_exit_code():

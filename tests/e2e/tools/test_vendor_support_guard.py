@@ -294,14 +294,14 @@ def test_vendor_module_write_refused_for_a_locked_owner():
 
 @e2e_test(tool="write_module_source", kind="write")
 def test_vendor_module_write_through_another_projects_name_refused():
-    """An absolute modulePath of another project is refused under the named project: the refusal
-    names the owning project and the locked module is never written."""
+    """modulePath is relative to the named project's src folder: another project's absolute path is
+    refused by its spelling under the named project, and the locked module is never written."""
     before = _start()
     target = os.path.join(SUPPORTED_DIR, "src", "CommonModules", "Locked", "Module.bsl")
     r = call("write_module_source", {"projectName": PROJECT, "modulePath": target, "mode": "replace",
                                      "source": "// e2e vendor\n", "overwrite": True})
     err = assert_error(r, "write a locked module under another project's name")
-    assert_error_quality(err, names=[SUPPORTED_PROJECT, PROJECT], suggests=["Nothing was changed"],
+    assert_error_quality(err, names=[target, "modulePath", "relative"], suggests=["list_modules"],
                          ctx="a module of another project")
     _assert_byte_identical(before, "a module write under another project's name")
     assert_no_diff("the named project is not touched either")

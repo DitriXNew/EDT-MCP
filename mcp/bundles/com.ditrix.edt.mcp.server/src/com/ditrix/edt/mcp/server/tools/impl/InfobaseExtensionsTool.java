@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -171,6 +172,11 @@ public class InfobaseExtensionsTool implements IMcpTool
             String action = JsonUtils.extractStringArgument(params, McpKeys.ACTION);
             action = action == null ? "list" : action;
             String file = JsonUtils.extractStringArgument(params, "cfePath");
+            String network = file == null ? null : WorkspacePaths.networkPathProblem(file, "cfePath");
+            if (network != null)
+            {
+                return ToolResult.error(network).toJson();
+            }
             Request request = new Request(action, JsonUtils.extractStringArgument(params, EXTENSION_NAME),
                 file == null ? null : Path.of(file),
                 params.containsKey(SAFE_MODE) ? JsonUtils.extractBooleanArgument(params, SAFE_MODE, true) : null,

@@ -1743,6 +1743,9 @@ public class TemplateContentSupportTest
             when(file.getCharset()).thenReturn(charset.name());
             when(file.getFullPath()).thenReturn(new Path(
                 "/Test/src/DataProcessors/Owner/Templates/Contract/Template.txt"));
+            IProject owner = MockLocations.stub(mock(IProject.class), "/Test");
+            when(file.getProject()).thenReturn(owner);
+            MockLocations.stub(file, "/Test/src/DataProcessors/Owner/Templates/Contract/Template.txt");
             when(file.getWorkspace()).thenReturn(workspace);
             IResourceRuleFactory rules = mock(IResourceRuleFactory.class);
             when(workspace.getRuleFactory()).thenReturn(rules);

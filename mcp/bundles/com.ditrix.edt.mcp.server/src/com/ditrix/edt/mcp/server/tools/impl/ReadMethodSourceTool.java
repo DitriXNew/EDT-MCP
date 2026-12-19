@@ -192,6 +192,12 @@ public class ReadMethodSourceTool implements IMcpTool
         String methodName = JsonUtils.extractStringArgument(params, KEY_METHOD_NAME);
         List<String> names = multi ? requestedNames(methodName, listed) : List.of(methodName);
 
+        String addressProblem = BslModuleFiles.modulePathProblem(modulePath, McpKeys.MODULE_PATH);
+        if (addressProblem != null)
+        {
+            return ToolResult.error(addressProblem).toJson();
+        }
+
         // Try EMF approach first (on the calling thread; EDT parses BSL off the UI thread)
         AtomicReference<String> resultRef = new AtomicReference<>();
 
