@@ -115,6 +115,15 @@ public final class BackgroundJobPolling
         return result == null ? latest : result.getSnapshot();
     }
 
+    /**
+     * The wait of a call that either started its job or attached to an equivalent running one: only the call
+     * that started it cancels it on a client cancellation ({@link #await}); an attached call {@link #poll}s.
+     */
+    public static JobSnapshot await(BackgroundJobs jobs, String jobId, int waitSeconds, boolean startedByThisCall)
+    {
+        return startedByThisCall ? await(jobs, jobId, waitSeconds) : poll(jobs, jobId, waitSeconds);
+    }
+
     /** Waits for a job the client already holds (get_job_status): a cancellation of this call leaves it alone. */
     public static JobSnapshot poll(BackgroundJobs jobs, String jobId, int waitSeconds)
     {

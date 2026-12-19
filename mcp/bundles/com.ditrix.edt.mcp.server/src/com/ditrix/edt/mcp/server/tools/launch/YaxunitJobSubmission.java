@@ -77,6 +77,7 @@ final class YaxunitJobSubmission
         YaxunitJobCancellation cancellation, NamedJobWork work)
     {
         JobSnapshot started;
+        boolean startedHere = false;
         try
         {
             synchronized (RUN_JOBS_LOCK)
@@ -95,6 +96,7 @@ final class YaxunitJobSubmission
                             return work.run(jobId.get(), progress);
                         });
                     SUBMISSION_JOBS.put(submissionKey, started.getId());
+                    startedHere = true;
                     jobId.set(started.getId());
                     jobIdReady.countDown();
                 }
@@ -108,7 +110,8 @@ final class YaxunitJobSubmission
                 + "get_job_status and retry, or restart EDT if the bundle is stopping.").toJson(); //$NON-NLS-1$
         }
 
-        JobSnapshot latest = BackgroundJobPolling.await(jobs, started.getId(), waitSeconds);
+        // A call attached to an equivalent run must not cancel that run's job when it is cancelled.
+        JobSnapshot latest = BackgroundJobPolling.await(jobs, started.getId(), waitSeconds, startedHere);
         if (latest == null)
         {
             return ToolResult.error("The YAXUnit background job '" + started.getId() //$NON-NLS-1$
