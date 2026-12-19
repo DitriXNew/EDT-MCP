@@ -57,7 +57,7 @@ public final class MergeRulesPaths
      * @throws IOException when a link cannot be read, or the chain rings or runs past
      *             {@link #MAX_SYMLINK_HOPS}
      */
-    static Path followSymbolicLink(Path file) throws IOException
+    public static Path followSymbolicLink(Path file) throws IOException
     {
         if (!Files.isSymbolicLink(file))
         {

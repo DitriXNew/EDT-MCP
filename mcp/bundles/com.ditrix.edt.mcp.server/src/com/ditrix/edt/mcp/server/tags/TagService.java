@@ -24,6 +24,7 @@ import com.ditrix.edt.mcp.server.host.PluginState;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.tags.model.Tag;
 import com.ditrix.edt.mcp.server.tags.model.TagStorage;
+import com.ditrix.edt.mcp.server.utils.yaml.AbstractProjectYamlStore;
 
 /**
  * Service for managing metadata object tags.
@@ -118,14 +119,14 @@ public class TagService implements IResourceChangeListener {
     }
 
     /**
-     * The tag storage as the file is on disk now, re-read when it changed outside the workspace; for
-     * rare readers such as the MCP tools.
+     * The tag storage as the file is on disk now, together with whether that same read could not parse
+     * it; for the MCP read tools, which report both.
      *
      * @param project the project
-     * @return the tag storage, never null
+     * @return the detached storage and its parse status, never null
      */
-    public TagStorage getCurrentTagStorage(IProject project) {
-        return store.currentSnapshot(project);
+    public AbstractProjectYamlStore.Current<TagStorage> getCurrentTags(IProject project) {
+        return store.currentRead(project);
     }
 
     /**

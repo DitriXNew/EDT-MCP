@@ -408,18 +408,108 @@ public class ProjectYamlStoreTest {
 
     /** #1375: the MCP read tools see the file as it is on disk now; the cached snapshot does not re-read. */
     @Test
-    public void currentSnapshotReadsAFileChangedOutsideTheWorkspace() throws Exception {
+    public void currentReadSeesAFileChangedOutsideTheWorkspaceWithItsParseStatus() throws Exception {
         TagService service = TagService.getInstance();
-        assertTrue(service.getCurrentTagStorage(project).getTags().isEmpty());
+        var empty = service.getCurrentTags(project);
+        assertTrue(empty.storage().getTags().isEmpty());
+        assertFalse(empty.unparseable());
         Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
         Files.writeString(path, "tags:\n- name: Pulled\n", StandardCharsets.UTF_8);
-        assertNotNull(service.getCurrentTagStorage(project).getTagByName("Pulled"));
+        var pulled = service.getCurrentTags(project);
+        assertNotNull(pulled.storage().getTagByName("Pulled"));
+        assertFalse(pulled.unparseable());
+        // A delta invalidating the cache between two reads cannot split a storage from its status: both
+        // come from one read under one lock, in either direction of the change.
+        assertFalse(tags.currentRead(project).unparseable());
         Files.writeString(path, CONFLICTED_TAGS, StandardCharsets.UTF_8);
-        assertTrue(service.getCurrentTagStorage(project).getTags().isEmpty());
-        assertTrue(service.isTagFileUnparseable(project));
+        tags.invalidate(project);
+        var conflicted = tags.currentRead(project);
+        assertTrue(conflicted.storage().getTags().isEmpty());
+        assertTrue(conflicted.unparseable());
+        assertTrue(service.getCurrentTags(project).unparseable());
+        Files.writeString(path, "tags:\n- name: Fixed\n", StandardCharsets.UTF_8);
+        tags.invalidate(project);
+        var fixed = tags.currentRead(project);
+        assertNotNull(fixed.storage().getTagByName("Fixed"));
+        assertFalse(fixed.unparseable());
+        assertNotNull(service.getCurrentTags(project).storage().getTagByName("Fixed"));
         Files.delete(path);
-        assertTrue(service.getCurrentTagStorage(project).getTags().isEmpty());
-        assertFalse(service.isTagFileUnparseable(project));
+        var gone = service.getCurrentTags(project);
+        assertTrue(gone.storage().getTags().isEmpty());
+        assertFalse(gone.unparseable());
+    }
+
+    /**
+     * Codex P1 on #1397: a second writer (another EDT on the same project) cannot slip in between the first
+     * writer's freshness check and its final move; it is refused instead of being overwritten silently.
+     */
+    @Test
+    public void secondWriterIsRefusedWhileTheFirstHoldsTheFile() throws Exception {
+        TagYamlStore first = new TagYamlStore();
+        TagYamlStore second = new TagYamlStore();
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Boolean> firstEdit = executor.submit(() -> first.update(project, storage -> {
+                inside.countDown();
+                try {
+                    assertTrue(release.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                return storage.addTag(new Tag("First"));
+            }, Boolean.TRUE::equals));
+            assertTrue(inside.await(5, TimeUnit.SECONDS));
+            assertFalse("the second writer is refused, not lost",
+                second.update(project, storage -> storage.addTag(new Tag("Second")), Boolean.TRUE::equals));
+            release.countDown();
+            assertTrue(firstEdit.get(5, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+        TagStorage onDisk = new TagYamlStore().load(project);
+        assertNotNull(onDisk.getTagByName("First"));
+        assertNull(onDisk.getTagByName("Second"));
+        assertTrue(second.update(project, storage -> storage.addTag(new Tag("Second")), Boolean.TRUE::equals));
+        assertNotNull(new TagYamlStore().load(project).getTagByName("Second"));
+        assertNotNull(new TagYamlStore().load(project).getTagByName("First"));
+    }
+
+    /** Codex P1 on #1397: deleting the last group removes a file that is on disk but not in the workspace tree. */
+    @Test
+    public void deletingTheLastGroupRemovesAFileNotYetInTheWorkspaceTree() throws Exception {
+        GroupStorage pulled = new GroupStorage();
+        pulled.addGroup(new Group("Pulled", "Catalogs"));
+        Path path = directory.resolve(".settings/groups.yaml");
+        Files.writeString(path, groups.dump(pulled), StandardCharsets.UTF_8);
+        IFile file = project.getFile(new org.eclipse.core.runtime.Path(".settings/groups.yaml"));
+        when(file.exists()).thenReturn(false);
+        assertEquals(1, groups.snapshot(project).getGroups().size());
+
+        assertTrue(groups.update(project, storage -> storage.removeGroup("Catalogs/Pulled"), Boolean.TRUE::equals));
+        assertFalse("the file is gone from disk", Files.exists(path));
+        groups.invalidate(project);
+        assertTrue("a reload does not bring the group back", groups.snapshot(project).getGroups().isEmpty());
+    }
+
+    /** Codex P1 on #1397: a save through a symbolic link writes the file it names and keeps the link. */
+    @Test
+    public void saveThroughASymbolicLinkUpdatesItsTargetAndKeepsTheLink() throws Exception {
+        Path real = Files.createDirectories(directory.resolve("shared")).resolve("tags.yaml");
+        Files.writeString(real, "tags:\n- name: Shared\n", StandardCharsets.UTF_8);
+        Path link = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        try {
+            Files.createSymbolicLink(link, real);
+        } catch (java.io.IOException | UnsupportedOperationException e) {
+            org.junit.Assume.assumeNoException("symbolic links are not available here", e);
+        }
+        assertNotNull(TagService.getInstance().createTag(project, "Added", null, null));
+        assertTrue("the link is still a link", Files.isSymbolicLink(link));
+        TagStorage target = tags.readYaml(new StringReader(Files.readString(real, StandardCharsets.UTF_8)));
+        assertNotNull(target.getTagByName("Shared"));
+        assertNotNull(target.getTagByName("Added"));
     }
 
     /** #1375: a save goes through a temporary file that does not outlive it. */
@@ -505,7 +595,9 @@ public class ProjectYamlStoreTest {
         when(broken.getFile(any(IPath.class))).thenReturn(file);
         assertFalse(tags.update(broken, storage -> storage.addTag(new Tag("Lost")), Boolean.TRUE::equals));
         verify(file, never()).setContents(any(java.io.InputStream.class), anyBoolean(), anyBoolean(), any());
-        verify(file, never()).getLocation();
+        // getLocation() is read for the writer lock now; what must not happen is a write.
+        verify(file, never()).create(any(java.io.InputStream.class), anyBoolean(), any());
+        verify(file, never()).refreshLocal(anyInt(), any());
     }
 
     @Test

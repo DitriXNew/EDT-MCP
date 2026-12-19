@@ -18,7 +18,10 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -37,6 +40,7 @@ import org.yaml.snakeyaml.constructor.Constructor;
 import org.yaml.snakeyaml.error.YAMLException;
 
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.compare.MergeRulesPaths;
 
 /** Project-scoped YAML persistence with detached reads and serialized mutations. */
 public abstract class AbstractProjectYamlStore<S> {
@@ -86,7 +90,12 @@ public abstract class AbstractProjectYamlStore<S> {
     public final <R> R update(IProject project, Function<S, R> operation, Predicate<R> changed) {
         Entry<S> entry = entry(project);
         entry.lock.lock();
-        try {
+        try (WriterLock writer = WriterLock.acquire(project.getFile(path))) {
+            if (!writer.held()) {
+                S current = cached(project, entry);
+                R result = operation.apply(current != null ? copy(current) : emptyStorage());
+                return changed.test(result) ? refused(result) : result;
+            }
             if (entry.storage != null && changedOnDisk(project, entry)) {
                 entry.storage = null;
             }
@@ -125,11 +134,16 @@ public abstract class AbstractProjectYamlStore<S> {
         projects.keySet().forEach(this::invalidate);
     }
 
+    /** A detached storage and whether the file it came from could not be parsed, taken together. */
+    public record Current<S>(S storage, boolean unparseable) {
+    }
+
     /**
-     * Like {@link #snapshot}, but first re-reads a file that changed on disk without a workspace delta.
-     * For callers that read rarely and must see the file as it is now, such as the MCP read tools.
+     * Like {@link #snapshot}, but first re-reads a file that changed on disk without a workspace delta,
+     * and answers the parse status of the same read under the same lock. For callers that read rarely
+     * and must see the file as it is now, such as the MCP read tools.
      */
-    public final S currentSnapshot(IProject project) {
+    public final Current<S> currentRead(IProject project) {
         Entry<S> entry = entry(project);
         entry.lock.lock();
         try {
@@ -137,7 +151,7 @@ public abstract class AbstractProjectYamlStore<S> {
                 entry.storage = null;
             }
             S current = cached(project, entry);
-            return current != null ? copy(current) : emptyStorage();
+            return new Current<>(current != null ? copy(current) : emptyStorage(), entry.unparseable);
         } finally {
             entry.lock.unlock();
         }
@@ -169,7 +183,10 @@ public abstract class AbstractProjectYamlStore<S> {
     public final boolean save(IProject project, S storage) {
         Entry<S> entry = entry(project);
         entry.lock.lock();
-        try {
+        try (WriterLock writer = WriterLock.acquire(project.getFile(path))) {
+            if (!writer.held()) {
+                return false;
+            }
             S detached = copy(storage);
             boolean saved = saveUnlocked(project, detached, entry);
             entry.storage = saved ? detached : null;
@@ -186,7 +203,10 @@ public abstract class AbstractProjectYamlStore<S> {
     public final boolean delete(IProject project) {
         Entry<S> entry = entry(project);
         entry.lock.lock();
-        try {
+        try (WriterLock writer = WriterLock.acquire(project.getFile(path))) {
+            if (!writer.held()) {
+                return false;
+            }
             boolean deleted = deleteFile(project.getFile(path));
             if (deleted) {
                 entry.storage = emptyStorage();
@@ -323,10 +343,13 @@ public abstract class AbstractProjectYamlStore<S> {
         java.nio.file.Path filePath = file.getLocation().toFile().toPath();
         java.nio.file.Path temporary = null;
         try {
+            // Through a symbolic link the move must replace the file at the end of the chain, not the link.
+            filePath = MergeRulesPaths.followSymbolicLink(filePath);
             Files.createDirectories(filePath.getParent());
-            // The lock still tells another writer (or another EDT) holding the file to wait; the new
-            // content goes to a sibling file, moved over the target once the lock's handle is closed,
-            // because Windows does not replace a file this process still holds open.
+            // The target lock still refuses a writer that holds the file itself; the new content goes to a
+            // sibling file, moved over the target once the lock's handle is closed, because Windows does not
+            // replace a file this process still holds open. The WriterLock taken by the caller keeps other
+            // writers out until the move is done.
             try (FileChannel channel = FileChannel.open(filePath,
                     StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                  FileLock lock = channel.tryLock()) {
@@ -410,11 +433,107 @@ public abstract class AbstractProjectYamlStore<S> {
         try {
             if (file.exists()) {
                 file.delete(true, null);
+            } else if (existsOnDisk(file)) {
+                // On disk but not yet in the workspace tree: IFile.delete would do nothing.
+                Files.delete(file.getLocation().toFile().toPath());
+                file.refreshLocal(0, null);
             }
             return true;
+        } catch (IOException e) {
+            Log.error("Failed to delete empty association file", e);
+            return false;
         } catch (CoreException e) {
             Log.error("Failed to delete empty association file", e);
             return false;
+        }
+    }
+
+    /**
+     * Exclusion between processes (two EDT instances on one project) that write the same file, held from
+     * the freshness check to the final move: the target's own lock cannot be held across the move. The lock
+     * file lives in the temporary directory, named after the file's real path, so nothing is added to the
+     * project.
+     */
+    private static final class WriterLock implements AutoCloseable {
+        private static final String DIRECTORY = "edt-mcp-yaml-locks"; //$NON-NLS-1$
+        private final FileChannel channel;
+        private final FileLock lock;
+        private final boolean held;
+
+        private WriterLock(FileChannel channel, FileLock lock, boolean held) {
+            this.channel = channel;
+            this.lock = lock;
+            this.held = held;
+        }
+
+        /** Without a local location there is no other process to exclude; a busy lock is not held. */
+        static WriterLock acquire(IFile file) {
+            IPath location = file.getLocation();
+            if (location == null) {
+                return new WriterLock(null, null, true);
+            }
+            java.nio.file.Path lockFile = null;
+            FileChannel channel = null;
+            try {
+                lockFile = lockFile(location.toFile().toPath());
+                Files.createDirectories(lockFile.getParent());
+                channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                FileLock lock = channel.tryLock();
+                if (lock != null) {
+                    return new WriterLock(channel, lock, true);
+                }
+            } catch (OverlappingFileLockException e) {
+                // Held by another writer in this JVM: the same answer as another process holding it.
+            } catch (IOException e) {
+                Log.warning("Could not take the association writer lock " + lockFile + ": " + e.getMessage());
+            }
+            closeQuietly(channel);
+            Log.warning("Association file is being written by another process: " + location);
+            return new WriterLock(null, null, false);
+        }
+
+        boolean held() {
+            return held;
+        }
+
+        private static java.nio.file.Path lockFile(java.nio.file.Path file) throws IOException {
+            java.nio.file.Path target = MergeRulesPaths.followSymbolicLink(file).toAbsolutePath().normalize();
+            java.nio.file.Path parent = target.getParent();
+            if (parent != null && Files.isDirectory(parent)) {
+                target = parent.toRealPath().resolve(target.getFileName());
+            }
+            try {
+                byte[] digest = MessageDigest.getInstance("SHA-256") //$NON-NLS-1$
+                    .digest(target.toString().getBytes(StandardCharsets.UTF_8));
+                return java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), DIRECTORY, //$NON-NLS-1$
+                    HexFormat.of().formatHex(digest, 0, 16) + ".lock"); //$NON-NLS-1$
+            } catch (NoSuchAlgorithmException e) {
+                throw new IOException(e);
+            }
+        }
+
+        private static void closeQuietly(FileChannel channel) {
+            if (channel == null) {
+                return;
+            }
+            try {
+                channel.close();
+            } catch (IOException e) {
+                Log.warning("Could not close the association writer lock: " + e.getMessage());
+            }
+        }
+
+        @Override
+        public void close() {
+            try {
+                if (lock != null) {
+                    lock.release();
+                }
+            } catch (IOException e) {
+                Log.warning("Could not release the association writer lock: " + e.getMessage());
+            } finally {
+                closeQuietly(channel);
+            }
         }
     }
 
