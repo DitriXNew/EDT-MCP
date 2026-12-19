@@ -158,12 +158,11 @@ final class CreateOwnedForm
         Props props = request.props;
         FormElementWriter.FormObjectRef ref = request.ref;
         IProject project = ctx.project;
-        // Resolve the synonym language now (needs the configuration); only when a synonym was given.
-        final String synonymLanguage;
+        // Resolve every synonym's language now (needs the configuration), before anything is written.
+        final Map<String, String> synonyms;
         try
         {
-            synonymLanguage = ctx.scope.resolveSynonymLanguage(props.synonym,
-                props.language, "the synonym"); //$NON-NLS-1$
+            synonyms = props.synonyms.resolve(ctx.scope::resolveSynonymLanguage);
         }
         catch (IllegalArgumentException e)
         {
@@ -192,9 +191,9 @@ final class CreateOwnedForm
 
         final boolean headless = HostKind.current() == HostKind.HEADLESS;
         final String defaultLanguageCode = headless ? ctx.scope.resolveLanguageCode(null) : null;
-        final List<String> missingSnapshot = headless ? missingFormLocales(ctx, synonymLanguage) : null;
-        final boolean unusedSnapshot = headless && ctx.scope.isDeclaredButUnused(synonymLanguage);
-        OwnedFormWrite write = new OwnedFormWrite(request, svc, ownerBmId, synonymLanguage, nestedOwner,
+        final List<String> missingSnapshot = headless ? missingFormLocales(ctx, synonyms) : null;
+        final boolean unusedSnapshot = headless && unusedFormLocale(ctx, synonyms);
+        OwnedFormWrite write = new OwnedFormWrite(request, svc, ownerBmId, synonyms, nestedOwner,
             ownerEnglishType, requestedFormType, russianAutoNames, headless, defaultLanguageCode);
         return () -> {
             final String contentFormFqn;
@@ -216,18 +215,22 @@ final class CreateOwnedForm
             WriteScope.recordWrite(project);
             boolean persisted = !dirty.isEmpty() && BmTransactions.forceExportToDisk(project, dirty);
 
-            // The form is NEW, so its synonym map carries exactly the locale just written (issue #298).
+            // The form is NEW, so its synonym map carries exactly the locales just written (issue #298).
             return OwnedFormServices.buildFormObjectResult(request.normFqn, formName, persisted, request.setAsDefault,
-                request.generateContent, props, synonymLanguage,
-                headless ? missingSnapshot : missingFormLocales(ctx, synonymLanguage),
-                headless ? unusedSnapshot : ctx.scope.isDeclaredButUnused(synonymLanguage), request.normReport);
+                request.generateContent, synonyms,
+                headless ? missingSnapshot : missingFormLocales(ctx, synonyms),
+                headless ? unusedSnapshot : unusedFormLocale(ctx, synonyms), request.normReport);
         };
     }
 
-    private static List<String> missingFormLocales(ResolvedProject ctx, String synonymLanguage)
+    private static List<String> missingFormLocales(ResolvedProject ctx, Map<String, String> synonyms)
     {
-        return synonymLanguage == null ? null
-            : ctx.scope.localesMissing(List.of(synonymLanguage));
+        return CreationSynonyms.localesMissing(synonyms, ctx.scope::localesMissing);
+    }
+
+    private static boolean unusedFormLocale(ResolvedProject ctx, Map<String, String> synonyms)
+    {
+        return CreationSynonyms.localeUnused(synonyms, ctx.scope::isDeclaredButUnused);
     }
 
     private static String formObjectFailure(Exception e)
@@ -245,7 +248,7 @@ final class CreateOwnedForm
     }
 
     private record OwnedFormWrite(OwnedFormRequest request, FormObjectServices svc, long ownerBmId,
-        String synonymLanguage, boolean nestedOwner, String ownerEnglishType, String requestedFormType,
+        Map<String, String> synonyms, boolean nestedOwner, String ownerEnglishType, String requestedFormType,
         boolean russianAutoNames, boolean headless, String defaultLanguageCode)
     {
         String create(IBmTransaction tx, ResolvedProject ctx)
@@ -263,8 +266,8 @@ final class CreateOwnedForm
             EReference destination = (EReference)txOwner.eClass().getEStructuralFeature("forms");
             MetadataOrdering.validateInsertPosition(insertPosition,
                 MetadataOrdering.members(txOwner, destination).size());
-            String contentFqn = FormObjectWriter.createForm(tx, (MdObject)txOwner, formName, synonymLanguage,
-                request.props.synonym, request.props.comment, request.setAsDefault, svc.mdFactory, svc.formFactory, svc.fqnGenerator,
+            String contentFqn = FormObjectWriter.createForm(tx, (MdObject)txOwner, formName, synonyms,
+                request.props.comment, request.setAsDefault, svc.mdFactory, svc.formFactory, svc.fqnGenerator,
                 svc.version, russianAutoNames,
                 request.generateContent && !nestedOwner && formType == FormType.OBJECT,
                 ownerEnglishType, request.objectFields, formType,

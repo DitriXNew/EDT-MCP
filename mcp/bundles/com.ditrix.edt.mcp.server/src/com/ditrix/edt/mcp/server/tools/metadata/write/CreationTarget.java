@@ -10,7 +10,6 @@ import static com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataServi
 import static com.ditrix.edt.mcp.server.tools.metadata.write.CreateNestedSubsystem.NestedSubsystemRequest;
 import static com.ditrix.edt.mcp.server.tools.metadata.write.CreateTopObject.TopLevelRequest;
 
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -151,12 +150,11 @@ final class CreationTarget
             return () -> ToolResult.error(e.getMessage()).toJson();
         }
 
-        // Resolve the synonym language now (needs the configuration); only when a synonym was given.
-        final String synonymLanguage;
+        // Resolve every synonym's language now (needs the configuration), before anything is written.
+        final Map<String, String> synonyms;
         try
         {
-            synonymLanguage = ctx.scope.resolveSynonymLanguage(props.synonym,
-                props.language, "the synonym"); //$NON-NLS-1$
+            synonyms = props.synonyms.resolve(ctx.scope::resolveSynonymLanguage);
         }
         catch (IllegalArgumentException e)
         {
@@ -170,25 +168,24 @@ final class CreationTarget
         }
 
         // Which declared locales this node still owes a translation for. The node is NEW here (a
-        // duplicate was rejected above), so its synonym map starts empty and the only locale it can
-        // carry is the one being written - no model read needed. Issue #298.
-        List<String> localesMissing = synonymLanguage == null ? null
-            : ctx.scope.localesMissing(Collections.singletonList(synonymLanguage));
+        // duplicate was rejected above), so its synonym map starts empty and the only locales it can
+        // carry are the ones being written - no model read needed. Issue #298.
+        List<String> localesMissing = CreationSynonyms.localesMissing(synonyms, ctx.scope::localesMissing);
         // Writing into a language the configuration itself does not use is legal but worth a
         // question: it may be a single-language build, or a language not supported yet.
-        boolean localeUnused = ctx.scope.isDeclaredButUnused(synonymLanguage);
+        boolean localeUnused = CreationSynonyms.localeUnused(synonyms, ctx.scope::isDeclaredButUnused);
 
         if (CreateMetadataService.isReferencedTopTarget(target))
         {
-            return new CreateMetadataMember(session).createReferencedTopObject(project, projectName, target, props, synonymLanguage,
+            return new CreateMetadataMember(session).createReferencedTopObject(project, projectName, target, props, synonyms,
                 localesMissing, localeUnused, normReport, ((IBmObject)config).bmGetFqn());
         }
         if (target.topLevel)
         {
             return new CreateTopObject(session).createTopLevel(new TopLevelRequest(project, config, projectName, target, normFqn,
-                props, synonymLanguage, localesMissing, localeUnused, typeSpecific, normReport));
+                props, synonyms, localesMissing, localeUnused, typeSpecific, normReport));
         }
-        return new CreateMetadataMember(session).createMember(project, projectName, target, normFqn, props, synonymLanguage,
+        return new CreateMetadataMember(session).createMember(project, projectName, target, normFqn, props, synonyms,
             localesMissing, localeUnused, normReport);
     }
 

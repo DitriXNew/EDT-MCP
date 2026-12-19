@@ -194,8 +194,8 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
     /** The supported, parsed properties. */
     public static final class Props
     {
-        public String synonym;
-        public String language;
+        /** Every {@code synonym} entry, each with its own language (issue #1401). */
+        public final CreationSynonyms synonyms = new CreationSynonyms();
         public String comment;
         public TemplateType templateType;
         public Integer insertPosition;
@@ -255,7 +255,8 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
         final String name;
         final boolean persisted;
         final Props props;
-        final String synonymLanguage;
+        /** The synonyms written, code to text; empty when none. */
+        final Map<String, String> synonyms;
         /** Declared locales with no synonym yet; {@code null} when no synonym was written. */
         final List<String> localesMissing;
         /** Whether the synonym went to a declared language the configuration itself does not use. */
@@ -265,7 +266,7 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
         final MdNameNormalizer.Report normReport;
 
         SuccessInfo(String fqn, EClass kind, String name, boolean persisted, Props props, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
-            String synonymLanguage, List<String> localesMissing, boolean localeUnused,
+            Map<String, String> synonyms, List<String> localesMissing, boolean localeUnused,
             TypeSpecific typeSpecific, MdNameNormalizer.Report normReport)
         {
             this.localesMissing = localesMissing;
@@ -275,7 +276,7 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
             this.name = name;
             this.persisted = persisted;
             this.props = props;
-            this.synonymLanguage = synonymLanguage;
+            this.synonyms = synonyms == null ? Map.of() : synonyms;
             this.typeSpecific = typeSpecific;
             this.normReport = normReport;
         }
