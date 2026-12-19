@@ -219,7 +219,14 @@ public class MetadataReferenceService
     {
         ReferenceCollector collector = new ReferenceCollector(project, bmModel, target, limit);
         collector.collect();
-        return new ReferenceScanResult(collector.getAllReferences(), collector.isBslScanComplete());
+        return strictResult(collector);
+    }
+
+    /** A strict scan that filled its retention cap may have dropped BSL rows: it is not complete. */
+    static ReferenceScanResult strictResult(ReferenceCollector collector)
+    {
+        return new ReferenceScanResult(collector.getAllReferences(),
+            collector.isBslScanComplete() && !collector.isTruncated());
     }
 
     /** {@link #adoptedCopyBase} read inside a transaction of the target's model, which the windowed path does not hold. */
@@ -769,7 +776,8 @@ public class MetadataReferenceService
      * Result of {@link #collectReferencesForObjectStrict}: the collected references AND whether the
      * BSL code-reference scan ran to completion. {@code complete=false} means the Xtext reference index
      * was unavailable (no resource-service-provider / {@link BslReferenceSearch.Finder}), adopted-extension
-     * target augmentation was incomplete, or the scoped/fallback finder call threw - a BSL-only
+     * target augmentation was incomplete, the scoped/fallback finder call threw, or the strict scan filled its
+     * retention cap ({@code limit * 10} rows) - a BSL-only
      * incoming reference could have been MISSED, so a caller that must fail CLOSED
      * (delete_metadata's predefined-item check) should treat the reference state as UNVERIFIED, never
      * as "genuinely zero references". Public, simple-data-holder style, matching {@link ReferenceInfo}.
@@ -961,6 +969,12 @@ public class MetadataReferenceService
         private boolean capReached()
         {
             return bound.isBounded() ? bound.shouldStop(references.size()) : references.size() >= limit * 10;
+        }
+
+        /** Whether an unbounded collection kept as many rows as its cap allows, so later rows may be missing. */
+        boolean isTruncated()
+        {
+            return !bound.isBounded() && references.size() >= limit * 10;
         }
 
         /** Whether a bounded search must not do any more work at all; never true when unbounded. */
