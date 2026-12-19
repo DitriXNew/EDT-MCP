@@ -18,7 +18,6 @@ import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 
-import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationContextProvider;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationManager;
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationContext;
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationException;
@@ -38,17 +37,17 @@ final class BranchBindingChange
     }
 
     /** {@link SetBranchInfobaseTool#applyResolved} under {@link BranchBindingLock}. */
-    static String applyLocked(IInfobaseAssociationManager assocManager,
-        IInfobaseAssociationContextProvider provider, Supplier<Collection<IProject>> dependents, IProject project,
-        String branch, String applicationId, InfobaseReference ref, boolean attach, boolean setDefault,
-        BranchContexts.Target target)
+    static String applyLocked(ProjectBindings bindings, String branch, String applicationId, InfobaseReference ref,
+        boolean attach, boolean setDefault, BranchContexts.Target target)
     {
+        IInfobaseAssociationManager assocManager = bindings.assocManager();
+        IProject project = bindings.project();
         InfobaseAssociationContext ctx = target.context();
         String note = null;
 
         if (!attach)
         {
-            DetachPlan plan = checkedDetach(assocManager, provider, dependents, project, applicationId, target, ref);
+            DetachPlan plan = checkedDetach(bindings, applicationId, target, ref);
             if (plan.refusal() != null)
             {
                 return ToolResult.error(plan.refusal()).toJson();
@@ -84,16 +83,17 @@ final class BranchBindingChange
         return result(assocManager, project, ctx, branch, applicationId, attach, note);
     }
 
-    private static DetachPlan checkedDetach(IInfobaseAssociationManager assocManager,
-        IInfobaseAssociationContextProvider provider, Supplier<Collection<IProject>> dependents, IProject project,
-        String applicationId, BranchContexts.Target target, InfobaseReference ref)
+    private static DetachPlan checkedDetach(ProjectBindings bindings, String applicationId,
+        BranchContexts.Target target, InfobaseReference ref)
     {
+        IProject project = bindings.project();
+        Supplier<Collection<IProject>> dependents = bindings.dependents();
         String running = runningBranchChange(project, dependents);
         if (running != null)
         {
             return DetachPlan.refused(running);
         }
-        DetachPlan plan = planDetach(assocManager, provider, dependents, project, applicationId, target, ref);
+        DetachPlan plan = planDetach(bindings, applicationId, target, ref);
         if (plan.refusal() != null)
         {
             return plan;

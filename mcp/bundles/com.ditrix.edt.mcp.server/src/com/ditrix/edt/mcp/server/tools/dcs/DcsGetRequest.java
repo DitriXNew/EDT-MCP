@@ -32,6 +32,12 @@ final class DcsGetRequest
 {
     private DcsGetRequest() { }
 
+    /** What one get reads and how it renders it: the address, type, format, page and the effective language. */
+    private record PageRequest(DcsAddress address, String type, String format, Integer limit, int offset,
+        String language)
+    {
+    }
+
     static String executeGet(String projectName, DcsAddress address, String type,
         String language, String format, Integer limit, int offset)
     {
@@ -60,7 +66,8 @@ final class DcsGetRequest
                 return ToolResult.error(resolution.failure().message()).toJson();
             }
             DcsTargetResolver.Target target = resolution.target();
-            return readResolvedTarget(address, type, format, limit, offset, target, model, context, effectiveLanguage);
+            return readResolvedTarget(new PageRequest(address, type, format, limit, offset, effectiveLanguage),
+                target, model, context);
         }
         catch (RuntimeException e)
         {
@@ -91,23 +98,22 @@ final class DcsGetRequest
             limit.intValue());
     }
 
-    private static String readTarget(DcsAddress address, String type, String format, Integer limit,
-        int offset, DcsTargetResolver.Target target, IBmTransaction tx, DcsXmlCodec resolvedCodec,
-        String effectiveLanguage)
+    private static String readTarget(PageRequest request, DcsTargetResolver.Target target, IBmTransaction tx,
+        DcsXmlCodec resolvedCodec)
     {
         DcsRootReader.Result read = DcsRootReader.read(tx, target);
         if (!read.isSuccess())
         {
             return ToolResult.error(read.error()).toJson();
         }
-        if (FORMAT_XML.equals(format))
+        if (FORMAT_XML.equals(request.format()))
         {
-            return renderXmlPage(limit, offset, target, read, resolvedCodec);
+            return renderXmlPage(request.limit(), request.offset(), target, read, resolvedCodec);
         }
         String hash = DcsHash.compute(read.root());
         DcsReadProjection.Result projection = DcsReadProjection.render(
-            target.normalizedRootFqn(), target.kind(), read.root(), address, type,
-            effectiveLanguage, limit, offset);
+            target.normalizedRootFqn(), target.kind(), read.root(), request.address(), request.type(),
+            request.language(), request.limit(), request.offset());
         if (!projection.isSuccess())
         {
             return ToolResult.error(projection.error()).toJson();
@@ -115,12 +121,11 @@ final class DcsGetRequest
         return "**Hash:** `" + hash + "`\n\n" + projection.markdown(); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    private static String readResolvedTarget(DcsAddress address, String type, String format, Integer limit,
-        int offset, DcsTargetResolver.Target target, IBmModel model,
-        ProjectContext.ConfigurationResult context, String effectiveLanguage)
+    private static String readResolvedTarget(PageRequest request, DcsTargetResolver.Target target, IBmModel model,
+        ProjectContext.ConfigurationResult context)
     {
         DcsXmlCodec codec = null;
-        if (FORMAT_XML.equals(format))
+        if (FORMAT_XML.equals(request.format()))
         {
             if (target.kind() == DcsTargetResolver.TargetKind.DYNAMIC_LIST
                 || target.kind() == DcsTargetResolver.TargetKind.FORM)
@@ -142,7 +147,7 @@ final class DcsGetRequest
         DcsXmlCodec resolvedCodec = codec;
         return BmTransactions.executeAndRollback(model, "DcsGet", (tx, monitor) -> //$NON-NLS-1$
         {
-            return readTarget(address, type, format, limit, offset, target, tx, resolvedCodec, effectiveLanguage);
+            return readTarget(request, target, tx, resolvedCodec);
         });
     }
 }

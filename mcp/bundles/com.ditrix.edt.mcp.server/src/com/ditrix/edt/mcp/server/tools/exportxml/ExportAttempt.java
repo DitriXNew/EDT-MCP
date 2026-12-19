@@ -43,12 +43,22 @@ final class ExportAttempt
     // Confined to one worker. Ownership transfers only after a successful publication.
     private Path staging;
 
-    ExportAttempt(ExportSupport support, LongPredicate pause, BiFunction<String, Long, List<String>> settle,
-        String projectName, Path outputPath, ProgressReporter progress, IProgressMonitor monitor, ExportState state)
+    /** How the single retry waits: the pause before it and the settle of the project's snapshot. */
+    record RetryPacing(LongPredicate pause, BiFunction<String, Long, List<String>> settle)
+    {
+    }
+
+    /** What one attempt exports and publishes: the destination as read, its kind and the CLI method to call. */
+    record Plan(BasicFileAttributes destination, ExportKind kind, boolean outsideWorkspace, Method method, Object api)
+    {
+    }
+
+    ExportAttempt(ExportSupport support, RetryPacing pacing, String projectName, Path outputPath,
+        ProgressReporter progress, IProgressMonitor monitor, ExportState state)
     {
         this.support = support;
-        this.pause = pause;
-        this.settle = settle;
+        this.pause = pacing.pause();
+        this.settle = pacing.settle();
         this.projectName = projectName;
         this.outputPath = outputPath;
         this.progress = progress;
@@ -56,8 +66,11 @@ final class ExportAttempt
         this.state = state;
     }
 
-    void run(BasicFileAttributes destination, ExportKind kind, boolean outsideWorkspace, Method method, Object api)
+    void run(Plan plan)
     {
+        ExportKind kind = plan.kind();
+        Method method = plan.method();
+        Object api = plan.api();
         try
         {
             checkBudget(monitor);
@@ -75,7 +88,7 @@ final class ExportAttempt
             {
                 return;
             }
-            publish(destination, kind.externalObjects(), roots, outsideWorkspace);
+            publish(plan.destination(), kind.externalObjects(), roots, plan.outsideWorkspace());
         }
         catch (PublicationRefusedException refused)
         {

@@ -23,8 +23,12 @@ final class MetadataBatchExecution
     }
 
     static String work(Env env, MetadataChangeBatch batch, boolean preview, String hash, String expected,
-        long readyMs, BackgroundJobs.ProgressReporter progress, AtomicBoolean committed, AtomicBoolean stop)
+        MetadataBatchSteps.JobRun job)
     {
+        long readyMs = job.readyMs();
+        BackgroundJobs.ProgressReporter progress = job.progress();
+        AtomicBoolean committed = job.committed();
+        AtomicBoolean stop = job.stop();
         List<MetadataChangeBatch.Step> steps = batch.steps();
         BooleanSupplier cancelled = () -> committed.get()
             ? stop.get() || progress.remainingMillis() <= 0L
@@ -78,7 +82,7 @@ final class MetadataBatchExecution
                     + " " + McpConstants.NOTHING_RAN); //$NON-NLS-1$
             }
         }
-        return MetadataBatchSteps.runSteps(env, batch, hash, scopeHashes, deferred, readyMs, progress, committed, stop, cancelled);
+        return MetadataBatchSteps.runSteps(env, batch, hash, scopeHashes, deferred, job, cancelled);
     }
 
     private static String awaitReady(Env env, MetadataChangeBatch batch, MetadataChangeBatch.Step first,

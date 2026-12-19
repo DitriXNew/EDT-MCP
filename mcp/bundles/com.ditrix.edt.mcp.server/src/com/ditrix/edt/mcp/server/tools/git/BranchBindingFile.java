@@ -20,11 +20,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 
-import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationContextProvider;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationManager;
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationContext;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
@@ -54,14 +52,16 @@ final class BranchBindingFile
      * A dependent extension project counts only when its own current context differs from {@code ctx}
      * (EDT deletes its file only then); a legacy key is never anyone's current context.
      *
+     * @param legacyKey whether the file is the one of the target's legacy short key rather than of its context
      * @param current the context EDT reads now for the project ({@code null} for a legacy key: only used to
      *            word the referencing-branch refusal)
      */
-    static WholeFileCheck checkWholeFile(IInfobaseAssociationManager assocManager,
-        IInfobaseAssociationContextProvider provider, Supplier<Collection<IProject>> dependents, IProject project,
-        String applicationId, BranchContexts.Target target, InfobaseAssociationContext ctx, UUID uuid,
-        List<InfobaseReference> inContext, boolean legacyKey, InfobaseAssociationContext current)
+    static WholeFileCheck checkWholeFile(ProjectBindings bindings, String applicationId, BranchContexts.Target target,
+        UUID uuid, List<InfobaseReference> inContext, boolean legacyKey, InfobaseAssociationContext current)
     {
+        IInfobaseAssociationManager assocManager = bindings.assocManager();
+        IProject project = bindings.project();
+        InfobaseAssociationContext ctx = legacyKey ? target.legacyContext() : target.context();
         WholeFileCheck check = new WholeFileCheck();
         String label = legacyKey ? target.shortName() : target.fullRef();
         String ownFile = legacyKey ? "this key's binding file" : "this branch's binding file"; //$NON-NLS-1$ //$NON-NLS-2$
@@ -76,7 +76,7 @@ final class BranchBindingFile
             }
             Set<UUID> known = knownBindings(check, uuid, inContext);
             checkOwnFile(check, project, ctx, applicationId, label, ownFile, known);
-            checkDependents(check, assocManager, provider, dependents, ctx, legacyKey, under);
+            checkDependents(check, assocManager, bindings.provider(), bindings.dependents(), ctx, legacyKey, under);
         }
         catch (RuntimeException | IOException e)
         {

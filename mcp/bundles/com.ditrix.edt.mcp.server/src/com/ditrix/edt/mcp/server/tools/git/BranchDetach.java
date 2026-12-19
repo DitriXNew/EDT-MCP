@@ -59,10 +59,11 @@ final class BranchDetach
      * What the plan relied on is re-checked right before EDT's write ({@link DetachPlan#recheck()}); the
      * window that remains is named at {@link com.ditrix.edt.mcp.server.utils.BranchBindingLock}.
      */
-    static DetachPlan planDetach(IInfobaseAssociationManager assocManager,
-        IInfobaseAssociationContextProvider provider, Supplier<Collection<IProject>> dependents, IProject project,
-        String applicationId, BranchContexts.Target target, InfobaseReference ref)
+    static DetachPlan planDetach(ProjectBindings bindings, String applicationId, BranchContexts.Target target,
+        InfobaseReference ref)
     {
+        IInfobaseAssociationManager assocManager = bindings.assocManager();
+        IProject project = bindings.project();
         UUID uuid = ref.getUuid();
         if (uuid == null)
         {
@@ -81,8 +82,7 @@ final class BranchDetach
         }
         if (containsUuid(inBranch, uuid))
         {
-            return planBranchDetach(assocManager, provider, dependents, project, applicationId, target, uuid,
-                inBranch);
+            return planBranchDetach(bindings, applicationId, target, uuid, inBranch);
         }
 
         InfobaseAssociationContext legacy = target.legacyContext();
@@ -99,7 +99,7 @@ final class BranchDetach
             }
             if (containsUuid(inLegacy, uuid))
             {
-                return planLegacyDetach(assocManager, dependents, project, applicationId, target, uuid, inLegacy);
+                return planLegacyDetach(bindings, applicationId, target, uuid, inLegacy);
             }
         }
         return DetachPlan.refused(APPLICATION + applicationId + "' is not bound to branch '" //$NON-NLS-1$
@@ -109,12 +109,11 @@ final class BranchDetach
     }
 
     /** The detach of a binding stored under the branch's own context; see {@link #planDetach}. */
-    static DetachPlan planBranchDetach(IInfobaseAssociationManager assocManager,
-        IInfobaseAssociationContextProvider provider, Supplier<Collection<IProject>> dependents, IProject project,
-        String applicationId, BranchContexts.Target target, UUID uuid, List<InfobaseReference> inBranch)
+    static DetachPlan planBranchDetach(ProjectBindings bindings, String applicationId, BranchContexts.Target target,
+        UUID uuid, List<InfobaseReference> inBranch)
     {
         InfobaseAssociationContext ctx = target.context();
-        BranchContexts.Current current = BranchContexts.current(provider, project);
+        BranchContexts.Current current = BranchContexts.current(bindings.provider(), bindings.project());
         if (!current.ok())
         {
             return DetachPlan.refused(current.error());
@@ -122,12 +121,10 @@ final class BranchDetach
         InfobaseAssociationContext readNow = current.context();
         if (ctx.equals(readNow))
         {
-            return planCurrentBranchDetach(assocManager, provider, dependents, project, applicationId, target,
-                readNow);
+            return planCurrentBranchDetach(bindings, applicationId, target, readNow);
         }
 
-        WholeFileCheck check = checkWholeFile(assocManager, provider, dependents, project, applicationId, target,
-            ctx, uuid, inBranch, false, readNow);
+        WholeFileCheck check = checkWholeFile(bindings, applicationId, target, uuid, inBranch, false, readNow);
         if (check.refusal != null)
         {
             return DetachPlan.refused(check.refusal);
@@ -147,7 +144,8 @@ final class BranchDetach
         return DetachPlan.of(ctx, BRANCH + target.shortName() + "' is not checked out, and EDT may remove a " //$NON-NLS-1$
             + "binding from such a branch by deleting its whole binding file; that file held no other " //$NON-NLS-1$
             + "binding, so no other binding was removed.", //$NON-NLS-1$
-            () -> check.recheck(assocManager, provider, dependents, project, ctx, target.fullRef(), uuid));
+            () -> check.recheck(bindings.assocManager(), bindings.provider(), bindings.dependents(), bindings.project(),
+                ctx, target.fullRef(), uuid));
     }
 
     /**
@@ -159,10 +157,13 @@ final class BranchDetach
      * read, requires that EDT still reads this branch for the project - after a checkout the write would delete
      * this project's whole file.
      */
-    static DetachPlan planCurrentBranchDetach(IInfobaseAssociationManager assocManager,
-        IInfobaseAssociationContextProvider provider, Supplier<Collection<IProject>> dependents, IProject project,
-        String applicationId, BranchContexts.Target target, InfobaseAssociationContext readNow)
+    static DetachPlan planCurrentBranchDetach(ProjectBindings bindings, String applicationId,
+        BranchContexts.Target target, InfobaseAssociationContext readNow)
     {
+        IInfobaseAssociationManager assocManager = bindings.assocManager();
+        IInfobaseAssociationContextProvider provider = bindings.provider();
+        Supplier<Collection<IProject>> dependents = bindings.dependents();
+        IProject project = bindings.project();
         InfobaseAssociationContext ctx = target.context();
         WholeFileCheck check = new WholeFileCheck();
         try
@@ -237,13 +238,12 @@ final class BranchDetach
      * it deletes nothing but this binding, and is refused otherwise: no call can remove one binding of such
      * a file without the others.
      */
-    static DetachPlan planLegacyDetach(IInfobaseAssociationManager assocManager,
-        Supplier<Collection<IProject>> dependents, IProject project, String applicationId,
-        BranchContexts.Target target, UUID uuid, List<InfobaseReference> inLegacy)
+    static DetachPlan planLegacyDetach(ProjectBindings bindings, String applicationId, BranchContexts.Target target,
+        UUID uuid, List<InfobaseReference> inLegacy)
     {
         InfobaseAssociationContext legacy = target.legacyContext();
-        WholeFileCheck check = checkWholeFile(assocManager, null, dependents, project, applicationId, target, legacy,
-            uuid, inLegacy, true, null);
+        WholeFileCheck check = checkWholeFile(bindings.withoutProvider(), applicationId, target, uuid, inLegacy, true,
+            null);
         if (check.refusal != null)
         {
             return DetachPlan.refused(check.refusal);
@@ -266,7 +266,8 @@ final class BranchDetach
             + "' (written by an older version of this tool; EDT never read it as a branch " //$NON-NLS-1$
             + "context). No binding existed under '" + target.fullRef() + "'. That key's binding file held no " //$NON-NLS-1$ //$NON-NLS-2$
             + "other binding, so no other binding was removed.", //$NON-NLS-1$
-            () -> check.recheck(assocManager, null, dependents, project, legacy, target.shortName(), uuid));
+            () -> check.recheck(bindings.assocManager(), null, bindings.dependents(), bindings.project(), legacy,
+                target.shortName(), uuid));
     }
 
     /** The re-check of a detach from the branch EDT reads now: EDT must still read it. */

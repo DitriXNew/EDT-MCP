@@ -486,14 +486,13 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             return preMutationRefusal(building);
         }
 
-        AtomicReference<String> resultRef = new AtomicReference<>();
         // Created only after the preflight phase returned: the two phases never share a deadline.
         ConsentOperationBudget budget = consentOperationBudget(params);
         WriteScope scope = scopeFor(run);
         Invocation invocation = invocation();
         BoundedJob.CallEvidence call = invocation.callEvidence();
         return invocation.complete(scope,
-            () -> executeInvocation(params, gated, resultRef, scope, call, invocation, budget, run));
+            () -> executeInvocation(params, gated, scope, call, invocation, budget, run));
     }
 
     /**
@@ -630,10 +629,10 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         return WriteReadinessWait.refusal(last.get(), outcome, (int)(waitMs / 1000L));
     }
 
-    private String executeInvocation(Map<String, String> params, List<String> gated, AtomicReference<String> resultRef,
-        WriteScope scope, BoundedJob.CallEvidence call, Invocation invocation, ConsentOperationBudget budget,
-        WriteRun run)
+    private String executeInvocation(Map<String, String> params, List<String> gated, WriteScope scope,
+        BoundedJob.CallEvidence call, Invocation invocation, ConsentOperationBudget budget, WriteRun run)
     {
+        AtomicReference<String> resultRef = new AtomicReference<>();
         try
         {
             // #1106: the full lifecycle snapshot again, OFF the UI thread and right before the hand-off - a

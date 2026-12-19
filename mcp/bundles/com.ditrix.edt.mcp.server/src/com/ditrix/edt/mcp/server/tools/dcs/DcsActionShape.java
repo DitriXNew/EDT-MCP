@@ -37,8 +37,6 @@ final class DcsActionShape
     {
         boolean hasBody = params.containsKey(KEY_BODY);
         boolean hasHash = params.containsKey(KEY_EXPECTED_HASH);
-        boolean hasLimit = params.containsKey(McpKeys.LIMIT);
-        boolean hasOffset = params.containsKey(KEY_OFFSET);
         String bodyError = validateBody(action, type, body, address, hasBody);
         if (bodyError != null) return bodyError;
         if (hasHash && (expectedHash == null || !expectedHash.matches("[0-9a-f]{20}"))) //$NON-NLS-1$
@@ -50,7 +48,7 @@ final class DcsActionShape
         {
             return validateReadShape(action, hasBody, hasHash);
         }
-        return validateWriteShape(params, action, type, body, address, hasBody, hasHash, hasLimit, hasOffset);
+        return validateWriteShape(params, action, type, body, address);
     }
 
     private static String validateBody(String action, String type, String body, DcsAddress address,
@@ -123,9 +121,12 @@ final class DcsActionShape
     }
 
     private static String validateWriteShape(Map<String, String> params, String action, String type,
-        String body, DcsAddress address, boolean hasBody, boolean hasHash, boolean hasLimit,
-        boolean hasOffset)
+        String body, DcsAddress address)
     {
+        boolean hasBody = params.containsKey(KEY_BODY);
+        boolean hasHash = params.containsKey(KEY_EXPECTED_HASH);
+        boolean hasLimit = params.containsKey(McpKeys.LIMIT);
+        boolean hasOffset = params.containsKey(KEY_OFFSET);
         JsonObject bodyObject = hasBody ? JsonParser.parseString(body).getAsJsonObject() : null;
         String templateRefusal = DcsTemplateWriter.shapeRefusal(action, type, address, bodyObject);
         if (templateRefusal != null)

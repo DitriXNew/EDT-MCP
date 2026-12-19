@@ -11,9 +11,6 @@ import static com.ditrix.edt.mcp.server.tools.dcs.DcsTransactionServices.vendorS
 import static com.ditrix.edt.mcp.server.tools.dcs.DcsWriteLanguage.resolveLanguage;
 import static com.ditrix.edt.mcp.server.tools.dcs.DcsWriteServices.resolveWriteServices;
 
-import java.util.concurrent.atomic.AtomicReference;
-
-import com.ditrix.edt.mcp.server.tools.dcs.DcsWriteValidation.ValidationScope;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.integration.IBmModel;
@@ -30,16 +27,17 @@ import com.ditrix.edt.mcp.server.utils.DcsTargetResolver;
 import com.ditrix.edt.mcp.server.utils.DcsTargetResolver.TargetKind;
 import com.ditrix.edt.mcp.server.utils.FormValidationException;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
-import com.google.gson.JsonObject;
 
 /** Resolves the project, target and versioned services for a DCS mutation. */
 final class DcsWriteRequest
 {
     private DcsWriteRequest() { }
 
-    static String executeWrite(String projectName, DcsAddress address, String action, String type,
-        JsonObject body, String expectedHash, String language, AtomicReference<ValidationScope> validation)
+    static String executeWrite(String projectName, DcsWriteServices.Mutation mutation)
     {
+        DcsAddress address = mutation.address();
+        String action = mutation.action();
+        String language = mutation.language();
         try
         {
             ProjectContext.ConfigurationResult context = ProjectContext.resolveMetadataRoot(projectName);
@@ -66,9 +64,9 @@ final class DcsWriteRequest
                 return ToolResult.error(resolution.failure().message()).toJson();
             }
             DcsTargetResolver.Target target = resolution.target();
-            String readError = checkReadBeforeWrite(address, action, expectedHash, model, context, target);
+            String readError = checkReadBeforeWrite(address, action, mutation.expectedHash(), model, context, target);
             if (readError != null) return readError;
-            return resolveWriteServices(address, action, type, body, expectedHash, language, validation, model, context, target, effectiveLanguage);
+            return resolveWriteServices(mutation, model, context, target, effectiveLanguage);
         }
         catch (RuntimeException e)
         {

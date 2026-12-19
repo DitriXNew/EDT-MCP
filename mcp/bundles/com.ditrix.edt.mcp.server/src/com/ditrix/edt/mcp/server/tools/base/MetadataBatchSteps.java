@@ -30,11 +30,19 @@ final class MetadataBatchSteps
     {
     }
 
-    static String runSteps(Env env, MetadataChangeBatch batch, String hash, Map<Integer, String> scopeHashes,
-        Set<Integer> deferred, long readyMs,
-        BackgroundJobs.ProgressReporter progress, AtomicBoolean committed, AtomicBoolean stop,
-        BooleanSupplier cancelled)
+    /** The job a batch runs in: its readiness wait, its progress reporter and its commit and stop flags. */
+    record JobRun(long readyMs, BackgroundJobs.ProgressReporter progress, AtomicBoolean committed,
+        AtomicBoolean stop)
     {
+    }
+
+    static String runSteps(Env env, MetadataChangeBatch batch, String hash, Map<Integer, String> scopeHashes,
+        Set<Integer> deferred, JobRun job, BooleanSupplier cancelled)
+    {
+        long readyMs = job.readyMs();
+        BackgroundJobs.ProgressReporter progress = job.progress();
+        AtomicBoolean committed = job.committed();
+        AtomicBoolean stop = job.stop();
         String batchId = UUID.randomUUID().toString().substring(0, 8);
         List<MetadataChangeBatch.Step> steps = batch.steps();
         List<Map<String, Object>> entries = new ArrayList<>();

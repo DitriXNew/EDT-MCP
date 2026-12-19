@@ -35,8 +35,8 @@ final class ChangedBaseReport
 
     private static final String PENDING = "pending"; //$NON-NLS-1$
 
-    static String afterChange(Request request, State state, AppsView before, String previous,
-        RestartWait wait, Platform platform, byte[] manifestBefore)
+    static String afterChange(Request request, State state, AppsView before, RestartWait wait, Platform platform,
+        byte[] manifestBefore)
     {
         String extension = request.projectName();
         String base = request.baseProjectName();
@@ -71,14 +71,15 @@ final class ChangedBaseReport
         {
             return readBackError(extension, base, declared, runtime);
         }
-        return report(request, state, before, previous, platform, manifestBefore, settled, declared);
+        return report(request, state, before, platform, manifestBefore, settled, declared);
     }
 
-    private static String report(Request request, State state, AppsView before, String previous,
-        Platform platform, byte[] manifestBefore, boolean settled, BaseReading declared)
+    private static String report(Request request, State state, AppsView before, Platform platform,
+        byte[] manifestBefore, boolean settled, BaseReading declared)
     {
         String extension = request.projectName();
         String base = request.baseProjectName();
+        String previous = state.previousBase();
         ToolResult result = ToolResult.success().put(McpKeys.ACTION, "changed") //$NON-NLS-1$
             .put(McpKeys.PROJECT, extension)
             .put("previousBase", previous) //$NON-NLS-1$

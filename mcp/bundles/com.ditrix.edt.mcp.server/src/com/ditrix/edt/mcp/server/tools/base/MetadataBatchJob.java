@@ -47,8 +47,8 @@ final class MetadataBatchJob
         {
             MetadataWriteJobs.Capped capped = MetadataWriteJobs.startCapped(env.jobs(), MetadataBatchRunner.NAME,
                 () -> admission.startProject(projectName, null, MetadataBatchRunner.stopCapability(stop, finalAnswer),
-                    progress -> run(env, params, batch, preview, hash, readyMs, progress, committed, stop,
-                        finalAnswer)));
+                    progress -> run(env, params, batch, preview, hash,
+                        new MetadataBatchSteps.JobRun(readyMs, progress, committed, stop), finalAnswer)));
             if (capped.limitHolder() != null)
             {
                 return MetadataWriteJobs.limitRefusal(MetadataBatchRunner.NAME, capped.limitHolder());
@@ -77,13 +77,14 @@ final class MetadataBatchJob
     }
 
     private static Object run(Env env, Map<String, String> params, MetadataChangeBatch batch, boolean preview,
-        String hash, long readyMs, BackgroundJobs.ProgressReporter progress, AtomicBoolean committed,
-        AtomicBoolean stop, AtomicReference<String> finalAnswer) throws BackgroundJobs.MarkedFailure
+        String hash, MetadataBatchSteps.JobRun job, AtomicReference<String> finalAnswer)
+        throws BackgroundJobs.MarkedFailure
     {
+        BackgroundJobs.ProgressReporter progress = job.progress();
         try
         {
-            String answer = MetadataBatchRunner.withJobId(MetadataBatchExecution.work(env, batch, preview, hash, params.get(MetadataBatchRunner.KEY_EXPECTED_HASH), readyMs, progress,
-                committed, stop), progress.jobId());
+            String answer = MetadataBatchRunner.withJobId(MetadataBatchExecution.work(env, batch, preview, hash,
+                params.get(MetadataBatchRunner.KEY_EXPECTED_HASH), job), progress.jobId());
             // A batch stopped by cancel_job ends cancelled: this hands it the same final answer. Set first, so a
             // cancel landing right after this point already reads it in the stop handler.
             finalAnswer.set(answer);
@@ -96,7 +97,7 @@ final class MetadataBatchJob
             {
                 throw (VirtualMachineError)e;
             }
-            if (!committed.get())
+            if (!job.committed().get())
             {
                 throw new BackgroundJobs.MarkedFailure(ToolResult.error(MetadataBatchRunner.NAME + " failed before the first write: " //$NON-NLS-1$
                     + PlatformFailures.describe(e) + ". " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(), null); //$NON-NLS-1$
