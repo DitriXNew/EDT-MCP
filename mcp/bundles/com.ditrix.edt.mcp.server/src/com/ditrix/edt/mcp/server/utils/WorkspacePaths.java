@@ -126,13 +126,18 @@ public final class WorkspacePaths
      */
     static Path realLocation(Path path) throws IOException
     {
+        return realLocation(path, FileProbe.SYSTEM);
+    }
+
+    static Path realLocation(Path path, FileProbe probe) throws IOException
+    {
         Path absolute = path.toAbsolutePath().normalize();
         Path existing = absolute;
-        while (existing != null && !entryExists(existing))
+        while (existing != null && !probe.entryExists(existing))
         {
             existing = existing.getParent();
         }
-        return existing == null ? absolute : existing.toRealPath().resolve(existing.relativize(absolute));
+        return existing == null ? absolute : probe.realPath(existing).resolve(existing.relativize(absolute));
     }
 
     /**
@@ -237,20 +242,6 @@ public final class WorkspacePaths
     private static boolean isLink(BasicFileAttributes attributes)
     {
         return attributes.isSymbolicLink() || attributes.isOther();
-    }
-
-    /** Whether the entry itself exists (a dangling link counts); errors other than "missing" propagate. */
-    private static boolean entryExists(Path path) throws IOException
-    {
-        try
-        {
-            Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            return true;
-        }
-        catch (NoSuchFileException e)
-        {
-            return false;
-        }
     }
 
     /** Compares normalized absolute paths using the filesystem's Path rules. */
@@ -719,6 +710,12 @@ public final class WorkspacePaths
     /** Authorize caller paths before even existence checks. Uncertainty is a uniform refusal. */
     public static String allowedRootProblem(Path path, String parameter)
     {
+        return allowedRootProblem(path, parameter, FileProbe.SYSTEM);
+    }
+
+    /** Seam of {@link #allowedRootProblem(Path, String)}: {@code probe} answers every filesystem question. */
+    public static String allowedRootProblem(Path path, String parameter, FileProbe probe)
+    {
         if (!path.isAbsolute())
         {
             return parameter + " must be an absolute path. Check Allowed roots in MCP preferences."; //$NON-NLS-1$
@@ -729,7 +726,7 @@ public final class WorkspacePaths
                 .get(ToolPreferences.PREF_ALLOWED_ROOTS, ToolPreferences.DEFAULT_ALLOWED_ROOTS);
             Path workspace = configured.isBlank()
                 ? localPath(ResourcesPlugin.getWorkspace().getRoot().getLocation()) : null;
-            if (isAllowed(path, workspace, configured))
+            if (isAllowed(path, workspace, configured, probe))
             {
                 return null;
             }
@@ -755,6 +752,12 @@ public final class WorkspacePaths
 
     static boolean isAllowed(Path path, Path workspace, String configured) throws IOException
     {
+        return isAllowed(path, workspace, configured, FileProbe.SYSTEM);
+    }
+
+    /** Seam: {@code probe} answers every filesystem question; a path under no root by name is never asked about. */
+    static boolean isAllowed(Path path, Path workspace, String configured, FileProbe probe) throws IOException
+    {
         List<Path> roots = allowedRoots(workspace, configured);
         if (roots.isEmpty() || !path.isAbsolute() || !path.equals(path.normalize()))
         {
@@ -764,8 +767,8 @@ public final class WorkspacePaths
         {
             // Reject unrelated paths without probing them. For missing children, resolve the
             // nearest existing ancestor, including any symlinks/junctions in the supplied path.
-            if (path.startsWith(root) && Files.isDirectory(root)
-                && realLocation(path).startsWith(root.toRealPath()))
+            if (path.startsWith(root) && probe.isDirectory(root)
+                && realLocation(path, probe).startsWith(probe.realPath(root)))
             {
                 return true;
             }

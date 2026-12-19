@@ -97,7 +97,7 @@ Also rejected wherever they appear: the `--upload-pack` / `--receive-pack` / `--
 
 The blocked file/output options also include:
 
-- `--ignore-revs-file` - takes an arbitrary-file operand.
+- `--ignore-revs-file` and `--orderfile` - take an arbitrary-file operand (`-O<file>` stays, checked for containment).
 - `--exclude-from` - takes an arbitrary-file operand.
 - `--exclude-per-directory` - resolves relative to every directory Git walks, so a value such as `../../x` can escape the work tree.
 - `--encoding` - can make Git emit non-UTF-8 bytes that defeat the credential redaction.

@@ -23,6 +23,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
+import com.ditrix.edt.mcp.server.utils.FileProbe;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.utils.git.GitCloneStaging;
 import com.ditrix.edt.mcp.server.utils.git.GitCloneTarget;
@@ -137,6 +138,12 @@ final class GitClone
      */
     static String targetRootProblem(String directory)
     {
+        return targetRootProblem(directory, FileProbe.SYSTEM);
+    }
+
+    /** Seam: {@code probe} answers every filesystem question the check asks. */
+    static String targetRootProblem(String directory, FileProbe probe)
+    {
         Path path;
         try
         {
@@ -147,7 +154,7 @@ final class GitClone
             return "The clone target '" + directory + "' is not a usable path. Name a new directory under Allowed " //$NON-NLS-1$ //$NON-NLS-2$
                 + "roots in MCP preferences (mcpAllowedRoots)."; //$NON-NLS-1$
         }
-        return WorkspacePaths.allowedRootProblem(path, "The clone target '" + directory + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+        return WorkspacePaths.allowedRootProblem(path, "The clone target '" + directory + "'", probe); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** How long a cancel waits for the clone's own rollback before answering - below the registry's 30 s handler guard. */
