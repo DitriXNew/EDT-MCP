@@ -128,6 +128,11 @@ Antigravity uses:
 {"mcpServers": {"EDTMCPServer": {"serverUrl": "http://localhost:8765/mcp"}}}
 ```
 
+Every transport (`/mcp`, `/mcp/plaintext`, stdio and the Multi-EDT proxy) returns the same short `instructions`
+in its `initialize` result: work through the tools rather than the project's files, and when the tools cannot do
+a task, stop and offer the user an issue in this repository. Clients that support `instructions` add it to the
+model's context; others ignore it. There is no setting for it.
+
 The [client setup guide](docs/clients.md) includes full snippets, `mcp-remote` and the
 [Multi-EDT proxy](docs/clients.md#multi-edt-proxy) for routing between workspaces.
 
