@@ -119,6 +119,15 @@ public final class InputSchemaCompactor
      */
     private static final Set<String> KEEP_IN_EVERY_TOOL = asSet("modulePath"); //$NON-NLS-1$
 
+    /**
+     * The module-address pairs: a tool declaring BOTH members keeps both descriptions. {@code fqn} is a bare
+     * string whose only statement of the owner shape is its example, and the optional kind's description is the
+     * only place that says when it may be left out. The pair, not {@code fqn} alone, so the metadata tools'
+     * {@code fqn} stays as it is.
+     */
+    private static final List<List<String>> MODULE_ADDRESS_PAIRS = List.of(
+        List.of(McpKeys.FQN, McpKeys.MODULE_TYPE), List.of(McpKeys.FROM_FQN, McpKeys.FROM_MODULE_TYPE));
+
     /** The conflict-policy parameter shared by the launch tools and {@code update_database}. */
     private static final String KEY_EXTERNAL_CHANGES = "externalInfobaseChanges"; //$NON-NLS-1$
 
@@ -450,10 +459,41 @@ public final class InputSchemaCompactor
         }
         Set<String> keep = new HashSet<>(KEEP.getOrDefault(toolName, Collections.emptySet()));
         keep.addAll(KEEP_IN_EVERY_TOOL);
+        keep.addAll(moduleAddressParameters(inputSchema));
         JsonElement copy = inputSchema.deepCopy();
         stripSchema(copy, keep);
         hideServerCheckedMembers(copy, MEMBERS_CHECKED_ON_SERVER.getOrDefault(toolName, Collections.emptySet()));
         return copy;
+    }
+
+    /**
+     * The module-address parameters this schema declares: each {@link #MODULE_ADDRESS_PAIRS} pair declared whole,
+     * and a {@code modules} list whose items declare {@code fqn}.
+     */
+    private static Set<String> moduleAddressParameters(JsonElement schema)
+    {
+        Set<String> kept = new HashSet<>();
+        JsonElement properties = schema.isJsonObject() ? schema.getAsJsonObject().get(KEY_PROPERTIES) : null;
+        if (properties == null || !properties.isJsonObject())
+        {
+            return kept;
+        }
+        JsonObject declared = properties.getAsJsonObject();
+        for (List<String> pair : MODULE_ADDRESS_PAIRS)
+        {
+            if (declared.has(pair.get(0)) && declared.has(pair.get(1)))
+            {
+                kept.addAll(pair);
+            }
+        }
+        JsonElement list = declared.get(McpKeys.MODULES);
+        JsonElement items = list != null && list.isJsonObject() ? list.getAsJsonObject().get(KEY_ITEMS) : null;
+        JsonElement members = items != null && items.isJsonObject() ? items.getAsJsonObject().get(KEY_PROPERTIES) : null;
+        if (members != null && members.isJsonObject() && members.getAsJsonObject().has(McpKeys.FQN))
+        {
+            kept.add(McpKeys.MODULES);
+        }
+        return kept;
     }
 
     /** Reduces each named parameter to its opaque form: {@code object}, or array of {@code object}. */
