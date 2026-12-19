@@ -22,6 +22,7 @@ final class HttpRevision
 {
     private static final String METHOD = "Mcp-Method";
     private static final String NAME = "Mcp-Name";
+    static final String MIRRORED_HEADERS = McpConstants.HEADER_PROTOCOL_VERSION + ", " + METHOD + ", " + NAME;
     private static final String SENTINEL = "=?base64?";
     private static final String MISMATCH =
         "Match MCP-Protocol-Version, Mcp-Method and any required Mcp-Name to the request body.";

@@ -120,6 +120,37 @@ public class ModernHttpTest
     }
 
     @Test
+    public void preflightAllowsOnlyTheProtocolHeadersForLoopback() throws Exception
+    {
+        for (String origin : new String[] {"http://localhost:3000", "https://example.invalid"})
+        {
+            var preflight = MockedExchange.get(route, "unused");
+            org.mockito.Mockito.when(preflight.exchange.getRequestMethod()).thenReturn("OPTIONS");
+            var headers = preflight.exchange.getRequestHeaders();
+            headers.remove(McpConstants.HEADER_SESSION_ID);
+            headers.set("Origin", origin);
+            headers.set("Access-Control-Request-Method", "POST");
+            headers.set("Access-Control-Request-Headers", "MCP-Protocol-Version, Mcp-Method, Mcp-Name");
+            preflight.answer();
+            var response = preflight.exchange.getResponseHeaders();
+            if (origin.equals("http://localhost:3000"))
+            {
+                assertEquals(204, preflight.status());
+                assertEquals(origin, response.getFirst("Access-Control-Allow-Origin"));
+                assertEquals("Content-Type, Accept, Authorization, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name",
+                    response.getFirst("Access-Control-Allow-Headers"));
+            }
+            else
+            {
+                assertEquals(403, preflight.status());
+                assertNull(response.getFirst("Access-Control-Allow-Origin"));
+                assertNull(response.getFirst("Access-Control-Allow-Headers"));
+            }
+        }
+        assertEquals(0, route.getSessions().activeCount());
+    }
+
+    @Test
     public void validationPrecedesExecution() throws Exception
     {
         var wrong = post("tools/call", "{\"name\":\"wrong\"}");

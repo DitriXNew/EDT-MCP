@@ -178,6 +178,19 @@ def test_two_sessions_are_independent():
 # ──────────────────────────────────────────────────────────────────────────────
 
 @e2e_test(tool="_transport_session", kind="read")
+def test_loopback_preflight_allows_stateless_headers():
+    origin = "http://localhost:3000"
+    answer = raw_request(origin=origin, http_method="OPTIONS")
+    assert answer.status == 204 and answer.headers.get("Access-Control-Allow-Origin") == origin
+    allowed = {name.strip().lower() for name in answer.headers["Access-Control-Allow-Headers"].split(",")}
+    assert allowed == {"content-type", "accept", "authorization", "mcp-session-id",
+                       "mcp-protocol-version", "mcp-method", "mcp-name"}
+    denied = raw_request(origin="https://example.invalid", http_method="OPTIONS")
+    assert denied.status == 403 and not denied.headers.get("Access-Control-Allow-Headers")
+    assert_no_diff()
+
+
+@e2e_test(tool="_transport_session", kind="read")
 def test_a_loopback_origin_is_still_served():
     session = open_raw_session(CLIENT_NAME)
 
