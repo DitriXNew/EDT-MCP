@@ -126,6 +126,21 @@ public class BootstrapPackagingTest extends StdioTestSupport
         assertFalse(result.stderr(), result.stderr().contains(".."));
     }
 
+    @Test public void packagedRuntimeAnswersInitializeWithoutEdt() throws Exception
+    {
+        Path install = temporary.newFolder().toPath();
+        Files.writeString(install.resolve("1cedt.ini"), "");
+        var result = runBootstrapInput("""
+            {"jsonrpc":"2.0","id":7,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{}}}
+            """, "-install", install.toString(), "-data", temporary.getRoot().toString());
+        assertEquals(result.stderr(), 0, result.exit());
+        var response = JsonParser.parseString(result.stdout()).getAsJsonObject();
+        assertEquals("7", response.get("id").toString());
+        var init = response.getAsJsonObject("result");
+        assertEquals("2025-11-25", init.get("protocolVersion").getAsString());
+        assertEquals(McpConstants.SERVER_INSTRUCTIONS, init.get("instructions").getAsString());
+    }
+
     @Test public void truncatedStdioFrameNamesClientConnectionAndFrameFix() throws Exception
     {
         Path install = temporary.newFolder().toPath(); Files.writeString(install.resolve("1cedt.ini"), "");

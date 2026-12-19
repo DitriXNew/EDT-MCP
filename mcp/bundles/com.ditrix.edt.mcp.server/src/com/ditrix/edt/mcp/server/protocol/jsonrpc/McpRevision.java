@@ -8,9 +8,9 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.google.gson.JsonObject;
 
 /** Only an admitted HTTP request can opt into stateless processing. */
-public enum McpRevision
+public final class McpRevision
 {
-    SESSION, STATELESS;
+    private McpRevision() {}
 
     public static final String VERSION = "2026-07-28";
     public static final String DISCOVER = "server/discover";
