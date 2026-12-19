@@ -21,9 +21,9 @@ import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.MetadataPathResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
-import com.ditrix.edt.mcp.server.utils.RenamedModulePaths;
 
 /**
  * Incoming BSL references to a node removed by EDT's delete refactoring. EDT neither rewrites nor reports
@@ -77,7 +77,7 @@ public final class BslDeleteReferences
     static Scan keepIncomingBsl(List<MetadataReferenceService.ReferenceInfo> refs, boolean complete,
         String fqn)
     {
-        String folder = RenamedModulePaths.moduleFolder(fqn);
+        String folder = ownedFolder(fqn);
         String ownPrefix = folder == null ? null : (folder + '/').toLowerCase(Locale.ROOT);
         String target = MetadataTypeUtils.toCanonicalEnglishFqn(fqn);
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -99,6 +99,39 @@ public final class BslDeleteReferences
             }
         }
         return new Scan(rows, complete);
+    }
+
+    /**
+     * The src/-relative folder holding every module the deleted node owns: {@code Type/Name}, then a
+     * {@code Kinds/Name} pair per nested segment ({@code ExternalDataSources/E/Tables/T},
+     * {@code CalculationRegisters/R/Recalculations/Rc}, {@code Catalogs/C/Commands/Cm}). A node without modules
+     * (an attribute) gets a folder no module lives in; an address it cannot read gets {@code null}, which
+     * excludes nothing. Package-visible for tests.
+     */
+    static String ownedFolder(String fqn)
+    {
+        if (fqn == null || fqn.isBlank())
+        {
+            return null;
+        }
+        String canonical = MetadataTypeUtils.toCanonicalEnglishFqn(MetadataTypeUtils.normalizeFqn(fqn.trim()));
+        String[] parts = canonical == null ? new String[0] : canonical.split("\\.", -1); //$NON-NLS-1$
+        String dir = parts.length < 2 || parts.length % 2 != 0 ? null : MetadataPathResolver.resolveMetadataDir(parts[0]);
+        if (dir == null || parts[1].isEmpty())
+        {
+            return null;
+        }
+        StringBuilder folder = new StringBuilder(dir).append('/').append(parts[1]);
+        for (int i = 2; i < parts.length; i += 2)
+        {
+            MetadataTypeUtils.NestedKindInfo kind = MetadataTypeUtils.resolveNestedKind(parts[i]);
+            if (kind == null || parts[i + 1].isEmpty())
+            {
+                return null;
+            }
+            folder.append('/').append(kind.getEnglish()).append("s/").append(parts[i + 1]); //$NON-NLS-1$
+        }
+        return folder.toString();
     }
 
     /**

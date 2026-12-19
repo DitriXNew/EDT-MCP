@@ -81,6 +81,39 @@ public class BslDeleteReferencesTest
     }
 
     @Test
+    public void aNestedTargetExcludesItsOwnModulesAndKeepsItsSiblings()
+    {
+        List<ReferenceInfo> table = List.of(
+            bsl("ExternalDataSources/Shop/Tables/Goods/Forms/List/Module.bsl", 3), //$NON-NLS-1$
+            bsl("ExternalDataSources/Shop/Tables/GoodsArchive/Forms/List/Module.bsl", 4), //$NON-NLS-1$
+            bsl("ExternalDataSources/Shop/Tables/Prices/Forms/List/Module.bsl", 5)); //$NON-NLS-1$
+        for (String fqn : List.of("ExternalDataSource.Shop.Table.Goods", //$NON-NLS-1$
+            "ВнешнийИсточникДанных.Shop.Таблица.Goods")) //$NON-NLS-1$
+        {
+            assertEquals(fqn, List.of("ExternalDataSources/Shop/Tables/GoodsArchive/Forms/List/Module.bsl:4", //$NON-NLS-1$
+                "ExternalDataSources/Shop/Tables/Prices/Forms/List/Module.bsl:5"), //$NON-NLS-1$
+                callers(BslDeleteReferences.keepIncomingBsl(table, true, fqn)));
+        }
+
+        List<ReferenceInfo> register = List.of(
+            bsl("CalculationRegisters/Pay/Recalculations/Fix/RecordSetModule.bsl", 2), //$NON-NLS-1$
+            bsl("CalculationRegisters/Pay/RecordSetModule.bsl", 6)); //$NON-NLS-1$
+        assertEquals(List.of("CalculationRegisters/Pay/RecordSetModule.bsl:6"), callers( //$NON-NLS-1$
+            BslDeleteReferences.keepIncomingBsl(register, true, "CalculationRegister.Pay.Recalculation.Fix"))); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theOwnedFolderOfEachDeleteTargetShape()
+    {
+        assertEquals("CommonModules/Calc", BslDeleteReferences.ownedFolder("CommonModule.Calc")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Catalogs/Goods/Commands/Print", //$NON-NLS-1$
+            BslDeleteReferences.ownedFolder("Catalog.Goods.Command.Print")); //$NON-NLS-1$
+        assertEquals("ExternalDataSources/Shop/Cubes/Sales/DimensionTables/Regions", //$NON-NLS-1$
+            BslDeleteReferences.ownedFolder("ExternalDataSource.Shop.Cube.Sales.DimensionTable.Regions")); //$NON-NLS-1$
+        assertEquals(null, BslDeleteReferences.ownedFolder("Catalog.Goods.Attribute")); //$NON-NLS-1$
+    }
+
+    @Test
     public void addingTheScanMakesTheDeleteBlockAndFlagsAnIncompleteOne()
     {
         DeleteProblems.RefactoringProblems problems = new DeleteProblems.RefactoringProblems();
