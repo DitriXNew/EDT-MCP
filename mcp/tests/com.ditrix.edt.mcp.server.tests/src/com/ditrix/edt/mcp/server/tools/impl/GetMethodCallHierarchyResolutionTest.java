@@ -592,6 +592,7 @@ public class GetMethodCallHierarchyResolutionTest
         assertFalse(output, output.contains("No static callers found."));
         assertTrue(output, output.contains("the search is incomplete; retry the call"));
         String clean = (String)invoke(tool, "formatCallersOutput", OBJECT, NAME, found, 0, "");
+        assertTrue(output, output.contains(CallerReport.OTHER_PROJECTS_LINE));
         assertTrue(clean, clean.endsWith("\n\n" + CallerReport.noStaticCallersLine(OBJECT, NAME) + "\n"));
         assertFalse(clean, clean.contains("**Complete:**"));
     }
@@ -610,7 +611,8 @@ public class GetMethodCallHierarchyResolutionTest
             assertTrue(line, line.endsWith("list the base method's callers instead.")); //$NON-NLS-1$
 
             String flat = (String)invoke(tool, "formatCallersOutput", path, "Target", new ArrayList<>(), 0, ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            assertTrue(flat, flat.endsWith("**Total references found:** 0\n\n" + line + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(flat, flat.endsWith("**Total references found:** 0\n" + CallerReport.OTHER_PROJECTS_LINE //$NON-NLS-1$
+                + "\n\n" + line + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
 
             var root = new CallGraphTraversal.Node("root", null, true); //$NON-NLS-1$
             var result = CallGraphTraversal.traverse(root, 2, 100, () -> false,
@@ -620,6 +622,7 @@ public class GetMethodCallHierarchyResolutionTest
             var request = construct("RequestArgs", "callers", "Target", "API", 100, 2); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             String transitive = (String)invoke(tool, "formatTransitiveCallersOutput", path, "Target", request, result); //$NON-NLS-1$ //$NON-NLS-2$
             assertTrue(transitive, transitive.endsWith("\n\n" + line + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(transitive, transitive.contains("\n" + CallerReport.OTHER_PROJECTS_LINE + "\n\n")); //$NON-NLS-1$ //$NON-NLS-2$
             assertFalse(transitive, transitive.contains("No callers found.")); //$NON-NLS-1$
         }
         assertTrue(CallerReport.noStaticCallersLine(MANAGER, NAME).contains("for \"Module." + NAME + "\"")); //$NON-NLS-1$ //$NON-NLS-2$

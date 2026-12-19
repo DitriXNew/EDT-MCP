@@ -59,6 +59,14 @@ public final class CallerReport
             + "its base method, so list the base method's callers instead."; //$NON-NLS-1$
     }
 
+    /**
+     * The scope line of every caller answer - flat, transitive and empty: the search covers only the
+     * named project, and an extension or base project can hold callers.
+     */
+    public static final String OTHER_PROJECTS_LINE = "**Not searched:** other projects - a caller in an extension " //$NON-NLS-1$
+        + "of this configuration, or in the configuration this extension extends, is not listed; " //$NON-NLS-1$
+        + "find_references on the module's object (e.g. CommonModule.Name) lists those references too."; //$NON-NLS-1$
+
     /** The name a string call uses: {@code Module.Method} for a common module, else a placeholder. */
     private static String stringCallName(String modulePath, String methodName)
     {
@@ -138,7 +146,7 @@ public final class CallerReport
         sb.append("**Not covered:** static invocations only - a call made dynamically " //$NON-NLS-1$
             + "(Execute/Eval, a handler named by string, platform dispatch) is invisible here, " //$NON-NLS-1$
             + "so even a complete result does not prove nothing else calls this method.\n"); //$NON-NLS-1$
-        sb.append('\n');
+        sb.append(OTHER_PROJECTS_LINE).append("\n\n"); //$NON-NLS-1$
     }
 
     private static String appendTransitiveCallers(List<CallGraphTraversal.Node> nodes, StringBuilder sb)
@@ -295,7 +303,8 @@ public final class CallerReport
         {
             sb.append(totalReferences).append(Pagination.truncationNotice(callers.size(), totalReferences));
         }
-        sb.append("\n\n"); //$NON-NLS-1$
+        sb.append("\n"); //$NON-NLS-1$
+        sb.append(OTHER_PROJECTS_LINE).append("\n\n"); //$NON-NLS-1$
 
         if (!incompleteReason.isEmpty())
         {

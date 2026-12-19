@@ -141,6 +141,12 @@ def test_callers_of_add_finds_the_line6_call_in_test():
     # The call snippet must name Add (the actual invocation text), not the definition.
     assert_contains(r.text, "Add(1, 2)",
                     "the rendered call code must be the real Add(1, 2) invocation")
+    # The extension project's call (tests_SampleTests) is outside the search, and the answer says so.
+    assert "tests_SampleTests" not in r.text, "the search covers only the named project: %s" % r.text[:600]
+    assert_contains(r.text, "**Not searched:** other projects - a caller in an extension",
+                    "the answer must state that callers in other projects are not searched")
+    assert_contains(r.text, "find_references on the module's object",
+                    "the scope line must name the tool that lists cross-project references")
     assert_no_diff("a read tool must not touch the project on disk")
 
 
@@ -234,8 +240,11 @@ def test_callers_of_uncalled_test_reports_none():
                     "callers banner must be present even for zero results")
     assert_contains(r.text, "**Total references found:** 0",
                     "nothing calls Test -> zero references")
-    assert r.text.rstrip().endswith("**Total references found:** 0\n\n" + NO_STATIC_CALLERS_TEST), (
-        "zero callers -> the static-only no-callers line, not an empty table: " + r.text)
+    # Fixed order: the total, the scope line, then the static-only no-callers line; no table.
+    assert r.text.rstrip().endswith("**Total references found:** 0\n" + NOT_SEARCHED_OTHER_PROJECTS + "\n\n"
+                                    + NO_STATIC_CALLERS_TEST), (
+        "zero callers -> the scope line and the static-only no-callers line, not an empty table: " + r.text)
+    assert_not_contains(r.text, "| # |", "an empty answer has no table")
     transitive = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
         "modulePath": CALC,
@@ -247,9 +256,17 @@ def test_callers_of_uncalled_test_reports_none():
     assert_contains(transitive.text, "**Complete through depth 2:** yes", "a clean walk is complete")
     assert transitive.text.rstrip().endswith("\n\n" + NO_STATIC_CALLERS_TEST), (
         "the transitive empty answer shares the flat line: " + transitive.text)
+    assert_contains(transitive.text, "\n" + NOT_SEARCHED_OTHER_PROJECTS + "\n\n",
+                    "the transitive empty answer carries the same scope line")
     assert_not_contains(transitive.text, "No callers found.", "the bare line is gone from both modes")
     assert_no_diff("a read tool must not touch the project on disk")
 
+
+# The scope line of every callers answer (CallerReport.OTHER_PROJECTS_LINE).
+NOT_SEARCHED_OTHER_PROJECTS = (
+    "**Not searched:** other projects - a caller in an extension of this configuration, or in the "
+    "configuration this extension extends, is not listed; find_references on the module's object "
+    "(e.g. CommonModule.Name) lists those references too.")
 
 # The exact clean-empty line for callers of Calc.Test (CallerReport.noStaticCallersLine).
 NO_STATIC_CALLERS_TEST = (
@@ -567,6 +584,7 @@ def test_method_not_found_in_empty_module_lists_zero_methods():
 #   "**Left unexpanded at the depth limit:** <n> ..."   (only when > 0)
 #   "**Repeat edges collapsed:** <n> ..."               (only when > 0)
 #   "**Not covered:** static invocations only - ..."
+#   "**Not searched:** other projects - ..."  (also on the flat answer)
 #   table: "| # | Level | Module | Method | Line | Via # | Flags |"
 # ──────────────────────────────────────────────────────────────────────────────
 
