@@ -109,8 +109,7 @@ public class GetTagsTool implements IMcpTool
         
         if (tags.isEmpty())
         {
-            String note = current.unparseable() ? TagService.UNPARSEABLE_NOTE : ""; //$NON-NLS-1$
-            return note + "No tags defined in project: " + project.getName(); //$NON-NLS-1$
+            return TagService.noteFor(current) + "No tags defined in project: " + project.getName(); //$NON-NLS-1$
         }
         
         StringBuilder sb = new StringBuilder();

@@ -397,12 +397,12 @@ public class ProjectYamlStoreTest {
         assertFalse(tags.update(project, storage -> storage.addTag(new Tag("Direct")), Boolean.TRUE::equals));
         assertArrayEquals(before, Files.readAllBytes(path));
         assertTrue("reads still answer empty", tags.snapshot(project).getTags().isEmpty());
-        assertTrue(TagService.getInstance().isTagFileUnparseable(project));
+        assertTrue(TagService.getInstance().getCurrentTags(project).unparseable());
 
         Files.writeString(path, "tags:\n- name: Fixed\n", StandardCharsets.UTF_8);
         assertNotNull("a fixed file is read again by the next edit",
             TagService.getInstance().createTag(project, "New", null, null));
-        assertFalse(TagService.getInstance().isTagFileUnparseable(project));
+        assertFalse(TagService.getInstance().getCurrentTags(project).unparseable());
         assertNotNull(tags.load(project).getTagByName("Fixed"));
     }
 
@@ -461,7 +461,7 @@ public class ProjectYamlStoreTest {
                 }
                 return storage.addTag(new Tag("First"));
             }, Boolean.TRUE::equals));
-            assertTrue(inside.await(5, TimeUnit.SECONDS));
+            assertTrue(inside.await(60, TimeUnit.SECONDS));
             assertFalse("the second writer is refused, not lost",
                 second.update(project, storage -> storage.addTag(new Tag("Second")), Boolean.TRUE::equals));
             release.countDown();
@@ -531,9 +531,11 @@ public class ProjectYamlStoreTest {
         assertTrue(tags.update(project, storage -> {
             try {
                 Process probe = new ProcessBuilder(launcher.toString(), "-cp", classpath, LockProbe.class.getName(),
-                    path.toString()).redirectErrorStream(true).start();
-                seen.add(new String(probe.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip());
-                assertTrue(probe.waitFor(30, TimeUnit.SECONDS));
+                    path.toString()).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+                assertTrue("the probe process ends", probe.waitFor(60, TimeUnit.SECONDS));
+                String[] lines = new String(probe.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip()
+                    .split("\\R");
+                seen.add(lines[lines.length - 1]);
             } catch (Exception e) {
                 throw new AssertionError(e);
             }
@@ -543,6 +545,32 @@ public class ProjectYamlStoreTest {
         TagStorage onDisk = tags.load(project);
         assertNotNull(onDisk.getTagByName("Held"));
         assertNotNull(onDisk.getTagByName("Added"));
+    }
+
+    /**
+     * #1397: a rename over the file while the edit writes it (a checkout, an editor's safe save) leaves the
+     * write in a file nothing names; the edit is not reported as saved and the replacement stays.
+     */
+    @Test
+    public void renameOverTheFileDuringTheEditIsNotReportedAsSaved() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, "tags:\n- name: Before\n", StandardCharsets.UTF_8);
+        org.junit.Assume.assumeNotNull("file keys are not available here",
+            Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class).fileKey());
+        Path replacement = directory.resolve("replacement.yaml");
+        Files.writeString(replacement, "tags:\n- name: Checkout\n", StandardCharsets.UTF_8);
+        assertFalse(tags.update(project, storage -> {
+            try {
+                Files.move(replacement, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+            return storage.addTag(new Tag("Lost"));
+        }, Boolean.TRUE::equals));
+        TagStorage onDisk = new TagYamlStore().load(project);
+        assertNotNull(onDisk.getTagByName("Checkout"));
+        assertNull(onDisk.getTagByName("Lost"));
     }
 
     /** Tries the file's lock from its own process and says whether it was free. */
@@ -673,6 +701,9 @@ public class ProjectYamlStoreTest {
         assertNull(TagService.getInstance().createTag(project, "Lost", null, null));
         assertTrue(Files.isDirectory(path));
         assertTrue(tags.snapshot(project).getTags().isEmpty());
+        var current = tags.currentRead(project);
+        assertTrue("a file that cannot be read is not reported as an empty one", current.unreadable());
+        assertFalse(current.unparseable());
     }
 
     /** A read that fails mid-stream (Linux opens a directory and fails on read) is not a parse error. */

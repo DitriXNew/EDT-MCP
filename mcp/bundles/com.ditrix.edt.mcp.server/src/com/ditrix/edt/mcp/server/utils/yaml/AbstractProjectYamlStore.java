@@ -8,8 +8,10 @@ package com.ditrix.edt.mcp.server.utils.yaml;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.io.Reader;
 import java.nio.ByteBuffer;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
@@ -116,8 +118,11 @@ public abstract class AbstractProjectYamlStore<S> {
         projects.keySet().forEach(this::invalidate);
     }
 
-    /** A detached storage and whether the file it came from could not be parsed, taken together. */
-    public record Current<S>(S storage, boolean unparseable) {
+    /**
+     * A detached storage and, from the same read, whether the file could not be parsed or could not be read
+     * at all (both answer an empty storage).
+     */
+    public record Current<S>(S storage, boolean unparseable, boolean unreadable) {
     }
 
     /**
@@ -133,19 +138,8 @@ public abstract class AbstractProjectYamlStore<S> {
                 entry.storage = null;
             }
             S current = cached(project, entry);
-            return new Current<>(current != null ? copy(current) : emptyStorage(), entry.unparseable);
-        } finally {
-            entry.lock.unlock();
-        }
-    }
-
-    /** Whether the file exists but could not be parsed: reads answer empty and writes are refused. */
-    public final boolean unparseable(IProject project) {
-        Entry<S> entry = entry(project);
-        entry.lock.lock();
-        try {
-            cached(project, entry);
-            return entry.unparseable;
+            return new Current<>(current != null ? copy(current) : emptyStorage(), entry.unparseable,
+                current == null);
         } finally {
             entry.lock.unlock();
         }
@@ -458,19 +452,50 @@ public abstract class AbstractProjectYamlStore<S> {
     }
 
     /**
-     * Deleted while the lock is held, so no other writer is between the read and the delete; Java opens the
-     * file sharing deletion on Windows as well. A delete the platform refuses is not retried without the lock.
+     * Deletes the file only while it still holds the bytes the edit read. Windows does not delete a file a
+     * {@link RandomAccessFile} has open, so that handle is closed and the file locked again through a channel,
+     * which allows the delete; a writer that changed the file in between makes the bytes differ, and the
+     * delete is refused rather than discarding its edit.
      */
     private static boolean deleteHeld(Held held, java.nio.file.Path location) {
         if (held == null) {
             return true;
         }
         try {
-            Files.deleteIfExists(location);
-            return true;
+            byte[] expected = held.read();
+            held.close();
+            return deleteIfUnchanged(location, expected);
         } catch (IOException e) {
             Log.error("Failed to delete empty association file " + location, e);
             return false;
+        }
+    }
+
+    private static boolean deleteIfUnchanged(java.nio.file.Path location, byte[] expected) throws IOException {
+        try (FileChannel channel = FileChannel.open(location, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            FileLock lock;
+            try {
+                lock = channel.tryLock();
+            } catch (OverlappingFileLockException e) {
+                lock = null;
+            }
+            if (lock == null) {
+                Log.warning("Could not acquire association file lock: " + location);
+                return false;
+            }
+            ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(channel.size(), Integer.MAX_VALUE - 8L));
+            while (buffer.hasRemaining() && channel.read(buffer, buffer.position()) >= 0) {
+                // read to the end
+            }
+            if (channel.size() != buffer.position()
+                    || !Arrays.equals(expected, Arrays.copyOf(buffer.array(), buffer.position()))) {
+                Log.warning("Association file changed before it could be deleted: " + location);
+                return false;
+            }
+            Files.delete(location);
+            return true;
+        } catch (NoSuchFileException e) {
+            return true;
         }
     }
 
@@ -522,33 +547,39 @@ public abstract class AbstractProjectYamlStore<S> {
     }
 
     /**
-     * The project's file, open and locked for one edit. The lock is the file's own, so every process that
-     * writes the file contends for it however it reaches the file; a lock another writer holds - in this
-     * process or another - is {@link #BUSY}.
+     * The project's file, open and locked for one edit. Every writer that goes through this store, in this
+     * process or another, takes the file's own lock however it reaches the file; a lock another writer holds
+     * is {@link #BUSY}. The bytes are read and written through {@link RandomAccessFile}, whose reads and
+     * writes an interrupt does not abort; the channel serves only for the lock, because an interrupt closes
+     * a channel in the middle of a write and leaves no handle to put the previous bytes back.
      * <h2>Declared limitations</h2>
      * <ul>
      * <li><b>A write cut off by a crash can leave a partial file</b>, as the in-place write always could. A
      * write that fails with an exception puts the previous bytes back. A temporary file moved over the target
      * is not used: the move replaces a symbolic link, drops the file's mode and group, and needs a second lock
      * that every writer would have to find, which the file's own lock already is.</li>
+     * <li><b>The lock binds this store's writers only.</b> On POSIX it is advisory: git or an editor does
+     * not take it, which is why the bytes are compared under the lock. A file system that cannot lock at all
+     * is written without a lock, as before.</li>
      * <li><b>A busy file refuses the edit rather than waiting for it</b>; the caller sees {@code false} or
      * {@code null}, as for a lock this store could not take before.</li>
-     * <li><b>A rename over the file during the write is caught only where the file system has file keys</b>
-     * (not on Windows); elsewhere such a write is reported as saved.</li>
+     * <li><b>A rename over the file is caught only where the file system has file keys</b> (not on
+     * Windows); elsewhere a write into the replaced file is reported as saved.</li>
      * </ul>
      */
     private static final class Held implements AutoCloseable {
         static final Held BUSY = new Held(null, null, null, null, false);
-        private final FileChannel channel;
+        private final RandomAccessFile file;
+        /** {@code null} on a file system that cannot lock. */
         private final FileLock lock;
         private final java.nio.file.Path location;
         /** What the path named when the lock was taken; {@code null} where the platform has no file key. */
         private final Object key;
         private final boolean created;
 
-        private Held(FileChannel channel, FileLock lock, java.nio.file.Path location, Object key,
+        private Held(RandomAccessFile file, FileLock lock, java.nio.file.Path location, Object key,
                 boolean created) {
-            this.channel = channel;
+            this.file = file;
             this.lock = lock;
             this.location = location;
             this.key = key;
@@ -557,54 +588,55 @@ public abstract class AbstractProjectYamlStore<S> {
 
         /** {@code null} when the file does not exist and {@code create} is false. */
         static Held open(java.nio.file.Path location, boolean create) throws IOException {
-            FileChannel channel;
             boolean created = false;
-            try {
-                if (create) {
-                    Files.createDirectories(location.getParent());
-                    created = Files.notExists(location);
-                }
-                channel = create
-                    ? FileChannel.open(location, StandardOpenOption.CREATE, StandardOpenOption.READ,
-                        StandardOpenOption.WRITE)
-                    : FileChannel.open(location, StandardOpenOption.READ, StandardOpenOption.WRITE);
-            } catch (NoSuchFileException e) {
-                if (create) {
-                    throw e;
-                }
+            if (create) {
+                Files.createDirectories(location.getParent());
+                created = Files.notExists(location);
+            } else if (!Files.exists(location)) {
                 return null;
             }
+            Object before = created ? null : fileKey(location);
+            RandomAccessFile file = new RandomAccessFile(location.toFile(), "rw"); //$NON-NLS-1$
+            FileLock lock = null;
             try {
-                FileLock lock = channel.tryLock();
-                if (lock != null) {
-                    return new Held(channel, lock, location, fileKey(location), created);
+                lock = file.getChannel().tryLock();
+                if (lock == null) {
+                    file.close();
+                    Log.warning("Could not acquire association file lock: " + location);
+                    return BUSY;
                 }
             } catch (OverlappingFileLockException e) {
                 // Held by another writer in this JVM: the same answer as another process holding it.
-            } catch (IOException e) {
-                channel.close();
+                file.close();
+                Log.warning("Could not acquire association file lock: " + location);
+                return BUSY;
+            } catch (ClosedChannelException e) {
+                // The calling thread was interrupted: no edit starts.
+                file.close();
                 throw e;
+            } catch (IOException e) {
+                Log.warning("Association file cannot be locked here, writing without a lock: " + location
+                    + ": " + e.getMessage());
             }
-            channel.close();
-            Log.warning("Could not acquire association file lock: " + location);
-            return BUSY;
+            Object key = fileKey(location);
+            if (before != null && !before.equals(key)) {
+                // Replaced between the check and the open: the handle may name a file the path no longer does.
+                new Held(file, lock, location, key, false).close();
+                Log.warning("Association file was replaced while it was being opened: " + location);
+                return BUSY;
+            }
+            return new Held(file, lock, location, key, created);
         }
 
         byte[] read() throws IOException {
-            long size = channel.size();
+            long size = file.length();
             if (size > Integer.MAX_VALUE - 8) {
                 throw new IOException("Association file is too large: " + size + " bytes");
             }
-            ByteBuffer buffer = ByteBuffer.allocate((int) size);
-            long position = 0;
-            while (buffer.hasRemaining()) {
-                int read = channel.read(buffer, position);
-                if (read < 0) {
-                    break;
-                }
-                position += read;
-            }
-            return Arrays.copyOf(buffer.array(), buffer.position());
+            byte[] bytes = new byte[(int) size];
+            file.seek(0);
+            file.readFully(bytes);
+            return bytes;
         }
 
         /**
@@ -630,13 +662,10 @@ public abstract class AbstractProjectYamlStore<S> {
         }
 
         private void replace(byte[] content) throws IOException {
-            channel.truncate(0);
-            ByteBuffer buffer = ByteBuffer.wrap(content);
-            long position = 0;
-            while (buffer.hasRemaining()) {
-                position += channel.write(buffer, position);
-            }
-            channel.force(true);
+            file.setLength(0);
+            file.seek(0);
+            file.write(content);
+            file.getFD().sync();
         }
 
         /**
@@ -661,16 +690,20 @@ public abstract class AbstractProjectYamlStore<S> {
 
         @Override
         public void close() {
-            if (channel == null || !channel.isOpen()) {
+            if (file == null) {
                 return;
             }
             try {
-                lock.release();
+                if (lock != null && lock.isValid()) {
+                    lock.release();
+                }
+            } catch (ClosedChannelException e) {
+                // Closed by an interrupt, which released the lock with it.
             } catch (IOException e) {
                 Log.warning("Could not release association file lock: " + e.getMessage());
             }
             try {
-                channel.close();
+                file.close();
             } catch (IOException e) {
                 Log.warning("Could not close association file: " + e.getMessage());
             }

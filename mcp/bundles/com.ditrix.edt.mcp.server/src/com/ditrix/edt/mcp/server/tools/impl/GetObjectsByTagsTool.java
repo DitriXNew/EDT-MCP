@@ -130,10 +130,7 @@ public class GetObjectsByTagsTool implements IMcpTool
         
         StringBuilder sb = new StringBuilder();
         sb.append("# Objects by Tags in project: ").append(project.getName()).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        if (current.unparseable())
-        {
-            sb.append(TagService.UNPARSEABLE_NOTE);
-        }
+        sb.append(TagService.noteFor(current));
         
         int totalObjects = 0;
         List<String> notFoundTags = new ArrayList<>();

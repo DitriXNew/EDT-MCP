@@ -129,21 +129,28 @@ public class TagService implements IResourceChangeListener {
         return store.currentRead(project);
     }
 
-    /**
-     * Whether the project's tag file exists but could not be parsed (for example an unresolved merge
-     * conflict): it reads as empty and every tag edit is refused until it is fixed.
-     *
-     * @param project the project
-     * @return {@code true} when the file could not be parsed
-     */
-    public boolean isTagFileUnparseable(IProject project) {
-        return store.unparseable(project);
-    }
-
     /** The note the read tools put before their answer while the tag file cannot be parsed. */
     public static final String UNPARSEABLE_NOTE = "**Warning:** `.settings/" + TagConstants.TAGS_FILE //$NON-NLS-1$
         + "` could not be parsed (for example an unresolved merge conflict), so its tags are shown " //$NON-NLS-1$
         + "as empty and tag edits are refused until the file is fixed.\n\n"; //$NON-NLS-1$
+
+    /** The note the read tools put before their answer when the tag file could not be read at all. */
+    public static final String UNREADABLE_NOTE = "**Warning:** `.settings/" + TagConstants.TAGS_FILE //$NON-NLS-1$
+        + "` could not be read (for example another process is writing it), so its tags are shown " //$NON-NLS-1$
+        + "as empty; try again.\n\n"; //$NON-NLS-1$
+
+    /**
+     * The note for a read the tools answer, or an empty string when the file was read and parsed.
+     *
+     * @param current the read the answer is built from
+     * @return the note to put before the answer
+     */
+    public static String noteFor(AbstractProjectYamlStore.Current<TagStorage> current) {
+        if (current.unreadable()) {
+            return UNREADABLE_NOTE;
+        }
+        return current.unparseable() ? UNPARSEABLE_NOTE : ""; //$NON-NLS-1$
+    }
 
     /**
      * Gets all defined tags in the project.
