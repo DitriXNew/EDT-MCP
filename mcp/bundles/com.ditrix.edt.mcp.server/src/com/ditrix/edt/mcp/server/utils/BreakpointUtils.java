@@ -177,13 +177,13 @@ public final class BreakpointUtils
     }
 
     /** The boundary a module is read in: {@link ReadToolExecution#readModel(IProject, String, Supplier)}. */
-    interface ReadBoundary
+    public interface ReadBoundary
     {
         Integer read(IProject project, String taskName, Supplier<Integer> work);
     }
 
     /** Seam of {@link #editorBreakpointLine(IFile, int)}: the module is loaded and checked inside {@code boundary}. */
-    static int editorBreakpointLine(IFile file, int line, ReadBoundary boundary, Function<IFile, Module> loader,
+    public static int editorBreakpointLine(IFile file, int line, ReadBoundary boundary, Function<IFile, Module> loader,
         ToIntBiFunction<Module, Integer> validator)
     {
         Integer placed;
