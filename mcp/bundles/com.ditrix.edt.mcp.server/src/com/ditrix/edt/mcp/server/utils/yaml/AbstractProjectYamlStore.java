@@ -14,14 +14,10 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.StandardOpenOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
-import java.util.HexFormat;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -40,7 +36,6 @@ import org.yaml.snakeyaml.constructor.Constructor;
 import org.yaml.snakeyaml.error.YAMLException;
 
 import com.ditrix.edt.mcp.server.host.Log;
-import com.ditrix.edt.mcp.server.utils.compare.MergeRulesPaths;
 
 /** Project-scoped YAML persistence with detached reads and serialized mutations. */
 public abstract class AbstractProjectYamlStore<S> {
@@ -83,35 +78,22 @@ public abstract class AbstractProjectYamlStore<S> {
 
     /**
      * The callback and disk write share the project lock; results never alias the cache. A change that
-     * could not be saved - or made over a file that could not be read or parsed - is not published and
-     * answers {@code false} (a Boolean result) or {@code null}. A file that changed on disk since it was
-     * read is read again first, so the change applies to what is on disk.
+     * could not be saved - or made over a file that could not be read or parsed, or that another writer
+     * holds - is not published and answers {@code false} (a Boolean result) or {@code null}. The file
+     * itself stays locked from the read the change applies to until the write, so the change applies to
+     * what is on disk, also when another process changed it. {@code operation} may run more than once on
+     * fresh copies (when another writer creates the file meanwhile), so it must change only the storage it
+     * is given; side effects such as change events belong after {@code update} returns.
      */
     public final <R> R update(IProject project, Function<S, R> operation, Predicate<R> changed) {
         Entry<S> entry = entry(project);
         entry.lock.lock();
-        try (WriterLock writer = WriterLock.acquire(project.getFile(path))) {
-            if (!writer.held()) {
-                S current = cached(project, entry);
-                R result = operation.apply(current != null ? copy(current) : emptyStorage());
-                return changed.test(result) ? refused(result) : result;
-            }
-            if (entry.storage != null && changedOnDisk(project, entry)) {
-                entry.storage = null;
-            }
-            S current = cached(project, entry);
-            if (current == null || entry.unparseable) {
-                R result = operation.apply(emptyStorage());
-                return changed.test(result) ? refused(result) : result;
-            }
-            S working = copy(current);
-            R result = operation.apply(working);
-            if (changed.test(result) && !saveUnlocked(project, working, entry)) {
-                entry.storage = null;
-                return refused(result);
-            }
-            entry.storage = copy(working);
-            return result;
+        try {
+            IFile file = project.getFile(path);
+            java.nio.file.Path location = localPath(file);
+            return location != null
+                ? updateOnDisk(project, file, location, entry, operation, changed)
+                : updateInWorkspace(project, entry, operation, changed);
         } finally {
             entry.lock.unlock();
         }
@@ -183,12 +165,28 @@ public abstract class AbstractProjectYamlStore<S> {
     public final boolean save(IProject project, S storage) {
         Entry<S> entry = entry(project);
         entry.lock.lock();
-        try (WriterLock writer = WriterLock.acquire(project.getFile(path))) {
-            if (!writer.held()) {
-                return false;
-            }
+        try {
             S detached = copy(storage);
-            boolean saved = saveUnlocked(project, detached, entry);
+            IFile file = project.getFile(path);
+            java.nio.file.Path location = localPath(file);
+            boolean saved;
+            if (location == null) {
+                saved = saveInWorkspace(project, file, detached, entry);
+            } else {
+                boolean write = !omitEmpty(detached);
+                try {
+                    if (write) {
+                        createFolder(project);
+                    }
+                    try (Held held = Held.open(location, write)) {
+                        saved = held != Held.BUSY && writeHeld(held, location, detached, entry);
+                    }
+                } catch (IOException | CoreException e) {
+                    Log.error("Failed to save associations for project " + project.getName(), e);
+                    saved = false;
+                }
+                refresh(file);
+            }
             entry.storage = saved ? detached : null;
             return saved;
         } finally {
@@ -203,11 +201,21 @@ public abstract class AbstractProjectYamlStore<S> {
     public final boolean delete(IProject project) {
         Entry<S> entry = entry(project);
         entry.lock.lock();
-        try (WriterLock writer = WriterLock.acquire(project.getFile(path))) {
-            if (!writer.held()) {
-                return false;
+        try {
+            IFile file = project.getFile(path);
+            java.nio.file.Path location = localPath(file);
+            boolean deleted;
+            if (location == null) {
+                deleted = deleteInWorkspace(file);
+            } else {
+                try (Held held = Held.open(location, false)) {
+                    deleted = held != Held.BUSY && deleteHeld(held, location);
+                } catch (IOException e) {
+                    Log.error("Failed to delete association file " + location, e);
+                    deleted = false;
+                }
+                refresh(file);
             }
-            boolean deleted = deleteFile(project.getFile(path));
             if (deleted) {
                 entry.storage = emptyStorage();
                 entry.unparseable = false;
@@ -235,19 +243,114 @@ public abstract class AbstractProjectYamlStore<S> {
     }
 
     /**
+     * The edit of a local file. The file is opened and locked before it is read, and everything up to the
+     * write goes through that one handle: Windows applies the lock to this process's other handles too. A
+     * file that does not exist yet has nothing to lock, so the edit is computed first and the file created
+     * only to save it; when another writer created it meanwhile, it is not empty under the lock and the
+     * edit is applied again, to that content.
+     */
+    private <R> R updateOnDisk(IProject project, IFile file, java.nio.file.Path location, Entry<S> entry,
+            Function<S, R> operation, Predicate<R> changed) {
+        Held held = null;
+        boolean written = false;
+        try {
+            held = Held.open(location, false);
+            if (held == Held.BUSY) {
+                S current = cached(project, entry);
+                return refuseChange(operation.apply(current != null ? copy(current) : emptyStorage()), changed);
+            }
+            adopt(entry, file, held != null ? held.read() : null);
+            if (entry.unparseable) {
+                return refuseChange(operation.apply(emptyStorage()), changed);
+            }
+            S working = copy(entry.storage);
+            R result = operation.apply(working);
+            if (!changed.test(result)) {
+                entry.storage = copy(working);
+                return result;
+            }
+            if (held == null && !omitEmpty(working)) {
+                createFolder(project);
+                held = Held.open(location, true);
+                if (held == Held.BUSY) {
+                    return refused(result);
+                }
+                byte[] created = held.read();
+                if (created.length > 0) {
+                    adopt(entry, file, created);
+                    if (entry.unparseable) {
+                        return refused(result);
+                    }
+                    working = copy(entry.storage);
+                    result = operation.apply(working);
+                    if (!changed.test(result)) {
+                        entry.storage = copy(working);
+                        return result;
+                    }
+                }
+            }
+            written = writeHeld(held, location, working, entry);
+            if (!written) {
+                entry.storage = null;
+                return refused(result);
+            }
+            entry.storage = copy(working);
+            return result;
+        } catch (IOException | CoreException e) {
+            Log.error("Failed to save associations for project " + project.getName(), e);
+            entry.storage = null;
+            return refuseChange(operation.apply(emptyStorage()), changed);
+        } finally {
+            if (held != null) {
+                held.close();
+            }
+            if (written) {
+                refresh(file);
+            }
+        }
+    }
+
+    /** A file without a local location (another file system): written through the workspace only. */
+    private <R> R updateInWorkspace(IProject project, Entry<S> entry, Function<S, R> operation,
+            Predicate<R> changed) {
+        S current = cached(project, entry);
+        if (current == null || entry.unparseable) {
+            return refuseChange(operation.apply(emptyStorage()), changed);
+        }
+        S working = copy(current);
+        R result = operation.apply(working);
+        if (changed.test(result) && !saveInWorkspace(project, project.getFile(path), working, entry)) {
+            entry.storage = null;
+            return refused(result);
+        }
+        entry.storage = copy(working);
+        return result;
+    }
+
+    private static <R> R refuseChange(R result, Predicate<R> changed) {
+        return changed.test(result) ? refused(result) : result;
+    }
+
+    /** Takes {@code bytes} (read under the file's lock; {@code null}: no file) unless the cache holds them. */
+    private void adopt(Entry<S> entry, IFile file, byte[] bytes) {
+        boolean stale = entry.stale.getAndSet(false);
+        if (stale || entry.storage == null || !Arrays.equals(bytes, entry.loadedBytes)) {
+            entry.storage = parse(entry, file, bytes);
+        }
+    }
+
+    /**
      * Whether the file on disk differs from the bytes the cache was read from or last wrote. A change made
      * outside Eclipse without a workspace refresh (a command-line git pull) sends no resource delta, so
      * {@link #invalidate} alone cannot catch it. Without a local location there is nothing to compare.
      */
     private boolean changedOnDisk(IProject project, Entry<S> entry) {
-        IFile file = project.getFile(path);
-        IPath location = file.getLocation();
+        java.nio.file.Path location = localPath(project.getFile(path));
         if (location == null) {
             return false;
         }
-        java.nio.file.Path filePath = location.toFile().toPath();
         try {
-            byte[] onDisk = Files.exists(filePath) ? Files.readAllBytes(filePath) : null;
+            byte[] onDisk = Files.exists(location) ? Files.readAllBytes(location) : null;
             return !Arrays.equals(onDisk, entry.loadedBytes);
         } catch (IOException e) {
             return true;
@@ -261,26 +364,34 @@ public abstract class AbstractProjectYamlStore<S> {
      * workspace tree is out of sync, without a refresh or a scheduling rule.
      */
     private S loadUnlocked(IProject project, Entry<S> entry) {
-        if (entry != null) {
-            entry.unparseable = false;
-            entry.loadedBytes = null;
-        }
         IFile file = project.getFile(path);
         boolean inTree = file.exists();
         if (!inTree && !existsOnDisk(file)) {
-            return emptyStorage();
+            return parse(entry, file, null);
         }
         // Read fully before parsing: SnakeYAML wraps a read failure into YAMLException, which would
         // make an unreadable file look like an empty one.
         byte[] bytes;
         try {
-            bytes = inTree ? readContents(file) : Files.readAllBytes(file.getLocation().toFile().toPath());
+            bytes = inTree ? readContents(file) : Files.readAllBytes(localPath(file));
         } catch (CoreException | IOException e) {
             Log.error("Failed to read associations from " + file.getFullPath(), e);
+            if (entry != null) {
+                entry.unparseable = false;
+                entry.loadedBytes = null;
+            }
             return null;
         }
+        return parse(entry, file, bytes);
+    }
+
+    private S parse(Entry<S> entry, IFile file, byte[] bytes) {
         if (entry != null) {
+            entry.unparseable = false;
             entry.loadedBytes = bytes;
+        }
+        if (bytes == null) {
+            return emptyStorage();
         }
         try {
             return readYaml(new java.io.StringReader(new String(bytes, StandardCharsets.UTF_8)));
@@ -302,146 +413,108 @@ public abstract class AbstractProjectYamlStore<S> {
         }
     }
 
-    /** A file that arrived on disk without a workspace refresh is still the project's file. */
-    private static boolean existsOnDisk(IFile file) {
+    private static java.nio.file.Path localPath(IFile file) {
         IPath location = file.getLocation();
-        return location != null && Files.isRegularFile(location.toFile().toPath());
+        return location != null ? location.toFile().toPath() : null;
     }
 
-    private boolean saveUnlocked(IProject project, S storage, Entry<S> entry) {
-        IFile file = project.getFile(path);
+    /** A file that arrived on disk without a workspace refresh is still the project's file. */
+    private static boolean existsOnDisk(IFile file) {
+        java.nio.file.Path location = localPath(file);
+        return location != null && Files.isRegularFile(location);
+    }
+
+    private void createFolder(IProject project) throws CoreException {
+        IFolder folder = project.getFolder(path.removeLastSegments(1));
+        if (!folder.exists()) {
+            folder.create(true, true, null);
+        }
+    }
+
+    /**
+     * Writes {@code storage} in place through the locked handle, so a symbolic link keeps pointing at the
+     * file it names and the file keeps its permissions; an empty storage the subclass omits deletes the
+     * file instead. {@code held} is {@code null} only when there is no file and nothing to write.
+     */
+    private boolean writeHeld(Held held, java.nio.file.Path location, S storage, Entry<S> entry)
+            throws IOException {
         if (omitEmpty(storage)) {
-            boolean deleted = deleteFile(file);
+            boolean deleted = deleteHeld(held, location);
             if (deleted) {
                 entry.loadedBytes = null;
                 entry.unparseable = false;
             }
             return deleted;
         }
-        try {
-            IFolder folder = project.getFolder(path.removeLastSegments(1));
-            if (!folder.exists()) {
-                folder.create(true, true, null);
-            }
-            byte[] content = dump(storage).getBytes(StandardCharsets.UTF_8);
-            boolean saved = saveWithLock(file, content);
-            if (saved) {
-                entry.loadedBytes = content;
-                entry.unparseable = false;
-            }
-            return saved;
-        } catch (CoreException e) {
-            Log.error("Failed to save associations for project " + project.getName(), e);
+        byte[] content = dump(storage).getBytes(StandardCharsets.UTF_8);
+        held.write(content);
+        if (!held.stillAt()) {
+            Log.warning("Association file was replaced while it was being written: " + location);
             return false;
         }
-    }
-
-    private boolean saveWithLock(IFile file, byte[] content) {
-        if (file.getLocation() == null) {
-            return saveDirectly(file, content);
-        }
-        java.nio.file.Path filePath = file.getLocation().toFile().toPath();
-        java.nio.file.Path temporary = null;
-        try {
-            // Through a symbolic link the move must replace the file at the end of the chain, not the link.
-            filePath = MergeRulesPaths.followSymbolicLink(filePath);
-            Files.createDirectories(filePath.getParent());
-            // The target lock still refuses a writer that holds the file itself; the new content goes to a
-            // sibling file, moved over the target once the lock's handle is closed, because Windows does not
-            // replace a file this process still holds open. The WriterLock taken by the caller keeps other
-            // writers out until the move is done.
-            try (FileChannel channel = FileChannel.open(filePath,
-                    StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-                 FileLock lock = channel.tryLock()) {
-                if (lock == null) {
-                    Log.warning("Could not acquire association file lock: " + filePath);
-                    return false;
-                }
-                temporary = writeTemporary(filePath, content);
-            }
-            moveOver(temporary, filePath);
-            temporary = null;
-            file.refreshLocal(1, null);
-            return true;
-        } catch (OverlappingFileLockException e) {
-            Log.error("Association file is already locked: " + filePath, e);
-            return false;
-        } catch (IOException | CoreException e) {
-            Log.error("Failed to save with file lock, trying direct save", e);
-            return saveDirectly(file, content);
-        } finally {
-            deleteQuietly(temporary);
-        }
+        entry.loadedBytes = content;
+        entry.unparseable = false;
+        return true;
     }
 
     /**
-     * The new content in a sibling temporary file, flushed to disk: moving it over the target means an
-     * interrupted save leaves the previous file, not a truncated one that would later parse as empty.
+     * Deleted while the lock is held, so no other writer is between the read and the delete; Java opens the
+     * file sharing deletion on Windows as well. A delete the platform refuses is not retried without the lock.
      */
-    private static java.nio.file.Path writeTemporary(java.nio.file.Path target, byte[] content)
-            throws IOException {
-        java.nio.file.Path temporary = Files.createTempFile(target.getParent(), target.getFileName() + ".",
-            ".tmp"); //$NON-NLS-1$
-        try (FileChannel out = FileChannel.open(temporary, StandardOpenOption.WRITE,
-                StandardOpenOption.TRUNCATE_EXISTING)) {
-            ByteBuffer buffer = ByteBuffer.wrap(content);
-            while (buffer.hasRemaining()) {
-                out.write(buffer);
+    private static boolean deleteHeld(Held held, java.nio.file.Path location) {
+        if (held == null) {
+            return true;
+        }
+        try {
+            Files.deleteIfExists(location);
+            return true;
+        } catch (IOException e) {
+            Log.error("Failed to delete empty association file " + location, e);
+            return false;
+        }
+    }
+
+    /** The workspace learns about a file written or deleted on disk; a failure leaves it out of sync only. */
+    private static void refresh(IFile file) {
+        try {
+            file.refreshLocal(1, null);
+        } catch (CoreException e) {
+            Log.warning("Could not refresh association file " + file.getFullPath() + ": " + e.getMessage());
+        }
+    }
+
+    private boolean saveInWorkspace(IProject project, IFile file, S storage, Entry<S> entry) {
+        if (omitEmpty(storage)) {
+            boolean deleted = deleteInWorkspace(file);
+            if (deleted) {
+                entry.loadedBytes = null;
+                entry.unparseable = false;
             }
-            out.force(true);
-        } catch (IOException e) {
-            deleteQuietly(temporary);
-            throw e;
+            return deleted;
         }
-        return temporary;
-    }
-
-    private static void moveOver(java.nio.file.Path temporary, java.nio.file.Path target) throws IOException {
+        byte[] content = dump(storage).getBytes(StandardCharsets.UTF_8);
         try {
-            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-        }
-    }
-
-    private static void deleteQuietly(java.nio.file.Path temporary) {
-        if (temporary == null) {
-            return;
-        }
-        try {
-            Files.deleteIfExists(temporary);
-        } catch (IOException e) {
-            Log.warning("Could not delete temporary association file " + temporary + ": " + e.getMessage());
-        }
-    }
-
-    private boolean saveDirectly(IFile file, byte[] content) {
-        try {
+            createFolder(project);
             if (file.exists()) {
                 file.setContents(new ByteArrayInputStream(content), true, true, null);
             } else {
                 file.create(new ByteArrayInputStream(content), true, null);
             }
-            return true;
         } catch (CoreException e) {
             Log.error("Failed to save association file", e);
             return false;
         }
+        entry.loadedBytes = content;
+        entry.unparseable = false;
+        return true;
     }
 
-    private boolean deleteFile(IFile file) {
+    private static boolean deleteInWorkspace(IFile file) {
         try {
             if (file.exists()) {
                 file.delete(true, null);
-            } else if (existsOnDisk(file)) {
-                // On disk but not yet in the workspace tree: IFile.delete would do nothing.
-                Files.delete(file.getLocation().toFile().toPath());
-                file.refreshLocal(0, null);
             }
             return true;
-        } catch (IOException e) {
-            Log.error("Failed to delete empty association file", e);
-            return false;
         } catch (CoreException e) {
             Log.error("Failed to delete empty association file", e);
             return false;
@@ -449,90 +522,157 @@ public abstract class AbstractProjectYamlStore<S> {
     }
 
     /**
-     * Exclusion between processes (two EDT instances on one project) that write the same file, held from
-     * the freshness check to the final move: the target's own lock cannot be held across the move. The lock
-     * file lives in the temporary directory, named after the file's real path, so nothing is added to the
-     * project.
+     * The project's file, open and locked for one edit. The lock is the file's own, so every process that
+     * writes the file contends for it however it reaches the file; a lock another writer holds - in this
+     * process or another - is {@link #BUSY}.
+     * <h2>Declared limitations</h2>
+     * <ul>
+     * <li><b>A write cut off by a crash can leave a partial file</b>, as the in-place write always could. A
+     * write that fails with an exception puts the previous bytes back. A temporary file moved over the target
+     * is not used: the move replaces a symbolic link, drops the file's mode and group, and needs a second lock
+     * that every writer would have to find, which the file's own lock already is.</li>
+     * <li><b>A busy file refuses the edit rather than waiting for it</b>; the caller sees {@code false} or
+     * {@code null}, as for a lock this store could not take before.</li>
+     * <li><b>A rename over the file during the write is caught only where the file system has file keys</b>
+     * (not on Windows); elsewhere such a write is reported as saved.</li>
+     * </ul>
      */
-    private static final class WriterLock implements AutoCloseable {
-        private static final String DIRECTORY = "edt-mcp-yaml-locks"; //$NON-NLS-1$
+    private static final class Held implements AutoCloseable {
+        static final Held BUSY = new Held(null, null, null, null, false);
         private final FileChannel channel;
         private final FileLock lock;
-        private final boolean held;
+        private final java.nio.file.Path location;
+        /** What the path named when the lock was taken; {@code null} where the platform has no file key. */
+        private final Object key;
+        private final boolean created;
 
-        private WriterLock(FileChannel channel, FileLock lock, boolean held) {
+        private Held(FileChannel channel, FileLock lock, java.nio.file.Path location, Object key,
+                boolean created) {
             this.channel = channel;
             this.lock = lock;
-            this.held = held;
+            this.location = location;
+            this.key = key;
+            this.created = created;
         }
 
-        /** Without a local location there is no other process to exclude; a busy lock is not held. */
-        static WriterLock acquire(IFile file) {
-            IPath location = file.getLocation();
-            if (location == null) {
-                return new WriterLock(null, null, true);
-            }
-            java.nio.file.Path lockFile = null;
-            FileChannel channel = null;
+        /** {@code null} when the file does not exist and {@code create} is false. */
+        static Held open(java.nio.file.Path location, boolean create) throws IOException {
+            FileChannel channel;
+            boolean created = false;
             try {
-                lockFile = lockFile(location.toFile().toPath());
-                Files.createDirectories(lockFile.getParent());
-                channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                if (create) {
+                    Files.createDirectories(location.getParent());
+                    created = Files.notExists(location);
+                }
+                channel = create
+                    ? FileChannel.open(location, StandardOpenOption.CREATE, StandardOpenOption.READ,
+                        StandardOpenOption.WRITE)
+                    : FileChannel.open(location, StandardOpenOption.READ, StandardOpenOption.WRITE);
+            } catch (NoSuchFileException e) {
+                if (create) {
+                    throw e;
+                }
+                return null;
+            }
+            try {
                 FileLock lock = channel.tryLock();
                 if (lock != null) {
-                    return new WriterLock(channel, lock, true);
+                    return new Held(channel, lock, location, fileKey(location), created);
                 }
             } catch (OverlappingFileLockException e) {
                 // Held by another writer in this JVM: the same answer as another process holding it.
             } catch (IOException e) {
-                Log.warning("Could not take the association writer lock " + lockFile + ": " + e.getMessage());
-            }
-            closeQuietly(channel);
-            Log.warning("Association file is being written by another process: " + location);
-            return new WriterLock(null, null, false);
-        }
-
-        boolean held() {
-            return held;
-        }
-
-        private static java.nio.file.Path lockFile(java.nio.file.Path file) throws IOException {
-            java.nio.file.Path target = MergeRulesPaths.followSymbolicLink(file).toAbsolutePath().normalize();
-            java.nio.file.Path parent = target.getParent();
-            if (parent != null && Files.isDirectory(parent)) {
-                target = parent.toRealPath().resolve(target.getFileName());
-            }
-            try {
-                byte[] digest = MessageDigest.getInstance("SHA-256") //$NON-NLS-1$
-                    .digest(target.toString().getBytes(StandardCharsets.UTF_8));
-                return java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), DIRECTORY, //$NON-NLS-1$
-                    HexFormat.of().formatHex(digest, 0, 16) + ".lock"); //$NON-NLS-1$
-            } catch (NoSuchAlgorithmException e) {
-                throw new IOException(e);
-            }
-        }
-
-        private static void closeQuietly(FileChannel channel) {
-            if (channel == null) {
-                return;
-            }
-            try {
                 channel.close();
-            } catch (IOException e) {
-                Log.warning("Could not close the association writer lock: " + e.getMessage());
+                throw e;
             }
+            channel.close();
+            Log.warning("Could not acquire association file lock: " + location);
+            return BUSY;
+        }
+
+        byte[] read() throws IOException {
+            long size = channel.size();
+            if (size > Integer.MAX_VALUE - 8) {
+                throw new IOException("Association file is too large: " + size + " bytes");
+            }
+            ByteBuffer buffer = ByteBuffer.allocate((int) size);
+            long position = 0;
+            while (buffer.hasRemaining()) {
+                int read = channel.read(buffer, position);
+                if (read < 0) {
+                    break;
+                }
+                position += read;
+            }
+            return Arrays.copyOf(buffer.array(), buffer.position());
+        }
+
+        /**
+         * Rewrites the file in place, as before this store re-read it under the lock. A write that fails half
+         * way puts the previous bytes back through the same handle, or removes a file this edit created.
+         */
+        void write(byte[] content) throws IOException {
+            byte[] previous = read();
+            try {
+                replace(content);
+            } catch (IOException e) {
+                try {
+                    if (created && previous.length == 0) {
+                        Files.deleteIfExists(location);
+                    } else {
+                        replace(previous);
+                    }
+                } catch (IOException restore) {
+                    e.addSuppressed(restore);
+                }
+                throw e;
+            }
+        }
+
+        private void replace(byte[] content) throws IOException {
+            channel.truncate(0);
+            ByteBuffer buffer = ByteBuffer.wrap(content);
+            long position = 0;
+            while (buffer.hasRemaining()) {
+                position += channel.write(buffer, position);
+            }
+            channel.force(true);
+        }
+
+        /**
+         * Whether the path still names the file this handle wrote. A rename over it (a checkout, an editor's
+         * safe save) leaves the write in a file nothing names any more; that is not a saved edit. Without a
+         * file key (Windows) there is nothing to compare.
+         */
+        boolean stillAt() {
+            if (key == null) {
+                return true;
+            }
+            try {
+                return key.equals(fileKey(location));
+            } catch (IOException e) {
+                return false;
+            }
+        }
+
+        private static Object fileKey(java.nio.file.Path location) throws IOException {
+            return Files.readAttributes(location, java.nio.file.attribute.BasicFileAttributes.class).fileKey();
         }
 
         @Override
         public void close() {
+            if (channel == null || !channel.isOpen()) {
+                return;
+            }
             try {
-                if (lock != null) {
-                    lock.release();
-                }
+                lock.release();
             } catch (IOException e) {
-                Log.warning("Could not release the association writer lock: " + e.getMessage());
-            } finally {
-                closeQuietly(channel);
+                Log.warning("Could not release association file lock: " + e.getMessage());
+            }
+            try {
+                channel.close();
+            } catch (IOException e) {
+                Log.warning("Could not close association file: " + e.getMessage());
             }
         }
     }

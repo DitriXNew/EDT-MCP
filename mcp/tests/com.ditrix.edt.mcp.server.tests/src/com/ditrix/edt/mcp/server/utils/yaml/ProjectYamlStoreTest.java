@@ -441,10 +441,11 @@ public class ProjectYamlStoreTest {
 
     /**
      * Codex P1 on #1397: a second writer (another EDT on the same project) cannot slip in between the first
-     * writer's freshness check and its final move; it is refused instead of being overwritten silently.
+     * writer's read and its write; it is refused instead of being overwritten silently.
      */
     @Test
     public void secondWriterIsRefusedWhileTheFirstHoldsTheFile() throws Exception {
+        assertTrue(tags.save(project, new TagStorage()));
         TagYamlStore first = new TagYamlStore();
         TagYamlStore second = new TagYamlStore();
         CountDownLatch inside = new CountDownLatch(1);
@@ -512,14 +513,106 @@ public class ProjectYamlStoreTest {
         assertNotNull(target.getTagByName("Added"));
     }
 
-    /** #1375: a save goes through a temporary file that does not outlive it. */
+    /**
+     * Codex P1 on #1397: between the read an edit applies to and its write, the file stays locked for other
+     * processes too, so a writer in another EDT cannot land in between and be overwritten.
+     */
     @Test
-    public void saveLeavesNoTemporaryFile() throws Exception {
-        assertNotNull(TagService.getInstance().createTag(project, "Saved", null, null));
-        try (var listing = Files.list(directory.resolve(".settings"))) {
-            assertEquals(java.util.List.of(TagConstants.TAGS_FILE),
-                listing.map(entry -> entry.getFileName().toString()).toList());
+    public void fileStaysLockedForOtherProcessesFromTheReadToTheWrite() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, "tags:\n- name: Held\n", StandardCharsets.UTF_8);
+        Path launcher = Path.of(System.getProperty("java.home"), "bin",
+            System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java");
+        org.junit.Assume.assumeTrue("a java launcher is required for a second process",
+            Files.isExecutable(launcher));
+        String classpath = Path.of(LockProbe.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+            .toString();
+        java.util.List<String> seen = new java.util.ArrayList<>();
+        assertTrue(tags.update(project, storage -> {
+            try {
+                Process probe = new ProcessBuilder(launcher.toString(), "-cp", classpath, LockProbe.class.getName(),
+                    path.toString()).redirectErrorStream(true).start();
+                seen.add(new String(probe.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip());
+                assertTrue(probe.waitFor(30, TimeUnit.SECONDS));
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+            return storage.addTag(new Tag("Added"));
+        }, Boolean.TRUE::equals));
+        assertEquals("another process finds the file locked while the edit runs", java.util.List.of("busy"), seen);
+        TagStorage onDisk = tags.load(project);
+        assertNotNull(onDisk.getTagByName("Held"));
+        assertNotNull(onDisk.getTagByName("Added"));
+    }
+
+    /** Tries the file's lock from its own process and says whether it was free. */
+    public static final class LockProbe {
+        public static void main(String[] args) throws Exception {
+            try (FileChannel channel = FileChannel.open(Path.of(args[0]), StandardOpenOption.WRITE);
+                 FileLock lock = channel.tryLock()) {
+                System.out.println(lock == null ? "busy" : "free");
+            }
         }
+    }
+
+    /**
+     * #1397: a file that does not exist yet has nothing to lock while the edit is computed; when another
+     * writer creates it meanwhile, the edit is applied again to that content instead of replacing it.
+     */
+    @Test
+    public void fileCreatedByAnotherWriterDuringTheFirstEditIsNotReplaced() throws Exception {
+        TagYamlStore first = new TagYamlStore();
+        TagYamlStore second = new TagYamlStore();
+        AtomicInteger calls = new AtomicInteger();
+        assertTrue(first.update(project, storage -> {
+            if (calls.getAndIncrement() == 0) {
+                assertTrue(second.update(project, other -> other.addTag(new Tag("Second")), Boolean.TRUE::equals));
+            }
+            return storage.addTag(new Tag("First"));
+        }, Boolean.TRUE::equals));
+        assertEquals("the edit was applied again to the file the other writer created", 2, calls.get());
+        TagStorage onDisk = new TagYamlStore().load(project);
+        assertNotNull(onDisk.getTagByName("First"));
+        assertNotNull(onDisk.getTagByName("Second"));
+    }
+
+    /**
+     * Codex P1 on #1397: a dangling relative link inside a linked {@code .settings} resolves against the
+     * physical directory, as the system does, not against the spelled path.
+     */
+    @Test
+    public void danglingRelativeLinkInALinkedFolderCreatesTheFileItNames() throws Exception {
+        Path shared = Files.createDirectories(directory.resolve("shared/settings"));
+        Path settings = directory.resolve(".settings");
+        Files.delete(settings);
+        Path link = settings.resolve(TagConstants.TAGS_FILE);
+        try {
+            Files.createSymbolicLink(settings, Path.of("shared", "settings"));
+            Files.createSymbolicLink(link, Path.of("..", "tags.yaml"));
+        } catch (java.io.IOException | UnsupportedOperationException e) {
+            org.junit.Assume.assumeNoException("symbolic links are not available here", e);
+        }
+        assertNotNull(TagService.getInstance().createTag(project, "Added", null, null));
+        Path intended = shared.getParent().resolve("tags.yaml");
+        assertTrue("the file the link names is created", Files.exists(intended));
+        assertFalse("nothing is written next to the spelled path", Files.exists(directory.resolve("tags.yaml")));
+        assertNotNull(tags.readYaml(new StringReader(Files.readString(intended, StandardCharsets.UTF_8)))
+            .getTagByName("Added"));
+        assertTrue(Files.isSymbolicLink(link));
+    }
+
+    /** Codex P2 on #1397: an edit keeps the permissions of the file it rewrites. */
+    @Test
+    public void editKeepsTheFilePermissions() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, "tags:\n- name: Shared\n", StandardCharsets.UTF_8);
+        org.junit.Assume.assumeTrue("POSIX permissions are not available here",
+            Files.getFileStore(path).supportsFileAttributeView("posix"));
+        var shared = java.nio.file.attribute.PosixFilePermissions.fromString("rw-rw-r--");
+        Files.setPosixFilePermissions(path, shared);
+        assertNotNull(TagService.getInstance().createTag(project, "Added", null, null));
+        assertEquals(shared, Files.getPosixFilePermissions(path));
+        assertNotNull(tags.load(project).getTagByName("Added"));
     }
 
     /** #1375: the same for groups.yaml. */
@@ -595,7 +688,6 @@ public class ProjectYamlStoreTest {
         when(broken.getFile(any(IPath.class))).thenReturn(file);
         assertFalse(tags.update(broken, storage -> storage.addTag(new Tag("Lost")), Boolean.TRUE::equals));
         verify(file, never()).setContents(any(java.io.InputStream.class), anyBoolean(), anyBoolean(), any());
-        // getLocation() is read for the writer lock now; what must not happen is a write.
         verify(file, never()).create(any(java.io.InputStream.class), anyBoolean(), any());
         verify(file, never()).refreshLocal(anyInt(), any());
     }
