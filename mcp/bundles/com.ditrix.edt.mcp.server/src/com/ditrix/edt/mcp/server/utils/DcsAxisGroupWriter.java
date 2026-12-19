@@ -130,8 +130,8 @@ final class DcsAxisGroupWriter
         if (filterError != null) return filterError;
         String orderError = applyAxisGroupOrder(group, body, action, languages, path, fresh);
         if (orderError != null) return orderError;
-        String error = DcsAxisHolders.applyAxisHolders(group, body, action, languages, version, path,
-            kind.groupCatalogue);
+        String error = DcsAxisHolders.applyAxisHolders(group, body, new DcsAuthoring(action, languages, version),
+            path, kind.groupCatalogue);
         if (error != null) return error;
         if (body.has(KEY_ITEMS))
         {
