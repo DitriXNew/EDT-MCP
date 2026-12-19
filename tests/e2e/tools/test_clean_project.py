@@ -587,7 +587,7 @@ def test_clean_names_a_dependent_the_platform_could_not_restart_and_brings_the_s
         extension_cells = next((harness.split_markdown_row(line) for line in table.text.splitlines()
                                 if line.startswith("| ") and
                                 harness.split_markdown_row(line)[0] == name), None)
-        assert extension_cells and len(extension_cells) == 7 and extension_cells[6], extension_cells
+        assert extension_cells and len(extension_cells) == 6 and extension_cells[-1], extension_cells
 
         # The stand may reach a different gate before the configuration lookup. Pin the
         # shared reason when that lookup is reached, and report the other branch verbatim.
