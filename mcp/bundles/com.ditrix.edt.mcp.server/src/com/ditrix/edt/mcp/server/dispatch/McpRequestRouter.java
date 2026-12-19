@@ -161,6 +161,10 @@ public final class McpRequestRouter
         }
 
         // Check for resources/list method (serves the per-tool guide:// docs)
+        if (request.stateless() && ("skills/list".equals(method) || "skills/get".equals(method)))
+        {
+            return catalog.skillsResponse(request);
+        }
         if (McpConstants.METHOD_RESOURCES_LIST.equals(method))
         {
             return catalog.buildResourcesListResponse(requestId);

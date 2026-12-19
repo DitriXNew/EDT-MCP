@@ -290,4 +290,26 @@ public class ModernHttpTest
         }
         assertEquals(0, registry.activeStreamCount());
     }
+
+    @Test
+    public void skillsWithoutExtensionOptIn() throws Exception
+    {
+        var skills = result(post("skills/list", "{}")).getAsJsonArray("skills");
+        assertEquals(5, skills.size());
+        var resources = result(post("resources/list", "{}")).getAsJsonArray("resources");
+        for (var entry : skills)
+        {
+            String uri = entry.getAsJsonObject().get("uri").getAsString();
+            String params = "{\"uri\":\"" + uri + "\"}";
+            assertTrue(resources.toString().contains(uri));
+            assertEquals(entry, result(post("skills/get", params)).get("skill"));
+            var read = post("resources/read", params);
+            read.exchange.getRequestHeaders().set("Mcp-Name", uri);
+            var file = result(read).getAsJsonArray("contents").get(0).getAsJsonObject();
+            assertEquals(uri, file.get("uri").getAsString());
+            assertTrue(file.get("text").getAsString().startsWith("---\nname: "));
+        }
+        var error = error(post("skills/get", "{\"uri\":\"file:///secret\"}"), 200, -32602);
+        assertFalse(error.toString().contains("secret"));
+    }
 }

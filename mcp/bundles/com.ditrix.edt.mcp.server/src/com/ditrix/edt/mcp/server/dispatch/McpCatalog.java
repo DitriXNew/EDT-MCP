@@ -127,6 +127,20 @@ public final class McpCatalog
         return GsonProvider.toJson(JsonRpcResponse.success(requestId, result));
     }
 
+    private static String unknownResource(Object requestId)
+    {
+        return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
+            "Unknown resource. Use a uri from resources/list.");
+    }
+
+    String skillsResponse(JsonRpcRequest request)
+    {
+        JsonObject result = "skills/list".equals(request.getMethod())
+            ? skills.listResult() : skills.getResult(request.getStringParam("uri"));
+        return result == null ? JsonRpcResponse.errorEnvelope(request.idToken(), McpConstants.ERROR_INVALID_PARAMS,
+            "Unknown skill. Use a uri from skills/list.") : JsonRpcResponse.resultEnvelope(request.idToken(), result);
+    }
+
     /**
      * Handles a {@code resources/read} request for a {@code guide://<toolName>} URI:
      * resolves the tool from the registry and returns its rendered Markdown how-to
@@ -145,6 +159,10 @@ public final class McpCatalog
         if (SkillCatalogue.isSkillUri(uri))
         {
             JsonObject skill = skills.read(uri);
+            if (skill == null && request.stateless())
+            {
+                return unknownResource(requestId);
+            }
             return skill != null ? GsonProvider.toJson(JsonRpcResponse.success(requestId, skill))
                 : JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
                     "Unknown skill resource: " + uri //$NON-NLS-1$
@@ -152,6 +170,10 @@ public final class McpCatalog
         }
         if (uri == null || !uri.startsWith(McpConstants.GUIDE_URI_SCHEME))
         {
+            if (request.stateless())
+            {
+                return unknownResource(requestId);
+            }
             return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
                 "Unsupported resource uri: " + uri //$NON-NLS-1$
                     + ". Expected a guide://<toolName> uri (see resources/list)."); //$NON-NLS-1$
@@ -161,6 +183,10 @@ public final class McpCatalog
         IMcpTool tool = toolRegistry.getTool(toolName);
         if (tool == null)
         {
+            if (request.stateless())
+            {
+                return unknownResource(requestId);
+            }
             return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
                 "Unknown guide resource: " + uri //$NON-NLS-1$
                     + ". Call resources/list (or tools/list) for valid names."); //$NON-NLS-1$
