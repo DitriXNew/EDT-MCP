@@ -265,7 +265,9 @@ public abstract class AbstractProjectYamlStore<S> {
         try {
             return readYaml(new java.io.StringReader(new String(bytes, StandardCharsets.UTF_8)));
         } catch (YAMLException e) {
-            Log.error("Failed to parse associations from " + file.getFullPath()
+            // A user's file in a state we cannot read (an unresolved merge conflict), not a server
+            // fault: the read tools report it and every edit is refused, so a warning is enough.
+            Log.warning("Failed to parse associations from " + file.getFullPath()
                 + "; edits are refused until the file is fixed", e);
             if (entry != null) {
                 entry.unparseable = true;
