@@ -1383,7 +1383,9 @@ class WorkspaceIdTest(unittest.TestCase):
 
     def test_every_vector_of_the_plugin_has_its_id(self):
         with open(self.VECTORS, encoding="utf-8") as source:
-            rows = re.findall(r'\{ "((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)" \}', source.read())
+            # Java turns \uXXXX into the character before it reads the literal.
+            text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda match: chr(int(match.group(1), 16)), source.read())
+            rows = re.findall(r'\{ "((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)" \}', text)
         self.assertGreaterEqual(len(rows), 5, "the plugin's vector table was not found")
         for location, expected in rows:
             location, expected = location.replace("\\\\", "\\"), expected.replace("\\\\", "\\")

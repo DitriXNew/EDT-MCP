@@ -318,7 +318,8 @@ public final class WorkspacePaths
 
     /**
      * Replaces each complete mention of {@code location} - as written, with flipped separators or JSON-escaped
-     * backslashes, and on Windows in any case. A mention is complete when it starts the text or follows a space or
+     * backslashes, and on Windows in any case. Unlike an id, a scrub may over-match: it only replaces text, so
+     * treating two spellings as one folder hides at most a path that was not the workspace. A mention is complete when it starts the text or follows a space or
      * an opening mark, and ends the text, or is followed by closing punctuation, a sentence-ending dot, or a space and
      * a word that does not continue a path ({@code ws copy\Trade} does). A longer path - a child, a sibling such as
      * {@code ws.bak} or {@code ws\u0442} - is the caller's own and is kept. A bare sibling {@code ws copy} cannot be

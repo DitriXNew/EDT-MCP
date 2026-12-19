@@ -123,8 +123,8 @@ public class WorkspaceRoutingIT
         assertEquals(SECOND, projects.get(2).getAsJsonObject().get(WorkspaceRouting.WORKSPACE).getAsString());
         String human = client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, new JsonObject()).toString();
         assertTrue(human, human.contains("Workspace"));
-        assertTrue(human, human.contains("erp-task-1~"));
-        assertTrue(human, human.contains("erp-task-2~"));
+        assertTrue(human, human.contains("ERP-task-1~"));
+        assertTrue(human, human.contains("ERP-task-2~"));
     }
 
     @Test
@@ -225,6 +225,26 @@ public class WorkspaceRoutingIT
         McpTestClient.assertNotSent(errorText(failure), false);
         assertEquals("an EDT that names another workspace is rescanned", scans + 1, proxy.registry().scanCount()); //$NON-NLS-1$
         assertFalse("only discovery may reach the replacement", second.lastToolArguments().has("projectName"));
+    }
+
+    @Test
+    public void anOlderPluginThatSpellsItsFolderAnotherWayIsRefusedUnderItsOldId() throws Exception
+    {
+        // The same folder spelled another way is another id: the call is refused, never sent, and told to re-read.
+        second.setWorkspace(null);
+        second.setLegacyWorkspacePath(SECOND_FOLDER);
+        client.callTool(ProjectRouter.TOOL_ROUTER_REFRESH, new JsonObject());
+        assertPort(ports[1], client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("ERP", SECOND)));
+        second.setLegacyWorkspacePath(SECOND_FOLDER.toLowerCase(java.util.Locale.ROOT));
+        second.invalidateSessions();
+        JsonObject failure = client.callTool(FakeBackend.TOOL_ECHO_PORT, scoped("ERP", SECOND));
+        assertTrue(failure.toString(), isToolError(failure));
+        String text = errorText(failure);
+        assertTrue(text, text.contains("no longer confirms workspace '" + SECOND + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(text, text.contains(WorkspaceId.of(SECOND_FOLDER.toLowerCase(java.util.Locale.ROOT))));
+        assertTrue("the caller is told to re-read the id: " + text, text.contains(ProjectRouter.TOOL_LIST_PROJECTS)); //$NON-NLS-1$
+        assertFalse(text, text.contains(SECOND_FOLDER.toLowerCase(java.util.Locale.ROOT)));
+        McpTestClient.assertNotSent(text, false);
     }
 
     @Test

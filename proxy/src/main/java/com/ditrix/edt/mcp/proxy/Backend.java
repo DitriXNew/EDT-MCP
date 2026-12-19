@@ -1592,6 +1592,7 @@ public final class Backend
         {
             throw new WorkspaceMismatchException(McpWire.notSent(label(port) + " no longer confirms workspace '" //$NON-NLS-1$
                 + expected + "' (reported: " + actual + ")", false) + " Call " + ProjectRouter.TOOL_ROUTER_REFRESH //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + ", re-read the workspace id from " + ProjectRouter.TOOL_LIST_PROJECTS //$NON-NLS-1$
                 + " and select the workspace again."); //$NON-NLS-1$
         }
         return true;

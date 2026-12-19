@@ -3601,17 +3601,12 @@ def workspace_id(location):
     """The id list_projects names a workspace by - the plugin's WorkspaceId, pinned by its vectors."""
     if location is None or not location.strip():
         return None
-    path = location
-    windows = re.match(r"[A-Za-z]:(?:[\\/]|$)|\\\\", path) is not None
-    separators = "/\\" if windows else "/"
-    if windows:
-        path = path.replace("/", "\\").lower()
-    while len(path) > 1 and path[-1] in separators:
-        path = path[:-1]
-    segment = re.split("[" + re.escape(separators) + "]", path)[-1]
-    if not segment or re.fullmatch(r"[A-Za-z]:", segment):
+    windows = re.match(r"[A-Za-z]:(?:[\\/]|$)|\\\\", location) is not None
+    segments = [part for part in re.split(r"[/\\]" if windows else "/", location) if part]
+    segment = segments[-1] if segments else ""
+    if not segment or (windows and re.fullmatch(r"[A-Za-z]:", segment)):
         segment = "workspace"
-    return segment + "~" + hashlib.sha256(path.encode("utf-8")).hexdigest()[:4]
+    return segment + "~" + hashlib.sha256(location.encode("utf-8")).hexdigest()[:8]
 
 
 def location_spellings(location):

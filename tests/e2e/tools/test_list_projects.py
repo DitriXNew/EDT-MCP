@@ -28,7 +28,7 @@ def test_format_json_returns_structured_projects():
     assert_ok(r, "list_projects format=json")
     structured = r.structured or {}
     workspace = structured.get("workspace")
-    assert isinstance(workspace, str) and re.fullmatch(r"[^\\/]+~[0-9a-f]{4}", workspace), \
+    assert isinstance(workspace, str) and re.fullmatch(r"[^\\/]+~[0-9a-f]{8}", workspace), \
         "format=json must identify the EDT workspace by an id (folder name~hash): %r" % (structured,)
     assert "workspacePath" not in structured, "the workspace folder is not reported: %r" % (structured,)
     projects = structured.get("projects")
