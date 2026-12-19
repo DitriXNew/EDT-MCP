@@ -40,6 +40,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BslModuleAddress;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
@@ -59,8 +60,9 @@ public class ListModulesTool implements IMcpTool
 
     private static final int MAX_RECURSION_DEPTH = 20;
 
-    private static final String MODULE_BSL = "Module.bsl"; //$NON-NLS-1$
-    private static final String MODULE = "Module"; //$NON-NLS-1$
+    private static final String MODULE_BSL = BslModuleAddress.Kind.MODULE.fileName();
+    private static final String MODULE = BslModuleAddress.Kind.MODULE.token();
+    private static final String FORM_MODULE = "FormModule"; //$NON-NLS-1$
     private static final String CONFIGURATION = "Configuration"; //$NON-NLS-1$
 
     @Override
@@ -240,12 +242,13 @@ public class ListModulesTool implements IMcpTool
             case "commoncommands": //$NON-NLS-1$
                 collectSingleModuleType(scanCtx,
                     config.getCommonCommands(), CommonCommand::getName,
-                    "CommonCommands", "CommandModule.bsl", "CommandModule", "CommonCommand"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                    "CommonCommands", BslModuleAddress.Kind.COMMAND_MODULE.fileName(), //$NON-NLS-1$
+                    BslModuleAddress.Kind.COMMAND_MODULE.token(), "CommonCommand"); //$NON-NLS-1$
                 break;
             case "commonforms": //$NON-NLS-1$
                 collectSingleModuleType(scanCtx,
                     config.getCommonForms(), CommonForm::getName,
-                    "CommonForms", MODULE_BSL, "FormModule", "CommonForm"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    "CommonForms", MODULE_BSL, FORM_MODULE, "CommonForm"); //$NON-NLS-1$ //$NON-NLS-2$
                 break;
             case "webservices": //$NON-NLS-1$
                 collectSingleModuleType(scanCtx,
@@ -461,9 +464,7 @@ public class ListModulesTool implements IMcpTool
             return;
         }
 
-        String basePath = CONFIGURATION.equals(collectionName)
-            ? collectionName : collectionName + "/" + parentName; //$NON-NLS-1$
-        String moduleType = determineModuleType(modulePath, basePath);
+        String moduleType = determineModuleType(modulePath);
 
         ModuleInfo info = new ModuleInfo();
         info.modulePath = modulePath;
@@ -497,7 +498,7 @@ public class ListModulesTool implements IMcpTool
 
         try
         {
-            collectBslFilesRecursive(folder, modules, basePath, parentType, parentName, nameFilter, 0);
+            collectBslFilesRecursive(folder, modules, parentType, parentName, nameFilter, 0);
         }
         catch (Exception e)
         {
@@ -506,7 +507,7 @@ public class ListModulesTool implements IMcpTool
     }
 
     private void collectBslFilesRecursive(IContainer container, List<ModuleInfo> modules,
-                                            String basePath, String parentType, String parentName,
+                                            String parentType, String parentName,
                                             String nameFilter, int depth)
         throws Exception
     {
@@ -518,12 +519,12 @@ public class ListModulesTool implements IMcpTool
         {
             if (member instanceof IFile)
             {
-                addBslFileIfMatches((IFile) member, modules, basePath, parentType, parentName, nameFilter);
+                addBslFileIfMatches((IFile) member, modules, parentType, parentName, nameFilter);
             }
             else if (member instanceof IContainer && !leavesProject(member))
             {
                 collectBslFilesRecursive((IContainer) member, modules,
-                    basePath, parentType, parentName, nameFilter, depth + 1);
+                    parentType, parentName, nameFilter, depth + 1);
             }
         }
     }
@@ -534,7 +535,7 @@ public class ListModulesTool implements IMcpTool
      * {@code nameFilter}. Extracted verbatim from the recursive walk's per-file branch;
      * the original loop {@code continue} (skip this file) is an early {@code return} here.
      */
-    private void addBslFileIfMatches(IFile file, List<ModuleInfo> modules, String basePath,
+    private void addBslFileIfMatches(IFile file, List<ModuleInfo> modules,
                                       String parentType, String parentName, String nameFilter)
     {
         if (!file.getName().endsWith(".bsl")) //$NON-NLS-1$
@@ -551,7 +552,7 @@ public class ListModulesTool implements IMcpTool
             return;
         }
 
-        String moduleType = determineModuleType(modulePath, basePath);
+        String moduleType = determineModuleType(modulePath);
 
         ModuleInfo info = new ModuleInfo();
         info.modulePath = modulePath;
@@ -589,43 +590,18 @@ public class ListModulesTool implements IMcpTool
     }
 
     /**
-     * Determines the module type from its path relative to the metadata object.
-     * Examples:
-     *   Documents/Order/ObjectModule.bsl → ObjectModule
-     *   Documents/Order/ManagerModule.bsl → ManagerModule
-     *   Documents/Order/Forms/FormName/Module.bsl → FormModule
-     *   Documents/Order/Commands/CmdName/CommandModule.bsl → CommandModule
+     * The module type label of a module path: {@code FormModule} for a form's {@code Module.bsl}
+     * ({@link BslModuleAddress#ofPath}), otherwise the file's own stem ({@code ObjectModule},
+     * {@code ManagerModule}, {@code CommandModule}, {@code Module}...).
      */
-    private String determineModuleType(String modulePath, String basePath)
+    private static String determineModuleType(String modulePath)
     {
-        String relativePath = modulePath.substring(basePath.length());
-        if (relativePath.startsWith("/")) //$NON-NLS-1$
-        {
-            relativePath = relativePath.substring(1);
-        }
-
-        String fileName = relativePath.contains("/") //$NON-NLS-1$
-            ? relativePath.substring(relativePath.lastIndexOf('/') + 1)
-            : relativePath;
-
-        // Remove .bsl extension
-        String baseName = fileName.endsWith(".bsl") //$NON-NLS-1$
-            ? fileName.substring(0, fileName.length() - 4)
+        String fileName = modulePath.substring(modulePath.lastIndexOf('/') + 1);
+        String baseName = fileName.endsWith(BslModuleAddress.BSL_EXTENSION)
+            ? fileName.substring(0, fileName.length() - BslModuleAddress.BSL_EXTENSION.length())
             : fileName;
-
-        // "Module.bsl" in Forms subfolder → FormModule
-        if (MODULE.equals(baseName))
-        {
-            // Top level: Forms/<F>/Module.bsl; external data source Table / Cube / DimensionTable:
-            // Tables/<T>[...]/Forms/<F>/Module.bsl (#1149)
-            if (relativePath.startsWith("Forms/") || relativePath.contains("/Forms/")) //$NON-NLS-1$ //$NON-NLS-2$
-            {
-                return "FormModule"; //$NON-NLS-1$
-            }
-            return MODULE;
-        }
-
-        return baseName;
+        BslModuleAddress address = BslModuleAddress.ofPath(modulePath);
+        return MODULE.equals(baseName) && address != null && address.isFormModule() ? FORM_MODULE : baseName;
     }
 
     // ========== Helper methods ==========

@@ -18,6 +18,9 @@ import java.util.regex.Pattern;
  */
 public final class JUnitMarkdownFormatter
 {
+    /** The owner type of every frame that maps to a module path. */
+    private static final String COMMON_MODULE = "CommonModule"; //$NON-NLS-1$
+
     /**
      * Identifiers of YAXUnit-internal modules whose stack frames carry no
      * diagnostic value — the assertion engine, the executor and the server-call
@@ -438,7 +441,8 @@ public final class JUnitMarkdownFormatter
                 {
                     continue;
                 }
-                String modulePath = "CommonModules/" + m.group(2) + "/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+                String modulePath = BslModuleAddress.sourcePathOf(
+                    List.of(COMMON_MODULE, m.group(2)), BslModuleAddress.Kind.MODULE);
                 return new FrameLocation(modulePath, lineNo, m.group(1));
             }
         }
@@ -452,7 +456,8 @@ public final class JUnitMarkdownFormatter
      */
     private static boolean isCommonModulePart(String part)
     {
-        return "Module".equals(part) || "Модуль".equals(part); //$NON-NLS-1$ //$NON-NLS-2$
+        return BslModuleAddress.Kind.MODULE.token().equals(part)
+            || BslModuleAddress.Kind.MODULE.russianToken().equals(part);
     }
 
     /** A parsed source location for a failing test: module path + 1-based line. */
