@@ -476,6 +476,35 @@ public class NativeMetadataCloneTest
         }
     }
 
+    /** A folder on disk the workspace has not seen is not recorded as created, so a rollback never removes it. */
+    @Test
+    public void aFolderOnlyOnDiskIsNotRecordedAsCreated() throws Exception
+    {
+        java.nio.file.Path onDisk = java.nio.file.Files.createTempDirectory("clone-folder");
+        try
+        {
+            IFolder unseen = mock(IFolder.class);
+            when(unseen.exists()).thenReturn(false);
+            when(unseen.getLocation()).thenReturn(new Path(onDisk.toString()));
+            when(unseen.getProjectRelativePath()).thenReturn(new Path("src/Reports/Copy"));
+            IFolder templates = mock(IFolder.class);
+            when(templates.getParent()).thenReturn(unseen);
+            when(templates.getProjectRelativePath()).thenReturn(new Path("src/Reports/Copy/Templates"));
+            IFile target = mock(IFile.class);
+            when(target.getParent()).thenReturn(templates);
+            when(target.getProjectRelativePath()).thenReturn(new Path("src/Reports/Copy/Templates/Template.mxlx"));
+
+            var copier = setCopier(MdClassFactory.eINSTANCE.createReport(), "Copy", PrefixRename.NONE);
+            copier.copyResource(mock(IFile.class), target);
+
+            assertEquals(List.of("src/Reports/Copy/Templates"), copier.createdFolders());
+        }
+        finally
+        {
+            java.nio.file.Files.deleteIfExists(onDisk);
+        }
+    }
+
     /** Review 1 point 2: one CopyContext serves every owner of a copy, and its registry is scoped by EClass. */
     @Test
     public void everyMemberGetsItsPlannedNameSoTheSharedRegistryNeverAddsASuffix()

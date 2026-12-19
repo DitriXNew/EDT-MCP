@@ -36,6 +36,7 @@ import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.IPath;
 
 import com._1c.g5.v8.bm.core.BmUriUtil;
@@ -533,7 +534,8 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
     private void recordCreatedFolders(IFile file)
     {
         List<String> missing = new ArrayList<>();
-        for (IContainer parent = file.getParent(); parent instanceof IFolder && !parent.exists();
+        // Physical too: a folder on disk the workspace has not seen yet is not this call's to remove.
+        for (IContainer parent = file.getParent(); parent instanceof IFolder && !parent.exists() && !onDisk(parent);
             parent = parent.getParent())
         {
             missing.add(0, parent.getProjectRelativePath().toPortableString());
@@ -547,10 +549,10 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
         }
     }
 
-    /** Whether {@code file} exists on disk, seen by the workspace or not. */
-    public static boolean onDisk(IFile file)
+    /** Whether {@code resource} exists on disk, seen by the workspace or not. */
+    public static boolean onDisk(IResource resource)
     {
-        IPath location = file.getLocation();
+        IPath location = resource.getLocation();
         return location != null && Files.exists(location.toFile().toPath(), LinkOption.NOFOLLOW_LINKS);
     }
 
