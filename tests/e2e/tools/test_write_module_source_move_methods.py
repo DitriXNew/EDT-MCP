@@ -214,7 +214,9 @@ def test_a_copy_of_an_interception_outside_the_same_module_of_another_extension_
     # so the accepted copy is pinned by WriteModuleSourceMoveMethodsTest; here both refusals are: another
     # module, and the same module of a project that is no extension.
     before = tree_snapshot()
-    for module, ctx in ((OK, "another module"), (CALC, "the same module of the base configuration")):
+    for module, ctx, cause in ((OK, "another module", "is another module than"),
+                               (CALC, "the same module of the base configuration",
+                                "project '%s' is not a configuration extension" % PROJECT)):
         r = call("write_module_source", {
             "projectName": PROJECT, "modulePath": module,
             "fromProjectName": TESTS_PROJECT, "fromModulePath": CALC, "methodNames": ["tests_Test"],
@@ -222,6 +224,7 @@ def test_a_copy_of_an_interception_outside_the_same_module_of_another_extension_
         err = assert_error(r, "copy of an interception method into " + ctx)
         assert_error_quality(err, names=["tests_Test", "ChangeAndValidate"], ctx="the annotation is named")
         assert_contains(err, "copied only into the same module of another extension", "where it can go")
+        assert_contains(err, cause, "why not here")
         assert_contains(err, "Nothing was written", "all or nothing")
     assert_tree_unchanged(before, "the refused copies must not touch the base project")
 
@@ -262,3 +265,15 @@ def test_from_project_name_without_from_module_path_is_refused():
     err = assert_error(r, "fromProjectName without fromModulePath")
     assert_error_quality(err, names=["fromProjectName", "fromModulePath"], ctx="the pairing is named")
     assert_tree_unchanged(before, "the refused call must not append its source")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_an_empty_from_project_name_is_refused_not_read_as_the_same_project():
+    before = tree_snapshot()
+    r = call("write_module_source", {
+        "projectName": PROJECT, "modulePath": OK,
+        "fromProjectName": "", "fromModulePath": CALC, "methodNames": ["Add"],
+    })
+    err = assert_error(r, "an empty fromProjectName")
+    assert_error_quality(err, names=["fromProjectName"], ctx="the empty parameter is named")
+    assert_tree_unchanged(before, "the refused copy must not touch the project")

@@ -747,21 +747,47 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return outside;
         }
-        return readCopySource(req, target, from, source,
-            sameModuleOfAnotherExtension(sourceProject, project, source, target));
+        return readCopySource(req, target, from, source, interceptionVeto(sourceProject, project, source, target));
     }
 
     /**
-     * #1400: whether a copy goes to the same module of another extension, the one place an interception
-     * annotation keeps its meaning (it names a method of the extended module). The modules compare by their
-     * resolved project-relative paths, ignoring case.
+     * #1400: why the copy may NOT carry an interception method, or {@code null} when it may. An interception
+     * annotation names a method of the extended module, so it keeps its meaning only in the same module (resolved
+     * project-relative paths, case ignored) of another extension of the same base configuration. A base that
+     * cannot be resolved is never assumed equal.
      */
-    static boolean sameModuleOfAnotherExtension(IProject sourceProject, IProject targetProject, IFile source,
-        IFile target)
+    static String interceptionVeto(IProject sourceProject, IProject targetProject, IFile source, IFile target)
     {
-        return !sourceProject.equals(targetProject)
-            && source.getProjectRelativePath().toString().equalsIgnoreCase(target.getProjectRelativePath().toString())
-            && ExtensionOriginUtils.isExtensionProject(targetProject);
+        if (sourceProject.equals(targetProject))
+        {
+            return "the copy stays in one project"; //$NON-NLS-1$
+        }
+        String sourcePath = source.getProjectRelativePath().toString();
+        String targetPath = target.getProjectRelativePath().toString();
+        if (!sourcePath.equalsIgnoreCase(targetPath))
+        {
+            return "'" + targetPath + "' is another module than '" + sourcePath + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        for (IProject project : List.of(targetProject, sourceProject))
+        {
+            if (!ExtensionOriginUtils.isExtensionProject(project))
+            {
+                return "project '" + project.getName() + "' is not a configuration extension"; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        IProject targetBase = ExtensionOriginUtils.resolveBaseProject(targetProject);
+        IProject sourceBase = ExtensionOriginUtils.resolveBaseProject(sourceProject);
+        if (targetBase == null || sourceBase == null)
+        {
+            return "the base configuration of extension '" //$NON-NLS-1$
+                + (targetBase == null ? targetProject : sourceProject).getName() + "' cannot be resolved"; //$NON-NLS-1$
+        }
+        if (!targetBase.equals(sourceBase))
+        {
+            return "'" + sourceProject.getName() + "' extends '" + sourceBase.getName() + "' but '" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + targetProject.getName() + "' extends '" + targetBase.getName() + "'"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return null;
     }
 
     /**
@@ -790,7 +816,7 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     private static String readCopySource(WriteRequest req, IFile target, String from, IFile source,
-        boolean interceptionsAllowed) throws Exception
+        String interceptionVeto) throws Exception
     {
         if (!source.exists())
         {
@@ -813,7 +839,7 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "its methods cannot be copied byte for byte. Nothing was written.").toJson(); //$NON-NLS-1$
         }
         BslMethodTransfer.Result extracted =
-            BslMethodTransfer.extract(splitSourceLines(text), req.methodNames, sourcePath, interceptionsAllowed);
+            BslMethodTransfer.extract(splitSourceLines(text), req.methodNames, sourcePath, interceptionVeto);
         if (extracted.failed())
         {
             return ToolResult.error(extracted.error).toJson();
@@ -877,7 +903,8 @@ public class WriteModuleSourceTool implements IMcpTool
             String from = JsonUtils.extractStringArgument(params, FROM_MODULE_PATH);
             this.fromModulePath = from == null || from.isEmpty() ? null : from;
             String fromProject = JsonUtils.extractStringArgument(params, FROM_PROJECT_NAME);
-            this.fromProjectName = fromProject == null || fromProject.isEmpty() ? null : fromProject;
+            // An explicitly blank one is kept, so it is refused rather than read as "the same project".
+            this.fromProjectName = fromProject;
             this.methodNames = trimmed(JsonArrayArguments.extractArrayArgument(params, METHOD_NAMES));
             this.objectName = JsonUtils.extractStringArgument(params, "objectName"); //$NON-NLS-1$
             this.moduleType = JsonUtils.extractStringArgument(params, "moduleType"); //$NON-NLS-1$
@@ -2264,6 +2291,11 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return ToolResult.error("Invalid syntaxErrors '" + req.syntaxErrors //$NON-NLS-1$
                 + "'. Use new, all or none.").toJson(); //$NON-NLS-1$
+        }
+        if (req.fromProjectName != null && req.fromProjectName.isBlank())
+        {
+            return ToolResult.error("fromProjectName is empty: name the open project to read fromModulePath from, or " //$NON-NLS-1$
+                + "leave it out to read from projectName. Nothing was written.").toJson(); //$NON-NLS-1$
         }
         if (req.fromProjectName != null && !req.isCopy())
         {
