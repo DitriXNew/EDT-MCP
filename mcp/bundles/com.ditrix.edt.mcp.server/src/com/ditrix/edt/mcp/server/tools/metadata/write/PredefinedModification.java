@@ -7,7 +7,7 @@
 package com.ditrix.edt.mcp.server.tools.metadata.write;
 
 import java.util.List;
-import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
@@ -135,8 +135,9 @@ public final class PredefinedModification
         final long ownerBmId = ((IBmObject)owner).bmGetId();
         final String itemName = ref.itemName;
         final String ownerFqn = ref.ownerFqn();
-        return () -> writePredefined(ctx.project, normFqn, args.normReport, bmModel, ownerBmId, config, props,
-            txOwner -> modifyPredefinedInWrite(txOwner, itemName, props, ownerFqn));
+        return () -> writePredefined(ctx.project, normFqn, args.normReport, props,
+            () -> PredefinedItemWrite.commit(bmModel, ownerBmId, config, props,
+                txOwner -> modifyPredefinedInWrite(txOwner, itemName, props, ownerFqn)));
     }
 
     private static String predefinedOwnerRefusal(WriteProject ctx, PredefinedWriter.PredefinedRef ref, MdObject owner)
@@ -152,9 +153,9 @@ public final class PredefinedModification
             ctx.platformVersion());
     }
 
+    /** Asks consent for a retype, then runs {@code commit} (the BM write) and exports and reports its result. */
     private static String writePredefined(IProject project, String normFqn, MdNameNormalizer.Report report,
-        IBmModel bmModel, long ownerBmId, Configuration config, PredefinedWriter.ItemProps props,
-        Function<EObject, PredefinedWriter.WriteResult> modify)
+        PredefinedWriter.ItemProps props, Supplier<PredefinedItemWrite> commit)
     {
         if (props.valueTypeSet)
         {
@@ -168,7 +169,7 @@ public final class PredefinedModification
         PredefinedItemWrite written;
         try
         {
-            written = PredefinedItemWrite.commit(bmModel, ownerBmId, config, props, modify);
+            written = commit.get();
         }
         catch (Exception e)
         {

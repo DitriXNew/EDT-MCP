@@ -197,8 +197,9 @@ public class GetProjectErrorsTool implements IMcpTool
 
         if (!objectFqns.isEmpty())
         {
-            return AddressProblemReport.getProjectErrorsByAddress(projectName, severity, checkId, objectFqns, limit,
-                detailed, modulePaths, offset);
+            return AddressProblemReport.getProjectErrorsByAddress(
+                new AddressProblemReport.AddressQuery(projectName, severity, checkId, objectFqns, modulePaths), limit,
+                detailed, offset);
         }
         return ProjectProblems.getProjectErrors(projectName, severity, checkId, objects, limit, detailed, false, modulePaths,
             offset);

@@ -50,6 +50,8 @@ import com.google.gson.JsonParser;
 public class DeleteMetadataToolRegistrationTargetTest
 {
     private static final String RU_ATTRIBUTE = "\u0420\u0435\u043a\u0432\u0438\u0437\u0438\u0442";
+    private static final MdClassDelete.DeleteMode PREVIEW = new MdClassDelete.DeleteMode(false, false);
+    private static final MdClassDelete.DeleteMode FORCED = new MdClassDelete.DeleteMode(true, true);
 
     private final List<String> verifiedTargets = new ArrayList<>();
     private IProject project;
@@ -91,7 +93,7 @@ public class DeleteMetadataToolRegistrationTargetTest
         MetadataNodeResolver.MetadataNode node = MetadataNodeResolver.resolveExisting(config, normFqn);
         assertNotNull(node);
 
-        String json = new MdClassDelete(tool).prepareResolvedDelete(project, node, normFqn, "Catalog.Goods", false, false, service,
+        String json = new MdClassDelete(tool).prepareResolvedDelete(project, node, normFqn, "Catalog.Goods", PREVIEW, service,
             resolution);
 
         JsonObject preview = JsonParser.parseString(json).getAsJsonObject();
@@ -108,7 +110,7 @@ public class DeleteMetadataToolRegistrationTargetTest
         MetadataNodeResolver.MetadataNode node = MetadataNodeResolver.resolveExisting(fixtures.config, normFqn);
         assertNotNull(node);
 
-        String json = new MdClassDelete(tool).prepareResolvedDelete(project, node, normFqn, EDS, false, false, service, resolution);
+        String json = new MdClassDelete(tool).prepareResolvedDelete(project, node, normFqn, EDS, PREVIEW, service, resolution);
 
         assertEquals(TABLE, JsonParser.parseString(json).getAsJsonObject().get("fqn").getAsString());
         assertFalse(json, json.contains(RU_TABLE));
@@ -122,7 +124,7 @@ public class DeleteMetadataToolRegistrationTargetTest
         MetadataNodeResolver.MetadataNode node = MetadataNodeResolver.resolveExisting(fixtures.config, normFqn);
         assertNotNull(node);
 
-        String raw = new MdClassDelete(tool).prepareResolvedDelete(project, node, normFqn, EDS, true, true, service, resolution);
+        String raw = new MdClassDelete(tool).prepareResolvedDelete(project, node, normFqn, EDS, FORCED, service, resolution);
         JsonObject executed = JsonParser.parseString(raw).getAsJsonObject();
         assertEquals(raw, "executed", executed.get("action").getAsString());
         assertEquals(TABLE, executed.get("fqn").getAsString());
@@ -144,7 +146,7 @@ public class DeleteMetadataToolRegistrationTargetTest
         MetadataNodeResolver.MetadataNode node = MetadataNodeResolver.resolveExisting(fixtures.config, TABLE);
         assertNotNull(node);
 
-        String raw = new MdClassDelete(tool).prepareResolvedDelete(project, node, TABLE, EDS, true, true, service, resolution);
+        String raw = new MdClassDelete(tool).prepareResolvedDelete(project, node, TABLE, EDS, FORCED, service, resolution);
         assertFalse(raw, raw.contains("registrationTarget"));
 
         JsonObject result = JsonParser.parseString(

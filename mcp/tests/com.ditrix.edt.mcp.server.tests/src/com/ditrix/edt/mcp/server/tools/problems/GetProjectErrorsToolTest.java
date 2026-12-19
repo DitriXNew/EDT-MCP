@@ -1289,8 +1289,8 @@ public class GetProjectErrorsToolTest
         AddressLookup.AddressResolution resolution = new AddressLookup.AddressResolution();
         resolution.resolved.add("CommonModule.Probe");
         List<ErrorInfo> rows = Arrays.asList(row, new ErrorInfo());
-        String detailed = AddressProblemReport.assembleAddressReport(rows, "P", null,
-            resolution.resolved, 2, true, resolution, new int[] {1}, new int[] {1});
+        String detailed = AddressProblemReport.assembleAddressReport(rows, addressQuery("P", resolution.resolved),
+            2, true, resolution, new int[] {1}, new int[] {1});
         assertTrue(detailed.contains("| Offset | Length |"));
         assertTrue(detailed.contains("| 3 | 27 | 0 | `SU23` |"));
         assertTrue(detailed.contains("pipe\\|and newline"));
@@ -1300,11 +1300,18 @@ public class GetProjectErrorsToolTest
         assertTrue(detailed.contains("1 marker(s) were excluded from the object filter"));
         assertTrue(detailed.contains("|  |  |  |  |  |  | `` |  | false |"));
         String concise = AddressProblemReport.assembleAddressReport(Collections.singletonList(row),
-            "P", null, resolution.resolved, 100, false, resolution, new int[] {0}, new int[] {0});
+            addressQuery("P", resolution.resolved), 100, false, resolution, new int[] {0}, new int[] {0});
         assertTrue(concise.contains("| Description | Location | Module path | Line | Check code | Fix registered |"));
         assertFalse(concise.contains("Offset"));
         assertFalse(concise.contains("Length"));
         assertTrue(concise.contains("| 3 | `SU23` |"));
+    }
+
+    /** The query of an {@code objectFqns} call with no severity, check-id or module-path filter. */
+    private static AddressProblemReport.AddressQuery addressQuery(String projectName, List<String> objectFqns)
+    {
+        return new AddressProblemReport.AddressQuery(projectName, null, null, objectFqns,
+            Collections.<String> emptyList());
     }
 
     /** A single {@code objectsUnsupported} entry in the wire shape the tool emits. */
@@ -2817,8 +2824,8 @@ public class GetProjectErrorsToolTest
         r.incompleteFor.put("Catalog.Products", singleton("Archived")); //$NON-NLS-1$ //$NON-NLS-2$
 
         String report = AddressProblemReport.assembleAddressReport(
-            Collections.<ErrorInfo> emptyList(), "P", null, //$NON-NLS-1$
-            Arrays.asList("Catalog.Products", "Catalog.Typo"), 100, false, r, //$NON-NLS-1$ //$NON-NLS-2$
+            Collections.<ErrorInfo> emptyList(),
+            addressQuery("P", Arrays.asList("Catalog.Products", "Catalog.Typo")), 100, false, r, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             new int[] {0}, new int[] {0});
 
         assertTrue("the missing address must be named", report.contains("objectsNotFound")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2832,8 +2839,8 @@ public class GetProjectErrorsToolTest
             new AddressLookup.AddressResolution();
         complete.resolved.add("Catalog.Products"); //$NON-NLS-1$
         String clean = AddressProblemReport.assembleAddressReport(
-            Collections.<ErrorInfo> emptyList(), "P", null, //$NON-NLS-1$
-            Collections.singletonList("Catalog.Products"), 100, false, complete, //$NON-NLS-1$
+            Collections.<ErrorInfo> emptyList(),
+            addressQuery("P", Collections.singletonList("Catalog.Products")), 100, false, complete, //$NON-NLS-1$ //$NON-NLS-2$
             new int[] {0}, new int[] {0});
         assertFalse(clean.contains("Partial answer for")); //$NON-NLS-1$
     }
@@ -2849,7 +2856,7 @@ public class GetProjectErrorsToolTest
         resolution.unsupported.add(unsupportedEntry(unsupported, "why")); //$NON-NLS-1$
 
         String report = AddressProblemReport.assembleAddressReport(
-            Collections.<ErrorInfo> emptyList(), "P", null, Arrays.asList(missing, unsupported), //$NON-NLS-1$
+            Collections.<ErrorInfo> emptyList(), addressQuery("P", Arrays.asList(missing, unsupported)), //$NON-NLS-1$
             100, false, resolution, new int[] {0}, new int[] {0});
 
         assertEquals("the refusal must be propagated as the resolution error", //$NON-NLS-1$
@@ -2877,8 +2884,8 @@ public class GetProjectErrorsToolTest
             unsupportedEntry(unsupported, "call validate_xdto_package instead")); //$NON-NLS-1$
 
         String report = AddressProblemReport.assembleAddressReport(
-            Collections.<ErrorInfo> emptyList(), "P", null, //$NON-NLS-1$
-            Collections.singletonList(unsupported), 100, false, resolution,
+            Collections.<ErrorInfo> emptyList(), addressQuery("P", Collections.singletonList(unsupported)), //$NON-NLS-1$
+            100, false, resolution,
             new int[] {0}, new int[] {0});
 
         assertTrue("the response must be a ToolResult refusal", //$NON-NLS-1$

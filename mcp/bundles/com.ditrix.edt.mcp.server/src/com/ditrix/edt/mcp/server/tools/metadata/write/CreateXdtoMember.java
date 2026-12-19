@@ -120,7 +120,7 @@ final class CreateXdtoMember
                 return ToolResult.error("Failed to create XDTO member: " + Session.failure(e)).toJson(); //$NON-NLS-1$
             }
 
-            return XdtoMemberCreation.export(ctx.project, normFqn, result, VAL_CREATED, pkg,
+            return XdtoMemberCreation.export(ctx.project, normFqn, result, pkg,
                 headless, packageName, contentFqnHolder[0]);
         };
     }

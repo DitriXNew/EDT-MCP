@@ -113,7 +113,7 @@ public class DeleteMetadataToolTest
         BmModelResolver.Resolution resolution = BmModelResolver.resolve(project, modelManager);
 
         String json = new MdClassDelete(new DeleteMetadataTool()).prepareMdClassDelete(project, "CommonModule.Calc", //$NON-NLS-1$
-            object, "Configuration", true, false, refactoringService, resolution); //$NON-NLS-1$
+            object, "Configuration", new MdClassDelete.DeleteMode(true, false), refactoringService, resolution); //$NON-NLS-1$
 
         JsonObject result = JsonParser.parseString(json).getAsJsonObject();
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
@@ -2098,7 +2098,7 @@ public class DeleteMetadataToolTest
             MdClassDelete delete = bslReferences == null ? new MdClassDelete(tool)
                 : new MdClassDelete(tool, bslReferences);
             return delete.prepareMdClassDelete(project, "CommonModule.Calc", mock(MdObject.class), //$NON-NLS-1$
-                containerFqn, confirm, force, refactoringService, resolution);
+                containerFqn, new MdClassDelete.DeleteMode(confirm, force), refactoringService, resolution);
         }
     }
 

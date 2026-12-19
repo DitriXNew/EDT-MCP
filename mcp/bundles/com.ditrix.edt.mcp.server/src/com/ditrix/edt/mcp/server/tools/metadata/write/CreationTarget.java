@@ -38,15 +38,25 @@ final class CreationTarget
 {
     private final Session session;
 
+    /**
+     * The create call for one metadata node: the raw arguments, the project, the address as typed and
+     * normalized, the stale-intent flag and the yo-normalization report.
+     */
+    record NodeRequest(Map<String, String> params, String projectName, String fqn, String normFqn,
+        boolean expectedNotExists, MdNameNormalizer.Report normReport)
+    {
+    }
+
     CreationTarget(Session session)
     {
         this.session = session;
     }
 
-    String createMetadataNode(Map<String, String> params, String projectName, String fqn,
-        String normFqn, Integer insertPosition, List<JsonObject> properties, boolean expectedNotExists,
-        MdNameNormalizer.Report normReport)
+    String createMetadataNode(NodeRequest request, Integer insertPosition, List<JsonObject> properties)
     {
+        Map<String, String> params = request.params();
+        String normFqn = request.normFqn();
+        MdNameNormalizer.Report normReport = request.normReport();
         // Parse the supported properties (synonym/comment); reject anything else early. The synonym /
         // comment values are 'ё'->'е' normalized through the same report as the Name.
         Props props = new Props();
@@ -65,19 +75,20 @@ final class CreationTarget
             return propErr;
         }
 
-        ResolvedProject lookup = session.resolve(projectName, normFqn);
+        ResolvedProject lookup = session.resolve(request.projectName(), normFqn);
         if (lookup.hasError())
         {
             return lookup.error;
         }
-        return Session.prepare(lookup.project, () -> prepareMetadataNode(lookup, params, projectName, fqn,
-            normFqn, props, expectedNotExists, normReport));
+        return Session.prepare(lookup.project, () -> prepareMetadataNode(lookup, request, props));
     }
 
-    private Supplier<String> prepareMetadataNode(ResolvedProject lookup,
-        Map<String, String> params, String projectName, String fqn, String normFqn, Props props,
-        boolean expectedNotExists, MdNameNormalizer.Report normReport)
+    private Supplier<String> prepareMetadataNode(ResolvedProject lookup, NodeRequest request, Props props)
     {
+        String projectName = request.projectName();
+        String normFqn = request.normFqn();
+        boolean expectedNotExists = request.expectedNotExists();
+        MdNameNormalizer.Report normReport = request.normReport();
         ResolvedProject ctx = HostKind.current() == HostKind.HEADLESS
             ? session.resolve(projectName, normFqn) : lookup;
         if (ctx.hasError()) return () -> ctx.error;
@@ -118,13 +129,16 @@ final class CreationTarget
                 normReport);
         }
 
-        return prepareCollectionTarget(ctx, params, projectName, fqn, normFqn, props, expectedNotExists, normReport);
+        return prepareCollectionTarget(ctx, request, props);
     }
 
-    private Supplier<String> prepareCollectionTarget(ResolvedProject ctx,
-        Map<String, String> params, String projectName, String fqn, String normFqn, Props props,
-        boolean expectedNotExists, MdNameNormalizer.Report normReport)
+    private Supplier<String> prepareCollectionTarget(ResolvedProject ctx, NodeRequest request, Props props)
     {
+        String projectName = request.projectName();
+        String fqn = request.fqn();
+        String normFqn = request.normFqn();
+        boolean expectedNotExists = request.expectedNotExists();
+        MdNameNormalizer.Report normReport = request.normReport();
         IProject project = ctx.project;
         Configuration config = ctx.config;
         CreateTarget target = MetadataNodeResolver.resolveForCreate(ctx.scope, normFqn);
@@ -144,7 +158,7 @@ final class CreationTarget
         final TypeSpecific typeSpecific;
         try
         {
-            typeSpecific = CreationOptions.resolve(target, params);
+            typeSpecific = CreationOptions.resolve(target, request.params());
         }
         catch (IllegalArgumentException e)
         {
