@@ -93,6 +93,12 @@ public class WriteModuleSourceMoveMethodsTest
     private final AtomicBoolean modelGone = new AtomicBoolean();
     /** Whether EDT classifies the target project as a configuration extension. */
     private boolean targetIsExtension;
+    /** Whether EDT classifies the source project ({@link #OTHER}) as a configuration extension. */
+    private boolean sourceIsExtension;
+    /** The base configuration both extensions extend unless a test changes one. */
+    private final IProject base = mock(IProject.class);
+    private IProject targetBase;
+    private IProject sourceBase;
     private final List<Runnable> restores = new ArrayList<>();
     /** Another writer that changes a file after the tool read it and before its locked write runs, once. */
     private Runnable beforeLockedWrite;
@@ -161,15 +167,24 @@ public class WriteModuleSourceMoveMethodsTest
         when(models.getModel(tree.project)).thenAnswer(call -> modelGone.get() ? null : model);
         when(model.executeReadonlyTask(any())).thenAnswer(call ->
             ((com._1c.g5.v8.bm.integration.IBmTask<?>) call.getArgument(0)).execute(null, null));
-        // The target project is an extension only when a test says so (#1400).
+        // The target and the source project are extensions, of the bases below, only when a test says so (#1400).
         IDtProjectManager dtProjects = mock(IDtProjectManager.class);
         IV8ProjectManager v8Projects = mock(IV8ProjectManager.class);
         IDtProject dtTarget = mock(IDtProject.class);
-        IExtensionProject extension = mock(IExtensionProject.class);
+        IDtProject dtSource = mock(IDtProject.class);
+        IExtensionProject targetExtension = mock(IExtensionProject.class);
+        IExtensionProject sourceExtension = mock(IExtensionProject.class);
         when(activator.getDtProjectManager()).thenReturn(dtProjects);
         when(activator.getV8ProjectManager()).thenReturn(v8Projects);
         when(dtProjects.getDtProject(tree.project)).thenReturn(dtTarget);
-        when(v8Projects.getProject(dtTarget)).thenAnswer(call -> targetIsExtension ? extension : null);
+        when(dtProjects.getDtProject(other.project)).thenReturn(dtSource);
+        when(v8Projects.getProject(dtTarget)).thenAnswer(call -> targetIsExtension ? targetExtension : null);
+        when(v8Projects.getProject(dtSource)).thenAnswer(call -> sourceIsExtension ? sourceExtension : null);
+        when(targetExtension.getParentProject()).thenAnswer(call -> targetBase);
+        when(sourceExtension.getParentProject()).thenAnswer(call -> sourceBase);
+        when(base.getName()).thenReturn("Base"); //$NON-NLS-1$
+        targetBase = base;
+        sourceBase = base;
         replace(null, Activator.class.getDeclaredField("plugin"), activator); //$NON-NLS-1$
         IModelEditingSupport support = mock(IModelEditingSupport.class);
         when(support.canEdit(any(), any())).thenReturn(true);
@@ -478,6 +493,11 @@ public class WriteModuleSourceMoveMethodsTest
             Map.of("fromProjectName", OTHER, "mode", "append", "source", "// x\n")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         assertRefused("fromProjectName names the project fromModulePath is read from", //$NON-NLS-1$
             Map.of("fromProjectName", OTHER, "mode", "deleteModule", "expectedHash", readHash(TARGET))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        for (String blank : List.of("", "  ")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            assertRefused("fromProjectName is empty", //$NON-NLS-1$
+                Map.of("fromProjectName", blank, "fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
         assertRefused("Project not found: " + MISSING, //$NON-NLS-1$
             Map.of("fromProjectName", MISSING, "fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertRefused("Project is closed: " + CLOSED, //$NON-NLS-1$
@@ -498,6 +518,7 @@ public class WriteModuleSourceMoveMethodsTest
     public void anInterceptionCopiesIntoTheSameModuleOfAnotherExtension() throws Exception
     {
         targetIsExtension = true;
+        sourceIsExtension = true;
         String module = "Documents/Накладная/ManagerModule.bsl"; //$NON-NLS-1$
         String spelled = "documents/НАКЛАДНАЯ/managermodule.bsl"; //$NON-NLS-1$
         String sourceText = "// Печать.\n&НаСервере\n&После(\"Печать\")\nПроцедура Расш1_Печать()\n\tА = 1;\n" //$NON-NLS-1$
@@ -528,10 +549,24 @@ public class WriteModuleSourceMoveMethodsTest
         String names = "[\"ExtA_Add\"]"; //$NON-NLS-1$
         String where = "copied only into the same module of another extension"; //$NON-NLS-1$
 
-        assertRefused(where, Map.of("fromProjectName", OTHER, "fromModulePath", TARGET, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Map<String, String> sameModule = Map.of("fromProjectName", OTHER, "fromModulePath", TARGET, "methodNames", names); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertRefused(where, sameModule);
+        assertRefused("here project '" + PROJECT + "' is not a configuration extension", sameModule); //$NON-NLS-1$ //$NON-NLS-2$
         targetIsExtension = true;
-        assertRefused(where, Map.of("fromProjectName", OTHER, "fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertRefused(where, Map.of("fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertRefused("here project '" + OTHER + "' is not a configuration extension", sameModule); //$NON-NLS-1$ //$NON-NLS-2$
+        sourceIsExtension = true;
+        assertRefused("here 'src/" + TARGET + "' is another module than 'src/" + SOURCE + "'", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Map.of("fromProjectName", OTHER, "fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertRefused("here the copy stays in one project", Map.of("fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        IProject otherBase = mock(IProject.class);
+        when(otherBase.getName()).thenReturn("OtherBase"); //$NON-NLS-1$
+        sourceBase = otherBase;
+        assertRefused("here '" + OTHER + "' extends 'OtherBase' but '" + PROJECT + "' extends 'Base'", sameModule); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        sourceBase = null;
+        assertRefused("here the base configuration of extension '" + OTHER + "' cannot be resolved", sameModule); //$NON-NLS-1$ //$NON-NLS-2$
+        sourceBase = base;
+        targetBase = null;
+        assertRefused("here the base configuration of extension '" + PROJECT + "' cannot be resolved", sameModule); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("no refusal touched the target", "Procedure Existing()\nEndProcedure\n", tree.text(target)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -544,6 +579,7 @@ public class WriteModuleSourceMoveMethodsTest
     public void aSecondInterceptorOfTheSameKindIsRefusedNamingTheExistingOne() throws Exception
     {
         targetIsExtension = true;
+        sourceIsExtension = true;
         other.module("src/" + TARGET, "&После(\"print\")\nПроцедура ExtA_Print()\nКонецПроцедуры\n\n" //$NON-NLS-1$ //$NON-NLS-2$
             + "&Before(\"Print\")\nProcedure ExtA_BeforePrint()\nEndProcedure\n\n" //$NON-NLS-1$
             + "&Around(\"Post\")\nProcedure Other()\nEndProcedure\n"); //$NON-NLS-1$
@@ -564,6 +600,25 @@ public class WriteModuleSourceMoveMethodsTest
             "methodNames", "[\"ExtA_BeforePrint\"]")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(tree.text(target), tree.text(target).endsWith("\n\n&Before(\"Print\")\nProcedure ExtA_BeforePrint()\n" //$NON-NLS-1$
             + "EndProcedure\n")); //$NON-NLS-1$
+    }
+
+    /**
+     * The interceptor check runs again on the text read under the modify rule: an interceptor that appeared in
+     * the target after the first read refuses an append, and the concurrent save is kept as it is.
+     */
+    @Test
+    public void anInterceptorThatAppearedBeforeTheLockedWriteRefusesTheCopy() throws Exception
+    {
+        targetIsExtension = true;
+        sourceIsExtension = true;
+        other.module("src/" + TARGET, "&После(\"Print\")\nПроцедура ExtA_Print()\nКонецПроцедуры\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        IFile target = tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        String theirs = "Procedure Existing()\nEndProcedure\n\n&After(\"print\")\nProcedure ExtB_Print()\nEndProcedure\n"; //$NON-NLS-1$
+        beforeLockedWrite = () -> tree.contents.get(target).set(theirs.getBytes(StandardCharsets.UTF_8));
+        String error = refused(write(TARGET, Map.of("fromProjectName", OTHER, "fromModulePath", TARGET, //$NON-NLS-1$ //$NON-NLS-2$
+            "methodNames", "[\"ExtA_Print\"]"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(error, error.contains("already intercepts 'Print' with &After in method 'ExtB_Print'")); //$NON-NLS-1$
+        assertEquals(theirs, tree.text(target));
     }
 
     // ==================== delete and the move ====================

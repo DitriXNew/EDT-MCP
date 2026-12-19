@@ -140,16 +140,18 @@ public final class BslMethodTransfer
      * Refused, naming the method: a module this scanner cannot address; a name declared nowhere, more than
      * once (preprocessor branches) or without its terminator; a method inside or crossing an
      * {@code #If}/{@code #Если} block (the copy would drop the condition); a method carrying an interception
-     * annotation, unless {@code interceptionsAllowed} (it binds the method to a method of the extended module).
+     * annotation, unless {@code interceptionVeto} is {@code null} (it binds the method to a method of the extended
+     * module).
      *
      * @param sourceLines the source module's lines
      * @param names the validated names (see {@link #validateNames})
      * @param sourceLabel the source module, for the messages
-     * @param interceptionsAllowed whether the copy goes to the same module of another extension (#1400)
+     * @param interceptionVeto why this copy may not carry an interception method, or {@code null} when it may: the
+     *     same module of another extension of the same configuration (#1400)
      * @return the copied lines and the declared names, or the refusal
      */
     public static Result extract(List<String> sourceLines, List<String> names, String sourceLabel,
-        boolean interceptionsAllowed)
+        String interceptionVeto)
     {
         String unaddressable = unaddressableModule(sourceLines, "fromModulePath '" + sourceLabel + "'"); //$NON-NLS-1$ //$NON-NLS-2$
         if (unaddressable != null)
@@ -162,17 +164,17 @@ public final class BslMethodTransfer
         {
             return Result.refused(lookup.error);
         }
-        return extractConditionalSections(sourceLines, sourceLabel, lookup, interceptionsAllowed);
+        return extractConditionalSections(sourceLines, sourceLabel, lookup, interceptionVeto);
     }
 
-    /** {@link #extract(List, List, String, boolean)} into a module other than the extended one. */
+    /** {@link #extract(List, List, String, String)} of a copy within one project. */
     public static Result extract(List<String> sourceLines, List<String> names, String sourceLabel)
     {
-        return extract(sourceLines, names, sourceLabel, false);
+        return extract(sourceLines, names, sourceLabel, "the copy stays in one project"); //$NON-NLS-1$
     }
 
     private static Result extractConditionalSections(List<String> sourceLines, String sourceLabel, Lookup lookup,
-        boolean interceptionsAllowed)
+        String interceptionVeto)
     {
         int[] conditionals = BslSyntaxChecker.openConditionalLines(sourceLines);
         // Read on the MASKED lines: a keyword inside a pragma's string argument or a trailing comment is no pragma.
@@ -187,15 +189,16 @@ public final class BslMethodTransfer
                     + "): copying it would drop the condition. Nothing was written. Copy it with " //$NON-NLS-1$
                     + "read_method_source and source, keeping the #If lines."); //$NON-NLS-1$
             }
-            for (int line = span.startLine; line < span.declarationLine && !interceptionsAllowed; line++)
+            for (int line = span.startLine; line < span.declarationLine && interceptionVeto != null; line++)
             {
                 if (INTERCEPTION_ANNOTATION.matcher(masked.get(line)).find())
                 {
                     return Result.refused(METHOD + span.name + "' in '" + sourceLabel //$NON-NLS-1$
                         + "' carries an interception annotation (" + sourceLines.get(line).trim() //$NON-NLS-1$
                         + ") that binds it to a method of the extended module, so it is copied only into the same " //$NON-NLS-1$
-                        + "module of another extension: projectName = that extension, modulePath = this module, " //$NON-NLS-1$
-                        + "fromProjectName = this project. Nothing was written."); //$NON-NLS-1$
+                        + "module of another extension of the same configuration (projectName = that extension, " //$NON-NLS-1$
+                        + "modulePath = this module, fromProjectName = this project), and here " + interceptionVeto //$NON-NLS-1$
+                        + ". Nothing was written."); //$NON-NLS-1$
                 }
             }
         }
@@ -261,21 +264,34 @@ public final class BslMethodTransfer
     public static String interceptionConflict(List<String> targetLines, List<String> copiedLines)
     {
         List<Interception> existing = interceptions(targetLines);
-        for (Interception copied : interceptions(copiedLines))
+        List<Interception> incoming = interceptions(copiedLines);
+        for (int i = 0; i < incoming.size(); i++)
         {
-            for (Interception other : existing)
+            Interception copied = incoming.get(i);
+            String conflict = conflict(copied, existing, "the target module already intercepts '"); //$NON-NLS-1$
+            if (conflict == null)
             {
-                if (!other.intercepted.equalsIgnoreCase(copied.intercepted))
-                {
-                    continue;
-                }
-                String clash = clash(copied.kind, other.kind);
-                if (clash != null)
-                {
-                    return "cannot copy '" + copied.method + "' (&" + copied.kind + "): the target module already " //$NON-NLS-1$ //$NON-NLS-2$
-                        + "intercepts '" + copied.intercepted + "' with &" + other.kind + " in method '" + other.method //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                        + "', and " + clash + " is a platform error. Nothing was written."; //$NON-NLS-1$ //$NON-NLS-2$
-                }
+                // Two copied methods clash with each other just as with the target's own.
+                conflict = conflict(copied, incoming.subList(0, i), "this copy also intercepts '"); //$NON-NLS-1$
+            }
+            if (conflict != null)
+            {
+                return conflict;
+            }
+        }
+        return null;
+    }
+
+    private static String conflict(Interception copied, List<Interception> others, String where)
+    {
+        for (Interception other : others)
+        {
+            String clash = other.intercepted.equalsIgnoreCase(copied.intercepted) ? clash(copied.kind, other.kind) : null;
+            if (clash != null)
+            {
+                return "cannot copy '" + copied.method + "' (&" + copied.kind + "): " + where + copied.intercepted //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + "' with &" + other.kind + " in method '" + other.method + "', and " + clash //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + " is a platform error. Nothing was written."; //$NON-NLS-1$
             }
         }
         return null;
