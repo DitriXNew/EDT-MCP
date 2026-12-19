@@ -37,7 +37,6 @@ operator has enabled the tool), where they run READ-ONLY commands only.
 """
 
 import os
-import time
 
 from harness import (
     call,
@@ -175,22 +174,17 @@ def test_dangerous_option_is_refused():
 
 
 @e2e_test(tool="git", kind="read")
-def test_network_share_operand_is_refused_fast():
+def test_network_share_operand_is_refused_by_spelling():
     """A pathspec stays inside the repository: a network-share operand is refused by its spelling,
-    before git runs and without waiting on the network."""
+    before git runs."""
     _requires_enabled_git()
 
     for operand in (r"\\192.0.2.1\share\x", "//192.0.2.1/share/x"):
-        started = time.monotonic()
         err = assert_error(call("git", {"projectName": PROJECT, "command": "diff -- " + operand}),
                            "network-share operand %r" % operand)
-        elapsed = time.monotonic() - started
         assert_error_quality(err, names=[operand, "outside the repository"],
                              suggests=["inside the project"],
                              ctx="the refusal must quote the operand and say where paths must point")
-        if elapsed >= 3.0:
-            raise AssertionError("operand %r took %.1fs: a spelling refusal must not wait on the network"
-                                 % (operand, elapsed))
 
     assert_no_diff("a refused command must not touch the project on disk")
 

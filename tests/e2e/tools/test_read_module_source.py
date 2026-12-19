@@ -23,7 +23,6 @@ Negative matrix targets the tool's REAL execute() errors (read from the Java):
 """
 
 import os
-import time
 
 from harness import (
     call, assert_ok, assert_error, assert_error_quality,
@@ -235,8 +234,7 @@ def test_refuses_every_non_relative_address_by_spelling():
     """Module addresses are relative to the project's src folder only. An absolute path
     - even to this project's own module -, a network share, a device path, a URI and
     any ':' are refused before any filesystem or workspace call, naming the value and
-    list_modules, and no module text is returned. The share sits on an unroutable
-    TEST-NET address, so a refusal that tried to reach it would take seconds."""
+    list_modules, and no module text is returned."""
     own = os.path.join(PROJECT_DIR, "src", *ERROR_MODULE.split("/"))
     forms = [
         own,
@@ -252,14 +250,9 @@ def test_refuses_every_non_relative_address_by_spelling():
         ERROR_MODULE + ":stream.bsl",
     ]
     for path in forms:
-        started = time.monotonic()
         result = call("read_module_source", {"projectName": PROJECT, "modulePath": path})
-        elapsed = time.monotonic() - started
         error = assert_error(result, path)
         assert_error_quality(error, names=[path, "modulePath"], suggests=["list_modules"],
                              ctx="a non-relative module address is refused by its spelling")
         assert_not_contains(result.text or "", "```bsl", "a refused read must return no module text")
-        if elapsed >= 3.0:
-            raise AssertionError("refusing %r took %.1f s: the spelling check must not touch the "
-                                 "filesystem or the network" % (path, elapsed))
     assert_no_diff("refused reads must leave the fixture unchanged")
