@@ -101,6 +101,49 @@ public final class BslModuleFiles
         return inSourceFolder.exists() ? inSourceFolder : resolveAlternative(project, modulePath, inSourceFolder);
     }
 
+    /**
+     * The file of a module named by its address, found as {@link #resolveModuleFile} finds a path and held to the
+     * same containment rule. Refusals name the module, never a path.
+     *
+     * @param project the project the address was resolved in
+     * @param address the resolved address
+     * @return the file, which may not exist yet
+     * @throws IllegalArgumentException a refusal naming the module
+     * @throws IllegalStateException when the project's resources cannot be read
+     */
+    public static IFile resolveAddressedModuleFile(IProject project, BslModuleAddress address)
+    {
+        String sourcePath = address.sourcePath();
+        String module = "Module '" + address.describe() + "' of project '" + project.getName() + "' "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (modulePathProblem(sourcePath, MODULE_PATH) != null)
+        {
+            throw Refusals.argument(module + "has a Name this file system cannot store as a folder. " //$NON-NLS-1$
+                + "Rename the object in EDT."); //$NON-NLS-1$
+        }
+        IFile file;
+        try
+        {
+            file = resolveByName(project, sourcePath, MODULE_PATH);
+        }
+        catch (IllegalArgumentException e)
+        {
+            // The path is valid (checked above), so the lookup refused an ambiguity.
+            throw Refusals.argument(module + "matches more than one file: folders that differ only in letter case, " //$NON-NLS-1$
+                + "or a second source folder. Remove the duplicate in EDT, then retry."); //$NON-NLS-1$
+        }
+        catch (IllegalStateException e)
+        {
+            throw Refusals.state(module + "cannot be located: the project's resources could not be read. Open and " //$NON-NLS-1$
+                + "refresh the project in EDT, then retry."); //$NON-NLS-1$
+        }
+        if (!WorkspacePaths.physicallyInside(project, file))
+        {
+            throw Refusals.argument(module + "lies outside the project (through a linked folder, a symbolic link " //$NON-NLS-1$
+                + "or a junction). Nothing was read or written."); //$NON-NLS-1$
+        }
+        return file;
+    }
+
     /** Refuses a resolved file that leaves its project through a linked folder, a link or a junction. */
     private static IFile requireInsideProject(IProject project, IFile file, String modulePath, String parameter)
     {

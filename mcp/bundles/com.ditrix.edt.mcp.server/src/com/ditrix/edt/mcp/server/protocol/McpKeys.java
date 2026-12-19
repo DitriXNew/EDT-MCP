@@ -38,10 +38,28 @@ public final class McpKeys
     /** Input param: application (infobase) id, from {@code get_applications}. */
     public static final String APPLICATION_ID = "applicationId"; //$NON-NLS-1$
 
-    /** Input param: BSL module path (the canonical module identifier). */
+    /** Input param: BSL module path, replaced by {@link #FQN} + {@link #MODULE_TYPE}. */
     public static final String MODULE_PATH = "modulePath"; //$NON-NLS-1$
     public static final String PATH = "path"; //$NON-NLS-1$
     public static final String LOCATION = "location"; //$NON-NLS-1$
+
+    /** Input param and answer key: a metadata object's FQN; for a module, the object that owns it. */
+    public static final String FQN = "fqn"; //$NON-NLS-1$
+
+    /** Input param and answer key: the module kind of the {@link #FQN} owner, e.g. {@code ObjectModule}. */
+    public static final String MODULE_TYPE = "moduleType"; //$NON-NLS-1$
+
+    /** Input param: the owner of a copy's source module. */
+    public static final String FROM_FQN = "fromFqn"; //$NON-NLS-1$
+
+    /** Input param: the module kind of {@link #FROM_FQN}. */
+    public static final String FROM_MODULE_TYPE = "fromModuleType"; //$NON-NLS-1$
+
+    /** Input param: several modules, each an object of {@link #FQN} and {@link #MODULE_TYPE}. */
+    public static final String MODULES = "modules"; //$NON-NLS-1$
+
+    /** Answer key: a resource outside the metadata tree, reported by its project-relative file name. */
+    public static final String OUTSIDE_METADATA = "outsideMetadata"; //$NON-NLS-1$
 
     /** Input param: pagination page size shared by the paginated tools. */
     public static final String LIMIT = "limit"; //$NON-NLS-1$
