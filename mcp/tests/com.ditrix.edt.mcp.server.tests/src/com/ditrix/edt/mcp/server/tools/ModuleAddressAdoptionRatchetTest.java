@@ -132,6 +132,12 @@ public class ModuleAddressAdoptionRatchetTest
             .property("rows", "r", Map.of("type", "array", "items", ModuleAddressSchema.answerItemSchema())).build())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         assertEquals(List.of(), answerViolations("t", null)); //$NON-NLS-1$
 
+        // YAXUnit's modules are test module names, not the address list.
+        assertEquals(List.of(), violations("t", //$NON-NLS-1$
+            JsonSchemaBuilder.object().stringArrayProperty(McpKeys.MODULES, "Test modules.").build(), "")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(List.of("t: 'modules' is not the shared definition; declare it with ModuleAddressSchema"), //$NON-NLS-1$
+            violations("t", JsonSchemaBuilder.object().objectArrayProperty(McpKeys.MODULES, "M.").build(), "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
         // A form or template tool takes the object's fqn alone; any description is its own.
         assertEquals(List.of(), violations("t", //$NON-NLS-1$
             JsonSchemaBuilder.object().stringProperty(McpKeys.FQN, "Form FQN.").build(), "")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -201,7 +207,7 @@ public class ModuleAddressAdoptionRatchetTest
         Map<String, String> pairs = Map.of(McpKeys.MODULE_TYPE, McpKeys.FQN, McpKeys.FROM_MODULE_TYPE, McpKeys.FROM_FQN);
         for (String name : new TreeSet<>(shared.keySet()))
         {
-            if (!declared.has(name))
+            if (!declared.has(name) || isNameList(declared.get(name)))
             {
                 continue;
             }
@@ -219,6 +225,14 @@ public class ModuleAddressAdoptionRatchetTest
             }
         }
         return problems;
+    }
+
+    /** A list of plain names, such as run_yaxunit_tests' test modules, is another vocabulary than the address list. */
+    private static boolean isNameList(JsonElement property)
+    {
+        JsonElement items = property.isJsonObject() ? property.getAsJsonObject().get("items") : null; //$NON-NLS-1$
+        JsonElement type = items != null && items.isJsonObject() ? items.getAsJsonObject().get("type") : null; //$NON-NLS-1$
+        return type != null && "string".equals(type.getAsString()); //$NON-NLS-1$
     }
 
     @SafeVarargs
