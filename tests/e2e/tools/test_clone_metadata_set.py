@@ -12,6 +12,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 
+import harness
 from harness import (
     call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_no_diff_rel,
     e2e_test, PROJECT, PROJECT_DIR, TESTS_PROJECT, TESTS_PROJECT_REL, PROJECT_REL, REPO_ROOT,
@@ -609,7 +610,7 @@ def test_clone_set_of_an_owned_template_into_its_owner_in_another_project():
 @e2e_test(tool="clone_metadata_set", kind="write-metadata")
 def test_clone_set_refuses_owned_templates_it_cannot_carry():
     """Before any write: a base template into the extension whose adopted owner inherits its name, an own template
-    whose owner the destination lacks, and an adopted template (its replaced content cannot be carried)."""
+    whose owner the destination lacks, and an adopted template into a project that is not an extension of its base."""
     def body():
         _seed(_create("Catalog.Catalog.Template.E2EBaseTpl"))
         _seed(*_own_template_seeds("Catalog.tests_ExtOnly.Template.tests_E2ETpl", "own owner"), project=TESTS_PROJECT)
@@ -623,7 +624,8 @@ def test_clone_set_refuses_owned_templates_it_cannot_carry():
             (TESTS_PROJECT, PROJECT, "Catalog.tests_ExtOnly.Template.tests_E2ETpl",
              ["Catalog.tests_ExtOnly", PROJECT], ["create_metadata", "preview again"]),
             (TESTS_PROJECT, PROJECT, "Catalog.Catalog.Template.Invoice",
-             ["Catalog.Catalog.Template.Invoice", "adopted"], ["template_content"]),
+             ["Catalog.Catalog.Template.Invoice", "is not an extension", PROJECT],
+             ["targetProjectName", "adopt_metadata_object"]),
         ]
         for source, target, fqn, names, suggests in cases:
             ctx = "%s from %s into %s" % (fqn, source, target)
@@ -634,6 +636,88 @@ def test_clone_set_refuses_owned_templates_it_cannot_carry():
             assert _ext_state() == extension_before, ctx + " writes nothing in the extension"
             _assert_source_unchanged(source_before, ctx + " writes nothing in the base configuration")
     _restoring_extension("owned template refusals", body)
+
+
+_EXT_B = "tests_ExtB1399"
+_INVOICE = "Catalog.Catalog.Template.Invoice"
+_INVOICE_FILE = "src/Catalogs/Catalog/Templates/Invoice/Template.mxlx"
+_RU_INVOICE = "\u0421\u043f\u0440\u0430\u0432\u043e\u0447\u043d\u0438\u043a.Catalog.\u041c\u0430\u043a\u0435\u0442.Invoice"
+
+
+def _tree_state(root):
+    """Every file under root with its digest."""
+    state = {}
+    for folder, _dirs, files in os.walk(root):
+        for name in files:
+            path = os.path.join(folder, name)
+            with open(path, "rb") as stream:
+                state[os.path.relpath(path, root)] = hashlib.sha256(stream.read()).hexdigest()
+    return state
+
+
+@e2e_test(tool="clone_metadata_set", kind="write-metadata")
+def test_clone_set_of_an_adopted_template_into_another_extension():
+    """An adopted template whose content the extension replaced is cloned into a second extension of the same base
+    that has adopted neither it nor its owner: the owner and the template are adopted there, the template content is
+    marked Extended, the content file is byte-equal to the source's and reads back the replaced cell; addressed with
+    Russian type tokens. A second clone is refused (clone never overwrites) and writes nothing."""
+    extension_b = PROJECT + "." + _EXT_B
+    call("delete_project", {"projectName": extension_b, "deleteContent": True, "confirm": True})
+    created = False
+
+    def body():
+        nonlocal created
+        assert_ok(call("create_project", {"projectKind": "extension", "name": _EXT_B, "baseProjectName": PROJECT}),
+                  "create the second extension")
+        created = True
+        assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "extensionProjectName": TESTS_PROJECT,
+                                                 "fqn": _INVOICE}), "adopt the base template into the extension")
+        _seed(("template_content", {"method": "modify", "fqn": _INVOICE, "template": {
+            "cells": [{"row": 0, "col": 0, "text": "Replaced 1399"}]}}, "replace the adopted content"),
+              project=TESTS_PROJECT)
+        settle_or_fail("the adopted template clone")
+        root_b = harness.default_project_dir(extension_b)
+        owner_b = os.path.join(root_b, "src", "Catalogs", "Catalog", "Catalog.mdo")
+        assert not os.path.exists(owner_b), "the second extension starts without the owner"
+        extension_before = _ext_state()
+        base_before = _source_state()
+
+        scope = {"fqns": [_RU_INVOICE]}
+        preview = _preview(_from=TESTS_PROJECT, _to=extension_b, **scope)
+        assert [(row["fqn"], row.get("adopted")) for row in preview["objects"]] == [(_INVOICE, True)], preview
+        assert not os.path.exists(owner_b), "the preview writes nothing"
+        data = _apply(preview, _from=TESTS_PROJECT, _to=extension_b, **scope)
+        assert [row["fqn"] for row in data["objects"]] == [_INVOICE], data["objects"]
+        assert [row["file"] for row in data["resources"]] == [_INVOICE_FILE], data["resources"]
+        assert "templateOwners" not in data, data
+
+        with open(os.path.join(root_b, *_INVOICE_FILE.split("/")), "rb") as stream:
+            assert stream.read() == _ext_bytes(_INVOICE_FILE), "the content is the source's, byte for byte"
+        owner = ET.parse(owner_b).getroot()
+        assert owner.findtext("objectBelonging") == "Adopted", "the owner is adopted by the clone"
+        templates = [node for node in owner.findall("templates") if node.findtext("name") == "Invoice"]
+        assert len(templates) == 1 and templates[0].findtext("objectBelonging") == "Adopted", \
+            ET.tostring(owner, encoding="unicode")
+        assert templates[0].find("extension").findtext("template") == "Extended", "the content is the extension's"
+        read = call("template_content", {"method": "read", "projectName": extension_b, "fqn": _INVOICE})
+        assert_ok(read, "read the cloned content from the model of the second extension")
+        assert read.structured["template"]["cells"][0].get("text") == "Replaced 1399", read.structured
+        assert _ext_state() == extension_before, "the clone out of the extension must not touch it"
+        _assert_source_unchanged(base_before, "the clone writes nothing in the base configuration")
+
+        settle_or_fail("the repeated adopted template clone")
+        state_b = _tree_state(root_b)
+        again = assert_error(_set(TESTS_PROJECT, extension_b, fqns=[_INVOICE]), "a template already adopted")
+        assert_error_quality(again, names=[_INVOICE, extension_b, "never overwrites"], suggests=["delete_metadata"],
+                             ctx="a template already adopted")
+        assert _tree_state(root_b) == state_b, "the refusal writes nothing in the second extension"
+
+    try:
+        _restoring_extension("an adopted template clone", body)
+    finally:
+        if created:
+            assert_ok(call("delete_project", {"projectName": extension_b, "deleteContent": True, "confirm": True}),
+                      "remove the second extension")
 
 
 @e2e_test(tool="clone_metadata_set", kind="read")
