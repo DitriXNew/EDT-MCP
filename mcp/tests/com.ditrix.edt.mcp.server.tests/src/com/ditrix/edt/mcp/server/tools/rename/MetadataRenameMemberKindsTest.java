@@ -505,13 +505,27 @@ public class MetadataRenameMemberKindsTest
     }
 
     @Test
+    public void testAMethodAddressIsPointedAtTheBslRenameRoute()
+    {
+        String hint = " This tool renames metadata objects, their members and form elements. A BSL method is " //$NON-NLS-1$
+            + "renamed in the code instead: list its callers with get_method_call_hierarchy, find every module " //$NON-NLS-1$
+            + "with search_in_code, then run write_module_source mode=replaceAll in each module."; //$NON-NLS-1$
+        for (String fqn : new String[] {"DataProcessor.Proc.DoMultiply", "DataProcessor.Proc.Method.DoMultiply", //$NON-NLS-1$ //$NON-NLS-2$
+            "DoMultiply", "Catalog.Missing"}) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String message = RenameTargets.notFoundMessage(scope, fqn);
+            assertTrue(message, message.endsWith(hint));
+        }
+    }
+
+    @Test
     public void testAnUnknownTypeTokenIsNamedNotReportedAsAMissingObject()
     {
         for (String fqn : new String[] {"NotAType.Whatever", "\u041D\u0435\u0422\u0438\u043F.\u0427\u0442\u043E\u0442\u043E"}) //$NON-NLS-1$ //$NON-NLS-2$
         {
             String message = RenameTargets.notFoundMessage(scope, fqn);
-            assertEquals("Cannot rename '" + fqn + "'. " + MetadataTypeUtils.unknownTypeTokenReason(fqn) + ".", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                message);
+            assertEquals("Cannot rename '" + fqn + "'. " + MetadataTypeUtils.unknownTypeTokenReason(fqn) + "." //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + RenameTargets.BSL_METHOD_HINT, message);
             assertTrue(message, message.contains("Unknown metadata type '" + fqn.substring(0, fqn.indexOf('.')) + "'")); //$NON-NLS-1$ //$NON-NLS-2$
             assertFalse(message, message.contains("Object not found")); //$NON-NLS-1$
         }

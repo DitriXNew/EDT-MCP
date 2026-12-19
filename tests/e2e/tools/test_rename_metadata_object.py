@@ -808,6 +808,25 @@ def test_malformed_fqn_without_dot_errors():
 
 
 @e2e_test(tool="rename_metadata_object", kind="write-metadata")
+def test_module_method_address_points_at_the_bsl_rename_route():
+    # A BSL method is no metadata object: the refusal names the code route instead.
+    for bad in ("CommonModule.Calc.Add", "CommonModule.Calc.Method.Add"):
+        r = rename_call({
+            "projectName": PROJECT,
+            "objectFqn": bad,
+            "newName": "Sum",
+            "confirm": True,
+        })
+        err = assert_error(r, "rename of a module method address")
+        assert_error_quality(err, names=[bad],
+                             suggests=["A BSL method is renamed in the code instead",
+                                       "get_method_call_hierarchy", "search_in_code",
+                                       "write_module_source mode=replaceAll in each module"],
+                             ctx="a method address points at the BSL rename route")
+    assert_no_diff("a rejected rename must not change the project on disk")
+
+
+@e2e_test(tool="rename_metadata_object", kind="write-metadata")
 def test_nonexistent_child_attribute_errors():
     # Top-level resolves but the nested Attribute does not -> resolveTarget returns null
     # -> "Object not found" (naming the owner's member kinds).
