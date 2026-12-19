@@ -180,6 +180,45 @@ public class NativeMetadataCloneTest
     }
 
     @Test
+    public void aWsdlsSchemaSiblingsThatEdtCopiesAreRecordedButNotOnesThatExist() throws Exception
+    {
+        IFolder sourceFolder = mock(IFolder.class);
+        IFile schema = mock(IFile.class);
+        when(schema.getName()).thenReturn("types.xsd");
+        IFile other = mock(IFile.class);
+        when(other.getName()).thenReturn("readme.txt");
+        IFile present = mock(IFile.class);
+        when(present.getName()).thenReturn("shared.xsd");
+        when(sourceFolder.members()).thenReturn(new org.eclipse.core.resources.IResource[] {schema, other, present});
+        IFile source = mock(IFile.class);
+        when(source.getParent()).thenReturn(sourceFolder);
+
+        String folder = "src/WebServices/\u041a\u043e\u043f\u0438\u044f/Ext"; //$NON-NLS-1$
+        IFolder targetFolder = mock(IFolder.class);
+        IFile newSchema = targetFile(folder + "/types.xsd", false);
+        IFile oldSchema = targetFile(folder + "/shared.xsd", true);
+        when(targetFolder.getFile(new Path("types.xsd"))).thenReturn(newSchema);
+        when(targetFolder.getFile(new Path("shared.xsd"))).thenReturn(oldSchema);
+        IFile target = mock(IFile.class);
+        when(target.getParent()).thenReturn(targetFolder);
+
+        var copier = setCopier(MdClassFactory.eINSTANCE.createReport(), "\u041a\u043e\u043f\u0438\u044f",
+            PrefixRename.NONE);
+        copier.recordSchemaSiblings(source, target);
+        copier.recordSchemaSiblings(source, target);
+
+        assertEquals(List.of(folder + "/types.xsd"), copier.writtenFiles());
+    }
+
+    private static IFile targetFile(String path, boolean exists)
+    {
+        IFile file = mock(IFile.class);
+        when(file.exists()).thenReturn(exists);
+        when(file.getProjectRelativePath()).thenReturn(new Path(path));
+        return file;
+    }
+
+    @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void exchangePlanCopyPreservesTheInitializedThisNode()
     {

@@ -28,6 +28,8 @@ import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResource;
+import org.eclipse.core.runtime.CoreException;
 
 import com._1c.g5.v8.bm.core.BmUriUtil;
 import com._1c.g5.v8.bm.core.IBmTransaction;
@@ -35,6 +37,7 @@ import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.bm.index.emf.IBmEmfIndexManager;
 import com._1c.g5.v8.dt.common.FileUtil;
+import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupport;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupportProvider;
 import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
 import com._1c.g5.v8.dt.core.naming.ISymbolicNameService;
@@ -66,6 +69,7 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
     private final List<String> writtenFiles = new ArrayList<>();
     private final List<String> createdFolders = new ArrayList<>();
     private Map<String, FilePlan> filePlans;
+    private boolean wsDefinitions;
 
     /**
      * The captured resource policy and output hash; only text {@code .bsl} files are rewritten. The copier writes
@@ -371,6 +375,10 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
         String path = targetFile.getProjectRelativePath().toPortableString();
         recordCreatedFolders(targetFile);
         writtenFiles.add(path);
+        if (wsDefinitions)
+        {
+            recordSchemaSiblings(sourceFile, targetFile);
+        }
         if (rename.active() && "bsl".equalsIgnoreCase(targetFile.getFileExtension()) && sourceFile.exists())
         {
             FilePlan plan = plannedFile(sourceFile);
@@ -410,6 +418,51 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
             return;
         }
         super.copyResource(sourceFile, targetFile);
+    }
+
+    /** EDT copies a WSDL's {@code .xsd} siblings itself after {@link #copyResource}, so they are recorded there. */
+    @Override
+    protected void copyExternalPropertyResource(CopyContext context, IProject projectFrom, IProject projectTo,
+        IProjectFileSystemSupport fsTo, IProjectFileSystemSupport fsFrom, EObject owner, EReference reference,
+        EObject externalProperty)
+    {
+        wsDefinitions = externalProperty != null && "WSDefinitions".equals(externalProperty.eClass().getName());
+        try
+        {
+            super.copyExternalPropertyResource(context, projectFrom, projectTo, fsTo, fsFrom, owner, reference,
+                externalProperty);
+        }
+        finally
+        {
+            wsDefinitions = false;
+        }
+    }
+
+    /** The {@code .xsd} files beside {@code source} that EDT copies next to {@code target} and that do not exist yet. */
+    void recordSchemaSiblings(IFile source, IFile target)
+    {
+        IResource[] members;
+        try
+        {
+            members = source.getParent().members();
+        }
+        catch (CoreException e)
+        {
+            // EDT's copy cannot list them either, so it writes none.
+            return;
+        }
+        for (IResource member : members)
+        {
+            if (member instanceof IFile && member.getName().endsWith(".xsd"))
+            {
+                IFile sibling = target.getParent().getFile(new org.eclipse.core.runtime.Path(member.getName()));
+                String path = sibling.getProjectRelativePath().toPortableString();
+                if (!sibling.exists() && !writtenFiles.contains(path))
+                {
+                    writtenFiles.add(path);
+                }
+            }
+        }
     }
 
     /** The missing folders the write of {@code file} creates, outermost first; checked before anything is written. */
