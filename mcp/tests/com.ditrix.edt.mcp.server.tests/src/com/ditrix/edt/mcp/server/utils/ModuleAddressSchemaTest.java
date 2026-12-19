@@ -7,15 +7,20 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.protocol.ToolArgumentValidator;
 import com.ditrix.edt.mcp.server.utils.BslModuleAddress.Kind;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -37,16 +42,20 @@ public class ModuleAddressSchemaTest
         assertEquals(10, tokens.size());
     }
 
+    /** The kind is bilingual on input, so it is a plain string whose text names the canonical kinds. */
     @Test
-    public void theInputPairIsAStringAndAnOptionalEnum()
+    public void theInputPairIsTwoStrings()
     {
         JsonObject schema = parse(ModuleAddressSchema.addModule(JsonSchemaBuilder.object(), true).build());
         JsonObject properties = schema.getAsJsonObject("properties"); //$NON-NLS-1$
         assertEquals("{\"type\":\"string\",\"description\":\"" + ModuleAddressSchema.FQN_DESCRIPTION + "\"}", //$NON-NLS-1$ //$NON-NLS-2$
             properties.get("fqn").toString()); //$NON-NLS-1$
-        JsonObject moduleType = properties.getAsJsonObject("moduleType"); //$NON-NLS-1$
-        assertEquals(ModuleAddressSchema.MODULE_TYPE_DESCRIPTION, moduleType.get("description").getAsString()); //$NON-NLS-1$
-        assertEquals(enumOf(), moduleType.getAsJsonArray("enum")); //$NON-NLS-1$
+        assertEquals("{\"type\":\"string\",\"description\":\"" + ModuleAddressSchema.MODULE_TYPE_DESCRIPTION + "\"}", //$NON-NLS-1$ //$NON-NLS-2$
+            properties.get("moduleType").toString()); //$NON-NLS-1$
+        assertEquals("One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, " //$NON-NLS-1$
+            + "ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; " //$NON-NLS-1$
+            + "Russian names accepted. Omit when the object has only one module.", //$NON-NLS-1$
+            ModuleAddressSchema.MODULE_TYPE_DESCRIPTION);
         assertEquals("[\"fqn\"]", schema.get("required").toString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("[]", parse(ModuleAddressSchema.addModule(JsonSchemaBuilder.object(), false).build()) //$NON-NLS-1$
             .get("required").toString()); //$NON-NLS-1$
@@ -59,20 +68,48 @@ public class ModuleAddressSchemaTest
             ModuleAddressSchema.addCopySource(JsonSchemaBuilder.object()), true).build()).getAsJsonObject("properties"); //$NON-NLS-1$
         assertEquals(ModuleAddressSchema.FROM_FQN_DESCRIPTION,
             properties.getAsJsonObject("fromFqn").get("description").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(enumOf(), properties.getAsJsonObject("fromModuleType").getAsJsonArray("enum")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("{\"type\":\"string\",\"description\":\"" + ModuleAddressSchema.FROM_MODULE_TYPE_DESCRIPTION + "\"}", //$NON-NLS-1$ //$NON-NLS-2$
+            properties.get("fromModuleType").toString()); //$NON-NLS-1$
         JsonObject list = properties.getAsJsonObject("modules"); //$NON-NLS-1$
         assertEquals("array", list.get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(list.get("description").getAsString().contains("ExternalConnectionModule; Russian names accepted.")); //$NON-NLS-1$ //$NON-NLS-2$
         JsonObject item = list.getAsJsonObject("items"); //$NON-NLS-1$
         assertEquals("[\"fqn\"]", item.get("required").toString()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(enumOf(), item.getAsJsonObject("properties").getAsJsonObject("moduleType").getAsJsonArray("enum")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("{\"type\":\"string\"}", item.getAsJsonObject("properties").get("moduleType").toString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
+    /** The validator runs before the reader: a Russian kind must pass it everywhere the shared schema declares one. */
+    @Test
+    public void theArgumentValidatorAcceptsEveryKindInBothLanguages()
+    {
+        String schema = ModuleAddressSchema.addModuleList(ModuleAddressSchema.addCopySource(
+            ModuleAddressSchema.addModule(JsonSchemaBuilder.object(), false)), false).build();
+        for (Kind kind : Kind.values())
+        {
+            for (String token : new String[] { kind.token(), kind.russianToken(),
+                kind.russianToken().toLowerCase(Locale.ROOT) })
+            {
+                Map<String, Object> arguments = Map.of("fqn", "Catalog.X", "moduleType", token, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    "fromFqn", "Catalog.Y", "fromModuleType", token, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    "modules", List.of(Map.of("fqn", "Catalog.X", "moduleType", token))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                assertNull(token, ToolArgumentValidator.validate("t", schema, arguments)); //$NON-NLS-1$
+                assertEquals(token, kind, Kind.ofToken(token));
+            }
+        }
+        assertEquals(Kind.OBJECT_MODULE, Kind.ofToken("\u041c\u043e\u0434\u0443\u043b\u044c\u041e\u0431\u044a\u0435\u043a\u0442\u0430")); //$NON-NLS-1$
+        // The shape is still checked: a kind is text, an item needs its fqn.
+        assertNotNull(ToolArgumentValidator.validate("t", schema, //$NON-NLS-1$
+            Map.of("modules", List.of(Map.of("moduleType", "ObjectModule"))))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /** Answers are canonical English: the output kind stays a closed enum. */
     @Test
     public void theAnswerFieldsCoverBothCases()
     {
         JsonObject properties = parse(ModuleAddressSchema.addAnswerFields(JsonSchemaBuilder.object()).build())
             .getAsJsonObject("properties"); //$NON-NLS-1$
         assertEquals(List.of("fqn", "moduleType", "file", "outsideMetadata"), new ArrayList<>(properties.keySet())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals(enumOf(), properties.getAsJsonObject("moduleType").getAsJsonArray("enum")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("boolean", properties.getAsJsonObject("outsideMetadata").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("object", ModuleAddressSchema.answerItemSchema().get("type")); //$NON-NLS-1$ //$NON-NLS-2$
     }

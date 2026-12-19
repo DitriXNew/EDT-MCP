@@ -6,7 +6,6 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -26,18 +25,27 @@ public final class ModuleAddressSchema
     public static final String FQN_DESCRIPTION = "Object that owns the module, e.g. 'CommonModule.Calc', " //$NON-NLS-1$
         + "'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'."; //$NON-NLS-1$
 
-    /** The {@code moduleType} text: when it may be left out. */
-    public static final String MODULE_TYPE_DESCRIPTION = "Omit when the object has only one module."; //$NON-NLS-1$
+    /**
+     * The module kind vocabulary of the input. A bilingual vocabulary is a plain string, as {@code ScalarProperties}
+     * prescribes: an enum would make the argument validator refuse a Russian token the reader accepts.
+     */
+    private static final String MODULE_TYPE_VALUES = "One of " + String.join(", ", moduleTypes()) //$NON-NLS-1$ //$NON-NLS-2$
+        + "; Russian names accepted."; //$NON-NLS-1$
+
+    /** The {@code moduleType} text: the kinds, and when it may be left out. */
+    public static final String MODULE_TYPE_DESCRIPTION = MODULE_TYPE_VALUES
+        + " Omit when the object has only one module."; //$NON-NLS-1$
 
     /** The {@code fromFqn} text. */
     public static final String FROM_FQN_DESCRIPTION = "Copy source: the object that owns the module, as fqn."; //$NON-NLS-1$
 
     /** The {@code fromModuleType} text. */
-    public static final String FROM_MODULE_TYPE_DESCRIPTION = "Copy source module; omit when its object has only one."; //$NON-NLS-1$
+    public static final String FROM_MODULE_TYPE_DESCRIPTION = "Copy source module, as moduleType; omit when its " //$NON-NLS-1$
+        + "object has only one."; //$NON-NLS-1$
 
-    /** The {@code modules} text. */
+    /** The {@code modules} text: the item members carry no prose on the wire, so the kinds are named here. */
     public static final String MODULES_DESCRIPTION = "Modules as {fqn, moduleType} items; omit moduleType when the " //$NON-NLS-1$
-        + "object has only one module."; //$NON-NLS-1$
+        + "object has only one module. moduleType: " + MODULE_TYPE_VALUES; //$NON-NLS-1$
 
     /** The answer key of an outside-metadata resource's project-relative file name. */
     public static final String KEY_FILE = "file"; //$NON-NLS-1$
@@ -74,7 +82,7 @@ public final class ModuleAddressSchema
     public static JsonSchemaBuilder addModule(JsonSchemaBuilder schema, boolean required)
     {
         return schema.stringProperty(McpKeys.FQN, FQN_DESCRIPTION, required)
-            .enumProperty(McpKeys.MODULE_TYPE, MODULE_TYPE_DESCRIPTION, moduleTypes());
+            .stringProperty(McpKeys.MODULE_TYPE, MODULE_TYPE_DESCRIPTION);
     }
 
     /**
@@ -86,7 +94,7 @@ public final class ModuleAddressSchema
     public static JsonSchemaBuilder addCopySource(JsonSchemaBuilder schema)
     {
         return schema.stringProperty(McpKeys.FROM_FQN, FROM_FQN_DESCRIPTION)
-            .enumProperty(McpKeys.FROM_MODULE_TYPE, FROM_MODULE_TYPE_DESCRIPTION, moduleTypes());
+            .stringProperty(McpKeys.FROM_MODULE_TYPE, FROM_MODULE_TYPE_DESCRIPTION);
     }
 
     /**
@@ -98,12 +106,9 @@ public final class ModuleAddressSchema
      */
     public static JsonSchemaBuilder addModuleList(JsonSchemaBuilder schema, boolean required)
     {
-        Map<String, Object> moduleType = new LinkedHashMap<>();
-        moduleType.put(TYPE, STRING);
-        moduleType.put("enum", List.of(moduleTypes())); //$NON-NLS-1$
         Map<String, Object> item = JsonSchemaBuilder.object()
             .addProperty(McpKeys.FQN, Map.of(TYPE, STRING), true)
-            .addProperty(McpKeys.MODULE_TYPE, moduleType, false)
+            .addProperty(McpKeys.MODULE_TYPE, Map.of(TYPE, STRING), false)
             .buildMap();
         Map<String, Object> list = new LinkedHashMap<>();
         list.put(TYPE, "array"); //$NON-NLS-1$

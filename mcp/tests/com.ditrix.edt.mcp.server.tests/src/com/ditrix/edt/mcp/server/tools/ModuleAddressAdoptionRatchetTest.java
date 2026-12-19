@@ -117,8 +117,7 @@ public class ModuleAddressAdoptionRatchetTest
             violations("t", ownCopy, "")); //$NON-NLS-1$ //$NON-NLS-2$
 
         String kindWithoutOwner = JsonSchemaBuilder.object()
-            .enumProperty(McpKeys.FROM_MODULE_TYPE, ModuleAddressSchema.FROM_MODULE_TYPE_DESCRIPTION,
-                ModuleAddressSchema.moduleTypes()).build();
+            .stringProperty(McpKeys.FROM_MODULE_TYPE, ModuleAddressSchema.FROM_MODULE_TYPE_DESCRIPTION).build();
         assertEquals(List.of("t: declares 'fromModuleType' without 'fromFqn'"), //$NON-NLS-1$
             violations("t", kindWithoutOwner, "")); //$NON-NLS-1$ //$NON-NLS-2$
 
