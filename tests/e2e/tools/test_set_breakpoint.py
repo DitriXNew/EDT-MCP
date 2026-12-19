@@ -255,6 +255,32 @@ def test_sets_breakpoint_on_calc_module_line_and_does_not_touch_project():
 # ──────────────────────────────────────────────────────────────────────────────
 # NEGATIVE MATRIX (mandatory: missing required, bad values, bad combinations)
 # ──────────────────────────────────────────────────────────────────────────────
+def _calc_breakpoint_lines():
+    listed = call("list_breakpoints", {"projectName": PROJECT})
+    assert_ok(listed, "list_breakpoints must answer")
+    return sorted(entry.get("lineNumber") for entry in (listed.structured or {}).get("breakpoints", [])
+                  if entry.get("kind") == "line"
+                  and str(entry.get("file") or "").replace(chr(92), "/").endswith(CALC_MODULE))
+
+
+@e2e_test(tool="set_breakpoint", kind="read")
+def test_blank_line_between_methods_is_refused_with_the_line_edt_uses():
+    """Calc line 4 is the blank line between Add (1-3) and Test (5-7). EDT's own toggle places a
+    breakpoint for it on line 5, so the tool refuses and names that line instead of setting a
+    breakpoint that can never stop."""
+    before = _calc_breakpoint_lines()
+    if 4 in before:
+        raise E2ESkip("%s:4 already holds a breakpoint; an existing one is updated, not refused" % CALC_MODULE)
+    r = call("set_breakpoint", {"projectName": PROJECT, "modulePath": CALC_MODULE, "lineNumber": 4})
+    e = assert_error(r, "a blank line between methods")
+    assert_error_quality(e, names=["Line 4"],
+                         suggests=["EDT places a breakpoint for it on line 5", "lineNumber=5",
+                                   "Nothing was set"],
+                         ctx="a non-executable line names the line EDT uses")
+    assert _calc_breakpoint_lines() == before, "a refused call must not register a breakpoint"
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
 @e2e_test(tool="set_breakpoint", kind="read")
 def test_missing_module_path_errors_clearly():
     """modulePath/module omitted -> the first guard fires -> "modulePath is

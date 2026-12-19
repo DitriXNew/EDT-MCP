@@ -15,6 +15,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.function.ToIntBiFunction;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IMarker;
@@ -30,6 +33,8 @@ import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceReference;
 
+import com._1c.g5.v8.dt.bsl.model.Module;
+import com._1c.g5.v8.dt.debug.util.BreakpointLocationValidator;
 import com.ditrix.edt.mcp.server.host.Log;
 
 /**
@@ -155,6 +160,83 @@ public final class BreakpointUtils
             return null;
         }
         return BslModuleFiles.resolveModuleFile(project, module);
+    }
+
+    /**
+     * The line EDT's own editor toggle puts a breakpoint requested at {@code line} on: a blank or
+     * comment line moves to the next statement, a doc comment to its method's declaration.
+     *
+     * @param file the module file
+     * @param line the requested 1-based line
+     * @return the placed line, or {@code -1} when the module cannot be read
+     */
+    public static int editorBreakpointLine(IFile file, int line)
+    {
+        return editorBreakpointLine(file, line, ReadToolExecution::readModel, BslModuleModels::loadModule,
+            BreakpointLocationValidator::getValidLocation);
+    }
+
+    /** The boundary a module is read in: {@link ReadToolExecution#readModel(IProject, String, Supplier)}. */
+    interface ReadBoundary
+    {
+        Integer read(IProject project, String taskName, Supplier<Integer> work);
+    }
+
+    /** Seam of {@link #editorBreakpointLine(IFile, int)}: the module is loaded and checked inside {@code boundary}. */
+    static int editorBreakpointLine(IFile file, int line, ReadBoundary boundary, Function<IFile, Module> loader,
+        ToIntBiFunction<Module, Integer> validator)
+    {
+        Integer placed;
+        try
+        {
+            placed = boundary.read(file.getProject(), "Check the breakpoint line", () -> { //$NON-NLS-1$
+                Module module = loader.apply(file);
+                return module == null || module.eResource() == null ? null
+                    : Integer.valueOf(validator.applyAsInt(module, line));
+            });
+        }
+        catch (LinkageError e)
+        {
+            Log.warning("EDT's breakpoint line validator is unavailable; line " + line + " of " //$NON-NLS-1$ //$NON-NLS-2$
+                + file.getFullPath() + " is not checked: " + e); //$NON-NLS-1$
+            return -1;
+        }
+        catch (RuntimeException e)
+        {
+            if (!(e instanceof Refusals.Marker))
+            {
+                throw e;
+            }
+            Log.info("The model of " + file.getProject().getName() + " is unavailable; breakpoint line " + line //$NON-NLS-1$ //$NON-NLS-2$
+                + " is not checked: " + e.getMessage()); //$NON-NLS-1$
+            return -1;
+        }
+        if (placed == null)
+        {
+            Log.info("The module " + file.getFullPath() + " could not be read; breakpoint line " + line //$NON-NLS-1$ //$NON-NLS-2$
+                + " is not checked"); //$NON-NLS-1$
+            return -1;
+        }
+        return placed.intValue();
+    }
+
+    /**
+     * The refusal for a line no breakpoint can stop on, or {@code null} when {@code placed} is the
+     * requested line or unknown ({@code < 1}).
+     *
+     * @param requested the requested line
+     * @param placed the line EDT would place it on ({@link #editorBreakpointLine})
+     * @return the refusal text, or {@code null}
+     */
+    public static String nonExecutableLineRefusal(int requested, int placed)
+    {
+        if (placed < 1 || placed == requested)
+        {
+            return null;
+        }
+        return "Line " + requested + " holds no statement a breakpoint can stop on (a blank or comment line, " //$NON-NLS-1$ //$NON-NLS-2$
+            + "or a line between methods); EDT places a breakpoint for it on line " + placed //$NON-NLS-1$
+            + ". Call set_breakpoint again with lineNumber=" + placed + ". Nothing was set."; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

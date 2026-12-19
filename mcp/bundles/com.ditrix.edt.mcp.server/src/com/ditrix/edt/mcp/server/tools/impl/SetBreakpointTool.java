@@ -213,6 +213,12 @@ public class SetBreakpointTool implements IMcpTool
             List<IBreakpoint> existing = BreakpointUtils.findLineBreakpoints(target.file, lineNumber);
             requireActiveCall(project, responseDelivered);
             boolean created = existing.isEmpty();
+            String unreachable = created ? BreakpointUtils.nonExecutableLineRefusal(lineNumber,
+                BreakpointUtils.editorBreakpointLine(target.file, lineNumber)) : null;
+            if (unreachable != null)
+            {
+                return ToolResult.error(unreachable).toJson();
+            }
             String action = created ? "created" : "updated"; //$NON-NLS-1$ //$NON-NLS-2$
             if (created)
             {

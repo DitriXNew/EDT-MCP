@@ -27,6 +27,56 @@ import org.junit.Test;
 /** Direct tests for the reflection-only breakpoint option helpers. */
 public class BreakpointUtilsTest
 {
+    @Test
+    public void testALineEdtWouldMoveIsRefusedWithTheLineItPlacesItOn()
+    {
+        assertEquals("Line 4 holds no statement a breakpoint can stop on (a blank or comment line, or a line " //$NON-NLS-1$
+            + "between methods); EDT places a breakpoint for it on line 5. Call set_breakpoint again with " //$NON-NLS-1$
+            + "lineNumber=5. Nothing was set.", BreakpointUtils.nonExecutableLineRefusal(4, 5)); //$NON-NLS-1$
+        // A declaration line is a stop EDT keeps; an unreadable module is not a refusal.
+        assertEquals(null, BreakpointUtils.nonExecutableLineRefusal(1, 1));
+        assertEquals(null, BreakpointUtils.nonExecutableLineRefusal(4, -1));
+    }
+
+    @Test
+    public void theLineCheckLoadsAndValidatesTheModuleInsideTheReadBoundary()
+    {
+        org.eclipse.core.resources.IFile file = mock(org.eclipse.core.resources.IFile.class);
+        when(file.getProject()).thenReturn(mock(org.eclipse.core.resources.IProject.class));
+        com._1c.g5.v8.dt.bsl.model.Module module = mock(com._1c.g5.v8.dt.bsl.model.Module.class);
+        when(module.eResource()).thenReturn(mock(org.eclipse.emf.ecore.resource.Resource.class));
+        java.util.concurrent.atomic.AtomicBoolean inRead = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.List<String> seen = new java.util.ArrayList<>();
+        BreakpointUtils.ReadBoundary boundary = (project, task, work) -> {
+            inRead.set(true);
+            try { return work.get(); } finally { inRead.set(false); }
+        };
+        int placed = BreakpointUtils.editorBreakpointLine(file, 4, boundary,
+            f -> { seen.add("load:" + inRead.get()); return module; }, //$NON-NLS-1$
+            (m, line) -> { seen.add("validate:" + inRead.get()); return 5; }); //$NON-NLS-1$
+        assertEquals(5, placed);
+        assertEquals(Arrays.asList("load:true", "validate:true"), seen); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void anUnreadableModuleOrAnUnavailableModelIsNotCheckedAndAnyOtherFailurePropagates()
+    {
+        org.eclipse.core.resources.IFile file = mock(org.eclipse.core.resources.IFile.class);
+        when(file.getProject()).thenReturn(mock(org.eclipse.core.resources.IProject.class));
+        BreakpointUtils.ReadBoundary direct = (project, task, work) -> work.get();
+        assertEquals(-1, BreakpointUtils.editorBreakpointLine(file, 4, direct, f -> null, (m, line) -> 5));
+        BreakpointUtils.ReadBoundary noModel = (project, task, work) -> {
+            throw Refusals.state("BM model is unavailable"); //$NON-NLS-1$
+        };
+        assertEquals(-1, BreakpointUtils.editorBreakpointLine(file, 4, noModel, f -> null, (m, line) -> 5));
+        BreakpointUtils.ReadBoundary broken = (project, task, work) -> {
+            throw new IllegalStateException("transaction failed"); //$NON-NLS-1$
+        };
+        IllegalStateException thrown = org.junit.Assert.assertThrows(IllegalStateException.class,
+            () -> BreakpointUtils.editorBreakpointLine(file, 4, broken, f -> null, (m, line) -> 5));
+        assertEquals("transaction failed", thrown.getMessage()); //$NON-NLS-1$
+    }
+
     public enum TestHitCondition
     {
         EQUALS,
