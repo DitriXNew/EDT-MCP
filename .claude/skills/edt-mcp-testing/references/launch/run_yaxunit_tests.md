@@ -96,7 +96,7 @@ Poll it with `get_job_status` using `jobId="<jobId>"`; do not repeat the origina
 
 Report fields (from `JUnitTestResults` / `JUnitMarkdownFormatter`):
 - **Summary table** — `Total`, `Passed` (`total − failures − errors − skipped`, floored at 0), `Failed`, `Errors`, `Skipped`.
-- **`Result: PASSED`** iff `failures == 0 && errors == 0` (skipped does **not** fail the run); else `FAILED`.
+- **`Result: PASSED`** iff `failures == 0 && errors == 0` (skipped does **not** fail the run) and at least one test ran; else `FAILED`. A finished run with `Total: 0` and no failures or errors is `NO TESTS MATCHED` when any filter family (`modules`, `tests`, `extensions`, `tags`) was set, and `NO TESTS RAN` otherwise; the warning above the summary names the active families.
 - **`## Failures` / `## Errors`** — one `### <Module.Method>` per case with a `**Message:**` line and a compacted stack trace in a fenced block. **`## Skipped`** — a bullet list with optional `— <message>`.
 - **Footer** — `*Full report saved to:* <path>` only when `report.md` was actually written; the raw, un-compacted trace stays in the on-disk `junit.xml`.
 

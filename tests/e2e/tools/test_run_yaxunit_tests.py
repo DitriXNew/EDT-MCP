@@ -384,6 +384,19 @@ def test_live_nonexistent_cyrillic_module_reports_zero_match_warning():
         assert_contains(result.text, missing_module, "the warning names the original Cyrillic filter")
         assert_contains(result.text, "**Result: NO TESTS MATCHED**")
         assert "**Result: PASSED**" not in result.text, result.text
+
+        # #1376: a tag no test carries is a filter too, so its empty run is not PASSED either.
+        missing_tag = "no-such-tag-1376"
+        assert_ok(call("terminate_launch", launch), "quiet the selected infobase before the tag run")
+        wait_until_no_running_launch(config_name=LIVE_LAUNCH_CONFIG, timeout=60)
+        result = follow_pending(call("run_yaxunit_tests", dict(
+            launch, tags=[missing_tag], waitSeconds=45)), "zero-match tag filter")
+        assert_ok(result, "a tag no test carries is a warning, not an error")
+        assert parse_yaxunit_counts(result.text).get("total") == 0, result.text
+        assert_contains(result.text, "**WARNING: The filter matched no tests (Total=0).**")
+        assert_contains(result.text, "| tags | `" + missing_tag + "` |", "the warning names the tag filter")
+        assert_contains(result.text, "**Result: NO TESTS MATCHED**")
+        assert "**Result: PASSED**" not in result.text, result.text
     finally:
         assert_ok(call("terminate_launch", launch), "stop the selected test client")
         wait_until_no_running_launch(config_name=LIVE_LAUNCH_CONFIG, timeout=60)

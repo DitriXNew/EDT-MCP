@@ -34,10 +34,10 @@ in practice (verified against YAXUnit v25.12):
   leading `-` is matched literally, as part of the tag name. Select the layer you want by tagging it.
 - An **empty** list is not a filter — the run is unfiltered, exactly as if `tags` had been omitted.
 - A tag no test carries selects **nothing**, and neither the tool nor the framework treats that as
-  a bad request — there is no "unknown tag" error to expect. What you get back is the report of a
-  run in which nothing matched. (If no report is produced at all, the call fails with the
-  missing-report error; see the gotcha below, which cannot distinguish that from a
-  YAXUnit-not-installed infobase.)
+  a bad request — there is no "unknown tag" error to expect. You get `Total: 0` and the verdict
+  `NO TESTS MATCHED`, never `PASSED`; an unfiltered run that executes nothing says `NO TESTS RAN`.
+  (If no report is produced at all, the call fails with the missing-report error; see the gotcha
+  below, which cannot distinguish that from a YAXUnit-not-installed infobase.)
 - A value may not contain a comma: the families are comma-separated on the way in, so `a,b` is
   read as two tags, never as one tag named `a,b`. This applies to `extensions`/`modules`/`tests` too.
 
