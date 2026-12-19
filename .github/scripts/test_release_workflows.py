@@ -285,11 +285,73 @@ class MavenRetryTests(unittest.TestCase):
         "org.eclipse.tycho:tycho-maven-plugin:jar:5.0.4\n"
         "[ERROR]     -> [Help 2]\n"
     )
-    # Both must stay hard failures: they are real causes, not resolution hiccups.
+    # A real cause, not a resolution hiccup: it must fail at once.
     NON_PARSEABLE_LOG = "[ERROR] Non-parseable POM /tmp/pom.xml: expected '}'\n"
+    # Also what a wrong coordinate prints, but Central printed it for a present plugin
+    # on master 54dd93645: retried, and still red after the last attempt.
     MISSING_ARTIFACT_LOG = (
         "[ERROR] Could not find artifact org.eclipse.tycho:tycho-maven-plugin:"
         "jar:5.0.4 in central (https://repo.maven.apache.org/maven2)\n"
+    )
+    HELP_TRAILER = (
+        "[ERROR] -> [Help 1]\n"
+        "[ERROR] \n"
+        "[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.\n"
+        "[ERROR] Re-run Maven using the -X switch to enable full debug logging.\n"
+        "[ERROR] \n"
+        "[ERROR] For more information about the errors and possible solutions, "
+        "please read the following articles:\n"
+    )
+    THROTTLED = ("from/to central (https://repo.maven.apache.org/maven2): "
+                 "status code: 429, reason phrase: Too Many Requests (429)")
+    # The arch-check plugin download Maven Central throttled (PR #1367, PR #1386).
+    CENTRAL_429_LOG = (
+        "[ERROR] Plugin org.apache.maven.plugins:maven-resources-plugin:3.4.0 or one of "
+        "its dependencies could not be resolved:\n"
+        "[ERROR] \tThe following artifacts could not be resolved: "
+        "org.apache.maven.plugins:maven-resources-plugin:pom:3.4.0 (absent): "
+        "Could not transfer artifact org.apache.maven.plugins:maven-resources-plugin:pom:3.4.0 "
+        + THROTTLED + "\n"
+        + HELP_TRAILER
+        + "[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/PluginResolutionException\n"
+    )
+    # The same download refused as absent (master 54dd93645).
+    CENTRAL_NOT_FOUND_LOG = (
+        "[WARNING] The POM for org.apache.maven.plugins:maven-resources-plugin:jar:3.4.0 "
+        "is missing, no dependency information available\n"
+        "[ERROR] Plugin org.apache.maven.plugins:maven-resources-plugin:3.4.0 or one of "
+        "its dependencies could not be resolved:\n"
+        "[ERROR] \tCould not find artifact org.apache.maven.plugins:maven-resources-plugin:"
+        "jar:3.4.0 in central (https://repo.maven.apache.org/maven2)\n"
+        + HELP_TRAILER
+        + "[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/PluginResolutionException\n"
+    )
+    PREFIX_ERROR = (
+        "[ERROR] No plugin found for prefix 'pmd' in the current project and in the plugin "
+        "groups [org.apache.maven.plugins, org.codehaus.mojo] available from the repositories "
+        "[local (/home/runner/.m2/repository), central (https://repo.maven.apache.org/maven2)] "
+        "-> [Help 1]\n"
+        "[ERROR] \n"
+        "[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/NoPluginFoundForPrefixException\n"
+    )
+    # The PMD goal prefix unresolved because Central throttled the plugin-group metadata.
+    PMD_PREFIX_THROTTLED_LOG = (
+        "[WARNING] Could not transfer metadata org.apache.maven.plugins/maven-metadata.xml "
+        + THROTTLED + "\n"
+        + PREFIX_ERROR
+    )
+    # Look-alikes of the throttling lines: real failures that merely mention them.
+    LOOK_ALIKE_LOGS = (
+        "[ERROR] /home/runner/work/x/Foo.java:[12,5] cannot find symbol: Could not transfer "
+        "artifact a:b:pom:1 " + THROTTLED + "\n",
+        "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.6.1:test "
+        "(default-test) on project arch-check: There are test failures: expected 429 from central\n",
+        "[ERROR] Failed to execute goal on project arch-check: Could not resolve dependencies: "
+        "Could not find artifact a:b:jar:1 in central (https://repo.maven.apache.org/maven2)\n",
+        "[ERROR] Could not find artifact a:b:jar:1 in mirror (https://example.org/maven2)\n",
+        "[ERROR] Plugin a:b:1 or one of its dependencies could not be resolved: Non-parseable POM\n",
+        # A mistyped goal prefix with Central answering normally.
+        PREFIX_ERROR,
     )
 
     def run_retry(self, log, fail_through=3, extra_env=None):
@@ -373,10 +435,25 @@ class MavenRetryTests(unittest.TestCase):
             self.assertFalse(called.exists(), result.stdout + result.stderr)
             self.assertEqual(len(invocations), 3, result.stdout + result.stderr)
 
+    def test_central_refusals_are_retried_and_stay_red_after_the_last_attempt(self):
+        for log in (self.CENTRAL_429_LOG, self.CENTRAL_NOT_FOUND_LOG,
+                    self.PMD_PREFIX_THROTTLED_LOG, self.MISSING_ARTIFACT_LOG):
+            with self.subTest(log=log.splitlines()[0]):
+                result, invocations = self.run_retry(log)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(len(invocations), 3, result.stdout + result.stderr)
+                self.assertNotIn("not retrying", result.stdout + result.stderr)
+                result, invocations = self.run_retry(log, fail_through=2)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("-U", invocations[2])
+
     def test_real_failures_are_not_retried(self):
-        # Alone, and mixed into the transient log: every line must match to retry.
-        for log in (self.NON_PARSEABLE_LOG, self.MISSING_ARTIFACT_LOG):
-            for mixed in (log, self.TYCHO_LOG + log):
+        # Alone, and mixed into a transient log: every line must match to retry.
+        for log in (self.NON_PARSEABLE_LOG, *self.LOOK_ALIKE_LOGS):
+            # A throttled attempt is the very evidence that excuses the prefix error.
+            mixes = (log, self.TYCHO_LOG + log) + (
+                () if log == self.PREFIX_ERROR else (self.CENTRAL_429_LOG + log,))
+            for mixed in mixes:
                 with self.subTest(log=mixed.strip()):
                     result, invocations = self.run_retry(mixed)
                     self.assertNotEqual(result.returncode, 0)
