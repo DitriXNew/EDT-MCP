@@ -86,7 +86,7 @@ public class McpHttpHandler implements HttpHandler
         static Route of(JsonRpcRequest request)
         {
             String method = request != null ? request.getMethod() : null;
-            if (McpConstants.METHOD_INITIALIZE.equals(method))
+            if (request != null && request.isSessionHandshake())
             {
                 return INITIALIZE;
             }
@@ -437,22 +437,19 @@ public class McpHttpHandler implements HttpHandler
             // duration the history reports for this exchange.
             long startNanos = System.nanoTime();
             JsonRpcRequest request = protocolHandler.parse(requestBody);
-            Route route = Route.of(request);
-
-            boolean isInitialize = route == Route.INITIALIZE;
-            // Only valid requests enter admission. A handshake mints a session, a stateless POST never reads one.
-            ClientCapabilities sessionCapabilities = null;
-            String presentedSessionId = null;
-            if (!isInitialize && request != null && request.isValid()
-                && !HttpRevision.admit(exchange, request))
+            if (request != null && request.isValid() && !HttpRevision.admit(exchange, request))
             {
                 return false;
             }
+
+            Route route = Route.of(request);
+            ClientCapabilities sessionCapabilities = null;
+            String presentedSessionId = null;
             if (request != null && request.stateless())
             {
                 sessionCapabilities = McpRequestRouter.parseClientCapabilities(request).withPlainTextMode(plainTextMode);
             }
-            else if (!isInitialize && request != null && request.isValid())
+            else if (route != Route.INITIALIZE && request != null && request.isValid())
             {
                 presentedSessionId =
                     exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID);

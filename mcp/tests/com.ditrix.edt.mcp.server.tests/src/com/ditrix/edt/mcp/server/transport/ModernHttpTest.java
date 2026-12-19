@@ -101,6 +101,25 @@ public class ModernHttpTest
     }
 
     @Test
+    public void modernInitializeCannotMintASession() throws Exception
+    {
+        var mismatch = post("initialize", "{}");
+        mismatch.exchange.getRequestHeaders().set("Mcp-Method", "tools/list");
+        error(mismatch, 400, -32020);
+        assertNull(mismatch.exchange.getResponseHeaders().getFirst(McpConstants.HEADER_SESSION_ID));
+        var missing = post("initialize", "{}");
+        missing.exchange.getRequestHeaders().remove("Mcp-Method");
+        error(missing, 400, -32020);
+        var duplicate = post("initialize", "{}");
+        duplicate.exchange.getRequestHeaders().add("MCP-Protocol-Version", VERSION);
+        error(duplicate, 400, -32020);
+        var matched = post("initialize", "{}");
+        error(matched, 404, -32601);
+        assertNull(matched.exchange.getResponseHeaders().getFirst(McpConstants.HEADER_SESSION_ID));
+        assertEquals(0, route.getSessions().activeCount());
+    }
+
+    @Test
     public void validationPrecedesExecution() throws Exception
     {
         var wrong = post("tools/call", "{\"name\":\"wrong\"}");

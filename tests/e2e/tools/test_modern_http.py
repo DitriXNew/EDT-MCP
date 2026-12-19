@@ -38,6 +38,14 @@ def test_discover_and_load_skills_without_opt_in():
 
 
 @e2e_test(tool="_modern_http", kind="read")
+def test_initialize_cannot_open_a_stateless_session():
+    mismatch = modern_rpc("initialize", headers={"Mcp-Method": "tools/list"}, status=400)
+    assert mismatch["code"] == -32020 and "Mcp-Method" in mismatch["message"]
+    assert modern_rpc("initialize", status=404)["code"] == -32601
+    assert_no_diff()
+
+
+@e2e_test(tool="_modern_http", kind="read")
 def test_stateless_tool_and_refusals():
     params = {"name": "get_edt_version", "arguments": {}}
     response = modern_rpc("tools/call", params)

@@ -110,7 +110,7 @@ public final class McpRequestRouter
         {
             return buildInitializeResponse(requestId, request.stateless(), McpRevision.VERSION);
         }
-        if (McpConstants.METHOD_INITIALIZE.equals(method))
+        if (request.isSessionHandshake())
         {
             // Per spec: echo back the client's requested protocol version if it is a
             // known/supported version; otherwise, fall back to our latest version.

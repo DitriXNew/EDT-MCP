@@ -44,6 +44,11 @@ public class JsonRpcRequest
         return stateless;
     }
 
+    public boolean isSessionHandshake()
+    {
+        return !stateless && McpConstants.METHOD_INITIALIZE.equals(method);
+    }
+
     private String jsonrpc;
     private Object id;
     private String method;
