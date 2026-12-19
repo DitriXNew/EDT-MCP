@@ -24,7 +24,9 @@ import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.emf.common.util.ECollections;
 import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
 import org.eclipse.xtext.resource.IReferenceDescription;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
@@ -39,6 +41,7 @@ import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.md.extension.adopt.IModelObjectAdopter;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceCollector;
@@ -173,7 +176,7 @@ public class MetadataReferenceServiceAdoptedCopyTest
     }
 
     @Test
-    public void theAdoptionIsReadInsideATransactionOfTheTargetModel()
+    public void theTargetAndItsAdoptionAreReadInsideATransactionOfTheTargetModel()
     {
         boolean[] inRead = { false };
         IBmModel model = model();
@@ -188,15 +191,34 @@ public class MetadataReferenceServiceAdoptedCopyTest
                 inRead[0] = false;
             }
         }).when(model).executeReadonlyTask(any());
-        CommonModule target = mock(CommonModule.class);
-        List<Boolean> reads = new ArrayList<>();
+        List<String> reads = new ArrayList<>();
+        CommonModule target = mock(CommonModule.class, withSettings().extraInterfaces(IBmObject.class));
         doAnswer(invocation -> {
-            reads.add(Boolean.valueOf(inRead[0]));
+            reads.add("getName:" + inRead[0]); //$NON-NLS-1$
+            return "Calc"; //$NON-NLS-1$
+        }).when(target).getName();
+        doAnswer(invocation -> {
+            reads.add("getObjectBelonging:" + inRead[0]); //$NON-NLS-1$
             return ObjectBelonging.NATIVE;
         }).when(target).getObjectBelonging();
+        Configuration config = mock(Configuration.class);
+        when(config.eClass()).thenReturn(MdClassPackage.Literals.CONFIGURATION);
+        doAnswer(invocation -> {
+            reads.add("configuration:" + inRead[0]); //$NON-NLS-1$
+            return ECollections.asEList(target);
+        }).when(config).eGet(any(EStructuralFeature.class));
 
-        assertNull(MetadataReferenceService.adoptionBase(model, project(EXTENSION), target));
-        assertEquals("the belonging is read inside the model's read task", List.of(Boolean.TRUE), reads); //$NON-NLS-1$
+        MetadataReferenceService.ResolvedTarget resolved = MetadataReferenceService.resolveTarget(model,
+            project(EXTENSION), config, FQN, ReferenceSearchBound.of(100, 10_000, () -> 0L));
+
+        assertEquals(target, resolved.object());
+        assertNull("a native object is not redirected to a base", resolved.base()); //$NON-NLS-1$
+        assertFalse(reads.isEmpty());
+        assertTrue("every model access runs inside the read task: " + reads, //$NON-NLS-1$
+            reads.stream().allMatch(read -> read.endsWith(":true"))); //$NON-NLS-1$
+        assertTrue(reads.toString(), reads.contains("getObjectBelonging:true")); //$NON-NLS-1$
+        assertNull("an unknown name resolves to nothing", MetadataReferenceService.resolveTarget(model, //$NON-NLS-1$
+            project(EXTENSION), config, "CommonModule.Missing", ReferenceSearchBound.of(100, 10_000, () -> 0L))); //$NON-NLS-1$
     }
 
     private static IProject project(String name)

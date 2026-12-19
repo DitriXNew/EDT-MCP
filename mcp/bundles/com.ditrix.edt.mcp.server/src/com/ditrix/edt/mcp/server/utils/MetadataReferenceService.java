@@ -101,19 +101,25 @@ public class MetadataReferenceService
             return ToolResult.error("BM model not available for project: " + projectName).toJson(); //$NON-NLS-1$
         }
 
-        // Find target object by FQN
-        MdObject targetObject = findMdObjectByFqn(config, objectFqn);
-        if (targetObject == null)
+        ResolvedTarget resolvedTarget;
+        try
+        {
+            resolvedTarget = resolveTarget(bmModel, project, config, objectFqn, bound);
+        }
+        catch (Exception e)
+        {
+            Log.error("Error resolving the reference target " + objectFqn, e); //$NON-NLS-1$
+            return ToolResult.error("Error executing search: " + e.getMessage()).toJson(); //$NON-NLS-1$
+        }
+        if (resolvedTarget == null)
         {
             return ToolResult.error(notFoundMessage(objectFqn)).toJson();
         }
-
-        // Collect all references
-        ReferenceCollector collector =
-            new ReferenceCollector(project, bmModel, (IBmObject)targetObject, bound.limit(), bound, config);
+        MdObject targetObject = resolvedTarget.object();
+        ReferenceCollector collector = resolvedTarget.collector();
         try
         {
-            IProject baseProject = adoptionBase(bmModel, project, targetObject);
+            IProject baseProject = resolvedTarget.base();
             IBmModel baseModel = baseProject == null ? null
                 : BmModelResolver.resolve(baseProject, bmModelManager).getModel();
             collector.bslFromBase = baseModel != null;
@@ -229,11 +235,28 @@ public class MetadataReferenceService
             collector.isBslScanComplete() && !collector.isTruncated());
     }
 
-    /** {@link #adoptedCopyBase} read inside a transaction of the target's model, which the windowed path does not hold. */
-    static IProject adoptionBase(IBmModel model, IProject project, MdObject target)
+    /** The target, its collector and the base project of an adopted copy, all read in one model read. */
+    record ResolvedTarget(MdObject object, ReferenceCollector collector, IProject base)
     {
-        return BmTransactions.read(model, "Read the adoption of a reference target", //$NON-NLS-1$
-            (tx, monitor) -> adoptedCopyBase(project, target));
+    }
+
+    /**
+     * Finds the target and reads what the search needs of it inside one read of the target's model: the
+     * windowed path holds none. {@code null} when no object has that FQN.
+     */
+    static ResolvedTarget resolveTarget(IBmModel model, IProject project, Configuration config, String fqn,
+        ReferenceSearchBound bound)
+    {
+        return BmTransactions.read(model, "Resolve the reference target " + fqn, (tx, monitor) -> { //$NON-NLS-1$
+            MdObject target = findMdObjectByFqn(config, fqn);
+            if (target == null)
+            {
+                return null;
+            }
+            return new ResolvedTarget(target,
+                new ReferenceCollector(project, model, (IBmObject)target, bound.limit(), bound, config),
+                adoptedCopyBase(project, target));
+        });
     }
 
     /**
@@ -262,7 +285,7 @@ public class MetadataReferenceService
     /**
      * The base project of an extension's ADOPTED object, whose BSL callers are searched from there;
      * {@code null} for any other object or when the base is not wired.
-     * Call inside a read of the target's model ({@link #adoptionBase}).
+     * Call inside a read of the target's model ({@link #resolveTarget}).
      */
     static IProject adoptedCopyBase(IProject project, MdObject target)
     {
@@ -298,7 +321,7 @@ public class MetadataReferenceService
         return "Object not found: " + objectFqn; //$NON-NLS-1$
     }
 
-    private MdObject findMdObjectByFqn(Configuration config, String fqn)
+    private static MdObject findMdObjectByFqn(Configuration config, String fqn)
     {
         if (fqn == null || fqn.isEmpty())
         {
