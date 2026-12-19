@@ -10,11 +10,15 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.core.resources.IFile;
+import org.eclipse.core.runtime.Path;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.BslModuleAddress.Kind;
@@ -83,6 +87,30 @@ public class ModuleAddressAnswerTest
         assertEquals("| Catalog.X | ObjectModule |\n", MarkdownUtils.tableRow(module.markdownCells())); //$NON-NLS-1$
         ModuleAddressAnswer odd = ModuleAddressAnswer.ofPath("src/a|b.txt"); //$NON-NLS-1$
         assertEquals("| src/a\\|b.txt | outsideMetadata |\n", MarkdownUtils.tableRow(odd.markdownCells())); //$NON-NLS-1$
+    }
+
+    /** The path is project-relative: a module-shaped file outside src is a stray file, its src twin a module. */
+    @Test
+    public void aModuleShapedFileOutsideSrcIsOutsideMetadata()
+    {
+        for (String stray : new String[] { "CommonModules/Calc/Module.bsl", "CommonModules\\Calc\\Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+            "Configuration/SessionModule.bsl", "Catalogs/Товары/Forms/Ф/Module.bsl", "source/CommonModules/Calc/Module.bsl" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            ModuleAddressAnswer answer = ModuleAddressAnswer.ofPath(stray);
+            assertTrue(stray, answer.outsideMetadata());
+            assertNull(stray, answer.fqn());
+            assertEquals(stray.replace('\\', '/'), answer.file());
+        }
+        assertPair("src/CommonModules/Calc/Module.bsl", "CommonModule.Calc", "Module"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertPair("src/Configuration/SessionModule.bsl", "Configuration", "SessionModule"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        IFile strayFile = mock(IFile.class);
+        when(strayFile.getProjectRelativePath()).thenReturn(new Path("CommonModules/Calc/Module.bsl")); //$NON-NLS-1$
+        assertTrue(ModuleAddressAnswer.ofFile(strayFile).outsideMetadata());
+        assertEquals("CommonModules/Calc/Module.bsl", ModuleAddressAnswer.ofFile(strayFile).file()); //$NON-NLS-1$
+        IFile module = mock(IFile.class);
+        when(module.getProjectRelativePath()).thenReturn(new Path("src/CommonModules/Calc/Module.bsl")); //$NON-NLS-1$
+        assertEquals("CommonModule.Calc Module", ModuleAddressAnswer.ofFile(module).label()); //$NON-NLS-1$
     }
 
     /** What an answer prints is exactly what the reader accepts: paste the cells back as fqn + moduleType. */

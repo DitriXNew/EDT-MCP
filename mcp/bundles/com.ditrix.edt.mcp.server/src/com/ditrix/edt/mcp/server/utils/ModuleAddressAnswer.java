@@ -50,7 +50,8 @@ public final class ModuleAddressAnswer
     }
 
     /**
-     * The answer for a resource by its project-relative path ({@code src/...}), by spelling alone.
+     * The answer for a resource by its project-relative path ({@code src/...}), by spelling alone. Only a file
+     * under {@code src} is in the metadata tree: {@code CommonModules/Calc/Module.bsl} at the project root is not.
      *
      * @param projectRelativePath the path relative to the project, either separator
      * @return the module's pair, or the outside-metadata file name for any other resource
@@ -61,9 +62,10 @@ public final class ModuleAddressAnswer
         {
             throw new IllegalArgumentException("projectRelativePath is required"); //$NON-NLS-1$
         }
-        BslModuleAddress address = BslModuleAddress.ofPath(projectRelativePath);
-        return address != null ? new ModuleAddressAnswer(address, null)
-            : new ModuleAddressAnswer(null, projectRelativePath.replace('\\', '/'));
+        String path = projectRelativePath.replace('\\', '/');
+        BslModuleAddress address = path.startsWith(BslModuleUtils.SOURCE_FOLDER + '/')
+            ? BslModuleAddress.ofPath(path) : null;
+        return address != null ? new ModuleAddressAnswer(address, null) : new ModuleAddressAnswer(null, path);
     }
 
     /**
