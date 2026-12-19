@@ -162,6 +162,24 @@ Codex and Claude Code already load MCP tools on demand, so it saves them nothing
 | `comparison` | Three-way configuration comparison and merge rules | [Comparison](docs/tools/README.md#comparison) |
 | `git` | Git commands and branch/infobase bindings | [Git](docs/tools/README.md#git) |
 
+## Skills
+
+The server ships short workflow skills in the [Agent Skills](https://agentskills.io/specification) format. Each is an
+MCP resource `skill://<name>/SKILL.md`, listed by `resources/list` and read with `resources/read`; the `initialize`
+instructions point the model at them. The Multi-EDT proxy serves them from an attached EDT. The stdio bridge
+does not declare resources, so stdio clients do not see them yet.
+
+| Skill | Load it for |
+|---|---|
+| `edt-work-through-tools` | Any task: discover, read, change through write tools, check errors; what to do when the tools cannot do it |
+| `edt-metadata-changes` | Creating, modifying, deleting, renaming, cloning or adopting metadata by FQN |
+| `edt-bsl-code` | Reading, searching and writing BSL module code |
+| `edt-long-operations` | Job mode: `jobId`, polling, cancelling, an unknown outcome and safe retries |
+| `edt-run-and-debug` | Launching, updating an infobase, breakpoints and YAXUnit runs |
+
+Clients that list skills over MCP (the `io.modelcontextprotocol/skills` extension, as `<server>:<skill>`) require MCP
+revision 2026-07-28; this server speaks 2025-11-25, so it serves the skills as plain resources.
+
 ## Security in brief
 
 HTTP binds to `127.0.0.1` unless remote access is configured; remote access requires an auth token.
