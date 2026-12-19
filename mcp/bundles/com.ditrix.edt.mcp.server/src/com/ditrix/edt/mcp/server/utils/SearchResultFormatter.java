@@ -394,9 +394,26 @@ public final class SearchResultFormatter
         if (search.getOutsideProjectEntries() > 0)
         {
             sb.append(WARNING_PREFIX).append(search.getOutsideProjectEntries())
-                .append(" folder(s) or file(s) were not searched and are not in the matching-line counts: they lead outside ") //$NON-NLS-1$
+                .append(" folder(s) or file(s) were not searched and are not in the matching-line counts (") //$NON-NLS-1$
+                .append(namedWithRest(search.getOutsideProjectPaths(), search.getOutsideProjectEntries()))
+                .append("): they lead outside ") //$NON-NLS-1$
                 .append("the project through a linked resource, a symbolic link or a junction.").append(terminator); //$NON-NLS-1$
         }
+    }
+
+    /** The named src-relative paths, then how many more were counted but not named. */
+    static String namedWithRest(List<String> named, int total)
+    {
+        StringBuilder sb = new StringBuilder();
+        for (String path : named)
+        {
+            sb.append(sb.length() == 0 ? "" : ", ").append('`').append(path).append('`'); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (total > named.size())
+        {
+            sb.append(" and ").append(total - named.size()).append(" more"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return sb.toString();
     }
 
     private static void appendFileMaskWarning(StringBuilder sb, ResourceTextSearch search, String terminator)

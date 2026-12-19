@@ -1,7 +1,7 @@
 """Minimal MCP client for a blind run by an agent without a native MCP client.
 
 Usage:
-  python mcp_client.py [--port N] list                 - tool names with descriptions
+  python mcp_client.py [--port N] list                 - the server's instructions, then tool names with descriptions
   python mcp_client.py [--port N] schema <tool>        - full description and input schema of one tool
   python mcp_client.py [--port N] call <tool> <file>   - call a tool; <file> holds the JSON arguments ({} for none)
 
@@ -46,12 +46,17 @@ def main():
             or (argv[0] == 'call' and len(argv) < 3):
         print(__doc__)
         return
-    sid, _ = post(port, {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
+    sid, init = post(port, {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
         'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'agent', 'version': '1'}}})
     post(port, {'jsonrpc': '2.0', 'method': 'notifications/initialized'}, sid)
     command = argv[0]
     if command in ('list', 'schema'):
         _, reply = post(port, {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}, sid)
+        instructions = ((init or {}).get('result') or {}).get('instructions')
+        if command == 'list' and instructions:
+            # A native MCP client hands these to the model on connect; a shell agent sees them only here.
+            print('SERVER INSTRUCTIONS:', instructions)
+            print()
         for tool in reply['result']['tools']:
             if command == 'list':
                 print('- %s: %s' % (tool['name'], tool['description']))

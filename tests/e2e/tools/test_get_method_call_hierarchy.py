@@ -143,9 +143,9 @@ def test_callers_of_add_finds_the_line6_call_in_test():
                     "the rendered call code must be the real Add(1, 2) invocation")
     # The extension project's call (tests_SampleTests) is outside the search, and the answer says so.
     assert "tests_SampleTests" not in r.text, "the search covers only the named project: %s" % r.text[:600]
-    assert_contains(r.text, "**Not searched:** other projects - a caller in an extension",
+    assert_contains(r.text, "**Not searched:** other projects.",
                     "the answer must state that callers in other projects are not searched")
-    assert_contains(r.text, "find_references on the module's object",
+    assert_contains(r.text, "find_references on the module's object lists references to it from other projects",
                     "the scope line must name the tool that lists cross-project references")
     assert_no_diff("a read tool must not touch the project on disk")
 
@@ -264,9 +264,9 @@ def test_callers_of_uncalled_test_reports_none():
 
 # The scope line of every callers answer (CallerReport.OTHER_PROJECTS_LINE).
 NOT_SEARCHED_OTHER_PROJECTS = (
-    "**Not searched:** other projects - a caller in an extension of this configuration, or in the "
-    "configuration this extension extends, is not listed; find_references on the module's object "
-    "(e.g. CommonModule.Name) lists those references too.")
+    "**Not searched:** other projects. find_references on the module's object lists references to it "
+    "from other projects; a call inside an extension's own copy of the module (an interceptor's body) is "
+    "found only by search_in_code on the extension project.")
 
 # The exact clean-empty line for callers of Calc.Test (CallerReport.noStaticCallersLine).
 NO_STATIC_CALLERS_TEST = (
@@ -275,6 +275,25 @@ NO_STATIC_CALLERS_TEST = (
     '(search_in_code) for "Calc.Test" before concluding the method is unused. An extension interceptor '
     '(&Around/&Before/&After/&ChangeAndValidate) is run by the platform in place of or around '
     "its base method, so list the base method's callers instead.")
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="read")
+def test_base_method_asked_on_the_extension_points_at_the_base_project():
+    """The extension's copy of Calc holds only tests_Test; Add lives in the base module. The refusal lists
+    the copy's methods and says to ask on the base project, and that a call inside the copy is found only
+    by search_in_code."""
+    r = call("get_method_call_hierarchy", {
+        "projectName": PROJECT + ".tests",
+        "modulePath": CALC,
+        "methodName": "Add",
+        "direction": "callers",
+    })
+    err = assert_error(r, "a base method asked on the extension's copy")
+    assert_error_quality(err, names=["Add", "tests_Test"],
+                         suggests=["ask again with projectName='%s'" % PROJECT,
+                                   "found only by search_in_code on this project"],
+                         ctx="the refusal names the base project and the search_in_code route")
+    assert_no_diff("a read tool must not touch the project on disk")
 
 
 @e2e_test(tool="get_method_call_hierarchy", kind="read")

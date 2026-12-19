@@ -24,7 +24,6 @@ import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
-import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.Pagination;
@@ -157,7 +156,7 @@ public final class OutgoingCalls
             Method method = BslMethodDescription.findMethod(module, methodName);
             if (method == null)
             {
-                return ToolResult.error(BslMethodRecovery.missingMethodForAnalysis(module, project, modulePath, methodName)).toJson();
+                return ToolResult.error(CallerReport.missingMethod(module, project, modulePath, methodName)).toJson();
             }
             scope = method;
         }

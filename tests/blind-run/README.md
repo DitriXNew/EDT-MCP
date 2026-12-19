@@ -37,7 +37,9 @@ python mcp_client.py --port <port> schema <tool>
 python mcp_client.py --port <port> call <tool> <args.json>
 ```
 
-The port also comes from `EDT_MCP_PORT`; the default is 8765.
+The port also comes from `EDT_MCP_PORT`; the default is 8765. A native MCP client hands the
+server's instructions to the model when it connects; here `list` prints them first, under
+`SERVER INSTRUCTIONS:`, so tell the agent to run `list` before anything else.
 
 ## Rules
 

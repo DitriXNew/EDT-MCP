@@ -598,6 +598,18 @@ public class GetMethodCallHierarchyResolutionTest
     }
 
     @Test
+    public void theScopeLineNamesBothRoutesToCallersOutsideTheSearch()
+    {
+        assertEquals("**Not searched:** other projects. find_references on the module's object lists references " //$NON-NLS-1$
+            + "to it from other projects; a call inside an extension's own copy of the module (an interceptor's " //$NON-NLS-1$
+            + "body) is found only by search_in_code on the extension project.", CallerReport.OTHER_PROJECTS_LINE); //$NON-NLS-1$
+        assertEquals("This project's copy of the module holds only its own methods. If 'Add' is defined in the " //$NON-NLS-1$
+            + "base configuration's module, ask again with projectName='TestConfiguration'; a call to it inside " //$NON-NLS-1$
+            + "this copy is found only by search_in_code on this project.", //$NON-NLS-1$
+            CallerReport.baseModuleHint("TestConfiguration", "Add")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
     public void cleanEmptyAnswerNamesTheStaticScopeInBothModes() throws Exception
     {
         var tool = tool(new BslCallTargetResolver((access, expired) -> List.of()));

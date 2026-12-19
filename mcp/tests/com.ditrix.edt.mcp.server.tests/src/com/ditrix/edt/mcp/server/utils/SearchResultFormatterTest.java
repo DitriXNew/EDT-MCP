@@ -28,6 +28,15 @@ import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
  */
 public class SearchResultFormatterTest
 {
+    @Test
+    public void outsideProjectEntriesAreNamedUpToTheCapThenCounted()
+    {
+        assertEquals("`CommonModules/A`, `CommonModules/B`", //$NON-NLS-1$
+            SearchResultFormatter.namedWithRest(java.util.List.of("CommonModules/A", "CommonModules/B"), 2)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("`CommonModules/A` and 6 more", //$NON-NLS-1$
+            SearchResultFormatter.namedWithRest(java.util.List.of("CommonModules/A"), 7)); //$NON-NLS-1$
+    }
+
     private static final String ALPHA = "CommonModules/Alpha/Module.bsl"; //$NON-NLS-1$
     private static final String BETA = "CommonModules/Beta/Module.bsl"; //$NON-NLS-1$
     private static final UnaryOperator<String> ADDRESS = path -> ALPHA.equals(path) ? "Addr.Alpha" : null; //$NON-NLS-1$
