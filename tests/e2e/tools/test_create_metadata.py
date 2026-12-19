@@ -3171,6 +3171,14 @@ def test_create_common_module_server_call_preset_sets_flags():
     assert_ok(r, "create CommonModule.%s with commonModuleKind=ServerCall" % name)
     assert r.structured.get("commonModuleKind") == "ServerCall", \
         "the create must echo the resolved CommonModule kind: %r" % (r.structured,)
+    module = "CommonModules/%s/Module.bsl" % name
+    assert_contains(r.structured.get("message") or "",
+                    "Its module has no source file yet: create %s with write_module_source mode=replace" % module,
+                    "the create must say how the new module gets its source")
+    unread = call("read_module_source", {"projectName": PROJECT, "modulePath": module})
+    assert_contains(assert_error(unread, "the new common module has no source yet"),
+                    "Module %s has no source file yet" % module,
+                    "reading the unwritten module names it as unwritten, not as a malformed path")
 
     d = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": ["CommonModule." + name]})
     assert_ok(d, "read-back CommonModule.%s flags" % name)

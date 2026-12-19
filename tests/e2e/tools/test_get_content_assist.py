@@ -59,7 +59,7 @@ Real execute()/executeOnUiThread error paths exercised by the negative matrix:
   - line/column missing or non-numeric -> "Invalid line or column number"
   - line/column < 1      -> "Line and column must be >= 1"
   - project not found    -> "Project not found: <name>"
-  - module not found     -> "File not found: <src-relative path> in project <name>"
+  - module not found     -> "File not found: <path>. Pass a src/-relative module path ... Project: <name>."
   - line out of range    -> "Invalid line number: <N>"
   - column past line end -> "Position is outside document bounds"
   - non-BSL file         -> "modulePath accepts only .bsl module files"
@@ -447,8 +447,8 @@ def test_nonexistent_project_errors_and_names_value():
 @e2e_test(tool="get_content_assist", kind="read")
 def test_nonexistent_module_errors_and_names_path():
     """A well-formed but non-existent modulePath -> resolveModuleFile -> !file.exists()
-    -> "File not found: <project-relative path> in project <name>". The message echoes
-    the SRC-relative path (src/CommonModules/...) and the project name."""
+    -> "File not found: <path>. ... Project: <name>.". The message echoes
+    the caller's src-relative path (CommonModules/...) and the project name."""
     bad = "CommonModules/NoSuchModule_e2e/Module.bsl"
     r = call("get_content_assist", {
         "projectName": PROJECT, "modulePath": bad,

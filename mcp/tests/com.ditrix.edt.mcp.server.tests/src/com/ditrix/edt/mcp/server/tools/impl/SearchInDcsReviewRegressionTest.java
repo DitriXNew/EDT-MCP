@@ -67,7 +67,7 @@ public class SearchInDcsReviewRegressionTest
     {
         Map<String, String> params = params(query, more);
         params.put("outputMode", "count"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("## Search Count for \"" + query + "\"\n\n**Total matches:** " + count //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("## Search Count for \"" + query + "\"\n\n**Total matching lines:** " + count //$NON-NLS-1$ //$NON-NLS-2$
             + " in **" + (count == 0 ? 0 : 1) + "** files\n", new SearchInDcsTool().execute(params)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -111,13 +111,13 @@ public class SearchInDcsReviewRegressionTest
     {
         schema("<schema>\n<query>&amp;Period &amp;Period</query>\n<query>&#38;Period</query>\n</schema>\n"); //$NON-NLS-1$
         String full = search("&Period", "limit", "1", "contextLines", "1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-        assertTrue(full, full.contains("**Total:** 2 matches in 1 files (showing 1 of 2)")); //$NON-NLS-1$
+        assertTrue(full, full.contains("**Total:** 2 matching lines in 1 files (showing 1 of 2)")); //$NON-NLS-1$
         assertTrue(full, full.contains("**Line 2:**\n```xml\n1: <schema>\n" //$NON-NLS-1$
             + "2: <query>&amp;Period &amp;Period</query>\n3: <query>&#38;Period</query>\n```")); //$NON-NLS-1$
         assertEquals(1, full.split("\\*\\*Line ", -1).length - 1); //$NON-NLS-1$
         assertCount("&Period", 2, "limit", "1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals("## Search Files for \"&Period\"\n\n**Total matches:** 2 in **1** files\n\n" //$NON-NLS-1$
-            + MarkdownUtils.tableHeader("File", "Template", "Matches") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("## Search Files for \"&Period\"\n\n**Total matching lines:** 2 in **1** files\n\n" //$NON-NLS-1$
+            + MarkdownUtils.tableHeader("File", "Template", "Matching lines") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + MarkdownUtils.tableRow(DCS_PATH, "Report.Stock.Template.Main", "2"), //$NON-NLS-1$ //$NON-NLS-2$
             search("&Period", "outputMode", "files", "limit", "1")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
     }
@@ -127,7 +127,7 @@ public class SearchInDcsReviewRegressionTest
     {
         schema("<schema>\n<query>&amp;Period&#10;tail</query>\nfirst\nsecond\n</schema>\n"); //$NON-NLS-1$
         String full = search("&Period\ntail", "contextLines", "0"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertTrue(full, full.contains("**Total:** 1 matches in 1 files")); //$NON-NLS-1$
+        assertTrue(full, full.contains("**Total:** 1 matching lines in 1 files")); //$NON-NLS-1$
         assertTrue(full, full.contains("**Line 2:**\n```xml\n2: <query>&amp;Period&#10;tail</query>\n```")); //$NON-NLS-1$
         assertCount("first\nsecond", 0); //$NON-NLS-1$
     }
@@ -158,19 +158,19 @@ public class SearchInDcsReviewRegressionTest
         fixture.file("src/" + BSL_PATH, "// &amp;Period\n"); //$NON-NLS-1$ //$NON-NLS-2$
         schema("<query>&amp;Period</query>\n"); //$NON-NLS-1$
         SearchInCodeTool code = new SearchInCodeTool();
-        assertEquals("## Search Results for \"&amp;Period\"\n\n**Total:** 1 matches in 1 files\n\n" //$NON-NLS-1$
+        assertEquals("## Search Results for \"&amp;Period\"\n\n**Total:** 1 matching lines in 1 files\n\n" //$NON-NLS-1$
             + "### " + BSL_PATH + "\n\n**Line 1:**\n```bsl\n1: // &amp;Period\n```\n\n", //$NON-NLS-1$ //$NON-NLS-2$
             code.execute(params("&amp;Period"))); //$NON-NLS-1$
-        assertEquals("## Search Count for \"&amp;Period\"\n\n**Total matches:** 1 in **1** files\n", //$NON-NLS-1$
+        assertEquals("## Search Count for \"&amp;Period\"\n\n**Total matching lines:** 1 in **1** files\n", //$NON-NLS-1$
             code.execute(params("&amp;Period", "outputMode", "count"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals("## Search Files for \"&amp;Period\"\n\n**Total matches:** 1 in **1** files\n\n" //$NON-NLS-1$
-            + MarkdownUtils.tableHeader("File", "Matches") + MarkdownUtils.tableRow(BSL_PATH, "1"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("## Search Files for \"&amp;Period\"\n\n**Total matching lines:** 1 in **1** files\n\n" //$NON-NLS-1$
+            + MarkdownUtils.tableHeader("File", "Matching lines") + MarkdownUtils.tableRow(BSL_PATH, "1"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             code.execute(params("&amp;Period", "outputMode", "files"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals("## Search Results for \"&Period\"\n\n**Total:** 0 matches in 0 files\n\nNo matches found.\n", //$NON-NLS-1$
+        assertEquals("## Search Results for \"&Period\"\n\n**Total:** 0 matching lines in 0 files\n\nNo matches found.\n", //$NON-NLS-1$
             code.execute(params("&Period"))); //$NON-NLS-1$
-        assertEquals("## Search Count for \"&Period\"\n\n**Total matches:** 0 in **0** files\n", //$NON-NLS-1$
+        assertEquals("## Search Count for \"&Period\"\n\n**Total matching lines:** 0 in **0** files\n", //$NON-NLS-1$
             code.execute(params("&Period", "outputMode", "count"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals("## Search Files for \"&Period\"\n\n**Total matches:** 0 in **0** files\n\nNo matches found.\n", //$NON-NLS-1$
+        assertEquals("## Search Files for \"&Period\"\n\n**Total matching lines:** 0 in **0** files\n\nNo matches found.\n", //$NON-NLS-1$
             code.execute(params("&Period", "outputMode", "files"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
@@ -207,7 +207,7 @@ public class SearchInDcsReviewRegressionTest
         schema("<query>x</query>\n"); //$NON-NLS-1$
         fixture.deleteOnDiskOnly("src/" + DCS_PATH); //$NON-NLS-1$
         String count = search("absent", "outputMode", "count"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertTrue(count, count.contains("**Total matches:** 0 in **0** files\n**Warning:** 1 file(s) could not be read")); //$NON-NLS-1$
+        assertTrue(count, count.contains("**Total matching lines:** 0 in **0** files\n**Warning:** 1 file(s) could not be read")); //$NON-NLS-1$
         assertFalse(count, count.contains("No matches found.")); //$NON-NLS-1$
         assertFalse(count, count.contains("INCOMPLETE")); //$NON-NLS-1$
     }

@@ -46,7 +46,7 @@ Real execute()/getSymbolInfo() error paths exercised in the negative matrix:
   - line/column not a number       -> "Invalid line or column number"
   - line < 1 or column < 1         -> "Line and column must be >= 1"
   - project not found              -> "Project not found: <name>"
-  - module file not found          -> "File not found: src/<path> in project <name>"
+  - module file not found          -> "File not found: <path>. Pass a src/-relative module path ... Project: <name>."
   - out-of-range line              -> "Invalid line number: <line>" (BadLocationException)
   - out-of-range column            -> "Position is outside document bounds"
                                       (editor path) — see AUDIT in that test
@@ -405,7 +405,7 @@ def test_nonexistent_project_errors_and_names_value():
 @e2e_test(tool="get_symbol_info", kind="read")
 def test_nonexistent_module_errors_and_names_path():
     """A well-formed but non-existent modulePath -> file.exists() is false ->
-    "File not found: src/<path> in project <name>". The bad path and the project
+    "File not found: <path>. Pass a src/-relative module path ... Project: <name>.". The bad path and the project
     are both named; '/' is NOT Gson-HTML-escaped so the path survives intact.
 
     Mutation thinking: a tool that silently returned empty/nothing for a missing

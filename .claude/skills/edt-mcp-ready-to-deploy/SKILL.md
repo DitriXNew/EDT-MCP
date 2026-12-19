@@ -58,6 +58,7 @@ Run this when a piece of work is finished — it is the gate that proves the who
 8. **Protocol conformance** — run the official suite against the live server and pin known gaps:
    `npx @modelcontextprotocol/conformance@latest server --url http://127.0.0.1:8765/mcp --spec-version 2025-11-25 --expected-failures tests/conformance/baseline.yml`
    → **no NEW failures** beyond the committed baseline. A new failure = a real protocol regression → fix the server. (`tests/conformance/README.md` explains the layer split: e2e = business logic, conformance = protocol.)
+   - *Optional, for a release that changes tool wording, refusals or the addressing contract:* a blind run (`tests/blind-run/README.md`) on two model families.
 
 9. **Clean git tree** — `git status` clean: no stray files, no leftover fixture churn (the e2e run reverts its fixtures; if not, sync them). The diff should read as exactly the intended change.
 

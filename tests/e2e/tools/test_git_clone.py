@@ -178,7 +178,7 @@ def test_clone_refuses_a_target_outside_allowed_roots():
     target = "//192.0.2.1/share/clone-e2e-target"
     err = assert_error(call("git", {"command": "clone %s '%s'" % (URL, target)}),
                        "clone into a target outside Allowed roots")
-    assert_error_quality(err, names=["clone target", "Allowed roots"], suggests=["mcpAllowedRoots"],
+    assert_error_quality(err, names=["clone target", "Allowed roots"], suggests=["EDT Preferences > MCP Server"],
                          ctx="the refusal must name the target rule and the preference that sets it")
     assert_no_diff("a refused clone must not touch the fixture")
 

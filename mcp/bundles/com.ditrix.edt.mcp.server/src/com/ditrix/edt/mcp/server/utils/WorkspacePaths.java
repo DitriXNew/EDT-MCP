@@ -679,7 +679,7 @@ public final class WorkspacePaths
             // Refuse: the roots cannot be read, and the path must not be opened to find out more.
         }
         return parameter + " '" + raw + "' is a network share or device path, which this tool does not open. " //$NON-NLS-1$ //$NON-NLS-2$
-            + "Pass a local path, or add the share to Allowed roots in MCP preferences (mcpAllowedRoots)."; //$NON-NLS-1$
+            + "Pass a local path, or ask the user to add the share to Allowed roots in EDT Preferences > MCP Server."; //$NON-NLS-1$
     }
 
     static boolean isUnderAllowedRootByName(String raw, Path workspace, String configured)
@@ -707,6 +707,15 @@ public final class WorkspacePaths
         return false;
     }
 
+    /** The caller's next step for a path it must get from the user; names no root, so reveals no location. */
+    public static final String ASK_USER_FOR_PATH = "Ask the user for an absolute path under Allowed roots " //$NON-NLS-1$
+        + "(by default the EDT workspace folder and its parent), or ask the user to add that folder " //$NON-NLS-1$
+        + "to Allowed roots in EDT Preferences > MCP Server."; //$NON-NLS-1$
+
+    /** Suffix for {@code "<name> is required"} of a caller-chosen path with no default. */
+    public static final String REQUIRED_PATH_HINT = "; ask the user for an absolute path under Allowed roots " //$NON-NLS-1$
+        + "(by default the EDT workspace folder and its parent)."; //$NON-NLS-1$
+
     /** Authorize caller paths before even existence checks. Uncertainty is a uniform refusal. */
     public static String allowedRootProblem(Path path, String parameter)
     {
@@ -718,7 +727,8 @@ public final class WorkspacePaths
     {
         if (!path.isAbsolute())
         {
-            return parameter + " must be an absolute path. Check Allowed roots in MCP preferences."; //$NON-NLS-1$
+            return parameter + " must be an absolute path; a relative path is not accepted. " //$NON-NLS-1$
+                + ASK_USER_FOR_PATH;
         }
         try
         {
@@ -735,8 +745,7 @@ public final class WorkspacePaths
         {
             // Do not distinguish a missing path from an unreadable or inaccessible one.
         }
-        return parameter + " is outside Allowed roots or cannot be verified. " //$NON-NLS-1$
-            + "Choose a directory under Allowed roots in MCP preferences (mcpAllowedRoots)."; //$NON-NLS-1$
+        return parameter + " is outside Allowed roots or cannot be verified. " + ASK_USER_FOR_PATH; //$NON-NLS-1$
     }
 
     /** For entry points which already translate argument refusals into tool errors. */

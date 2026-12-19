@@ -328,7 +328,11 @@ public class BuildExternalObjectsTool implements IMcpTool
             return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS, params.get(KEY_WAIT_SECONDS),
                 DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         }
-        String argErr = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, KEY_OUTPUT_DIR);
+        String argErr = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
+        if (argErr == null)
+        {
+            argErr = JsonUtils.requireArgument(params, KEY_OUTPUT_DIR, WorkspacePaths.REQUIRED_PATH_HINT);
+        }
         if (argErr != null)
         {
             return argErr;

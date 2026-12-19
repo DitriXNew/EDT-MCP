@@ -84,7 +84,7 @@ public class SearchFileMaskGlobTest
 
     private static String countText(int matches, int files)
     {
-        return "## Search Count for \"needle\"\n\n**Total matches:** " + matches + " in **" + files //$NON-NLS-1$ //$NON-NLS-2$
+        return "## Search Count for \"needle\"\n\n**Total matching lines:** " + matches + " in **" + files //$NON-NLS-1$ //$NON-NLS-2$
             + "** files\n"; //$NON-NLS-1$
     }
 
@@ -118,7 +118,7 @@ public class SearchFileMaskGlobTest
         String text = code("*Alpha*"); //$NON-NLS-1$
         assertTrue(text, text.contains("### " + ALPHA)); //$NON-NLS-1$
         assertFalse(text, text.contains(BETA));
-        assertTrue(text, text.contains("**Total:** 1 matches in 1 files")); //$NON-NLS-1$
+        assertTrue(text, text.contains("**Total:** 1 matching lines in 1 files")); //$NON-NLS-1$
     }
 
     // ---- Substring masks are unchanged ----
@@ -147,14 +147,14 @@ public class SearchFileMaskGlobTest
     @Test
     public void testFullModeWarnsWhenTheMaskSelectsNoFile()
     {
-        assertEquals("## Search Results for \"needle\"\n\n**Total:** 0 matches in 0 files\n" //$NON-NLS-1$
+        assertEquals("## Search Results for \"needle\"\n\n**Total:** 0 matching lines in 0 files\n" //$NON-NLS-1$
             + NO_FILE_WARNING + "\n\nNo matches found.\n", code("*Gamma*")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
     public void testLinesModeWarnsWhenTheMaskSelectsNoFile()
     {
-        assertEquals("## Search Lines for \"needle\"\n\n**Total:** 0 matches in 0 files\n" //$NON-NLS-1$
+        assertEquals("## Search Lines for \"needle\"\n\n**Total:** 0 matching lines in 0 files\n" //$NON-NLS-1$
             + NO_FILE_WARNING + "\n\nNo matches found.\n", //$NON-NLS-1$
             code("*Gamma*", "outputMode", "lines")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
@@ -162,7 +162,7 @@ public class SearchFileMaskGlobTest
     @Test
     public void testFilesModeWarnsWhenTheMaskSelectsNoFile()
     {
-        assertEquals("## Search Files for \"needle\"\n\n**Total matches:** 0 in **0** files\n\n" //$NON-NLS-1$
+        assertEquals("## Search Files for \"needle\"\n\n**Total matching lines:** 0 in **0** files\n\n" //$NON-NLS-1$
             + NO_FILE_WARNING + "\n\nNo matches found.\n", //$NON-NLS-1$
             code("*Gamma*", "outputMode", "files")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
@@ -185,7 +185,7 @@ public class SearchFileMaskGlobTest
     public void testNoWarningWhenOnlyTheMetadataTypeExcludesTheSelectedFile()
     {
         String text = code("Alpha", "metadataType", "documents"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertTrue(text, text.contains("**Total:** 0 matches in 0 files")); //$NON-NLS-1$
+        assertTrue(text, text.contains("**Total:** 0 matching lines in 0 files")); //$NON-NLS-1$
         assertFalse("the mask did select a module; the type filter is another matter", //$NON-NLS-1$
             text.contains("fileMask")); //$NON-NLS-1$
     }
@@ -202,7 +202,7 @@ public class SearchFileMaskGlobTest
     public void testDcsGlobSelectsTheTemplate()
     {
         String text = new SearchInDcsTool().execute(params("*Stock*", "outputMode", "files")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertTrue(text, text.contains("**Total matches:** 1 in **1** files")); //$NON-NLS-1$
+        assertTrue(text, text.contains("**Total matching lines:** 1 in **1** files")); //$NON-NLS-1$
         assertTrue(text, text.contains("Reports/Stock/Templates/Main/Template.dcs")); //$NON-NLS-1$
         assertFalse(text, text.contains("CommonTemplates")); //$NON-NLS-1$
     }

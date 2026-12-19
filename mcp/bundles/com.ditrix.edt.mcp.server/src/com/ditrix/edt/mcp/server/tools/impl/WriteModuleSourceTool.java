@@ -240,7 +240,7 @@ public class WriteModuleSourceTool implements IMcpTool
     {
         return "Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT " //$NON-NLS-1$
             + "markers and newMarkers. " //$NON-NLS-1$
-            + "If semantic_search is available, search for an existing implementation before writing a new method. " //$NON-NLS-1$
+            + "Look for an existing method first: semantic_search when its index is ready, else search_in_code. " //$NON-NLS-1$
             + "Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. " //$NON-NLS-1$
             + "Parameters and examples: get_tool_guide('write_module_source')."; //$NON-NLS-1$
     }
@@ -299,9 +299,8 @@ public class WriteModuleSourceTool implements IMcpTool
             .booleanProperty("overwrite", //$NON-NLS-1$
                 "Force mode=replace over an existing module without an expectedSource check (default false).") //$NON-NLS-1$
             .stringProperty("expectedHash", //$NON-NLS-1$
-                "Lost-update guard: the hash from the read that produced your edit. The write is " //$NON-NLS-1$
-                + "rejected if the module changed since; required for every method-targeted mode " //$NON-NLS-1$
-                + "and deleteMethods/deleteModule.") //$NON-NLS-1$
+                "Lost-update guard: the hash from the read that produced your edit; a module changed since " //$NON-NLS-1$
+                + "is refused. Required for replaceMethod, insertBefore, insertAfter, deleteMethods, deleteModule.") //$NON-NLS-1$
             .booleanProperty(AWAIT_MARKERS,
                 "Wait for EDT's validation and return the module's markers (default true); false returns at once.") //$NON-NLS-1$
             .enumProperty(REJECT_ON_NEW_MARKERS,
@@ -560,8 +559,7 @@ public class WriteModuleSourceTool implements IMcpTool
             // For non-replace modes, file must exist
             if (!fileExists && !MODE_REPLACE.equals(req.mode))
             {
-                return ToolResult.error("File not found: src/" + req.modulePath + //$NON-NLS-1$
-                    ". Only 'replace' mode can create new files.").toJson(); //$NON-NLS-1$
+                return ToolResult.error(BslModuleFiles.absentModuleFile(file, req.modulePath)).toJson();
             }
 
             // 6. The metadata root, resolved ONCE and here - where the vendor guard always resolved it, so

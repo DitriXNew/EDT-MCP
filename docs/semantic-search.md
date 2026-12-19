@@ -449,8 +449,8 @@ method before reusing it. Before concluding that nothing exists, rephrase in the
 retry with `hybrid` and a larger `top`, and check likely names with `search_in_code`.
 
 The [write_module_source](tools/write_module_source.md) tool reminds agents:
-“If semantic_search is available, search for an existing implementation
-before writing a new method.” Search is a recommendation, not a prerequisite
+“Look for an existing method first: semantic_search when its index is
+ready, else search_in_code.” Search is a recommendation, not a prerequisite
 enforced by the write tool.
 
 ## Privacy

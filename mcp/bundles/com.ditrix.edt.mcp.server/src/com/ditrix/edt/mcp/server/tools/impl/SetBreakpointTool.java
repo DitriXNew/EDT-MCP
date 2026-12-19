@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntUnaryOperator;
 import java.util.function.Consumer;
 
 import org.eclipse.core.resources.IFile;
@@ -82,7 +83,7 @@ public class SetBreakpointTool implements IMcpTool
             .stringProperty("projectName", "EDT project name", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.MODULE_PATH,
                 "Module path from src/, e.g. CommonModules/Foo/Module.bsl (required)") //$NON-NLS-1$
-            .stringProperty(KEY_MODULE, "Legacy alias for modulePath (deprecated)") //$NON-NLS-1$
+            .stringProperty(KEY_MODULE, "Deprecated alias of modulePath; pass modulePath instead") //$NON-NLS-1$
             .integerProperty(KEY_LINE_NUMBER, "1-based line number (required)", true) //$NON-NLS-1$
             .stringProperty(KEY_CONDITION,
                 "BSL boolean expression evaluated at the line; omit or pass an empty string to clear it") //$NON-NLS-1$
@@ -216,8 +217,14 @@ public class SetBreakpointTool implements IMcpTool
             String action = created ? "created" : "updated"; //$NON-NLS-1$ //$NON-NLS-2$
             if (created)
             {
-                existing = Collections.singletonList(
-                    BreakpointUtils.createLineBreakpoint(target.file, lineNumber));
+                Creation creation = createAtExecutableLine(target.file, lineNumber, responseDelivered,
+                    line -> BreakpointUtils.editorBreakpointLine(target.file, line),
+                    BreakpointUtils::createLineBreakpoint);
+                if (creation.refusal() != null)
+                {
+                    return ToolResult.error(creation.refusal()).toJson();
+                }
+                existing = Collections.singletonList(creation.breakpoint());
             }
             IBreakpoint bp = existing.get(0);
             // Read once, before anything is configured: the withdrawal below needs this id
@@ -660,6 +667,33 @@ public class SetBreakpointTool implements IMcpTool
                 + ". No breakpoint changed."); //$NON-NLS-1$
             this.interrupted = interrupted;
         }
+    }
+
+    /** A new breakpoint, or the refusal of its line; exactly one is set. */
+    record Creation(IBreakpoint breakpoint, String refusal)
+    {
+    }
+
+    /** Creates a line breakpoint; {@link BreakpointUtils#createLineBreakpoint} in production. */
+    interface LineBreakpointFactory
+    {
+        IBreakpoint create(IFile file, int line) throws Exception;
+    }
+
+    /**
+     * Checks the line the way EDT's editor does, then - the check reads the model and may outlast the call -
+     * confirms the call is still active before the marker is created.
+     */
+    static Creation createAtExecutableLine(IFile file, int line, BooleanSupplier responseDelivered,
+        IntUnaryOperator placedLine, LineBreakpointFactory factory) throws Exception
+    {
+        String unreachable = BreakpointUtils.nonExecutableLineRefusal(line, placedLine.applyAsInt(line));
+        if (unreachable != null)
+        {
+            return new Creation(null, unreachable);
+        }
+        requireActiveCall(file.getProject(), responseDelivered);
+        return new Creation(factory.create(file, line), null);
     }
 
     private static void requireActiveCall(IProject project, BooleanSupplier responseDelivered)

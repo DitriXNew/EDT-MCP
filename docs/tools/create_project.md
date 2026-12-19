@@ -7,7 +7,7 @@ Start a new EDT configuration, extension, or external-objects project. Parameter
 | --- | --- | --- | --- |
 | projectKind | yes | string (one of: configuration, extension, externalObjects) | Kind of project to create (required): 'configuration' = standalone 1C configuration; 'extension' = configuration extension bound to a base project; 'externalObjects' = external data processors/reports project. |
 | name | yes | string | Name of the new Configuration object (required). For configuration/extension: the programmatic Configuration name. For externalObjects: used as the default project name (no Configuration object exists). Must be a valid 1C identifier: starts with a letter or underscore, then letters, digits and underscores only (Cyrillic allowed). Also used as the default EDT project name if projectName is not supplied. |
-| projectName | — | string | EDT workspace project name to create. Default: extension -> '<baseProjectName>.<name>'; configuration/externalObjects -> 'name'. |
+| projectName | — | string | The EDT project to create (default: name; extension: <baseProjectName>.<name>). name is the Configuration's own Name inside it. |
 | location | — | string | Absolute project folder. Default: <workspace>/<projectName>. |
 | version | — | string | Platform version, e.g. '8.3.27'; default: the base runtime when bound, else the latest; must match the base. REJECTED for an extension (inherited from the base). |
 | externalObject | — | string | externalObjects only (REJECTED otherwise): the root to seed, 'ExternalDataProcessor.<Name>' or 'ExternalReport.<Name>' (type token English or Russian); omit for an empty project. |

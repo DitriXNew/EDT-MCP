@@ -9,10 +9,16 @@ package com.ditrix.edt.mcp.server.tools.hierarchy;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.eclipse.core.resources.IProject;
+
+import com._1c.g5.v8.dt.bsl.model.Module;
+
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.CallerNode;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerLocations.CallerInfo;
 import com.ditrix.edt.mcp.server.tools.hierarchy.HierarchyRequest.RequestArgs;
+import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 
@@ -57,6 +63,33 @@ public final class CallerReport
             + "\" before concluding the method is unused. An extension interceptor " //$NON-NLS-1$
             + "(&Around/&Before/&After/&ChangeAndValidate) is run by the platform in place of or around " //$NON-NLS-1$
             + "its base method, so list the base method's callers instead."; //$NON-NLS-1$
+    }
+
+    /**
+     * The scope line of every caller answer - flat, transitive and empty: the search covers only the
+     * named project, and an extension or base project can hold callers.
+     */
+    public static final String OTHER_PROJECTS_LINE = "**Not searched:** other projects. find_references on " //$NON-NLS-1$
+        + "the module's object lists references to it from other projects; a call inside an extension's own " //$NON-NLS-1$
+        + "copy of the module (an interceptor's body) is found only by search_in_code on the extension project."; //$NON-NLS-1$
+
+    /**
+     * The missing-method refusal of the hierarchy tools: on a project that declares a base configuration, it adds
+     * that the module there is a copy holding only the extension's own methods, and where to ask instead.
+     */
+    static String missingMethod(Module module, IProject project, String modulePath, String methodName)
+    {
+        String refusal = BslMethodRecovery.missingMethodForAnalysis(module, project, modulePath, methodName);
+        String base = ExtensionOriginUtils.declaredBaseProjectName(project);
+        return base == null ? refusal : refusal + "\n" + baseModuleHint(base, methodName) + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** The clause {@link #missingMethod} adds on a project with a base configuration. */
+    public static String baseModuleHint(String baseProject, String methodName)
+    {
+        return "This project's copy of the module holds only its own methods. If '" + methodName //$NON-NLS-1$
+            + "' is defined in the base configuration's module, ask again with projectName='" + baseProject //$NON-NLS-1$
+            + "'; a call to it inside this copy is found only by search_in_code on this project."; //$NON-NLS-1$
     }
 
     /** The name a string call uses: {@code Module.Method} for a common module, else a placeholder. */
@@ -138,7 +171,7 @@ public final class CallerReport
         sb.append("**Not covered:** static invocations only - a call made dynamically " //$NON-NLS-1$
             + "(Execute/Eval, a handler named by string, platform dispatch) is invisible here, " //$NON-NLS-1$
             + "so even a complete result does not prove nothing else calls this method.\n"); //$NON-NLS-1$
-        sb.append('\n');
+        sb.append(OTHER_PROJECTS_LINE).append("\n\n"); //$NON-NLS-1$
     }
 
     private static String appendTransitiveCallers(List<CallGraphTraversal.Node> nodes, StringBuilder sb)
@@ -295,7 +328,8 @@ public final class CallerReport
         {
             sb.append(totalReferences).append(Pagination.truncationNotice(callers.size(), totalReferences));
         }
-        sb.append("\n\n"); //$NON-NLS-1$
+        sb.append("\n"); //$NON-NLS-1$
+        sb.append(OTHER_PROJECTS_LINE).append("\n\n"); //$NON-NLS-1$
 
         if (!incompleteReason.isEmpty())
         {

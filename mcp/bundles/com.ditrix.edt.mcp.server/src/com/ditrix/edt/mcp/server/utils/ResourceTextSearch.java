@@ -140,6 +140,8 @@ public final class ResourceTextSearch implements IResourceVisitor
     private int totalMatchedFiles;
     private int skippedFiles;
     private int outsideProject;
+    /** The src-relative paths of the first entries not entered because they lead outside the project. */
+    private final List<String> outsideProjectPaths = new ArrayList<>();
     private int collectedMatches;
     private boolean interrupted;
     private int filesOfExtension;
@@ -396,7 +398,14 @@ public final class ResourceTextSearch implements IResourceVisitor
     {
         Log.warning("Search did not enter " + displayPath + ": " + WorkspacePaths.LEAVES_PROJECT); //$NON-NLS-1$ //$NON-NLS-2$
         outsideProject++;
+        if (outsideProjectPaths.size() < OUTSIDE_PATHS_SHOWN)
+        {
+            outsideProjectPaths.add(displayPath);
+        }
     }
+
+    /** How many outside-project entries the answer names; the rest are counted. */
+    public static final int OUTSIDE_PATHS_SHOWN = 5;
 
     /** Thrown on the pool side for a file that leads outside the project. */
     private static final class OutsideProject
@@ -599,6 +608,12 @@ public final class ResourceTextSearch implements IResourceVisitor
     public int getOutsideProjectEntries()
     {
         return outsideProject;
+    }
+
+    /** @return the src-relative paths of the first {@link #OUTSIDE_PATHS_SHOWN} entries not searched */
+    public List<String> getOutsideProjectPaths()
+    {
+        return Collections.unmodifiableList(outsideProjectPaths);
     }
 
     /** @return whether the walk stopped on an interrupted thread */

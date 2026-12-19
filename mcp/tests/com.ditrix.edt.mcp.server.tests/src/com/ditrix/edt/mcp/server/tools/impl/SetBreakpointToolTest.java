@@ -39,6 +39,74 @@ import com.ditrix.edt.mcp.server.utils.BreakpointUtils;
 public class SetBreakpointToolTest
 {
     @Test
+    public void testTheWireSchemaNamesModuleAsTheDeprecatedAliasOfModulePath()
+    {
+        for (com.ditrix.edt.mcp.server.tools.IMcpTool tool : new com.ditrix.edt.mcp.server.tools.IMcpTool[] {
+            new SetBreakpointTool(), new RemoveBreakpointTool() })
+        {
+            com.google.gson.JsonObject properties = com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor.compact(
+                tool.getName(), com.google.gson.JsonParser.parseString(tool.getInputSchema()))
+                .getAsJsonObject().getAsJsonObject("properties"); //$NON-NLS-1$
+            assertEquals(tool.getName(), "Deprecated alias of modulePath; pass modulePath instead", //$NON-NLS-1$
+                properties.getAsJsonObject("module").get("description").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
+    public void aCallAnsweredDuringTheLineCheckCreatesNoBreakpoint() throws Exception
+    {
+        org.eclipse.core.resources.IFile file = moduleFile();
+        AtomicBoolean delivered = new AtomicBoolean();
+        AtomicInteger created = new AtomicInteger();
+        // The model read outlasts the call: the response goes out while the read is held, then the line checks out.
+        BreakpointUtils.ReadBoundary slowRead = (project, task, work) -> {
+            Integer placed = work.get();
+            delivered.set(true);
+            return placed;
+        };
+        assertThrows(InterruptedException.class, () -> SetBreakpointTool.createAtExecutableLine(file, 2,
+            delivered::get, line -> BreakpointUtils.editorBreakpointLine(file, line, slowRead, f -> module(),
+                (m, l) -> l),
+            (f, l) -> { created.incrementAndGet(); return mock(org.eclipse.debug.core.model.IBreakpoint.class); }));
+        assertEquals("no breakpoint after the caller was answered", 0, created.get()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anActiveCallOnAnExecutableLineCreatesTheBreakpointAndAMovedLineCreatesNone() throws Exception
+    {
+        org.eclipse.core.resources.IFile file = moduleFile();
+        AtomicInteger created = new AtomicInteger();
+        org.eclipse.debug.core.model.IBreakpoint breakpoint = mock(org.eclipse.debug.core.model.IBreakpoint.class);
+        BreakpointUtils.ReadBoundary read = (project, task, work) -> work.get();
+        SetBreakpointTool.Creation creation = SetBreakpointTool.createAtExecutableLine(file, 2, () -> false,
+            line -> BreakpointUtils.editorBreakpointLine(file, line, read, f -> module(), (m, l) -> l),
+            (f, l) -> { created.incrementAndGet(); return breakpoint; });
+        assertEquals(breakpoint, creation.breakpoint());
+        assertEquals(1, created.get());
+        SetBreakpointTool.Creation moved = SetBreakpointTool.createAtExecutableLine(file, 4, () -> false,
+            line -> BreakpointUtils.editorBreakpointLine(file, line, read, f -> module(), (m, l) -> 5),
+            (f, l) -> { created.incrementAndGet(); return breakpoint; });
+        assertTrue(moved.refusal(), moved.refusal().contains("EDT places a breakpoint for it on line 5")); //$NON-NLS-1$
+        assertEquals("a refused line creates nothing", 1, created.get()); //$NON-NLS-1$
+    }
+
+    private static org.eclipse.core.resources.IFile moduleFile()
+    {
+        IProject project = mock(IProject.class);
+        when(project.getName()).thenReturn("Probe"); //$NON-NLS-1$
+        org.eclipse.core.resources.IFile file = mock(org.eclipse.core.resources.IFile.class);
+        when(file.getProject()).thenReturn(project);
+        return file;
+    }
+
+    private static com._1c.g5.v8.dt.bsl.model.Module module()
+    {
+        com._1c.g5.v8.dt.bsl.model.Module module = mock(com._1c.g5.v8.dt.bsl.model.Module.class);
+        when(module.eResource()).thenReturn(mock(org.eclipse.emf.ecore.resource.Resource.class));
+        return module;
+    }
+
+    @Test
     public void waitsForTheResolvedProjectsModel() throws Exception
     {
         IProject project = mock(IProject.class);

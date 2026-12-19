@@ -759,6 +759,55 @@ public final class AdoptedModuleState
         return null;
     }
 
+    /**
+     * Whether a module path names a module kind its owner's type has, read off the path alone: one of the
+     * owner's own module features ({@link #moduleFeature}), a command's {@code CommandModule.bsl}, a form's or
+     * a common form's {@code Module.bsl}. Pure: a misspelled file name answers {@code false}.
+     *
+     * @param projectRelativePath the module path, with or without the leading {@code src/}
+     * @return whether the file name is a module of that kind of owner
+     */
+    public static boolean namesAModuleKind(String projectRelativePath)
+    {
+        if (projectRelativePath == null)
+        {
+            return false;
+        }
+        String path = projectRelativePath.replace('\\', '/');
+        String owner = VendorSupportGuard.moduleOwnerFqn(path, false);
+        String file = path.substring(path.lastIndexOf('/') + 1);
+        if (owner == null || !file.regionMatches(true, file.length() - BSL.length(), BSL, 0, BSL.length()))
+        {
+            return false;
+        }
+        String stem = file.substring(0, file.length() - BSL.length());
+        String[] segments = path.replaceFirst("^" + BslModuleUtils.SOURCE_FOLDER + "/", "").split("/"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        if (owner.contains(".Form.")) //$NON-NLS-1$
+        {
+            return segments.length == 5 && "Module".equalsIgnoreCase(stem); //$NON-NLS-1$
+        }
+        ModuleAddress address = moduleAddress(path);
+        if (address == null)
+        {
+            return false;
+        }
+        if (address.ownerFqn.contains(".Command.")) //$NON-NLS-1$
+        {
+            return "CommandModule".equalsIgnoreCase(stem); //$NON-NLS-1$
+        }
+        if (CONFIGURATION.equals(address.ownerFqn))
+        {
+            return moduleFeature(MdClassPackage.Literals.CONFIGURATION, stem) != null;
+        }
+        String type = address.ownerFqn.substring(0, address.ownerFqn.indexOf('.'));
+        if ("CommonForm".equals(type)) //$NON-NLS-1$
+        {
+            return "Module".equalsIgnoreCase(stem); //$NON-NLS-1$
+        }
+        return MdClassPackage.eINSTANCE.getEClassifier(type) instanceof EClass ownerClass
+            && moduleFeature(ownerClass, stem) != null;
+    }
+
     private static boolean isModuleReference(EStructuralFeature feature)
     {
         if (!(feature instanceof EReference))

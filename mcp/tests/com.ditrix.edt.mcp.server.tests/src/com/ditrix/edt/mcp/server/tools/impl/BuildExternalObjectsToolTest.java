@@ -285,7 +285,7 @@ public class BuildExternalObjectsToolTest
         params.put("projectName", "MyExternalObjects"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new BuildExternalObjectsTool().execute(params);
         assertTrue("missing outputDir must produce an 'outputDir is required' error", //$NON-NLS-1$
-            result.contains("outputDir is required")); //$NON-NLS-1$
+            result.contains("outputDir is required; ask the user for an absolute path under Allowed roots")); //$NON-NLS-1$
     }
 
     @Test

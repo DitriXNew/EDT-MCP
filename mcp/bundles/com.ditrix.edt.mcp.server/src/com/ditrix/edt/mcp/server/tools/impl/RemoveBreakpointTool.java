@@ -49,7 +49,7 @@ public class RemoveBreakpointTool implements IMcpTool
             .integerProperty("breakpointId", "Marker id returned by set_breakpoint") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("projectName", "EDT project name (when looking up by coordinates)") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("modulePath", "Module path from src/ (when looking up by coordinates)") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("module", "Legacy alias for modulePath (deprecated)") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("module", "Deprecated alias of modulePath; pass modulePath instead") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("lineNumber", "1-based line number (when looking up by coordinates)") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }

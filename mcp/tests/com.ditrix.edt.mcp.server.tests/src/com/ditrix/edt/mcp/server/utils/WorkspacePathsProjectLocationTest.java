@@ -265,12 +265,19 @@ public class WorkspacePathsProjectLocationTest
         String old = node.get(key, null);
         try
         {
-            Path allowed = temp.newFolder("allowed").toPath();
+            Path allowed = temp.newFolder("allowedRootProbe").toPath();
             node.put(key, allowed.toString());
             assertNull(WorkspacePaths.allowedRootProblem(allowed.resolve("new"), "location"));
-            Path blocked = temp.newFolder("outside").toPath();
+            Path blocked = temp.newFolder("blockedPathProbe").toPath();
             String refusal = WorkspacePaths.allowedRootProblem(blocked, "location");
-            assertTrue(refusal, refusal.contains("Allowed roots"));
+            assertEquals("location is outside Allowed roots or cannot be verified. "
+                + "Ask the user for an absolute path under Allowed roots (by default the EDT workspace folder "
+                + "and its parent), or ask the user to add that folder to Allowed roots in EDT Preferences > "
+                + "MCP Server.", refusal);
+            String relative = WorkspacePaths.allowedRootProblem(Path.of("relativeOut"), "outputPath");
+            assertTrue(relative, relative.startsWith(
+                "outputPath must be an absolute path; a relative path is not accepted. Ask the user for "));
+            assertFalse(relative, relative.contains("relativeOut"));
             assertEquals(refusal, WorkspacePaths.allowedRootProblem(blocked.resolve("new"), "location"));
             assertEquals(refusal, assertThrows(IllegalArgumentException.class,
                 () -> ProjectLocation.parse(blocked.toString())).getMessage());
@@ -307,7 +314,10 @@ public class WorkspacePathsProjectLocationTest
             new ManageTechLogTool().execute(Map.of("mode", "preview", "location", path))})
         {
             assertTrue(result, result.contains("\"success\":false"));
-            assertTrue(result, result.contains("mcpAllowedRoots"));
+            assertTrue(result, result.contains("ask the user to add that folder to Allowed roots"));
+            // The refusal never names a configured root (a tool may echo the caller's own path).
+            assertFalse(result, result.contains("allowedRootProbe"));
+            assertFalse(result, result.contains("mcpAllowedRoots"));
         }
         assertFalse(Files.exists(missing));
     }

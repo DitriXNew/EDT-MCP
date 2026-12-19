@@ -288,9 +288,8 @@ public class CreateProjectTool implements IMcpTool
                     + "Also used as the default EDT project name if projectName is not supplied.", //$NON-NLS-1$
                 true)
             .stringProperty("projectName", //$NON-NLS-1$
-                "EDT workspace project name to create. " //$NON-NLS-1$
-                    + "Default: extension -> '<baseProjectName>.<name>'; " //$NON-NLS-1$
-                    + "configuration/externalObjects -> 'name'.") //$NON-NLS-1$
+                "The EDT project to create (default: name; extension: <baseProjectName>.<name>). " //$NON-NLS-1$
+                    + "name is the Configuration's own Name inside it.") //$NON-NLS-1$
             .stringProperty(McpKeys.LOCATION, ProjectLocation.PARAM_DESCRIPTION)
             .stringProperty(KEY_VERSION,
                 "Platform version, e.g. '8.3.27'; default: the base runtime when bound, else the latest; " //$NON-NLS-1$

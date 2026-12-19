@@ -285,7 +285,8 @@ public class GetContentAssistTool implements IMcpTool
 
         if (!file.exists())
         {
-            return ToolResult.error("File not found: " + file.getProjectRelativePath().toString() + " in project " + projectName).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error(BslModuleFiles.absentModuleFile(file, filePath) + " Project: " + projectName //$NON-NLS-1$
+                + ".").toJson(); //$NON-NLS-1$
         }
 
         final IFile targetFile = file;

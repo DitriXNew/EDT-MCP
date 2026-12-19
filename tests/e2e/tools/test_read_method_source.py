@@ -46,7 +46,7 @@ Error contract — TWO DISTINCT shapes (verified in the Java)
        (JsonUtils.requireArguments, checked in THAT order); then neither methodName
        nor methodNames -> "methodName is required (or pass methodNames, ...)"
      - non-existent project        -> "Project not found: <projectName>"
-     - non-existent module file     -> "File not found: src/<modulePath>"
+     - non-existent module file     -> "File not found: <modulePath>. Pass a src/-relative module path ..."
        (EMF loadModule returns null -> text fallback -> resolveModuleFile not
         exists -> ToolResult.error)
 2. Missing methods also return is_error TRUE, with the requested names and the
@@ -254,8 +254,8 @@ def test_unknown_method_is_error_listing_available_methods():
 def test_nonexistent_module_file_errors_and_names_path():
     """Module path that does not resolve to a file: EMF loadModule returns null ->
     text fallback -> resolveModuleFile.exists() is false ->
-    ToolResult.error("File not found: src/<modulePath>") -> is_error TRUE.
-    Names the bad path AND echoes 'src/' so the user sees the resolved location."""
+    "File not found: <modulePath>. Pass a src/-relative module path ..." -> is_error TRUE.
+    Names the bad path as passed AND the src/-relative address form."""
     bad_module = "CommonModules/NoSuchModule_e2e/Module.bsl"
     r = call("read_method_source", {
         "projectName": PROJECT,
@@ -263,8 +263,8 @@ def test_nonexistent_module_file_errors_and_names_path():
         "methodName": "Add",
     })
     e = assert_error(r, "non-existent module file")
-    # Names the exact bad path; 'src/' is the actionable locator (where it looked).
-    assert_error_quality(e, names=[bad_module], suggests=["src/"],
+    # Names the exact bad path and the address form to use instead.
+    assert_error_quality(e, names=[bad_module], suggests=["src/-relative module path", "list_modules"],
                          ctx="non-existent module names the path and the src/ root")
     # AUDIT: the error names the path but offers no pointer to list_modules (the
     # sibling tool that enumerates valid module paths). Could be more actionable.

@@ -1,6 +1,6 @@
 # write_module_source
 
-Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT markers and newMarkers. If semantic_search is available, search for an existing implementation before writing a new method. Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('write_module_source').
+Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT markers and newMarkers. Look for an existing method first: semantic_search when its index is ready, else search_in_code. Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('write_module_source').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -22,7 +22,7 @@ Create or edit BSL source, or remove a blank object/manager module. Returns the 
 | normalizeInvalidCharacters | — | boolean | Replace forbidden dashes/minus with '-', no-break space with space and drop soft hyphen in supplied code/comments (default true). String literals are never changed; retained characters are reported in keptInvalidCharacters. false writes source as sent. |
 | expectedSource | — | string | Lost-update guard for mode=replace: the module content you last read; mismatch rejects. |
 | overwrite | — | boolean | Force mode=replace over an existing module without an expectedSource check (default false). |
-| expectedHash | — | string | Lost-update guard: the hash from the read that produced your edit. The write is rejected if the module changed since; required for every method-targeted mode and deleteMethods/deleteModule. |
+| expectedHash | — | string | Lost-update guard: the hash from the read that produced your edit; a module changed since is refused. Required for replaceMethod, insertBefore, insertAfter, deleteMethods, deleteModule. |
 | awaitMarkers | — | boolean | Wait for EDT's validation and return the module's markers (default true); false returns at once. |
 | rejectOnNewMarkers | — | string (one of: none, errors, major, all) | Undo the write when it adds EDT markers of this severity or higher to the module: errors (ERRORS/BLOCKER/CRITICAL), major (+MAJOR), all. Default none, or the Preferences setting. Needs awaitMarkers. |
 | waitSeconds | — | integer | Per-call wait before a jobId is returned, default 20, 0 to 45. |
@@ -71,7 +71,7 @@ Passing both is rejected; passing neither is rejected. `moduleType` is meaningfu
 | `normalizeInvalidCharacters` | optional | Code/comments only; default true. See Forbidden characters. |
 | `expectedSource` | mode=replace | lost-update guard. |
 | `overwrite` | mode=replace | force without expectedSource. |
-| `expectedHash` | any mode | cheap lost-update guard; REQUIRED for all method-targeted modes, deleteMethods and deleteModule. |
+| `expectedHash` | any mode | cheap lost-update guard; REQUIRED for replaceMethod, insertBefore, insertAfter, deleteMethods and deleteModule. |
 | `awaitMarkers` | optional | default true: wait for EDT's validation and return the module's markers (see EDT markers of the written module); false returns at once without reading them. |
 | `rejectOnNewMarkers` | optional | `none`, `errors`, `major`, `all`: undo the write when it adds markers of that severity or higher (see Rejecting writes that add markers). Default `none`, or the Preferences setting. Needs `awaitMarkers`. |
 | `waitSeconds` | optional | default 20, 0..45: how long the call waits before it answers with a `jobId` (see Long writes). |

@@ -329,11 +329,10 @@ def test_missing_output_dir_errors_clearly():
     projectName does not let the call slip through to a default location."""
     r = call("build_external_objects", {"projectName": PROJECT})
     e = assert_error(r, "missing outputDir")
-    # AUDIT: "outputDir is required" names the param but is not actionable (no hint of
-    # the expected shape, e.g. an absolute scratch directory) -> suggests=[].
-    # Fix-card: append a usage hint to the outputDir required-arg guard.
-    assert_error_quality(e, names=["outputDir"], suggests=[],
-                         ctx="missing outputDir names the param")
+    # The guard tells the agent to get the folder from the user, without naming any root.
+    assert_error_quality(e, names=["outputDir"],
+                         suggests=["ask the user for an absolute path under Allowed roots"],
+                         ctx="missing outputDir names the param and the next step")
     assert_no_diff("a rejected call must not touch the project on disk")
 
 

@@ -184,7 +184,7 @@ grades plans, so a model that does not know what a parameter's value looks like 
 cut from 12 tools this way: 500 requests said nothing, and the first live run against a
 real server reported it could not tell a file path from a `Type.Name` token and spent a
 call finding out. Before shipping a cut, drive a dozen real requests through the live
-server and read what the agent says it hesitated over.
+server and read what the agent says it hesitated over: `tests/blind-run/` is that run.
 
 **Read the misses, do not just read the totals.** Every question where an arm disagreed
 with the expected label gets opened by hand. Three of the labels in `questions.json` were

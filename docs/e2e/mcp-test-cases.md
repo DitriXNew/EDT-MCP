@@ -277,7 +277,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 - **Cases:**
   - `{…, query:"UpdateAccountingTables", outputMode:"count"}` → total + file count.
   - `outputMode:"files"`, `outputMode:"full"` (default, with context); `isRegex:true`; `metadataType:"commonModules"`; `fileMask:"Documents"`.
-- **Assert:** count mode → "Total matches: N in M files"; literal (not dialect‑aware).
+- **Assert:** count mode → "Total matching lines: N in M files"; literal (not dialect‑aware).
 - **Validated 2026‑06‑01:** PASS — "UpdateAccountingTables" 40 in 37 files; qualified call 37 in 36 files.
 
 ### read/navigation — go_to_definition

@@ -226,6 +226,12 @@ final class RenameTargets
      * @param fqn the normalized FQN that resolved to nothing (not {@code null})
      * @return the message, never {@code null}
      */
+    /** Appended to a rename address that names nothing: a BSL method is not a metadata object. */
+    static final String BSL_METHOD_HINT = " This tool renames metadata objects, their members and form " //$NON-NLS-1$
+        + "elements. A BSL method is renamed in the code instead: list its callers with " //$NON-NLS-1$
+        + "get_method_call_hierarchy, find every module with search_in_code, then run write_module_source " //$NON-NLS-1$
+        + "mode=replaceAll in each module."; //$NON-NLS-1$
+
     static String notFoundMessage(MetadataScope scope, String fqn)
     {
         String malformed = MetadataRenameService.malformedAddressRefusal(fqn);
@@ -236,7 +242,7 @@ final class RenameTargets
         String unknownType = MetadataTypeUtils.unknownTypeTokenReason(fqn);
         if (unknownType != null)
         {
-            return "Cannot rename '" + fqn + "'. " + unknownType + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return "Cannot rename '" + fqn + "'. " + unknownType + "." + BSL_METHOD_HINT; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         if (SubsystemUtils.parseSubsystemPath(fqn) != null)
         {
@@ -259,13 +265,13 @@ final class RenameTargets
             sb.append(" The address has an odd number of segments: every kind token ('") //$NON-NLS-1$
                 .append(parts[parts.length - 1])
                 .append("') must be followed by a name."); //$NON-NLS-1$
-            return sb.toString();
+            return sb.append(BSL_METHOD_HINT).toString();
         }
         if (parts.length >= 4)
         {
             appendOwnerHint(scope, parts, sb);
         }
-        return sb.toString();
+        return sb.append(BSL_METHOD_HINT).toString();
     }
 
     private static void appendOwnerHint(MetadataScope scope, String[] parts, StringBuilder sb)

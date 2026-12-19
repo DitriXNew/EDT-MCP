@@ -790,7 +790,7 @@ public class ExportConfigurationToXmlToolTest
         params.put("projectName", "MyConfig"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new ExportConfigurationToXmlTool().execute(params);
         assertTrue("missing outputPath must produce 'outputPath is required'", //$NON-NLS-1$
-            result.contains("outputPath is required")); //$NON-NLS-1$
+            result.contains("outputPath is required; ask the user for an absolute path under Allowed roots")); //$NON-NLS-1$
     }
 
     @Test

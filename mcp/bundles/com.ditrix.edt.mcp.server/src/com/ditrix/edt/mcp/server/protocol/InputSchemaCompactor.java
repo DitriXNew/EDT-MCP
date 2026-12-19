@@ -58,6 +58,7 @@ public final class InputSchemaCompactor
     private static final String EXPECTED_HASH = "expectedHash"; //$NON-NLS-1$
     private static final String CONFIRM = "confirm"; //$NON-NLS-1$
     private static final String NORMALIZE_YO = "normalizeYo"; //$NON-NLS-1$
+    private static final String KEY_MODULE_ALIAS = "module"; //$NON-NLS-1$
 
     /** JSON Schema {@code "description"} key. */
     private static final String KEY_DESCRIPTION = "description"; //$NON-NLS-1$
@@ -318,8 +319,9 @@ public final class InputSchemaCompactor
         keep.put("get_module_structure", asSet(RESPONSE_FORMAT)); //$NON-NLS-1$
         // modulePath is relative to the project's src folder, so a breakpoint by
         // coordinates is refused without projectName; remove_breakpoint cannot mark it required.
-        keep.put("set_breakpoint", asSet(McpKeys.PROJECT_NAME)); //$NON-NLS-1$
-        keep.put("remove_breakpoint", asSet(McpKeys.PROJECT_NAME)); //$NON-NLS-1$
+        // module beside modulePath reads as a second parameter unless it says it is the old alias.
+        keep.put("set_breakpoint", asSet(McpKeys.PROJECT_NAME, KEY_MODULE_ALIAS));
+        keep.put("remove_breakpoint", asSet(McpKeys.PROJECT_NAME, KEY_MODULE_ALIAS));
         keepProjectAndMetadataParameters(keep);
         return Collections.unmodifiableMap(keep);
     }
@@ -341,9 +343,12 @@ public final class InputSchemaCompactor
         // the Type.Name shape or that omission deliberately creates an empty import target.
         // normalizeYo has the same silent-rewrite default as create_metadata below: without its
         // prose a caller cannot know that a requested root Name may be stored differently.
+        // projectName beside the required name: only its prose says which is the EDT project and which
+        // the Configuration's Name, and what location's default folder is named after.
         keep.put("create_project", asSet("scriptVariant", //$NON-NLS-1$ //$NON-NLS-2$
             "keepMappingToExtendedConfigurationObjectsByIDs", //$NON-NLS-1$
-            "version", "baseProjectName", "externalObject", NORMALIZE_YO, McpKeys.LOCATION)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "version", "baseProjectName", "externalObject", NORMALIZE_YO, McpKeys.LOCATION, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            McpKeys.PROJECT_NAME));
         // baseProjectName is REQUIRED for a .cfe, optional for .epf/.erf and refused for a .cf - a
         // requirement conditional on the file extension, which the schema cannot state.
         keep.put("import_project_from_file", asSet("baseProjectName", McpKeys.LOCATION)); //$NON-NLS-1$ //$NON-NLS-2$

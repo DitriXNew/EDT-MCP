@@ -151,8 +151,8 @@ final class GitClone
         }
         catch (InvalidPathException e)
         {
-            return "The clone target '" + directory + "' is not a usable path. Name a new directory under Allowed " //$NON-NLS-1$ //$NON-NLS-2$
-                + "roots in MCP preferences (mcpAllowedRoots)."; //$NON-NLS-1$
+            return "The clone target '" + directory + "' is not a usable path. " //$NON-NLS-1$ //$NON-NLS-2$
+                + WorkspacePaths.ASK_USER_FOR_PATH;
         }
         return WorkspacePaths.allowedRootProblem(path, "The clone target '" + directory + "'", probe); //$NON-NLS-1$ //$NON-NLS-2$
     }

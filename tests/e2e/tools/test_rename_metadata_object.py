@@ -273,7 +273,7 @@ def test_cascade_rewrites_english_named_module_reference_in_bsl():
     # the NEW token now appears in the caller.
     gone = call("search_in_code", {"projectName": PROJECT,
                                     "query": "CascadeEn.Marker", "outputMode": "count"})
-    assert_contains(gone.text, "Total matches:** 0",
+    assert_contains(gone.text, "Total matching lines:** 0",
                     "after the cascade rename the old reference CascadeEn.Marker must be gone everywhere")
     moved = call("search_in_code", {"projectName": PROJECT,
                                     "query": "Reckoner.Marker", "outputMode": "files"})
@@ -314,7 +314,7 @@ def test_cascade_rewrites_russian_named_module_reference_in_bsl():
 
     gone = call("search_in_code", {"projectName": PROJECT,
                                    "query": "Вычисление.Маркер", "outputMode": "count"})
-    assert_contains(gone.text, "Total matches:** 0",
+    assert_contains(gone.text, "Total matching lines:** 0",
                     "after the cascade rename the old Cyrillic reference Вычисление.Маркер must be gone")
     moved = call("search_in_code", {"projectName": PROJECT,
                                     "query": "Вычислитель.Маркер", "outputMode": "files"})
@@ -804,6 +804,25 @@ def test_malformed_fqn_without_dot_errors():
     err = assert_error(r, "malformed FQN (no dot)")
     assert_error_quality(err, names=[bad], suggests=["not found", "format"],
                          ctx="malformed FQN names value + states the expected format")
+    assert_no_diff("a rejected rename must not change the project on disk")
+
+
+@e2e_test(tool="rename_metadata_object", kind="write-metadata")
+def test_module_method_address_points_at_the_bsl_rename_route():
+    # A BSL method is no metadata object: the refusal names the code route instead.
+    for bad in ("CommonModule.Calc.Add", "CommonModule.Calc.Method.Add"):
+        r = rename_call({
+            "projectName": PROJECT,
+            "objectFqn": bad,
+            "newName": "Sum",
+            "confirm": True,
+        })
+        err = assert_error(r, "rename of a module method address")
+        assert_error_quality(err, names=[bad],
+                             suggests=["A BSL method is renamed in the code instead",
+                                       "get_method_call_hierarchy", "search_in_code",
+                                       "write_module_source mode=replaceAll in each module"],
+                             ctx="a method address points at the BSL rename route")
     assert_no_diff("a rejected rename must not change the project on disk")
 
 

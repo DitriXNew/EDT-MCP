@@ -26,7 +26,6 @@ import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.TransitiveConte
 import com.ditrix.edt.mcp.server.tools.hierarchy.HierarchyRequest.RequestArgs;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
-import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
@@ -293,8 +292,8 @@ public final class CallHierarchyService
         Method method = BslMethodDescription.findMethod(module, methodName);
         if (method == null)
         {
-            out.error = ToolResult.error(BslMethodRecovery
-                .missingMethodForAnalysis(module, project, modulePath, methodName)).toJson();
+            out.error = ToolResult.error(CallerReport
+                .missingMethod(module, project, modulePath, methodName)).toJson();
             return;
         }
         if (method.eResource() == null || method.eResource().getResourceSet() == null)

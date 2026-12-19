@@ -252,4 +252,26 @@ public final class BslModuleFiles
     {
         return "Module '" + modulePath + "' not found in this project. Use list_modules."; //$NON-NLS-1$ //$NON-NLS-2$
     }
+
+    /**
+     * The refusal for a resolved module file that does not exist, echoing the caller's src-relative path:
+     * when its owner's folder exists and the file name is a module kind of that owner, the object is there
+     * and only its module was never written; any other name gets the address form.
+     *
+     * @param file the resolved, missing module file
+     * @param modulePath the path as the caller passed it
+     * @return the refusal text
+     */
+    public static String absentModuleFile(IFile file, String modulePath)
+    {
+        if (file.getParent() != null && file.getParent().exists()
+            && AdoptedModuleState.namesAModuleKind(file.getProjectRelativePath().toString()))
+        {
+            return "Module " + modulePath + " has no source file yet: its object exists, the module was never " //$NON-NLS-1$ //$NON-NLS-2$
+                + "written. Create it with write_module_source mode=replace."; //$NON-NLS-1$
+        }
+        return "File not found: " + modulePath + ". Pass a src/-relative module path, e.g. " //$NON-NLS-1$ //$NON-NLS-2$
+            + "'CommonModules/ModuleName/Module.bsl' or 'Documents/DocName/ObjectModule.bsl'; " //$NON-NLS-1$
+            + "list_modules lists them."; //$NON-NLS-1$
+    }
 }
