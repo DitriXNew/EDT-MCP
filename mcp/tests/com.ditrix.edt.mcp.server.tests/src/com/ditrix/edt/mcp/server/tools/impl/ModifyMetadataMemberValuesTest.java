@@ -180,13 +180,13 @@ public class ModifyMetadataMemberValuesTest
 
     @Test public void toolPreparationActuallyDispatchesTheNewPropertiesAndReturnsActionableErrors() throws Exception
     {
-        var method = MetadataPropertyApplier.class.getDeclaredMethod("validateAndPrepare", org.eclipse.core.resources.IProject.class,
-            MetadataScope.class, Configuration.class, com._1c.g5.v8.dt.platform.version.Version.class,
-            MdObject.class, List.class, List.class, MdNameNormalizer.Report.class, boolean.class);
+        var method = MetadataPropertyApplier.class.getDeclaredMethod("validateAndPrepare",
+            MetadataPropertyApplier.BatchContext.class, MdObject.class, List.class, List.class,
+            MdNameNormalizer.Report.class, boolean.class);
         method.setAccessible(true);
         CatalogAttribute attribute = member(catalog(), "Атрибут");
         List<MetadataPropertyApplier.PreparedChange> changes = new ArrayList<>();
-        Object error = method.invoke(new ModifyMetadataTool(), null, null, null, null, attribute,
+        Object error = method.invoke(new ModifyMetadataTool(), new MetadataPropertyApplier.BatchContext(null, null, null, null), attribute,
             List.of(json("{name:'fillValue',value:{kind:'string',value:'X'}}").getAsJsonObject(),
                 json("{name:'choiceParameters',value:[]}").getAsJsonObject(),
                 json("{name:'choiceParameterLinks',value:[]}").getAsJsonObject()),
@@ -194,7 +194,7 @@ public class ModifyMetadataMemberValuesTest
         assertNull(error); assertEquals(3, changes.size());
         MetadataPropertyApplier.applyChanges(attribute, changes, null, "Catalog.Товары.Attribute.Атрибут");
         assertEquals("X", ((StringValue)attribute.getFillValue()).getValue());
-        error = method.invoke(new ModifyMetadataTool(), null, null, null, null, attribute,
+        error = method.invoke(new ModifyMetadataTool(), new MetadataPropertyApplier.BatchContext(null, null, null, null), attribute,
             List.of(json("{name:'fillValue',value:{kind:'fixedArray',values:[]}}").getAsJsonObject()),
             new ArrayList<>(), new MdNameNormalizer.Report(true), false);
         assertFalse(JsonParser.parseString((String)error).getAsJsonObject().get("success").getAsBoolean());
