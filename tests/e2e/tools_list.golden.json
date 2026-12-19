@@ -5887,6 +5887,7 @@
           "type": "integer"
         },
         "module": {
+          "description": "Deprecated alias of modulePath; pass modulePath instead",
           "type": "string"
         },
         "modulePath": {
@@ -6652,6 +6653,7 @@
           "type": "integer"
         },
         "module": {
+          "description": "Deprecated alias of modulePath; pass modulePath instead",
           "type": "string"
         },
         "modulePath": {

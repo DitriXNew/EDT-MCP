@@ -7,7 +7,7 @@ Pause BSL execution at a selected source line during debugging, optionally only 
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name |
 | modulePath | — | string | Module path from src/, e.g. CommonModules/Foo/Module.bsl (required) |
-| module | — | string | Legacy alias for modulePath (deprecated) |
+| module | — | string | Deprecated alias of modulePath; pass modulePath instead |
 | lineNumber | yes | integer | 1-based line number (required) |
 | condition | — | string | BSL boolean expression evaluated at the line; omit or pass an empty string to clear it |
 | hitCount | — | integer | Positive hit count; omit or pass 0 to clear it. EDT transmits hit counts only to 1C:Enterprise 8.3.24 or newer |

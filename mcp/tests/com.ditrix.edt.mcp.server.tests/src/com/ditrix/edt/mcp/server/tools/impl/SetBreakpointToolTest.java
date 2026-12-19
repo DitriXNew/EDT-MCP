@@ -39,6 +39,20 @@ import com.ditrix.edt.mcp.server.utils.BreakpointUtils;
 public class SetBreakpointToolTest
 {
     @Test
+    public void testTheWireSchemaNamesModuleAsTheDeprecatedAliasOfModulePath()
+    {
+        for (com.ditrix.edt.mcp.server.tools.IMcpTool tool : new com.ditrix.edt.mcp.server.tools.IMcpTool[] {
+            new SetBreakpointTool(), new RemoveBreakpointTool() })
+        {
+            com.google.gson.JsonObject properties = com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor.compact(
+                tool.getName(), com.google.gson.JsonParser.parseString(tool.getInputSchema()))
+                .getAsJsonObject().getAsJsonObject("properties"); //$NON-NLS-1$
+            assertEquals(tool.getName(), "Deprecated alias of modulePath; pass modulePath instead", //$NON-NLS-1$
+                properties.getAsJsonObject("module").get("description").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
     public void waitsForTheResolvedProjectsModel() throws Exception
     {
         IProject project = mock(IProject.class);

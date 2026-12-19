@@ -58,6 +58,7 @@ public final class InputSchemaCompactor
     private static final String EXPECTED_HASH = "expectedHash"; //$NON-NLS-1$
     private static final String CONFIRM = "confirm"; //$NON-NLS-1$
     private static final String NORMALIZE_YO = "normalizeYo"; //$NON-NLS-1$
+    private static final String KEY_MODULE_ALIAS = "module"; //$NON-NLS-1$
 
     /** JSON Schema {@code "description"} key. */
     private static final String KEY_DESCRIPTION = "description"; //$NON-NLS-1$
@@ -318,8 +319,9 @@ public final class InputSchemaCompactor
         keep.put("get_module_structure", asSet(RESPONSE_FORMAT)); //$NON-NLS-1$
         // modulePath is relative to the project's src folder, so a breakpoint by
         // coordinates is refused without projectName; remove_breakpoint cannot mark it required.
-        keep.put("set_breakpoint", asSet(McpKeys.PROJECT_NAME)); //$NON-NLS-1$
-        keep.put("remove_breakpoint", asSet(McpKeys.PROJECT_NAME)); //$NON-NLS-1$
+        // module beside modulePath reads as a second parameter unless it says it is the old alias.
+        keep.put("set_breakpoint", asSet(McpKeys.PROJECT_NAME, KEY_MODULE_ALIAS));
+        keep.put("remove_breakpoint", asSet(McpKeys.PROJECT_NAME, KEY_MODULE_ALIAS));
         keepProjectAndMetadataParameters(keep);
         return Collections.unmodifiableMap(keep);
     }

@@ -82,7 +82,7 @@ public class SetBreakpointTool implements IMcpTool
             .stringProperty("projectName", "EDT project name", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.MODULE_PATH,
                 "Module path from src/, e.g. CommonModules/Foo/Module.bsl (required)") //$NON-NLS-1$
-            .stringProperty(KEY_MODULE, "Legacy alias for modulePath (deprecated)") //$NON-NLS-1$
+            .stringProperty(KEY_MODULE, "Deprecated alias of modulePath; pass modulePath instead") //$NON-NLS-1$
             .integerProperty(KEY_LINE_NUMBER, "1-based line number (required)", true) //$NON-NLS-1$
             .stringProperty(KEY_CONDITION,
                 "BSL boolean expression evaluated at the line; omit or pass an empty string to clear it") //$NON-NLS-1$
