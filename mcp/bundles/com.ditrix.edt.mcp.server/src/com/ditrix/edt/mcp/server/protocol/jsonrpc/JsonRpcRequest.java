@@ -31,6 +31,18 @@ public class JsonRpcRequest
     /** The {@code params} member of {@code notifications/cancelled} that says why, when it says. */
     public static final String PARAM_REASON = "reason"; //$NON-NLS-1$
 
+    private transient McpRevision revision = McpRevision.SESSION;
+
+    public void admitStateless()
+    {
+        revision = McpRevision.STATELESS;
+    }
+
+    public boolean stateless()
+    {
+        return revision == McpRevision.STATELESS;
+    }
+
     private String jsonrpc;
     private Object id;
     private String method;

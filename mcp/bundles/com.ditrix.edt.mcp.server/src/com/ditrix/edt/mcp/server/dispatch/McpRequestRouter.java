@@ -14,6 +14,7 @@ import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.InitializeResult;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcErrors;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
@@ -105,6 +106,10 @@ public final class McpRequestRouter
         String method = request.getMethod();
 
         // Check for initialize method
+        if (request.stateless() && McpRevision.DISCOVER.equals(method))
+        {
+            return buildInitializeResponse(requestId, request.stateless(), McpRevision.VERSION);
+        }
         if (McpConstants.METHOD_INITIALIZE.equals(method))
         {
             // Per spec: echo back the client's requested protocol version if it is a
@@ -116,7 +121,8 @@ public final class McpRequestRouter
             // features) can gate on it. Absent / malformed capabilities resolve
             // to ClientCapabilities.ABSENT, which keeps every default permissive.
             clientCapabilities.set(parseClientCapabilities(request));
-            return buildInitializeResponse(requestId, clientVersion);
+            return buildInitializeResponse(requestId, request.stateless(), McpConstants.isSupportedVersion(clientVersion)
+                ? clientVersion : McpConstants.PROTOCOL_VERSION);
         }
 
         // Check for initialized notification (no response needed, but return 202)
@@ -191,21 +197,25 @@ public final class McpRequestRouter
      * supported version ({@link McpConstants#PROTOCOL_VERSION}) so the client can
      * decide whether it can proceed.
      */
-    private String buildInitializeResponse(Object requestId, String clientVersion)
+    private String buildInitializeResponse(Object requestId, boolean discoveryRequest, String version)
     {
-        // Echo the client's version only if we actually support it; otherwise
-        // negotiate down to our latest supported version.
-        String version = McpConstants.isSupportedVersion(clientVersion)
-            ? clientVersion : McpConstants.PROTOCOL_VERSION;
-        InitializeResult result = new InitializeResult(
-            version,
-            McpConstants.SERVER_NAME,
-            McpConstants.PLUGIN_VERSION,
-            McpConstants.AUTHOR
-        );
+        InitializeResult result = new InitializeResult(version, McpRevision.identity());
         if (guidedWorkflows != null)
         {
             result.getCapabilities().enableGuidedWorkflows(version);
+        }
+        if (discoveryRequest)
+        {
+            var discovery = new JsonObject();
+            discovery.add("supportedVersions", GsonProvider.get().toJsonTree(McpRevision.supported()));
+            var capabilities = GsonProvider.get().toJsonTree(result.getCapabilities()).getAsJsonObject();
+            var extensions = new JsonObject();
+            extensions.add(McpRevision.NS + "skills", new JsonObject());
+            capabilities.add("extensions", extensions);
+            discovery.add("capabilities", capabilities);
+            discovery.addProperty("instructions", result.getInstructions());
+            McpRevision.complete(discovery, McpRevision.DISCOVER);
+            return JsonRpcResponse.resultEnvelope(requestId, discovery);
         }
         return GsonProvider.toJson(JsonRpcResponse.success(requestId, result));
     }

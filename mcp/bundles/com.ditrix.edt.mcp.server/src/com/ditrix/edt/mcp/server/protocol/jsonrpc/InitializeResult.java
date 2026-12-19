@@ -20,9 +20,14 @@ public class InitializeResult
 
     public InitializeResult(String protocolVersion, String serverName, String serverVersion, String author)
     {
+        this(protocolVersion, new ServerInfo(serverName, serverVersion, author));
+    }
+
+    public InitializeResult(String protocolVersion, ServerInfo identity)
+    {
         this.protocolVersion = protocolVersion;
         this.capabilities = new Capabilities();
-        this.serverInfo = new ServerInfo(serverName, serverVersion, author);
+        this.serverInfo = identity;
     }
 
     public String getInstructions()

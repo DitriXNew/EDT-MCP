@@ -22,6 +22,7 @@ import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.dispatch.McpRequestRouter;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
 import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.McpSessionRegistry;
 import com.ditrix.edt.mcp.server.protocol.ServerResponses;
@@ -445,7 +446,17 @@ public class McpHttpHandler implements HttpHandler
             // must present the id this listener issued, and is answered with the capabilities THAT client declared.
             ClientCapabilities sessionCapabilities = null;
             String presentedSessionId = null;
-            if (!isInitialize && request != null && request.isValid())
+            if (request != null && request.isValid() && McpRevision.DISCOVER.equals(request.getMethod())
+                && request.getParams() != null && request.getParams().get(McpRevision.META) instanceof java.util.Map<?, ?> meta
+                && McpRevision.VERSION.equals(meta.get(McpRevision.PROTOCOL))
+                && meta.get(McpRevision.CAPABILITIES) instanceof java.util.Map<?, ?>
+                && McpRevision.VERSION.equals(exchange.getRequestHeaders().getFirst(McpConstants.HEADER_PROTOCOL_VERSION))
+                && McpRevision.DISCOVER.equals(exchange.getRequestHeaders().getFirst("Mcp-Method")))
+            {
+                request.admitStateless();
+                sessionCapabilities = ClientCapabilities.ABSENT;
+            }
+            else if (!isInitialize && request != null && request.isValid())
             {
                 presentedSessionId =
                     exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID);
@@ -539,7 +550,14 @@ public class McpHttpHandler implements HttpHandler
                 exchange.getResponseHeaders().add(McpConstants.HEADER_SESSION_ID, issuedSessionId);
             }
             // Framed as a tool call's response is: one SSE event for a client that accepts them, plain JSON otherwise.
-            responder(exchange).send(response);
+            if (request != null && request.stateless())
+            {
+                responder(exchange).sendImmediate(response);
+            }
+            else
+            {
+                responder(exchange).send(response);
+            }
             return false;
         }
 
