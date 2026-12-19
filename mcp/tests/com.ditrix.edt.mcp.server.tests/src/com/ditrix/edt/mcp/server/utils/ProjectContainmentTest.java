@@ -168,7 +168,17 @@ public class ProjectContainmentTest
         search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
         search.finish();
         assertEquals(search.getMatchesByFile().toString(), 0, search.getTotalMatches());
-        assertTrue("the skipped folders must be reported", search.getSkippedFiles() >= 2); //$NON-NLS-1$
+        assertEquals("both folders are counted as outside the project", 2, search.getOutsideProjectEntries()); //$NON-NLS-1$
+        assertEquals("no read failed", 0, search.getSkippedFiles()); //$NON-NLS-1$
+        assertFalse(search.isComplete());
+        for (String mode : new String[] { SearchResultFormatter.MODE_FULL, SearchResultFormatter.MODE_FILES,
+            SearchResultFormatter.MODE_COUNT })
+        {
+            String text = SearchResultFormatter.forCode().format(mode, OUTSIDE_TEXT, search, 100, 0);
+            assertTrue(text, text.contains("**Warning:** 2 folder(s) or file(s) were not searched: they lead " //$NON-NLS-1$
+                + "outside the project through a linked resource, a symbolic link or a junction.")); //$NON-NLS-1$
+            assertFalse(text, text.contains("could not be read")); //$NON-NLS-1$
+        }
     }
 
     private List<Path> listOutside() throws IOException

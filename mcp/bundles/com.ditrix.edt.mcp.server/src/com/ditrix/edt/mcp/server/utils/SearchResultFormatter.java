@@ -152,6 +152,7 @@ public final class SearchResultFormatter
         sb.append(" in **").append(search.getTotalMatchedFiles()).append("** files\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
         appendFileMaskWarning(sb, search, "\n"); //$NON-NLS-1$
+        appendOutsideProjectWarning(sb, search, "\n"); //$NON-NLS-1$
         if (search.getSkippedFiles() > 0)
         {
             sb.append(WARNING_PREFIX).append(search.getSkippedFiles())
@@ -175,6 +176,7 @@ public final class SearchResultFormatter
         sb.append("\n\n"); //$NON-NLS-1$
 
         appendFileMaskWarning(sb, search, "\n\n"); //$NON-NLS-1$
+        appendOutsideProjectWarning(sb, search, "\n\n"); //$NON-NLS-1$
         if (search.getSkippedFiles() > 0)
         {
             sb.append(WARNING_PREFIX).append(search.getSkippedFiles())
@@ -369,6 +371,7 @@ public final class SearchResultFormatter
         sb.append("\n"); //$NON-NLS-1$
 
         appendFileMaskWarning(sb, search, "\n"); //$NON-NLS-1$
+        appendOutsideProjectWarning(sb, search, "\n"); //$NON-NLS-1$
         if (search.getSkippedFiles() > 0)
         {
             sb.append(WARNING_PREFIX).append(search.getSkippedFiles())
@@ -386,6 +389,16 @@ public final class SearchResultFormatter
      * real path so the caller sees the shape the mask is matched against. Nothing when the mask
      * selected a file or none was given.
      */
+    private static void appendOutsideProjectWarning(StringBuilder sb, ResourceTextSearch search, String terminator)
+    {
+        if (search.getOutsideProjectEntries() > 0)
+        {
+            sb.append(WARNING_PREFIX).append(search.getOutsideProjectEntries())
+                .append(" folder(s) or file(s) were not searched: they lead outside the project through a linked ") //$NON-NLS-1$
+                .append("resource, a symbolic link or a junction.").append(terminator); //$NON-NLS-1$
+        }
+    }
+
     private static void appendFileMaskWarning(StringBuilder sb, ResourceTextSearch search, String terminator)
     {
         TextTemplateSearch templates = search.getTextTemplates();
