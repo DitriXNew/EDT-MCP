@@ -53,8 +53,8 @@ final class MetadataExtensionProperties
             if (kind != null)
             {
                 Rendered current = extInfo != null ? MetadataPropertyRead.renderCurrent(extInfo, feature, kind) : Rendered.ABSENT;
-                result.add(new PropertyInfo(feature.getName(), kind, current.text, current.identity,
-                    MetadataPropertyChoices.allowedValuesFor(extInfo, feature, kind), feature, true, current.failed, current.items));
+                result.add(new PropertyInfo(feature.getName(), kind, current,
+                    MetadataPropertyChoices.allowedValuesFor(extInfo, feature, kind), feature, true));
             }
         }
         return result;

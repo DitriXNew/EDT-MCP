@@ -102,20 +102,27 @@ public final class MetadataPropertyApplier
         return MetadataPropertyBatch.applyChanges(target, changes, tx, fqn);
     }
 
-    public static String validateAndPrepare(IProject project, MetadataScope scope, Configuration config,
-        Version version, MdObject target, List<JsonObject> properties, List<PreparedChange> changes,
-        MdNameNormalizer.Report normReport, boolean isExtensionProject)
+    /**
+     * What a property batch is validated against: the project (nullable, as in {@link PrepareContext}), the root
+     * an FQN resolves against ({@code null} for the configuration's own), the configuration and the runtime.
+     */
+    public record BatchContext(IProject project, MetadataScope scope, Configuration config, Version version)
     {
-        return validateAndPrepare(project, scope, config, version, target, properties, changes, normReport,
-            isExtensionProject, MetadataPropertyApplier::buildTypeDescription);
     }
 
-    public static String validateAndPrepare(IProject project, MetadataScope scope, Configuration config,
-        Version version, MdObject target, List<JsonObject> properties, List<PreparedChange> changes,
-        MdNameNormalizer.Report normReport, boolean isExtensionProject, TypeBuilder typeBuilder)
+    public static String validateAndPrepare(BatchContext context, MdObject target, List<JsonObject> properties,
+        List<PreparedChange> changes, MdNameNormalizer.Report normReport, boolean isExtensionProject)
     {
-        return MetadataPropertyBatch.validateAndPrepare(project, scope, config, version, target, properties,
-            changes, normReport, isExtensionProject, typeBuilder);
+        return validateAndPrepare(context, target, properties, changes, normReport, isExtensionProject,
+            MetadataPropertyApplier::buildTypeDescription);
+    }
+
+    public static String validateAndPrepare(BatchContext context, MdObject target, List<JsonObject> properties,
+        List<PreparedChange> changes, MdNameNormalizer.Report normReport, boolean isExtensionProject,
+        TypeBuilder typeBuilder)
+    {
+        return MetadataPropertyBatch.validateAndPrepare(context, target, properties, changes, normReport,
+            isExtensionProject, typeBuilder);
     }
 
     /**
@@ -135,8 +142,8 @@ public final class MetadataPropertyApplier
         MdObject prototype, List<JsonObject> properties, List<PreparedChange> changes,
         MdNameNormalizer.Report normReport, boolean isExtensionProject)
     {
-        return validateAndPrepare(project, scope,
-            config, version, prototype, properties, changes, normReport, isExtensionProject);
+        return validateAndPrepare(new BatchContext(project, scope, config, version), prototype, properties, changes,
+            normReport, isExtensionProject);
     }
 
     public static final String PROP_HANDLER = "handler";

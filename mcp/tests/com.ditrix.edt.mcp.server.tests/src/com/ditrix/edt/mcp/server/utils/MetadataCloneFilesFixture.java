@@ -70,7 +70,13 @@ public final class MetadataCloneFilesFixture
 
     public MetadataClonePlan preview()
     {
-        return MetadataClonePlan.capture(project, model, config, source, "Copy", List.of(), fs, false);
+        return MetadataClonePlan.capture(origin(), "Copy", List.of(), false);
+    }
+
+    /** The fixture's source catalog in its project, as a capture takes it. */
+    public MetadataClonePlan.Origin origin()
+    {
+        return new MetadataClonePlan.Origin(project, model, config, source, fs);
     }
 
     /** Reconstitutes a captured inventory to exercise marker policies with misleading physical extensions. */
@@ -80,8 +86,8 @@ public final class MetadataCloneFilesFixture
         var constructor = MetadataClonePlan.class.getDeclaredConstructors()[0];
         constructor.setAccessible(true);
         return (MetadataClonePlan)constructor.newInstance(plan.sourceFqn, plan.fingerprint, plan.incoming,
-            plan.referenceScanComplete, files, plan.topFqns, plan.folder, plan.sourceFile, plan.uuid,
-            plan.modelObjects, plan.kindWarnings);
+            plan.referenceScanComplete, new MetadataClonePlan.Footprint(files, plan.topFqns, plan.folder,
+                plan.sourceFile, plan.uuid, plan.modelObjects), plan.kindWarnings);
     }
 
     private static Catalog catalog(String name)

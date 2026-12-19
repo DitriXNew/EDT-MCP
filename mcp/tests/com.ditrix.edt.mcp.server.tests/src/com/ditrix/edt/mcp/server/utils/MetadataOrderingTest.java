@@ -26,7 +26,8 @@ public class MetadataOrderingTest
     private static List<String> order(List<String> names, String mode, List<String> items,
         String name, String direction, int positions, String before, String after)
     {
-        return MetadataOrdering.order(names, mode, items, name, direction, positions, before, after);
+        return MetadataOrdering.order(names, mode, items,
+            new MetadataOrdering.Move(name, direction, positions, before, after));
     }
 
     @Test

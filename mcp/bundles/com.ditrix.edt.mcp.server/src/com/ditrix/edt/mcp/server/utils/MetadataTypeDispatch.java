@@ -280,30 +280,16 @@ final class MetadataTypeDispatch
     static String addType(TypeDescription td, JsonObject item, String kind,
         IEObjectProvider provider, Configuration config, boolean isExtensionProject, TypeTarget typeTarget)
     {
-        return addType(td, item, kind, provider, config, MetadataScope.ofConfiguration(config),
-            isExtensionProject, typeTarget);
+        return addType(new TypeAppender(td, provider, config, MetadataScope.ofConfiguration(config),
+            isExtensionProject, typeTarget), item, kind);
     }
 
     /**
-     * Scope-aware test seam over {@link #appendType}: the failure's message, or {@code null} on success.
+     * Scope-aware test seam over {@link TypeAppender#append}: the failure's message, or {@code null} on success.
      */
-    static String addType(TypeDescription td, JsonObject item, String kind,
-        IEObjectProvider provider, Configuration config, MetadataScope scope,
-        boolean isExtensionProject, TypeTarget typeTarget)
+    static String addType(TypeAppender appender, JsonObject item, String kind)
     {
-        Result failure = appendType(td, item, kind, provider, config, scope, isExtensionProject,
-            typeTarget);
+        Result failure = appender.append(item, kind);
         return failure == null ? null : failure.error;
-    }
-
-    /**
-     * Appends the one type {@code item} names to {@code td}. Returns {@code null} on success, else the
-     * failure, classified as the caller's refusal or the platform's failure at the branch producing it.
-     */
-    static Result appendType(TypeDescription td, JsonObject item, String kind,
-        IEObjectProvider provider, Configuration config, MetadataScope scope,
-        boolean isExtensionProject, TypeTarget typeTarget)
-    {
-        return new TypeAppender(td, provider, config, scope, isExtensionProject, typeTarget).append(item, kind);
     }
 }

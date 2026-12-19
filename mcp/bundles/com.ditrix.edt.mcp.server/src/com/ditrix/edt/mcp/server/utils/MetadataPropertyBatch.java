@@ -6,16 +6,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
 import com._1c.g5.v8.bm.core.IBmTransaction;
-import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
-import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier.BatchContext;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier.PrepareContext;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier.PreparedChange;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier.TypeBuilder;
@@ -77,9 +75,9 @@ final class MetadataPropertyBatch
         return reset;
     }
 
-    static String validateAndPrepare(IProject project, MetadataScope scope, Configuration config,
-        Version version, MdObject target, List<JsonObject> properties, List<PreparedChange> changes,
-        MdNameNormalizer.Report normReport, boolean isExtensionProject, TypeBuilder typeBuilder)
+    static String validateAndPrepare(BatchContext context, MdObject target, List<JsonObject> properties,
+        List<PreparedChange> changes, MdNameNormalizer.Report normReport, boolean isExtensionProject,
+        TypeBuilder typeBuilder)
     {
         // A field list is judged on the object as it stands; a property in the same batch that changes
         // whether EDT offers a standard field the list names (a length, hierarchical, owners, ...) would
@@ -89,8 +87,8 @@ final class MetadataPropertyBatch
         {
             return batchErr;
         }
-        PrepareContext ctx = new PrepareContext(project, scope, config, version,
-            MetadataBatchValidation.declaredCodesAfterBatch(config, target, properties),
+        PrepareContext ctx = new PrepareContext(context.project(), context.scope(), context.config(),
+            context.version(), MetadataBatchValidation.declaredCodesAfterBatch(context.config(), target, properties),
             MetadataTypeBuilder.TypeTarget.METADATA, typeBuilder);
         for (JsonObject prop : properties)
         {

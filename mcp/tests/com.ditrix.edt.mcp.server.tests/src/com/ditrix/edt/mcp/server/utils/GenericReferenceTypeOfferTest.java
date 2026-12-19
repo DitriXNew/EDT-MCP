@@ -209,7 +209,8 @@ public class GenericReferenceTypeOfferTest
         Map<String, TypeItem> known = Map.of("DocumentRef", typeSet("DocumentRef")); //$NON-NLS-1$ //$NON-NLS-2$
         known.forEach((name, type) -> Mockito.doReturn(type).when(provider).createProxy(name));
         JsonObject prop = JsonParser.parseString(property).getAsJsonObject();
-        return MetadataPropertyApplier.validateAndPrepare(null, null, null, Version.V8_3_27, target, List.of(prop),
+        return MetadataPropertyApplier.validateAndPrepare(
+            new MetadataPropertyApplier.BatchContext(null, null, null, Version.V8_3_27), target, List.of(prop),
             changes, new MdNameNormalizer.Report(true), false,
             (spec, config, scope, version, extension, typeTarget) -> MetadataTypeBuilder.buildWithProvider(spec,
                 provider, config, scope, extension, typeTarget));

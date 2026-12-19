@@ -55,33 +55,52 @@ public final class MetadataCloneDestination
     private final Function<URI, EObject> resolve;
     private final Predicate<String> folderExists;
 
-    MetadataCloneDestination(String projectName, Configuration configuration, boolean extension, Configuration base,
-        String baseProjectName, String baseNamespace, String sourceNamespace, String sourceBaseNamespace,
-        String namespace, Function<URI, EObject> resolve, Predicate<String> folderExists)
+    MetadataCloneDestination(Projects projects, Configuration configuration, Configuration base,
+        Function<URI, EObject> resolve, Predicate<String> folderExists)
     {
-        this.projectName = projectName;
+        this.projectName = projects.projectName();
         this.configuration = configuration;
-        this.extension = extension;
+        this.extension = projects.extension();
         this.base = base;
-        this.baseProjectName = baseProjectName;
-        this.baseNamespace = baseNamespace;
-        this.sourceNamespace = sourceNamespace;
-        this.sourceBaseNamespace = sourceBaseNamespace;
-        this.namespace = namespace;
+        this.baseProjectName = projects.baseProjectName();
+        this.baseNamespace = projects.baseNamespace();
+        this.sourceNamespace = projects.sourceNamespace();
+        this.sourceBaseNamespace = projects.sourceBaseNamespace();
+        this.namespace = projects.namespace();
         this.resolve = resolve;
         this.folderExists = folderExists;
     }
 
     /**
-     * Reads the destination in {@code tx}, which may belong to any of the involved models.
+     * The projects of a cross-project clone, each by name and BM namespace: the destination, whether it is an
+     * extension and its base configuration, the source, and the source's base configuration.
      *
+     * @param projectName the destination project
+     * @param namespace the BM namespace of the destination project
+     * @param extension whether the destination is an extension project
+     * @param baseProjectName the project of the extension destination's base configuration
+     * @param baseNamespace the BM namespace of that base configuration
+     * @param sourceNamespace the BM namespace of the source project
      * @param sourceBaseNamespace the namespace of the base configuration of the source project when the source
      *     project is an extension and that base is known; {@code null} otherwise
+     */
+    public record Projects(String projectName, String namespace, boolean extension, String baseProjectName,
+        String baseNamespace, String sourceNamespace, String sourceBaseNamespace)
+    {
+        /** The same projects without the base namespace: a configuration destination has no base. */
+        private Projects withoutBase()
+        {
+            return new Projects(projectName, namespace, extension, baseProjectName, null, sourceNamespace,
+                sourceBaseNamespace);
+        }
+    }
+
+    /**
+     * Reads the destination in {@code tx}, which may belong to any of the involved models.
+     *
      * @param folderExists whether a project-relative folder exists in the destination project
      */
-    public static MetadataCloneDestination read(IBmTransaction tx, String projectName, String namespace,
-        boolean extension, String baseProjectName, String baseNamespace, String sourceNamespace,
-        String sourceBaseNamespace, Predicate<String> folderExists)
+    public static MetadataCloneDestination read(IBmTransaction tx, Projects projects, Predicate<String> folderExists)
     {
         Function<URI, EObject> resolve = uri -> {
             try
@@ -94,11 +113,12 @@ public final class MetadataCloneDestination
                 return null;
             }
         };
-        Configuration configuration = configuration(resolve, namespace, projectName);
-        Configuration base = extension ? configuration(resolve, baseNamespace, baseProjectName) : null;
-        return new MetadataCloneDestination(projectName, configuration, extension, base, baseProjectName,
-            extension ? baseNamespace : null, sourceNamespace, sourceBaseNamespace, namespace, resolve,
-            folderExists);
+        boolean extension = projects.extension();
+        Configuration configuration = configuration(resolve, projects.namespace(), projects.projectName());
+        Configuration base = extension ? configuration(resolve, projects.baseNamespace(), projects.baseProjectName())
+            : null;
+        return new MetadataCloneDestination(extension ? projects : projects.withoutBase(), configuration, base,
+            resolve, folderExists);
     }
 
     /**

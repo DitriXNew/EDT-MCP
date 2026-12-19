@@ -32,6 +32,7 @@ import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
+import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier.BatchContext;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier.PreparedChange;
 import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
 import com.ditrix.edt.mcp.server.utils.TemplateContentSupport;
@@ -97,8 +98,8 @@ final class PropertyModification
         // once so an unresolved 'type' reference can append the extension-adopt hint (issue #262).
         boolean isExtensionProject = ExtensionOriginUtils.isExtensionProject(ctx.project);
         List<PreparedChange> changes = new ArrayList<>();
-        String prepErr = validateAndPrepare(ctx.project, ctx.scope, config, version, target, properties, changes,
-            normReport, isExtensionProject, service::buildTypeDescription);
+        String prepErr = validateAndPrepare(new BatchContext(ctx.project, ctx.scope, config, version), target,
+            properties, changes, normReport, isExtensionProject, service::buildTypeDescription);
         if (prepErr != null)
         {
             return () -> prepErr;

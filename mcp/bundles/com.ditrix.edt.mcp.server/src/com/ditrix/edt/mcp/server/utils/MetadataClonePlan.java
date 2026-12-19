@@ -99,24 +99,47 @@ public final class MetadataClonePlan
     public final List<String> kindWarnings;
 
     private MetadataClonePlan(String sourceFqn, String fingerprint, JsonArray incoming,
-        boolean referenceScanComplete, Map<String, Resource> files, List<String> topFqns,
-        String folder, String sourceFile, String uuid, int modelObjects, List<String> kindWarnings)
+        boolean referenceScanComplete, Footprint footprint, List<String> kindWarnings)
     {
         this.sourceFqn = sourceFqn;
         this.fingerprint = fingerprint;
         this.incoming = incoming;
         this.referenceScanComplete = referenceScanComplete;
-        this.files = Collections.unmodifiableMap(new TreeMap<>(files));
-        this.topFqns = List.copyOf(topFqns);
-        this.folder = folder;
-        this.sourceFile = sourceFile;
-        this.uuid = uuid;
-        this.modelObjects = modelObjects;
+        this.files = Collections.unmodifiableMap(new TreeMap<>(footprint.files()));
+        this.topFqns = List.copyOf(footprint.topFqns());
+        this.folder = footprint.folder();
+        this.sourceFile = footprint.sourceFile();
+        this.uuid = footprint.uuid();
+        this.modelObjects = footprint.modelObjects();
         this.kindWarnings = List.copyOf(kindWarnings);
     }
 
     /** Raw-byte hash and content policy captured together; neither is inferred again by readers. */
     public record Resource(String hash, MetadataCloneContent content)
+    {
+    }
+
+    /** What the source occupies: its owned files, top objects, folder, metadata file, UUID and model size. */
+    record Footprint(Map<String, Resource> files, List<String> topFqns, String folder, String sourceFile,
+        String uuid, int modelObjects)
+    {
+    }
+
+    /**
+     * The source object and the project it lives in: its project, BM model, configuration and filesystem
+     * boundary. In a clone into another project all of them are the SOURCE project's.
+     */
+    public record Origin(IProject project, IBmModel model, Configuration config, MdObject source,
+        IProjectFileSystemSupport fs)
+    {
+    }
+
+    /**
+     * Where the clone goes: the destination's project kind, the other project of a cross-project clone or the
+     * base configuration of an extension, and the set and prefix policy that decide the final names.
+     */
+    private record Placement(boolean extensionProject, MetadataCloneDestination destination, Configuration base,
+        String baseProjectName, Set<String> setTops, PrefixRename rename)
     {
     }
 
@@ -590,107 +613,91 @@ public final class MetadataClonePlan
             + (generated ? "Pass a newName that is not a session parameter name." : "Choose another newName.");
     }
 
-    /** {@link #capture(IProject, IBmModel, Configuration, MdObject, String, List, IProjectFileSystemSupport,
-     * boolean, boolean)} in a configuration project. */
-    public static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
-        MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
+    /** {@link #capture(Origin, String, List, boolean, boolean)} in a configuration project. */
+    public static MetadataClonePlan capture(Origin origin, String newName, List<JsonObject> transfer,
         boolean scanReferences)
     {
-        return capture(project, model, config, source, newName, transfer, fs, scanReferences, false);
+        return capture(origin, newName, transfer, scanReferences, false);
     }
 
     /**
      * Source, disk bytes, destination names and selected owners are hashed in the same read.
      *
-     * @param extensionProject whether {@code config} belongs to an extension project: the clone name is then
-     *     checked against the extension's {@code namePrefix}
+     * @param extensionProject whether {@code origin.config()} belongs to an extension project: the clone name is
+     *     then checked against the extension's {@code namePrefix}
      */
-    public static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
-        MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
+    public static MetadataClonePlan capture(Origin origin, String newName, List<JsonObject> transfer,
         boolean scanReferences, boolean extensionProject)
     {
-        return capture(project, model, config, source, newName, transfer, fs, scanReferences, extensionProject, null,
-            null, null);
+        return capture(origin, newName, transfer, scanReferences, extensionProject, null, null);
     }
 
     /**
-     * {@link #capture(IProject, IBmModel, Configuration, MdObject, String, List, IProjectFileSystemSupport, boolean,
-     * boolean)} in an extension project whose base configuration is known, so that the name rules look at the base
-     * as well.
+     * {@link #capture(Origin, String, List, boolean, boolean)} in an extension project whose base configuration is
+     * known, so that the name rules look at the base as well.
      *
      * @param base the base configuration of the extension, {@code null} when it is not read
      * @param baseProjectName the project of {@code base}
      */
-    public static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
-        MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
+    public static MetadataClonePlan capture(Origin origin, String newName, List<JsonObject> transfer,
         boolean scanReferences, boolean extensionProject, Configuration base, String baseProjectName)
     {
-        return capture(project, model, config, source, newName, transfer, fs, scanReferences, extensionProject, null,
-            base, baseProjectName);
+        return capture(origin, newName, transfer, scanReferences,
+            new Placement(extensionProject, null, base, baseProjectName, Set.of(), PrefixRename.NONE));
     }
 
     /**
-     * A clone into another project: {@code config}, {@code project}, {@code model} and {@code fs} are the SOURCE
-     * project's; the destination decides the name, the folder, the prefix warning and the missing references, and
-     * its state joins the fingerprint. Incoming relations stay in the source project, so none is transferable.
+     * A clone into another project: every part of {@code origin} is the SOURCE project's; the destination decides
+     * the name, the folder, the prefix warning and the missing references, and its state joins the fingerprint.
+     * Incoming relations stay in the source project, so none is transferable.
      */
-    public static MetadataClonePlan captureInto(MetadataCloneDestination destination, IProject project,
-        IBmModel model, Configuration config, MdObject source, String newName, IProjectFileSystemSupport fs,
+    public static MetadataClonePlan captureInto(MetadataCloneDestination destination, Origin origin, String newName,
         boolean scanReferences)
     {
-        return captureInto(destination, project, model, config, source, newName, fs, scanReferences, Set.of());
+        return captureInto(destination, origin, newName, scanReferences, Set.of());
     }
 
     /**
-     * {@link #captureInto(MetadataCloneDestination, IProject, IBmModel, Configuration, MdObject, String,
-     * IProjectFileSystemSupport, boolean)} for a member of a set cloned together: references to the other objects of
-     * the set are not missing.
+     * {@link #captureInto(MetadataCloneDestination, Origin, String, boolean)} for a member of a set cloned together:
+     * references to the other objects of the set are not missing.
      *
      * @param setTops the top FQNs ({@code Kind.Name}, source names) of every object of the set
      */
-    public static MetadataClonePlan captureInto(MetadataCloneDestination destination, IProject project,
-        IBmModel model, Configuration config, MdObject source, String newName, IProjectFileSystemSupport fs,
+    public static MetadataClonePlan captureInto(MetadataCloneDestination destination, Origin origin, String newName,
         boolean scanReferences, Set<String> setTops)
     {
-        return captureInto(destination, project, model, config, source, newName, fs, scanReferences, setTops,
-            PrefixRename.NONE);
+        return captureInto(destination, origin, newName, scanReferences, setTops, PrefixRename.NONE);
     }
 
     /** The set's prefix policy determines every final member name checked against the destination. */
-    public static MetadataClonePlan captureInto(MetadataCloneDestination destination, IProject project,
-        IBmModel model, Configuration config, MdObject source, String newName, IProjectFileSystemSupport fs,
+    public static MetadataClonePlan captureInto(MetadataCloneDestination destination, Origin origin, String newName,
         boolean scanReferences, Set<String> setTops, PrefixRename rename)
     {
-        return capture(project, model, config, source, newName, List.of(), fs, scanReferences,
-            destination.extension, destination, null, null, setTops, rename);
+        return capture(origin, newName, List.of(), scanReferences,
+            new Placement(destination.extension, destination, null, null, setTops, rename));
     }
 
-    private static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
-        MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
-        boolean scanReferences, boolean extensionProject, MetadataCloneDestination destination,
-        Configuration base, String baseProjectName)
+    private static MetadataClonePlan capture(Origin origin, String newName, List<JsonObject> transfer,
+        boolean scanReferences, Placement placement)
     {
-        return capture(project, model, config, source, newName, transfer, fs, scanReferences, extensionProject,
-            destination, base, baseProjectName, Set.of(), PrefixRename.NONE);
-    }
-
-    private static MetadataClonePlan capture(IProject project, IBmModel model, Configuration config,
-        MdObject source, String newName, List<JsonObject> transfer, IProjectFileSystemSupport fs,
-        boolean scanReferences, boolean extensionProject, MetadataCloneDestination destination,
-        Configuration base, String baseProjectName, Set<String> setTops, PrefixRename rename)
-    {
+        IProject project = origin.project();
+        Configuration config = origin.config();
+        MdObject source = origin.source();
+        IProjectFileSystemSupport fs = origin.fs();
+        boolean extensionProject = placement.extensionProject();
+        MetadataCloneDestination destination = placement.destination();
         String fqn = source.eClass().getName() + "." + source.getName();
         // Final field names use the destination's compatibility mode even when no prefix matches.
         Configuration targetConfig = destination == null ? config : destination.configuration;
-        MetadataCloneNames.check(fqn, source, rename, targetConfig.getCompatibilityMode());
+        MetadataCloneNames.check(fqn, source, placement.rename(), targetConfig.getCompatibilityMode());
         List<String> missing = List.of();
         if (destination == null)
         {
-            checkName(config, source, newName, project.getName(), base, baseProjectName);
+            checkName(config, source, newName, project.getName(), placement.base(), placement.baseProjectName());
         }
         else
         {
-            missing = checkDestination(destination, source, newName, setTops, fqn);
+            missing = checkDestination(destination, source, newName, placement.setTops(), fqn);
         }
         Map<String, EObject> graph = graph(source);
         StringBuilder content = new StringBuilder(fqn).append('\n').append(newName).append('\n');
@@ -723,7 +730,8 @@ public final class MetadataClonePlan
         content.append(relations).append('\n');
         appendRoles(content, config);
         appendTransfers(content, config, relations, transfer);
-        boolean complete = scanReferences && scanIncoming(project, model, source, fqn, graph, rootFile, relations);
+        boolean complete = scanReferences
+            && scanIncoming(project, origin.model(), source, fqn, graph, rootFile, relations);
         if (!files.equals(ownedFileHashes(graph, fs, rootFile)))
         {
             throw new IllegalArgumentException("Source files changed while previewing '" + fqn
@@ -731,10 +739,10 @@ public final class MetadataClonePlan
         }
         JsonArray incoming = groupedRelations(relations);
         List<String> warnings = cloneWarnings(project, targetConfig, source, newName, extensionProject, destination);
-        return new MetadataClonePlan(fqn, content.toString(), incoming, complete, files, topFqns,
+        return new MetadataClonePlan(fqn, content.toString(), incoming, complete, new Footprint(files, topFqns,
             rootFile.getParent().getProjectRelativePath().toPortableString(),
             rootFile.getProjectRelativePath().toPortableString(), String.valueOf(source.getUuid()),
-            graph.size(), warnings);
+            graph.size()), warnings);
     }
 
     private static List<String> checkDestination(MetadataCloneDestination destination, MdObject source,

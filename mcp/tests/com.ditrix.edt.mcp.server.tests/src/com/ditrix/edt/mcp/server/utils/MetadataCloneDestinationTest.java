@@ -69,14 +69,12 @@ public class MetadataCloneDestinationTest
             for (PrefixRename rename : List.of(PrefixRename.NONE, new PrefixRename("Old_", "New_")))
             {
                 attribute.setName("LinkB");
-                MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
-                    fixture.source, "Copy", fixture.fs, false, Set.of(), rename);
+                MetadataClonePlan.captureInto(destination, fixture.origin(), "Copy", false, Set.of(), rename);
                 for (String reserved : List.of("Ref", "Ссылка", "rEf", "сСыЛкА"))
                 {
                     attribute.setName(reserved);
                     var failure = assertThrows(MetadataClonePlan.Refusal.class, () ->
-                        MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
-                            fixture.source, "Copy", fixture.fs, false, Set.of(), rename));
+                        MetadataClonePlan.captureInto(destination, fixture.origin(), "Copy", false, Set.of(), rename));
                     assertTrue(failure.getMessage(), failure.getMessage().contains(reserved));
                 }
             }
@@ -103,12 +101,10 @@ public class MetadataCloneDestinationTest
                 var destination = destination(target, false, null, uri -> null);
                 for (String newName : java.util.Arrays.asList(null, "Copy"))
                 {
-                    MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
-                        fixture.source, newName, fixture.fs, false);
+                    MetadataClonePlan.captureInto(destination, fixture.origin(), newName, false);
                     target.setCompatibilityMode(CompatibilityMode.VERSION8_33);
                     var failure = assertThrows(MetadataClonePlan.Refusal.class, () ->
-                        MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
-                            fixture.source, newName, fixture.fs, false));
+                        MetadataClonePlan.captureInto(destination, fixture.origin(), newName, false));
                     assertTrue(failure.getMessage(), failure.getMessage().contains(name));
                     target.setCompatibilityMode(CompatibilityMode.VERSION8_32);
                 }
@@ -448,10 +444,12 @@ public class MetadataCloneDestinationTest
         MetadataCloneDestination configuration = destination(target, false, null, uri -> null);
         assertFalse("A configuration inherits nothing", configuration.inheritsSource());
         assertNull(configuration.sourceNote("Src"));
-        assertFalse("A base namespace without an extension is not a base", new MetadataCloneDestination(DST, target,
-            false, null, null, SRC, SRC, null, DST, uri -> null, folder -> false).inheritsSource());
-        assertFalse("An extension whose base is unknown inherits nothing known", new MetadataCloneDestination(DST,
-            target, true, base, "Main", null, SRC, null, DST, uri -> null, folder -> false).inheritsSource());
+        assertFalse("A base namespace without an extension is not a base",
+            new MetadataCloneDestination(new MetadataCloneDestination.Projects(DST, DST, false, null, SRC, SRC, null),
+                target, null, uri -> null, folder -> false).inheritsSource());
+        assertFalse("An extension whose base is unknown inherits nothing known",
+            new MetadataCloneDestination(new MetadataCloneDestination.Projects(DST, DST, true, "Main", null, SRC, null),
+                target, base, uri -> null, folder -> false).inheritsSource());
     }
 
     /**
@@ -492,10 +490,10 @@ public class MetadataCloneDestinationTest
 
         // An extension of some other configuration, and a source that is not an extension at all.
         for (MetadataCloneDestination unrelated : List.of(
-            new MetadataCloneDestination(DST, target, false, null, null, null, SRC, "Other", DST, uri -> null,
-                folder -> false),
-            new MetadataCloneDestination(DST, target, true, base, "Main", BASE, SRC, "Other", DST, uri -> null,
-                folder -> false),
+            new MetadataCloneDestination(new MetadataCloneDestination.Projects(DST, DST, false, null, null, SRC,
+                "Other"), target, null, uri -> null, folder -> false),
+            new MetadataCloneDestination(new MetadataCloneDestination.Projects(DST, DST, true, "Main", BASE, SRC,
+                "Other"), target, base, uri -> null, folder -> false),
             destination(target, false, null, uri -> null), destination(target, true, base, uri -> null)))
         {
             assertFalse(unrelated.extendedTogetherWithSource());
@@ -519,27 +517,29 @@ public class MetadataCloneDestinationTest
         when(extensionProject.getName()).thenReturn("Ext");
         Configuration target = MdClassFactory.eINSTANCE.createConfiguration();
 
-        List<String> kept = MetadataClonePlan.captureInto(baseOfTheSource(target), extensionProject,
-            mock(IBmModel.class), sourceConfig, option, null, fs, false).kindWarnings;
+        List<String> kept = MetadataClonePlan.captureInto(baseOfTheSource(target),
+            new MetadataClonePlan.Origin(extensionProject, mock(IBmModel.class), sourceConfig, option, fs), null,
+            false).kindWarnings;
         assertEquals(String.valueOf(kept), 2, kept.size());
         assertEquals(MetadataClonePlan.kindWarningsFor(option).get(0) + " The source stays in 'Ext', an extension of "
             + "'Dst', so the configuration extended by it has both.", kept.get(0));
         assertTrue(kept.get(1), kept.get(1).startsWith("FunctionalOption.ext_Premium keeps the name of its source, "
             + "an own object of 'Ext', an extension of 'Dst'"));
 
-        List<String> renamed = MetadataClonePlan.captureInto(baseOfTheSource(target), extensionProject,
-            mock(IBmModel.class), sourceConfig, option, "Premium", fs, false).kindWarnings;
+        List<String> renamed = MetadataClonePlan.captureInto(baseOfTheSource(target),
+            new MetadataClonePlan.Origin(extensionProject, mock(IBmModel.class), sourceConfig, option, fs), "Premium",
+            false).kindWarnings;
         assertEquals("A new name leaves the side-by-side consequence only", List.of(kept.get(0)), renamed);
 
         // A kind without a side-by-side consequence still repeats the name, and only when it is kept.
         MetadataCloneFilesFixture fixture = new MetadataCloneFilesFixture();
         when(fixture.project.getName()).thenReturn("Ext");
-        List<String> catalog = MetadataClonePlan.captureInto(baseOfTheSource(target), fixture.project, fixture.model,
-            fixture.config, fixture.source, null, fixture.fs, false).kindWarnings;
+        List<String> catalog = MetadataClonePlan.captureInto(baseOfTheSource(target), fixture.origin(), null,
+            false).kindWarnings;
         assertEquals(String.valueOf(catalog), 1, catalog.size());
         assertTrue(catalog.get(0), catalog.get(0).startsWith("Catalog.Source keeps the name of its source"));
-        assertEquals(List.of(), MetadataClonePlan.captureInto(baseOfTheSource(target), fixture.project,
-            fixture.model, fixture.config, fixture.source, "Copy", fixture.fs, false).kindWarnings);
+        assertEquals(List.of(), MetadataClonePlan.captureInto(baseOfTheSource(target), fixture.origin(), "Copy",
+            false).kindWarnings);
     }
 
     /** The destination read in a transaction knows its base by namespace, which is how it knows the source. */
@@ -554,31 +554,31 @@ public class MetadataCloneDestinationTest
         when(tx.getObjectByUri(top(SRC, "Configuration"))).thenReturn((com._1c.g5.v8.bm.core.IBmObject)main);
         when(tx.getObjectByUri(top(BASE, "Configuration"))).thenReturn((com._1c.g5.v8.bm.core.IBmObject)third);
 
-        MetadataCloneDestination fromBase = MetadataCloneDestination.read(tx, DST, DST, true, "Main", SRC, SRC,
-            null, folder -> false);
+        MetadataCloneDestination fromBase = MetadataCloneDestination.read(tx, new MetadataCloneDestination.Projects(DST,
+            DST, true, "Main", SRC, SRC, null), folder -> false);
         assertSame(target, fromBase.configuration);
         assertSame(main, fromBase.base);
         assertTrue("The extension's base is the source project", fromBase.inheritsSource());
         assertFalse(fromBase.extendedTogetherWithSource());
-        MetadataCloneDestination foreign = MetadataCloneDestination.read(tx, DST, DST, true, "Third", BASE, SRC,
-            null, folder -> false);
+        MetadataCloneDestination foreign = MetadataCloneDestination.read(tx, new MetadataCloneDestination.Projects(DST,
+            DST, true, "Third", BASE, SRC, null), folder -> false);
         assertSame(third, foreign.base);
         assertFalse("The extension's base is a third project", foreign.inheritsSource());
         assertFalse(foreign.extendedTogetherWithSource());
-        MetadataCloneDestination configuration = MetadataCloneDestination.read(tx, DST, DST, false, null, SRC, SRC,
-            null, folder -> false);
+        MetadataCloneDestination configuration = MetadataCloneDestination.read(tx,
+            new MetadataCloneDestination.Projects(DST, DST, false, null, SRC, SRC, null), folder -> false);
         assertNull(configuration.base);
         assertFalse("A configuration destination has no base, whatever namespace is passed",
             configuration.inheritsSource());
         assertFalse(configuration.extendedTogetherWithSource());
 
         // The source project is an extension: of the destination configuration, or of the destination's base.
-        MetadataCloneDestination intoBase = MetadataCloneDestination.read(tx, DST, DST, false, null, null, SRC, DST,
-            folder -> false);
+        MetadataCloneDestination intoBase = MetadataCloneDestination.read(tx, new MetadataCloneDestination.Projects(DST,
+            DST, false, null, null, SRC, DST), folder -> false);
         assertTrue("The source extension extends the destination", intoBase.extendedTogetherWithSource());
         assertFalse(intoBase.inheritsSource());
-        MetadataCloneDestination sibling = MetadataCloneDestination.read(tx, DST, DST, true, "Third", BASE, SRC,
-            BASE, folder -> false);
+        MetadataCloneDestination sibling = MetadataCloneDestination.read(tx, new MetadataCloneDestination.Projects(DST,
+            DST, true, "Third", BASE, SRC, BASE), folder -> false);
         assertTrue("Both extensions extend the third project", sibling.extendedTogetherWithSource());
         assertFalse(sibling.inheritsSource());
     }
@@ -615,7 +615,8 @@ public class MetadataCloneDestinationTest
             String name = "ext_" + source.getName();
             // The base of the destination extension is the source project.
             List<String> inherited = MetadataClonePlan.captureInto(extensionOfTheSource(target, sourceConfig),
-                mock(IProject.class), mock(IBmModel.class), sourceConfig, source, name, fs, false).kindWarnings;
+                new MetadataClonePlan.Origin(mock(IProject.class), mock(IBmModel.class), sourceConfig, source, fs),
+                name, false).kindWarnings;
             assertEquals(String.valueOf(inherited), 1, inherited.size());
             assertTrue(inherited.get(0), inherited.get(0).contains(consequence));
             assertTrue(inherited.get(0), inherited.get(0).endsWith("The source stays in 'Main', the base "
@@ -625,10 +626,12 @@ public class MetadataCloneDestinationTest
 
             // An extension of a third project, and a configuration: the source is not there.
             assertEquals(List.of(), MetadataClonePlan.captureInto(destination(target, true,
-                MdClassFactory.eINSTANCE.createConfiguration(), uri -> null), mock(IProject.class),
-                mock(IBmModel.class), sourceConfig, source, name, fs, false).kindWarnings);
+                MdClassFactory.eINSTANCE.createConfiguration(), uri -> null),
+                new MetadataClonePlan.Origin(mock(IProject.class), mock(IBmModel.class), sourceConfig, source, fs),
+                name, false).kindWarnings);
             assertEquals(List.of(), MetadataClonePlan.captureInto(destination(target, false, null, uri -> null),
-                mock(IProject.class), mock(IBmModel.class), sourceConfig, source, name, fs, false).kindWarnings);
+                new MetadataClonePlan.Origin(mock(IProject.class), mock(IBmModel.class), sourceConfig, source, fs),
+                name, false).kindWarnings);
         }
     }
 
@@ -715,11 +718,11 @@ public class MetadataCloneDestinationTest
             resolver(Set.of(top(SRC, "Catalog.Peer").toString(), top(SRC, "Catalog.Gone").toString())));
         MetadataCloneDestination.MissingReferences refused = assertThrows(
             MetadataCloneDestination.MissingReferences.class, () -> MetadataClonePlan.captureInto(destination,
-                fixture.project, fixture.model, fixture.config, fixture.source, "Copy", fixture.fs, false,
+                fixture.origin(), "Copy", false,
                 Set.of("Catalog.Peer")));
         assertEquals(List.of("Catalog.Gone"), refused.references);
-        MetadataClonePlan plan = MetadataClonePlan.captureInto(destination, fixture.project, fixture.model,
-            fixture.config, fixture.source, "Copy", fixture.fs, false, Set.of("Catalog.Peer", "Catalog.Gone"));
+        MetadataClonePlan plan = MetadataClonePlan.captureInto(destination, fixture.origin(), "Copy", false,
+            Set.of("Catalog.Peer", "Catalog.Gone"));
         assertNotNull(plan.fingerprint);
     }
 
@@ -732,8 +735,7 @@ public class MetadataCloneDestinationTest
             resolver(Set.of(top(SRC, "Catalog.Gone").toString())));
         try
         {
-            MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config, fixture.source,
-                "Copy", fixture.fs, false);
+            MetadataClonePlan.captureInto(destination, fixture.origin(), "Copy", false);
             fail("A reference the destination lacks must refuse the preview");
         }
         catch (MetadataCloneDestination.MissingReferences expected)
@@ -755,8 +757,9 @@ public class MetadataCloneDestinationTest
         assertNotEquals("The destination joins the fingerprint", sameProject, into);
         assertEquals("The same-project capture is unchanged", sameProject, fixture.preview().fingerprint);
 
-        assertNotEquals("Another destination project", into, capture(fixture, new MetadataCloneDestination("Other",
-            target, false, null, null, null, SRC, null, DST, uri -> null, folder -> false)));
+        assertNotEquals("Another destination project", into, capture(fixture,
+            new MetadataCloneDestination(new MetadataCloneDestination.Projects("Other", DST, false, null, null, SRC,
+                null), target, null, uri -> null, folder -> false)));
         Configuration base = MdClassFactory.eINSTANCE.createConfiguration();
         String asExtension = capture(fixture, destination(target, true, base, uri -> null));
         assertNotEquals("The destination kind", into, asExtension);
@@ -785,19 +788,17 @@ public class MetadataCloneDestinationTest
         Configuration target = MdClassFactory.eINSTANCE.createConfiguration();
         target.setNamePrefix("ext_");
         MetadataClonePlan into = MetadataClonePlan.captureInto(destination(target, true,
-            MdClassFactory.eINSTANCE.createConfiguration(), uri -> null), fixture.project, fixture.model, fixture.config,
-            fixture.source, "Copy", fixture.fs, false);
+            MdClassFactory.eINSTANCE.createConfiguration(), uri -> null), fixture.origin(), "Copy", false);
         assertEquals("The owner lives in the source project", "reportedOnly", support(into));
         assertEquals(1, into.kindWarnings.size());
         assertTrue(into.kindWarnings.get(0), into.kindWarnings.get(0).contains("namePrefix 'ext_'"));
 
         List<String> asked = new ArrayList<>();
-        MetadataCloneDestination occupied = new MetadataCloneDestination(DST, target, false, null, null, null, SRC,
-            null, DST, uri -> null, folder -> asked.add(folder));
+        MetadataCloneDestination occupied = new MetadataCloneDestination(new MetadataCloneDestination.Projects(DST, DST,
+            false, null, null, SRC, null), target, null, uri -> null, folder -> asked.add(folder));
         try
         {
-            MetadataClonePlan.captureInto(occupied, fixture.project, fixture.model, fixture.config, fixture.source,
-                "Copy", fixture.fs, false);
+            MetadataClonePlan.captureInto(occupied, fixture.origin(), "Copy", false);
             fail("An existing destination folder must refuse");
         }
         catch (IllegalArgumentException expected)
@@ -822,37 +823,37 @@ public class MetadataCloneDestinationTest
 
     private static String capture(MetadataCloneFilesFixture fixture, MetadataCloneDestination destination)
     {
-        return MetadataClonePlan.captureInto(destination, fixture.project, fixture.model, fixture.config,
-            fixture.source, "Copy", fixture.fs, false).fingerprint;
+        return MetadataClonePlan.captureInto(destination, fixture.origin(), "Copy", false).fingerprint;
     }
 
     /** A destination whose base configuration, if any, is a third project: the source is foreign to it. */
     private static MetadataCloneDestination destination(Configuration target, boolean extension, Configuration base,
         Function<URI, EObject> resolve)
     {
-        return new MetadataCloneDestination(DST, target, extension, base, base == null ? null : "Base",
-            base == null ? null : BASE, SRC, null, DST, resolve, folder -> false);
+        return new MetadataCloneDestination(new MetadataCloneDestination.Projects(DST, DST, extension,
+            base == null ? null : "Base", base == null ? null : BASE, SRC, null), target, base, resolve,
+            folder -> false);
     }
 
     /** An extension destination whose base configuration is the source project. */
     private static MetadataCloneDestination extensionOfTheSource(Configuration target, Configuration base)
     {
-        return new MetadataCloneDestination(DST, target, true, base, "Main", SRC, SRC, null, DST, uri -> null,
-            folder -> false);
+        return new MetadataCloneDestination(new MetadataCloneDestination.Projects(DST, DST, true, "Main", SRC, SRC,
+            null), target, base, uri -> null, folder -> false);
     }
 
     /** A configuration destination that the source project, an extension, extends. */
     private static MetadataCloneDestination baseOfTheSource(Configuration target)
     {
-        return new MetadataCloneDestination(DST, target, false, null, null, null, SRC, DST, DST, uri -> null,
-            folder -> false);
+        return new MetadataCloneDestination(new MetadataCloneDestination.Projects(DST, DST, false, null, null, SRC,
+            DST), target, null, uri -> null, folder -> false);
     }
 
     /** An extension destination of the configuration that the source project, another extension, extends too. */
     private static MetadataCloneDestination siblingOfTheSource(Configuration target, Configuration base)
     {
-        return new MetadataCloneDestination(DST, target, true, base, "Main", BASE, SRC, BASE, DST, uri -> null,
-            folder -> false);
+        return new MetadataCloneDestination(new MetadataCloneDestination.Projects(DST, DST, true, "Main", BASE, SRC,
+            BASE), target, base, uri -> null, folder -> false);
     }
 
     /** The filesystem boundary of a source that is one metadata file. */

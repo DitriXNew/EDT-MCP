@@ -50,13 +50,12 @@ public class MetadataClonePlanTest
             for (String newName : java.util.Arrays.asList(null, "Copy"))
             {
                 attribute.setName("LinkB");
-                MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config, fixture.source,
-                    newName, List.of(), fixture.fs, false);
+                MetadataClonePlan.capture(fixture.origin(), newName, List.of(), false);
                 for (String reserved : List.of("Ref", "Ссылка", "rEf", "сСыЛкА"))
                 {
                     attribute.setName(reserved);
                     var failure = assertThrows(MetadataClonePlan.Refusal.class, () -> MetadataClonePlan.capture(
-                        fixture.project, fixture.model, fixture.config, fixture.source, newName, List.of(), fixture.fs, false));
+                        fixture.origin(), newName, List.of(), false));
                     assertTrue(failure.getMessage(), failure.getMessage().contains(reserved));
                 }
             }
@@ -74,7 +73,7 @@ public class MetadataClonePlanTest
         for (String newName : java.util.Arrays.asList(null, "Copy"))
         {
             var failure = assertThrows(MetadataClonePlan.Refusal.class, () -> MetadataClonePlan.capture(
-                fixture.project, fixture.model, fixture.config, fixture.source, newName, List.of(), fixture.fs, false));
+                fixture.origin(), newName, List.of(), false));
             assertTrue(failure.getMessage(), failure.getMessage().contains("Code"));
         }
         verify(fixture.fs, never()).getFile(fixture.source);
@@ -446,8 +445,7 @@ public class MetadataClonePlanTest
         {
             try
             {
-                MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config, fixture.source, newName,
-                    List.of(), fixture.fs, false, true, base, "Main");
+                MetadataClonePlan.capture(fixture.origin(), newName, List.of(), false, true, base, "Main");
                 fail("The base configuration has a catalog of that name: " + newName);
             }
             catch (MetadataClonePlan.Refusal expected)
@@ -458,10 +456,10 @@ public class MetadataClonePlanTest
             }
         }
         verifyZeroInteractions(fixture.fs);
-        assertNotNull("A name the base does not use passes", MetadataClonePlan.capture(fixture.project,
-            fixture.model, fixture.config, fixture.source, "Copy", List.of(), fixture.fs, false, true, base, "Main"));
+        assertNotNull("A name the base does not use passes", MetadataClonePlan.capture(fixture.origin(), "Copy",
+            List.of(), false, true, base, "Main"));
         assertNotNull("Without a base (a configuration project) the name is free", MetadataClonePlan.capture(
-            fixture.project, fixture.model, fixture.config, fixture.source, "BaseOnly", List.of(), fixture.fs, false));
+            fixture.origin(), "BaseOnly", List.of(), false));
     }
 
     private static String baseRefusal(Configuration extension, MdObject source, String newName, Configuration base)
@@ -558,8 +556,7 @@ public class MetadataClonePlanTest
         when(fixture.sourceFile.getParent().getParent().getFolder(new Path("Source1"))).thenReturn(occupied);
         try
         {
-            MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config, fixture.source, null, List.of(),
-                fixture.fs, false);
+            MetadataClonePlan.capture(fixture.origin(), null, List.of(), false);
             fail("EDT would name the clone Source1, whose folder exists");
         }
         catch (IllegalArgumentException expected)
@@ -567,8 +564,8 @@ public class MetadataClonePlanTest
             assertTrue(expected.getMessage(), expected.getMessage().contains("EDT's automatic name 'Source1'"));
             assertTrue(expected.getMessage(), expected.getMessage().contains("choose an unused newName"));
         }
-        assertNotNull("An explicit free name is not affected", MetadataClonePlan.capture(fixture.project,
-            fixture.model, fixture.config, fixture.source, "Copy", List.of(), fixture.fs, false));
+        assertNotNull("An explicit free name is not affected", MetadataClonePlan.capture(fixture.origin(), "Copy",
+            List.of(), false));
     }
 
     @Test
@@ -731,12 +728,12 @@ public class MetadataClonePlanTest
             ((IResourceVisitor)call.getArgument(0)).visit(notes);
             return null;
         }).when(folder).accept(org.mockito.ArgumentMatchers.any(IResourceVisitor.class));
-        java.util.function.Function<String, String> hash = name -> MetadataClonePlan.capture(project, model,
-            config, source, name, List.of(), fs, false).hash();
+        MetadataClonePlan.Origin origin = new MetadataClonePlan.Origin(project, model, config, source, fs);
+        java.util.function.Function<String, String> hash = name -> MetadataClonePlan.capture(origin, name,
+            List.of(), false).hash();
         assertEquals("Unowned notes must not become required native-copy resources", 1,
-            MetadataClonePlan.capture(project, model, config, source, "Requested", List.of(), fs, false).files.size());
-        MetadataClonePlan incoming = MetadataClonePlan.capture(project, model, config, source,
-            "Requested", List.of(), fs, false);
+            MetadataClonePlan.capture(origin, "Requested", List.of(), false).files.size());
+        MetadataClonePlan incoming = MetadataClonePlan.capture(origin, "Requested", List.of(), false);
         assertEquals("roleRights", incoming.incoming.get(0).getAsJsonObject().get("kind").getAsString());
         assertEquals("subsystem", incoming.incoming.get(1).getAsJsonObject().get("kind").getAsString());
         String initial = hash.apply("Requested");
