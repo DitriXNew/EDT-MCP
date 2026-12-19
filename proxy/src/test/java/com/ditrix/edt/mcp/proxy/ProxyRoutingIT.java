@@ -294,16 +294,16 @@ public class ProxyRoutingIT
         McpTestClient optedOut = new McpTestClient(proxy.port());
         optedOut.handshake(McpTestClient.structuredContentOptOut());
 
-        assertTrue("a default client keeps the backend's outputSchema", //$NON-NLS-1$
-            echoPortDescriptor(client.listTools()).has("outputSchema")); //$NON-NLS-1$
+        assertEquals("a default client keeps the backend's outputSchema", ECHO_PORT_OUTPUT_SCHEMA, //$NON-NLS-1$
+            echoPortDescriptor(client.listTools()).get("outputSchema")); //$NON-NLS-1$
         assertOutputSchemaDropped("live", optedOut.listTools()); //$NON-NLS-1$
 
         // The same from the cache: no backend left to ask.
         backendA.stop();
         backendB.stop();
         assertOutputSchemaDropped("cached", optedOut.listTools()); //$NON-NLS-1$
-        assertTrue("the cached list keeps the schema for a default client", //$NON-NLS-1$
-            echoPortDescriptor(client.listTools()).has("outputSchema")); //$NON-NLS-1$
+        assertEquals("the cached list keeps the schema for a default client", ECHO_PORT_OUTPUT_SCHEMA, //$NON-NLS-1$
+            echoPortDescriptor(client.listTools()).get("outputSchema")); //$NON-NLS-1$
     }
 
     /**
@@ -330,6 +330,9 @@ public class ProxyRoutingIT
         JsonObject answer = new McpTestClient(proxy.port()).request("initialize", params); //$NON-NLS-1$
         return answer.getAsJsonObject("result").get("protocolVersion").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
     }
+
+    /** The {@code outputSchema} {@link FakeBackend} declares for {@code echo_port}. */
+    private static final JsonElement ECHO_PORT_OUTPUT_SCHEMA = JsonParser.parseString("{\"type\":\"object\"}"); //$NON-NLS-1$
 
     private static void assertOutputSchemaDropped(String which, JsonObject toolsList)
     {
