@@ -158,17 +158,39 @@ public class MetadataReferenceServiceAdoptedCopyTest
         doReturn(linked).when(tx).getObjectById(42L);
         CommonModule sameName = module("bm://" + BASE + "/CommonModule.CalcRenamed"); //$NON-NLS-1$ //$NON-NLS-2$
         doReturn(sameName).when(tx).getObjectByUri(any());
+        // EDT's adopter reads the copy: the mock rejects a call outside a read of the copy's own model.
+        boolean[] inCopyRead = { false };
+        IBmModel copyModel = model();
+        doAnswer(invocation -> {
+            inCopyRead[0] = true;
+            try
+            {
+                return ((IBmTask<?>)invocation.getArgument(0)).execute(mock(IBmTransaction.class), null);
+            }
+            finally
+            {
+                inCopyRead[0] = false;
+            }
+        }).when(copyModel).executeReadonlyTask(any());
         IModelObjectAdopter adopter = mock(IModelObjectAdopter.class);
-        doReturn(source).when(adopter).getSource(copy);
+        doAnswer(invocation -> {
+            if (!inCopyRead[0] || !inBaseRead[0])
+            {
+                throw new IllegalStateException("getSource outside the copy's or the base's read"); //$NON-NLS-1$
+            }
+            return source;
+        }).when(adopter).getSource(copy);
         List<Object> passes = new ArrayList<>();
 
-        MetadataReferenceService.searchBaseOfAdoptedCopy(project(BASE), baseModel, adopter, copy,
-            (base, target) -> passes.add(inBaseRead[0] ? target : "outside the base read")); //$NON-NLS-1$
+        MetadataReferenceService.searchBaseOfAdoptedCopy(copyModel, project(BASE), baseModel, adopter, copy,
+            (base, target) -> passes.add(inBaseRead[0] && inCopyRead[0] ? target : "outside the reads")); //$NON-NLS-1$
 
-        assertEquals("one pass, on the linked base object, inside the base model's read", List.of(linked), passes); //$NON-NLS-1$
+        assertEquals("one pass, on the linked base object, inside the copy's and the base model's reads", //$NON-NLS-1$
+            List.of(linked), passes);
 
         passes.clear();
         doReturn(null).when(adopter).getSource(copy);
+        assertTrue(passes.isEmpty());
         MetadataReferenceService.searchBaseOfAdoptedCopy(project(BASE), baseModel, adopter, copy,
             (base, target) -> passes.add(String.valueOf(target)));
         assertEquals("no link: one pass without a target, which reports the scan incomplete", //$NON-NLS-1$

@@ -127,9 +127,9 @@ public class MetadataReferenceService
             bmModel.executeReadonlyTask(collector, true);
             if (baseModel != null)
             {
-                // A separate read, after the extension's: the base object's callers live in the base scope.
-                searchBaseOfAdoptedCopy(baseProject, baseModel, ExtensionServices.modelObjectAdopter(), targetObject,
-                    collector::collectBslReferencesFromBase);
+                // After the extension's collection: the base object's callers live in the base scope.
+                searchBaseOfAdoptedCopy(bmModel, baseProject, baseModel, ExtensionServices.modelObjectAdopter(),
+                    targetObject, collector::collectBslReferencesFromBase);
             }
         }
         catch (Exception e)
@@ -256,6 +256,20 @@ public class MetadataReferenceService
             return new ResolvedTarget(target,
                 new ReferenceCollector(project, model, (IBmObject)target, bound.limit(), bound, config),
                 adoptedCopyBase(project, target));
+        });
+    }
+
+    /**
+     * {@link #searchBaseOfAdoptedCopy(IProject, IBmModel, IModelObjectAdopter, MdObject, BiConsumer)} inside a read
+     * of the copy's own model: EDT's adopter reads the copy. The base read nests inside it, the order the adopted
+     * property router's base recheck uses.
+     */
+    static void searchBaseOfAdoptedCopy(IBmModel copyModel, IProject baseProject, IBmModel baseModel,
+        IModelObjectAdopter adopter, MdObject adopted, BiConsumer<IProject, IBmObject> pass)
+    {
+        BmTransactions.read(copyModel, "Read the base of an adopted copy", (tx, monitor) -> { //$NON-NLS-1$
+            searchBaseOfAdoptedCopy(baseProject, baseModel, adopter, adopted, pass);
+            return null;
         });
     }
 
