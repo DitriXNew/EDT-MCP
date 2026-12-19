@@ -181,7 +181,7 @@ public class AuthenticationIT
     {
         connect();
         JsonObject args = projectArgs("Shared");
-        args.addProperty(WorkspaceRouting.WORKSPACE_PATH, "/work/second");
+        args.addProperty(WorkspaceRouting.WORKSPACE, "/work/second");
         assertPort(second.getPort(), client.callTool(FakeBackend.TOOL_ECHO_PORT, args));
         int initializations = second.getInitializeCount();
         second.stop();
@@ -272,7 +272,7 @@ public class AuthenticationIT
         assertEquals(diagnostic, payload.getAsJsonArray("warnings").get(0).getAsString());
         assertNoSecrets(payload.toString());
         assertFalse(payload.toString().contains("incorrect-edt-key"));
-        arguments.addProperty(WorkspaceRouting.WORKSPACE_PATH, "/work/first");
+        arguments.addProperty(WorkspaceRouting.WORKSPACE, "/work/first");
         JsonObject scoped = structuredContent(client.callTool(ProjectRouter.TOOL_LIST_PROJECTS, arguments));
         assertEquals(2, scoped.getAsJsonArray("projects").size());
         assertFalse("An excluded backend must not warn about a scoped result", scoped.has("warnings"));
@@ -599,7 +599,7 @@ public class AuthenticationIT
     {
         FakeBackend backend = new FakeBackend(port, project, "Shared"); //$NON-NLS-1$
         backend.setAuthToken(token);
-        backend.setWorkspacePath(workspace);
+        backend.setWorkspace(workspace);
         return backend;
     }
 }

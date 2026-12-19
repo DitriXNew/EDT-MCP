@@ -1268,7 +1268,7 @@ public final class McpProxyHandler implements HttpHandler
                 // the format the client asked for: the human table by default, the machine payload only on request.
                 handleFanOut(exchange, requestId, ProjectListing.asksForJson(WorkspaceRouting.arguments(requestJson)),
                     delivery, route.backend,
-                    WorkspaceRouting.workspacePath(WorkspaceRouting.arguments(requestJson)), local);
+                    WorkspaceRouting.workspace(WorkspaceRouting.arguments(requestJson)), local);
                 break;
             case PROXY_SELF:
                 handleProxySelf(exchange, requestJson, requestId, delivery, local);
@@ -1398,7 +1398,7 @@ public final class McpProxyHandler implements HttpHandler
      * {@code tools/call}, a plain JSON-RPC error otherwise. Once the relay has begun to write there is one answer
      * and it is under way: nothing replaces it, whichever side fails ({@link #relayLargeResponse}).
      */
-    private void forwardToBackend(HttpExchange exchange, Backend backend, String rawBody, String workspacePath,
+    private void forwardToBackend(HttpExchange exchange, Backend backend, String rawBody, String workspace,
         boolean isToolCall, Object requestId, Delivery delivery, ForwardedCalls.Call call, String client,
         Semaphore bytes) throws IOException
     {
@@ -1407,7 +1407,7 @@ public final class McpProxyHandler implements HttpHandler
         {
             String clientAccept = exchange.getRequestHeaders().getFirst(McpWire.HEADER_ACCEPT);
             DeliveryMode mode = delivery.mode();
-            response = backend.forward(rawBody, clientAccept, workspacePath, call,
+            response = backend.forward(rawBody, clientAccept, workspace, call,
                 client == null ? null : new Backend.Client(client, () -> sessions.isValid(client, mode), mode));
         }
         catch (Backend.AuthenticationException e)
@@ -1704,7 +1704,7 @@ public final class McpProxyHandler implements HttpHandler
     {
         // The call was registered by handleRouted and handed to this backend there; EdtCall closes it.
         forwardToBackend(exchange, backend, WorkspaceRouting.backendRequest(rawBody, requestJson),
-            WorkspaceRouting.workspacePath(WorkspaceRouting.arguments(requestJson)), true, requestId,
+            WorkspaceRouting.workspace(WorkspaceRouting.arguments(requestJson)), true, requestId,
             delivery, call, sessionId(exchange), bytes);
     }
 
@@ -1771,7 +1771,7 @@ public final class McpProxyHandler implements HttpHandler
     }
 
     /**
-     * Calls {@code list_projects} on every live backend - or on the one a {@code workspacePath} selected - and
+     * Calls {@code list_projects} on every live backend - or on the one a {@code workspace} selected - and
      * merges the results via {@link FanOut#mergeListings}. A backend whose projects the answer lacks - it did not
      * answer, its list was cut, its plugin has no machine list, it refused the proxy's credentials - contributes
      * none and is named in a warning with its reason; one that did not answer its last listing is given the short
@@ -1782,7 +1782,7 @@ public final class McpProxyHandler implements HttpHandler
      * itself, so the backends never saw the capability and the gate has to be applied here.
      */
     private void handleFanOut(HttpExchange exchange, Object requestId, boolean jsonFormat,
-        Delivery delivery, Backend only, String workspacePath, ForwardedCalls.Call local)
+        Delivery delivery, Backend only, String workspace, ForwardedCalls.Call local)
         throws IOException
     {
         List<BackendRegistry.BackendView> views = registry.backendViews();
@@ -1811,7 +1811,7 @@ public final class McpProxyHandler implements HttpHandler
                 // plugin ignores the parameter answers without structuredContent and contributes
                 // nothing - the registry reports it as an unsupported plugin version.
                 ProjectListing listing =
-                    backend.listProjects(silent ? registry.discoveryTimeoutSeconds : -1, workspacePath);
+                    backend.listProjects(silent ? registry.discoveryTimeoutSeconds : -1, workspace);
                 BackendRegistry.ProjectsUnknown unknown = BackendRegistry.ProjectsUnknown.of(listing);
                 if (unknown != null)
                 {
@@ -2215,11 +2215,11 @@ public final class McpProxyHandler implements HttpHandler
         return Backend.label(backend.getPort()) + (workspace == null ? "" : " (workspace '" + workspace + "')"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
-    /** @return the workspacePath the EDT reported, or {@code null} when the proxy does not know it now */
+    /** @return the workspace the EDT reported, or {@code null} when the proxy does not know it now */
     private String workspaceOf(Backend backend)
     {
         return registry.backendViews().stream().filter(view -> view.backend() == backend)
-            .map(BackendRegistry.BackendView::workspacePath).filter(path -> path != null).findFirst().orElse(null);
+            .map(BackendRegistry.BackendView::workspace).filter(id -> id != null).findFirst().orElse(null);
     }
 
     /**
@@ -2240,12 +2240,12 @@ public final class McpProxyHandler implements HttpHandler
         {
             return sent;
         }
-        // Through the proxy get_mcp_history goes to the EDT its workspacePath selects - without one, to the first
+        // Through the proxy get_mcp_history goes to the EDT its workspace selects - without one, to the first
         // EDT, which is not necessarily this one.
         String workspace = workspaceOf(backend);
         String which = workspace != null
-            ? "Pass workspacePath '" + workspace + "' to " + McpWire.TOOL_GET_MCP_HISTORY + " to ask that EDT." //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            : ProjectRouter.TOOL_ROUTER_STATUS + " shows the workspacePath of the " + Backend.label(port) //$NON-NLS-1$
+            ? "Pass workspace '" + workspace + "' to " + McpWire.TOOL_GET_MCP_HISTORY + " to ask that EDT." //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            : ProjectRouter.TOOL_ROUTER_STATUS + " shows the workspace id of the " + Backend.label(port) //$NON-NLS-1$
                 + " once that EDT reports it: pass it to " + McpWire.TOOL_GET_MCP_HISTORY + " to ask that EDT."; //$NON-NLS-1$ //$NON-NLS-2$
         return sent + " " + which; //$NON-NLS-1$
     }

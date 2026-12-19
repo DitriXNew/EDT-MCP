@@ -133,11 +133,11 @@ public class PlainTextEndpointIT extends ProxyRoutingIT.TwoEdts
     @Test
     public void aWorkspaceCheckedCallGoesOutOnThePlainTextEndpoint() throws Exception
     {
-        backendA.setWorkspacePath("/work/a"); //$NON-NLS-1$
+        backendA.setWorkspace("/work/a"); //$NON-NLS-1$
         McpTestClient plain = connect(PLAIN);
         plain.callTool(ProjectRouter.TOOL_ROUTER_REFRESH, null);
         JsonObject args = McpTestClient.projectArgs(ProxyRoutingIT.PROJECT_A);
-        args.addProperty(WorkspaceRouting.WORKSPACE_PATH, "/work/a"); //$NON-NLS-1$
+        args.addProperty(WorkspaceRouting.WORKSPACE, "/work/a"); //$NON-NLS-1$
 
         JsonObject answer = plain.callTool(FakeBackend.TOOL_ECHO_PORT, args);
 

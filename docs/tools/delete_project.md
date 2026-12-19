@@ -20,8 +20,8 @@ Removing a project is destructive. With `deleteContent=true` the project's files
 2. **Delete** (`confirm=true`): removes the project; the result reports `action='deleted'`.
 
 For a project folder **outside the workspace**, `deleteContent=true` is refused unless
-`deleteExternalContent=true` is also supplied, even for a preview. The refusal names the entire
-folder that would be erased, including `.git` if present. This guard applies before consent in
+`deleteExternalContent=true` is also supplied, even for a preview. The refusal says the project's entire
+folder would be erased, including `.git` if present. This guard applies before consent in
 headless, environment-bypass and all consent modes. Prefer `deleteContent=false` to unregister
 an imported Git checkout while keeping its files. To deliberately erase it, preview with both
 deletion flags, inspect the folder warning, then repeat with `confirm=true` and both flags.

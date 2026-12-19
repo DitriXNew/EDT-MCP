@@ -870,12 +870,11 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             + (seconds == 1 ? " second ago)" : " seconds ago)"); //$NON-NLS-1$ //$NON-NLS-2$
         if (location != null || claim.location != null)
         {
-            Path runningFolder = ProjectLocation.effectiveFolder(claim.projectName, claim.location);
-            Path requestedFolder = ProjectLocation.effectiveFolder(projectName, location);
             String conflict = WorkspacePaths.sameProjectFolder(projectName, claim.projectName)
                 ? "The name '" + projectName + "' is reserved. " //$NON-NLS-1$ //$NON-NLS-2$
-                : "Your folder " + requestedFolder + " overlaps it. "; //$NON-NLS-1$ //$NON-NLS-2$
-            return running + " at " + runningFolder + ". " + conflict //$NON-NLS-1$ //$NON-NLS-2$
+                : (location != null ? "Your folder " + location //$NON-NLS-1$
+                    : "The workspace folder of project '" + projectName + "'") + " overlaps its folder. "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return running + ". " + conflict //$NON-NLS-1$
                 + "Wait for it to finish, then check list_projects before retrying."; //$NON-NLS-1$
         }
         if (projectName.equals(claim.projectName))
@@ -884,8 +883,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
                 + "second import of the same name races the first and can destroy both."; //$NON-NLS-1$
         }
         return running + ", and `" + projectName + "` differs from it only by letter case: on this " //$NON-NLS-1$ //$NON-NLS-2$
-            + "case-insensitive file system both would use the workspace folder " //$NON-NLS-1$
-            + ProjectLocation.effectiveFolder(claim.projectName, claim.location) + ". " //$NON-NLS-1$
+            + "case-insensitive file system both would use the same workspace folder. " //$NON-NLS-1$
             + "Wait for it to finish, then poll `list_projects`; do not retry the import - a " //$NON-NLS-1$
             + "second import into that folder races the first and can destroy both."; //$NON-NLS-1$
     }
@@ -922,7 +920,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             + "second one. " + existingLocationSentence(existing, location) + variantTail; //$NON-NLS-1$
     }
 
-    /** Names the shared default folder only when the existing project is in it; else its real location. */
+    /** Says whether both share the default folder, else where the existing one lies, without a location. */
     private static String existingLocationSentence(IProject existing, Path requestedLocation)
     {
         IPath location = existing.getLocation();
@@ -934,9 +932,11 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         Path requestedFolder = ProjectLocation.effectiveFolder(existing.getName(), requestedLocation);
         if (requestedLocation == null && requestedFolder != null && actual.equals(requestedFolder.normalize()))
         {
-            return "Both would use the workspace folder " + actual + ". "; //$NON-NLS-1$ //$NON-NLS-2$
+            return "Both would use the same workspace folder. "; //$NON-NLS-1$
         }
-        return "The existing project is located at " + actual + ". "; //$NON-NLS-1$ //$NON-NLS-2$
+        return ProjectLocation.PLACEMENT_EXTERNAL.equals(ProjectLocation.placement(location))
+            ? "The existing project is located outside the workspace folder. " //$NON-NLS-1$
+            : "The existing project is located in the workspace folder. "; //$NON-NLS-1$
     }
 
     /**
@@ -1001,7 +1001,8 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         return renderImportAnswer(projectName, importPath, outsideWorkspace, outcome, startBudgetMs, null);
     }
 
-    private static String renderImportAnswer(String projectName, Path importPath, boolean outsideWorkspace,
+    /** Package-visible for tests: the project folder is reported by placement only. */
+    static String renderImportAnswer(String projectName, Path importPath, boolean outsideWorkspace,
         StartOutcome outcome, long startBudgetMs, IPath path)
     {
         long budgetSeconds = startBudgetMs / 1000L;
@@ -1037,8 +1038,9 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         body.append("- Project: ").append(projectName).append('\n'); //$NON-NLS-1$
         if (path != null)
         {
-            fm.put(McpKeys.PATH, path.toOSString());
-            body.append("- Path: ").append(path.toOSString()).append('\n'); //$NON-NLS-1$
+            String placement = ProjectLocation.placement(path);
+            fm.put(ProjectLocation.KEY_PLACEMENT, placement);
+            body.append("- Placement: ").append(placement).append('\n'); //$NON-NLS-1$
             String advice = ProjectLocation.externalDeleteAdvice(path);
             if (!advice.isEmpty())
             {

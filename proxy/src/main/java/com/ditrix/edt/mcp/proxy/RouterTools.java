@@ -152,9 +152,9 @@ public final class RouterTools
             {
                 backend.addProperty("authenticationError", authenticationError);
             }
-            if (view.workspacePath() != null)
+            if (view.workspace() != null)
             {
-                backend.addProperty(WorkspaceRouting.WORKSPACE_PATH, view.workspacePath());
+                backend.addProperty(WorkspaceRouting.WORKSPACE, view.workspace());
             }
             JsonArray projects = new JsonArray();
             for (String project : view.projects())

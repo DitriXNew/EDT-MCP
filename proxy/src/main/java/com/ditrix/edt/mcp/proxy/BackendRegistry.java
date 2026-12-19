@@ -240,7 +240,7 @@ public final class BackendRegistry
             // gives none keeps no workspace: the check reads the workspace from that same list, so it could never
             // confirm one, and a call naming it is refused here rather than at that check.
             String workspace = ProjectsUnknown.listingOf(probe.unknown()) == Listing.UNANSWERED
-                ? previous.workspaces.get(port) : probe.workspacePath();
+                ? previous.workspaces.get(port) : probe.workspace();
             if (workspace != null)
             {
                 workspaces.put(port, workspace);
@@ -451,7 +451,7 @@ public final class BackendRegistry
      *
      * @param views the views of one {@link #backendViews()} read
      * @param project the project name, or {@code null} for any
-     * @param workspace the workspace path, or {@code null} for any
+     * @param workspace the workspace id, or {@code null} for any
      * @return the matching views, by ascending port; possibly empty
      */
     static List<BackendView> holding(List<BackendView> views, String project, String workspace)
@@ -459,7 +459,7 @@ public final class BackendRegistry
         return views.stream()
             .filter(view -> project == null || view.projects().contains(project)
                 || workspace != null && !view.projectsKnown())
-            .filter(view -> workspace == null || workspace.equals(view.workspacePath()))
+            .filter(view -> workspace == null || workspace.equals(view.workspace()))
             .toList();
     }
 
@@ -497,13 +497,13 @@ public final class BackendRegistry
      * One live backend as one snapshot saw it.
      *
      * @param backend the backend
-     * @param workspacePath the workspace it reported, or {@code null}
+     * @param workspace the workspace it reported, or {@code null}
      * @param projects the projects it listed
      * @param unknown why its projects are unknown, or {@code null} when its last listing was answered - carried
      *            with the view, so that a routing decision and the status read "who holds it" and "why a backend
      *            cannot be routed" from the same snapshot
      */
-    record BackendView(Backend backend, String workspacePath, List<String> projects, ProjectsUnknown unknown)
+    record BackendView(Backend backend, String workspace, List<String> projects, ProjectsUnknown unknown)
     {
         /** @return how its last project listing ended */
         Listing listing()
@@ -737,7 +737,7 @@ public final class BackendRegistry
      * @param liveBackends the backends to expose as live (any order; sorted by port here)
      * @param projectHolders project name to the backends holding it (any order)
      * @param listings port to how its listing ended; a port not in it answered
-     * @param workspaces port to the workspace path that backend reported
+     * @param workspaces port to the workspace id that backend reported
      */
     void installStateForTest(List<Backend> liveBackends, Map<String, List<Backend>> projectHolders,
         Map<Integer, Listing> listings, Map<Integer, String> workspaces)
@@ -773,7 +773,7 @@ public final class BackendRegistry
             ProjectsUnknown unknown = ProjectsUnknown.of(listing);
             if (unknown == null)
             {
-                return new ProjectsProbe(listing.names(), null, listing.workspacePath());
+                return new ProjectsProbe(listing.names(), null, listing.workspace());
             }
             // The operator is told by the scan, once per change (refresh); here only for a trace.
             LOGGER.fine(unknown.sentence(backend.getPort()));
@@ -805,9 +805,9 @@ public final class BackendRegistry
      *
      * @param names the projects it listed
      * @param unknown why its projects are unknown, or {@code null} when it answered
-     * @param workspacePath the workspace it reported, or {@code null}
+     * @param workspace the workspace it reported, or {@code null}
      */
-    private record ProjectsProbe(List<String> names, ProjectsUnknown unknown, String workspacePath)
+    private record ProjectsProbe(List<String> names, ProjectsUnknown unknown, String workspace)
     {
         static ProjectsProbe unknown(ProjectsUnknown why)
         {

@@ -81,7 +81,65 @@ public class WorkspacePathsProjectLocationTest
         assertFalse(status.isOK());
         String problem = ProjectLocation.validate("Probe", nested);
         assertTrue(problem, problem.contains(nested.toString()));
-        assertTrue(problem, problem.contains(status.getMessage()));
+        String workspaceRoot = workspace.getRoot().getLocation().toOSString();
+        assertTrue(problem, problem.contains(WorkspacePaths.withoutWorkspaceLocation(status.getMessage())));
+        // The caller's own folder starts with the workspace folder; the bare workspace folder must not appear.
+        LocationLeakAssert.assertNoLocation(problem.replace(nested.toString(), ""), workspaceRoot);
+    }
+
+    @Test
+    public void testBareWorkspaceLocationIsReplacedButLongerPathsAreKept()
+    {
+        String root = "C:\\Users\\someone\\ws";
+        assertEquals("D:\\x overlaps the workspace location: the workspace folder",
+            WorkspacePaths.withoutLocation("D:\\x overlaps the workspace location: " + root, root,
+                "the workspace folder"));
+        assertEquals(root + "\\Trade overlaps the workspace folder.",
+            WorkspacePaths.withoutLocation(root + "\\Trade overlaps " + root + ".", root, "the workspace folder"));
+        assertEquals(root + "Other", WorkspacePaths.withoutLocation(root + "Other", root, "x"));
+        assertNull(WorkspacePaths.withoutLocation(null, root, "x"));
+        assertEquals("text", WorkspacePaths.withoutWorkspaceLocation("text", null));
+    }
+
+    @Test
+    public void testEquivalentSpellingsOfTheWorkspaceAreReplaced()
+    {
+        String root = "C:\\Users\\someone\\ws";
+        String word = "the workspace folder";
+        // Flipped separators, JSON-escaped backslashes and another case name the same Windows folder.
+        assertEquals("in the workspace folder", WorkspacePaths.withoutLocation("in C:/Users/someone/ws", root, word));
+        assertEquals("{\"m\":\"the workspace folder\"}",
+            WorkspacePaths.withoutLocation("{\"m\":\"C:\\\\Users\\\\someone\\\\ws\"}", root, word));
+        assertEquals("in the workspace folder", WorkspacePaths.withoutLocation("in c:\\USERS\\someone\\WS", root, word));
+        // A POSIX folder is case-sensitive: another case is another folder.
+        assertEquals("in /home/someone/WS", WorkspacePaths.withoutLocation("in /home/someone/WS", "/home/someone/ws", word));
+        assertEquals("in the workspace folder", WorkspacePaths.withoutLocation("in /home/someone/ws", "/home/someone/ws", word));
+        // On POSIX a backslash is a filename character: no flipped spelling, no case folding, JSON-escaped still found.
+        String posix = "/tmp/Alpha\\ws";
+        assertEquals("in /tmp/alpha\\ws", WorkspacePaths.withoutLocation("in /tmp/alpha\\ws", posix, word));
+        assertEquals("in /tmp/Alpha/ws", WorkspacePaths.withoutLocation("in /tmp/Alpha/ws", posix, word));
+        assertEquals("\"the workspace folder\"", WorkspacePaths.withoutLocation("\"/tmp/Alpha\\\\ws\"", posix, word));
+    }
+
+    @Test
+    public void testOnlyACompleteOccurrenceOfTheWorkspaceIsReplaced()
+    {
+        String root = "C:\\Users\\someone\\ws";
+        String word = "the workspace folder";
+        // A sibling whose name continues with a space, a Cyrillic letter or a dot-suffix is another folder.
+        assertEquals(root + " copy\\Trade", WorkspacePaths.withoutLocation(root + " copy\\Trade", root, word));
+        assertEquals(root + "\u0442\\Trade", WorkspacePaths.withoutLocation(root + "\u0442\\Trade", root, word));
+        assertEquals(root + ".bak", WorkspacePaths.withoutLocation(root + ".bak", root, word));
+        assertEquals("D:\\data" + root.substring(2), WorkspacePaths.withoutLocation("D:\\data" + root.substring(2),
+            root.substring(2), word));
+        // A child path is the caller's own longer path and is kept as spelled.
+        assertEquals(root + "\\Project", WorkspacePaths.withoutLocation(root + "\\Project", root, word));
+        assertEquals(root + "/Project", WorkspacePaths.withoutLocation(root + "/Project", root, word));
+        // The workspace itself, followed by the end, punctuation, a quote or a plain word, is replaced.
+        assertEquals(word + " overlaps", WorkspacePaths.withoutLocation(root + " overlaps", root, word));
+        assertEquals("'" + word + "'.", WorkspacePaths.withoutLocation("'" + root + "'.", root, word));
+        assertEquals("(" + word + "), x", WorkspacePaths.withoutLocation("(" + root + "), x", root, word));
+        assertEquals(word + ": x", WorkspacePaths.withoutLocation(root + ": x", root, word));
     }
 
     @Test
@@ -106,8 +164,9 @@ public class WorkspacePathsProjectLocationTest
             project.create(description, monitor);
             Path nested = folder.resolve("nested");
             String problem = ProjectLocation.validate("Probe", nested);
-            assertTrue(problem, problem.contains("overlaps project 'ExternalLocationOwner'")
+            assertTrue(problem, problem.contains("overlaps the folder of project 'ExternalLocationOwner'")
                 && problem.contains(nested.toString()));
+            LocationLeakAssert.assertNoLocation(problem.replace(nested.toString(), ""), folder.toString());
         }
         finally
         {

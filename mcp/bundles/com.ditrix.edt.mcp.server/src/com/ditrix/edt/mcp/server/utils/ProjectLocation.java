@@ -25,6 +25,11 @@ public final class ProjectLocation
 {
     private static final String LOCATION = "location '"; //$NON-NLS-1$
 
+    /** Answer key saying where a project folder lies, by {@link #placement(IPath)}. */
+    public static final String KEY_PLACEMENT = "placement"; //$NON-NLS-1$
+    public static final String PLACEMENT_WORKSPACE = "workspace"; //$NON-NLS-1$
+    public static final String PLACEMENT_EXTERNAL = "external"; //$NON-NLS-1$
+
     public static final String PARAM_DESCRIPTION =
         "Absolute project folder. Default: <workspace>/<projectName>."; //$NON-NLS-1$
     public static final String IMPORT_PARAM_DESCRIPTION =
@@ -94,7 +99,8 @@ public final class ProjectLocation
             org.eclipse.core.runtime.Path.fromOSString(location.toString()));
         if (!status.isOK())
         {
-            return "Invalid location '" + location + "'. " + status.getMessage() //$NON-NLS-1$ //$NON-NLS-2$
+            return "Invalid location '" + location + "'. " //$NON-NLS-1$ //$NON-NLS-2$
+                + WorkspacePaths.withoutWorkspaceLocation(status.getMessage(), workspace.getRoot().getLocation())
                 + " Choose another location."; //$NON-NLS-1$
         }
         Path root = WorkspacePaths.localPath(workspace.getRoot().getLocation());
@@ -109,8 +115,8 @@ public final class ProjectLocation
             Path folder = WorkspacePaths.localPath(existing.getLocation());
             if (folder != null && WorkspacePaths.realOverlap(folder, location))
             {
-                return LOCATION + location + "' overlaps project '" + existing.getName() + "' at " + folder //$NON-NLS-1$ //$NON-NLS-2$
-                    + ". Choose another location."; //$NON-NLS-1$
+                return LOCATION + location + "' overlaps the folder of project '" + existing.getName() //$NON-NLS-1$
+                    + "'. Choose another location."; //$NON-NLS-1$
             }
         }
         return directoryProblem(location);
@@ -142,10 +148,17 @@ public final class ProjectLocation
         }
     }
 
-    /** Reads the actual folder in the same form as list_projects. */
+    /** Reads the actual folder; answers report it only through {@link #placement(IPath)}. */
     public static IPath actual(IProject project)
     {
         return project != null && project.exists() ? project.getLocation() : null;
+    }
+
+    /** {@value #PLACEMENT_WORKSPACE} when the project folder lies in the workspace folder, else {@value #PLACEMENT_EXTERNAL}. */
+    public static String placement(IPath actual)
+    {
+        return actual != null && WorkspacePaths.isOutsideWorkspace(WorkspacePaths.localPath(actual))
+            ? PLACEMENT_EXTERNAL : PLACEMENT_WORKSPACE;
     }
 
     /** Returns the deletion requirement when the observed location is outside the workspace. */

@@ -17,6 +17,7 @@ import os
 import time
 
 from harness import (
+    default_project_dir,
     rename_call,
     call,
     assert_ok,
@@ -33,7 +34,6 @@ from harness import (
     poll_disk_path_gone,
     read_disk,
     settle_or_fail,
-    split_markdown_row,
     wait_for_project_ready,
     e2e_test,
     PROJECT,
@@ -348,22 +348,8 @@ def _ext_ok(tool, args, ctx):
 
 
 def _ext_project_dir(project):
-    """The created project's directory as list_projects reports it (it lives in EDT's workspace, not in
-    the fixture)."""
-    lp = _ext_ok("list_projects", {}, "list_projects for the created project's path")
-    columns = None
-    for line in (lp.text or "").splitlines():
-        cells = split_markdown_row(line)
-        if not cells:
-            continue
-        if columns is None:
-            lowered = [cell.lower() for cell in cells]
-            if "name" in lowered and "path" in lowered:
-                columns = (lowered.index("name"), lowered.index("path"))
-            continue
-        if len(cells) > max(columns) and cells[columns[0]] == project and cells[columns[1]]:
-            return cells[columns[1]]
-    raise AssertionError("list_projects has no row with a path for %r:\n%s" % (project, lp.text))
+    """The created project's folder: create_project without a location uses the workspace default."""
+    return default_project_dir(project)
 
 
 def _poll_file(path, needles, absent, timeout=30, ctx=""):

@@ -28,12 +28,14 @@ import tempfile
 import uuid
 
 from harness import (
+    default_project_dir,
     call,
     assert_ok,
     assert_error,
     assert_error_quality,
     assert_contains,
     assert_not_contains,
+    assert_names_no_location,
     assert_no_diff,
     settle_or_fail,
     follow_pending,
@@ -134,6 +136,18 @@ def _row(list_projects_text, name):
     return None
 
 
+def _assert_in_place(answer, name, folder, before):
+    """What still shows an in-place import without a reported folder: the answer says the folder
+    it registered lies outside the workspace, its files are where the test put them, and nothing
+    appeared in the workspace default folder of that name."""
+    assert_contains(answer.text, "outsideWorkspace: true", "the registered folder lies outside the workspace")
+    assert os.path.isfile(os.path.join(folder, ".project")), "the project files stay in the imported folder"
+    if before is not None:
+        _assert_tree_kept(before, folder, "after the import")
+    assert not os.path.exists(default_project_dir(name)), \
+        "nothing is copied into the workspace folder %s" % default_project_dir(name)
+
+
 def _assert_not_in_workspace(name, ctx):
     assert _row(call("list_projects", {}).text, name) is None, \
         "a refused import must leave no project %s [%s]" % (name, ctx)
@@ -156,13 +170,12 @@ def test_a_project_folder_is_imported_in_place_and_unregistered_without_losing_f
             "front matter must state what EDT was observed doing:\n" + result.text
         settle_or_fail("the list_projects ground-truth check of the imported project")
 
-        # Ground truth independent of the tool's own answer: the workspace holds the project
-        # AT the original folder - in place, nothing copied into the workspace directory.
+        # Ground truth independent of the tool's own answer: the workspace holds the project, and
+        # it stays in place - outside the workspace, nothing copied into its default folder.
         row = _row(call("list_projects", {}).text, name)
         assert row is not None, "the imported project must appear in list_projects"
         assert row[1].lower() == "ready", "the imported project must reach ready, row: %r" % row
-        assert os.path.realpath(row[2]) == os.path.realpath(folder), \
-            "the project must live at the imported folder, row: %r" % row
+        _assert_in_place(result, name, folder, before)
 
         # A second import of the same folder is refused and says why.
         again = call(TOOL, {"path": folder})
@@ -185,8 +198,8 @@ def test_a_project_folder_is_imported_in_place_and_unregistered_without_losing_f
         # structured payload.
         assert isinstance(preview.structured, dict), "the preview must carry a structured payload"
         message = str(preview.structured.get("message", ""))
-        assert (folder in message) or (os.path.realpath(folder) in message), \
-            "the preview must name the folder that would be erased (%s), got: %s" % (folder, message)
+        assert_contains(message, "The folder of project '%s' will be erased" % name,
+                        "the preview names the project whose folder would be erased")
         assert_contains(message, "OUTSIDE", "the preview warns that the folder is outside the workspace")
         assert os.path.isdir(folder), "a preview deletes nothing"
 
@@ -251,7 +264,8 @@ def test_a_taken_name_and_an_already_loaded_folder_are_refused():
     try:
         error = assert_error(call(TOOL, {"path": folder}), "import under a taken name")
         assert_error_quality(error, names=[PROJECT], suggests=["already exists", "does not rename"])
-        assert_contains(error, PROJECT_DIR, "the refusal says where the existing project lives")
+        assert_contains(error, "in another folder", "the refusal says the existing project lives elsewhere")
+        assert_names_no_location(error, PROJECT_DIR, "the refusal names no existing project's folder")
     finally:
         shutil.rmtree(root, ignore_errors=True)
     # The loaded fixture's own folder is reported as already imported, not as a conflict.
@@ -300,8 +314,7 @@ def test_zero_wait_hands_the_registration_to_a_job_that_ends_with_the_import_ans
         settle_or_fail("the list_projects ground-truth check of the zero-wait import")
         row = _row(call("list_projects", {}).text, name)
         assert row is not None, "the job registered the project: list_projects must show it"
-        assert os.path.realpath(row[2]) == os.path.realpath(folder), \
-            "the project must live at the imported folder, row: %r" % row
+        _assert_in_place(finished, name, folder, None)
     finally:
         _cleanup(name, root)
     assert_no_diff("a background import of a copy changes no fixture")

@@ -65,7 +65,8 @@ public final class FakeBackend
 
     private final int requestedPort;
     private volatile List<String> projects;
-    private volatile String workspacePath;
+    private volatile String workspace;
+    private volatile String legacyWorkspacePath;
     private volatile JsonObject lastToolArguments;
     private volatile Runnable afterNextListProjects;
     private volatile ListProjects listProjectsAnswer = ListProjects.LISTS;
@@ -1285,18 +1286,29 @@ public final class FakeBackend
         JsonObject structured = new JsonObject();
         structured.addProperty("success", true);
         structured.add("projects", array);
-        if (workspacePath != null)
+        if (workspace != null)
         {
-            structured.addProperty(WorkspaceRouting.WORKSPACE_PATH, workspacePath);
+            structured.addProperty(WorkspaceRouting.WORKSPACE, workspace);
+        }
+        if (legacyWorkspacePath != null)
+        {
+            structured.addProperty(WorkspaceRouting.LEGACY_WORKSPACE_PATH, legacyWorkspacePath);
         }
         JsonObject result = textResult("projects listed");
         result.add(McpWire.KEY_STRUCTURED_CONTENT, structured);
         return result;
     }
 
-    void setWorkspacePath(String path)
+    /** Reports a workspace id, as a current plugin does. */
+    void setWorkspace(String id)
     {
-        workspacePath = path;
+        workspace = id;
+    }
+
+    /** Reports the workspace folder instead of an id, as an older plugin does. */
+    void setLegacyWorkspacePath(String path)
+    {
+        legacyWorkspacePath = path;
     }
 
     JsonObject lastToolArguments()

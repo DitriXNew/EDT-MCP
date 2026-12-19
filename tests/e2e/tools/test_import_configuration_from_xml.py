@@ -64,11 +64,12 @@ from harness import (
     assert_error_quality,
     assert_contains,
     assert_not_contains,
+    assert_names_no_location,
     assert_no_diff,
+    default_project_dir,
     settle_or_fail,
     e2e_test,
     calls_aborted,
-    split_markdown_row,
     PROJECT,
     PROJECT_DIR,
     REPO_ROOT,
@@ -127,7 +128,8 @@ def test_xml_import_into_an_external_location():
             result = import_xml_call({"importPath": dump, "projectName": name,
                                                              "location": folder})
             assert_ok(result, "import the fixture XML at an explicit location")
-            assert_contains(result.text, "- Path: " + folder)
+            assert_contains(result.text, "- Placement: external")
+            assert_not_contains(result.text, "- Path: ", "the answer has no project folder line")
             assert_contains(result.text, "deleteExternalContent=true")
             assert os.path.isfile(os.path.join(folder, ".project"))
             assert os.path.isfile(os.path.join(folder, "src", "Configuration", "Configuration.mdo"))
@@ -135,16 +137,17 @@ def test_xml_import_into_an_external_location():
             projects = call("list_projects", {"format": "json"})
             assert_ok(projects, "verify the imported project independently")
             row = next(row for row in projects.structured["projects"] if row["name"] == name)
-            assert row["path"] == folder and row["state"] == "ready", row
-            assert not os.path.exists(os.path.join(projects.structured["workspacePath"], name))
+            assert "path" not in row and row["state"] == "ready", row
+            assert_names_no_location(projects.text, folder, "list_projects names no project folder")
+            assert not os.path.exists(default_project_dir(name))
         finally:
             projects = call("list_projects", {"format": "json"})
             assert_ok(projects, "find the imported project for cleanup")
-            default_folder = os.path.join(projects.structured["workspacePath"], name)
+            default_folder = default_project_dir(name)
             for row in projects.structured["projects"]:
                 if row["name"] == name:
                     assert_ok(call("delete_project", {"projectName": name, "confirm": True,
-                                                      "deleteContent": row["path"] == default_folder}),
+                                                      "deleteContent": os.path.isdir(default_folder)}),
                               "clean up the throwaway project")
     assert_no_diff("external XML import must leave the fixture unchanged")
 
@@ -169,9 +172,9 @@ def test_xml_import_rejects_a_location_name_mismatch():
             assert_ok(projects, "find any throwaway projects for cleanup")
             for row in projects.structured["projects"]:
                 if row["name"] in (name, other):
-                    default_folder = os.path.join(projects.structured["workspacePath"], row["name"])
+                    default_folder = default_project_dir(row["name"])
                     assert_ok(call("delete_project", {"projectName": row["name"], "confirm": True,
-                                                      "deleteContent": row["path"] == default_folder}),
+                                                      "deleteContent": os.path.isdir(default_folder)}),
                               "clean up a throwaway project")
     assert_no_diff("a refused XML import must leave the fixture unchanged")
 
@@ -208,6 +211,9 @@ def test_import_round_trip_leaves_a_project_edt_has_started():
         assert_ok(im, "import the dumped XML into a new project")
         assert_contains(im.text, "project: " + _ROUND_TRIP_PROJECT,
                         "front matter must echo the created project")
+        assert_contains(im.text, "placement: workspace", "the answer says where the folder lies")
+        assert_names_no_location(im.text, default_project_dir(_ROUND_TRIP_PROJECT),
+                                 "the answer names no project folder")
         # The honest-state contract: the answer says which of the two states it observed.
         assert_contains(im.text, "projectReady:",
                         "the answer must state whether EDT started the project")
@@ -383,22 +389,8 @@ _EXTENSION_NATURE = "com._1c.g5.v8.dt.core.V8ExtensionNature"
 
 
 def _project_dir(project):
-    """Use list_projects' Path column; imported projects need not share the fixture's parent."""
-    projects = call("list_projects", {})
-    assert_ok(projects, "locate the imported project's directory")
-    columns = None
-    for line in (projects.text or "").splitlines():
-        cells = split_markdown_row(line)
-        if not cells:
-            continue
-        if columns is None:
-            lowered = [cell.lower() for cell in cells]
-            if "name" in lowered and "path" in lowered:
-                columns = (lowered.index("name"), lowered.index("path"))
-            continue
-        if len(cells) > max(columns) and cells[columns[0]] == project and cells[columns[1]]:
-            return cells[columns[1]]
-    raise AssertionError("list_projects has no path for %r:\n%s" % (project, projects.text))
+    """The imported project's folder: an import without projectPath uses the workspace default."""
+    return default_project_dir(project)
 
 
 def _assert_runtime_reaches_manifest(version_key):

@@ -167,7 +167,7 @@ final class McpWire
     /** The plugin's tool that lists the calls an EDT ran and how they ended. */
     static final String TOOL_GET_MCP_HISTORY = "get_mcp_history"; //$NON-NLS-1$
 
-    /** Where to look after {@link #OUTCOME_UNKNOWN}; the proxy adds which EDT to ask, by its workspacePath. */
+    /** Where to look after {@link #OUTCOME_UNKNOWN}; the proxy adds which EDT to ask, by its workspace. */
     static final String SEE_HISTORY = TOOL_GET_MCP_HISTORY + " shows this call and how it ended if history recorded it."; //$NON-NLS-1$
 
     /** {@link #OUTCOME_UNKNOWN} and where to look. */
@@ -211,7 +211,7 @@ final class McpWire
      * without {@link #NOT_SENT} and without what a retry means for a tool that writes. What to do follows it, from
      * the caller - for a request of either kind, when to retry ({@link #RETRY_SAME_CALL}) where the caller knows that
      * waiting helps. Not in this form: a refusal of the request itself - an unknown session, a body over the limit, a
-     * workspacePath that is no string to route by - which says what is wrong with it, as a tool's own check of its
+     * workspace that is no string to route by - which says what is wrong with it, as a tool's own check of its
      * arguments does; and an EDT's refusal of the proxy's credentials, which is that EDT's answer, said as such.
      *
      * @param why what kept it back: a sentence without its final period, whose first letter this capitalises

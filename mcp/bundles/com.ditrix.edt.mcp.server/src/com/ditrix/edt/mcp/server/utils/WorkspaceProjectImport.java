@@ -140,9 +140,8 @@ public final class WorkspaceProjectImport
             // Another writer took the name after the caller's check; opening it would report the
             // wrong folder as imported.
             throw new DescriptorChangedException("Project '" + description.getName() //$NON-NLS-1$
-                + "' appeared in the workspace while importing" //$NON-NLS-1$
-                + (project.getLocation() == null ? "" : ", located at " + project.getLocation().toOSString()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + ", not at " + projectDir.toOSString() + "; nothing was imported - call again"); //$NON-NLS-1$ //$NON-NLS-2$
+                + "' appeared in the workspace while importing, in another folder than " //$NON-NLS-1$
+                + projectDir.toOSString() + "; nothing was imported - call again"); //$NON-NLS-1$
         }
         if (created)
         {
@@ -202,15 +201,14 @@ public final class WorkspaceProjectImport
             }
             if (location.isPrefixOf(projectDir))
             {
-                return THE_FOLDER + projectDir.toOSString() + " lies inside the folder " //$NON-NLS-1$
-                    + location.toOSString() + " of the workspace project '" + other.getName() //$NON-NLS-1$
+                return THE_FOLDER + projectDir.toOSString() + " lies inside the folder of the workspace project '" //$NON-NLS-1$
+                    + other.getName()
                     + "'. Projects must not be nested; import a folder outside it."; //$NON-NLS-1$
             }
             if (projectDir.isPrefixOf(location))
             {
-                return THE_FOLDER + projectDir.toOSString() + " contains the workspace project '" //$NON-NLS-1$
-                    + other.getName() + "' (" + location.toOSString() //$NON-NLS-1$
-                    + "). Projects must not be nested; remove that project first (delete_project with " //$NON-NLS-1$
+                return THE_FOLDER + projectDir.toOSString() + " contains the folder of the workspace project '" //$NON-NLS-1$
+                    + other.getName() + "'. Projects must not be nested; remove that project first (delete_project with " //$NON-NLS-1$
                     + "deleteContent=false keeps its files), then retry."; //$NON-NLS-1$
             }
         }
@@ -218,7 +216,8 @@ public final class WorkspaceProjectImport
         if (status != null && !status.isOK())
         {
             return THE_FOLDER + projectDir.toOSString() + " cannot be the location of project '" + name //$NON-NLS-1$
-                + "': " + status.getMessage() + ". Move the project folder elsewhere (a git clone outside the " //$NON-NLS-1$ //$NON-NLS-2$
+                + "': " + WorkspacePaths.withoutWorkspaceLocation(status.getMessage(), rootLocation) //$NON-NLS-1$
+                + ". Move the project folder elsewhere (a git clone outside the " //$NON-NLS-1$
                 + "workspace folder is fine), then retry."; //$NON-NLS-1$
         }
         return null;

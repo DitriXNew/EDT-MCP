@@ -1357,6 +1357,40 @@ class WorkspaceLocatorTest(unittest.TestCase):
                 isdir.call_args_list,
                 "the escaped pipe must be restored inside the Path cell before probing it")
 
+    def test_a_workspace_id_is_no_location_and_the_failure_names_the_variable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".metadata"))
+            listing = HARNESS.Result({"result": {
+                "content": [{"type": "text", "text": "| Name | State | Open | EDT Project | Natures | Reason |"}],
+                "structuredContent": {"workspace": "ws~0001", "workspacePath": tmp, "projects": []}}})
+            with mock.patch.dict(os.environ, {}, clear=False), \
+                    mock.patch.object(HARNESS, "call", return_value=listing):
+                os.environ.pop("EDT_MCP_EDT_WORKSPACE", None)
+                self.assertIsNone(HARNESS._workspace_dir())
+                with self.assertRaises(AssertionError) as raised:
+                    HARNESS.default_project_dir("Base")
+            self.assertIn("set EDT_MCP_EDT_WORKSPACE", str(raised.exception))
+            with mock.patch.dict(os.environ, {"EDT_MCP_EDT_WORKSPACE": tmp}):
+                self.assertEqual(os.path.join(tmp, "Base"), HARNESS.default_project_dir("Base"))
+
+
+class WorkspaceIdTest(unittest.TestCase):
+    """The harness derives the id list_projects reports exactly as the plugin and the proxy do."""
+
+    VECTORS = os.path.join(os.path.dirname(__file__), "..", "..", "..", "mcp", "tests",
+                           "com.ditrix.edt.mcp.server.tests", "src", "com", "ditrix", "edt", "mcp", "server",
+                           "protocol", "WorkspaceIdTest.java")
+
+    def test_every_vector_of_the_plugin_has_its_id(self):
+        with open(self.VECTORS, encoding="utf-8") as source:
+            # Java turns \uXXXX into the character before it reads the literal.
+            text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda match: chr(int(match.group(1), 16)), source.read())
+            rows = re.findall(r'\{ "((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)" \}', text)
+        self.assertGreaterEqual(len(rows), 5, "the plugin's vector table was not found")
+        for location, expected in rows:
+            location, expected = location.replace("\\\\", "\\"), expected.replace("\\\\", "\\")
+            self.assertEqual(expected, HARNESS.workspace_id(location), location)
+
 
 class EvidenceLogTailTest(unittest.TestCase):
     """The evidence block must not be able to change the reset outcome, and that is EXECUTED here.
@@ -2985,6 +3019,19 @@ class ReadinessRowSkipTest(unittest.TestCase):
         not_ready = []
         self.assertTrue(HARNESS._all_edt_projects_ready(self.table("ready"), not_ready=not_ready))
         self.assertEqual([], not_ready)
+
+    def test_the_current_table_without_a_path_column_is_read_by_its_header(self):
+        header = "| Name | State | Open | EDT Project | Natures | Reason |\n|---|---|---|---|---|---|\n"
+        building = header + "| Config | building | Yes | Yes | V8ConfigurationNature | stage SYNC |\n"
+        not_ready = []
+        self.assertFalse(HARNESS._all_edt_projects_ready(building, not_ready=not_ready))
+        self.assertEqual([("Config", "building")], not_ready)
+        closed = header + "| Config | not_available | No | - | - | closed |\n"
+        self.assertTrue(HARNESS._all_edt_projects_ready(closed))
+        servers = header + "| Servers | not_available | Yes | No | - | not an EDT project |\n"
+        self.assertTrue(HARNESS._all_edt_projects_ready(servers))
+        external = header + "| Ext | building | Yes | No | xtextNature, V8ExternalObjectsNature | |\n"
+        self.assertFalse(HARNESS._all_edt_projects_ready(external))
 
 
 if __name__ == "__main__":

@@ -46,8 +46,10 @@ from harness import (
     assert_error_quality,
     assert_contains,
     assert_not_contains,
+    assert_names_no_location,
     assert_no_diff,
     assert_no_diff_rel,
+    default_project_dir,
     settle_or_fail,
     requires_live_infobase,
     e2e_test,
@@ -218,6 +220,8 @@ def test_epf_file_becomes_a_standalone_external_objects_project():
         assert_contains(text, "| External objects | ExternalDataProcessor.ExtProc |",
                         "the processor read back from the new project")
         assert_contains(text, "| Base project | none |", "no base was asked for, none is linked")
+        assert_contains(text, "| Placement | workspace |", "the answer says where the folder lies")
+        assert_names_no_location(text, default_project_dir(_EPF_PROJECT), "the answer names no project folder")
         _assert_ready_in_list_projects(_EPF_PROJECT)
     finally:
         _ensure_absent(_EPF_PROJECT)
@@ -235,7 +239,8 @@ def test_epf_import_into_an_external_location():
             finished, text = _import_to_completion({"filePath": _EPF, "projectName": name,
                                                     "location": folder})
             assert finished, "the .epf import at an explicit location must succeed:\n" + text
-            assert_contains(text, "| Path | %s |" % folder)
+            assert_contains(text, "| Placement | external |")
+            assert_not_contains(text, "| Path |", "the answer has no project folder row")
             assert_contains(text, "deleteExternalContent=true")
             assert os.path.isfile(os.path.join(folder, ".project"))
             assert os.path.isfile(os.path.join(folder, "src", "ExternalDataProcessors", "ExtProc",
@@ -244,16 +249,17 @@ def test_epf_import_into_an_external_location():
             projects = call("list_projects", {"format": "json"})
             assert_ok(projects, "look up the new project independently")
             row = next(row for row in projects.structured["projects"] if row["name"] == name)
-            assert row["path"] == folder, row
-            assert not os.path.exists(os.path.join(projects.structured["workspacePath"], name))
+            assert "path" not in row, row
+            assert_names_no_location(projects.text, folder, "list_projects names no project folder")
+            assert not os.path.exists(default_project_dir(name))
         finally:
             projects = call("list_projects", {"format": "json"})
             assert_ok(projects, "find the imported project for cleanup")
-            default_folder = os.path.join(projects.structured["workspacePath"], name)
+            default_folder = default_project_dir(name)
             for row in projects.structured["projects"]:
                 if row["name"] == name:
                     assert_ok(call("delete_project", {"projectName": name, "confirm": True,
-                                                      "deleteContent": row["path"] == default_folder}),
+                                                      "deleteContent": os.path.isdir(default_folder)}),
                               "clean up the throwaway project")
     _assert_fixtures_untouched("external binary import must leave the fixtures unchanged")
 
@@ -280,9 +286,9 @@ def test_binary_import_rejects_a_location_name_mismatch():
             assert_ok(projects, "find any throwaway projects for cleanup")
             for row in projects.structured["projects"]:
                 if row["name"] in (name, other):
-                    default_folder = os.path.join(projects.structured["workspacePath"], row["name"])
+                    default_folder = default_project_dir(row["name"])
                     assert_ok(call("delete_project", {"projectName": row["name"], "confirm": True,
-                                                      "deleteContent": row["path"] == default_folder}),
+                                                      "deleteContent": os.path.isdir(default_folder)}),
                               "clean up a throwaway project")
     _assert_fixtures_untouched("a refused binary import must leave the fixtures unchanged")
 

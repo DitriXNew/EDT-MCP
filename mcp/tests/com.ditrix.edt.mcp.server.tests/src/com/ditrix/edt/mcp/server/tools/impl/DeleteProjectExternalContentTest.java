@@ -25,6 +25,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import com.ditrix.edt.mcp.server.utils.LocationLeakAssert;
 import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteProjectTool.IReleaseWait;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
@@ -379,7 +380,9 @@ public class DeleteProjectExternalContentTest
             ignored -> { fail("preview must not ask consent"); return null; }, () -> null); //$NON-NLS-1$
         // Read the decoded text: the raw JSON escapes a Windows path's backslashes.
         String previewText = JsonParser.parseString(preview).getAsJsonObject().get("message").getAsString(); //$NON-NLS-1$
-        assertTrue(preview, previewText.contains(folder.toString()) && previewText.contains("contains .git")); //$NON-NLS-1$
+        assertTrue(preview, previewText.contains("The folder of project 'Project' will be erased") //$NON-NLS-1$
+            && previewText.contains("contains .git")); //$NON-NLS-1$
+        LocationLeakAssert.assertNoLocation(preview, folder.toString());
         AtomicReference<ConsentPreview> consent = new AtomicReference<>();
         assertEquals("deleted", DeleteProjectTool.executeForProject(project, true, true, true, //$NON-NLS-1$
             warning -> { consent.set(warning); return ConsentDecision.ALLOW; }, () -> "deleted")); //$NON-NLS-1$
@@ -391,7 +394,8 @@ public class DeleteProjectExternalContentTest
     {
         JsonObject json = JsonParser.parseString(result).getAsJsonObject();
         assertFalse(result, json.get("success").getAsBoolean()); //$NON-NLS-1$
-        assertTrue(result, json.get("error").getAsString().contains(folder.toString())); //$NON-NLS-1$
+        assertTrue(result, json.get("error").getAsString().contains("the folder of project 'Project'")); //$NON-NLS-1$
+        LocationLeakAssert.assertNoLocation(result, folder.toString());
         assertTrue(result, result.contains("entire folder")); //$NON-NLS-1$
         assertTrue(result, result.contains("deleteContent=false")); //$NON-NLS-1$
         assertTrue(result, result.contains("deleteExternalContent=true")); //$NON-NLS-1$

@@ -14,9 +14,19 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.HashMap;
 
-import org.junit.Test;
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IProjectDescription;
+import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.IPath;
+import org.eclipse.core.runtime.NullProgressMonitor;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import com.ditrix.edt.mcp.server.utils.LocationLeakAssert;
+
+import com.ditrix.edt.mcp.server.protocol.WorkspaceId;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -27,13 +37,54 @@ import com.google.gson.JsonParser;
  */
 public class ListProjectsToolTest
 {
+    @Rule
+    public TemporaryFolder temp = new TemporaryFolder();
+
+    /** Both formats list the projects by name and never by folder, in or outside the workspace. */
     @Test
-    public void testMachineListReportsActualWorkspaceEvenWithoutProjects()
+    public void testListingNamesNoProjectLocation() throws Exception
     {
-        JsonObject result = JsonParser.parseString(ListProjectsTool.listProjectsJson()).getAsJsonObject();
+        IWorkspace workspace = ResourcesPlugin.getWorkspace();
+        NullProgressMonitor monitor = new NullProgressMonitor();
+        IProject inside = workspace.getRoot().getProject("NoPathInside");
+        IProjectDescription description = workspace.newProjectDescription("NoPathOutside");
+        description.setLocation(org.eclipse.core.runtime.Path.fromOSString(temp.newFolder("Outside").getPath()));
+        IProject outside = workspace.getRoot().getProject(description.getName());
+        try
+        {
+            inside.create(monitor);
+            outside.create(description, monitor);
+            String markdown = ListProjectsTool.listProjects();
+            String json = ListProjectsTool.listProjectsJson();
+            assertTrue(markdown, markdown.contains("| NoPathInside |") && markdown.contains("| NoPathOutside |"));
+            assertTrue(json, json.contains("\"NoPathInside\"") && json.contains("\"NoPathOutside\""));
+            for (String answer : new String[] { markdown, json })
+            {
+                LocationLeakAssert.assertNoProjectLocation(answer, inside);
+                LocationLeakAssert.assertNoProjectLocation(answer, outside);
+            }
+            LocationLeakAssert.assertNoLocation(markdown, workspace.getRoot().getLocation().toOSString());
+            JsonParser.parseString(json).getAsJsonObject().getAsJsonArray("projects")
+                .forEach(row -> assertFalse(row.toString(), row.getAsJsonObject().has("path")));
+        }
+        finally
+        {
+            inside.delete(true, true, monitor);
+            outside.delete(false, true, monitor);
+        }
+    }
+
+    @Test
+    public void testMachineListReportsTheWorkspaceIdButNotItsLocation()
+    {
+        String json = ListProjectsTool.listProjectsJson();
+        JsonObject result = JsonParser.parseString(json).getAsJsonObject();
         assertTrue(result.toString(), result.get("success").getAsBoolean());
-        assertEquals(ResourcesPlugin.getWorkspace().getRoot().getLocation().toOSString(),
-            result.get("workspacePath").getAsString());
+        IPath root = ResourcesPlugin.getWorkspace().getRoot().getLocation();
+        assertEquals(WorkspaceId.of(root.toOSString()), result.get("workspace").getAsString());
+        assertTrue(result.get("workspace").getAsString().startsWith(root.lastSegment() + "~")); //$NON-NLS-1$
+        assertFalse(result.has("workspacePath")); //$NON-NLS-1$
+        LocationLeakAssert.assertNoLocation(json, root.toOSString());
         assertTrue(result.get("projects").isJsonArray());
     }
 

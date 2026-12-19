@@ -122,8 +122,9 @@ public class ImportProjectFileFolderCaseTest extends ImportFolderCaseTestSupport
         else
         {
             String message = error(result, "letter case", "one resource",
-                "The existing project is located at " + location(existing) + ". ",
+                "The existing project is located outside the workspace folder. ",
                 "remove the old one with delete_project first.");
+            com.ditrix.edt.mcp.server.utils.LocationLeakAssert.assertNoLocation(message, location(existing));
             assertFalse(message, message.contains(defaultFolder(name)));
             assertFalse(message, message.contains(defaultFolder(variant(name))));
             assertEquals(0, providerCalls.get());

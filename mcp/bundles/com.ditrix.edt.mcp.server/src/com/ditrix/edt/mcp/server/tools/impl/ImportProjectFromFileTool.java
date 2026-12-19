@@ -394,8 +394,8 @@ public class ImportProjectFromFileTool implements IMcpTool
             Path folder = ProjectLocation.effectiveFolder(projectName, location);
             if (folder != null && Files.exists(folder))
             {
-                return "The workspace folder " + folder + " already exists, so project '" + projectName //$NON-NLS-1$ //$NON-NLS-2$
-                    + "' cannot be created there. Pass a new project name, or remove that folder."; //$NON-NLS-1$
+                return "The workspace folder of project '" + projectName + "' already exists, so the project " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "cannot be created there. Pass a new project name, or remove that folder."; //$NON-NLS-1$
             }
         }
         ImportConfigurationFromXmlTool.ImportClaim runningImport =
@@ -581,7 +581,7 @@ public class ImportProjectFromFileTool implements IMcpTool
         Path folder = ProjectLocation.effectiveFolder(name, location);
         if (folder != null && Files.exists(folder))
         {
-            return new ImportFailure(head + "No project exists, but the workspace folder " + folder //$NON-NLS-1$
+            return new ImportFailure(head + "No project exists, but its workspace folder" //$NON-NLS-1$
                 + " does now." + whose + "removing it or importing again."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         // EDT's importer ran partly: nothing visible is left, but that does not prove it undid all.
@@ -610,7 +610,7 @@ public class ImportProjectFromFileTool implements IMcpTool
         if (folder != null && Files.exists(folder))
         {
             mutation.set(Mutation.COMMITTED);
-            return new ImportFailure(head + "Its workspace folder " + folder + " exists; remove it and " //$NON-NLS-1$ //$NON-NLS-2$
+            return new ImportFailure(head + "Its workspace folder exists; remove it and " //$NON-NLS-1$
                 + "check the EDT error log before importing again."); //$NON-NLS-1$
         }
         // The import claimed success and nothing is visible: whether it left anything is not known.
@@ -731,7 +731,7 @@ public class ImportProjectFromFileTool implements IMcpTool
         rows.put("Project", request.projectName); //$NON-NLS-1$
         if (observation.path != null)
         {
-            rows.put("Path", observation.path.toOSString()); //$NON-NLS-1$
+            rows.put("Placement", ProjectLocation.placement(observation.path)); //$NON-NLS-1$
         }
         rows.put("State", ready ? "ready" : "starting"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         rows.put("Project kind", observation.projectKind == null ? "unknown" : observation.projectKind); //$NON-NLS-1$ //$NON-NLS-2$

@@ -128,8 +128,8 @@ public class ProxyOutcomeUnknownIT
     public void anOutcomeUnknownTextNamesTheWorkspaceWhoseHistoryHoldsTheCall()
     {
         timeOutForwardedCallsAfterOneSecond();
-        // Through the proxy get_mcp_history goes to whichever EDT its workspacePath selects, so the text must name it.
-        backend.setWorkspacePath(WORKSPACE);
+        // Through the proxy get_mcp_history goes to whichever EDT its workspace selects, so the text must name it.
+        backend.setWorkspace(WORKSPACE);
         proxy.registry().refresh();
         String session = RecordingExchange.openSession(handler);
 
@@ -139,7 +139,7 @@ public class ProxyOutcomeUnknownIT
         String answer = McpTestClient.errorText(Json.parseObject(call.body()));
         McpTestClient.assertOutcomeUnknown(answer);
         assertTrue("it says how to reach that EDT's history: " + answer, //$NON-NLS-1$
-            answer.contains("Pass workspacePath '" + WORKSPACE + "' to " + McpWire.TOOL_GET_MCP_HISTORY)); //$NON-NLS-1$ //$NON-NLS-2$
+            answer.contains("Pass workspace '" + WORKSPACE + "' to " + McpWire.TOOL_GET_MCP_HISTORY)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test

@@ -242,9 +242,10 @@ public class ImportProjectFromFileToolTest
         Path folder = createWorkspaceFolder(name);
         String result = tool().execute(params(tempFile(".cf").toString(), name)); //$NON-NLS-1$
         assertError(result, "already exists"); //$NON-NLS-1$
-        assertEquals("The workspace folder " + folder + " already exists, so project '" + name //$NON-NLS-1$ //$NON-NLS-2$
-            + "' cannot be created there. Pass a new project name, or remove that folder.", //$NON-NLS-1$
+        assertEquals("The workspace folder of project '" + name + "' already exists, so the project " //$NON-NLS-1$ //$NON-NLS-2$
+            + "cannot be created there. Pass a new project name, or remove that folder.", //$NON-NLS-1$
             errorText(result));
+        com.ditrix.edt.mcp.server.utils.LocationLeakAssert.assertNoLocation(result, folder.toString());
         assertEquals(0, providerCalls);
         assertFalse(projectHandle(name).exists());
     }
@@ -594,8 +595,10 @@ public class ImportProjectFromFileToolTest
         importer.createFolderThenFail = true;
         String result = tool().execute(params(tempFile(".cf").toString(), name, FULL_WAIT)); //$NON-NLS-1$
         assertError(result, "simulated import failure"); //$NON-NLS-1$
-        assertTrue(errorText(result), errorText(result).endsWith("No project exists, but the workspace " //$NON-NLS-1$
-            + "folder " + WorkspacePaths.defaultProjectFolder(name) + " does now. This import may have " //$NON-NLS-1$ //$NON-NLS-2$
+        com.ditrix.edt.mcp.server.utils.LocationLeakAssert.assertNoLocation(result,
+            WorkspacePaths.defaultProjectFolder(name).toString());
+        assertTrue(errorText(result), errorText(result).endsWith("No project exists, but its workspace " //$NON-NLS-1$
+            + "folder does now. This import may have " //$NON-NLS-1$
             + "created it before failing, or another operation may have created it meanwhile: check " //$NON-NLS-1$
             + "what it holds before removing it or importing again.")); //$NON-NLS-1$
         assertTrue(result, result.contains("\"mutationOutcomeUnknown\":true")); //$NON-NLS-1$
@@ -794,6 +797,36 @@ public class ImportProjectFromFileToolTest
     {
         assertFalse(result, result.contains("mutationCommitted")); //$NON-NLS-1$
         assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+    }
+
+    /** The import answer says where the project folder lies by a word; the folder itself stays out of it. */
+    @Test
+    public void testImportAnswerReportsPlacementWithoutTheProjectFolder() throws IOException
+    {
+        Path source = tempFile(".cf"); //$NON-NLS-1$
+        ImportProjectFromFileTool.Request request = new ImportProjectFromFileTool.Request(
+            BinaryToXmlConverter.SourceKind.CONFIGURATION, source, false, "Imported", null, null, //$NON-NLS-1$
+            new FakeThickClient(), null, null, null);
+        org.eclipse.core.runtime.IPath inside = ResourcesPlugin.getWorkspace().getRoot().getLocation().append("Imported"); //$NON-NLS-1$
+        Path external = Files.createTempDirectory("nopath-import-file-"); //$NON-NLS-1$
+        try
+        {
+            ImportProjectFromFileTool.Observation observation = new ImportProjectFromFileTool.Observation();
+            observation.path = inside;
+            String in = ImportProjectFromFileTool.renderResult(request, true, observation);
+            observation.path = org.eclipse.core.runtime.Path.fromOSString(external.toString());
+            String out = ImportProjectFromFileTool.renderResult(request, true, observation);
+            assertTrue(in, in.contains("| Placement | workspace |")); //$NON-NLS-1$
+            assertTrue(out, out.contains("| Placement | external |")); //$NON-NLS-1$
+            assertTrue(out, out.contains("deleteExternalContent=true")); //$NON-NLS-1$
+            assertTrue("the caller's own source file is still echoed: " + in, in.contains(source.toString())); //$NON-NLS-1$
+            com.ditrix.edt.mcp.server.utils.LocationLeakAssert.assertNoLocation(in, inside.toOSString());
+            com.ditrix.edt.mcp.server.utils.LocationLeakAssert.assertNoLocation(out, external.toString());
+        }
+        finally
+        {
+            Files.deleteIfExists(external);
+        }
     }
 
     /** Writes the dump a real thick client would, and records the calls. */

@@ -5,8 +5,11 @@ EXEMPLAR — read tool. Shows: happy path asserts the response content, and the
 non-destructive guardrail asserts the project tree is untouched (assert_no_diff).
 """
 
+import re
+
 import harness
-from harness import call, assert_ok, assert_contains, assert_no_diff, e2e_test, PROJECT
+from harness import (call, assert_ok, assert_contains, assert_names_no_location, assert_no_diff, e2e_test,
+                     PROJECT)
 
 
 @e2e_test(tool="list_projects", kind="read")
@@ -24,9 +27,10 @@ def test_format_json_returns_structured_projects():
     r = call("list_projects", {"format": "json"})
     assert_ok(r, "list_projects format=json")
     structured = r.structured or {}
-    workspace = structured.get("workspacePath")
-    assert isinstance(workspace, str) and workspace.strip(), \
-        "format=json must identify the EDT workspace for proxy routing: %r" % (structured,)
+    workspace = structured.get("workspace")
+    assert isinstance(workspace, str) and re.fullmatch(r"[^\\/]+~[0-9a-f]{8}", workspace), \
+        "format=json must identify the EDT workspace by an id (folder name~hash): %r" % (structured,)
+    assert "workspacePath" not in structured, "the workspace folder is not reported: %r" % (structured,)
     projects = structured.get("projects")
     assert isinstance(projects, list) and projects, \
         "format=json must return structuredContent.projects: %r" % (structured,)
@@ -35,9 +39,35 @@ def test_format_json_returns_structured_projects():
         "structuredContent.projects must include the fixture project %r: %r" % (PROJECT, names)
     repeated = call("list_projects", {"format": "json"})
     assert_ok(repeated, "repeat workspace discovery")
-    assert (repeated.structured or {}).get("workspacePath") == workspace, \
+    assert (repeated.structured or {}).get("workspace") == workspace, \
         "workspace identity must remain stable across requests"
     assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="list_projects", kind="read")
+def test_no_answer_names_a_project_folder():
+    # Agents work through the tools by project name; neither format may say where a project lives.
+    md = call("list_projects", {})
+    assert_ok(md, "list_projects md")
+    assert_contains(md.text, "| Name | State | Open | EDT Project | Natures | Reason |",
+                    "the table has no Path column")
+    js = call("list_projects", {"format": "json"})
+    assert_ok(js, "list_projects json")
+    rows = (js.structured or {}).get("projects") or []
+    assert rows, "format=json must list projects: %r" % (js.structured,)
+    assert all("path" not in row for row in rows if isinstance(row, dict)), rows
+    for folder in (harness.PROJECT_DIR,):
+        assert_names_no_location(md.text, folder, "md table")
+        assert_names_no_location(js.text, folder, "json text")
+        assert_names_no_location(rows, folder, "json rows")
+    # The workspace is named by an id; neither format names its folder.
+    workspace = harness._workspace_dir()
+    if workspace:
+        assert_names_no_location(md.text, workspace, "md table")
+        assert_names_no_location(js.text, workspace, "json text")
+        assert_names_no_location(js.structured, workspace, "json structured")
+        assert js.structured.get("workspace") == harness.workspace_id(workspace), \
+            "the id is derived from this workspace: %r" % (js.structured.get("workspace"),)
 
 
 @e2e_test(tool="list_projects", kind="read")

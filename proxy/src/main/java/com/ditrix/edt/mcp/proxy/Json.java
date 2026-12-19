@@ -17,7 +17,7 @@ import com.google.gson.JsonParser;
  * Thin, null-safe JSON helpers around one shared {@link Gson} instance.
  *
  * <p>The proxy only ever <b>parses</b> request JSON to pick a route and <b>builds</b> its own
- * small responses; a forwarded body is rewritten only to drop the proxy's own {@code workspacePath} argument.
+ * small responses; a forwarded body is rewritten only to drop the proxy's own {@code workspace} argument.
  * All helpers return {@code null} instead of throwing on malformed or missing data, so the callers can degrade
  * gracefully.
  */

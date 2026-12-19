@@ -4,12 +4,13 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from harness import (
+    default_project_dir,
     clean_call,
     export_call, export_output_settled,
     PROJECT, PROJECT_REL, TESTS_PROJECT, TESTS_PROJECT_REL, SUPPORTED_PROJECT, SUPPORTED_REL,
     EXT_OBJECTS_PROJECT, INVALID_ARGUMENTS, REPO_ROOT, call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_no_diff, assert_no_diff_rel,
-    read_fixture_file, restore_extension_fixture, split_markdown_row, e2e_test,
+    read_fixture_file, restore_extension_fixture, e2e_test,
 )
 
 TOOL = "set_extension_object_mapping"
@@ -47,20 +48,8 @@ def _rows(preview):
 
 
 def _project_directory(project):
-    result = call("list_projects", {})
-    assert_ok(result, "discover temporary project's directory")
-    columns = None
-    for line in result.text.splitlines():
-        cells = split_markdown_row(line)
-        if not cells:
-            continue
-        if columns is None:
-            names = [cell.lower() for cell in cells]
-            if "name" in names and "path" in names:
-                columns = names.index("name"), names.index("path")
-        elif len(cells) > max(columns) and cells[columns[0]] == project:
-            return Path(cells[columns[1]])
-    raise AssertionError("list_projects did not report a path for " + project)
+    """The created project's folder: create_project without a location uses the workspace default."""
+    return Path(default_project_dir(project))
 
 
 def _language(root):

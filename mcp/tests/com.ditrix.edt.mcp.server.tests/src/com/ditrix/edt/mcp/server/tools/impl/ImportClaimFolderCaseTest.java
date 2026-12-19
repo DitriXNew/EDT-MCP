@@ -66,7 +66,9 @@ public class ImportClaimFolderCaseTest extends ImportFolderCaseTestSupport
         assertTrue(message, message.contains("letter case"));
         assertTrue(message, message.contains("already in progress"));
         assertTrue(message, message.contains("list_projects"));
-        assertTrue(message, message.contains(WorkspacePaths.defaultProjectFolder(name).toString()));
+        assertTrue(message, message.contains("both would use the same workspace folder."));
+        com.ditrix.edt.mcp.server.utils.LocationLeakAssert.assertNoLocation(message,
+            WorkspacePaths.defaultProjectFolder(name).toString());
         String exact = ImportConfigurationFromXmlTool.importInProgressMessage(name, running);
         assertFalse(exact, exact.contains("letter case"));
         assertTrue(exact, exact.endsWith("second import of the same name races the first and can destroy both."));
@@ -86,7 +88,11 @@ public class ImportClaimFolderCaseTest extends ImportFolderCaseTestSupport
         assertNull("a refused claim is not recorded", ImportConfigurationFromXmlTool.importClaimedAt(child));
         String message = ImportConfigurationFromXmlTool.importInProgressMessage(child,
             root.resolve(parent).resolve(child), running);
-        assertTrue(message, message.contains("overlaps") && message.contains(root.resolve(parent).toString()));
+        String own = root.resolve(parent).resolve(child).toString();
+        assertTrue(message, message.contains("Your folder " + own + " overlaps its folder."));
+        // The running import's folder is another call's: it must not appear except as the start of the caller's own.
+        com.ditrix.edt.mcp.server.utils.LocationLeakAssert.assertNoLocation(message.replace(own, ""),
+            root.resolve(parent).toString());
         assertNull("a sibling folder is free",
             ImportConfigurationFromXmlTool.tryClaimImport(sibling, root.resolve(sibling), true));
     }

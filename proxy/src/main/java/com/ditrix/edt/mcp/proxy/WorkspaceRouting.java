@@ -6,9 +6,11 @@ import com.google.gson.JsonObject;
 /** Proxy-only workspace selector shared by discovery, routing and schema decoration. */
 final class WorkspaceRouting
 {
-    static final String WORKSPACE_PATH = "workspacePath"; //$NON-NLS-1$
+    static final String WORKSPACE = "workspace"; //$NON-NLS-1$
+    /** Where an older plugin reports its workspace folder; read to derive the id, never shown. */
+    static final String LEGACY_WORKSPACE_PATH = "workspacePath"; //$NON-NLS-1$
 
-    /** Where an agent takes a workspacePath from, said once for every text that asks it for one. */
+    /** Where an agent takes a workspace id from, said once for every text that asks it for one. */
     static final String WHERE_TO_COPY = "copied exactly from " + ProjectRouter.TOOL_LIST_PROJECTS + " or " //$NON-NLS-1$ //$NON-NLS-2$
         + ProjectRouter.TOOL_ROUTER_STATUS;
 
@@ -16,9 +18,25 @@ final class WorkspaceRouting
     {
     }
 
-    static String workspacePath(JsonObject object)
+    /** @return the workspace id a call's arguments or a merged row name, or {@code null} */
+    static String workspace(JsonObject object)
     {
-        String value = Json.string(object == null ? null : object.get(WORKSPACE_PATH));
+        return nonBlank(object, WORKSPACE);
+    }
+
+    /**
+     * @return the workspace id a backend's listing reports: its own, or the one derived from the folder an older
+     *     plugin reports instead; {@code null} when it reports neither
+     */
+    static String reported(JsonObject payload)
+    {
+        String id = nonBlank(payload, WORKSPACE);
+        return id != null ? id : WorkspaceId.of(nonBlank(payload, LEGACY_WORKSPACE_PATH));
+    }
+
+    private static String nonBlank(JsonObject object, String key)
+    {
+        String value = Json.string(object == null ? null : object.get(key));
         return value != null && !value.isBlank() ? value : null;
     }
 
@@ -30,8 +48,8 @@ final class WorkspaceRouting
     static String argumentError(JsonObject request)
     {
         JsonObject arguments = arguments(request);
-        return arguments != null && arguments.has(WORKSPACE_PATH) && workspacePath(arguments) == null
-            ? "Invalid workspacePath " + arguments.get(WORKSPACE_PATH) //$NON-NLS-1$
+        return arguments != null && arguments.has(WORKSPACE) && workspace(arguments) == null
+            ? "Invalid workspace " + arguments.get(WORKSPACE) //$NON-NLS-1$
                 + ": pass a non-blank string " + WHERE_TO_COPY + "." //$NON-NLS-1$ //$NON-NLS-2$
             : null;
     }
@@ -39,12 +57,12 @@ final class WorkspaceRouting
     static String backendRequest(String raw, JsonObject request)
     {
         JsonObject arguments = arguments(request);
-        if (arguments == null || !arguments.has(WORKSPACE_PATH))
+        if (arguments == null || !arguments.has(WORKSPACE))
         {
             return raw;
         }
         JsonObject copy = request.deepCopy();
-        arguments(copy).remove(WORKSPACE_PATH);
+        arguments(copy).remove(WORKSPACE);
         return Json.compact(copy);
     }
 
@@ -64,7 +82,7 @@ final class WorkspaceRouting
         JsonObject selector = new JsonObject();
         selector.addProperty(McpWire.KEY_TYPE, "string"); //$NON-NLS-1$
         selector.addProperty("description", //$NON-NLS-1$
-            "The workspacePath, " + WHERE_TO_COPY + ". Required to select a workspace when project names repeat."); //$NON-NLS-1$ //$NON-NLS-2$
-        properties.add(WORKSPACE_PATH, selector);
+            "The workspace id, " + WHERE_TO_COPY + ". Required to select a workspace when project names repeat."); //$NON-NLS-1$ //$NON-NLS-2$
+        properties.add(WORKSPACE, selector);
     }
 }
