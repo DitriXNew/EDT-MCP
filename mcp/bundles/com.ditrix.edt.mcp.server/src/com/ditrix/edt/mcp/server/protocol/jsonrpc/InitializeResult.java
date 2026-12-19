@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.protocol.jsonrpc;
 
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+
 /**
  * MCP initialize response result.
  */
@@ -14,14 +16,20 @@ public class InitializeResult
     private String protocolVersion;
     private Capabilities capabilities;
     private ServerInfo serverInfo;
-    
+    private String instructions = McpConstants.SERVER_INSTRUCTIONS;
+
     public InitializeResult(String protocolVersion, String serverName, String serverVersion, String author)
     {
         this.protocolVersion = protocolVersion;
         this.capabilities = new Capabilities();
         this.serverInfo = new ServerInfo(serverName, serverVersion, author);
     }
-    
+
+    public String getInstructions()
+    {
+        return instructions;
+    }
+
     public String getProtocolVersion()
     {
         return protocolVersion;

@@ -26,7 +26,7 @@ def main():
     java = Path(os.environ["JAVA_HOME"]) / "bin" / ("java.exe" if os.name == "nt" else "java")
     if not java.is_file():
         raise AssertionError("JAVA_HOME must select Java 17 or newer")
-    H.initialize()
+    http_instructions = H.initialize().get("result", {}).get("instructions")
     if not H.wait_for_project_ready():
         raise AssertionError("EDT projects are not ready for stdio acceptance")
     http_tools = H._post("tools/list", {}).get("result", {}).get("tools", [])
@@ -34,7 +34,9 @@ def main():
     command = [str(java), "-jar", str(jar), "-install", str(install), "-data", str(workspace)]
     first, second = StdioClient(command), StdioClient(command)
     try:
-        first.initialize()
+        stdio_instructions = first.initialize()["result"].get("instructions")
+        H.assert_server_instructions(stdio_instructions, "stdio initialize")
+        assert stdio_instructions == http_instructions, "stdio and HTTP must send the same instructions"
         second.initialize({"experimental": {"structuredContent": False}})
         offline = first.request("tools/list", identity="offline")["result"]["tools"]
         assert offline, "Bundled catalog is empty"

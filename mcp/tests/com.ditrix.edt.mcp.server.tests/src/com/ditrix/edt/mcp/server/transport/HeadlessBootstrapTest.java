@@ -114,6 +114,21 @@ public class HeadlessBootstrapTest extends StdioTestSupport
         assertTrue(java.nio.file.Files.readString(stderr).startsWith("EDT MCP bootstrap: Explicit -install is required"));
     }
 
+    @Test public void shippedCatalogInitializeCarriesTheServerInstructions() throws Exception {
+        // The stdio bridge answers initialize from this catalog, before EDT is attached.
+        try (var jar = new java.util.jar.JarInputStream(getClass().getResourceAsStream("/bootstrap/edt-mcp-runtime.jar"))) {
+            java.util.jar.JarEntry entry;
+            while ((entry = jar.getNextJarEntry()) != null) {
+                if (!entry.getName().equals("bootstrap-catalog.json")) { continue; }
+                JsonObject catalog = JsonParser.parseString(new String(jar.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+                assertEquals(com.ditrix.edt.mcp.server.protocol.McpConstants.SERVER_INSTRUCTIONS,
+                    catalog.getAsJsonObject("initialize").get("instructions").getAsString());
+                return;
+            }
+            fail("Missing catalog");
+        }
+    }
+
     @Test public void shippedCatalogContainsTheWholeExplicitClassification() throws Exception {
         try (var jar = new java.util.jar.JarInputStream(getClass().getResourceAsStream("/bootstrap/edt-mcp-runtime.jar"))) {
             java.util.jar.JarEntry entry;

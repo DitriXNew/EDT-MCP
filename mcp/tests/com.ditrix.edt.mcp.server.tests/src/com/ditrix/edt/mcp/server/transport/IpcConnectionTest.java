@@ -89,6 +89,18 @@ public class IpcConnectionTest extends StdioTestSupport
         }
     }
 
+    @Test public void initializeOverIpcCarriesTheServerInstructions() throws Exception
+    {
+        try (var fixture = new DrainFixture())
+        {
+            fixture.connection.accept(TestFrames.initialize("1"));
+            String answer = fixture.frames.poll(5, TimeUnit.SECONDS);
+            assertNotNull("initialize must answer", answer);
+            assertEquals(McpConstants.SERVER_INSTRUCTIONS, JsonParser.parseString(answer).getAsJsonObject()
+                .getAsJsonObject("result").get("instructions").getAsString());
+        }
+    }
+
     @Test public void idsBeyondDoublePrecisionNameSeparateCallsAndAreEchoedExactly() throws Exception
     {
         try (var fixture = new DrainFixture())

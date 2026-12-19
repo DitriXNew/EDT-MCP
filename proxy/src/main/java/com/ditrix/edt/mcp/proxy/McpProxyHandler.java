@@ -834,7 +834,8 @@ public final class McpProxyHandler implements HttpHandler
     /**
      * Answers {@code initialize} itself: echoes the client's {@code protocolVersion} (falling
      * back to the version the proxy speaks to its backends when absent), advertises
-     * {@code capabilities: {"tools":{}}}, identifies as {@value #SERVER_NAME}, and issues a
+     * {@code capabilities: {"tools":{}}}, identifies as {@value #SERVER_NAME}, sends the plugin's
+     * {@code instructions}, and issues a
      * fresh {@code Mcp-Session-Id} - unless the proxy's {@link SessionManager} is at its session
      * cap, in which case {@link SessionManager#create()} returns {@code null} and this answers
      * a JSON-RPC error instead of a session (no {@code Mcp-Session-Id} header is issued).
@@ -856,6 +857,7 @@ public final class McpProxyHandler implements HttpHandler
         result.addProperty(McpWire.KEY_PROTOCOL_VERSION, protocolVersion);
         result.add(McpWire.KEY_CAPABILITIES, capabilities);
         result.add(KEY_SERVER_INFO, serverInfo);
+        result.addProperty(McpWire.KEY_INSTRUCTIONS, McpWire.SERVER_INSTRUCTIONS);
 
         // The session remembers ITS client's structuredContent capability: the proxy terminates the
         // handshake, so no backend ever sees it, and several clients can share one proxy.
