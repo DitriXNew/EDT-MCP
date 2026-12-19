@@ -88,16 +88,60 @@ public class YaxunitReportUtilsTest
     }
 
     @Test
-    public void testAbsentOrEmptyModuleAndTestFiltersKeepTheOriginalSummary() throws Exception
+    public void testZeroTestsWithTagFilterWarnsInBothLanguages() throws Exception
+    {
+        assertNoMatch("tags", "no-such-tag");
+        assertNoMatch("tags", "Несуществующий");
+    }
+
+    @Test
+    public void testZeroTestsWithExtensionFilterWarns() throws Exception
+    {
+        assertNoMatch("extensions", "NotLoaded");
+    }
+
+    @Test
+    public void testZeroTestsNamesEveryActiveFilterFamilyInTheHint() throws Exception
+    {
+        Path directory = report(0, Map.of("modules", List.of("Тест_Модуль"), "tags", List.of("smoke")));
+        String markdown = YaxunitReportUtils.renderAndSave(directory.resolve("junit.xml").toFile());
+        assertTrue(markdown.contains("Check the modules/tags filter values."));
+        assertTrue(markdown.contains("| modules | `Тест_Модуль` |"));
+        assertTrue(markdown.contains("| tags | `smoke` |"));
+        assertTrue(markdown.contains("**Result: NO TESTS MATCHED**"));
+    }
+
+    @Test
+    public void testZeroTestsWithoutAnyFilterIsNotPassed() throws Exception
     {
         List<Map<String, List<String>>> filters = List.of(Map.of(),
             Map.of("modules", List.of()), Map.of("tests", List.of()),
-            Map.of("tags", List.of("smoke")), Map.of("extensions", List.of("Ext")));
+            Map.of("tags", List.of()), Map.of("extensions", List.of()));
         for (Map<String, List<String>> filter : filters)
         {
-            assertOriginalSummary(report(0, filter));
+            assertNoTestsRan(report(0, filter));
         }
-        assertOriginalSummary(report(0, null));
+        assertNoTestsRan(report(0, null));
+    }
+
+    private void assertNoTestsRan(Path directory) throws Exception
+    {
+        String markdown = YaxunitReportUtils.renderAndSave(directory.resolve("junit.xml").toFile());
+        assertTrue(markdown, markdown.contains("**WARNING: No tests ran (Total=0).**"));
+        assertTrue(markdown.contains("**Result: NO TESTS RAN**"));
+        assertFalse(markdown.contains("**Result: PASSED**"));
+        assertFalse(markdown.contains("matched no tests"));
+    }
+
+    @Test
+    public void testZeroTestsWithoutFilterDoesNotHideReportedErrors() throws Exception
+    {
+        Path directory = report(0, null);
+        Files.writeString(directory.resolve("junit.xml"),
+            "<testsuite tests=\"0\" errors=\"1\"/>", StandardCharsets.UTF_8);
+        String markdown = YaxunitReportUtils.renderAndSave(directory.resolve("junit.xml").toFile());
+        assertTrue(markdown.contains("**Result: FAILED**"));
+        assertFalse(markdown.contains("**Result: NO TESTS RAN**"));
     }
 
     @Test

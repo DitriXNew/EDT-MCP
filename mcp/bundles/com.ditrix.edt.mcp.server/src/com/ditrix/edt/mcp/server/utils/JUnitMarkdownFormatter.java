@@ -6,7 +6,9 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -73,36 +75,58 @@ public final class JUnitMarkdownFormatter
     }
 
     /**
-     * Formats parsed results as a Markdown document.
+     * Formats parsed results as a Markdown document, with the PASSED/FAILED verdict only: the form of a
+     * partial report, which cannot tell an empty run from one cut short.
      */
     public static String format(JUnitTestResults results)
     {
-        return format(results, List.of(), List.of());
+        return format(results, null);
     }
 
-    /** Formats results with the module/test selections used by the run. */
-    public static String format(JUnitTestResults results, List<String> modules, List<String> tests)
+    /**
+     * Formats the results of a finished run. {@code filters} maps each filter family of the run
+     * ({@code modules}, {@code tests}, {@code extensions}, {@code tags}) to its values; a family with no
+     * values does not filter. A run that executed no test is never PASSED: it is NO TESTS MATCHED when a
+     * family filtered and NO TESTS RAN otherwise; reported failures or errors still make it FAILED.
+     */
+    public static String formatFinished(JUnitTestResults results, Map<String, List<String>> filters)
+    {
+        return format(results, filters == null ? Map.of() : filters);
+    }
+
+    private static String format(JUnitTestResults results, Map<String, List<String>> filters)
     {
         StringBuilder sb = new StringBuilder();
         sb.append("# YAXUnit Test Results\n\n"); //$NON-NLS-1$
 
-        boolean noMatch = results.getTotal() == 0 && (!modules.isEmpty() || !tests.isEmpty());
+        Map<String, List<String>> active = new LinkedHashMap<>();
+        if (filters != null)
+        {
+            filters.forEach((family, values) -> {
+                if (values != null && !values.isEmpty())
+                {
+                    active.put(family, values);
+                }
+            });
+        }
+        boolean empty = filters != null && results.getTotal() == 0;
+        boolean noMatch = empty && !active.isEmpty();
+        boolean noneRan = empty && active.isEmpty();
         if (noMatch)
         {
             sb.append("**WARNING: The filter matched no tests (Total=0).**\n\n" //$NON-NLS-1$
-                + "No tests were executed. Check the modules/tests filter values.\n\n"); //$NON-NLS-1$
+                + "No tests were executed. Check the " + String.join("/", active.keySet()) //$NON-NLS-1$ //$NON-NLS-2$
+                + " filter values.\n\n"); //$NON-NLS-1$
             sb.append(MarkdownUtils.tableHeader("Filter", "Values")); //$NON-NLS-1$ //$NON-NLS-2$
-            if (!modules.isEmpty())
-            {
-                sb.append(MarkdownUtils.tableRow("modules", //$NON-NLS-1$
-                    MarkdownUtils.inlineCode(String.join(", ", modules)))); //$NON-NLS-1$
-            }
-            if (!tests.isEmpty())
-            {
-                sb.append(MarkdownUtils.tableRow("tests", //$NON-NLS-1$
-                    MarkdownUtils.inlineCode(String.join(", ", tests)))); //$NON-NLS-1$
-            }
+            active.forEach((family, values) -> sb.append(MarkdownUtils.tableRow(family,
+                MarkdownUtils.inlineCode(String.join(", ", values))))); //$NON-NLS-1$
             sb.append('\n');
+        }
+        else if (noneRan)
+        {
+            sb.append("**WARNING: No tests ran (Total=0).**\n\n" //$NON-NLS-1$
+                + "The run finished without executing a test: the infobase has no YAXUnit tests, " //$NON-NLS-1$
+                + "or the test extension is not loaded or not applied.\n\n"); //$NON-NLS-1$
         }
 
         sb.append("## Summary\n\n"); //$NON-NLS-1$
@@ -117,6 +141,10 @@ public final class JUnitMarkdownFormatter
         if (noMatch && results.isPassed())
         {
             sb.append("**Result: NO TESTS MATCHED**\n"); //$NON-NLS-1$
+        }
+        else if (noneRan && results.isPassed())
+        {
+            sb.append("**Result: NO TESTS RAN**\n"); //$NON-NLS-1$
         }
         else
         {
