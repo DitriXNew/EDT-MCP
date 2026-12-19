@@ -81,7 +81,7 @@ jobs:
         # platform even for a plain jacoco:report: with the bundle alone in the reactor it
         # looks for com.ditrix.edt.mcp:default:target in the local repository, which verify
         # never installs there. Keeping the module in the reactor supplies it.
-        run: mvn --batch-mode --no-transfer-progress -pl targets/default,bundles/com.ditrix.edt.mcp.server,bundles/com.ditrix.edt.mcp.server.semantic,bundles/com.ditrix.edt.mcp.server.semantic.api jacoco:report
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" --batch-mode --no-transfer-progress -pl targets/default,bundles/com.ditrix.edt.mcp.server,bundles/com.ditrix.edt.mcp.server.semantic,bundles/com.ditrix.edt.mcp.server.semantic.api jacoco:report
 
       - name: SonarQube Cloud analysis (unit + e2e)
         working-directory: mcp

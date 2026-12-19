@@ -9,6 +9,7 @@ on:
     paths:
       - 'proxy/**'
       - '.github/workflows/proxy.yml'
+      - '.github/scripts/mvn-retry.sh'
       - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/EndpointProof.java'
       - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/McpOriginValidator.java'
       - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/ipc/PrivatePaths.java'
@@ -41,6 +42,7 @@ on:
     paths:
       - 'proxy/**'
       - '.github/workflows/proxy.yml'
+      - '.github/scripts/mvn-retry.sh'
       - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/EndpointProof.java'
       - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/protocol/McpOriginValidator.java'
       - 'mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server/ipc/PrivatePaths.java'
@@ -93,7 +95,7 @@ jobs:
           cache: maven
 
       - name: Maven build
-        run: mvn -f proxy/pom.xml clean verify --batch-mode --no-transfer-progress
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" -f proxy/pom.xml clean verify --batch-mode --no-transfer-progress
 
       - name: Coverage summary
         run: |

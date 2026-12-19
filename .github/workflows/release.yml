@@ -48,7 +48,7 @@ jobs:
           TYCHO=$(sed -n 's|.*<tycho\.version>\(.*\)</tycho\.version>.*|\1|p' bom/pom.xml)
           test -n "$TYCHO"
           echo "tycho-versions-plugin: $TYCHO"
-          mvn "org.eclipse.tycho:tycho-versions-plugin:$TYCHO:set-version" \
+          bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" "org.eclipse.tycho:tycho-versions-plugin:$TYCHO:set-version" \
             "-DnewVersion=${GITHUB_REF_NAME#v}" \
             --batch-mode --no-transfer-progress
 
@@ -62,7 +62,7 @@ jobs:
         env:
           MAVEN_OPTS: -Xmx2g
         run: |
-          mvn -f proxy/pom.xml clean verify --batch-mode --no-transfer-progress
+          bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" -f proxy/pom.xml clean verify --batch-mode --no-transfer-progress
           cp proxy/target/edt-mcp-proxy-*.jar "edt-mcp-proxy-$GITHUB_REF_NAME.jar"
 
       - name: Verify ordinary p2 metadata
