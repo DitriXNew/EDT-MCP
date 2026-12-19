@@ -127,7 +127,11 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             return BackgroundJobPolling.waitSecondsError(WAIT_SECONDS, params.get(WAIT_SECONDS),
                 DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         }
-        String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, KEY_OUTPUT_PATH);
+        String err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
+        if (err == null)
+        {
+            err = JsonUtils.requireArgument(params, KEY_OUTPUT_PATH, WorkspacePaths.REQUIRED_PATH_HINT);
+        }
         if (err != null)
         {
             return err;

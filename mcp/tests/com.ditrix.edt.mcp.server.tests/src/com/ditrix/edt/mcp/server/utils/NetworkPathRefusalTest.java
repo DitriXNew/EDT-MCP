@@ -117,7 +117,7 @@ public class NetworkPathRefusalTest
         String problem = WorkspacePaths.networkPathProblem(SHARE + "\\x.cfe", "cfePath"); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(problem);
         assertTrue(problem, problem.startsWith("cfePath '" + SHARE + "\\x.cfe'")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(problem, problem.contains("mcpAllowedRoots")); //$NON-NLS-1$
+        assertTrue(problem, problem.contains("ask the user to add the share to Allowed roots in EDT Preferences > MCP Server")); //$NON-NLS-1$
         for (String device : new String[] { "\\\\?\\C:\\x.cfe", "\\\\.\\pipe\\x", "\\??\\C:\\x" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             assertNotNull(device, WorkspacePaths.networkPathProblem(device, "cfePath")); //$NON-NLS-1$

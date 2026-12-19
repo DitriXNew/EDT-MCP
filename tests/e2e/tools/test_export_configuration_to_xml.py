@@ -24,7 +24,7 @@ WHAT THE TOOL DOES (from ExportConfigurationToXmlTool.java):
   Required params (BOTH guarded by JsonUtils.requireArguments("projectName",
   "outputPath"), projectName checked FIRST):
       projectName  -> missing/blank => "projectName is required"
-      outputPath   -> missing/blank => "outputPath is required"
+      outputPath   -> missing/blank => "outputPath is required; ask the user for ..."
 
   outputPath handling in execute():
       - normalized to an absolute path (Paths.get(..).toAbsolutePath().normalize())
@@ -311,11 +311,10 @@ def test_missing_output_path_errors_clearly():
         "projectName": PROJECT,
     })
     e = assert_error(r, "missing outputPath")
-    # AUDIT: "outputPath is required" names the param but is not actionable (no hint
-    # of the expected shape, e.g. an absolute scratch directory path) -> suggests=[].
-    # Fix-card: append a usage hint to the outputPath required-arg guard.
-    assert_error_quality(e, names=["outputPath"], suggests=[],
-                         ctx="missing outputPath names the param")
+    # The guard tells the agent to get the folder from the user, without naming any root.
+    assert_error_quality(e, names=["outputPath"],
+                         suggests=["ask the user for an absolute path under Allowed roots"],
+                         ctx="missing outputPath names the param and the next step")
     assert_no_diff("a rejected call must not touch the project on disk")
 
 
