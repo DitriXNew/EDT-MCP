@@ -970,14 +970,19 @@ public class McpProtocolHandlerTest
 
         JsonObject result = parseResponse(response).getAsJsonObject("result");
         assertNotNull("resources/list must return a resources array", result.get("resources"));
-        assertEquals("one guide resource per enabled tool", 2,
-            result.getAsJsonArray("resources").size());
+        // The bundled skill:// files follow the guides (SkillCatalogueTest covers them).
+        assertEquals("one guide resource per enabled tool, then the skills",
+            2 + SkillCatalogue.NAMES.size(), result.getAsJsonArray("resources").size());
 
         boolean foundAlpha = false;
         for (JsonElement el : result.getAsJsonArray("resources"))
         {
             JsonObject res = el.getAsJsonObject();
-            assertTrue("each resource uri must use the guide:// scheme",
+            if (res.get("uri").getAsString().startsWith(SkillCatalogue.SCHEME))
+            {
+                continue;
+            }
+            assertTrue("each other resource uri must use the guide:// scheme",
                 res.get("uri").getAsString().startsWith("guide://"));
             assertEquals("each guide resource must be text/markdown",
                 "text/markdown", res.get("mimeType").getAsString());

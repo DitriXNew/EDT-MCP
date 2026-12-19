@@ -23,17 +23,24 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-/** Renders the negotiated tool catalogue and readable guide resources. */
+/** Renders the negotiated tool catalogue and the readable guide and skill resources. */
 public final class McpCatalog
 {
     /** MIME type for Markdown resource bodies. */
     private static final String MIME_TEXT_MARKDOWN = "text/markdown"; //$NON-NLS-1$
 
     private final McpToolRegistry toolRegistry;
+    private final SkillCatalogue skills;
 
     McpCatalog(McpToolRegistry registry)
     {
+        this(registry, SkillCatalogue.bundled());
+    }
+
+    McpCatalog(McpToolRegistry registry, SkillCatalogue skills)
+    {
         toolRegistry = registry;
+        this.skills = skills;
     }
 
     /**
@@ -94,8 +101,8 @@ public final class McpCatalog
      * each addressing that tool's how-to as {@code guide://<toolName>} with a
      * {@code text/markdown} mimeType. The list mirrors the lean {@code tools/list}
      * surface so a client can pull the full per-tool depth on demand without it
-     * being always-loaded. The resource bodies are served by
-     * {@link #handleResourcesRead}.
+     * being always-loaded. The bundled {@code skill://} files ({@link SkillCatalogue}) follow the guides.
+     * The resource bodies are served by {@link #handleResourcesRead}.
      *
      * @param requestId the JSON-RPC request id to echo
      * @return the serialized JSON-RPC response
@@ -113,6 +120,7 @@ public final class McpCatalog
             resource.addProperty("mimeType", MIME_TEXT_MARKDOWN); //$NON-NLS-1$
             resources.add(resource);
         }
+        resources.addAll(skills.resourceEntries());
 
         JsonObject result = new JsonObject();
         result.add("resources", resources); //$NON-NLS-1$
@@ -134,6 +142,14 @@ public final class McpCatalog
     String handleResourcesRead(JsonRpcRequest request, Object requestId)
     {
         String uri = request != null ? request.getStringParam("uri") : null; //$NON-NLS-1$
+        if (SkillCatalogue.isSkillUri(uri))
+        {
+            JsonObject skill = skills.read(uri);
+            return skill != null ? GsonProvider.toJson(JsonRpcResponse.success(requestId, skill))
+                : JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
+                    "Unknown skill resource: " + uri //$NON-NLS-1$
+                        + ". Call resources/list for the skill:// uris."); //$NON-NLS-1$
+        }
         if (uri == null || !uri.startsWith(McpConstants.GUIDE_URI_SCHEME))
         {
             return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
