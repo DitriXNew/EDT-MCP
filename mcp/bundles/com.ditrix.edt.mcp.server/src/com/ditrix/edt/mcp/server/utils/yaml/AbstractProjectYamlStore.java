@@ -473,30 +473,81 @@ public abstract class AbstractProjectYamlStore<S> {
 
     private static boolean deleteIfUnchanged(java.nio.file.Path location, byte[] expected) throws IOException {
         try (FileChannel channel = FileChannel.open(location, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
-            FileLock lock;
-            try {
-                lock = channel.tryLock();
-            } catch (OverlappingFileLockException e) {
-                lock = null;
-            }
-            if (lock == null) {
-                Log.warning("Could not acquire association file lock: " + location);
-                return false;
-            }
-            ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(channel.size(), Integer.MAX_VALUE - 8L));
-            while (buffer.hasRemaining() && channel.read(buffer, buffer.position()) >= 0) {
-                // read to the end
-            }
-            if (channel.size() != buffer.position()
-                    || !Arrays.equals(expected, Arrays.copyOf(buffer.array(), buffer.position()))) {
-                Log.warning("Association file changed before it could be deleted: " + location);
-                return false;
-            }
-            Files.delete(location);
-            return true;
+            return deleteIfUnchanged(channel, location, expected);
         } catch (NoSuchFileException e) {
             return true;
         }
+    }
+
+    /** Deletes {@code location}, open as {@code channel}, if the lock is free and the bytes are {@code expected}. */
+    static boolean deleteIfUnchanged(FileChannel channel, java.nio.file.Path location, byte[] expected)
+            throws IOException {
+        Lock lock = Lock.take(channel, location);
+        if (lock.busy()) {
+            return false;
+        }
+        ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(channel.size(), Integer.MAX_VALUE - 8L));
+        while (buffer.hasRemaining() && channel.read(buffer, buffer.position()) >= 0) {
+            // read to the end
+        }
+        if (channel.size() != buffer.position()
+                || !Arrays.equals(expected, Arrays.copyOf(buffer.array(), buffer.position()))) {
+            Log.warning("Association file changed before it could be deleted: " + location);
+            return false;
+        }
+        Files.delete(location);
+        return true;
+    }
+
+    /**
+     * The file's own lock on {@code channel}: {@code held} is the lock, {@code busy} means another writer holds
+     * it, and neither means the file system cannot lock and the edit goes on without a lock, as before.
+     */
+    record Lock(FileLock held, boolean busy) {
+        static Lock take(FileChannel channel, java.nio.file.Path location) throws IOException {
+            try {
+                FileLock lock = channel.tryLock();
+                if (lock != null) {
+                    return new Lock(lock, false);
+                }
+            } catch (OverlappingFileLockException e) {
+                // Held by another writer in this JVM: the same answer as another process holding it.
+            } catch (ClosedChannelException e) {
+                // The calling thread was interrupted: no edit starts.
+                throw e;
+            } catch (IOException e) {
+                Log.warning("Association file cannot be locked here, writing without a lock: " + location
+                    + ": " + e.getMessage());
+                return new Lock(null, false);
+            }
+            Log.warning("Could not acquire association file lock: " + location);
+            return new Lock(null, true);
+        }
+    }
+
+    /** Reads what a path names now; the file key, or {@code null} where the platform has none. */
+    interface FileKeys {
+        Object of(java.nio.file.Path location) throws IOException;
+    }
+
+    /**
+     * Removes a file the failed first save created, unless the path names another file by now (a rename over
+     * it): that file is not this edit's to remove.
+     */
+    static boolean discardCreated(java.nio.file.Path location, Object key, FileKeys keys) throws IOException {
+        if (key != null) {
+            Object now;
+            try {
+                now = keys.of(location);
+            } catch (NoSuchFileException e) {
+                return false;
+            }
+            if (!key.equals(now)) {
+                Log.warning("Association file was replaced during a failed save; leaving it: " + location);
+                return false;
+            }
+        }
+        return Files.deleteIfExists(location);
     }
 
     /** The workspace learns about a file written or deleted on disk; a failure leaves it out of sync only. */
@@ -567,8 +618,8 @@ public abstract class AbstractProjectYamlStore<S> {
      * Windows); elsewhere a write into the replaced file is reported as saved.</li>
      * </ul>
      */
-    private static final class Held implements AutoCloseable {
-        static final Held BUSY = new Held(null, null, null, null, false);
+    static final class Held implements AutoCloseable {
+        static final Held BUSY = new Held(null, null, null, null, false, null);
         private final RandomAccessFile file;
         /** {@code null} on a file system that cannot lock. */
         private final FileLock lock;
@@ -577,17 +628,24 @@ public abstract class AbstractProjectYamlStore<S> {
         private final Object key;
         private final boolean created;
 
+        private final FileKeys keys;
+
         private Held(RandomAccessFile file, FileLock lock, java.nio.file.Path location, Object key,
-                boolean created) {
+                boolean created, FileKeys keys) {
             this.file = file;
             this.lock = lock;
             this.location = location;
             this.key = key;
             this.created = created;
+            this.keys = keys;
         }
 
         /** {@code null} when the file does not exist and {@code create} is false. */
         static Held open(java.nio.file.Path location, boolean create) throws IOException {
+            return open(location, create, Held::fileKey);
+        }
+
+        static Held open(java.nio.file.Path location, boolean create, FileKeys keys) throws IOException {
             boolean created = false;
             if (create) {
                 Files.createDirectories(location.getParent());
@@ -595,37 +653,30 @@ public abstract class AbstractProjectYamlStore<S> {
             } else if (!Files.exists(location)) {
                 return null;
             }
-            Object before = created ? null : fileKey(location);
+            Object before = created ? null : keys.of(location);
             RandomAccessFile file = new RandomAccessFile(location.toFile(), "rw"); //$NON-NLS-1$
-            FileLock lock = null;
+            Held held = null;
             try {
-                lock = file.getChannel().tryLock();
-                if (lock == null) {
-                    file.close();
-                    Log.warning("Could not acquire association file lock: " + location);
-                    return BUSY;
+                Lock lock = Lock.take(file.getChannel(), location);
+                if (lock.busy()) {
+                    held = BUSY;
+                    return held;
                 }
-            } catch (OverlappingFileLockException e) {
-                // Held by another writer in this JVM: the same answer as another process holding it.
-                file.close();
-                Log.warning("Could not acquire association file lock: " + location);
-                return BUSY;
-            } catch (ClosedChannelException e) {
-                // The calling thread was interrupted: no edit starts.
-                file.close();
-                throw e;
-            } catch (IOException e) {
-                Log.warning("Association file cannot be locked here, writing without a lock: " + location
-                    + ": " + e.getMessage());
+                Object key = keys.of(location);
+                if (before != null && !before.equals(key)) {
+                    // Replaced between the check and the open: the handle may name a file the path no longer does.
+                    Log.warning("Association file was replaced while it was being opened: " + location);
+                    held = BUSY;
+                    return held;
+                }
+                held = new Held(file, lock.held(), location, key, created, keys);
+                return held;
+            } finally {
+                if (held == null || held == BUSY) {
+                    // Closing the file releases a lock taken on its channel.
+                    file.close();
+                }
             }
-            Object key = fileKey(location);
-            if (before != null && !before.equals(key)) {
-                // Replaced between the check and the open: the handle may name a file the path no longer does.
-                new Held(file, lock, location, key, false).close();
-                Log.warning("Association file was replaced while it was being opened: " + location);
-                return BUSY;
-            }
-            return new Held(file, lock, location, key, created);
         }
 
         byte[] read() throws IOException {
@@ -650,7 +701,7 @@ public abstract class AbstractProjectYamlStore<S> {
             } catch (IOException e) {
                 try {
                     if (created && previous.length == 0) {
-                        Files.deleteIfExists(location);
+                        discardCreated(location, key, keys);
                     } else {
                         replace(previous);
                     }
@@ -678,13 +729,13 @@ public abstract class AbstractProjectYamlStore<S> {
                 return true;
             }
             try {
-                return key.equals(fileKey(location));
+                return key.equals(keys.of(location));
             } catch (IOException e) {
                 return false;
             }
         }
 
-        private static Object fileKey(java.nio.file.Path location) throws IOException {
+        static Object fileKey(java.nio.file.Path location) throws IOException {
             return Files.readAttributes(location, java.nio.file.attribute.BasicFileAttributes.class).fileKey();
         }
 

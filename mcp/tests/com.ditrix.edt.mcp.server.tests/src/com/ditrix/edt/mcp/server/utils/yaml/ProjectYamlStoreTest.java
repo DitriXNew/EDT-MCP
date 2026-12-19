@@ -573,6 +573,160 @@ public class ProjectYamlStoreTest {
         assertNull(onDisk.getTagByName("Lost"));
     }
 
+    /**
+     * #1397: a failed first save removes the file it created, but not a file renamed over it meanwhile (a
+     * checkout, an editor's safe save).
+     */
+    @Test
+    public void failedFirstSaveRemovesOnlyTheFileItCreated() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, "", StandardCharsets.UTF_8);
+        Object ours = AbstractProjectYamlStore.Held.fileKey(path);
+        assertTrue(AbstractProjectYamlStore.discardCreated(path, ours, AbstractProjectYamlStore.Held::fileKey));
+        assertFalse(Files.exists(path));
+
+        Files.writeString(path, "", StandardCharsets.UTF_8);
+        Object created = AbstractProjectYamlStore.Held.fileKey(path);
+        org.junit.Assume.assumeNotNull("file keys are not available here", created);
+        Path replacement = directory.resolve("replacement.yaml");
+        Files.writeString(replacement, "tags:\n- name: Checkout\n", StandardCharsets.UTF_8);
+        Files.move(replacement, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        assertFalse(AbstractProjectYamlStore.discardCreated(path, created, AbstractProjectYamlStore.Held::fileKey));
+        assertEquals("tags:\n- name: Checkout\n", Files.readString(path, StandardCharsets.UTF_8));
+    }
+
+    /** #1397: where the file system cannot lock, the last group's file is still deleted, as before. */
+    @Test
+    public void fileSystemWithoutLocksStillDeletesTheEmptiedFile() throws Exception {
+        Path path = directory.resolve(".settings").resolve("groups.yaml");
+        byte[] bytes = "groups: []\n".getBytes(StandardCharsets.UTF_8);
+        Files.write(path, bytes);
+        try (FileChannel channel = new NoLocks(FileChannel.open(path, StandardOpenOption.READ,
+                StandardOpenOption.WRITE))) {
+            assertTrue(AbstractProjectYamlStore.deleteIfUnchanged(channel, path, bytes));
+        }
+        assertFalse(Files.exists(path));
+    }
+
+    /** #1397: a failure after the lock is taken releases it instead of leaving it with an unreachable handle. */
+    @Test
+    public void openReleasesTheLockWhenTheFileCannotBeIdentifiedAfterLocking() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, "tags: []\n", StandardCharsets.UTF_8);
+        AtomicInteger lookups = new AtomicInteger();
+        AbstractProjectYamlStore.FileKeys failingSecond = location -> {
+            if (lookups.incrementAndGet() == 2) {
+                throw new java.io.IOException("attributes unavailable");
+            }
+            return AbstractProjectYamlStore.Held.fileKey(location);
+        };
+        assertThrows(java.io.IOException.class, () -> AbstractProjectYamlStore.Held.open(path, false, failingSecond));
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            FileLock lock = channel.tryLock();
+            assertNotNull("the lock was released", lock);
+            lock.release();
+        }
+    }
+
+    /** A channel on a file system that cannot lock: every lock attempt fails as such a file system does. */
+    private static final class NoLocks extends FileChannel {
+        private final FileChannel delegate;
+
+        NoLocks(FileChannel delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public FileLock tryLock(long position, long size, boolean shared) throws java.io.IOException {
+            throw new java.io.IOException("No locks available");
+        }
+
+        @Override
+        public FileLock lock(long position, long size, boolean shared) throws java.io.IOException {
+            throw new java.io.IOException("No locks available");
+        }
+
+        @Override
+        public int read(java.nio.ByteBuffer dst) throws java.io.IOException {
+            return delegate.read(dst);
+        }
+
+        @Override
+        public long read(java.nio.ByteBuffer[] dsts, int offset, int length) throws java.io.IOException {
+            return delegate.read(dsts, offset, length);
+        }
+
+        @Override
+        public int write(java.nio.ByteBuffer src) throws java.io.IOException {
+            return delegate.write(src);
+        }
+
+        @Override
+        public long write(java.nio.ByteBuffer[] srcs, int offset, int length) throws java.io.IOException {
+            return delegate.write(srcs, offset, length);
+        }
+
+        @Override
+        public long position() throws java.io.IOException {
+            return delegate.position();
+        }
+
+        @Override
+        public FileChannel position(long newPosition) throws java.io.IOException {
+            delegate.position(newPosition);
+            return this;
+        }
+
+        @Override
+        public long size() throws java.io.IOException {
+            return delegate.size();
+        }
+
+        @Override
+        public FileChannel truncate(long size) throws java.io.IOException {
+            delegate.truncate(size);
+            return this;
+        }
+
+        @Override
+        public void force(boolean metaData) throws java.io.IOException {
+            delegate.force(metaData);
+        }
+
+        @Override
+        public long transferTo(long position, long count, java.nio.channels.WritableByteChannel target)
+                throws java.io.IOException {
+            return delegate.transferTo(position, count, target);
+        }
+
+        @Override
+        public long transferFrom(java.nio.channels.ReadableByteChannel src, long position, long count)
+                throws java.io.IOException {
+            return delegate.transferFrom(src, position, count);
+        }
+
+        @Override
+        public int read(java.nio.ByteBuffer dst, long position) throws java.io.IOException {
+            return delegate.read(dst, position);
+        }
+
+        @Override
+        public int write(java.nio.ByteBuffer src, long position) throws java.io.IOException {
+            return delegate.write(src, position);
+        }
+
+        @Override
+        public java.nio.MappedByteBuffer map(MapMode mode, long position, long size) throws java.io.IOException {
+            return delegate.map(mode, position, size);
+        }
+
+        @Override
+        protected void implCloseChannel() throws java.io.IOException {
+            delegate.close();
+        }
+    }
+
     /** Tries the file's lock from its own process and says whether it was free. */
     public static final class LockProbe {
         public static void main(String[] args) throws Exception {
