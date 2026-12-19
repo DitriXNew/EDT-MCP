@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.function.UnaryOperator;
 
@@ -82,28 +83,11 @@ public final class RenamedModulePaths
                 return null;
             }
         }
-        String dir = MetadataPathResolver.resolveMetadataDir(segments[0]);
-        if (dir == null)
+        // Only a form or command moves a module folder of its own on rename.
+        if (segments.length == 4 && !"Form".equals(segments[2]) && !"Command".equals(segments[2])) //$NON-NLS-1$ //$NON-NLS-2$
         {
             return null;
         }
-        if (segments.length == 2)
-        {
-            return dir + '/' + segments[1];
-        }
-        String sub;
-        if ("Form".equals(segments[2])) //$NON-NLS-1$
-        {
-            sub = "Forms"; //$NON-NLS-1$
-        }
-        else if ("Command".equals(segments[2])) //$NON-NLS-1$
-        {
-            sub = "Commands"; //$NON-NLS-1$
-        }
-        else
-        {
-            return null;
-        }
-        return dir + '/' + segments[1] + '/' + sub + '/' + segments[3];
+        return MetadataPathResolver.objectFolder(Arrays.asList(segments));
     }
 }

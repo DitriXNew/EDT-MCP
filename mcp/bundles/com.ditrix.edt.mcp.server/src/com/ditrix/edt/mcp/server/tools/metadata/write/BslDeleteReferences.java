@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.tools.metadata.write;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.HashSet;
@@ -115,23 +116,8 @@ public final class BslDeleteReferences
             return null;
         }
         String canonical = MetadataTypeUtils.toCanonicalEnglishFqn(MetadataTypeUtils.normalizeFqn(fqn.trim()));
-        String[] parts = canonical == null ? new String[0] : canonical.split("\\.", -1); //$NON-NLS-1$
-        String dir = parts.length < 2 || parts.length % 2 != 0 ? null : MetadataPathResolver.resolveMetadataDir(parts[0]);
-        if (dir == null || parts[1].isEmpty())
-        {
-            return null;
-        }
-        StringBuilder folder = new StringBuilder(dir).append('/').append(parts[1]);
-        for (int i = 2; i < parts.length; i += 2)
-        {
-            MetadataTypeUtils.NestedKindInfo kind = MetadataTypeUtils.resolveNestedKind(parts[i]);
-            if (kind == null || parts[i + 1].isEmpty())
-            {
-                return null;
-            }
-            folder.append('/').append(kind.getEnglish()).append("s/").append(parts[i + 1]); //$NON-NLS-1$
-        }
-        return folder.toString();
+        List<String> parts = canonical == null ? List.of() : Arrays.asList(canonical.split("\\.", -1)); //$NON-NLS-1$
+        return parts.contains("") ? null : MetadataPathResolver.objectFolder(parts); //$NON-NLS-1$
     }
 
     /**
