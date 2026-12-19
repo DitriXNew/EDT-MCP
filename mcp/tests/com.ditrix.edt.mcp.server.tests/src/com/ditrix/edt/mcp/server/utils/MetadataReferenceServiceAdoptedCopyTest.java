@@ -37,6 +37,7 @@ import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.md.extension.adopt.IModelObjectAdopter;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
@@ -169,6 +170,33 @@ public class MetadataReferenceServiceAdoptedCopyTest
             (base, target) -> passes.add(String.valueOf(target)));
         assertEquals("no link: one pass without a target, which reports the scan incomplete", //$NON-NLS-1$
             List.of("null"), passes); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theAdoptionIsReadInsideATransactionOfTheTargetModel()
+    {
+        boolean[] inRead = { false };
+        IBmModel model = model();
+        doAnswer(invocation -> {
+            inRead[0] = true;
+            try
+            {
+                return ((IBmTask<?>)invocation.getArgument(0)).execute(mock(IBmTransaction.class), null);
+            }
+            finally
+            {
+                inRead[0] = false;
+            }
+        }).when(model).executeReadonlyTask(any());
+        CommonModule target = mock(CommonModule.class);
+        List<Boolean> reads = new ArrayList<>();
+        doAnswer(invocation -> {
+            reads.add(Boolean.valueOf(inRead[0]));
+            return ObjectBelonging.NATIVE;
+        }).when(target).getObjectBelonging();
+
+        assertNull(MetadataReferenceService.adoptionBase(model, project(EXTENSION), target));
+        assertEquals("the belonging is read inside the model's read task", List.of(Boolean.TRUE), reads); //$NON-NLS-1$
     }
 
     private static IProject project(String name)

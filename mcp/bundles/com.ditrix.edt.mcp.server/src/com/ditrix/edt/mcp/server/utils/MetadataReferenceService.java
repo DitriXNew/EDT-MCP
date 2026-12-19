@@ -113,7 +113,7 @@ public class MetadataReferenceService
             new ReferenceCollector(project, bmModel, (IBmObject)targetObject, bound.limit(), bound, config);
         try
         {
-            IProject baseProject = adoptedCopyBase(project, targetObject);
+            IProject baseProject = adoptionBase(bmModel, project, targetObject);
             IBmModel baseModel = baseProject == null ? null
                 : BmModelResolver.resolve(baseProject, bmModelManager).getModel();
             collector.bslFromBase = baseModel != null;
@@ -222,6 +222,13 @@ public class MetadataReferenceService
         return new ReferenceScanResult(collector.getAllReferences(), collector.isBslScanComplete());
     }
 
+    /** {@link #adoptedCopyBase} read inside a transaction of the target's model, which the windowed path does not hold. */
+    static IProject adoptionBase(IBmModel model, IProject project, MdObject target)
+    {
+        return BmTransactions.read(model, "Read the adoption of a reference target", //$NON-NLS-1$
+            (tx, monitor) -> adoptedCopyBase(project, target));
+    }
+
     /**
      * Runs {@code pass} on the base object EDT links the adopted copy to (its UUID link, not its name, which
      * the copy may have changed), inside a read of the base model; a {@code null} object when EDT finds none.
@@ -248,6 +255,7 @@ public class MetadataReferenceService
     /**
      * The base project of an extension's ADOPTED object, whose BSL callers are searched from there;
      * {@code null} for any other object or when the base is not wired.
+     * Call inside a read of the target's model ({@link #adoptionBase}).
      */
     static IProject adoptedCopyBase(IProject project, MdObject target)
     {
