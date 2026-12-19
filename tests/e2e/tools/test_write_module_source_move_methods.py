@@ -208,18 +208,22 @@ def test_a_copy_reads_the_methods_from_the_base_configuration_into_an_extension(
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
-def test_a_copy_from_an_adopted_module_refuses_its_interception_as_today():
-    # The adopted Calc of the extension is read as the same-project copy reads it: its tests_Test carries
-    # &ChangeAndValidate, which binds it to its own module, so it is refused by name.
+def test_a_copy_of_an_interception_outside_the_same_module_of_another_extension_is_refused():
+    # The adopted Calc's tests_Test carries &ChangeAndValidate("Test"): it names a method of the extended
+    # module, so it is copied only into the same module of ANOTHER extension. The fixture has one extension,
+    # so the accepted copy is pinned by WriteModuleSourceMoveMethodsTest; here both refusals are: another
+    # module, and the same module of a project that is no extension.
     before = tree_snapshot()
-    r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": OK,
-        "fromProjectName": TESTS_PROJECT, "fromModulePath": CALC, "methodNames": ["tests_Test"],
-    })
-    err = assert_error(r, "copy of an interception method from the extension")
-    assert_error_quality(err, names=["tests_Test", "ChangeAndValidate"], ctx="the annotation is named")
-    assert_contains(err, "Nothing was written", "all or nothing")
-    assert_tree_unchanged(before, "the refused copy must not touch the base project")
+    for module, ctx in ((OK, "another module"), (CALC, "the same module of the base configuration")):
+        r = call("write_module_source", {
+            "projectName": PROJECT, "modulePath": module,
+            "fromProjectName": TESTS_PROJECT, "fromModulePath": CALC, "methodNames": ["tests_Test"],
+        })
+        err = assert_error(r, "copy of an interception method into " + ctx)
+        assert_error_quality(err, names=["tests_Test", "ChangeAndValidate"], ctx="the annotation is named")
+        assert_contains(err, "copied only into the same module of another extension", "where it can go")
+        assert_contains(err, "Nothing was written", "all or nothing")
+    assert_tree_unchanged(before, "the refused copies must not touch the base project")
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")

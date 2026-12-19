@@ -75,6 +75,7 @@ import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.DedicatedJobRegistry;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.EmptyModuleRemoval;
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.FormAddress;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.InvalidFileCharacters;
@@ -746,7 +747,21 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return outside;
         }
-        return readCopySource(req, target, from, source);
+        return readCopySource(req, target, from, source,
+            sameModuleOfAnotherExtension(sourceProject, project, source, target));
+    }
+
+    /**
+     * #1400: whether a copy goes to the same module of another extension, the one place an interception
+     * annotation keeps its meaning (it names a method of the extended module). The modules compare by their
+     * resolved project-relative paths, ignoring case.
+     */
+    static boolean sameModuleOfAnotherExtension(IProject sourceProject, IProject targetProject, IFile source,
+        IFile target)
+    {
+        return !sourceProject.equals(targetProject)
+            && source.getProjectRelativePath().toString().equalsIgnoreCase(target.getProjectRelativePath().toString())
+            && ExtensionOriginUtils.isExtensionProject(targetProject);
     }
 
     /**
@@ -774,7 +789,8 @@ public class WriteModuleSourceTool implements IMcpTool
         return source.project();
     }
 
-    private static String readCopySource(WriteRequest req, IFile target, String from, IFile source) throws Exception
+    private static String readCopySource(WriteRequest req, IFile target, String from, IFile source,
+        boolean interceptionsAllowed) throws Exception
     {
         if (!source.exists())
         {
@@ -797,7 +813,7 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "its methods cannot be copied byte for byte. Nothing was written.").toJson(); //$NON-NLS-1$
         }
         BslMethodTransfer.Result extracted =
-            BslMethodTransfer.extract(splitSourceLines(text), req.methodNames, sourcePath);
+            BslMethodTransfer.extract(splitSourceLines(text), req.methodNames, sourcePath, interceptionsAllowed);
         if (extracted.failed())
         {
             return ToolResult.error(extracted.error).toJson();
@@ -2803,6 +2819,10 @@ public class WriteModuleSourceTool implements IMcpTool
             insertionLine = MODE_INSERT_BEFORE.equals(mode) ? anchor.target.startLine : anchor.target.endLine + 1;
         }
         String conflict = BslMethodTransfer.targetConflict(originalLines, methods);
+        if (conflict == null)
+        {
+            conflict = BslMethodTransfer.interceptionConflict(originalLines, methodLines);
+        }
         if (conflict != null)
         {
             return methodEditError(conflict);
