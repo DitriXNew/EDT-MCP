@@ -35,7 +35,7 @@ import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
  */
 public final class SearchResultFormatter
 {
-    private static final String MATCHES = "Matches"; //$NON-NLS-1$
+    private static final String MATCHES = "Matching lines"; //$NON-NLS-1$
 
     /** Output mode: matches with context. */
     public static final String MODE_FULL = "full"; //$NON-NLS-1$
@@ -148,7 +148,7 @@ public final class SearchResultFormatter
     {
         StringBuilder sb = new StringBuilder();
         sb.append("## Search Count for \"").append(query).append(QUOTE_NEWLINES); //$NON-NLS-1$
-        sb.append("**Total matches:** ").append(search.getTotalMatches()); //$NON-NLS-1$
+        sb.append("**Total matching lines:** ").append(search.getTotalMatches()); //$NON-NLS-1$
         sb.append(" in **").append(search.getTotalMatchedFiles()).append("** files\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
         appendFileMaskWarning(sb, search, "\n"); //$NON-NLS-1$
@@ -170,7 +170,7 @@ public final class SearchResultFormatter
         StringBuilder sb = new StringBuilder();
         sb.append("## Search Files for \"").append(filesTitleQuery(query)).append(QUOTE_NEWLINES); //$NON-NLS-1$
         int totalFiles = search.getTotalMatchedFiles();
-        sb.append("**Total matches:** ").append(search.getTotalMatches()); //$NON-NLS-1$
+        sb.append("**Total matching lines:** ").append(search.getTotalMatches()); //$NON-NLS-1$
         sb.append(" in **").append(totalFiles).append("** files"); //$NON-NLS-1$ //$NON-NLS-2$
         int noticeStart = sb.length();
         sb.append("\n\n"); //$NON-NLS-1$
@@ -366,7 +366,7 @@ public final class SearchResultFormatter
     {
         int totalMatches = search.getTotalMatches();
         sb.append("**Total:** ").append(totalMatches); //$NON-NLS-1$
-        sb.append(" matches in ").append(search.getTotalMatchedFiles()).append(" files"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append(" matching lines in ").append(search.getTotalMatchedFiles()).append(" files"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append(Pagination.truncationNotice(search.getShownMatches(), totalMatches));
         sb.append("\n"); //$NON-NLS-1$
 
@@ -394,8 +394,8 @@ public final class SearchResultFormatter
         if (search.getOutsideProjectEntries() > 0)
         {
             sb.append(WARNING_PREFIX).append(search.getOutsideProjectEntries())
-                .append(" folder(s) or file(s) were not searched: they lead outside the project through a linked ") //$NON-NLS-1$
-                .append("resource, a symbolic link or a junction.").append(terminator); //$NON-NLS-1$
+                .append(" folder(s) or file(s) were not searched and are not in the matching-line counts: they lead outside ") //$NON-NLS-1$
+                .append("the project through a linked resource, a symbolic link or a junction.").append(terminator); //$NON-NLS-1$
         }
     }
 

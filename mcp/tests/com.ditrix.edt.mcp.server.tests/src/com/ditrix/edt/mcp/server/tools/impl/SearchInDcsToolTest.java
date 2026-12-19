@@ -140,7 +140,7 @@ public class SearchInDcsToolTest
     {
         project();
         String page = search(MARK, "outputMode", "files", "limit", "1", "offset", "1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-        assertTrue(page, page.contains("**Total matches:** 3 in **3** files (showing 2-2 of 3; next page: offset=2)")); //$NON-NLS-1$
+        assertTrue(page, page.contains("**Total matching lines:** 3 in **3** files (showing 2-2 of 3; next page: offset=2)")); //$NON-NLS-1$
         assertTrue(page, page.contains(MarkdownUtils.tableRow(ODD, "-", "1"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(page, page.contains(ANALYTICS));
         assertFalse(page, page.contains(STOCK));
@@ -194,7 +194,7 @@ public class SearchInDcsToolTest
         project();
         fixture.file("src/Reports/Paren/Templates/T/Template.dcs", "Sum(Amount)\n"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = search("Sum(", "outputMode", "count"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertTrue(result, result.contains("**Total matches:** 1 in **1** files")); //$NON-NLS-1$
+        assertTrue(result, result.contains("**Total matching lines:** 1 in **1** files")); //$NON-NLS-1$
     }
 
     @Test
@@ -250,7 +250,7 @@ public class SearchInDcsToolTest
         project();
         String result = search(MARK);
 
-        assertTrue(result, result.startsWith("## Search Results for \"" + MARK + "\"\n\n**Total:** 3 matches in 3 files\n\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result, result.startsWith("## Search Results for \"" + MARK + "\"\n\n**Total:** 3 matching lines in 3 files\n\n")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(result, result.contains("### " + STOCK + "\n\n**Template:** `Report.Stock.Template.Main`\n\n" //$NON-NLS-1$ //$NON-NLS-2$
             + "**Line 2:**\n```xml\n1: <dataSets>\n2: <query>SELECT " + MARK + " FROM X</query>\n3: <field>")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(result, result.contains("### " + ANALYTICS + "\n\n**Template:** `CommonTemplate.Analytics`\n\n")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -268,8 +268,8 @@ public class SearchInDcsToolTest
         project();
         String result = search(MARK, "outputMode", "files"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertEquals("## Search Files for \"" + MARK + "\"\n\n**Total matches:** 3 in **3** files\n\n" //$NON-NLS-1$ //$NON-NLS-2$
-            + MarkdownUtils.tableHeader("File", "Template", "Matches") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("## Search Files for \"" + MARK + "\"\n\n**Total matching lines:** 3 in **3** files\n\n" //$NON-NLS-1$ //$NON-NLS-2$
+            + MarkdownUtils.tableHeader("File", "Template", "Matching lines") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + MarkdownUtils.tableRow(ANALYTICS, "CommonTemplate.Analytics", "1") //$NON-NLS-1$ //$NON-NLS-2$
             + MarkdownUtils.tableRow(ODD, "-", "1") //$NON-NLS-1$ //$NON-NLS-2$
             + MarkdownUtils.tableRow(STOCK, "Report.Stock.Template.Main", "1"), result); //$NON-NLS-1$ //$NON-NLS-2$
@@ -283,7 +283,7 @@ public class SearchInDcsToolTest
         fixture.file("src/Reports/Amp/Templates/T/Template.dcs", "<a/>\n<q>&amp;" + MARK + " &gt; 0</q>\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String result = search("&" + MARK + " > 0", "outputMode", "lines", "contextLines", "5"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
 
-        assertEquals("## Search Lines for \"&" + MARK + " > 0\"\n\n**Total:** 1 matches in 1 files\n\n" //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("## Search Lines for \"&" + MARK + " > 0\"\n\n**Total:** 1 matching lines in 1 files\n\n" //$NON-NLS-1$ //$NON-NLS-2$
             + "```text\n" //$NON-NLS-1$
             + "Reports/Amp/Templates/T/Template.dcs [Template: Report.Amp.Template.T]:2: <q>&amp;" + MARK //$NON-NLS-1$
             + " &gt; 0</q>\n```\n", result); //$NON-NLS-1$
@@ -309,10 +309,10 @@ public class SearchInDcsToolTest
     public void testTheCountIsExactWhateverTheLimit() throws CoreException
     {
         project();
-        assertEquals("## Search Count for \"" + MARK + "\"\n\n**Total matches:** 3 in **3** files\n", //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("## Search Count for \"" + MARK + "\"\n\n**Total matching lines:** 3 in **3** files\n", //$NON-NLS-1$ //$NON-NLS-2$
             search(MARK, "outputMode", "count", "limit", "1")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         String full = search(MARK, "limit", "1"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(full, full.contains("**Total:** 3 matches in 3 files (showing 1 of 3)")); //$NON-NLS-1$
+        assertTrue(full, full.contains("**Total:** 3 matching lines in 3 files (showing 1 of 3)")); //$NON-NLS-1$
         assertEquals("one detailed match only", 1, full.split("\\*\\*Line ", -1).length - 1); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -321,11 +321,11 @@ public class SearchInDcsToolTest
     {
         project();
         String stock = search(MARK, "outputMode", "files", "fileMask", "reports/stock"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertTrue(stock, stock.contains("**Total matches:** 1 in **1** files")); //$NON-NLS-1$
+        assertTrue(stock, stock.contains("**Total matching lines:** 1 in **1** files")); //$NON-NLS-1$
         assertTrue(stock, stock.contains(STOCK));
 
         String withSrc = search(MARK, "outputMode", "count", "fileMask", "src/Reports"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertTrue(withSrc, withSrc.contains("**Total matches:** 0 in **0** files")); //$NON-NLS-1$
+        assertTrue(withSrc, withSrc.contains("**Total matching lines:** 0 in **0** files")); //$NON-NLS-1$
     }
 
     @Test
@@ -333,9 +333,9 @@ public class SearchInDcsToolTest
     {
         project();
         String lower = QUANTITY_BALANCE.toLowerCase();
-        assertTrue(search(lower, "outputMode", "count").contains("**Total matches:** 1 in **1** files")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(search(lower, "outputMode", "count").contains("**Total matching lines:** 1 in **1** files")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(search(lower, "outputMode", "count", "caseSensitive", "true") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            .contains("**Total matches:** 0 in **0** files")); //$NON-NLS-1$
+            .contains("**Total matching lines:** 0 in **0** files")); //$NON-NLS-1$
     }
 
     @Test
@@ -343,7 +343,7 @@ public class SearchInDcsToolTest
     {
         project();
         String result = search("SELECT\\s+E2E_\\w+", "isRegex", "true", "outputMode", "files"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-        assertTrue(result, result.contains("**Total matches:** 1 in **1** files")); //$NON-NLS-1$
+        assertTrue(result, result.contains("**Total matching lines:** 1 in **1** files")); //$NON-NLS-1$
         assertTrue(result, result.contains(STOCK));
     }
 
@@ -373,6 +373,6 @@ public class SearchInDcsToolTest
 
         String hits = search(MARK, "outputMode", "count"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the readable files are still scanned: " + hits, //$NON-NLS-1$
-            hits.contains("**Total matches:** 2 in **2** files\n**Warning:** 1 file(s) could not be read\n")); //$NON-NLS-1$
+            hits.contains("**Total matching lines:** 2 in **2** files\n**Warning:** 1 file(s) could not be read\n")); //$NON-NLS-1$
     }
 }

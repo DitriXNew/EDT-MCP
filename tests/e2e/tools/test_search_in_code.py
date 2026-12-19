@@ -5,10 +5,10 @@ Read tool: literal/regex full-text search across all .bsl modules of a project.
 getResponseType() == MARKDOWN, so the payload is in r.text (NOT r.structured).
 It walks the project's src/ tree, matches each line against a compiled Pattern,
 and renders markdown. outputMode selects the shape:
-  - "full"  (default): "## Search Results for \"<q>\"" + "**Total:** N matches in M files"
+  - "full"  (default): "## Search Results for \"<q>\"" + "**Total:** N matching lines in M files"
             + per-file "### <path>" sections with "**Line K:**" + ```bsl``` context blocks.
-  - "count":           "## Search Count for \"<q>\"" + "**Total matches:** N in **M** files".
-  - "files":           "## Search Files for \"<q>\"" + a "| File | Matches |" table.
+  - "count":           "## Search Count for \"<q>\"" + "**Total matching lines:** N in **M** files".
+  - "files":           "## Search Files for \"<q>\"" + a "| File | Matching lines |" table.
   - "lines":           "## Search Lines for \"<q>\"" + the "**Total:**" line of full mode + ONE
             ```text``` fence of "<path>:<line>: <matched line verbatim>" rows (no per-file
             headings, no context: contextLines is ignored; limit caps the rows as in full).
@@ -99,7 +99,7 @@ def test_full_mode_finds_literal_token_in_real_file():
                     "the matched source line must appear in the context block")
     # The fixture's only other files (Error, empty OK) do NOT contain this comment;
     # exactly one match in one file is the precise, broken-proof signal.
-    assert_contains(r.text, "**Total:** 1 matches in 1 files",
+    assert_contains(r.text, "**Total:** 1 matching lines in 1 files",
                     "the literal occurs exactly once in exactly one fixture file")
     # Sentinel must be ABSENT on a real hit (guards against an always-empty result).
     assert_not_contains(r.text, "No matches found.",
@@ -121,7 +121,7 @@ def test_count_mode_reports_exact_totals_for_known_token():
     assert_contains(r.text, 'Search Count for "EndProcedure"',
                     "count mode must use the count header")
     # Exact totals: 2 occurrences (two EndProcedure lines), all in 1 file.
-    assert_contains(r.text, "**Total matches:** 2 in **1** files",
+    assert_contains(r.text, "**Total matching lines:** 2 in **1** files",
                     "count must report the exact fixture totals for EndProcedure")
     # count mode must NOT emit per-line context blocks (that's the 'full' branch).
     assert_not_contains(r.text, "```bsl",
@@ -131,7 +131,7 @@ def test_count_mode_reports_exact_totals_for_known_token():
 
 @e2e_test(tool="search_in_code", kind="read")
 def test_files_mode_lists_matching_file_with_count():
-    """files mode renders a "| File | Matches |" table, one row per matching file with
+    """files mode renders a "| File | Matching lines |" table, one row per matching file with
     its per-file count. The literal word "Error" matches the single line of
     CommonModules/Error/Module.bsl (and nowhere else) -> exactly that file, count 1."""
     r = call("search_in_code",
@@ -159,7 +159,7 @@ def test_files_mode_limit_and_alias_fetch_the_complete_tail():
     tail = call("search_in_code", {**args, "limit": 2, "maxResults": 1, "offset": 1})
     for page in (first, alias, tail):
         assert_ok(page, "files mode page")
-        assert_contains(page.text, "**Total matches:** 3 in **3** files",
+        assert_contains(page.text, "**Total matching lines:** 3 in **3** files",
                         "all pages keep the scan totals")
     assert first.text == alias.text, "maxResults remains an alias for limit"
     assert_contains(first.text, "next page: offset=1", "the first page offers an exact offset")
@@ -204,7 +204,7 @@ def test_case_sensitive_flag_changes_results():
                         "outputMode": "count"})
     assert_ok(insensitive, "case-insensitive 'endprocedure'")
     # Default (insensitive) folds case -> the capitalised EndProcedure lines match.
-    assert_contains(insensitive.text, "**Total matches:** 2 in **1** files",
+    assert_contains(insensitive.text, "**Total matching lines:** 2 in **1** files",
                     "case-insensitive 'endprocedure' must match the EndProcedure lines")
 
     sensitive = call("search_in_code",
@@ -212,7 +212,7 @@ def test_case_sensitive_flag_changes_results():
                       "outputMode": "count", "caseSensitive": True})
     assert_ok(sensitive, "case-sensitive 'endprocedure'")
     # With case sensitivity on, the all-lowercase query has zero matches.
-    assert_contains(sensitive.text, "**Total matches:** 0 in **0** files",
+    assert_contains(sensitive.text, "**Total matching lines:** 0 in **0** files",
                     "case-sensitive 'endprocedure' must NOT match capitalised tokens")
     assert_no_diff("a read tool must not touch the project on disk")
 
@@ -228,7 +228,7 @@ def test_regex_mode_matches_pattern():
                      "isRegex": True, "outputMode": "count"})
     assert_ok(as_regex, "regex 'End\\w+'")
     # Regex matches both EndProcedure lines.
-    assert_contains(as_regex.text, "**Total matches:** 2 in **1** files",
+    assert_contains(as_regex.text, "**Total matching lines:** 2 in **1** files",
                     "regex 'End\\w+' must match the EndProcedure tokens")
 
     as_literal = call("search_in_code",
@@ -236,7 +236,7 @@ def test_regex_mode_matches_pattern():
                        "outputMode": "count"})
     assert_ok(as_literal, "literal 'End\\w+'")
     # As a literal the backslash-w sequence is absent from the fixture -> zero matches.
-    assert_contains(as_literal.text, "**Total matches:** 0 in **0** files",
+    assert_contains(as_literal.text, "**Total matching lines:** 0 in **0** files",
                     "literal 'End\\w+' must NOT match (the literal chars are absent)")
     assert_no_diff("a read tool must not touch the project on disk")
 
@@ -265,7 +265,7 @@ def test_lines_mode_prints_path_line_text_without_file_headings():
     rows = _lines_block(r.text)
     assert "CommonModules/Calc/Module.bsl:2: \tВозврат A + B;" in rows, \
         "the Calc row must be path:line: + the verbatim source line:\n" + r.text
-    assert_contains(r.text, "**Total:** %d matches in %d files" % (len(rows), len(rows)),
+    assert_contains(r.text, "**Total:** %d matching lines in %d files" % (len(rows), len(rows)),
                     "every match of this one-per-file literal is a row (no limit reached)")
     assert_not_contains(r.text, "### ", "lines mode has no per-file headings")
     assert_not_contains(r.text, "**Line", "lines mode has no per-match blocks")
@@ -302,7 +302,7 @@ def test_lines_mode_respects_limit_and_prints_the_showing_notice():
              {"projectName": PROJECT, "query": "EndProcedure", "outputMode": "lines",
               "limit": 1})
     assert_ok(r, "lines mode capped at 1")
-    assert_contains(r.text, "**Total:** 2 matches in 1 files (showing 1 of 2)",
+    assert_contains(r.text, "**Total:** 2 matching lines in 1 files (showing 1 of 2)",
                     "the truncation notice names the exact total")
     assert _lines_block(r.text) == [MANAGED_APP + ":4: EndProcedure"], r.text
     assert_no_diff("a read tool must not touch the project on disk")
@@ -316,7 +316,7 @@ def test_valid_query_with_no_hits_renders_sentinel():
     r = call("search_in_code",
              {"projectName": PROJECT, "query": "ZZ_NoSuchToken_e2e_QQ"})
     assert_ok(r, "valid query with zero hits is not an error")
-    assert_contains(r.text, "**Total:** 0 matches in 0 files",
+    assert_contains(r.text, "**Total:** 0 matching lines in 0 files",
                     "a zero-hit search must report zero totals")
     assert_contains(r.text, "No matches found.",
                     "a zero-hit search must render the explicit sentinel")
@@ -400,21 +400,21 @@ def test_text_templates_opt_in_bilingual_coordinates_filters_and_readable_paths(
         path = _text_template(owner, root, "Запрос", "SELECT Temp1023\nВЫБРАТЬ ВТ1023.Поле\n")
         before = tree_snapshot()
         plain = _text_search("ВТ1023.Поле", includeTextTemplates=False)
-        assert_contains(plain, "**Total:** 0 matches in 0 files", "default still excludes templates")
+        assert_contains(plain, "**Total:** 0 matching lines in 0 files", "default still excludes templates")
         for mask in ("Template.txt", "Templates", "**/Запрос/Template.txt"):
             text = _text_search("вт1023.поле", fileMask=mask, metadataType="reports", outputMode="lines")
-            assert_contains(text, "**Total:** 1 matches in 1 files", "case-insensitive Cyrillic literal")
+            assert_contains(text, "**Total:** 1 matching lines in 1 files", "case-insensitive Cyrillic literal")
             assert_contains(text, path + ":2:9 [text template]: ВЫБРАТЬ ВТ1023.Поле", "source coordinates")
         english = _text_search("SELECT", fileMask=path, caseSensitive=True, outputMode="count")
-        assert_contains(english, "**Total matches:** 1 in **1** files", "English literal is found")
+        assert_contains(english, "**Total matching lines:** 1 in **1** files", "English literal is found")
         dialect = _text_search("SELECT", fileMask=path, outputMode="count")
-        assert_contains(dialect, "**Total matches:** 1 in **1** files", "no ru/en keyword expansion")
+        assert_contains(dialect, "**Total matching lines:** 1 in **1** files", "no ru/en keyword expansion")
         for options in ({"caseSensitive": True, "query": "вт1023.поле"},
                         {"metadataType": "dataProcessors", "query": "ВТ1023.Поле"},
                         {"query": "ВТ1023.*"}):
             query = options.pop("query")
             result = _text_search(query, fileMask=path, **options)
-            assert_contains(result, "**Total:** 0 matches in 0 files", "literal/case/type scope")
+            assert_contains(result, "**Total:** 0 matching lines in 0 files", "literal/case/type scope")
         source = call("read_module_source", {
             "projectName": PROJECT, "modulePath": path, "startLine": 2, "endLine": 2,
         })
@@ -434,7 +434,7 @@ def test_text_templates_long_html_tail_snippet_and_all_output_modes():
         before = tree_snapshot()
         for mode in ("full", "lines"):
             text = _text_search("Needle1023", fileMask=path, outputMode=mode, contextLines=5)
-            assert_contains(text, "**Total:** 1 matches in 1 files", "tail hit is counted")
+            assert_contains(text, "**Total:** 1 matching lines in 1 files", "tail hit is counted")
             assert_contains(text, path, "tail hit uses src-relative path")
             assert_contains(text, "200007", "tail hit uses its absolute column")
             assert_contains(text, "Needle1023</html>", "snippet reaches the tail")
@@ -444,7 +444,7 @@ def test_text_templates_long_html_tail_snippet_and_all_output_modes():
             assert len(text) < 1500, "contextLines cannot inflate the template snippet"
         for mode in ("files", "count"):
             text = _text_search("Needle1023", fileMask=path, outputMode=mode)
-            assert_contains(text, "**Total matches:** 1 in **1** files", "exact template totals")
+            assert_contains(text, "**Total matching lines:** 1 in **1** files", "exact template totals")
             if mode == "files":
                 assert_contains(text, path, "matching template file row")
                 assert_contains(text, "| 1 | text template |", "template source kind")
@@ -507,8 +507,8 @@ def test_text_templates_require_current_text_document_metadata_before_reading():
     before = tree_snapshot()
     for mode in ("full", "lines", "count", "files"):
         text = _text_search("MetadataNeedle1023", fileMask=root[4:], outputMode=mode)
-        total = "**Total:** 1 matches in 1 files" if mode in ("full", "lines") else (
-            "**Total matches:** 1 in **1** files")
+        total = "**Total:** 1 matching lines in 1 files" if mode in ("full", "lines") else (
+            "**Total matching lines:** 1 in **1** files")
         assert_contains(text, total, "only the current TextDocument participates")
         assert_not_contains(text, "INCOMPLETE", "known non-target files are excluded")
         assert_not_contains(text, "/Stale/Template.txt", "non-text stale file cannot match")
@@ -531,8 +531,8 @@ def test_text_templates_malformed_bytes_are_incomplete_and_bom_keeps_column_one(
         for query in (source, "\ufffd"):
             for mode in ("full", "lines", "count", "files"):
                 text = _text_search(query, fileMask=path, outputMode=mode)
-                total = "**Total:** 0 matches in 0 files" if mode in ("full", "lines") else (
-                    "**Total matches:** 0 in **0** files")
+                total = "**Total:** 0 matching lines in 0 files" if mode in ("full", "lines") else (
+                    "**Total matching lines:** 0 in **0** files")
                 assert_contains(text, total, "malformed file contributes no partial or fabricated hits")
                 assert_contains(text, "INCOMPLETE", "decode failure is explicit in every mode")
                 assert_contains(text, "1 file(s) could not be read", "existing read-failure reporting")
@@ -560,7 +560,7 @@ def test_text_templates_file_byte_limit_is_inclusive_and_skips_are_explicit():
         before = tree_snapshot()
         # Needle1023 is ten ASCII bytes; Exact is exactly 256 KiB, Huge exceeds it in UTF-8.
         text = _text_search("Needle1023", fileMask=exact, outputMode="count")
-        assert_contains(text, "**Total matches:** 1 in **1** files", "inclusive 256 KiB boundary")
+        assert_contains(text, "**Total matching lines:** 1 in **1** files", "inclusive 256 KiB boundary")
         assert_not_contains(text, "INCOMPLETE", "the exact boundary must be searched")
         for mode in ("full", "lines", "count", "files"):
             text = _text_search("Needle1023", fileMask=huge, outputMode=mode)
@@ -582,13 +582,13 @@ def test_text_templates_total_read_budget_keeps_counts_honest_and_filters_narrow
         before = tree_snapshot()
         for mode in ("full", "lines", "count", "files"):
             text = _text_search("Needle1023", fileMask=root[4:], outputMode=mode, limit=1)
-            total = "**Total:** 16 matches in 16 files" if mode in ("full", "lines") else (
-                "**Total matches:** 16 in **16** files")
+            total = "**Total:** 16 matching lines in 16 files" if mode in ("full", "lines") else (
+                "**Total matching lines:** 16 in **16** files")
             assert_contains(text, total, "4 MiB covers exactly sixteen full templates even with limit=1")
             assert_contains(text, "INCOMPLETE", "seventeenth template is skipped")
             assert_contains(text, "1 template(s) skipped by the 4 MiB total read limit", "specific budget skip")
         text = _text_search("Needle1023", fileMask=paths[-1], outputMode="count")
-        assert_contains(text, "**Total matches:** 1 in **1** files", "narrowing the mask searches the file")
+        assert_contains(text, "**Total matching lines:** 1 in **1** files", "narrowing the mask searches the file")
         assert_not_contains(text, "INCOMPLETE", "filtered-out templates consume no read budget")
         assert_tree_unchanged(before, "budgeted search changes nothing")
     finally:
@@ -618,7 +618,7 @@ def test_text_templates_common_template_scope_and_file_kind():
         assert_contains(details.text, "TextDocument", "common template model type")
         before = tree_snapshot()
         text = _text_search("CommonNeedle1023", metadataType="commonTemplates", outputMode="files")
-        assert_contains(text, "**Total matches:** 1 in **1** files", "common template hit")
+        assert_contains(text, "**Total matching lines:** 1 in **1** files", "common template hit")
         assert_contains(text, root[4:] + "/Template.txt", "common template path")
         assert_contains(text, "| 1 | text template |", "explicit source kind")
         assert_tree_unchanged(before, "common template search changes nothing")
@@ -771,7 +771,7 @@ def test_search_in_code_default_wait_small_project_is_inline():
     answer is the ordinary markdown, with no pending text and no job."""
     r = call("search_in_code", {"projectName": PROJECT, "query": "EndProcedure", "outputMode": "count"})
     assert_ok(r, "default wait")
-    assert_contains(r.text, "**Total matches:** 2 in **1** files", "the inline count answer")
+    assert_contains(r.text, "**Total matching lines:** 2 in **1** files", "the inline count answer")
     assert_not_contains(r.text, "Pending", "a quick search must not return a job")
     assert_not_contains(r.text, "jobId", "a quick search must not return a job")
     assert_no_diff("a read tool must not touch the project on disk")

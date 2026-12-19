@@ -175,7 +175,7 @@ public class ProjectContainmentTest
             SearchResultFormatter.MODE_COUNT })
         {
             String text = SearchResultFormatter.forCode().format(mode, OUTSIDE_TEXT, search, 100, 0);
-            assertTrue(text, text.contains("**Warning:** 2 folder(s) or file(s) were not searched: they lead " //$NON-NLS-1$
+            assertTrue(text, text.contains("**Warning:** 2 folder(s) or file(s) were not searched and are not in the matching-line counts: they lead " //$NON-NLS-1$
                 + "outside the project through a linked resource, a symbolic link or a junction.")); //$NON-NLS-1$
             assertFalse(text, text.contains("could not be read")); //$NON-NLS-1$
         }

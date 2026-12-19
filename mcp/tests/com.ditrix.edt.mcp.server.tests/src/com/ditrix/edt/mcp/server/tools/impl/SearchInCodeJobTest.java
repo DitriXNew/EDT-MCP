@@ -160,7 +160,7 @@ public class SearchInCodeJobTest
     {
         String result = search(new SearchInCodeTool(jobs), "waitSeconds", "5"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(result, result.startsWith("## Search Results for \"needle\"")); //$NON-NLS-1$
-        assertTrue(result, result.contains("**Total:** 2 matches in 2 files")); //$NON-NLS-1$
+        assertTrue(result, result.contains("**Total:** 2 matching lines in 2 files")); //$NON-NLS-1$
         assertFalse(result, result.contains("Pending")); //$NON-NLS-1$
         assertFalse(result, result.contains("Background job")); //$NON-NLS-1$
         assertEquals(result, search(new SearchInCodeTool(jobs))); // default wait: same bytes
@@ -255,7 +255,7 @@ public class SearchInCodeJobTest
             hold.countDown();
             JobSnapshot done = busy.await(jobId(result), TimeUnit.SECONDS.toMillis(10));
             assertEquals(Status.DONE, done.getStatus());
-            assertTrue(((String)done.getResult()).contains("**Total:** 2 matches in 2 files")); //$NON-NLS-1$
+            assertTrue(((String)done.getResult()).contains("**Total:** 2 matching lines in 2 files")); //$NON-NLS-1$
         }
         finally
         {
@@ -343,7 +343,7 @@ public class SearchInCodeJobTest
         SearchInCodeTool tool = new SearchInCodeTool(small);
         for (int i = 0; i < 6; i++)
         {
-            assertTrue(search(tool).contains("**Total:** 2 matches in 2 files")); //$NON-NLS-1$
+            assertTrue(search(tool).contains("**Total:** 2 matching lines in 2 files")); //$NON-NLS-1$
         }
         assertNotNull("another tool's unread result must survive fast searches", //$NON-NLS-1$
             small.get(other.getId()));

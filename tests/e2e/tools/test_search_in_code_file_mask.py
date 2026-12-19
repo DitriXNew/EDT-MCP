@@ -39,7 +39,7 @@ def test_file_mask_star_name_star_glob_selects_the_module():
     """The issue's first example: '*<Name>*' selects the module folder (case-insensitively,
     Cyrillic included) instead of matching nothing."""
     r = _search("Маркер", "*вычисление*")
-    assert_contains(r.text, "**Total:** 1 matches in 1 files",
+    assert_contains(r.text, "**Total:** 1 matching lines in 1 files",
                     "the glob must select CommonModules/Вычисление and find its one line")
     assert_contains(r.text, "### CommonModules/Вычисление/Module.bsl",
                     "the selected module must be the one reported")
@@ -51,7 +51,7 @@ def test_file_mask_star_name_star_glob_selects_the_module():
 def test_file_mask_double_star_path_glob_selects_the_exact_module():
     """The issue's second example: '**/<Name>/<File>.bsl' selects exactly that module."""
     r = _search("Error", "**/Error/Module.bsl", caseSensitive=True, outputMode="files")
-    assert_contains(r.text, "**Total matches:** 1 in **1** files",
+    assert_contains(r.text, "**Total matching lines:** 1 in **1** files",
                     "the path glob must select CommonModules/Error/Module.bsl")
     assert_contains(r.text, "CommonModules/Error/Module.bsl",
                     "the files table must list the selected module")
@@ -63,10 +63,10 @@ def test_file_mask_folder_glob_and_backslash_mask_select_modules():
     """'CommonModules/*' selects every common module (a matched folder selects what is under it);
     a backslash-separated substring is read as a path, not as a string no path can contain."""
     r = _search("Error", "CommonModules/*", caseSensitive=True, outputMode="count")
-    assert_contains(r.text, "**Total matches:** 1 in **1** files",
+    assert_contains(r.text, "**Total matching lines:** 1 in **1** files",
                     "the folder glob must keep CommonModules/Error/Module.bsl")
     r = _search("Error", "CommonModules\\Error", caseSensitive=True, outputMode="count")
-    assert_contains(r.text, "**Total matches:** 1 in **1** files",
+    assert_contains(r.text, "**Total matching lines:** 1 in **1** files",
                     "a backslash in the mask must act as the path separator")
     assert_no_diff("a read tool must not touch the project on disk")
 
@@ -75,7 +75,7 @@ def test_file_mask_folder_glob_and_backslash_mask_select_modules():
 def test_file_mask_substring_mode_is_unchanged():
     """A mask without '*' / '?' is still a case-insensitive substring of the path."""
     r = _search("Error", "commonmodules/error", caseSensitive=True, outputMode="count")
-    assert_contains(r.text, "**Total matches:** 1 in **1** files",
+    assert_contains(r.text, "**Total matching lines:** 1 in **1** files",
                     "a substring mask must keep working exactly as before")
     assert_not_contains(r.text, "fileMask", "a mask that selected a module must not warn")
     assert_no_diff("a read tool must not touch the project on disk")
@@ -86,7 +86,7 @@ def test_file_mask_that_selects_no_module_says_so():
     """A mask that rejects every module must say that nothing was searched, naming a real path
     shape, instead of a bare zero that reads as 'the text is absent'."""
     r = _search("Error", "*NoSuchModule956*")
-    assert_contains(r.text, "**Total:** 0 matches in 0 files", "nothing can match")
+    assert_contains(r.text, "**Total:** 0 matching lines in 0 files", "nothing can match")
     assert_contains(r.text, "fileMask `*NoSuchModule956*` matched none of the",
                     "the result must say the mask selected no module")
     assert_contains(r.text, "so nothing was searched (paths look like `",

@@ -83,7 +83,7 @@ public class SearchResultFormatterTest
             .format(SearchResultFormatter.MODE_FULL, "needle", scan("needle", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("## Search Results for \"needle\"\n\n" //$NON-NLS-1$
-            + "**Total:** 2 matches in 2 files\n\n" //$NON-NLS-1$
+            + "**Total:** 2 matching lines in 2 files\n\n" //$NON-NLS-1$
             + "### CommonModules/Alpha/Module.bsl\n\n" //$NON-NLS-1$
             + "**Template:** `Addr.Alpha`\n\n" //$NON-NLS-1$
             + "**Line 2:**\n```xml\n1: x\n2: Needle one\n3: y\n```\n\n" //$NON-NLS-1$
@@ -98,8 +98,8 @@ public class SearchResultFormatterTest
             .format(SearchResultFormatter.MODE_FILES, "needle", scan("needle", false), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("## Search Files for \"needle\"\n\n" //$NON-NLS-1$
-            + "**Total matches:** 2 in **2** files\n\n" //$NON-NLS-1$
-            + MarkdownUtils.tableHeader("File", "Template", "Matches") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "**Total matching lines:** 2 in **2** files\n\n" //$NON-NLS-1$
+            + MarkdownUtils.tableHeader("File", "Template", "Matching lines") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + MarkdownUtils.tableRow(ALPHA, "Addr.Alpha", "1") //$NON-NLS-1$ //$NON-NLS-2$
             + MarkdownUtils.tableRow(BETA, "-", "1"), text); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -164,7 +164,7 @@ public class SearchResultFormatterTest
 
         String full = dcs.format(SearchResultFormatter.MODE_FULL, "absent", search, 100, 0); //$NON-NLS-1$
         assertEquals("## Search Results for \"absent\"\n\n" //$NON-NLS-1$
-            + "**Total:** 0 matches in 0 files\n" //$NON-NLS-1$
+            + "**Total:** 0 matching lines in 0 files\n" //$NON-NLS-1$
             + "**Warning:** 1 file(s) could not be read (check EDT Error Log)\n\n" //$NON-NLS-1$
             + "No matches in the files that were read, but the scan is INCOMPLETE (1 file(s) could not be read), " //$NON-NLS-1$
             + "so this is not proof that the text is absent - retry the search.\n", full); //$NON-NLS-1$
@@ -201,7 +201,7 @@ public class SearchResultFormatterTest
         String full = SearchResultFormatter.withAddress("xml", "Template", ADDRESS) //$NON-NLS-1$ //$NON-NLS-2$
             .format(SearchResultFormatter.MODE_FULL, "absent", scan("absent", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertEquals("## Search Results for \"absent\"\n\n**Total:** 0 matches in 0 files\n\n" //$NON-NLS-1$
+        assertEquals("## Search Results for \"absent\"\n\n**Total:** 0 matching lines in 0 files\n\n" //$NON-NLS-1$
             + SearchResultFormatter.NO_MATCHES, full);
     }
 
@@ -234,7 +234,7 @@ public class SearchResultFormatterTest
             .format(SearchResultFormatter.MODE_LINES, "needle", scan("needle", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("## Search Lines for \"needle\"\n\n" //$NON-NLS-1$
-            + "**Total:** 2 matches in 2 files\n\n" //$NON-NLS-1$
+            + "**Total:** 2 matching lines in 2 files\n\n" //$NON-NLS-1$
             + "```text\n" //$NON-NLS-1$
             + ALPHA + ":2: Needle one\n" //$NON-NLS-1$
             + BETA + ":1: needle\n" //$NON-NLS-1$
@@ -260,13 +260,13 @@ public class SearchResultFormatterTest
         String capped = SearchResultFormatter.forCode()
             .format(SearchResultFormatter.MODE_LINES, "needle", scanLines("needle", 1, 2), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("## Search Lines for \"needle\"\n\n" //$NON-NLS-1$
-            + "**Total:** 2 matches in 2 files (showing 1 of 2)\n\n" //$NON-NLS-1$
+            + "**Total:** 2 matching lines in 2 files (showing 1 of 2)\n\n" //$NON-NLS-1$
             + "```text\n" + ALPHA + ":2: Needle one\n```\n", capped); //$NON-NLS-1$ //$NON-NLS-2$
 
         String warned = SearchResultFormatter.forCode()
             .format(SearchResultFormatter.MODE_LINES, "needle", scanWithBetaUnreadable("needle", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("## Search Lines for \"needle\"\n\n" //$NON-NLS-1$
-            + "**Total:** 1 matches in 1 files\n" //$NON-NLS-1$
+            + "**Total:** 1 matching lines in 1 files\n" //$NON-NLS-1$
             + "**Warning:** 1 file(s) could not be read (check EDT Error Log)\n\n" //$NON-NLS-1$
             + "```text\n" + ALPHA + ":2: Needle one\n```\n", warned); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -276,7 +276,7 @@ public class SearchResultFormatterTest
     {
         String code = SearchResultFormatter.forCode()
             .format(SearchResultFormatter.MODE_LINES, "absent", scan("absent", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("## Search Lines for \"absent\"\n\n**Total:** 0 matches in 0 files\n\n" //$NON-NLS-1$
+        assertEquals("## Search Lines for \"absent\"\n\n**Total:** 0 matching lines in 0 files\n\n" //$NON-NLS-1$
             + SearchResultFormatter.NO_MATCHES, code);
 
         String codeIncomplete = SearchResultFormatter.forCode()
@@ -286,7 +286,7 @@ public class SearchResultFormatterTest
         String dcs = SearchResultFormatter.withAddress("xml", "Template", ADDRESS) //$NON-NLS-1$ //$NON-NLS-2$
             .format(SearchResultFormatter.MODE_LINES, "absent", scanWithBetaUnreadable("absent", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("## Search Lines for \"absent\"\n\n" //$NON-NLS-1$
-            + "**Total:** 0 matches in 0 files\n" //$NON-NLS-1$
+            + "**Total:** 0 matching lines in 0 files\n" //$NON-NLS-1$
             + "**Warning:** 1 file(s) could not be read (check EDT Error Log)\n\n" //$NON-NLS-1$
             + "No matches in the files that were read, but the scan is INCOMPLETE (1 file(s) could not be read), " //$NON-NLS-1$
             + "so this is not proof that the text is absent - retry the search.\n", dcs); //$NON-NLS-1$
@@ -299,7 +299,7 @@ public class SearchResultFormatterTest
             .format(SearchResultFormatter.MODE_LINES, "needle", scan("needle", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("## Search Lines for \"needle\"\n\n" //$NON-NLS-1$
-            + "**Total:** 2 matches in 2 files\n\n" //$NON-NLS-1$
+            + "**Total:** 2 matching lines in 2 files\n\n" //$NON-NLS-1$
             + "```text\n" //$NON-NLS-1$
             + ALPHA + " [Template: Addr.Alpha]:2: Needle one\n" //$NON-NLS-1$
             + BETA + ":1: needle\n" //$NON-NLS-1$
@@ -334,7 +334,7 @@ public class SearchResultFormatterTest
         String full = SearchResultFormatter.withAddress("xml", "Template", ADDRESS) //$NON-NLS-1$ //$NON-NLS-2$
             .format(SearchResultFormatter.MODE_FULL, "needle", scanWithBetaUnreadable("needle", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertTrue(full, full.contains("**Total:** 1 matches in 1 files\n" //$NON-NLS-1$
+        assertTrue(full, full.contains("**Total:** 1 matching lines in 1 files\n" //$NON-NLS-1$
             + "**Warning:** 1 file(s) could not be read (check EDT Error Log)\n")); //$NON-NLS-1$
         assertTrue(full, full.contains("### CommonModules/Alpha/Module.bsl")); //$NON-NLS-1$
         assertFalse(full, full.contains("INCOMPLETE")); //$NON-NLS-1$

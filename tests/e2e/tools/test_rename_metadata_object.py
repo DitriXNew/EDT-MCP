@@ -273,7 +273,7 @@ def test_cascade_rewrites_english_named_module_reference_in_bsl():
     # the NEW token now appears in the caller.
     gone = call("search_in_code", {"projectName": PROJECT,
                                     "query": "CascadeEn.Marker", "outputMode": "count"})
-    assert_contains(gone.text, "Total matches:** 0",
+    assert_contains(gone.text, "Total matching lines:** 0",
                     "after the cascade rename the old reference CascadeEn.Marker must be gone everywhere")
     moved = call("search_in_code", {"projectName": PROJECT,
                                     "query": "Reckoner.Marker", "outputMode": "files"})
@@ -314,7 +314,7 @@ def test_cascade_rewrites_russian_named_module_reference_in_bsl():
 
     gone = call("search_in_code", {"projectName": PROJECT,
                                    "query": "Вычисление.Маркер", "outputMode": "count"})
-    assert_contains(gone.text, "Total matches:** 0",
+    assert_contains(gone.text, "Total matching lines:** 0",
                     "after the cascade rename the old Cyrillic reference Вычисление.Маркер must be gone")
     moved = call("search_in_code", {"projectName": PROJECT,
                                     "query": "Вычислитель.Маркер", "outputMode": "files"})

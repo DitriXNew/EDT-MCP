@@ -383,15 +383,15 @@ public class TextTemplateSearchTest
             List.copyOf(search.getMatchCountByFile().keySet()));
         assertNull(search.getTextTemplates());
         assertEquals(0, search.getMatchesByFile().values().iterator().next().get(0).getColumn());
-        assertEquals("## Search Results for \"needle\"\n\n**Total:** 1 matches in 1 files\n\n" //$NON-NLS-1$
+        assertEquals("## Search Results for \"needle\"\n\n**Total:** 1 matching lines in 1 files\n\n" //$NON-NLS-1$
             + "### CommonModules/A/Module.bsl\n\n**Line 1:**\n```bsl\n1: needle\n```\n\n", //$NON-NLS-1$
             render("full", search)); //$NON-NLS-1$
-        assertEquals("## Search Lines for \"needle\"\n\n**Total:** 1 matches in 1 files\n\n" //$NON-NLS-1$
+        assertEquals("## Search Lines for \"needle\"\n\n**Total:** 1 matching lines in 1 files\n\n" //$NON-NLS-1$
             + "```text\nCommonModules/A/Module.bsl:1: needle\n```\n", render("lines", search)); //$NON-NLS-1$
-        assertEquals("## Search Count for \"needle\"\n\n**Total matches:** 1 in **1** files\n", //$NON-NLS-1$
+        assertEquals("## Search Count for \"needle\"\n\n**Total matching lines:** 1 in **1** files\n", //$NON-NLS-1$
             render("count", search)); //$NON-NLS-1$
-        assertEquals("## Search Files for \"needle\"\n\n**Total matches:** 1 in **1** files\n\n" //$NON-NLS-1$
-            + MarkdownUtils.tableHeader("File", "Matches") //$NON-NLS-1$
+        assertEquals("## Search Files for \"needle\"\n\n**Total matching lines:** 1 in **1** files\n\n" //$NON-NLS-1$
+            + MarkdownUtils.tableHeader("File", "Matching lines") //$NON-NLS-1$
             + MarkdownUtils.tableRow("CommonModules/A/Module.bsl", "1"), render("files", search)); //$NON-NLS-1$
     }
 

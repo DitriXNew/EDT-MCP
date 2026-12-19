@@ -4,11 +4,11 @@ e2e tests for search_in_dcs (kind: read; the seeded scenarios are write-metadata
 Read tool: literal/regex full-text search over every *.dcs file under the project's src/ folder
 (the Template.dcs of report / object-owned templates and of common templates). It shares the
 scanner and the renderer with search_in_code, so the output modes have the same shape:
-  - "full"  (default): "## Search Results for \"<q>\"" + "**Total:** N matches in M files"
+  - "full"  (default): "## Search Results for \"<q>\"" + "**Total:** N matching lines in M files"
             + per-file "### <path>" sections, a "**Template:** `<FQN>`" line for a recognised
             template layout, and "**Line K:**" + ```xml``` context blocks.
-  - "count":           "## Search Count for \"<q>\"" + "**Total matches:** N in **M** files".
-  - "files":           "## Search Files for \"<q>\"" + a "| File | Template | Matches |" table.
+  - "count":           "## Search Count for \"<q>\"" + "**Total matching lines:** N in **M** files".
+  - "files":           "## Search Files for \"<q>\"" + a "| File | Template | Matching lines |" table.
   - "lines":           "## Search Lines for \"<q>\"" + one ```text``` fence of
             "<path> [Template: <FQN>]:<line>: <source line>" rows (no context).
 Paths are shown WITHOUT the leading src/, and that same string is what fileMask matches.
@@ -145,7 +145,7 @@ def _files_rows(text):
 
 
 def _count_totals(text):
-    m = re.search(r"\*\*Total matches:\*\* (\d+) in \*\*(\d+)\*\* files", text)
+    m = re.search(r"\*\*Total matching lines:\*\* (\d+) in \*\*(\d+)\*\* files", text)
     assert m, "count/files header missing:\n%s" % text
     return int(m.group(1)), int(m.group(2))
 
@@ -173,7 +173,7 @@ def test_query_fragments_match_after_xml_entity_decoding():
     fragment = "&" + marker + " > 0"
     full = _search(fragment, fileMask=path)
     assert_ok(full, "literal search for a decoded query fragment")
-    assert_contains(full.text, "**Total:** 1 matches in 1 files", "the query source line matches once")
+    assert_contains(full.text, "**Total:** 1 matching lines in 1 files", "the query source line matches once")
     assert_contains(full.text, "&amp;" + marker, "context keeps the source XML escaping")
     assert_not_contains(full.text, "No matches found.", "escaped query text must not produce false absence")
     for mode in ("count", "files"):
@@ -203,7 +203,7 @@ def test_full_mode_reports_the_display_path_and_a_template_fqn_dcs_can_open():
     r = _search(marker)
     assert_ok(r, "full-mode search for the seeded marker")
     assert_contains(r.text, 'Search Results for "%s"' % marker, "the heading echoes the query")
-    assert_contains(r.text, "**Total:** 1 matches in 1 files", "exactly the seeded query line")
+    assert_contains(r.text, "**Total:** 1 matching lines in 1 files", "exactly the seeded query line")
     assert_contains(r.text, "### " + path + "\n\n**Template:** `" + fqn + "`",
                     "the file is shown without src/ and with its template FQN")
     assert_not_contains(r.text, "src/Reports", "paths never carry the src/ prefix")
@@ -227,7 +227,7 @@ def test_modes_mask_limit_regex_and_case_over_several_templates():
 
     files = _search(MARKER, outputMode="files")
     assert_ok(files, "files mode")
-    assert_contains(files.text, "| File | Template | Matches |", "files mode carries the template column")
+    assert_contains(files.text, "| File | Template | Matching lines |", "files mode carries the template column")
     rows = _files_rows(files.text)
     assert set(rows) == {p1, p2, p3}, "exactly the three seeded schemas: %s" % rows
     assert rows[p3][0] == "CommonTemplate.E2EDcsSearchCommon", rows[p3]
@@ -288,7 +288,7 @@ def test_lines_mode_prints_path_template_and_the_source_line():
     r = _search(marker, outputMode="lines", contextLines=5)
     assert_ok(r, "lines-mode search for the seeded marker")
     assert_contains(r.text, 'Search Lines for "%s"' % marker, "the lines heading echoes the query")
-    assert_contains(r.text, "**Total:** 1 matches in 1 files", "exactly the seeded query line")
+    assert_contains(r.text, "**Total:** 1 matching lines in 1 files", "exactly the seeded query line")
     expected = "%s [Template: %s]:%d: %s" % (path, fqn, hits[0][0], hits[0][1])
     assert_contains(r.text, "```text\n" + expected + "\n```\n",
                     "one fenced row: path, template FQN, line number, verbatim source line")
@@ -329,7 +329,7 @@ def test_scope_dcs_is_not_bsl_and_bsl_is_not_dcs():
 def test_a_complete_scan_without_hits_says_no_matches():
     r = _search(MARKER + "ABSENT")
     assert_ok(r, "search an absent marker")
-    assert_contains(r.text, "**Total:** 0 matches in 0 files", "nothing matched")
+    assert_contains(r.text, "**Total:** 0 matching lines in 0 files", "nothing matched")
     assert_contains(r.text, "No matches found.", "a complete empty scan renders the sentinel")
     assert_not_contains(r.text, "INCOMPLETE", "a complete scan is not reported as incomplete")
     assert_no_diff("a read tool must not touch the project on disk")
