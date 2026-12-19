@@ -174,9 +174,10 @@ public class SidecarProviderTest {
 
     private SidecarEmbeddingProvider deviceProvider(ModelStore store, List<String> command, String device, int batch,
         java.util.function.Consumer<String> log) throws Exception {
-        return new SidecarEmbeddingProvider(command, true, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(5),
-            log, System::currentTimeMillis, System::nanoTime, null, device, batch);
+        return new SidecarEmbeddingProvider(command, true, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(5)),
+            new SidecarEmbeddingProvider.Logs(log), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis, System::nanoTime),
+            new SidecarEmbeddingProvider.Placement(null, device, batch));
     }
 
     @Test public void deviceIndependentIdentityAndCache() throws Exception {
@@ -239,9 +240,10 @@ public class SidecarProviderTest {
         Path marker = temp.getRoot().toPath().resolve("gpu");
         Files.createFile(Path.of(marker + ".slight"));
         var info = new ArrayList<String>();
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), true, store, 2, 1,
-                Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(5),
-                s -> {}, info::add, System::currentTimeMillis, System::nanoTime, null, "auto", 4)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), true, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(5)),
+            new SidecarEmbeddingProvider.Logs(s -> {}, info::add), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis, System::nanoTime),
+            new SidecarEmbeddingProvider.Placement(null, "auto", 4))) {
             var cache = new VectorCache(temp.newFolder().toPath());
             var session = new VectorSession(provider, cache);
             session.check();
@@ -386,10 +388,11 @@ public class SidecarProviderTest {
     @Test public void autoTimeoutFallsBackWithoutBreaker() throws Exception {
         Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         var store = fixture();
-        try (var provider = new SidecarEmbeddingProvider(fake(store, temp.getRoot().toPath().resolve("gpu")),
-                true, store, 2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()),
-                Duration.ofMinutes(5), s -> {}, s -> {}, System::currentTimeMillis, System::nanoTime,
-                null, "auto", 1, Duration.ofSeconds(2))) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, temp.getRoot().toPath().resolve("gpu")), true, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(5),
+                Duration.ofSeconds(2)),
+            new SidecarEmbeddingProvider.Logs(s -> {}, s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis, System::nanoTime),
+            new SidecarEmbeddingProvider.Placement(null, "auto", 1))) {
             provider.embed(List.of("bulk"), EmbeddingProvider.Role.DOCUMENT);
             assertThrows(IOException.class, () -> provider.embed(List.of("DML_TIMEOUT"), EmbeddingProvider.Role.DOCUMENT));
             assertEquals(0, provider.recentFailureCount());
@@ -592,8 +595,9 @@ public class SidecarProviderTest {
         var store = fixture();
         Path marker = temp.getRoot().toPath().resolve("slow-query");
         Path delay = Path.of(marker + ".delay");
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             var release = warmLease(provider);
             try { provider.embed(List.of("CANCEL_TEST"), EmbeddingProvider.Role.QUERY); }
             finally { release.run(); }
@@ -623,8 +627,9 @@ public class SidecarProviderTest {
         var store = fixture();
         Path marker = temp.getRoot().toPath().resolve("superseded");
         var executor = Executors.newSingleThreadExecutor();
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             var hold = warmLease(provider);
             // The fake writes its pid on the first request.
             assertArrayEquals(new float[]{1, 0}, provider.embed(List.of("CANCEL_TEST"), EmbeddingProvider.Role.QUERY).get(0), 0);
@@ -663,8 +668,9 @@ public class SidecarProviderTest {
     @Test public void fourSecondCallsFitTenSecondBudget() throws Exception {
         var store = fixture();
         Path marker = temp.getRoot().toPath().resolve("four-seconds");
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             var release = warmLease(provider); release.run();
             Files.writeString(Path.of(marker + ".delay"), "4000");
             for (int i = 0; i < 3; i++) {
@@ -680,8 +686,9 @@ public class SidecarProviderTest {
         var store = fixture();
         Path marker = temp.getRoot().toPath().resolve("await-start");
         Path gate = Path.of(marker + ".slow-start");
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             assertFalse("Nothing is starting", provider.awaitQueryReady(Duration.ofSeconds(1), () -> false));
             Files.createFile(gate);
             assertThrows(EmbeddingProvider.QueryNotReady.class, () -> provider.beginQuery(Duration.ofSeconds(3)));
@@ -697,8 +704,9 @@ public class SidecarProviderTest {
         Path marker = temp.getRoot().toPath().resolve("poll-start");
         Path gate = Path.of(marker + ".slow-start");
         var executor = Executors.newSingleThreadExecutor();
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             Files.createFile(gate);
             var call = executor.submit(() -> assertThrows(EmbeddingProvider.QueryNotReady.class, () -> provider.beginQuery(Duration.ofSeconds(15))));
             assertTrue(call.get(5, TimeUnit.SECONDS).getMessage().contains("starting"));
@@ -711,8 +719,9 @@ public class SidecarProviderTest {
         Path marker = temp.getRoot().toPath().resolve("late");
         Path gate = Path.of(marker + ".slow-start"), starting = Path.of(marker + ".starting");
         var executor = Executors.newSingleThreadExecutor();
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             Files.createFile(gate);
             var startup = executor.submit(() -> assertThrows(EmbeddingProvider.QueryNotReady.class,
                 () -> provider.beginQuery(Duration.ofSeconds(8))));
@@ -741,15 +750,16 @@ public class SidecarProviderTest {
         var entered = new CountDownLatch(1);
         var interruptGate = new CountDownLatch(1);
         var pause = new AtomicBoolean(true);
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis, () -> {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis, () -> {
                 if (Thread.currentThread() == thread.get() && pause.compareAndSet(true, false)) {
                     entered.countDown();
                     try { interruptGate.await(); }
                     catch (InterruptedException e) { Thread.currentThread().interrupt(); }
                 }
                 return System.nanoTime();
-            })) {
+            }))) {
             var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()), System::currentTimeMillis, Duration.ofSeconds(15));
             session.check();
             String id = session.generationIdentity(), canaries = session.canaryHeader();
@@ -782,8 +792,9 @@ public class SidecarProviderTest {
         Path marker = temp.getRoot().toPath().resolve("late-lock");
         var executor = Executors.newSingleThreadExecutor();
         var nano = new AtomicLong();
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis, nano::get)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis, nano::get))) {
             var release = warmLease(provider);
             try {
                 var entered = new CountDownLatch(1);
@@ -813,8 +824,9 @@ public class SidecarProviderTest {
         Path marker = temp.getRoot().toPath().resolve("interrupt-resident");
         Path gate = Path.of(marker + ".query-gate");
         var executor = Executors.newSingleThreadExecutor();
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()), System::currentTimeMillis, Duration.ofSeconds(10));
             session.check();
             var release = warmLease(provider); release.run();
@@ -851,8 +863,9 @@ public class SidecarProviderTest {
         Path gate = Path.of(marker + ".query-gate");
         var nano = new AtomicLong();
         var executor = Executors.newSingleThreadExecutor();
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis, nano::get)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis, nano::get))) {
             var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()), System::currentTimeMillis, Duration.ofSeconds(1));
             session.check();
             var release = warmLease(provider); release.run();
@@ -878,8 +891,9 @@ public class SidecarProviderTest {
         Path marker = temp.getRoot().toPath().resolve("stall");
         var nano = new AtomicLong();
         var executor = Executors.newSingleThreadExecutor();
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis, nano::get)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis, nano::get))) {
             int count = 0;
             for (int seconds : new int[]{3, 30}) {
                 var release = warmLease(provider); release.run();
@@ -929,8 +943,9 @@ public class SidecarProviderTest {
             });
         var store = new ModelStore(path, true, "", HttpClient.newHttpClient(), ModelStore.ASSETS);
         Path marker = temp.getRoot().toPath().resolve("restart");
-        try (var provider = new SidecarEmbeddingProvider(fake(real, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(real, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()), System::currentTimeMillis, Duration.ofSeconds(3));
             session.check();
             String id = session.generationIdentity(), canaries = session.canaryHeader();
@@ -964,8 +979,9 @@ public class SidecarProviderTest {
             });
         var store = new ModelStore(path, true, "", HttpClient.newHttpClient(), ModelStore.ASSETS);
         var log = new java.util.concurrent.ConcurrentLinkedQueue<String>();
-        try (var provider = new SidecarEmbeddingProvider(fake(real, temp.getRoot().toPath().resolve("fatal")), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), log::add, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(real, temp.getRoot().toPath().resolve("fatal")), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(log::add), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             explode.set(true);
             for (int i = 1; i <= 3; i++) {
                 assertThrows(EmbeddingProvider.QueryNotReady.class, () -> provider.beginQuery(Duration.ofSeconds(10)));
@@ -1010,8 +1026,9 @@ public class SidecarProviderTest {
         Path marker = temp.getRoot().toPath().resolve("close-starting");
         Path gate = Path.of(marker + ".slow-start"), starting = Path.of(marker + ".starting");
         var executor = Executors.newSingleThreadExecutor();
-        var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis);
+        var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis));
         try {
             Files.createFile(gate);
             var waiter = executor.submit(() -> assertThrows(IOException.class, () -> provider.beginQuery(Duration.ofSeconds(15))));
@@ -1027,8 +1044,9 @@ public class SidecarProviderTest {
         var store = fixture();
         Path marker = temp.getRoot().toPath().resolve("cancel-query");
         Path gate = Path.of(marker + ".query-gate");
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(1)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             var executor = Executors.newSingleThreadExecutor();
             try {
                 Files.createFile(gate);
@@ -1063,8 +1081,9 @@ public class SidecarProviderTest {
         var store = fixture();
         Path marker = temp.getRoot().toPath().resolve("blocked");
         var now = new AtomicLong();
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 2,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofSeconds(20), s -> {}, now::get)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 2, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofSeconds(20)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(now::get))) {
             var session = new VectorSession(provider, new VectorCache(temp.newFolder().toPath()),
                 now::get, Duration.ofSeconds(10));
             session.check();
@@ -1099,8 +1118,9 @@ public class SidecarProviderTest {
     @Test public void breakerWindow() throws Exception {
         var store = fixture();
         var now = new AtomicLong();
-        try (var provider = new SidecarEmbeddingProvider(List.of("absent"), false, store, 2, 1, 1,
-            Duration.ofMinutes(10), s -> {}, now::get)) {
+        try (var provider = new SidecarEmbeddingProvider(List.of("absent"), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, 1, Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(now::get))) {
             provider.failure("first");
             now.set(301000);
             provider.failure("second"); provider.failure("third");
@@ -1116,8 +1136,9 @@ public class SidecarProviderTest {
 
     @Test public void threeSpawnFailuresOpenBreaker() throws Exception {
         var store = fixture();
-        try (var provider = new SidecarEmbeddingProvider(List.of(temp.getRoot().toPath().resolve("absent-sidecar").toString()),
-            false, store, 2, 1, 1, Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(List.of(temp.getRoot().toPath().resolve("absent-sidecar").toString()), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, 1, Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             for (int i = 0; i < 3; i++) {
                 assertTrue(assertThrows(IOException.class, () -> provider.rawEmbed(List.of("x"))).getMessage()
                     .contains("Cannot launch sidecar"));
@@ -1129,8 +1150,9 @@ public class SidecarProviderTest {
 
     @Test public void localModelChangeCannotReuseIdentity() throws Exception {
         var store = fixture();
-        try (var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store, 2, 1, 1,
-            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, 1, Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             provider.validateIdentity();
             Files.writeString(store.directory.resolve(ModelStore.MODEL), "replacement");
             assertTrue(assertThrows(IOException.class, provider::validateIdentity).getMessage().contains("changed"));
@@ -1292,9 +1314,9 @@ public class SidecarProviderTest {
 
     @Test public void deadSidecarRespawnsInSameCall() throws Exception {
         var store = fixture();
-        try (var provider = new SidecarEmbeddingProvider(fake(store, temp.getRoot().toPath().resolve("blocked")),
-            false, store, 2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()),
-            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, temp.getRoot().toPath().resolve("blocked")), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             provider.rawEmbed(List.of("CRASH"));
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             while (!provider.status().contains("bulk exited") && System.nanoTime() < deadline) { Thread.sleep(10); }
@@ -1355,8 +1377,9 @@ public class SidecarProviderTest {
             assets.add(new ModelStore.Asset(asset.name(), Files.size(file), ModelStore.sha256(file)));
         }
         var store = new ModelStore(fixture.directory, false, "http://unused", HttpClient.newHttpClient(), assets);
-        try (var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store, 2, 1, 1,
-            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, 1, Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             Files.writeString(store.directory.resolve(ModelStore.MODEL), "bad");
             for (int i = 0; i < 3; i++) {
                 assertThrows(IOException.class, () -> provider.rawEmbed(List.of("document")));
@@ -1447,8 +1470,9 @@ public class SidecarProviderTest {
     @Test public void missingModelOffersExplicitDownload() throws Exception {
         var store = new ModelStore(temp.newFolder().toPath(), false, ModelStore.MIRROR,
             HttpClient.newHttpClient(), ModelStore.ASSETS);
-        try (var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store, 2, 1, 1,
-            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, 1, Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             assertTrue(provider.unavailableReason(), provider.unavailableReason().contains("start indexing in EDT and confirm the download"));
         }
     }
@@ -1487,8 +1511,9 @@ public class SidecarProviderTest {
         }
         var store = new ModelStore(fixture.directory, false, "http://unused", HttpClient.newHttpClient(), assets);
         Path marker = temp.getRoot().toPath().resolve("blocked");
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             provider.validateIdentity();
             Path file = store.directory.resolve(ModelStore.MODEL);
             Files.writeString(file, "corrupt");
@@ -1541,8 +1566,9 @@ public class SidecarProviderTest {
         try {
             var store = new ModelStore(folder, false, "http://127.0.0.1:" + server.getLocalPort(),
                 HttpClient.newHttpClient(), assets);
-            try (var provider = new SidecarEmbeddingProvider(List.of("absent"), false, store, 2, 1, 1,
-                Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+            try (var provider = new SidecarEmbeddingProvider(List.of("absent"), false, store,
+                new SidecarEmbeddingProvider.Engine(2, 1, 1, Duration.ofMinutes(10)),
+                new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
                 var release = provider.beginRun(() -> false);
                 try {
                     for (int i = 0; i < 3; i++) {
@@ -1577,9 +1603,9 @@ public class SidecarProviderTest {
 
     @Test public void truncationNoticeClearsOnNextBatch() throws Exception {
         var store = fixture();
-        try (var provider = new SidecarEmbeddingProvider(fake(store, temp.getRoot().toPath().resolve("blocked")),
-            false, store, 2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()),
-            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, temp.getRoot().toPath().resolve("blocked")), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             provider.rawEmbed(List.of("x".repeat(65537)));
             assertTrue(provider.status(), provider.status().contains("Input truncated"));
             provider.rawEmbed(List.of("short"));
@@ -1594,10 +1620,10 @@ public class SidecarProviderTest {
         assertNotNull(executable); assertNotNull(directory);
         assertTrue(Files.isRegularFile(Path.of(executable)));
         var store = new ModelStore(Path.of(directory), true, "", HttpClient.newHttpClient(), ModelStore.ASSETS);
-        try (var provider = new SidecarEmbeddingProvider(List.of(executable),
-            System.getProperty("os.name").startsWith("Windows"), store, 256,
-            Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)),
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(List.of(executable), System.getProperty("os.name").startsWith("Windows"), store,
+            new SidecarEmbeddingProvider.Engine(256, Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)),
+                Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             var texts = List.of("Find a customer by code", "Read the object attribute", "Calculate the total amount");
             var query = provider.embed(texts, EmbeddingProvider.Role.QUERY);
             var bulk = provider.canary(texts, EmbeddingProvider.Role.QUERY, false);
@@ -1633,8 +1659,9 @@ public class SidecarProviderTest {
         var store = fixture();
         var marker = temp.getRoot().toPath().resolve("launch");
         var logs = new java.util.concurrent.CopyOnWriteArrayList<String>();
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), logs::add, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(logs::add), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             provider.canary(List.of("canary"), EmbeddingProvider.Role.DOCUMENT, false);
             warmLease(provider).run();
             for (int i = 0; i < 5; i++) {
@@ -1653,8 +1680,9 @@ public class SidecarProviderTest {
     @Test public void prewarmCountsCrashOfResidentQuerySidecar() throws Exception {
         var store = fixture();
         var marker = temp.getRoot().toPath().resolve("prewarm-crash");
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), s -> {}, System::currentTimeMillis)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             provider.prewarmQuery();
             awaitStartup(provider);
             var lock = queryLock(provider);
@@ -1689,10 +1717,11 @@ public class SidecarProviderTest {
     @Test public void failedSpeculativeStartupDoesNotCountAndIdleUnloadStillApplies() throws Exception {
         var store = fixture();
         var launches = new AtomicInteger();
-        try (var provider = new SidecarEmbeddingProvider(List.of(temp.getRoot().toPath().resolve("absent").toString()),
-            false, store, 2, 1, 1, Duration.ofMinutes(10), s -> {
+        try (var provider = new SidecarEmbeddingProvider(List.of(temp.getRoot().toPath().resolve("absent").toString()), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, 1, Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {
                 if (s.startsWith("Launching sidecar")) { launches.incrementAndGet(); }
-            }, System::currentTimeMillis)) {
+            }), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis))) {
             for (int i = 0; i < 3; i++) {
                 provider.prewarmQuery();
                 long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
@@ -1711,8 +1740,9 @@ public class SidecarProviderTest {
         }
         var clock = new AtomicLong();
         var marker = temp.getRoot().toPath().resolve("prewarm-idle");
-        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofSeconds(20), s -> {}, clock::get)) {
+        try (var provider = new SidecarEmbeddingProvider(fake(store, marker), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofSeconds(20)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(clock::get))) {
             var lock = queryLock(provider);
             lock.lock();
             try {

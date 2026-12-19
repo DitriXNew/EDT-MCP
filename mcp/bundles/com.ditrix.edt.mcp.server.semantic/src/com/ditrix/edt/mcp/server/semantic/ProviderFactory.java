@@ -48,10 +48,11 @@ final class ProviderFactory {
             if (eclipse != null) { selector = eclipse; }
             selector.select(URI.create(env.getOrDefault("EDT_MCP_SEMANTIC_URL", "http://localhost:1234/v1")));
             return new Selection(new OpenAiEmbeddingProvider(descriptor,
-                env.getOrDefault("EDT_MCP_SEMANTIC_URL", "http://localhost:1234/v1"), key,
+                new OpenAiEmbeddingProvider.Api(env.getOrDefault("EDT_MCP_SEMANTIC_URL", "http://localhost:1234/v1"), key),
                 settings.embeddingBatchSize(),
-                builder.build(), settings.embeddingTimeout(), !settings.hasEmbeddingTimeoutOverride(), Thread::sleep,
-                settings.remoteParallelism()), "");
+                builder.build(),
+                new OpenAiEmbeddingProvider.TimeoutPolicy(settings.embeddingTimeout(), !settings.hasEmbeddingTimeoutOverride()),
+                Thread::sleep, settings.remoteParallelism()), "");
         } catch (ProxyConfigurationException e) {
             return new Selection(null, e.getMessage());
         } catch (Exception | LinkageError e) {
@@ -88,13 +89,15 @@ final class ProviderFactory {
             }
             return new Selection(new SidecarEmbeddingProvider(List.of(sidecar.executable().toString()),
                 windows, store,
-                Integer.parseInt(env.getOrDefault(TRUNCATE_DIM_KEY, "256")), settings.bulkSessions(),
-                settings.intraThreads(), settings.idleTimeout(),
-                message -> org.eclipse.core.runtime.Platform.getLog(FrameworkUtil.getBundle(ProviderFactory.class))
-                    .warn("Embedding sidecar: " + message),
-                message -> org.eclipse.core.runtime.Platform.getLog(FrameworkUtil.getBundle(ProviderFactory.class))
-                    .info(message), System::currentTimeMillis, System::nanoTime, sidecar,
-                    device, settings.gpuBatch()), "");
+                new SidecarEmbeddingProvider.Engine(Integer.parseInt(env.getOrDefault(TRUNCATE_DIM_KEY, "256")), settings.bulkSessions(),
+                    settings.intraThreads(), settings.idleTimeout()),
+                new SidecarEmbeddingProvider.Logs(
+                    message -> org.eclipse.core.runtime.Platform.getLog(FrameworkUtil.getBundle(ProviderFactory.class))
+                        .warn("Embedding sidecar: " + message),
+                    message -> org.eclipse.core.runtime.Platform.getLog(FrameworkUtil.getBundle(ProviderFactory.class))
+                        .info(message)),
+                new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis, System::nanoTime),
+                new SidecarEmbeddingProvider.Placement(sidecar, device, settings.gpuBatch())), "");
         } catch (Exception | LinkageError e) {
             return new Selection(null, "Built-in provider unavailable: " + e.getMessage());
         }

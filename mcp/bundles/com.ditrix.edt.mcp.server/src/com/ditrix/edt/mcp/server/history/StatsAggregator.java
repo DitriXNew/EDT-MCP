@@ -148,8 +148,9 @@ public final class StatsAggregator
         long totalErrors = 0;
         for (Accumulator acc : byKey.values())
         {
-            rows.add(new ToolStats(acc.key, acc.calls, acc.totalDurationMs, acc.requestChars,
-                acc.requestWords, acc.responseChars, acc.responseWords, acc.errorCount, totalCalls));
+            rows.add(new ToolStats(acc.key, acc.calls, acc.totalDurationMs,
+                new ToolStats.Size(acc.requestChars, acc.requestWords),
+                new ToolStats.Size(acc.responseChars, acc.responseWords), acc.errorCount, totalCalls));
             totalOutputChars += acc.responseChars;
             totalErrors += acc.errorCount;
         }

@@ -278,7 +278,7 @@ public class EndpointRegistryTest extends StdioTestSupport
         var registry = registry(); var original = endpoint(registry, "owned", ProcessHandle.current().pid());
         var foreign = new EndpointRegistry.Endpoint(original.workspace(), original.generation(), original.pid(),
             original.startTime(), original.pluginVersion(), original.ipcVersion(), temporary.newFolder().toPath().resolve("socket").toString(),
-            original.secret());
+            original.secret(), null);
         assertFalse(foreign.toString().contains(original.secret()));
         EndpointRegistry.atomicWrite(registry.recordPath(), new Gson().toJson(foreign));
         assertThrows(IOException.class, registry::read);

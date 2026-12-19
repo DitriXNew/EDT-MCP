@@ -84,38 +84,45 @@ public final class HeadlessLifetime implements AutoCloseable
             CALLBACK_BUDGET, STOP_GRACE, Log::warning);
     }
 
+    /** How long pre-drain callbacks may run, and how long the drain waits before it stops what is left. */
+    record Budgets(Duration callback, Duration grace)
+    {
+    }
+
+    /** The threads that run pre-drain callbacks, coordinate the drain and stop expired leases. */
+    record Threads(ThreadFactory callback, ThreadFactory coordinator, ThreadFactory leaseStop)
+    {
+        Threads()
+        {
+            this(DaemonThreads.named("edt-mcp-pre-drain"));
+        }
+
+        Threads(ThreadFactory callback)
+        {
+            this(callback, DaemonThreads.named("edt-mcp-drain"));
+        }
+
+        Threads(ThreadFactory callback, ThreadFactory coordinator)
+        {
+            this(callback, coordinator, DaemonThreads.named("edt-mcp-lease-stop"));
+        }
+    }
+
     HeadlessLifetime(Duration idle, Timer timer, Runnable shutdown, boolean expireLeases,
         Duration callbackBudget, Duration grace, Consumer<String> warning)
     {
-        this(idle, timer, shutdown, expireLeases, callbackBudget, grace, warning,
-            DaemonThreads.named("edt-mcp-pre-drain"));
+        this(idle, timer, shutdown, expireLeases, new Budgets(callbackBudget, grace), warning, new Threads());
     }
 
-    HeadlessLifetime(Duration idle, Timer timer, Runnable shutdown, boolean expireLeases,
-        Duration callbackBudget, Duration grace, Consumer<String> warning, ThreadFactory callbackThreads)
+    HeadlessLifetime(Duration idle, Timer timer, Runnable shutdown, boolean expireLeases, Budgets budgets,
+        Consumer<String> warning, Threads threads)
     {
-        this(idle, timer, shutdown, expireLeases, callbackBudget, grace, warning, callbackThreads,
-            DaemonThreads.named("edt-mcp-drain"));
-    }
-
-    HeadlessLifetime(Duration idle, Timer timer, Runnable shutdown, boolean expireLeases,
-        Duration callbackBudget, Duration grace, Consumer<String> warning, ThreadFactory callbackThreads,
-        ThreadFactory coordinatorThreads)
-    {
-        this(idle, timer, shutdown, expireLeases, callbackBudget, grace, warning, callbackThreads,
-            coordinatorThreads, DaemonThreads.named("edt-mcp-lease-stop"));
-    }
-
-    HeadlessLifetime(Duration idle, Timer timer, Runnable shutdown, boolean expireLeases,
-        Duration callbackBudget, Duration grace, Consumer<String> warning, ThreadFactory callbackThreads,
-        ThreadFactory coordinatorThreads, ThreadFactory leaseStopThreads)
-    {
-        this.callbackThreads = Objects.requireNonNull(callbackThreads);
-        this.coordinatorThreads = Objects.requireNonNull(coordinatorThreads);
-        this.leaseStopThreads = Objects.requireNonNull(leaseStopThreads);
+        this.callbackThreads = Objects.requireNonNull(threads.callback());
+        this.coordinatorThreads = Objects.requireNonNull(threads.coordinator());
+        this.leaseStopThreads = Objects.requireNonNull(threads.leaseStop());
         this.expireLeases = expireLeases;
-        callbackNanos = callbackBudget.toNanos();
-        graceNanos = grace.toNanos();
+        callbackNanos = budgets.callback().toNanos();
+        graceNanos = budgets.grace().toNanos();
         this.warning = warning;
         if (idle.isNegative()) { throw new IllegalArgumentException("Idle duration must be nonnegative"); }
         idleNanos = idle.toNanos();

@@ -61,42 +61,60 @@ public final class McpCallRecord
     private final BackgroundOutcome backgroundOutcome;
 
     /**
-     * Creates an immutable call record. The {@code requestJson} / {@code responseJson}
-     * bodies are stored verbatim (the caller caps them for the bounded ring); the
-     * {@code originalRequestChars} / {@code originalResponseChars} carry the true
-     * pre-truncation sizes so the statistics never undercount a capped payload.
+     * One side of an exchange as the ring stores it: the (possibly truncated) JSON body and the
+     * character count of the payload BEFORE truncation.
+     *
+     * @param json the (possibly truncated) body (may be {@code null})
+     * @param originalChars the body length BEFORE truncation (0 when null)
+     */
+    public record Payload(String json, int originalChars)
+    {
+    }
+
+    /**
+     * How a recorded exchange ended.
+     *
+     * @param interrupted whether the call was interrupted
+     * @param error whether the delivered response failed, classified before its body was capped
+     * @param backgroundOutcome the outcome of the background work the call started, or {@code null}
+     */
+    record Status(boolean interrupted, boolean error, BackgroundOutcome backgroundOutcome)
+    {
+    }
+
+    /**
+     * Creates an immutable call record. The request / response bodies are stored verbatim
+     * (the caller caps them for the bounded ring); each {@link Payload#originalChars()} carries
+     * the true pre-truncation size so the statistics never undercount a capped payload.
      *
      * @param timestampMs epoch-millisecond timestamp of the exchange
      * @param method the JSON-RPC method (may be {@code null})
      * @param toolName the tool name for a {@code tools/call}, else {@code null}
-     * @param requestJson the (possibly truncated) request body (may be {@code null})
-     * @param responseJson the (possibly truncated) response body (may be {@code null})
+     * @param request the (possibly truncated) request body and its length BEFORE truncation
+     * @param response the (possibly truncated) response body and its length BEFORE truncation
      * @param durationMs the exchange duration in milliseconds
-     * @param originalRequestChars the request length BEFORE truncation (0 when null)
-     * @param originalResponseChars the response length BEFORE truncation (0 when null)
      */
-    public McpCallRecord(long timestampMs, String method, String toolName, String requestJson,
-        String responseJson, long durationMs, int originalRequestChars, int originalResponseChars)
+    public McpCallRecord(long timestampMs, String method, String toolName, Payload request, Payload response,
+        long durationMs)
     {
-        this(timestampMs, method, toolName, requestJson, responseJson, durationMs,
-            originalRequestChars, originalResponseChars, false, StatsAggregator.isErrorResponse(responseJson), null);
+        this(timestampMs, method, toolName, request, response, durationMs,
+            new Status(false, StatsAggregator.isErrorResponse(response.json()), null));
     }
 
-    McpCallRecord(long timestampMs, String method, String toolName, String requestJson,
-        String responseJson, long durationMs, int originalRequestChars, int originalResponseChars,
-        boolean interrupted, boolean error, BackgroundOutcome backgroundOutcome)
+    McpCallRecord(long timestampMs, String method, String toolName, Payload request, Payload response,
+        long durationMs, Status status)
     {
         this.timestampMs = timestampMs;
         this.method = method;
         this.toolName = toolName;
-        this.requestJson = requestJson;
-        this.responseJson = responseJson;
+        this.requestJson = request.json();
+        this.responseJson = response.json();
         this.durationMs = durationMs;
-        this.originalRequestChars = originalRequestChars;
-        this.originalResponseChars = originalResponseChars;
-        this.interrupted = interrupted;
-        this.error = interrupted || error;
-        this.backgroundOutcome = backgroundOutcome;
+        this.originalRequestChars = request.originalChars();
+        this.originalResponseChars = response.originalChars();
+        this.interrupted = status.interrupted();
+        this.error = status.interrupted() || status.error();
+        this.backgroundOutcome = status.backgroundOutcome();
     }
 
     public boolean isInterrupted()
@@ -117,8 +135,8 @@ public final class McpCallRecord
 
     McpCallRecord withBackgroundOutcome(BackgroundOutcome outcome)
     {
-        return new McpCallRecord(timestampMs, method, toolName, requestJson, responseJson,
-            durationMs, originalRequestChars, originalResponseChars, interrupted, error, outcome);
+        return new McpCallRecord(timestampMs, method, toolName, new Payload(requestJson, originalRequestChars),
+            new Payload(responseJson, originalResponseChars), durationMs, new Status(interrupted, error, outcome));
     }
 
     /**

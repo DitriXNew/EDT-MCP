@@ -797,7 +797,7 @@ final class KeywordIndex
                 int doc = ranked.get(i).doc;
                 String match = !useHybrid ? null
                     : "hybrid: " + rank("keyword", keywordRank.get(doc)) + ", " + rank("meaning", denseRank.get(doc));
-                appendHit(searcher, ranked.get(i), false, useHybrid ? "RRF" : "KNN", results, similarity.get(doc), match, spans.get(doc));
+                appendHit(searcher, ranked.get(i), false, new Ranking(useHybrid ? "RRF" : "KNN", similarity.get(doc), match), results, spans.get(doc));
             }
             String dropped = droppedHybridReason(request, useHybrid, excluded, hybrid);
             return new Page(pins + ranked.size(), results, useHybrid ? "Hybrid (RRF)" : "Dense (KNN)", dropped);
@@ -978,13 +978,19 @@ final class KeywordIndex
     private static void appendHit(IndexSearcher searcher, ScoreDoc score, boolean pinned, String mode, List<Hit> hits)
         throws IOException
     {
-        appendHit(searcher, score, pinned, mode, hits, null, null, null);
+        appendHit(searcher, score, pinned, new Ranking(mode, null, null), hits, null);
     }
 
-    /** similarity: a hybrid hit's dense score; match: its rank in each ranking; span: merged documentation lines. */
-    private static void appendHit(IndexSearcher searcher, ScoreDoc score, boolean pinned, String mode, List<Hit> hits,
-        Float similarity, String match, int[] span) throws IOException
+    /** How a hit was ranked. similarity: a hybrid hit's dense score; match: its rank in each ranking. */
+    private record Ranking(String mode, Float similarity, String match) { }
+
+    /** span: merged documentation lines. */
+    private static void appendHit(IndexSearcher searcher, ScoreDoc score, boolean pinned, Ranking ranking, List<Hit> hits,
+        int[] span) throws IOException
     {
+            String mode = ranking.mode();
+            Float similarity = ranking.similarity();
+            String match = ranking.match();
             var doc = searcher.storedFields().document(score.doc);
             var location = new Location(doc.get(PROJECT), doc.get("path"),
                 span == null ? number(doc, START) : span[0], span == null ? number(doc, "end") : span[1]);

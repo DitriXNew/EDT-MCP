@@ -80,7 +80,7 @@ public class HostShutdownClientTest
                 ? ProcessHandle.current().info().startInstant().orElseThrow().toString()
                 : process.info().startInstant().orElseThrow().toString();
             edt = new FakeEdt(registry, new EndpointRegistry.Endpoint(registry.workspace().toString(), "client-test",
-                pid, start, "2.26.1", EndpointRegistry.IPC_VERSION, socket.toString(), "test-secret"),
+                pid, start, "2.26.1", EndpointRegistry.IPC_VERSION, socket.toString(), "test-secret", null),
                 connection -> serve(connection, initializes, receipt, accepted, sendsDecision));
         }
 
@@ -614,7 +614,7 @@ public class HostShutdownClientTest
         Files.writeString(socket, "");
         registry.publish(new EndpointRegistry.Endpoint(registry.workspace().toString(), "dead",
             ProcessHandle.current().pid(), ProcessHandle.current().info().startInstant().orElseThrow().toString(),
-            "2.26.1", EndpointRegistry.IPC_VERSION, socket.toString(), "secret"));
+            "2.26.1", EndpointRegistry.IPC_VERSION, socket.toString(), "secret", null));
         try (var probe = SocketChannel.open(StandardProtocolFamily.UNIX))
         {
             probe.connect(UnixDomainSocketAddress.of(socket));
@@ -679,7 +679,7 @@ public class HostShutdownClientTest
         Path socket = registry.directory().resolve("s-wait");
         registry.publish(new EndpointRegistry.Endpoint(registry.workspace().toString(), "wait",
             ProcessHandle.current().pid(), ProcessHandle.current().info().startInstant().orElseThrow().toString(),
-            "2.26.1", EndpointRegistry.IPC_VERSION, socket.toString(), "secret"));
+            "2.26.1", EndpointRegistry.IPC_VERSION, socket.toString(), "secret", null));
         var endpoint = registry.read();
         long started = System.nanoTime();
         assertFalse("This process is alive, so the wait must expire", HostShutdownClient.exited(endpoint, 200));

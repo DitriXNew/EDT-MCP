@@ -165,8 +165,9 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
                 responseJson = "{}";
             }
             McpCallRecord entry = new McpCallRecord(System.currentTimeMillis(), method, toolName,
-                capPayload(requestJson), capPayload(responseJson), durationMs, origRequestChars,
-                origResponseChars, interrupted, error, outcome);
+                new McpCallRecord.Payload(capPayload(requestJson), origRequestChars),
+                new McpCallRecord.Payload(capPayload(responseJson), origResponseChars), durationMs,
+                new McpCallRecord.Status(interrupted, error, outcome));
 
             int cap = clampCap(bufferSize);
             synchronized (bufferLock)

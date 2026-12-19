@@ -44,6 +44,16 @@ public final class ToolStats
     private final long errorCount;
 
     /**
+     * Summed character and word counts of one side (request or response) of the calls in a row.
+     *
+     * @param chars summed JSON character count
+     * @param words summed JSON word count
+     */
+    record Size(long chars, long words)
+    {
+    }
+
+    /**
      * Builds a per-tool row from the accumulated raw sums. Derived values (share,
      * average duration, approximate tokens, context weight) are computed once here
      * so the formula lives in a single place.
@@ -51,24 +61,22 @@ public final class ToolStats
      * @param toolName the row key (a tool name, or the synthetic non-tool bucket)
      * @param calls number of recorded calls in this row (&gt; 0)
      * @param totalDurationMs summed wall-clock duration across the calls, in ms
-     * @param requestChars summed request-JSON character count
-     * @param requestWords summed request-JSON word count
-     * @param responseChars summed response-JSON character count (context input)
-     * @param responseWords summed response-JSON word count
+     * @param request summed request-JSON character and word counts
+     * @param response summed response-JSON character count (context input) and word count
      * @param errorCount number of calls classified as an error outcome
      * @param totalCallsForShare the grand total of calls across all rows, used to
      *            compute this row's share percentage
      */
-    ToolStats(String toolName, long calls, long totalDurationMs, long requestChars, long requestWords,
-        long responseChars, long responseWords, long errorCount, long totalCallsForShare)
+    ToolStats(String toolName, long calls, long totalDurationMs, Size request, Size response, long errorCount,
+        long totalCallsForShare)
     {
         this.toolName = toolName;
         this.calls = calls;
         this.totalDurationMs = totalDurationMs;
-        this.requestChars = requestChars;
-        this.requestWords = requestWords;
-        this.responseChars = responseChars;
-        this.responseWords = responseWords;
+        this.requestChars = request.chars();
+        this.requestWords = request.words();
+        this.responseChars = response.chars();
+        this.responseWords = response.words();
         this.errorCount = errorCount;
         this.avgDurationMs = calls > 0 ? Math.round((double)totalDurationMs / calls) : 0L;
         this.sharePercent = totalCallsForShare > 0 ? (calls * 100.0d) / totalCallsForShare : 0.0d;

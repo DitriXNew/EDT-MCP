@@ -40,9 +40,6 @@ public final class EndpointRegistry
     public record Endpoint(String workspace, String generation, long pid, String startTime,
         String pluginVersion, int ipcVersion, String socket, String secret, String bootstrap)
     {
-        public Endpoint(String workspace, String generation, long pid, String startTime,
-            String pluginVersion, int ipcVersion, String socket, String secret)
-        { this(workspace, generation, pid, startTime, pluginVersion, ipcVersion, socket, secret, null); }
         @Override public String toString() { return "Endpoint[generation=" + generation + ", pid=" + pid + ", ipcVersion=" + ipcVersion + "]"; }
     }
 

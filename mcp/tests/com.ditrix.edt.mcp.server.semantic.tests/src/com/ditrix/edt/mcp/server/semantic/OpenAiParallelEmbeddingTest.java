@@ -123,7 +123,8 @@ public class OpenAiParallelEmbeddingTest {
 
     private static OpenAiEmbeddingProvider provider(Stub stub, int batch, HttpClient client, OpenAiEmbeddingProvider.Delay delay,
         int parallelism) {
-        return new OpenAiEmbeddingProvider(DESCRIPTOR, stub.url(), "secret", batch, client, Duration.ofSeconds(20), false, delay, parallelism);
+        return new OpenAiEmbeddingProvider(DESCRIPTOR, new OpenAiEmbeddingProvider.Api(stub.url(), "secret"), batch, client,
+            new OpenAiEmbeddingProvider.TimeoutPolicy(Duration.ofSeconds(20), false), delay, parallelism);
     }
 
     private static void assertOrdered(List<float[]> vectors, int count) {
@@ -156,7 +157,7 @@ public class OpenAiParallelEmbeddingTest {
     @Test public void parallelismOneSendsTheSameRequestsInTheSameOrderAsBefore() throws Exception {
         var stub = stub(OpenAiParallelEmbeddingTest::ok);
         var legacy = new OpenAiEmbeddingProvider(DESCRIPTOR, stub.url(), "secret", 2, HttpClient.newHttpClient(),
-            Duration.ofSeconds(20), false, millis -> { });
+            Duration.ofSeconds(20), millis -> { });
         assertOrdered(legacy.rawEmbed(texts(5)), 5);
         var before = List.copyOf(stub.bodies);
         stub.bodies.clear();
@@ -511,7 +512,8 @@ public class OpenAiParallelEmbeddingTest {
         assertFalse(SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_PROVIDER", "none")).status().contains("Remote parallel"));
         assertTrue(SemanticPreferences.KEYS.contains(SemanticPreferences.REMOTE_PARALLELISM));
         assertEquals("5", SemanticPreferencePage.hint(SemanticPreferences.REMOTE_PARALLELISM, preference));
-        assertThrows(IllegalArgumentException.class, () -> new OpenAiEmbeddingProvider(DESCRIPTOR, "http://127.0.0.1:1/v1", "",
-            2, HttpClient.newHttpClient(), Duration.ofSeconds(1), false, millis -> { }, 33));
+        assertThrows(IllegalArgumentException.class, () -> new OpenAiEmbeddingProvider(DESCRIPTOR,
+            new OpenAiEmbeddingProvider.Api("http://127.0.0.1:1/v1", ""), 2, HttpClient.newHttpClient(),
+            new OpenAiEmbeddingProvider.TimeoutPolicy(Duration.ofSeconds(1), false), millis -> { }, 33));
     }
 }
