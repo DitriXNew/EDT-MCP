@@ -483,7 +483,8 @@ public final class McpConstants
         + "Offer to file an issue at https://github.com/DitriXNew/EDT-MCP/issues/new/choose (Bug or Feature form) " //$NON-NLS-1$
         + "that names the tools, the exact calls with their arguments, the exact answers, " //$NON-NLS-1$
         + "the EDT and plugin versions from get_server_status, and the configuration language. " //$NON-NLS-1$
-        + "For a tool's full parameters and examples, call get_tool_guide(\"<tool>\")."; //$NON-NLS-1$
+        + "For a tool's full parameters and examples, call get_tool_guide(\"<tool>\"). " //$NON-NLS-1$
+        + "For workflows, read the skill:// resources from resources/list."; //$NON-NLS-1$
 
     /** Name of the server-status tool: the protocol layer sends it no notice of a modal dialog (see above). */
     public static final String TOOL_GET_SERVER_STATUS = "get_server_status"; //$NON-NLS-1$

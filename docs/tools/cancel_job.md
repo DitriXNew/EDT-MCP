@@ -96,9 +96,9 @@ destructive result from a cancellation handler that was already in flight.
 
 ## Unknown and expired jobs
 
-The registry may evict old completed jobs. For an unknown or expired id, start a
-new job with the tool that originally created it and use the new id. There is no
-safe cancellation target to infer from the old call arguments.
+The registry may evict old completed jobs. An unknown or expired id gives no
+cancellation target, and none can be inferred from the old call arguments. Do not
+start a tool that writes again before checking the project's state.
 
 For Multi-EDT proxy calls, supply the optional `projectName` of the job owner; it is ignored locally.
 
