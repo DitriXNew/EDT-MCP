@@ -11,16 +11,17 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.emf.common.util.URI;
-import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
+import org.eclipse.emf.ecore.EcorePackage;
+import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.xtext.resource.IReferenceDescription;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.eclipse.xtext.util.IAcceptor;
@@ -29,8 +30,6 @@ import org.junit.Test;
 import com._1c.g5.v8.bm.core.IBmEngine;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
-import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
-import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceCollector;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceScanResult;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
@@ -42,7 +41,7 @@ public class MetadataReferenceServiceStrictCapTest
     private static final String EXTERNAL = "CommonModules/CalcUser/Module.bsl"; //$NON-NLS-1$
 
     @Test
-    public void aFullCapReportsTheScanIncompleteInsteadOfDroppingTheCallerSilently()
+    public void aFullCapReportsTheScanIncompleteInsteadOfDroppingTheCallerSilently() throws Exception
     {
         List<String> sources = new ArrayList<>();
         for (int i = 0; i < 1000; i++)
@@ -59,7 +58,7 @@ public class MetadataReferenceServiceStrictCapTest
     }
 
     @Test
-    public void aScanBelowTheCapStaysComplete()
+    public void aScanBelowTheCapStaysComplete() throws Exception
     {
         ReferenceScanResult result = scan(List.of("CommonModules/Calc/Module.bsl", EXTERNAL)); //$NON-NLS-1$
 
@@ -67,16 +66,16 @@ public class MetadataReferenceServiceStrictCapTest
         assertTrue(result.complete);
     }
 
-    private static ReferenceScanResult scan(List<String> sources)
+    private static ReferenceScanResult scan(List<String> sources) throws Exception
     {
         IProject project = mock(IProject.class);
         when(project.getName()).thenReturn(PROJECT);
-        CommonModule target = MdClassFactory.eINSTANCE.createCommonModule();
-        target.setName("Calc"); //$NON-NLS-1$
-        new ResourceImpl(URI.createURI("bm://" + PROJECT + "/CommonModule.Calc")).getContents().add(target); //$NON-NLS-1$ //$NON-NLS-2$
+        // A plain EObject target, as in MetadataReferenceServiceScanOutcomeNoteTest: its BSL step completes headless.
+        IBmObject target = mock(IBmObject.class, withSettings().extraInterfaces(InternalEObject.class));
+        when(target.eClass()).thenReturn(EcorePackage.Literals.EOBJECT);
         IBmModel model = mock(IBmModel.class);
         when(model.getEngine()).thenReturn(mock(IBmEngine.class));
-        ReferenceCollector collector = new ReferenceCollector(project, model, (IBmObject)target, 100)
+        ReferenceCollector collector = new ReferenceCollector(project, model, target, 100)
         {
             @Override
             int resolveLine(URI sourceUri)
@@ -84,11 +83,13 @@ public class MetadataReferenceServiceStrictCapTest
                 return 7;
             }
         };
-        Map<String, ProjectState> readiness = new LinkedHashMap<>();
-        readiness.put(PROJECT, ProjectState.READY);
-        var snapshot = MetadataReferenceServiceScanGapTest.snapshot(readiness);
-        collector.collect(() -> new BslReferenceSearch(mock(IResourceServiceProvider.class), new Finder(sources)),
-            scope -> snapshot);
+        Map<String, ProjectState> readiness = MetadataReferenceServiceScanGapTest.readiness();
+        readiness.put("ExternalObjects", ProjectState.READY); //$NON-NLS-1$
+        var snapshot = MetadataReferenceServiceScanGapTest.snapshot(readiness, "TestConfiguration.tests"); //$NON-NLS-1$
+        collector.collectBslReferences(target,
+            () -> new BslReferenceSearch(mock(IResourceServiceProvider.class), new Finder(sources)), scope -> snapshot,
+            () -> false);
+        assertTrue("the BSL step itself ran to completion", collector.isBslScanComplete()); //$NON-NLS-1$
         return MetadataReferenceService.strictResult(collector);
     }
 
