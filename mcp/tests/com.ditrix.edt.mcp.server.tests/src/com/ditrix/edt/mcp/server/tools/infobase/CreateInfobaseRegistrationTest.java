@@ -84,8 +84,8 @@ public class CreateInfobaseRegistrationTest
                 {
                     var result = JsonParser.parseString(tool.prepareInfobase(
                         InfobaseSetupContext.CreateContext.of(state.project, state.manager, infobases, associations),
-                        context, "project", new InfobaseTarget(file, null), "fresh", null, setDefault,
-                        register, new InfobaseCreation.Credentials(null, null, null), () -> context)).getAsJsonObject();
+                        context, "project", new InfobaseTarget(file, null), new InfobaseCreation.CreationOptions("fresh", null,
+                        setDefault, register, new InfobaseCreation.Credentials(null, null, null)), () -> context)).getAsJsonObject();
                     assertEquals(result.toString(), outcome == 0 || setDefault, result.get("success").getAsBoolean());
                     assertEquals(outcome == 1 ? null : setDefault ? "fresh" : "prior", state.defaultId.get());
                     assertEquals("prior", state.launchId.get());
@@ -147,8 +147,8 @@ public class CreateInfobaseRegistrationTest
                 }).when(associations).associate(eq(project), any(), any());
                 var result = JsonParser.parseString(tool.prepareInfobase(
                     InfobaseSetupContext.CreateContext.of(project, applications, infobases, associations),
-                    context, "project", target, "  ", null, false, true, //$NON-NLS-1$ //$NON-NLS-2$
-                    new InfobaseCreation.Credentials(null, null, null), () -> context)).getAsJsonObject();
+                    context, "project", target, new InfobaseCreation.CreationOptions("  ", null, false, true, //$NON-NLS-1$ //$NON-NLS-2$
+                    new InfobaseCreation.Credentials(null, null, null)), () -> context)).getAsJsonObject();
                 assertTrue(result.toString(), result.get("boundToProject").getAsBoolean()); //$NON-NLS-1$
                 assertEquals("fresh-app", result.get("applicationId").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
                 var registered = org.mockito.ArgumentCaptor.forClass(InfobaseReference.class);
@@ -190,7 +190,8 @@ public class CreateInfobaseRegistrationTest
             var result = JsonParser.parseString(tool.prepareInfobase(
                 InfobaseSetupContext.CreateContext.of(project, applications, infobases, associations),
                 context, "project", new InfobaseTarget(null, new ServerInfobaseTarget("host", "base")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                "test", null, false, true, new InfobaseCreation.Credentials(null, null, null), () -> context)).getAsJsonObject(); //$NON-NLS-1$
+                new InfobaseCreation.CreationOptions("test", null, false, true, new InfobaseCreation.Credentials(null, null, null)), //$NON-NLS-1$
+                () -> context)).getAsJsonObject();
             assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
             assertTrue(result.get("rollbackCompleted").getAsBoolean());
             assertTrue("rollback must clear credentials even when create supplied none", cleared[0]); //$NON-NLS-1$
@@ -236,7 +237,8 @@ public class CreateInfobaseRegistrationTest
             InfobaseSetupContext.CreateContext.of(project, applications, infobases, associations),
             BranchContexts.toContext("feat/test"), "project", //$NON-NLS-1$ //$NON-NLS-2$
             new InfobaseTarget(null, new ServerInfobaseTarget("host", "base")), //$NON-NLS-1$ //$NON-NLS-2$
-            " ", null, false, true, new InfobaseCreation.Credentials("Admin", "secret", null), () -> BranchContexts.toContext("feat/test"))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            new InfobaseCreation.CreationOptions(" ", null, false, true, new InfobaseCreation.Credentials("Admin", "secret", null)), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            () -> BranchContexts.toContext("feat/test"))) //$NON-NLS-1$
             .getAsJsonObject();
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertFalse(result.get("credentialsRemoved").getAsBoolean()); //$NON-NLS-1$
@@ -275,7 +277,8 @@ public class CreateInfobaseRegistrationTest
         var result = JsonParser.parseString(tool.prepareInfobase(
             InfobaseSetupContext.CreateContext.of(project, applications, infobases, associations),
             BranchContexts.toContext("feat/test"), "project", new InfobaseTarget(null, target), //$NON-NLS-1$ //$NON-NLS-2$
-            "duplicate", null, false, true, new InfobaseCreation.Credentials("Admin", "secret", null), () -> BranchContexts.toContext("feat/test"))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            new InfobaseCreation.CreationOptions("duplicate", null, false, true, new InfobaseCreation.Credentials("Admin", "secret", null)), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            () -> BranchContexts.toContext("feat/test"))) //$NON-NLS-1$
             .getAsJsonObject();
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertTrue(result.get("error").getAsString().contains("already registered")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -375,8 +378,8 @@ public class CreateInfobaseRegistrationTest
                     }).when(associations).associate(any(), any(), any());
                     var result = JsonParser.parseString(tool.prepareInfobase(
                         InfobaseSetupContext.CreateContext.of(project, applications, infobases, associations),
-                        original, "project", new InfobaseTarget(file, null), "context-test", null, true, //$NON-NLS-1$ //$NON-NLS-2$
-                        register, new InfobaseCreation.Credentials("Admin", "secret", null), current::get)) //$NON-NLS-1$ //$NON-NLS-2$
+                        original, "project", new InfobaseTarget(file, null), new InfobaseCreation.CreationOptions("context-test", null, true, //$NON-NLS-1$ //$NON-NLS-2$
+                        register, new InfobaseCreation.Credentials("Admin", "secret", null)), current::get)) //$NON-NLS-1$ //$NON-NLS-2$
                         .getAsJsonObject();
                     assertFalse(result.toString(), result.get("success").getAsBoolean()); //$NON-NLS-1$
                     assertTrue(result.toString(), result.get("rollbackCompleted").getAsBoolean()); //$NON-NLS-1$
@@ -539,8 +542,8 @@ public class CreateInfobaseRegistrationTest
                         }).when(associations).dissociate(any(), any(), any());
                         var result = JsonParser.parseString(tool.prepareInfobase(
                             InfobaseSetupContext.CreateContext.of(project, applications, infobases, associations),
-                            original, "project", new InfobaseTarget(file, null), "default-test", null, true, //$NON-NLS-1$ //$NON-NLS-2$
-                            register, new InfobaseCreation.Credentials(null, null, null), current::get)).getAsJsonObject();
+                            original, "project", new InfobaseTarget(file, null), new InfobaseCreation.CreationOptions("default-test", null, true, //$NON-NLS-1$ //$NON-NLS-2$
+                            register, new InfobaseCreation.Credentials(null, null, null)), current::get)).getAsJsonObject();
                         assertFalse(result.toString(), result.get("success").getAsBoolean()); //$NON-NLS-1$
                         assertEquals(result.toString(), !retain, result.get("rollbackCompleted").getAsBoolean()); //$NON-NLS-1$
                         assertEquals(pending ? "PENDING" : retain ? "UNVERIFIED" : newerChoice ? "PRESERVED_OTHER" : "RESTORED", result.get("defaultRollback").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$

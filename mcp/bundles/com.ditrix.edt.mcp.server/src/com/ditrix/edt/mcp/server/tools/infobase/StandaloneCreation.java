@@ -27,7 +27,7 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseReferences;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreation.Credentials;
+import com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreation.CreationOptions;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreationReport.ResultContext;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreationServices.StandaloneContext;
 import com.ditrix.edt.mcp.server.tools.infobase.StandaloneCreationApi.ServerCreateArgs;
@@ -86,19 +86,16 @@ final class StandaloneCreation
      *
      * @param projectName the configuration project to bind the new server to
      * @param infobaseDir the infobase / server working directory
-     * @param infobaseName the display name (auto-generated from the directory if absent)
-     * @param platform the platform version mask (may be {@code null}/empty = any)
-     * @param setDefault set the new server as the project's default application after creation
-     * @param register {@code true} to wrap an EXISTING file infobase (mode='register'); {@code false} to
-     *            create and serve a new one (mode='create')
-     * @param credentials connection credentials to store against the read-back wst-server application
-     *            (issue #275); non-empty only when {@code register} is {@code true} — {@link InfobaseCreation#execute}
-     *            already rejects credentials with mode='create'
+     * @param options the display name (auto-generated from the directory if absent), the platform version
+     *            mask (may be {@code null}/empty = any), setDefault (set the new server as the project's
+     *            default application after creation), register ({@code true} to wrap an EXISTING file
+     *            infobase (mode='register'); {@code false} to create and serve a new one (mode='create')) and
+     *            the connection credentials to store against the read-back wst-server application (issue
+     *            #275; non-empty only when register is {@code true} — {@link InfobaseCreation#execute}
+     *            already rejects credentials with mode='create')
      * @return the tool result JSON
      */
-    static String createStandaloneServer(String projectName, Path infobaseDir,
-            String infobaseName, String platform, boolean setDefault, boolean register,
-            Credentials credentials)
+    static String createStandaloneServer(String projectName, Path infobaseDir, CreationOptions options)
     {
         // --- 1-2. Resolve project + services --- (register-path validation ran in execute() already)
         StandaloneContext sctx = InfobaseCreationServices.resolveStandaloneContext(projectName);
@@ -108,12 +105,15 @@ final class StandaloneCreation
         }
         IApplicationManager appManager = sctx.appManager;
         return InfobaseBindings.capture(appManager).run(() -> createStandaloneWithBindings(sctx, projectName,
-            infobaseDir, infobaseName, platform, setDefault, register, credentials), projectName, setDefault, false);
+            infobaseDir, options), projectName, options.setDefault(), false);
     }
 
     static String createStandaloneWithBindings(StandaloneContext sctx, String projectName, Path infobaseDir,
-            String infobaseName, String platform, boolean setDefault, boolean register, Credentials credentials)
+            CreationOptions options)
     {
+        String infobaseName = options.infobaseName();
+        String platform = options.platform();
+        boolean register = options.register();
         IProject project = sctx.project;
         IApplicationManager appManager = sctx.appManager;
         Object serverService = sctx.serverService;
@@ -237,7 +237,8 @@ final class StandaloneCreation
 
         // --- 9. Read back applications and return ---
         ResultContext rc = new ResultContext(projectName, infobaseDir, effectiveName, appManager, project);
-        return StandaloneCreationReport.buildStandaloneServerResult(rc, actualPort, webUrl, setDefault, register, credentials);
+        return StandaloneCreationReport.buildStandaloneServerResult(rc, actualPort, webUrl, options.setDefault(),
+            register, options.credentials());
     }
 
     /**

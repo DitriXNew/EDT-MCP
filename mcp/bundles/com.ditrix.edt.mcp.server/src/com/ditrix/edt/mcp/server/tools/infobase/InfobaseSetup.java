@@ -24,6 +24,7 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationCont
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreation.CreationOptions;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreation.Credentials;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreationCredentials.CredentialStoreReport;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreationReport.ResultContext;
@@ -41,9 +42,7 @@ import com.google.gson.JsonParser;
 /** Registers, associates and verifies one infobase under a captured project context. */
 class InfobaseSetup
 {
-    String prepareInfobase(String projectName, InfobaseTarget target,
-            String infobaseName, String platform, boolean setDefault, boolean register,
-            Credentials credentials)
+    String prepareInfobase(String projectName, InfobaseTarget target, CreationOptions options)
     {
         CreateContext context = resolveCreateContext(projectName);
         if (context.error != null)
@@ -60,29 +59,25 @@ class InfobaseSetup
             return ToolResult.error("Could not resolve the project's current infobase context: " //$NON-NLS-1$
                 + e.getClass().getSimpleName() + ". Ensure EDT platform-services are running.").toJson(); //$NON-NLS-1$
         }
-        return prepareInfobase(context, associationContext, projectName, target, infobaseName,
-            platform, setDefault, register, credentials);
+        return prepareInfobase(context, associationContext, projectName, target, options);
     }
 
     /** Common pipeline after read-only context resolution; kept separate for regression tests. */
     String prepareInfobase(CreateContext context, InfobaseAssociationContext associationContext,
-            String projectName, InfobaseTarget target, String infobaseName, String platform,
-            boolean setDefault, boolean register, Credentials credentials)
+            String projectName, InfobaseTarget target, CreationOptions options)
     {
-        return prepareInfobase(context, associationContext, projectName, target, infobaseName,
-            platform, setDefault, register, credentials,
+        return prepareInfobase(context, associationContext, projectName, target, options,
             () -> InfobaseRegistration.currentContext(context.project));
     }
 
     /** The provider seam keeps branch-change regressions on the production pipeline. */
     String prepareInfobase(CreateContext context, InfobaseAssociationContext associationContext,
-            String projectName, InfobaseTarget target, String infobaseName, String platform,
-            boolean setDefault, boolean register, Credentials credentials,
+            String projectName, InfobaseTarget target, CreationOptions options,
             Supplier<InfobaseAssociationContext> currentContext)
     {
         return captureBindings(context.appManager).run(() -> prepareWithBindings(context, associationContext,
-            projectName, target, infobaseName, platform, setDefault, register, credentials, currentContext),
-            projectName, setDefault, false);
+            projectName, target, options, currentContext),
+            projectName, options.setDefault(), false);
     }
 
     InfobaseBindings captureBindings(IApplicationManager manager)
@@ -91,12 +86,13 @@ class InfobaseSetup
     }
 
     private String prepareWithBindings(CreateContext context, InfobaseAssociationContext associationContext,
-            String projectName, InfobaseTarget target, String infobaseName, String platform,
-            boolean setDefault, boolean register, Credentials credentials,
+            String projectName, InfobaseTarget target, CreationOptions options,
             Supplier<InfobaseAssociationContext> currentContext)
     {
+        boolean setDefault = options.setDefault();
+        boolean register = options.register();
         Runnable contextGuard = contextGuard(associationContext, currentContext);
-        infobaseName = effectiveInfobaseName(context.ibManager, projectName, infobaseName);
+        String infobaseName = effectiveInfobaseName(context.ibManager, projectName, options.infobaseName());
         String prepareError = prepareInfobaseDirectory(target.file(), register);
         if (prepareError != null)
         {
@@ -109,7 +105,7 @@ class InfobaseSetup
             ? captureDefaultChange(context.appManager, context.project) : null;
         String databaseError = register
             ? registerExistingInfobase(context.ibManager, reference, target.location())
-            : createNewInfobase(reference, platform, infobaseName, target.file());
+            : createNewInfobase(reference, options.platform(), infobaseName, target.file());
         if (databaseError != null)
         {
             JsonObject failure = JsonParser.parseString(databaseError).getAsJsonObject();
@@ -121,7 +117,8 @@ class InfobaseSetup
         {
             contextGuard.run();
             // EDT's association listener can open a Designer session: persist access settings first.
-            CredentialStoreReport credentialStore = storeCredentialsIfRequested(reference, credentials, register);
+            CredentialStoreReport credentialStore =
+                storeCredentialsIfRequested(reference, options.credentials(), register);
             contextGuard.run();
             String error = associateInfobase(context.assocManager, context.project, reference,
                 target.location(), projectName, register, associationContext);

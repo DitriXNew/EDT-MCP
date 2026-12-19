@@ -987,12 +987,12 @@ public class WriteModuleSourceTool implements IMcpTool
         List<IFolder> createdFolders = new ArrayList<>();
         // An existing module is planned once more and written inside ONE workspace operation; a new one is created
         // from the plan above. Either way the write is over when this returns.
+        WriteProgress progress = new WriteProgress(mutationEntered, mutationCommitted, writtenHash);
         Landed landed = fileExists
             ? writeExisting(file, guarded, () -> planWrite(req, file, true).withSyntaxCheck(req.syntaxErrors),
-                markers::confirmBaseline, req.startGate,
-                mutationEntered, mutationCommitted, writtenHash)
+                markers::confirmBaseline, req.startGate, progress)
             : writeNew(file, firstPlan.withSyntaxCheck(req.syntaxErrors), guarded, createdFolders, req.startGate,
-                mutationEntered, mutationCommitted, writtenHash);
+                progress);
         if (landed.plan.error != null)
         {
             return landed.plan.error;
@@ -1031,12 +1031,13 @@ public class WriteModuleSourceTool implements IMcpTool
                 public String success(AdoptedModuleState.Result moduleState, ModuleMarkers.Report markerReport,
                     NewMarkerGate.Decision decision)
                 {
-                    return buildSuccessResponse(req.projectName, req.modulePath, req.mode, req.skipSyntaxCheck,
-                        newLines, fileExists, totalOriginal, contentHash,
-                        plan.characters == null ? null : plan.characters.summary(), moduleState,
-                        methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll), markerReport,
-                        setting.level == RejectLevel.NONE ? null : new Guard(setting, decision, req.modulePath),
-                        plan.characters, syntax);
+                    return buildSuccessResponse(new ModuleWrite(req.projectName, req.modulePath, req.mode,
+                        req.skipSyntaxCheck, newLines, fileExists, totalOriginal),
+                        new TextReport(contentHash, plan.characters == null ? null : plan.characters.summary(),
+                            plan.characters, syntax),
+                        moduleState, methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll),
+                        markerReport,
+                        setting.level == RejectLevel.NONE ? null : new Guard(setting, decision, req.modulePath));
                 }
 
                 @Override
@@ -1070,6 +1071,15 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return new Landed(WritePlan.refused(error), null);
         }
+    }
+
+    /**
+     * How far a write got, for the answer to a failure after it: whether the mutation was entered, whether it was
+     * committed, and the {@code contentHash} of the text written (set together with {@code committed}).
+     * Package-visible for tests.
+     */
+    record WriteProgress(AtomicBoolean entered, AtomicBoolean committed, AtomicReference<String> writtenHash)
+    {
     }
 
     /**
@@ -1110,15 +1120,13 @@ public class WriteModuleSourceTool implements IMcpTool
      * @return the plan the write ran on with its rollback snapshot, or the refusal of a write that did not happen
      */
     static Landed writeExisting(IFile file, boolean guarded, Callable<WritePlan> planner, Runnable confirmBaseline,
-        WriteStartGate gate, AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted,
-        AtomicReference<String> writtenHash) throws Exception
+        WriteStartGate gate, WriteProgress progress) throws Exception
     {
         // The workspace comes from the resource itself - tools/impl must not add another
         // ResourcesPlugin.getWorkspace() copy (rule #4, enforced by ProjectContextAdoptionRatchetTest).
         IWorkspace workspace = file.getWorkspace();
         return runUnderRule(file, guardedWriteRule(workspace.getRuleFactory(), file, guarded), gate,
-            () -> writeUnderRule(file, guarded, planner, confirmBaseline, gate, mutationEntered, mutationCommitted,
-                writtenHash));
+            () -> writeUnderRule(file, guarded, planner, confirmBaseline, gate, progress));
     }
 
     /**
@@ -1158,8 +1166,7 @@ public class WriteModuleSourceTool implements IMcpTool
 
     /** The body of {@link #writeExisting}: runs inside the workspace operation, under the rule. */
     private static Landed writeUnderRule(IFile file, boolean guarded, Callable<WritePlan> planner,
-        Runnable confirmBaseline, WriteStartGate gate, AtomicBoolean mutationEntered,
-        AtomicBoolean mutationCommitted, AtomicReference<String> writtenHash) throws Exception
+        Runnable confirmBaseline, WriteStartGate gate, WriteProgress progress) throws Exception
     {
         // Take the disk state first, under this very rule; the plan below is then built from the text the file
         // holds, and only a save landing after this point is refused.
@@ -1190,12 +1197,12 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return Landed.refused(gate.refusal(NAME, String.valueOf(file.getFullPath()), null));
         }
-        mutationEntered.set(true);
+        progress.entered().set(true);
         Written written;
         try
         {
-            written = writeFile(file, current.newLines, current.hasBom, true, current.lineDelimiter, guarded, null,
-                current.syntaxCheck);
+            written = writeFile(file, moduleBytes(current.newLines, current.hasBom, current.lineDelimiter), true,
+                guarded, null, current.syntaxCheck);
         }
         catch (Exception e)
         {
@@ -1207,8 +1214,8 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         // IFile.setContents has returned: any later exception is response work after the workspace mutation, not a
         // refusal that left the module untouched.
-        writtenHash.set(written.contentHash);
-        mutationCommitted.set(true);
+        progress.writtenHash().set(written.contentHash);
+        progress.committed().set(true);
         return new Landed(current, before == null ? null
             : ModuleRollback.Snapshot.existing(before, current.readHash, written.bytes));
     }
@@ -1238,12 +1245,10 @@ public class WriteModuleSourceTool implements IMcpTool
      * @return the plan with its rollback snapshot, or the refusal of a write that did not happen
      */
     static Landed writeNew(IFile file, WritePlan plan, boolean guarded, List<IFolder> createdFolders,
-        WriteStartGate gate, AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted,
-        AtomicReference<String> writtenHash) throws Exception
+        WriteStartGate gate, WriteProgress progress) throws Exception
     {
         return runUnderRule(file, creationRule(file.getWorkspace().getRuleFactory(), file, guarded), gate,
-            () -> createUnderRule(file, plan, guarded, createdFolders, gate, mutationEntered, mutationCommitted,
-                writtenHash));
+            () -> createUnderRule(file, plan, guarded, createdFolders, gate, progress));
     }
 
     /**
@@ -1274,8 +1279,7 @@ public class WriteModuleSourceTool implements IMcpTool
 
     /** The body of {@link #writeNew}: runs inside the workspace operation, under the rule. */
     private static Landed createUnderRule(IFile file, WritePlan plan, boolean guarded, List<IFolder> createdFolders,
-        WriteStartGate gate, AtomicBoolean mutationEntered, AtomicBoolean mutationCommitted,
-        AtomicReference<String> writtenHash) throws Exception
+        WriteStartGate gate, WriteProgress progress) throws Exception
     {
         if (guarded && !file.isSynchronized(IResource.DEPTH_ZERO))
         {
@@ -1286,11 +1290,11 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return Landed.refused(gate.refusal(NAME, String.valueOf(file.getFullPath()), null));
         }
-        mutationEntered.set(true);
+        progress.entered().set(true);
         Written written;
         try
         {
-            written = writeFile(file, plan.newLines, plan.hasBom, false, plan.lineDelimiter, guarded,
+            written = writeFile(file, moduleBytes(plan.newLines, plan.hasBom, plan.lineDelimiter), false, guarded,
                 guarded ? createdFolders : null, null);
         }
         catch (Exception e)
@@ -1309,8 +1313,8 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         // IFile.create has returned: any later exception is response work after the workspace mutation, not a
         // refusal that left the module untouched.
-        writtenHash.set(written.contentHash);
-        mutationCommitted.set(true);
+        progress.writtenHash().set(written.contentHash);
+        progress.committed().set(true);
         return new Landed(plan, guarded ? ModuleRollback.Snapshot.created(written.bytes) : null);
     }
 
@@ -3068,27 +3072,46 @@ public class WriteModuleSourceTool implements IMcpTool
         String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts,
         ModuleMarkers.Report markers, Guard guard)
     {
-        return buildSuccessResponse(projectName, modulePath, mode, skipSyntaxCheck, newLines, fileExists,
-            totalOriginal, contentHash, normalizedCharacters, moduleState, facts, markers, guard, null);
+        return buildSuccessResponse(
+            new ModuleWrite(projectName, modulePath, mode, skipSyntaxCheck, newLines, fileExists, totalOriginal),
+            new TextReport(contentHash, normalizedCharacters, null, null), moduleState, facts, markers, guard);
     }
 
-    /** Adds the character report of the plan actually written, after any replan under the modify rule. */
-    static String buildSuccessResponse(String projectName, String modulePath, String mode,
-        boolean skipSyntaxCheck, List<String> newLines, boolean fileExists, int totalOriginal,
-        String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts,
-        ModuleMarkers.Report markers, Guard guard, InvalidFileCharacters.Result characters)
+    /** The write a success response answers: the request's identity and the lines it left in the module. */
+    record ModuleWrite(String projectName, String modulePath, String mode, boolean skipSyntaxCheck,
+        List<String> newLines, boolean fileExists, int totalOriginal)
     {
-        return buildSuccessResponse(projectName, modulePath, mode, skipSyntaxCheck, newLines, fileExists,
-            totalOriginal, contentHash, normalizedCharacters, moduleState, facts, markers, guard, characters, null);
     }
 
-    /** Adds the synchronous parser report of the exact text written, independent of marker validation. */
-    static String buildSuccessResponse(String projectName, String modulePath, String mode,
-        boolean skipSyntaxCheck, List<String> newLines, boolean fileExists, int totalOriginal,
-        String contentHash, String normalizedCharacters, AdoptedModuleState.Result moduleState, MethodFacts facts,
-        ModuleMarkers.Report markers, Guard guard, InvalidFileCharacters.Result characters,
+    /**
+     * What a success response says about the text written: its {@code contentHash}, the characters normalized
+     * ({@code null} when none), the character report of the plan actually written - after any replan under the
+     * modify rule - and the synchronous parser report of the exact text written, independent of marker validation.
+     */
+    record TextReport(String contentHash, String normalizedCharacters, InvalidFileCharacters.Result characters,
         BslSyntaxDiagnostics.Report syntax)
     {
+    }
+
+    /**
+     * {@link #buildSuccessResponse(String, String, String, boolean, List, boolean, int, String, String,
+     * AdoptedModuleState.Result, MethodFacts, ModuleMarkers.Report, Guard)} plus the character and parser reports
+     * of the text written. Package-visible for tests.
+     */
+    static String buildSuccessResponse(ModuleWrite write, TextReport text, AdoptedModuleState.Result moduleState,
+        MethodFacts facts, ModuleMarkers.Report markers, Guard guard)
+    {
+        String projectName = write.projectName();
+        String modulePath = write.modulePath();
+        String mode = write.mode();
+        boolean skipSyntaxCheck = write.skipSyntaxCheck();
+        List<String> newLines = write.newLines();
+        boolean fileExists = write.fileExists();
+        int totalOriginal = write.totalOriginal();
+        String contentHash = text.contentHash();
+        String normalizedCharacters = text.normalizedCharacters();
+        InvalidFileCharacters.Result characters = text.characters();
+        BslSyntaxDiagnostics.Report syntax = text.syntax();
         FrontMatter fm = FrontMatter.create()
             .put("tool", NAME) //$NON-NLS-1$
             .put(PROJECT_NAME, projectName)
@@ -3817,10 +3840,10 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     /**
-     * Writes lines to the file, preserving BOM if needed. {@code lineDelimiter} is the module's own
-     * separator (see {@link #resolveLineDelimiter}); {@code lines} are LF-normalized (no {@code \r}),
-     * so joining with it re-applies the file's convention verbatim.
+     * Writes the module's bytes to the file.
      *
+     * @param output the exact bytes of the module, from {@link #moduleBytes}: the BOM when the module has one, then
+     *     its lines joined with the module's own separator (see {@link #resolveLineDelimiter})
      * @param guarded whether the write is a guarded one ({@code rejectOnNewMarkers} above {@code none}): then the
      *     platform must refuse a module that changed since it was read, so nothing is forced (see
      *     {@link #writeBytes})
@@ -3832,11 +3855,9 @@ public class WriteModuleSourceTool implements IMcpTool
      *     Both come from the bytes handed to the workspace, not from reading the file again: a re-read could vouch
      *     for a later write by someone else, which the next guarded edit - and a rollback - must refuse.
      */
-    private static Written writeFile(IFile file, List<String> lines, boolean withBom,
-        boolean fileExists, String lineDelimiter, boolean guarded, List<IFolder> createdFolders,
-        BslSyntaxDiagnostics.Check syntaxCheck) throws Exception
+    private static Written writeFile(IFile file, byte[] output, boolean fileExists, boolean guarded,
+        List<IFolder> createdFolders, BslSyntaxDiagnostics.Check syntaxCheck) throws Exception
     {
-        byte[] output = moduleBytes(lines, withBom, lineDelimiter);
         if (syntaxCheck != null)
         {
             // FORCE may overwrite an external save since planning. Compare syntax with the latest readable text,

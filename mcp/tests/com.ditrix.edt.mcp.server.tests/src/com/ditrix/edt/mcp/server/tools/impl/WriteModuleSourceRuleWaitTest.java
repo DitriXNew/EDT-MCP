@@ -104,7 +104,7 @@ public class WriteModuleSourceRuleWaitTest
         return WriteModuleSourceTool.writeExisting(module.file(), false, () -> {
             duringPlan.run();
             return plan();
-        }, () -> { }, gate, facts.entered, facts.committed, facts.hash);
+        }, () -> { }, gate, new WriteModuleSourceTool.WriteProgress(facts.entered, facts.committed, facts.hash));
     }
 
     private static void assertNothingRan(String error)
@@ -157,7 +157,7 @@ public class WriteModuleSourceRuleWaitTest
         Facts facts = new Facts();
 
         Landed landed = WriteModuleSourceTool.writeNew(module.file(), plan(), false, new ArrayList<IFolder>(),
-            clock.gate(), facts.entered, facts.committed, facts.hash);
+            clock.gate(), new WriteModuleSourceTool.WriteProgress(facts.entered, facts.committed, facts.hash));
 
         assertNothingRan(landed.plan.error);
         workspace.heldPolls = 0;
@@ -176,7 +176,8 @@ public class WriteModuleSourceRuleWaitTest
         DiskFile module = new DiskFile(workspace, MODULE, null).in(lower);
 
         Landed landed = WriteModuleSourceTool.writeNew(module.file(), plan(), true, new ArrayList<IFolder>(),
-            new Clock().gate(), new Facts().entered, new AtomicBoolean(), new AtomicReference<>());
+            new Clock().gate(),
+            new WriteModuleSourceTool.WriteProgress(new Facts().entered, new AtomicBoolean(), new AtomicReference<>()));
 
         assertNull(landed.plan.error);
         assertEquals(IWorkspace.AVOID_UPDATE, workspace.ranWithFlags);

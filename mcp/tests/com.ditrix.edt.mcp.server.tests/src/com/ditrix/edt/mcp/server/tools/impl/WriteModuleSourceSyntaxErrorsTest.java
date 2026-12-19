@@ -68,7 +68,7 @@ public class WriteModuleSourceSyntaxErrorsTest
                 workspace.journal.add("externalSave"); //$NON-NLS-1$
                 module.savedOutside(WriteModuleSourceTool.moduleBytes(List.of("// fixed"), //$NON-NLS-1$
                     true, "\n")); //$NON-NLS-1$
-            }, OPEN, new AtomicBoolean(), committed, hash);
+            }, OPEN, new WriteModuleSourceTool.WriteProgress(new AtomicBoolean(), committed, hash));
 
             assertSame(plan, landed.plan);
             assertNull(landed.plan.error);
@@ -98,7 +98,7 @@ public class WriteModuleSourceSyntaxErrorsTest
             ? List.of(new Error(1, 12, "Unexpected ';'", badLine)) : List.of()); //$NON-NLS-1$
         AtomicBoolean committed = new AtomicBoolean();
         WriteModuleSourceTool.writeExisting(module.file(), false, () -> plan, () -> module.savedOutside(output),
-            OPEN, new AtomicBoolean(), committed, new AtomicReference<>());
+            OPEN, new WriteModuleSourceTool.WriteProgress(new AtomicBoolean(), committed, new AtomicReference<>()));
         assertTrue(committed.get());
         assertArrayEquals(output, module.disk);
         assertTrue(check.finish(BslModuleText.decodeWrittenText(module.file(), module.disk)).errors().isEmpty());
@@ -126,8 +126,8 @@ public class WriteModuleSourceSyntaxErrorsTest
             throw new AssertionError("Unknown baseline must not be parsed"); //$NON-NLS-1$
         });
         AtomicBoolean committed = new AtomicBoolean();
-        var landed = WriteModuleSourceTool.writeExisting(file, false, () -> plan, () -> { }, OPEN, new AtomicBoolean(),
-            committed, new AtomicReference<>());
+        var landed = WriteModuleSourceTool.writeExisting(file, false, () -> plan, () -> { }, OPEN,
+            new WriteModuleSourceTool.WriteProgress(new AtomicBoolean(), committed, new AtomicReference<>()));
         assertNull(landed.plan.error);
         assertTrue(committed.get());
         assertArrayEquals(WriteModuleSourceTool.moduleBytes(plan.newLines, true, "\n"), written.get()); //$NON-NLS-1$

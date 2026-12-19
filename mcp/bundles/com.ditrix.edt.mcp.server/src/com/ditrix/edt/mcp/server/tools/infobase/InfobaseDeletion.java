@@ -125,8 +125,8 @@ public final class InfobaseDeletion
         {
             return context.error;
         }
-        return new InfobaseRemoval().deleteInfobase(context, projectName, applicationId, infobaseName, registrationId,
-            deleteRegistration, deleteDatabaseFiles, confirm,
+        return new InfobaseRemoval().deleteInfobase(context, new InfobaseRemoval.DeleteRequest(projectName,
+            applicationId, infobaseName, registrationId, deleteRegistration, deleteDatabaseFiles, confirm),
             () -> InfobaseRegistration.currentContext(context.project));
     }
 

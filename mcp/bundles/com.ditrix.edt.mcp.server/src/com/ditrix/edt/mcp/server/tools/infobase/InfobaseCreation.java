@@ -150,16 +150,17 @@ public final class InfobaseCreation
             }
             return new InfobaseSetup().prepareInfobase(projectName,
                 new InfobaseTarget(null, new ServerInfobaseTarget(infobaseServer, infobaseRef)),
-                infobaseName, null, setDefault, true, credentials);
+                new CreationOptions(infobaseName, null, setDefault, true, credentials));
         }
 
-        return fileTarget(projectName, infobaseFileStr, infobaseName, platform, setDefault,
-            register, standaloneServer, credentials);
+        return fileTarget(projectName, infobaseFileStr, standaloneServer,
+            new CreationOptions(infobaseName, platform, setDefault, register, credentials));
     }
 
-    static String fileTarget(String projectName, String infobaseFileStr, String infobaseName, String platform,
-        boolean setDefault, boolean register, boolean standaloneServer, Credentials credentials)
+    static String fileTarget(String projectName, String infobaseFileStr, boolean standaloneServer,
+        CreationOptions options)
     {
+        boolean register = options.register();
         // Credentials (#194) always apply to a FILE infobase's access settings. A newly created
         // standalone server (mode='create') has no existing infobase reference to store them
         // against at this point and would silently drop them — reject up front (before any
@@ -168,7 +169,7 @@ public final class InfobaseCreation
         // read-back wst-server application is adapted to an InfobaseReference via the widened
         // InfobaseAccessSupport.storeCredentials(IApplication, ...), which is exactly what EDT's
         // own launch path (ServerApplicationBehaviourDelegate) resolves against later.
-        if (standaloneServer && !register && credentials.any())
+        if (standaloneServer && !register && options.credentials().any())
         {
             return ToolResult.error("user/password/access are supported only with " //$NON-NLS-1$
                 + "applicationKind='infobase' (a file infobase), or with applicationKind=" //$NON-NLS-1$
@@ -178,12 +179,11 @@ public final class InfobaseCreation
                 + "use mode='register'.").toJson(); //$NON-NLS-1$
         }
 
-        return createAtPath(projectName, infobaseFileStr, infobaseName, platform, setDefault,
-            register, standaloneServer, credentials);
+        return createAtPath(projectName, infobaseFileStr, standaloneServer, options);
     }
 
-    static String createAtPath(String projectName, String infobaseFileStr, String infobaseName, String platform,
-        boolean setDefault, boolean register, boolean standaloneServer, Credentials credentials)
+    static String createAtPath(String projectName, String infobaseFileStr, boolean standaloneServer,
+        CreationOptions options)
     {
         // Validate and normalize the infobase path early (before acquiring services)
         Path infobaseDir;
@@ -207,7 +207,7 @@ public final class InfobaseCreation
         // the 1Cv8.1CD up front — the SAME check the plain register path uses — BEFORE the (workspace-
         // touching) building-state check and before any service lookup or Job, so a wrong path fails
         // fast and cleanly. (The plain register path runs this same check later, inside createInfobase.)
-        if (standaloneServer && register)
+        if (standaloneServer && options.register())
         {
             String registerError = validateRegisterPath(infobaseDir);
             if (registerError != null)
@@ -229,12 +229,10 @@ public final class InfobaseCreation
             // infobase (1Cv8.1CD already on disk) with a standalone server — same registration, minus
             // the database materialization. credentials (issue #275) are only ever non-empty here
             // when register==true — the guard above already rejected mode='create'+credentials.
-            return createStandaloneServer(projectName, infobaseDir, infobaseName, platform,
-                setDefault, register, credentials);
+            return createStandaloneServer(projectName, infobaseDir, options);
         }
 
-        return new InfobaseSetup().prepareInfobase(projectName, new InfobaseTarget(infobaseDir, null), infobaseName, platform, setDefault, register,
-            credentials);
+        return new InfobaseSetup().prepareInfobase(projectName, new InfobaseTarget(infobaseDir, null), options);
     }
 
     /**
@@ -301,6 +299,15 @@ public final class InfobaseCreation
         {
             return new FlagResult(false, error);
         }
+    }
+
+    /**
+     * The per-request options shared by the file-infobase and standalone-server creation paths:
+     * display name, platform mask, setDefault, mode='register' and the connection credentials.
+     */
+    record CreationOptions(String infobaseName, String platform, boolean setDefault, boolean register,
+        Credentials credentials)
+    {
     }
 
     /**

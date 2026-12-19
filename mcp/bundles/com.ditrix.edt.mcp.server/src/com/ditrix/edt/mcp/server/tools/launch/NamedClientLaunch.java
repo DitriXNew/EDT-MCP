@@ -31,7 +31,7 @@ final class NamedClientLaunch
     private NamedClientLaunch() { }
 
     /** Identity from the saved configuration, before applying transient launch overrides. */
-    private record NamedTarget(ILaunchConfiguration config, String typeId, boolean attach,
+    record NamedTarget(ILaunchConfiguration config, String typeId, boolean attach,
         String project, String applicationId)
     {
         static NamedTarget read(ILaunchConfiguration config)
@@ -160,9 +160,8 @@ final class NamedClientLaunch
 
     private static String existingNamedSession(NamedTarget target, LaunchOptions options)
     {
-        String existing = ClientLaunchSessions.handleExistingNamedClientSession(target.attach(), target.applicationId(),
-            options.restartIfRunning(), options.terminated(), target.config(), target.typeId(), target.project(),
-            LaunchSessionLookup::resolveExistingClientSession);
+        String existing = ClientLaunchSessions.handleExistingNamedClientSession(target, options.restartIfRunning(),
+            options.terminated(), LaunchSessionLookup::resolveExistingClientSession);
         if (existing != null || target.attach() || target.project() == null || target.project().isEmpty())
         {
             return existing;
