@@ -118,6 +118,33 @@ public class TagService implements IResourceChangeListener {
     }
 
     /**
+     * The tag storage as the file is on disk now, re-read when it changed outside the workspace; for
+     * rare readers such as the MCP tools.
+     *
+     * @param project the project
+     * @return the tag storage, never null
+     */
+    public TagStorage getCurrentTagStorage(IProject project) {
+        return store.currentSnapshot(project);
+    }
+
+    /**
+     * Whether the project's tag file exists but could not be parsed (for example an unresolved merge
+     * conflict): it reads as empty and every tag edit is refused until it is fixed.
+     *
+     * @param project the project
+     * @return {@code true} when the file could not be parsed
+     */
+    public boolean isTagFileUnparseable(IProject project) {
+        return store.unparseable(project);
+    }
+
+    /** The note the read tools put before their answer while the tag file cannot be parsed. */
+    public static final String UNPARSEABLE_NOTE = "**Warning:** `.settings/" + TagConstants.TAGS_FILE //$NON-NLS-1$
+        + "` could not be parsed (for example an unresolved merge conflict), so its tags are shown " //$NON-NLS-1$
+        + "as empty and tag edits are refused until the file is fixed.\n\n"; //$NON-NLS-1$
+
+    /**
      * Gets all defined tags in the project.
      *
      * @param project the project

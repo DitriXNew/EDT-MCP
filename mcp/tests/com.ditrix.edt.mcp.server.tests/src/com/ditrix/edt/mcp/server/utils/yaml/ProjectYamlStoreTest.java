@@ -79,6 +79,7 @@ public class ProjectYamlStoreTest {
             when(file.getLocation()).thenReturn(org.eclipse.core.runtime.Path.fromOSString(path.toString()));
             when(file.getFullPath()).thenReturn(org.eclipse.core.runtime.Path.fromOSString(path.toString()));
             when(file.getContents()).thenAnswer(invocation -> Files.newInputStream(path));
+            when(file.getContents(anyBoolean())).thenAnswer(invocation -> Files.newInputStream(path));
             doAnswer(invocation -> { Files.deleteIfExists(path); return null; }).when(file).delete(true, null);
             return file;
         } catch (Exception e) {
@@ -385,6 +386,101 @@ public class ProjectYamlStoreTest {
         assertTrue(after.getTagNames("Catalog.Items").isEmpty());
     }
 
+    /** #1375: a merge conflict in the committed file is not replaced by the edit made over an empty store. */
+    @Test
+    public void unparseableTagFileRefusesMutationsAndStaysByteIdentical() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, CONFLICTED_TAGS, StandardCharsets.UTF_8);
+        byte[] before = Files.readAllBytes(path);
+        assertNull(TagService.getInstance().createTag(project, "New", null, null));
+        assertFalse(TagService.getInstance().assignTag(project, "Catalog.Items", "Review"));
+        assertFalse(tags.update(project, storage -> storage.addTag(new Tag("Direct")), Boolean.TRUE::equals));
+        assertArrayEquals(before, Files.readAllBytes(path));
+        assertTrue("reads still answer empty", tags.snapshot(project).getTags().isEmpty());
+        assertTrue(TagService.getInstance().isTagFileUnparseable(project));
+
+        Files.writeString(path, "tags:\n- name: Fixed\n", StandardCharsets.UTF_8);
+        assertNotNull("a fixed file is read again by the next edit",
+            TagService.getInstance().createTag(project, "New", null, null));
+        assertFalse(TagService.getInstance().isTagFileUnparseable(project));
+        assertNotNull(tags.load(project).getTagByName("Fixed"));
+    }
+
+    /** #1375: the MCP read tools see the file as it is on disk now; the cached snapshot does not re-read. */
+    @Test
+    public void currentSnapshotReadsAFileChangedOutsideTheWorkspace() throws Exception {
+        TagService service = TagService.getInstance();
+        assertTrue(service.getCurrentTagStorage(project).getTags().isEmpty());
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, "tags:\n- name: Pulled\n", StandardCharsets.UTF_8);
+        assertNotNull(service.getCurrentTagStorage(project).getTagByName("Pulled"));
+        Files.writeString(path, CONFLICTED_TAGS, StandardCharsets.UTF_8);
+        assertTrue(service.getCurrentTagStorage(project).getTags().isEmpty());
+        assertTrue(service.isTagFileUnparseable(project));
+        Files.delete(path);
+        assertTrue(service.getCurrentTagStorage(project).getTags().isEmpty());
+        assertFalse(service.isTagFileUnparseable(project));
+    }
+
+    /** #1375: a save goes through a temporary file that does not outlive it. */
+    @Test
+    public void saveLeavesNoTemporaryFile() throws Exception {
+        assertNotNull(TagService.getInstance().createTag(project, "Saved", null, null));
+        try (var listing = Files.list(directory.resolve(".settings"))) {
+            assertEquals(java.util.List.of(TagConstants.TAGS_FILE),
+                listing.map(entry -> entry.getFileName().toString()).toList());
+        }
+    }
+
+    /** #1375: the same for groups.yaml. */
+    @Test
+    public void unparseableGroupFileRefusesMutationsAndStaysByteIdentical() throws Exception {
+        Path path = directory.resolve(".settings/groups.yaml");
+        Files.writeString(path, "groups:\n<<<<<<< HEAD\n- name: Ours\n  path: Catalogs\n=======\n"
+            + "- name: Theirs\n  path: Catalogs\n>>>>>>> branch\n", StandardCharsets.UTF_8);
+        byte[] before = Files.readAllBytes(path);
+        GroupServiceImpl service = new GroupServiceImpl();
+        assertNull(service.createGroup(project, "New", "Catalogs", null));
+        assertArrayEquals(before, Files.readAllBytes(path));
+    }
+
+    /** #1375: a file replaced on disk without a workspace delta (command-line git pull) is re-read before a write. */
+    @Test
+    public void tagFileChangedOnDiskAfterLoadIsNotOverwritten() throws Exception {
+        TagService service = TagService.getInstance();
+        assertNotNull(service.createTag(project, "Local", null, null));
+        TagStorage pulled = tags.load(project);
+        pulled.addTag(new Tag("Pulled"));
+        pulled.assignTag("Catalog.Items", "Pulled");
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, tags.dump(pulled), StandardCharsets.UTF_8);
+
+        assertNotNull(service.createTag(project, "After", null, null));
+        TagStorage onDisk = tags.readYaml(new StringReader(Files.readString(path, StandardCharsets.UTF_8)));
+        assertNotNull(onDisk.getTagByName("Local"));
+        assertNotNull("the pulled tag survives the next edit", onDisk.getTagByName("Pulled"));
+        assertEquals(java.util.Set.of("Pulled"), onDisk.getTagNames("Catalog.Items"));
+        assertNotNull(onDisk.getTagByName("After"));
+    }
+
+    /** #1375: a groups.yaml that arrives for the first time is not replaced by the next group edit. */
+    @Test
+    public void groupFileArrivingOnDiskAfterLoadIsNotOverwritten() throws Exception {
+        GroupServiceImpl service = new GroupServiceImpl();
+        assertTrue(service.getAllGroups(project).isEmpty());
+        GroupStorage pulled = new GroupStorage();
+        pulled.addGroup(new Group("Pulled", "Catalogs"));
+        Path path = directory.resolve(".settings/groups.yaml");
+        Files.writeString(path, groups.dump(pulled), StandardCharsets.UTF_8);
+
+        assertNotNull(service.createGroup(project, "Local", "Catalogs", null));
+        GroupStorage onDisk = groups.readYaml(new StringReader(Files.readString(path, StandardCharsets.UTF_8)));
+        assertEquals(2, onDisk.getGroups().size());
+    }
+
+    private static final String CONFLICTED_TAGS = "assignments:\n<<<<<<< HEAD\n  Catalog.Items:\n  - Review\n"
+        + "=======\n  Catalog.Items:\n  - Done\n>>>>>>> branch\ntags:\n- name: Review\n- name: Done\n";
+
     /** An unreadable file is not replaced by a store built from nothing. */
     @Test
     public void unreadableFileRefusesMutations() throws Exception {
@@ -403,7 +499,7 @@ public class ProjectYamlStoreTest {
         when(broken.getName()).thenReturn("broken-read");
         IFile file = mock(IFile.class);
         when(file.exists()).thenReturn(true);
-        when(file.getContents()).thenAnswer(invocation -> new java.io.InputStream() {
+        when(file.getContents(anyBoolean())).thenAnswer(invocation -> new java.io.InputStream() {
             @Override public int read() throws java.io.IOException { throw new java.io.IOException("Is a directory"); }
         });
         when(broken.getFile(any(IPath.class))).thenReturn(file);

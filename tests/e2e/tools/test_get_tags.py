@@ -31,9 +31,11 @@ CommonAttribute.CommonAttribute, SessionParameter.SessionParameter — none of w
 carry tags, confirming the empty-state happy path.
 """
 
+import os
+
 from harness import (
     call, assert_ok, assert_error, assert_error_quality,
-    assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT,
+    assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT, PROJECT_DIR,
 )
 
 
@@ -61,6 +63,37 @@ def test_empty_state_returns_no_tags_banner_and_does_not_mutate():
     assert_not_contains(r.text, "| Color ",
                         "an empty project must NOT render the tags table header")
     assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="get_tags", kind="read")
+def test_unparseable_tag_file_is_reported_and_left_alone():
+    """#1375: a merge conflict in the tag file, written outside EDT (a command-line git pull), is
+    reported instead of answering a plain "no tags"; the tool leaves the file as it is, and once the
+    file is gone the answer is the ordinary empty banner again."""
+    path = os.path.join(PROJECT_DIR, ".settings", "metadata-tags.yaml")
+    conflicted = ("assignments:\n<<<<<<< HEAD\n  Catalog.Catalog:\n  - Review\n=======\n"
+                  "  Catalog.Catalog:\n  - Done\n>>>>>>> branch\ntags:\n- name: Review\n")
+    try:
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(conflicted)
+        r = call("get_tags", {"projectName": PROJECT})
+        assert_ok(r, "get_tags over a conflicted tag file")
+        assert_contains(r.text, "could not be parsed", "the answer says the tag file is broken")
+        assert_contains(r.text, "tag edits are refused", "the answer says edits are refused")
+        assert_not_contains(r.text, "Total tags:", "no table is rendered from a file that did not parse")
+        with open(path, encoding="utf-8", newline="") as handle:
+            assert handle.read() == conflicted, "a read tool must leave the conflicted file byte-identical"
+        by_tags = call("get_objects_by_tags", {"projectName": PROJECT, "tags": ["Review"]})
+        assert_ok(by_tags, "get_objects_by_tags over a conflicted tag file")
+        assert_contains(by_tags.text, "could not be parsed", "get_objects_by_tags reports the broken file too")
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+    r = call("get_tags", {"projectName": PROJECT})
+    assert_ok(r, "get_tags after the file is removed")
+    assert_contains(r.text, "No tags defined in project: " + PROJECT, "the empty banner is back")
+    assert_not_contains(r.text, "could not be parsed", "the warning goes with the file")
+    assert_no_diff("the test removes the file it wrote")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

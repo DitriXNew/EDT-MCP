@@ -14,8 +14,11 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -76,21 +79,25 @@ public abstract class AbstractProjectYamlStore<S> {
 
     /**
      * The callback and disk write share the project lock; results never alias the cache. A change that
-     * could not be saved - or made over a file that could not be read - is not published and answers
-     * {@code false} (a Boolean result) or {@code null}.
+     * could not be saved - or made over a file that could not be read or parsed - is not published and
+     * answers {@code false} (a Boolean result) or {@code null}. A file that changed on disk since it was
+     * read is read again first, so the change applies to what is on disk.
      */
     public final <R> R update(IProject project, Function<S, R> operation, Predicate<R> changed) {
         Entry<S> entry = entry(project);
         entry.lock.lock();
         try {
+            if (entry.storage != null && changedOnDisk(project, entry)) {
+                entry.storage = null;
+            }
             S current = cached(project, entry);
-            if (current == null) {
+            if (current == null || entry.unparseable) {
                 R result = operation.apply(emptyStorage());
                 return changed.test(result) ? refused(result) : result;
             }
             S working = copy(current);
             R result = operation.apply(working);
-            if (changed.test(result) && !saveUnlocked(project, working)) {
+            if (changed.test(result) && !saveUnlocked(project, working, entry)) {
                 entry.storage = null;
                 return refused(result);
             }
@@ -118,11 +125,41 @@ public abstract class AbstractProjectYamlStore<S> {
         projects.keySet().forEach(this::invalidate);
     }
 
+    /**
+     * Like {@link #snapshot}, but first re-reads a file that changed on disk without a workspace delta.
+     * For callers that read rarely and must see the file as it is now, such as the MCP read tools.
+     */
+    public final S currentSnapshot(IProject project) {
+        Entry<S> entry = entry(project);
+        entry.lock.lock();
+        try {
+            if (entry.storage != null && changedOnDisk(project, entry)) {
+                entry.storage = null;
+            }
+            S current = cached(project, entry);
+            return current != null ? copy(current) : emptyStorage();
+        } finally {
+            entry.lock.unlock();
+        }
+    }
+
+    /** Whether the file exists but could not be parsed: reads answer empty and writes are refused. */
+    public final boolean unparseable(IProject project) {
+        Entry<S> entry = entry(project);
+        entry.lock.lock();
+        try {
+            cached(project, entry);
+            return entry.unparseable;
+        } finally {
+            entry.lock.unlock();
+        }
+    }
+
     public final S load(IProject project) {
         Entry<S> entry = entry(project);
         entry.lock.lock();
         try {
-            S loaded = loadUnlocked(project);
+            S loaded = loadUnlocked(project, null);
             return loaded != null ? loaded : emptyStorage();
         } finally {
             entry.lock.unlock();
@@ -134,7 +171,7 @@ public abstract class AbstractProjectYamlStore<S> {
         entry.lock.lock();
         try {
             S detached = copy(storage);
-            boolean saved = saveUnlocked(project, detached);
+            boolean saved = saveUnlocked(project, detached, entry);
             entry.storage = saved ? detached : null;
             return saved;
         } finally {
@@ -153,6 +190,8 @@ public abstract class AbstractProjectYamlStore<S> {
             boolean deleted = deleteFile(project.getFile(path));
             if (deleted) {
                 entry.storage = emptyStorage();
+                entry.unparseable = false;
+                entry.loadedBytes = null;
             }
             return deleted;
         } finally {
@@ -170,48 +209,105 @@ public abstract class AbstractProjectYamlStore<S> {
             entry.storage = null;
         }
         if (entry.storage == null) {
-            entry.storage = loadUnlocked(project);
+            entry.storage = loadUnlocked(project, entry);
         }
         return entry.storage;
     }
 
     /**
-     * An unreadable file answers {@code null}, so a mutation cannot overwrite it with an empty store;
-     * unparseable content (including refused global tags) reads as empty.
+     * Whether the file on disk differs from the bytes the cache was read from or last wrote. A change made
+     * outside Eclipse without a workspace refresh (a command-line git pull) sends no resource delta, so
+     * {@link #invalidate} alone cannot catch it. Without a local location there is nothing to compare.
      */
-    private S loadUnlocked(IProject project) {
+    private boolean changedOnDisk(IProject project, Entry<S> entry) {
         IFile file = project.getFile(path);
-        if (!file.exists()) {
+        IPath location = file.getLocation();
+        if (location == null) {
+            return false;
+        }
+        java.nio.file.Path filePath = location.toFile().toPath();
+        try {
+            byte[] onDisk = Files.exists(filePath) ? Files.readAllBytes(filePath) : null;
+            return !Arrays.equals(onDisk, entry.loadedBytes);
+        } catch (IOException e) {
+            return true;
+        }
+    }
+
+    /**
+     * An unreadable file answers {@code null}, so a mutation cannot overwrite it with an empty store;
+     * unparseable content (including refused global tags) reads as empty and marks {@code entry}
+     * unparseable, which refuses mutations the same way. The bytes are read from disk even when the
+     * workspace tree is out of sync, without a refresh or a scheduling rule.
+     */
+    private S loadUnlocked(IProject project, Entry<S> entry) {
+        if (entry != null) {
+            entry.unparseable = false;
+            entry.loadedBytes = null;
+        }
+        IFile file = project.getFile(path);
+        boolean inTree = file.exists();
+        if (!inTree && !existsOnDisk(file)) {
             return emptyStorage();
         }
         // Read fully before parsing: SnakeYAML wraps a read failure into YAMLException, which would
         // make an unreadable file look like an empty one.
-        String text;
-        try (var input = file.getContents()) {
-            text = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        byte[] bytes;
+        try {
+            bytes = inTree ? readContents(file) : Files.readAllBytes(file.getLocation().toFile().toPath());
         } catch (CoreException | IOException e) {
             Log.error("Failed to read associations from " + file.getFullPath(), e);
             return null;
         }
+        if (entry != null) {
+            entry.loadedBytes = bytes;
+        }
         try {
-            return readYaml(new java.io.StringReader(text));
+            return readYaml(new java.io.StringReader(new String(bytes, StandardCharsets.UTF_8)));
         } catch (YAMLException e) {
-            Log.error("Failed to parse associations from " + file.getFullPath(), e);
+            Log.error("Failed to parse associations from " + file.getFullPath()
+                + "; edits are refused until the file is fixed", e);
+            if (entry != null) {
+                entry.unparseable = true;
+            }
             return emptyStorage();
         }
     }
 
-    private boolean saveUnlocked(IProject project, S storage) {
+    private static byte[] readContents(IFile file) throws CoreException, IOException {
+        try (var input = file.getContents(true)) {
+            return input.readAllBytes();
+        }
+    }
+
+    /** A file that arrived on disk without a workspace refresh is still the project's file. */
+    private static boolean existsOnDisk(IFile file) {
+        IPath location = file.getLocation();
+        return location != null && Files.isRegularFile(location.toFile().toPath());
+    }
+
+    private boolean saveUnlocked(IProject project, S storage, Entry<S> entry) {
         IFile file = project.getFile(path);
         if (omitEmpty(storage)) {
-            return deleteFile(file);
+            boolean deleted = deleteFile(file);
+            if (deleted) {
+                entry.loadedBytes = null;
+                entry.unparseable = false;
+            }
+            return deleted;
         }
         try {
             IFolder folder = project.getFolder(path.removeLastSegments(1));
             if (!folder.exists()) {
                 folder.create(true, true, null);
             }
-            return saveWithLock(file, dump(storage).getBytes(StandardCharsets.UTF_8));
+            byte[] content = dump(storage).getBytes(StandardCharsets.UTF_8);
+            boolean saved = saveWithLock(file, content);
+            if (saved) {
+                entry.loadedBytes = content;
+                entry.unparseable = false;
+            }
+            return saved;
         } catch (CoreException e) {
             Log.error("Failed to save associations for project " + project.getName(), e);
             return false;
@@ -223,8 +319,12 @@ public abstract class AbstractProjectYamlStore<S> {
             return saveDirectly(file, content);
         }
         java.nio.file.Path filePath = file.getLocation().toFile().toPath();
+        java.nio.file.Path temporary = null;
         try {
             Files.createDirectories(filePath.getParent());
+            // The lock still tells another writer (or another EDT) holding the file to wait; the new
+            // content goes to a sibling file, moved over the target once the lock's handle is closed,
+            // because Windows does not replace a file this process still holds open.
             try (FileChannel channel = FileChannel.open(filePath,
                     StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                  FileLock lock = channel.tryLock()) {
@@ -232,12 +332,10 @@ public abstract class AbstractProjectYamlStore<S> {
                     Log.warning("Could not acquire association file lock: " + filePath);
                     return false;
                 }
-                channel.truncate(0);
-                ByteBuffer buffer = ByteBuffer.wrap(content);
-                while (buffer.hasRemaining()) {
-                    channel.write(buffer);
-                }
+                temporary = writeTemporary(filePath, content);
             }
+            moveOver(temporary, filePath);
+            temporary = null;
             file.refreshLocal(1, null);
             return true;
         } catch (OverlappingFileLockException e) {
@@ -246,6 +344,49 @@ public abstract class AbstractProjectYamlStore<S> {
         } catch (IOException | CoreException e) {
             Log.error("Failed to save with file lock, trying direct save", e);
             return saveDirectly(file, content);
+        } finally {
+            deleteQuietly(temporary);
+        }
+    }
+
+    /**
+     * The new content in a sibling temporary file, flushed to disk: moving it over the target means an
+     * interrupted save leaves the previous file, not a truncated one that would later parse as empty.
+     */
+    private static java.nio.file.Path writeTemporary(java.nio.file.Path target, byte[] content)
+            throws IOException {
+        java.nio.file.Path temporary = Files.createTempFile(target.getParent(), target.getFileName() + ".",
+            ".tmp"); //$NON-NLS-1$
+        try (FileChannel out = FileChannel.open(temporary, StandardOpenOption.WRITE,
+                StandardOpenOption.TRUNCATE_EXISTING)) {
+            ByteBuffer buffer = ByteBuffer.wrap(content);
+            while (buffer.hasRemaining()) {
+                out.write(buffer);
+            }
+            out.force(true);
+        } catch (IOException e) {
+            deleteQuietly(temporary);
+            throw e;
+        }
+        return temporary;
+    }
+
+    private static void moveOver(java.nio.file.Path temporary, java.nio.file.Path target) throws IOException {
+        try {
+            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static void deleteQuietly(java.nio.file.Path temporary) {
+        if (temporary == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(temporary);
+        } catch (IOException e) {
+            Log.warning("Could not delete temporary association file " + temporary + ": " + e.getMessage());
         }
     }
 
@@ -279,5 +420,8 @@ public abstract class AbstractProjectYamlStore<S> {
         private final ReentrantLock lock = new ReentrantLock();
         private final AtomicBoolean stale = new AtomicBoolean();
         private S storage;
+        /** The file's bytes as last read or written; {@code null} when there was no file. */
+        private byte[] loadedBytes;
+        private boolean unparseable;
     }
 }
