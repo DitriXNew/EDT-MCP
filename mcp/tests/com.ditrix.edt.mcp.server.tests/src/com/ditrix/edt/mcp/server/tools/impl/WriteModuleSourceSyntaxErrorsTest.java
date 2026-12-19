@@ -173,11 +173,12 @@ public class WriteModuleSourceSyntaxErrorsTest
 
     private static String response(boolean skip, BslSyntaxDiagnostics.Report syntax)
     {
-        return WriteModuleSourceTool.buildSuccessResponse("P", //$NON-NLS-1$
+        return WriteModuleSourceTool.buildSuccessResponse(new WriteModuleSourceTool.ModuleWrite("P", //$NON-NLS-1$
             "CommonModules/OK/Module.bsl", //$NON-NLS-1$
             "append", //$NON-NLS-1$
-            skip, List.of("Return X * ;"), true, 1, "0123456789abcdef", null, //$NON-NLS-1$ //$NON-NLS-2$
-            AdoptedModuleState.Result.notApplicable(), null, null, null, null, syntax);
+            skip, List.of("Return X * ;"), true, 1), //$NON-NLS-1$
+            new WriteModuleSourceTool.TextReport("0123456789abcdef", null, null, syntax), //$NON-NLS-1$
+            AdoptedModuleState.Result.notApplicable(), null, null, null);
     }
 
     @Test
