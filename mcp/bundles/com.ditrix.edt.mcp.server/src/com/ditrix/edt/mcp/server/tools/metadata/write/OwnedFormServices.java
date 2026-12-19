@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.metadata.write;
 import static com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService.*;
 
 import java.util.List;
+import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
 
@@ -106,7 +107,7 @@ final class OwnedFormServices
 
     /** Builds the success JSON for a created form OBJECT. Side-effect-free: pure formatting. */
     static String buildFormObjectResult(String normFqn, String formName, boolean persisted, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
-        boolean setAsDefault, boolean generateContent, Props props, String synonymLanguage,
+        boolean setAsDefault, boolean generateContent, Map<String, String> synonyms,
         List<String> localesMissing, boolean localeUnused, MdNameNormalizer.Report normReport)
     {
         ToolResult result = ToolResult.success()
@@ -117,18 +118,7 @@ final class OwnedFormServices
             .put(KEY_PERSISTED, persisted)
             .put(KEY_SET_AS_DEFAULT, setAsDefault)
             .put(KEY_GENERATE_CONTENT, generateContent);
-        if (props.synonym != null && !props.synonym.isEmpty() && synonymLanguage != null)
-        {
-            result.put(KEY_SYNONYM, props.synonym).put(KEY_LANGUAGE, synonymLanguage);
-            if (localesMissing != null)
-            {
-                result.put(KEY_LOCALES_MISSING, localesMissing);
-            }
-            if (localeUnused)
-            {
-                result.put(KEY_LOCALE_UNUSED, true);
-            }
-        }
+        CreationSynonyms.addTo(result, synonyms, localesMissing, localeUnused);
         normReport.addTo(result);
         return result.put(McpKeys.MESSAGE, "Created form " + MetadataTypeUtils.toCanonicalEnglishFqn(normFqn) //$NON-NLS-1$
             + ". Add structure with create_metadata on a form-member FQN " //$NON-NLS-1$

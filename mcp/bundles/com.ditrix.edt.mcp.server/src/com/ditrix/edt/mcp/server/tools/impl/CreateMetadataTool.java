@@ -163,10 +163,10 @@ public class CreateMetadataTool extends CreateMetadataService
                     + "skipped where the export state cannot be observed") //$NON-NLS-1$
             .stringArrayProperty(KEY_APPLIED,
                 "Names of the optional attributes actually applied (XDTO package member create only)") //$NON-NLS-1$
-            .stringProperty(KEY_SYNONYM, "Display name written, when a synonym property was provided") //$NON-NLS-1$
+            .stringProperty(KEY_SYNONYM, "Synonym written, when it was written in exactly one language") //$NON-NLS-1$
             .stringProperty(KEY_LANGUAGE,
                 "Language code the localized value (synonym, or a form element's title) was " //$NON-NLS-1$
-                + "written under") //$NON-NLS-1$
+                + "written under; absent when synonyms in several languages were written") //$NON-NLS-1$
             .stringArrayProperty(KEY_LOCALES_MISSING,
                 "Language codes the configuration USES (its own synonym is filled in for them) that " //$NON-NLS-1$
                 + "still have NO value for the localized property just written; present only when a " //$NON-NLS-1$

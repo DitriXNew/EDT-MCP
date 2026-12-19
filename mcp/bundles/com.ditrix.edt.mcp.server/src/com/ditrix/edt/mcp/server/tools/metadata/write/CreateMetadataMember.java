@@ -11,6 +11,7 @@ import static com.ditrix.edt.mcp.server.tools.metadata.write.CreationModel.BmCon
 import static com.ditrix.edt.mcp.server.tools.metadata.write.MemberInitialization.MemberChildSpec;
 
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
@@ -51,7 +52,7 @@ final class CreateMetadataMember
 
     /** Create and attach a separate file, then register it with its owner in both directions. */
     Supplier<String> createReferencedTopObject(IProject project, String projectName, CreateTarget target, // NOSONAR signature is inherent / public-or-test-contract
-        Props props, String synonymLanguage, List<String> localesMissing, boolean localeUnused,
+        Props props, Map<String, String> synonyms, List<String> localesMissing, boolean localeUnused,
         MdNameNormalizer.Report normReport, String configFqn)
     {
         if (!(target.owner instanceof IBmObject))
@@ -90,7 +91,7 @@ final class CreateMetadataMember
                         throw new IllegalStateException("The EDT factory cannot create a '" //$NON-NLS-1$
                             + target.elementType.getName() + "' object"); //$NON-NLS-1$
                     }
-                    CreationFeatures.applyScalarProps(child, props, synonymLanguage);
+                    CreationFeatures.applyScalarProps(child, props, synonyms);
                     String attached = ReferencedTopObjects.attachFqn(ownerFqn, child.eClass(), target.childName);
                     ReferencedTopObjects.attachAndLink(tx, owner, target.feature, child, attached, bm.factory);
                     MetadataOrdering.positionCreated(owner, target.feature, child, props.insertPosition);
@@ -108,14 +109,14 @@ final class CreateMetadataMember
             exportFqns.add(parentFqn[0]);
             boolean persisted = BmTransactions.forceExportToDisk(project, exportFqns);
             return session.created(new SuccessInfo(childFqn[0], target.elementType, target.childName, persisted, props,
-                synonymLanguage, localesMissing, localeUnused, null, normReport));
+                synonyms, localesMissing, localeUnused, null, normReport));
         };
     }
 
     // ---- member creation (mirrors the former add_metadata_attribute, generalized) ---------------
 
     Supplier<String> createMember(IProject project, String projectName, CreateTarget target, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
-        String normFqn, Props props, String synonymLanguage, List<String> localesMissing,
+        String normFqn, Props props, Map<String, String> synonyms, List<String> localesMissing,
         boolean localeUnused, MdNameNormalizer.Report normReport)
     {
         // Members are created inside a write transaction. Only TOP objects are re-fetchable by
@@ -156,7 +157,7 @@ final class CreateMetadataMember
                         MetadataOrdering.members(owner, (EReference)feature).size());
                     MemberChildSpec spec =
                         new MemberChildSpec(factory, elementType, owner, version, name, props,
-                            synonymLanguage, feature);
+                            synonyms, feature);
                     MdObject child = MemberInitialization.createMemberChild(spec);
                     MetadataOrdering.positionCreated(owner, (EReference)feature, child, props.insertPosition);
                     MetadataPropertyApplier.applyChanges(child, props.writerChanges, tx, normFqn);
@@ -181,7 +182,7 @@ final class CreateMetadataMember
 
             boolean persisted = BmTransactions.forceExportToDisk(project, templateContentFqn[0] == null
                 ? List.of(fileOwnerFqn[0]) : List.of(fileOwnerFqn[0], templateContentFqn[0]));
-            return session.created(new SuccessInfo(createdFqn[0], createdKind, name, persisted, props, synonymLanguage,
+            return session.created(new SuccessInfo(createdFqn[0], createdKind, name, persisted, props, synonyms,
                 localesMissing, localeUnused, null, normReport), templateFilePath);
         };
     }

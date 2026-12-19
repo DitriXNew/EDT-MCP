@@ -63,7 +63,7 @@ public class CreateMetadataToolSubsystemPropertiesTest
             list("{name:'includeInCommandInterface', value:false}", "{name:'synonym', value:'Orders'}"),
             props, new MdNameNormalizer.Report(true), true);
         assertNull("a subsystem takes modify_metadata's properties at creation: " + error, error);
-        assertEquals("Orders", props.synonym);
+        assertEquals(Map.of("ru", "Orders"), props.synonyms.resolve((value, language, subject) -> "ru"));
         List<?> writer = (List<?>)field(props, "writerProperties");
         assertEquals("only the property the create path does not apply itself goes to the writer", 1,
             writer.size());
@@ -106,7 +106,7 @@ public class CreateMetadataToolSubsystemPropertiesTest
             list("{name:'synonym', value:'Orders'}", "{name:'comment', value:''}"), props,
             new MdNameNormalizer.Report(true), false);
         assertNull(error);
-        assertEquals("Orders", props.synonym);
+        assertEquals(Map.of("ru", "Orders"), props.synonyms.resolve((value, language, subject) -> "ru"));
         assertEquals("an explicitly empty comment stays accepted", "", props.comment);
     }
 
