@@ -11,9 +11,13 @@ public final class ServerAccess
     private static final AtomicReference<Supplier<? extends ServerRuntime>> PROVIDER =
         new AtomicReference<>(() -> null);
 
-    public static void install(Supplier<? extends ServerRuntime> source)
+    /**
+     * @param source the new provider
+     * @return the provider it replaced, so a test can put it back
+     */
+    public static Supplier<? extends ServerRuntime> install(Supplier<? extends ServerRuntime> source)
     {
-        PROVIDER.set(source);
+        return PROVIDER.getAndSet(source);
     }
 
     public static ServerRuntime current()

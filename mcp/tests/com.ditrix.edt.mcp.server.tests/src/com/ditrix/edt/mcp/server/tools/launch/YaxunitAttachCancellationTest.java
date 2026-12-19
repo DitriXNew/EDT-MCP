@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import org.junit.After;
 import org.junit.Test;
@@ -29,18 +30,23 @@ public class YaxunitAttachCancellationTest
 {
     private static final long BUDGET_MS = 30_000L;
     private final ThreadLocal<ActiveToolCall> executing = new ThreadLocal<>();
+    private Supplier<? extends ServerRuntime> previous;
 
+    /** Puts the host's provider back: the plugin's live server is what every later test reads. */
     @After
     public void uninstall()
     {
-        ServerAccess.install(() -> null);
+        if (previous != null)
+        {
+            ServerAccess.install(previous);
+        }
     }
 
     private void installServer()
     {
         ServerRuntime server = mock(ServerRuntime.class);
         when(server.getExecutingToolCall()).thenAnswer(invocation -> executing.get());
-        ServerAccess.install(() -> server);
+        previous = ServerAccess.install(() -> server);
     }
 
     private static ActiveToolCall call(boolean cancelled)
