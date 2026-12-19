@@ -34,6 +34,7 @@ import com._1c.g5.v8.dt.bsl.model.SimpleStatement;
 import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.StringLiteral;
 import com._1c.g5.v8.dt.bsl.model.util.BslUtil;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -192,6 +193,12 @@ public class GetOutgoingStructuresTool implements IMcpTool
         if (err != null)
         {
             return err;
+        }
+
+        String addressProblem = BslModuleFiles.modulePathProblem(modulePath, McpKeys.MODULE_PATH);
+        if (addressProblem != null)
+        {
+            return ToolResult.error(addressProblem).toJson();
         }
 
         final int maxResults = Pagination.clampLimit(limit, MAX_RECORDS);

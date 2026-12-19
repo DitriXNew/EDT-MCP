@@ -85,4 +85,50 @@ public class ModuleContainmentToolTest
             assertTrue(answer, answer.contains(path));
         }
     }
+
+    /**
+     * A badly spelled address is answered before any parse slot or BM read (the fixture counts every BM read); a
+     * module behind a linked folder or a junction is refused when it is resolved, before its file is read.
+     */
+    @Test
+    public void moduleReadToolsRefuseABadAddressBeforeAnyModelRead()
+    {
+        String absolute = fixture.project().getFile("src/CommonModules/EnglishName/Module.bsl").getLocation() //$NON-NLS-1$
+            .toOSString();
+        for (String path : new String[] { "CommonModules/Linked/Module.bsl", "CommonModules/Junction/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+            "../CommonModules/EnglishName/Module.bsl", absolute, "\\\\192.0.2.1\\share\\Module.bsl" }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            Map<String, Map<String, String>> calls = Map.of(
+                GetModuleStructureTool.NAME, Map.of("modulePath", path), //$NON-NLS-1$
+                ReadMethodSourceTool.NAME, Map.of("modulePath", path, "methodName", "Marker"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                GetOutgoingStructuresTool.NAME, Map.of("modulePath", path), //$NON-NLS-1$
+                GoToDefinitionTool.NAME, Map.of("modulePath", path, "symbol", "Marker"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                GetMethodCallHierarchyTool.NAME, Map.of("modulePath", path, "methodName", "Marker")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            for (var call : calls.entrySet())
+            {
+                int reads = fixture.reads;
+                String answer = fixture.call(tool(call.getKey()), call.getValue());
+                String context = call.getKey() + " " + path + ": " + answer; //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(context, answer.contains("\"success\":false")); //$NON-NLS-1$
+                assertTrue(context, answer.contains(path.replace("\\", "\\\\"))); //$NON-NLS-1$ //$NON-NLS-2$
+                assertFalse(context, answer.contains(OUTSIDE_TEXT));
+                if (!path.startsWith("CommonModules/")) //$NON-NLS-1$
+                {
+                    assertTrue(context, fixture.reads == reads);
+                }
+            }
+        }
+    }
+
+    private static com.ditrix.edt.mcp.server.tools.IMcpTool tool(String name)
+    {
+        switch (name)
+        {
+            case GetModuleStructureTool.NAME: return new GetModuleStructureTool();
+            case ReadMethodSourceTool.NAME: return new ReadMethodSourceTool();
+            case GetOutgoingStructuresTool.NAME: return new GetOutgoingStructuresTool();
+            case GoToDefinitionTool.NAME: return new GoToDefinitionTool();
+            default: return new GetMethodCallHierarchyTool();
+        }
+    }
 }

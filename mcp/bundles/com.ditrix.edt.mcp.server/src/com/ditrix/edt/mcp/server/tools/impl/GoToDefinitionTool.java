@@ -188,6 +188,13 @@ public class GoToDefinitionTool implements IMcpTool
                 + symbol + "'. Or pass a qualified 'ModuleName.MethodName' or a metadata FQN like 'Catalog.Products'.").toJson(); //$NON-NLS-1$
         }
 
+        String addressProblem = modulePath == null || modulePath.isEmpty() ? null
+            : BslModuleFiles.modulePathProblem(modulePath, McpKeys.MODULE_PATH);
+        if (addressProblem != null)
+        {
+            return ToolResult.error(addressProblem).toJson();
+        }
+
         // Execute on the calling thread inside a BM read; EDT resolves BSL off the UI thread. An
         // EDT context-restart failure is retried once by the dispatcher.
         return ReadToolExecution.dispatchReadToolOnCaller(projectName, settleProjectName(projectName),

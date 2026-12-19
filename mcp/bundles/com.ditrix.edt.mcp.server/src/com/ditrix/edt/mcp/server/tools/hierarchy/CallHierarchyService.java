@@ -27,6 +27,7 @@ import com.ditrix.edt.mcp.server.tools.hierarchy.HierarchyRequest.RequestArgs;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
@@ -82,6 +83,11 @@ public final class CallHierarchyService
         if (validationError != null)
         {
             return validationError;
+        }
+        String addressProblem = BslModuleFiles.modulePathProblem(modulePath, McpKeys.MODULE_PATH);
+        if (addressProblem != null)
+        {
+            return ToolResult.error(addressProblem).toJson();
         }
 
         // Caller searches run as BM read slices so that BM writers get gaps (see runCallerSearch).
