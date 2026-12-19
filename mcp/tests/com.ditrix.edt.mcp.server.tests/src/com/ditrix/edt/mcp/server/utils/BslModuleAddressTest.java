@@ -22,10 +22,13 @@ import java.util.TreeSet;
 
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EClassifier;
+import org.eclipse.emf.ecore.EPackage;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.bsl.model.BslPackage;
 import com._1c.g5.v8.dt.core.platform.IExternalObjectProject;
+import com._1c.g5.v8.dt.form.model.FormPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.CalculationRegister;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogCommand;
@@ -85,27 +88,54 @@ public class BslModuleAddressTest
         assertNull(Kind.ofStem("Comment")); //$NON-NLS-1$
     }
 
-    /** The kinds come from the model: every module reference of every metadata class is one of the ten. */
+    /**
+     * The kinds come from the model: every module reference of every class an owner can have - the metadata
+     * classes, the form content and the BSL model itself - is one of the ten, under its exact feature name,
+     * and is the owner's own feature for that kind. The metadata package declares them all; the one reference
+     * declared elsewhere is the BSL scope spec's, which owns no module.
+     */
     @Test
     public void everyModuleReferenceInTheMetamodelIsAKind()
     {
         int seen = 0;
-        for (EClassifier classifier : P.getEClassifiers())
+        Set<String> declaredElsewhere = new TreeSet<>();
+        for (EPackage ePackage : List.of(P, FormPackage.eINSTANCE, BslPackage.eINSTANCE))
         {
-            if (!(classifier instanceof EClass))
+            for (EClassifier classifier : ePackage.getEClassifiers())
             {
-                continue;
-            }
-            for (EStructuralFeature feature : ((EClass)classifier).getEAllStructuralFeatures())
-            {
-                if (BslModuleAddress.isModuleReference(feature))
+                if (!(classifier instanceof EClass owner))
                 {
+                    continue;
+                }
+                Set<Kind> kinds = new TreeSet<>();
+                for (EStructuralFeature feature : owner.getEAllStructuralFeatures())
+                {
+                    if (!BslModuleAddress.isModuleReference(feature))
+                    {
+                        continue;
+                    }
+                    String name = owner.getName() + '.' + feature.getName();
+                    if (feature.getEContainingClass().getEPackage() != P)
+                    {
+                        declaredElsewhere.add(feature.getEContainingClass().getName() + '.' + feature.getName());
+                        continue;
+                    }
                     seen++;
-                    assertNotNull(classifier.getName() + "." + feature.getName(), Kind.ofStem(feature.getName())); //$NON-NLS-1$
+                    Kind kind = Kind.ofStem(feature.getName());
+                    assertNotNull(name, kind);
+                    assertEquals(name, feature.getName(), kind.featureName());
+                    assertSame(name, feature, BslModuleAddress.ownFeature(owner, kind));
+                    kinds.add(kind);
+                }
+                if (ePackage != BslPackage.eINSTANCE && !MdClassPackage.Literals.BASIC_FORM.isSuperTypeOf(owner))
+                {
+                    assertEquals(owner.getName(), kinds, new TreeSet<>(BslModuleAddress.kindsOf(owner)));
                 }
             }
         }
         assertTrue(seen > 50);
+        assertEquals(Set.of("FeaturesScopeSpec.module"), declaredElsewhere); //$NON-NLS-1$
+        assertEquals(List.of(Kind.MODULE), BslModuleAddress.kindsOf(FormPackage.Literals.FORM));
     }
 
     @Test
@@ -259,6 +289,15 @@ public class BslModuleAddressTest
         assertRefusalStarts("fqn is required", " ", null); //$NON-NLS-1$ //$NON-NLS-2$
         assertRefusal("'CommonModule.Calc.Module' ends with a module kind. The kind is a separate value: pass fqn " //$NON-NLS-1$
             + "'CommonModule.Calc' and moduleType 'Module'.", "CommonModule.Calc.Module", null); //$NON-NLS-1$ //$NON-NLS-2$
+        assertRefusal("'Справочник.X.МодульОбъекта' ends with a module kind. The kind is a separate value: pass fqn " //$NON-NLS-1$
+            + "'Справочник.X' and moduleType 'ObjectModule'.", "Справочник.X.МодульОбъекта", null); //$NON-NLS-1$ //$NON-NLS-2$
+        // The owner lacks the kind appended: the refusal names the kinds it has, not one that fails again.
+        assertRefusal("'Catalog.X.Module' ends with a module kind. The kind is a separate value: pass fqn " //$NON-NLS-1$
+            + "'Catalog.X' and its moduleType: ObjectModule, ManagerModule.", "Catalog.X.Module", null); //$NON-NLS-1$ //$NON-NLS-2$
+        assertRefusal("'Catalog.X.Form.F.ObjectModule' ends with a module kind. The kind is a separate value: pass " //$NON-NLS-1$
+            + "fqn 'Catalog.X.Form.F' and its moduleType: Module.", "Catalog.X.Form.F.ObjectModule", null); //$NON-NLS-1$ //$NON-NLS-2$
+        assertRefusalStarts("'Catalog.X.Attribute.A.Module' is not a metadata object address", //$NON-NLS-1$
+            "Catalog.X.Attribute.A.Module", null); //$NON-NLS-1$
         assertRefusalStarts("Unknown metadata type 'Catalogue'", "Catalogue.X", null); //$NON-NLS-1$ //$NON-NLS-2$
         assertRefusalStarts("Unknown kind 'Shape'", "Catalog.X.Shape.Y", null); //$NON-NLS-1$ //$NON-NLS-2$
         assertRefusalStarts("'Catalog.X.Attribute.A' has no BSL modules", "Catalog.X.Attribute.A", null); //$NON-NLS-1$ //$NON-NLS-2$
@@ -322,6 +361,68 @@ public class BslModuleAddressTest
             assertNull("'" + path + "' is no module address", BslModuleAddress.ofPath(path)); //$NON-NLS-1$ //$NON-NLS-2$
         }
         assertNull(BslModuleAddress.ofPath(null));
+    }
+
+    /** Answers built from a path are pasted back as input: a path never yields an address parse refuses. */
+    @Test
+    public void everyAddressReadFromAPathIsOneParseAccepts()
+    {
+        List<String> paths = new ArrayList<>();
+        for (String owner : new String[] { "CommonModule.Calc", "Catalog.X", "Catalog.X.Form.F", "Catalog.X.Command.C", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "Constant.K", "CalculationRegister.R.Recalculation.Q", "ExternalDataSource.E.Cube.C.DimensionTable.D", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "ExternalDataSource.E.Table.T.Form.F", "ExternalReport.X.Form.F", "Configuration", "CommonForm.F", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "CommonModule.Configuration", "Catalog.Form.Form.Module", "CommonModule." + GOODS }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            for (Kind kind : kindsOf(owner.split("\\."))) //$NON-NLS-1$
+            {
+                paths.add(BslModuleAddress.parse(owner, kind.token()).projectPath());
+            }
+        }
+        String[] invalidNames = { "..", ".", "...", "Calc.backup", ".Calc", "Calc.", " Calc", "Calc ", "a:b", "a\tb", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$
+            "a\u0000b" }; //$NON-NLS-1$
+        for (String name : invalidNames)
+        {
+            List<String> refused = List.of("src/CommonModules/" + name + "/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+                "src/Catalogs/" + name + "/ObjectModule.bsl", "src/Catalogs/X/Forms/" + name + "/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "src/Catalogs/" + name + "/Commands/C/CommandModule.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+                "src/ExternalDataSources/E/Tables/" + name + "/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+            for (String path : refused)
+            {
+                assertNull("'" + path + "' has no valid owner Name", BslModuleAddress.ofPath(path)); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            paths.addAll(refused);
+        }
+        int read = 0;
+        for (String path : paths)
+        {
+            BslModuleAddress address = BslModuleAddress.ofPath(path);
+            if (address != null)
+            {
+                read++;
+                assertEquals(path, address, BslModuleAddress.parse(address.fqn(), address.kind().token()));
+                assertEquals(path, address, BslModuleAddress.parse(address.fqn(), address.kind().russianToken()));
+            }
+        }
+        assertEquals("every valid path reads back", 20, read); //$NON-NLS-1$
+    }
+
+    /** EDT keeps an adopted form's base form module beside the form; no fqn + moduleType pair addresses it. */
+    @Test
+    public void aBaseFormModuleIsAFormModuleWithoutAnAddress()
+    {
+        for (String path : new String[] { "src/Catalogs/X/Forms/F/BaseForm/Module.bsl", "CommonForms/F/BaseForm/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+            "ExternalDataSources\\E\\Tables\\T\\Forms\\F\\BaseForm\\Module.bsl" }) //$NON-NLS-1$
+        {
+            assertTrue(path, BslModuleAddress.isBaseFormModule(path));
+            assertNull(path, BslModuleAddress.ofPath(path));
+        }
+        for (String path : new String[] { "src/Catalogs/X/Forms/F/Module.bsl", "src/Catalogs/X/BaseForm/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+            "src/Catalogs/X/Forms/F/BaseForm/ObjectModule.bsl", "src/Catalogs/X/Forms/F/BaseForm/Form.form", //$NON-NLS-1$ //$NON-NLS-2$
+            "src/Catalogs/X/Forms/../BaseForm/Module.bsl", "BaseForm/Module.bsl", "Module.bsl", "" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            assertTrue(path, !BslModuleAddress.isBaseFormModule(path));
+        }
+        assertTrue(!BslModuleAddress.isBaseFormModule(null));
     }
 
     @Test

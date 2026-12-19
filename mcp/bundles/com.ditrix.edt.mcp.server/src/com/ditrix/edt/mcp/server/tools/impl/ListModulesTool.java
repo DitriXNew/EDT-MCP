@@ -591,17 +591,18 @@ public class ListModulesTool implements IMcpTool
 
     /**
      * The module type label of a module path: {@code FormModule} for a form's {@code Module.bsl}
-     * ({@link BslModuleAddress#ofPath}), otherwise the file's own stem ({@code ObjectModule},
-     * {@code ManagerModule}, {@code CommandModule}, {@code Module}...).
+     * ({@link BslModuleAddress#ofPath}) or an adopted form's base form, otherwise the file's own stem
+     * ({@code ObjectModule}, {@code ManagerModule}, {@code CommandModule}, {@code Module}...).
      */
-    private static String determineModuleType(String modulePath)
+    static String determineModuleType(String modulePath)
     {
         String fileName = modulePath.substring(modulePath.lastIndexOf('/') + 1);
         String baseName = fileName.endsWith(BslModuleAddress.BSL_EXTENSION)
             ? fileName.substring(0, fileName.length() - BslModuleAddress.BSL_EXTENSION.length())
             : fileName;
         BslModuleAddress address = BslModuleAddress.ofPath(modulePath);
-        return MODULE.equals(baseName) && address != null && address.isFormModule() ? FORM_MODULE : baseName;
+        boolean formModule = address != null ? address.isFormModule() : BslModuleAddress.isBaseFormModule(modulePath);
+        return MODULE.equals(baseName) && formModule ? FORM_MODULE : baseName;
     }
 
     // ========== Helper methods ==========

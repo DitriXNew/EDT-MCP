@@ -41,6 +41,7 @@ public final class BslModuleAddress
     private static final String CONFIGURATION_DIRECTORY = "Configuration"; //$NON-NLS-1$
     private static final String FORM = "Form"; //$NON-NLS-1$
     private static final String FORMS_FEATURE = "forms"; //$NON-NLS-1$
+    private static final String BASE_FORM_FOLDER = "BaseForm"; //$NON-NLS-1$
     private static final String EXAMPLES = "e.g. 'CommonModule.Calc', 'Catalog.Products', " //$NON-NLS-1$
         + "'Catalog.Products.Form.ItemForm', 'Catalog.Products.Command.Fill' or 'Configuration'"; //$NON-NLS-1$
 
@@ -433,7 +434,7 @@ public final class BslModuleAddress
         String[] parts = trimmed.split("\\.", -1); //$NON-NLS-1$
         for (String part : parts)
         {
-            if (!PathSpelling.isNameSegment(part) || !part.equals(part.trim()))
+            if (!isName(part))
             {
                 throw Refusals.argument(malformedMessage(trimmed));
             }
@@ -443,9 +444,7 @@ public final class BslModuleAddress
             Kind trailing = Kind.ofToken(parts[parts.length - 1]);
             if (trailing != null && parts.length > 2)
             {
-                String owner = trimmed.substring(0, trimmed.lastIndexOf('.'));
-                throw Refusals.argument("'" + trimmed + "' ends with a module kind. The kind is a separate value: " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "pass fqn '" + owner + "' and moduleType '" + trailing.token() + "'."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                throw Refusals.argument(trailingKindMessage(trimmed, trailing));
             }
             throw Refusals.argument(malformedMessage(trimmed));
         }
@@ -469,6 +468,26 @@ public final class BslModuleAddress
             segments.add(parts[i + 1]);
         }
         return segments;
+    }
+
+    /** A Name as an address carries it: no separator, no dot, no surrounding blanks. */
+    private static boolean isName(String part)
+    {
+        return PathSpelling.isNameSegment(part) && part.equals(part.trim()) && part.indexOf('.') < 0;
+    }
+
+    /** An FQN with a kind appended: name the owner and the kinds it really has. */
+    private static String trailingKindMessage(String fqn, Kind trailing)
+    {
+        String owner = fqn.substring(0, fqn.lastIndexOf('.'));
+        List<Kind> kinds = kindsOf(ownerClass(canonicalSegments(owner)));
+        if (kinds.isEmpty())
+        {
+            return malformedMessage(fqn);
+        }
+        String head = "'" + fqn + "' ends with a module kind. The kind is a separate value: pass fqn '" + owner; //$NON-NLS-1$ //$NON-NLS-2$
+        return kinds.contains(trailing) ? head + "' and moduleType '" + trailing.token() + "'." //$NON-NLS-1$ //$NON-NLS-2$
+            : head + "' and its moduleType: " + tokens(kinds) + '.'; //$NON-NLS-1$
     }
 
     private static String malformedMessage(String fqn)
@@ -532,7 +551,7 @@ public final class BslModuleAddress
      *
      * @param path the path relative to the project ({@code src/...}) or to {@code src}; either separator
      * @return the address, or {@code null} for a file that is not a module of its owner's kinds or lies
-     *     outside the metadata tree
+     *     outside the metadata tree; an address returned is one {@link #parse} accepts
      */
     public static BslModuleAddress ofPath(String path)
     {
@@ -562,6 +581,30 @@ public final class BslModuleAddress
             ? new BslModuleAddress(segments, kind) : null;
     }
 
+    /**
+     * Whether a path is the module of an adopted form's base form, {@code <form folder>/BaseForm/Module.bsl}:
+     * a form module EDT keeps in an extension that no {@code fqn} + {@code moduleType} pair addresses.
+     *
+     * @param path the path relative to the project or to {@code src}; either separator
+     * @return whether it is a base form's module
+     */
+    public static boolean isBaseFormModule(String path)
+    {
+        if (path == null)
+        {
+            return false;
+        }
+        String normal = path.replace('\\', '/');
+        int file = normal.lastIndexOf('/');
+        int folder = file <= 0 ? -1 : normal.lastIndexOf('/', file - 1);
+        if (folder < 0 || !BASE_FORM_FOLDER.equals(normal.substring(folder + 1, file)))
+        {
+            return false;
+        }
+        BslModuleAddress form = ofPath(normal.substring(0, folder) + normal.substring(file));
+        return form != null && form.isFormModule();
+    }
+
     /** The owner segments of the folders above a module file, or {@code null} for no metadata folder. */
     private static List<String> ownerOfFolder(String[] parts, int start)
     {
@@ -571,7 +614,7 @@ public final class BslModuleAddress
             return CONFIGURATION_DIRECTORY.equals(parts[start]) ? List.of(ConfigurationRoot.FQN) : null;
         }
         String type = count % 2 == 1 ? MetadataTypeUtils.getTypeByDirectoryName(parts[start]) : null;
-        if (type == null)
+        if (type == null || !isName(parts[start + 1]))
         {
             return null;
         }
@@ -581,7 +624,7 @@ public final class BslModuleAddress
         for (int i = start + 2; i + 1 < parts.length - 1; i += 2)
         {
             MetadataTypeUtils.NestedKindInfo nested = MetadataTypeUtils.resolveNestedKind(parts[i]);
-            if (nested == null || !parts[i].equals(nested.getEnglish() + 's'))
+            if (nested == null || !parts[i].equals(nested.getEnglish() + 's') || !isName(parts[i + 1]))
             {
                 return null;
             }
