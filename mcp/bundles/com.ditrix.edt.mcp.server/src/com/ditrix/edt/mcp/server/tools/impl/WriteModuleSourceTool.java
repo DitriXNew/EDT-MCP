@@ -128,8 +128,10 @@ public class WriteModuleSourceTool implements IMcpTool
 
     private static final String PROJECT_NAME = "projectName"; //$NON-NLS-1$
     private static final String MODULE_PATH = "modulePath"; //$NON-NLS-1$
-    /** The module of the same project the methods named in {@code methodNames} are copied from (#978). */
+    /** The module the methods named in {@code methodNames} are copied from (#978). */
     private static final String FROM_MODULE_PATH = "fromModulePath"; //$NON-NLS-1$
+    /** The open project holding {@code fromModulePath}; absent means {@code projectName} (#1400). */
+    private static final String FROM_PROJECT_NAME = "fromProjectName"; //$NON-NLS-1$
     private static final String METHOD_NAMES = "methodNames"; //$NON-NLS-1$
     private static final String AWAIT_MARKERS = "awaitMarkers"; //$NON-NLS-1$
     private static final String SYNTAX_ERRORS = "syntaxErrors"; //$NON-NLS-1$
@@ -265,8 +267,10 @@ public class WriteModuleSourceTool implements IMcpTool
                 "searchReplace, text to add for append, or exactly one complete method for " + //$NON-NLS-1$
                 "a method-targeted mode. Required unless fromModulePath, deleteMethods, or deleteModule.") //$NON-NLS-1$
             .stringProperty(FROM_MODULE_PATH,
-                "Instead of source: copy the methodNames methods from this module of the same project " //$NON-NLS-1$
+                "Instead of source: copy the methodNames methods from this module of projectName or fromProjectName " //$NON-NLS-1$
                 + "(modes append (default), insertBefore, insertAfter, replace of a new module).") //$NON-NLS-1$
+            .stringProperty(FROM_PROJECT_NAME,
+                "Another open project to read fromModulePath from instead of projectName.") //$NON-NLS-1$
             .stringArrayProperty(METHOD_NAMES,
                 "Methods to copy (with fromModulePath) or delete (mode=deleteMethods), up to " //$NON-NLS-1$
                 + BslMethodTransfer.MAX_METHOD_NAMES + ".") //$NON-NLS-1$
@@ -668,8 +672,8 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return ToolResult.error(FROM_MODULE_PATH_2 + modulePath + "' is a file of project '" //$NON-NLS-1$
                 + (owner == null ? "?" : owner.getName()) + "', not of '" + project.getName() //$NON-NLS-1$ //$NON-NLS-2$
-                + "'. Nothing was written: methods are copied only between modules of one project; pass " //$NON-NLS-1$
-                + "a src/-relative fromModulePath of '" + project.getName() + "'.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+                + "'. Nothing was written. Pass a src/-relative fromModulePath of '" + project.getName() //$NON-NLS-1$
+                + "', and name another project with fromProjectName.").toJson(); //$NON-NLS-1$
         }
         return validateFileOwner(project, modulePath, parameter, owner);
     }
@@ -735,13 +739,39 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "' already exists. Nothing was written. Copy into it with mode=append, insertBefore or " //$NON-NLS-1$
                 + "insertAfter.").toJson(); //$NON-NLS-1$
         }
-        IFile source = BslModuleFiles.resolveModuleFile(project, from, FROM_MODULE_PATH);
-        String outside = outsideProjectError(project, source, from, FROM_MODULE_PATH);
+        IProject sourceProject = copySourceProject(req.fromProjectName, project);
+        IFile source = BslModuleFiles.resolveModuleFile(sourceProject, from, FROM_MODULE_PATH);
+        String outside = outsideProjectError(sourceProject, source, from, FROM_MODULE_PATH);
         if (outside != null)
         {
             return outside;
         }
         return readCopySource(req, target, from, source);
+    }
+
+    /**
+     * The project a copy reads {@code fromModulePath} from: the open project {@code fromProjectName} names
+     * (#1400), else the target's own. The one place that answers where a copy's source lives.
+     *
+     * @throws IllegalArgumentException the refusal of a missing or closed {@code fromProjectName}
+     */
+    static IProject copySourceProject(String fromProjectName, IProject target)
+    {
+        if (fromProjectName == null)
+        {
+            return target;
+        }
+        ProjectContext source = ProjectContext.of(fromProjectName);
+        if (!source.exists())
+        {
+            throw Refusals.argument(ProjectContext.notFoundMessage(fromProjectName) + " Nothing was written."); //$NON-NLS-1$
+        }
+        if (!source.isOpen())
+        {
+            throw Refusals.argument("Project is closed: " + fromProjectName //$NON-NLS-1$
+                + ". Open it in EDT before copying from it. Nothing was written."); //$NON-NLS-1$
+        }
+        return source.project();
     }
 
     private static String readCopySource(WriteRequest req, IFile target, String from, IFile source) throws Exception
@@ -772,7 +802,7 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return ToolResult.error(extracted.error).toJson();
         }
-        req.copy = new Copy(extracted.lines, extracted.methods, sourcePath, ContentHash.of(text));
+        req.copy = new Copy(extracted.lines, extracted.methods, sourcePath, ContentHash.of(text), req.fromProjectName);
         return null;
     }
 
@@ -817,6 +847,8 @@ public class WriteModuleSourceTool implements IMcpTool
         WriteStartGate startGate;
         /** The module the methods are copied from, or {@code null} (#978). */
         final String fromModulePath;
+        /** The project of {@link #fromModulePath} when it is not {@link #projectName}, or {@code null} (#1400). */
+        final String fromProjectName;
         /** The names sent in {@code methodNames}, trimmed (blank entries kept, to be refused), or {@code null}. */
         final List<String> methodNames;
         /** The copy (fromModulePath) of a validated request: the methods' lines, declared names and source token. */
@@ -828,6 +860,8 @@ public class WriteModuleSourceTool implements IMcpTool
             this.modulePath = JsonUtils.extractStringArgument(params, MODULE_PATH);
             String from = JsonUtils.extractStringArgument(params, FROM_MODULE_PATH);
             this.fromModulePath = from == null || from.isEmpty() ? null : from;
+            String fromProject = JsonUtils.extractStringArgument(params, FROM_PROJECT_NAME);
+            this.fromProjectName = fromProject == null || fromProject.isEmpty() ? null : fromProject;
             this.methodNames = trimmed(JsonArrayArguments.extractArrayArgument(params, METHOD_NAMES));
             this.objectName = JsonUtils.extractStringArgument(params, "objectName"); //$NON-NLS-1$
             this.moduleType = JsonUtils.extractStringArgument(params, "moduleType"); //$NON-NLS-1$
@@ -906,13 +940,17 @@ public class WriteModuleSourceTool implements IMcpTool
         final List<String> methods;
         final String fromModulePath;
         final String fromContentHash;
+        /** The source's project when it is not the target's, or {@code null} (#1400). */
+        final String fromProjectName;
 
-        Copy(List<String> lines, List<String> methods, String fromModulePath, String fromContentHash)
+        Copy(List<String> lines, List<String> methods, String fromModulePath, String fromContentHash,
+            String fromProjectName)
         {
             this.lines = lines;
             this.methods = methods;
             this.fromModulePath = fromModulePath;
             this.fromContentHash = fromContentHash;
+            this.fromProjectName = fromProjectName;
         }
     }
 
@@ -1965,7 +2003,8 @@ public class WriteModuleSourceTool implements IMcpTool
         MethodFacts facts = null;
         if (req.copy != null)
         {
-            facts = MethodFacts.copied(req.copy.methods, req.copy.fromModulePath, req.copy.fromContentHash);
+            facts = MethodFacts.copied(req.copy.methods, req.copy.fromModulePath, req.copy.fromContentHash)
+                .from(req.copy.fromProjectName);
         }
         else if (req.isDelete())
         {
@@ -1998,6 +2037,8 @@ public class WriteModuleSourceTool implements IMcpTool
         final String duplicateWarning;
         /** mode=replaceAll: the occurrences replaced and the other-case spellings left (#996), or {@code null}. */
         final BslWholeWordReplace.Result replaceAll;
+        /** A copy's source project when it is not the target's (#1400), or {@code null}. */
+        String fromProjectName;
 
         private MethodFacts(List<String> copiedMethods, String fromModulePath, String fromContentHash,
             List<String> deletedMethods, List<String> stillCalled, String duplicateWarning,
@@ -2039,7 +2080,14 @@ public class WriteModuleSourceTool implements IMcpTool
         MethodFacts withDuplicateWarning(String warning)
         {
             return new MethodFacts(copiedMethods, fromModulePath, fromContentHash, deletedMethods, stillCalled,
-                warning, replaceAll);
+                warning, replaceAll).from(fromProjectName);
+        }
+
+        /** These facts with the copy's source project, {@code null} for the target's own (#1400). */
+        MethodFacts from(String sourceProject)
+        {
+            this.fromProjectName = sourceProject;
+            return this;
         }
     }
 
@@ -2200,6 +2248,11 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return ToolResult.error("Invalid syntaxErrors '" + req.syntaxErrors //$NON-NLS-1$
                 + "'. Use new, all or none.").toJson(); //$NON-NLS-1$
+        }
+        if (req.fromProjectName != null && !req.isCopy())
+        {
+            return ToolResult.error("fromProjectName names the project fromModulePath is read from; pass it with " //$NON-NLS-1$
+                + "fromModulePath and methodNames, or drop it. Nothing was written.").toJson(); //$NON-NLS-1$
         }
         if (req.isDeleteModule())
         {
@@ -3115,8 +3168,12 @@ public class WriteModuleSourceTool implements IMcpTool
         if (facts != null && facts.copiedMethods != null)
         {
             fm.putList("copiedMethods", facts.copiedMethods) //$NON-NLS-1$
-                .put(FROM_MODULE_PATH, facts.fromModulePath)
-                .put("fromContentHash", facts.fromContentHash); //$NON-NLS-1$
+                .put(FROM_MODULE_PATH, facts.fromModulePath);
+            if (facts.fromProjectName != null)
+            {
+                fm.put(FROM_PROJECT_NAME, facts.fromProjectName);
+            }
+            fm.put("fromContentHash", facts.fromContentHash); //$NON-NLS-1$
         }
         if (facts != null && facts.deletedMethods != null)
         {
@@ -3207,8 +3264,9 @@ public class WriteModuleSourceTool implements IMcpTool
             : "File written successfully\n\n" + note; //$NON-NLS-1$
         if (facts != null && facts.copiedMethods != null)
         {
-            body += "\n\nTo finish a move, call mode=deleteMethods on fromModulePath with the same methodNames and " //$NON-NLS-1$
-                + "expectedHash=" + facts.fromContentHash + "."; //$NON-NLS-1$ //$NON-NLS-2$
+            body += "\n\nTo finish a move, call mode=deleteMethods on fromModulePath" //$NON-NLS-1$
+                + (facts.fromProjectName == null ? "" : " of projectName=" + facts.fromProjectName) //$NON-NLS-1$ //$NON-NLS-2$
+                + " with the same methodNames and expectedHash=" + facts.fromContentHash + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         // awaitMarkers=false keeps the body of a write without markers: the frontmatter flag alone says it.
         if (markers != null && !markers.isSkipped())

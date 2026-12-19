@@ -8277,7 +8277,10 @@
           "type": "string"
         },
         "fromModulePath": {
-          "description": "Instead of source: copy the methodNames methods from this module of the same project (modes append (default), insertBefore, insertAfter, replace of a new module).",
+          "description": "Instead of source: copy the methodNames methods from this module of projectName or fromProjectName (modes append (default), insertBefore, insertAfter, replace of a new module).",
+          "type": "string"
+        },
+        "fromProjectName": {
           "type": "string"
         },
         "methodName": {

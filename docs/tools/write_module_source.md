@@ -10,7 +10,8 @@ Create or edit BSL source, or remove a blank object/manager module. Returns the 
 | objectName | — | string | Object name 'Type.Name', e.g. 'Document.MyDoc'. Resolved with moduleType. Alternative to modulePath. |
 | moduleType | — | string (one of: ObjectModule, ManagerModule, FormModule, CommandModule, RecordSetModule, Module) | Module type for objectName resolution (default ObjectModule). |
 | source | — | string | BSL source to write: full file for replace, new fragment for searchReplace, text to add for append, or exactly one complete method for a method-targeted mode. Required unless fromModulePath, deleteMethods, or deleteModule. |
-| fromModulePath | — | string | Instead of source: copy the methodNames methods from this module of the same project (modes append (default), insertBefore, insertAfter, replace of a new module). |
+| fromModulePath | — | string | Instead of source: copy the methodNames methods from this module of projectName or fromProjectName (modes append (default), insertBefore, insertAfter, replace of a new module). |
+| fromProjectName | — | string | Another open project to read fromModulePath from instead of projectName. |
 | methodNames | — | array | Methods to copy (with fromModulePath) or delete (mode=deleteMethods), up to 100. |
 | oldSource | — | string | Fragment to find and replace; required for searchReplace (must match exactly once) and replaceAll (every whole-word occurrence). |
 | mode | — | string (one of: searchReplace, replace, append, replaceMethod, insertBefore, insertAfter, deleteMethods, replaceAll, deleteModule) | Write mode (default searchReplace). |
@@ -59,7 +60,8 @@ Passing both is rejected; passing neither is rejected. `moduleType` is meaningfu
 | `objectName` | XOR modulePath | `Type.Name`; see Bilingual. |
 | `moduleType` | with objectName | default `ObjectModule`. |
 | `source` | unless fromModulePath, deleteMethods or deleteModule | the BSL to write (max 500000 chars); exactly one complete method for a method-targeted mode. |
-| `fromModulePath` | to copy methods | `src/`-relative `.bsl` module of the same project; replaces `source`. |
+| `fromModulePath` | to copy methods | `src/`-relative `.bsl` module of the same project, or of `fromProjectName`; replaces `source`. |
+| `fromProjectName` | optional, with fromModulePath | another open project (an extension, the base configuration) the source module is read from; never written. |
 | `methodNames` | with fromModulePath or deleteMethods | array of up to 100 method names, each once. |
 | `oldSource` | mode=searchReplace or replaceAll | searchReplace: must match exactly once; replaceAll: every whole-word occurrence is replaced. |
 | `mode` | optional | `searchReplace` (default; `append` with fromModulePath), `replace`, `append`, `replaceMethod`, `insertBefore`, `insertAfter`, `deleteMethods`, `replaceAll`, `deleteModule`. |
@@ -147,8 +149,8 @@ The method parser recognizes `Procedure`/`Function` and `Процедура`/`Ф
 ## Moving methods between modules
 
 A move takes two calls; the method text never passes through you.
-1. Copy into the target: `modulePath` = target, `fromModulePath` = source (same project), `methodNames` = the methods. The default mode is `append`; `insertBefore`/`insertAfter` take an anchor `methodName` and the target's `expectedHash`; `replace` only creates a module that does not exist yet. The methods arrive in request order, one blank line apart, line for line as in the source (in the target's line delimiter, never character-normalized). The response carries `copiedMethods`, `fromModulePath`, `fromContentHash` (the source's token for the text copied) and the target's `contentHash`.
-2. Delete from the source: `modulePath` = source, `mode=deleteMethods`, the same `methodNames`, `expectedHash=<fromContentHash>`. If the source changed after the copy, the deletion is refused, so it removes exactly what was copied. The response carries `deletedMethods` and a `warning` when a deleted method is still called in the source (a text check of unqualified `Name(` calls outside comments and strings).
+1. Copy into the target: `modulePath` = target, `fromModulePath` = source (same project, or the open project `fromProjectName`), `methodNames` = the methods, e.g. `{projectName:'ExtB', modulePath:'Documents/D/ManagerModule.bsl', fromProjectName:'ExtA', fromModulePath:'Documents/D/ManagerModule.bsl', methodNames:['Print']}`. The default mode is `append`; `insertBefore`/`insertAfter` take an anchor `methodName` and the target's `expectedHash`; `replace` only creates a module that does not exist yet. The methods arrive in request order, one blank line apart, line for line as in the source (in the target's line delimiter, never character-normalized). The response carries `copiedMethods`, `fromModulePath` (+ `fromProjectName` when given), `fromContentHash` (the source's token for the text copied) and the target's `contentHash`.
+2. Delete from the source: `projectName` = its project, `modulePath` = source, `mode=deleteMethods`, the same `methodNames`, `expectedHash=<fromContentHash>`. If the source changed after the copy, the deletion is refused, so it removes exactly what was copied. The response carries `deletedMethods` and a `warning` when a deleted method is still called in the source (a text check of unqualified `Name(` calls outside comments and strings).
 
 Both calls are all-or-nothing and refuse, before writing: a name not found, declared more than once (preprocessor branches) or without its terminator; a name given twice; `source` together with `fromModulePath`; and, for a copy, the source module itself as the target, a name the target already declares (so a repeated copy is refused), a method inside or crossing an `#If` block (the copy would drop the condition) and a method with an interception annotation (`&Before`, `&After`, `&Around`, `&ChangeAndValidate`; it binds the method to its own module). Calls to the moved methods elsewhere are not rewritten: find them with `find_references`, qualify them (`NewModule.Method(`), then check `get_project_errors`.
 
