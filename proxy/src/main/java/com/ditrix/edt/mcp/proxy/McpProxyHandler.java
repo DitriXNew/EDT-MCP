@@ -672,7 +672,7 @@ public final class McpProxyHandler implements HttpHandler
                 }
                 try
                 {
-                    handleToolsList(exchange, rawBody, requestId);
+                    handleToolsList(exchange, rawBody, requestId, allowStructuredContent);
                 }
                 finally
                 {
@@ -832,8 +832,9 @@ public final class McpProxyHandler implements HttpHandler
     }
 
     /**
-     * Answers {@code initialize} itself: echoes the client's {@code protocolVersion} (falling
-     * back to the version the proxy speaks to its backends when absent), advertises
+     * Answers {@code initialize} itself: echoes the client's {@code protocolVersion} when it is one the
+     * proxy supports, and otherwise - an unknown or absent one - answers the version it speaks to its
+     * backends, as the plugin does ({@link #negotiatedProtocolVersion}); advertises
      * {@code capabilities: {"tools":{}}}, identifies as {@value #SERVER_NAME}, sends the plugin's
      * {@code instructions}, and issues a
      * fresh {@code Mcp-Session-Id} - unless the proxy's {@link SessionManager} is at its session
@@ -844,7 +845,7 @@ public final class McpProxyHandler implements HttpHandler
         throws IOException
     {
         String clientProtocolVersion = Json.str(Json.obj(requestJson, McpWire.KEY_PARAMS), McpWire.KEY_PROTOCOL_VERSION);
-        String protocolVersion = clientProtocolVersion != null ? clientProtocolVersion : Backend.PROTOCOL_VERSION;
+        String protocolVersion = negotiatedProtocolVersion(clientProtocolVersion);
 
         JsonObject capabilities = new JsonObject();
         capabilities.add(McpWire.KEY_TOOLS, new JsonObject());
@@ -871,6 +872,18 @@ public final class McpProxyHandler implements HttpHandler
         sendMcpResponse(exchange, 200, JsonRpc.result(result, requestId), sessionId);
     }
 
+    /**
+     * The version {@code initialize} answers: the client's when the proxy supports it, else the latest one.
+     *
+     * @param requested the client's {@code protocolVersion}, {@code null} when absent
+     * @return the version to answer
+     */
+    static String negotiatedProtocolVersion(String requested)
+    {
+        return requested != null && Backend.SUPPORTED_PROTOCOL_VERSIONS.contains(requested) ? requested
+            : Backend.PROTOCOL_VERSION;
+    }
+
     /** Answers {@code ping} itself with an empty result object, per the MCP basic utilities. */
     private void handlePing(HttpExchange exchange, Object requestId) throws IOException
     {
@@ -881,9 +894,12 @@ public final class McpProxyHandler implements HttpHandler
      * Serves {@code tools/list} from an eligible donor, preferring the machine project-list
      * contract and ascending ports. Authentication/transport failures try the next candidate,
      * then the cached descriptors. With no cache, authentication failures stay explicit; a
-     * proxy with no live backends exposes only its router tools.
+     * proxy with no live backends exposes only its router tools. A session that declined
+     * {@code structuredContent} gets the descriptors without their {@code outputSchema}
+     * ({@link #toolsListFor}).
      */
-    private void handleToolsList(HttpExchange exchange, String rawBody, Object requestId) throws IOException
+    private void handleToolsList(HttpExchange exchange, String rawBody, Object requestId,
+        boolean allowStructuredContent) throws IOException
     {
         String authenticationFailure = null;
         Integer unreachablePort = null;
@@ -930,7 +946,7 @@ public final class McpProxyHandler implements HttpHandler
             }
             String injected = RouterTools.injectIntoToolsList(raw);
             registry.cacheToolsListResponse(injected);
-            sendMcpResponse(exchange, 200, rewriteId(injected, requestId), null);
+            sendMcpResponse(exchange, 200, toolsListFor(rewriteId(injected, requestId), allowStructuredContent), null);
             return;
         }
         if (rescan)
@@ -940,7 +956,7 @@ public final class McpProxyHandler implements HttpHandler
         String cached = registry.cachedToolsListResponse();
         if (cached != null)
         {
-            sendMcpResponse(exchange, 200, rewriteId(cached, requestId), null);
+            sendMcpResponse(exchange, 200, toolsListFor(rewriteId(cached, requestId), allowStructuredContent), null);
             return;
         }
         // A discovery-time rejection removes the backend from the candidate list, but its
@@ -957,8 +973,42 @@ public final class McpProxyHandler implements HttpHandler
         String body = authenticationFailure != null ? JsonRpc.error(McpWire.ERROR_AUTHENTICATION, authenticationFailure, requestId)
             : unreachablePort != null ? JsonRpc.error(McpWire.ERROR_BACKEND_UNREACHABLE,
                 deadBackendMessage(unreachablePort, "", rescan) + ". Ask for tools/list again.", requestId) //$NON-NLS-1$
-                : minimalToolsListResponse(requestId);
+                : toolsListFor(minimalToolsListResponse(requestId), allowStructuredContent);
         sendMcpResponse(exchange, 200, body, null);
+    }
+
+    /**
+     * A {@code tools/list} answer for the calling session. A client that declined {@code structuredContent}
+     * gets no tool result carrying one ({@link #withoutStructuredContent}), so a tool that still declared an
+     * {@code outputSchema} would have its results rejected by a strict client; the plugin drops the schema for
+     * such a client too. The backend's answer and the cached one are left as they are.
+     *
+     * @param envelopeJson the {@code tools/list} JSON-RPC envelope
+     * @param allowStructuredContent whether the calling session accepts {@code structuredContent}
+     * @return the envelope, without each descriptor's {@code outputSchema} for a session that declined it
+     */
+    static String toolsListFor(String envelopeJson, boolean allowStructuredContent)
+    {
+        if (allowStructuredContent)
+        {
+            return envelopeJson;
+        }
+        JsonObject envelope = Json.parseObject(envelopeJson);
+        JsonObject result = envelope == null ? null : Json.obj(envelope, McpWire.KEY_RESULT);
+        JsonElement tools = result == null ? null : result.get(McpWire.KEY_TOOLS);
+        if (tools == null || !tools.isJsonArray())
+        {
+            return envelopeJson;
+        }
+        boolean dropped = false;
+        for (JsonElement tool : tools.getAsJsonArray())
+        {
+            if (tool.isJsonObject() && tool.getAsJsonObject().remove(McpWire.KEY_OUTPUT_SCHEMA) != null)
+            {
+                dropped = true;
+            }
+        }
+        return dropped ? Json.compact(envelope) : envelopeJson;
     }
 
     /**
