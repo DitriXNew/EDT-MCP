@@ -73,6 +73,19 @@ import com.google.gson.JsonParser;
  */
 public class CreateProjectToolTest
 {
+    @Test
+    public void testTheWireSchemaTellsProjectNameFromTheConfigurationName()
+    {
+        JsonObject properties = com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor.compact(
+            CreateProjectTool.NAME, JsonParser.parseString(new CreateProjectTool().getInputSchema()))
+            .getAsJsonObject().getAsJsonObject("properties"); //$NON-NLS-1$
+        assertEquals("The EDT project to create (default: name; extension: <baseProjectName>.<name>). " //$NON-NLS-1$
+            + "name is the Configuration's own Name inside it.", //$NON-NLS-1$
+            properties.getAsJsonObject("projectName").get("description").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(properties.getAsJsonObject("location").get("description").getAsString() //$NON-NLS-1$ //$NON-NLS-2$
+            .contains("<projectName>")); //$NON-NLS-1$
+    }
+
     @org.junit.ClassRule
     public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
 

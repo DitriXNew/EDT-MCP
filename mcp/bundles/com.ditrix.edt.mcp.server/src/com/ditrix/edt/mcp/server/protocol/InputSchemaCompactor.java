@@ -341,9 +341,12 @@ public final class InputSchemaCompactor
         // the Type.Name shape or that omission deliberately creates an empty import target.
         // normalizeYo has the same silent-rewrite default as create_metadata below: without its
         // prose a caller cannot know that a requested root Name may be stored differently.
+        // projectName beside the required name: only its prose says which is the EDT project and which
+        // the Configuration's Name, and what location's default folder is named after.
         keep.put("create_project", asSet("scriptVariant", //$NON-NLS-1$ //$NON-NLS-2$
             "keepMappingToExtendedConfigurationObjectsByIDs", //$NON-NLS-1$
-            "version", "baseProjectName", "externalObject", NORMALIZE_YO, McpKeys.LOCATION)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "version", "baseProjectName", "externalObject", NORMALIZE_YO, McpKeys.LOCATION, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            McpKeys.PROJECT_NAME));
         // baseProjectName is REQUIRED for a .cfe, optional for .epf/.erf and refused for a .cf - a
         // requirement conditional on the file extension, which the schema cannot state.
         keep.put("import_project_from_file", asSet("baseProjectName", McpKeys.LOCATION)); //$NON-NLS-1$ //$NON-NLS-2$

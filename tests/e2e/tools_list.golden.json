@@ -1648,6 +1648,7 @@
           "type": "string"
         },
         "projectName": {
+          "description": "The EDT project to create (default: name; extension: <baseProjectName>.<name>). name is the Configuration's own Name inside it.",
           "type": "string"
         },
         "purpose": {
