@@ -252,7 +252,7 @@ public class CancelJobTool implements IMcpTool
     private static String unknownJobError(String jobId)
     {
         return ToolResult.error("Unknown or expired jobId '" + jobId //$NON-NLS-1$
-            + "'. That run's outcome is unknown: if it writes, check the project's state before " //$NON-NLS-1$
+            + "'. The job it named may have changed the project: if it writes, check its state before " //$NON-NLS-1$
             + "starting it again. To run it again, use the tool that originally created it, then pass the new " //$NON-NLS-1$
             + "jobId to cancel_job.").toJson(); //$NON-NLS-1$
     }
