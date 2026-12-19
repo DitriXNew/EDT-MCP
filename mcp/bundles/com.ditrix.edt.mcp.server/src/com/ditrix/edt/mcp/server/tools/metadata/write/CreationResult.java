@@ -67,18 +67,7 @@ public final class CreationResult
 
     private static void addSynonymDetails(ToolResult result, SuccessInfo info)
     {
-        if (info.props.synonym != null && !info.props.synonym.isEmpty() && info.synonymLanguage != null)
-        {
-            result.put(KEY_SYNONYM, info.props.synonym).put(KEY_LANGUAGE, info.synonymLanguage);
-            if (info.localesMissing != null)
-            {
-                result.put(KEY_LOCALES_MISSING, info.localesMissing);
-            }
-            if (info.localeUnused)
-            {
-                result.put(KEY_LOCALE_UNUSED, true);
-            }
-        }
+        CreationSynonyms.addTo(result, info.synonyms, info.localesMissing, info.localeUnused);
     }
 
     /** A new common module has no Module.bsl yet; empty for any other kind. */

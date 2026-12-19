@@ -103,6 +103,27 @@ public final class CloneVerification
         }
     }
 
+    /** Verifies the exported models and copied bytes of a write that adds nothing to Configuration.mdo. */
+    public static String verifyCommittedResources(JsonObject response,
+        java.util.function.UnaryOperator<String> partial, Verification verification)
+    {
+        try
+        {
+            IBmModel model = verification.model();
+            if (model == null)
+            {
+                return partial.apply("the model became unavailable during export");
+            }
+            checkModels(model, response);
+            checkFiles(response, verification, null, null);
+            return null;
+        }
+        catch (Exception e)
+        {
+            return partial.apply(unwrapCauseMessage(e));
+        }
+    }
+
     private static boolean unchanged(IBmModel model, Map<String, String> cloneHashes)
     {
         for (Map.Entry<String, String> expected : cloneHashes.entrySet())

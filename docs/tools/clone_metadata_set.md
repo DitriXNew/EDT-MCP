@@ -7,23 +7,23 @@ Clone a set of metadata objects into another project with EDT's native copy, opt
 | --- | --- | --- | --- |
 | projectName | yes | string | Configuration or extension project of the source (an extension's own objects only) |
 | targetProjectName | yes | string | Another configuration or extension project to clone into |
-| fqns | yes | array | 1..100 top object FQNs (Catalog, Document, Report, DataProcessor, Constant, Enum, InformationRegister, ScheduledJob, non-global CommonModule, Role, CommonForm, ExchangePlan, CommonTemplate, CommonCommand, FunctionalOption, CommonPicture). Only the TYPE token may be Russian/English; Name is a programmatic identifier |
+| fqns | yes | array | 1..100 top object FQNs (Catalog, Document, Report, DataProcessor, Constant, Enum, InformationRegister, ScheduledJob, non-global CommonModule, Role, CommonForm, ExchangePlan, CommonTemplate, CommonCommand, FunctionalOption, CommonPicture), or only owned templates Type.Owner.Template.Name. Only the TYPE tokens may be Russian/English; Name is a programmatic identifier |
 | fromPrefix | — | string | Name prefix in the source, for example Old_; only with toPrefix |
 | toPrefix | — | string | New prefix replacing fromPrefix; only with fromPrefix |
 | confirm | — | boolean | Default false: preview only. True requires expectedHash from the same preview |
 | expectedHash | — | string | contentHash from preview; required with confirm=true |
 
 ## Guide
-Clone a set of top objects (Catalog, Document, Report, DataProcessor, Constant, Enum, InformationRegister, ScheduledJob, non-global CommonModule, Role, CommonForm, ExchangePlan, CommonTemplate, CommonCommand, FunctionalOption, CommonPicture) from one configuration or extension project into ANOTHER one, in one operation, optionally swapping a name prefix (for example `Old_` to `New_`). It replaces export to XML, an external prefix-replacing script and import. Call it once WITHOUT `confirm` to preview the plan, then again with `confirm=true` and `expectedHash`. For one object, or a clone inside one project, use `clone_metadata_object`.
+Clone a set of top objects (Catalog, Document, Report, DataProcessor, Constant, Enum, InformationRegister, ScheduledJob, non-global CommonModule, Role, CommonForm, ExchangePlan, CommonTemplate, CommonCommand, FunctionalOption, CommonPicture) from one configuration or extension project into ANOTHER one, in one operation, optionally swapping a name prefix (for example `Old_` to `New_`). Call it once WITHOUT `confirm` to preview the plan, then again with `confirm=true` and `expectedHash`. For one object, or a clone inside one project, use `clone_metadata_object`.
 
 ## Why not clone_metadata_object per object
 
-EDT's native paste copies one object at a time and keeps a link between two copied objects pointing at the source (or at a same-named object that does not exist yet), and two objects that reference each other cannot be cloned one by one at all. This tool copies every member with EDT's copier, then retargets the links between the members to their clones and checks that no link or string still points at the source. Only the extension's own objects of a source extension are cloned; adopted objects, external-objects projects, global common modules and nested members are refused.
+EDT's native paste copies one object at a time and keeps a link between two copied objects pointing at the source (or at a same-named object that does not exist yet), and two objects that reference each other cannot be cloned one by one at all. This tool copies every member with EDT's copier, then retargets the links between the members to their clones and checks that no link or string still points at the source. Only the extension's own objects of a source extension are cloned; adopted objects, external-objects projects, global common modules and nested members other than owned templates are refused.
 
 ## Parameters
 
 - **projectName**, **targetProjectName** (required): the source and a DIFFERENT destination project.
-- **fqns** (required): 1..100 top object FQNs. The TYPE token may be Russian or English; the name is the programmatic identifier, not a synonym. List candidates with `get_metadata_objects`.
+- **fqns** (required): 1..100 top object FQNs, or only owned templates (below). The TYPE token may be Russian or English; the name is the programmatic identifier, not a synonym. List candidates with `get_metadata_objects`.
 - **fromPrefix**, **toPrefix**: both or neither. Without them the objects keep their names (a plain set clone).
 - **confirm**, **expectedHash**: preview and apply; `expectedHash` is the preview's `contentHash`.
 
@@ -41,7 +41,7 @@ A token is a run of letters, digits and underscores. EVERY token that starts wit
 
 It is the same replacement an external script does, so it also renames a method, a variable or an attribute of a BORROWED object that merely carries the prefix. A token inside a longer word is not touched. A name without the prefix keeps its name.
 
-NOT rewritten: synonyms, titles and tooltips (a clone keeps the synonyms of its source exactly, even where EDT's own paste would derive a new one from the new name), spreadsheet templates (`.mxlx`), data composition schemas (`.dcs`, which are refused for a clone into another project anyway), help pages (`.html`), binary files, the command interface (`.cmi`). The picture file of a CommonPicture (any of gif, bmp, png, jpg, jpeg, zip, svg) is copied through the model and its bytes are verified against the source after the export, like any other copied file.
+NOT rewritten: synonyms, titles and tooltips (a clone keeps the synonyms of its source exactly, even where EDT's own paste would derive a new one from the new name), spreadsheet templates (`.mxlx`), data composition schemas (`.dcs`: a Report's or DataProcessor's own schema is copied unchecked; a DCS CommonTemplate member is refused), help pages (`.html`), binary files, the command interface (`.cmi`). The picture file of a CommonPicture (any of gif, bmp, png, jpg, jpeg, zip, svg) is copied through the model and its bytes are verified against the source after the export, like any other copied file.
 
 ## The preview
 
@@ -61,16 +61,21 @@ The preview writes and reserves nothing. The hash covers the members, the destin
 2. For an extension destination, FIRST adopt the base objects the set references with `adopt_metadata_object`, THEN clone the set. In a configuration, create the missing ones first.
 3. Preview, read `unmatchedPrefixedNames`, confirm.
 
+## Owned templates
+
+`fqns` may instead hold only owned templates, `Type.Owner.Template.Name` (or `Макет`), without prefixes. Each is added under its name to the same owner in the destination (in an extension, adopt the owner first); its content is copied byte for byte and verified after export. Refused: an adopted template (its replaced content cannot be carried), a data composition schema, a missing owner, a name the owner or its base already has.
+
 Other refusals, all before any write: a new name that is taken in the destination or its base (or is a session parameter for a functional option), two members that would get the same name, two form attributes, commands or items (all items of a form share one scope) that would get the same name (compared without case), a BSL module that is not valid UTF-8, a vendor-supported destination, an invalid prefix, more than 100 objects.
 
 ## Apply, result and recovery
 
-The apply is one BM transaction on the destination; files (modules, templates) are written inside it and are not rolled back with it. The result has `action:"cloned"`, `objects[]`, `resources[]` (each `verified` after export; a rewritten module has `rewritten:true` and its hash is that of the rewritten text) and `persisted:true` only after the export barrier, file checks and the `Configuration.mdo` registration check. The markers of the written objects are reported like for other metadata writers (`markersIncomplete`, `markerCount`, `markers`): errors there usually mean an entry of `unmatchedPrefixedNames`.
+The apply is one BM transaction on the destination; files (modules, templates) are written inside it; a rollback removes what this call created. The result has `action:"cloned"`, `objects[]`, `resources[]` (each `verified` after export; a rewritten module has `rewritten:true` and its hash is that of the rewritten text) and `persisted:true` only after the export barrier, file checks and the `Configuration.mdo` registration check. The markers of the written objects are reported like for other metadata writers (`markersIncomplete`, `markerCount`, `markers`): errors there usually mean an entry of `unmatchedPrefixedNames`.
 
-A failure carries `fqns` and one flag (also when the export is not confirmed in time: then the error text is the barrier's and `resources[]` lists the expected files):
+A failure carries one flag (also when the export is not confirmed in time: then the error text is the barrier's and `resources[]` lists the expected files):
 
-- `mutationCommitted:true`: the model change is in, export or verification failed. Run `resync_to_disk`, or remove the set with `delete_metadata` on each FQN.
-- `mutationOutcomeUnknown:true`: BM may have rolled back but files may remain; `writtenFiles` lists them. Inspect `get_metadata_objects` and the project files, remove stray folders, and do NOT repeat `confirm`.
+- `mutationCommitted:true` with `fqns`: the model change is in, export or verification failed. Run `resync_to_disk`, or remove the set with `delete_metadata` on each FQN.
+- `rolledBack:true`: BM rolled back and no object was created (no `fqns`); `removedFiles` were deleted. `remainingFiles` are files of this call that could not be removed (this also sets `mutationOutcomeUnknown`): delete exactly those (a folder only when empty). `keptFolders` hold content this call did not write: leave them.
+- `mutationOutcomeUnknown:true` alone, with `fqns`: `writtenFiles` may remain. Inspect `get_metadata_objects` and the project files, and do NOT repeat `confirm`.
 
 Incoming relations of the sources (subsystems, other roles, exchange plans) stay in the source project: look them up with `find_references` and add the clones with `modify_metadata`. Run `get_project_errors` on the destination afterwards.
 

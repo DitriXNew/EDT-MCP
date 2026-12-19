@@ -23,6 +23,7 @@ import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneProjects;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetPlan;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetProjects;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetValidation;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneTemplateSet;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneVerification;
 import com.ditrix.edt.mcp.server.utils.CloneCallEvidence;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
@@ -76,8 +77,9 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
             .stringProperty(TARGET_PROJECT_NAME, "Another configuration or extension project to clone into", true)
             .stringArrayProperty(FQNS, "1.." + MAX_OBJECTS + " top object FQNs (Catalog, Document, Report, "
                 + "DataProcessor, Constant, Enum, InformationRegister, ScheduledJob, non-global CommonModule, Role, "
-                + "CommonForm, ExchangePlan, CommonTemplate, CommonCommand, FunctionalOption, CommonPicture). Only "
-                + "the TYPE token may be Russian/English; Name is a programmatic identifier", true)
+                + "CommonForm, ExchangePlan, CommonTemplate, CommonCommand, FunctionalOption, CommonPicture), or only "
+                + "owned templates Type.Owner.Template.Name. Only the TYPE tokens may be Russian/English; Name is a "
+                + "programmatic identifier", true)
             .stringProperty(FROM_PREFIX, "Name prefix in the source, for example Old_; only with toPrefix")
             .stringProperty(TO_PREFIX, "New prefix replacing fromPrefix; only with fromPrefix")
             .booleanProperty(CONFIRM, "Default false: preview only. True requires expectedHash from the same preview")
@@ -188,6 +190,10 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
             return result;
         }
         String warning = resultString(response, "warning");
+        if (response.has(CloneTemplateSet.TEMPLATE_OWNERS))
+        {
+            return verifiedTemplates(response, warning, drainEstablished);
+        }
         Map<String, String> hashes = new LinkedHashMap<>();
         response.getAsJsonObject("cloneModelHashes").entrySet()
             .forEach(entry -> hashes.put(entry.getKey(), entry.getValue().getAsString()));
@@ -207,6 +213,23 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
         }
         response.remove("cloneModelHashes");
         response.remove("configurationFile");
+        response.addProperty("persisted", true);
+        return GsonProvider.toJson(response);
+    }
+
+    private String verifiedTemplates(JsonObject response, String warning, boolean drainEstablished)
+    {
+        List<String> fqns = new ArrayList<>();
+        response.getAsJsonArray("objects").forEach(entry -> fqns.add(entry.getAsJsonObject().get("fqn").getAsString()));
+        String failure = drainEstablished ? CloneVerification.verifyCommittedResources(response,
+            reason -> CloneProblems.partialSet(fqns, reason, warning, true).toJson(),
+            cloneVerification(resultString(response, TARGET_PROJECT_NAME)))
+            : CloneProblems.partialSet(fqns, "export completion is unobservable", warning, true).toJson();
+        if (failure != null)
+        {
+            return failure;
+        }
+        response.remove(CloneTemplateSet.TEMPLATE_OWNERS);
         response.addProperty("persisted", true);
         return GsonProvider.toJson(response);
     }

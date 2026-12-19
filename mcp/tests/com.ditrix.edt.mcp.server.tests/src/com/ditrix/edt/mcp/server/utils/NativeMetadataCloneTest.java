@@ -82,6 +82,203 @@ public class NativeMetadataCloneTest
         assertEquals("Unattached containment must not be added to the export roots", 4, copier.attachedTopFqns().size());
     }
 
+    private static final String SOURCE_SHEET =
+        "Report.\u041e\u0442\u0447\u0435\u0442.Form.\u0424\u043e\u0440\u043c\u0430\u041e\u0442\u0447\u0435\u0442\u0430"
+            + ".Form.Attributes.\u0420\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442.ExtInfo.SpreadsheetData";
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static NativeMetadataClone proxyCopier(com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator generator)
+    {
+        Injector services = mock(Injector.class);
+        when(services.getInstance(any(Class.class))).thenAnswer(call -> mock((Class)call.getArgument(0)));
+        when(services.getInstance(com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator.class)).thenReturn(generator);
+        IBmModel model = mock(IBmModel.class, RETURNS_DEEP_STUBS);
+        when(model.getEngine().getId()).thenReturn("ExtB");
+        return new NativeMetadataClone(services, mock(IBmTransaction.class), model, null,
+            MdClassFactory.eINSTANCE.createReport(), null);
+    }
+
+    private static org.eclipse.emf.ecore.EObject plainProxy(org.eclipse.emf.common.util.URI uri)
+    {
+        var proxy = (org.eclipse.emf.ecore.InternalEObject)org.eclipse.emf.ecore.EcoreFactory.eINSTANCE.createEObject();
+        proxy.eSetProxyURI(uri);
+        return proxy;
+    }
+
+    /**
+     * #1395: EDT's form loader points a SpreadsheetDocument attribute's spreadsheetData at its own content with a
+     * plain EObject proxy, which EDT's copier keeps verbatim; the copy must name its own content instead.
+     */
+    @Test
+    public void aSpreadsheetDataProxyNamesTheCopysOwnContent()
+    {
+        var generator = mock(com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator.class);
+        var sourceInfo = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var targetInfo = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var feature = com._1c.g5.v8.dt.form.model.FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA;
+        String targetSheet = SOURCE_SHEET.replace("Report.\u041e\u0442\u0447\u0435\u0442.",
+            "Report.\u041a\u043e\u043f\u0438\u044f.");
+        when(generator.generateExternalPropertyFqn(sourceInfo, feature)).thenReturn(SOURCE_SHEET);
+        when(generator.generateExternalPropertyFqn(targetInfo, feature)).thenReturn(targetSheet);
+        var copier = proxyCopier(generator);
+        copier.namespaceOf = object -> "ExtA";
+
+        var copied = copier.createProxy(null, sourceInfo,
+            plainProxy(com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("ExtA", SOURCE_SHEET)), null,
+            targetInfo, feature, new CopyContext());
+
+        assertTrue(copied.eIsProxy());
+        assertEquals(com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("ExtB", targetSheet),
+            ((org.eclipse.emf.ecore.InternalEObject)copied).eProxyURI());
+    }
+
+    /** Only the owner's own content is remapped: a proxy to anything else keeps the address EDT gave it. */
+    @Test
+    public void aProxyToAnotherAddressKeepsTheAddressEdtGaveIt()
+    {
+        var generator = mock(com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator.class);
+        var sourceInfo = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var targetInfo = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var feature = com._1c.g5.v8.dt.form.model.FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA;
+        when(generator.generateExternalPropertyFqn(sourceInfo, feature)).thenReturn(SOURCE_SHEET);
+        when(generator.generateExternalPropertyFqn(targetInfo, feature)).thenReturn("Report.Copy.Other");
+        var copier = proxyCopier(generator);
+        copier.namespaceOf = object -> "ExtA";
+        var elsewhere = com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("ExtA", "CommonTemplate.Shared");
+
+        var copied = copier.createProxy(null, sourceInfo, plainProxy(elsewhere), null, targetInfo, feature,
+            new CopyContext());
+
+        assertEquals(elsewhere, ((org.eclipse.emf.ecore.InternalEObject)copied).eProxyURI());
+    }
+
+    /** #1395: the folders a write creates are recorded before it runs, outermost first, so a rollback removes them. */
+    @Test
+    public void theFoldersAWriteCreatesAreRecordedOutermostFirst()
+    {
+        IFolder existing = mock(IFolder.class);
+        when(existing.exists()).thenReturn(true);
+        IFolder report = mock(IFolder.class);
+        when(report.getParent()).thenReturn(existing);
+        when(report.getProjectRelativePath()).thenReturn(new Path("src/Reports/\u041a\u043e\u043f\u0438\u044f"));
+        IFolder templates = mock(IFolder.class);
+        when(templates.getParent()).thenReturn(report);
+        when(templates.getProjectRelativePath()).thenReturn(
+            new Path("src/Reports/\u041a\u043e\u043f\u0438\u044f/Templates"));
+        IFile target = mock(IFile.class);
+        when(target.getParent()).thenReturn(templates);
+        when(target.getProjectRelativePath()).thenReturn(
+            new Path("src/Reports/\u041a\u043e\u043f\u0438\u044f/Templates/Template.mxlx"));
+        IFile source = mock(IFile.class);
+
+        var copier = setCopier(MdClassFactory.eINSTANCE.createReport(), "\u041a\u043e\u043f\u0438\u044f",
+            PrefixRename.NONE);
+        copier.copyResource(source, target);
+
+        assertEquals(List.of("src/Reports/\u041a\u043e\u043f\u0438\u044f",
+            "src/Reports/\u041a\u043e\u043f\u0438\u044f/Templates"), copier.createdFolders());
+        assertEquals(List.of("src/Reports/\u041a\u043e\u043f\u0438\u044f/Templates/Template.mxlx"),
+            copier.writtenFiles());
+    }
+
+    /** The same external-property FQN in another namespace (e.g. the base configuration) is not the source's own. */
+    @Test
+    public void aProxyWithTheSameAddressInAnotherNamespaceKeepsItsAddress()
+    {
+        var generator = mock(com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator.class);
+        var sourceInfo = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var targetInfo = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createSpreadsheetDocumentExtInfo();
+        var feature = com._1c.g5.v8.dt.form.model.FormPackage.Literals.SPREADSHEET_DOCUMENT_EXT_INFO__SPREADSHEET_DATA;
+        when(generator.generateExternalPropertyFqn(sourceInfo, feature)).thenReturn(SOURCE_SHEET);
+        when(generator.generateExternalPropertyFqn(targetInfo, feature)).thenReturn("Report.Copy.Sheet");
+        var copier = proxyCopier(generator);
+        copier.namespaceOf = object -> "ExtA";
+        var base = com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("Base", SOURCE_SHEET);
+
+        var copied = copier.createProxy(null, sourceInfo, plainProxy(base), null, targetInfo, feature,
+            new CopyContext());
+
+        assertEquals(base, ((org.eclipse.emf.ecore.InternalEObject)copied).eProxyURI());
+    }
+
+    /** #1396: the .xsd files that appear beside a WSDL during its copy are recorded; ones there before are not. */
+    @Test
+    public void theSchemasThatAppearDuringAWsdlCopyAreRecordedButNotOnesThatExisted() throws Exception
+    {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("clone-xsd");
+        try
+        {
+            String folder = "src/WebServices/\u041a\u043e\u043f\u0438\u044f/Ext"; //$NON-NLS-1$
+            IFolder target = schemaFolder(folder, dir);
+            java.nio.file.Files.writeString(dir.resolve("shared.xsd"), "old");
+            var copier = setCopier(MdClassFactory.eINSTANCE.createReport(), "\u041a\u043e\u043f\u0438\u044f",
+                PrefixRename.NONE);
+            var before = NativeMetadataClone.schemaNames(target);
+
+            java.nio.file.Files.writeString(dir.resolve("types.xsd"), "new");
+            java.nio.file.Files.writeString(dir.resolve("readme.txt"), "not a schema");
+            copier.recordNewSchemas(target, before, true);
+            copier.recordNewSchemas(target, before, true);
+
+            assertEquals(List.of(folder + "/types.xsd"), copier.writtenFiles());
+            assertTrue(copier.uncertainWrites().isEmpty());
+        }
+        finally
+        {
+            deleteTree(dir);
+        }
+    }
+
+    /** #1396: a folder that cannot be listed after the copy is an uncertain write and stops a clone still running. */
+    @Test
+    public void aSchemaFolderThatCannotBeListedAfterTheCopyIsAnUncertainWrite() throws Exception
+    {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("clone-xsd");
+        try
+        {
+            String folder = "src/WebServices/Copy/Ext"; //$NON-NLS-1$
+            IFolder target = schemaFolder(folder, dir);
+            var before = NativeMetadataClone.schemaNames(target);
+            when(target.getLocation()).thenReturn(null);
+            var copier = setCopier(MdClassFactory.eINSTANCE.createReport(), "Copy", PrefixRename.NONE);
+
+            assertThrows(IllegalStateException.class, () -> copier.recordNewSchemas(target, before, true));
+            copier.recordNewSchemas(target, before, false);
+
+            assertEquals(List.of(folder + "/*.xsd", folder + "/*.xsd"), copier.uncertainWrites());
+            assertTrue(copier.writtenFiles().isEmpty());
+        }
+        finally
+        {
+            deleteTree(dir);
+        }
+    }
+
+    private static IFolder schemaFolder(String folder, java.nio.file.Path dir)
+    {
+        IFolder target = mock(IFolder.class);
+        when(target.getLocation()).thenReturn(new Path(dir.toString()));
+        when(target.getProjectRelativePath()).thenReturn(new Path(folder));
+        when(target.getFile(any(org.eclipse.core.runtime.IPath.class))).thenAnswer(call -> {
+            IFile file = mock(IFile.class);
+            when(file.getProjectRelativePath()).thenReturn(
+                new Path(folder).append((org.eclipse.core.runtime.IPath)call.getArgument(0)));
+            return file;
+        });
+        return target;
+    }
+
+    private static void deleteTree(java.nio.file.Path dir) throws java.io.IOException
+    {
+        try (var entries = java.nio.file.Files.walk(dir))
+        {
+            for (var entry : entries.sorted(java.util.Comparator.reverseOrder()).toList())
+            {
+                java.nio.file.Files.deleteIfExists(entry);
+            }
+        }
+    }
+
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void exchangePlanCopyPreservesTheInitializedThisNode()
@@ -254,6 +451,58 @@ public class NativeMetadataCloneTest
             new PrefixRename("set_", "tests_"));
         assertThrows(IllegalStateException.class, () -> copier.copyResource(mock(IFile.class), target));
         assertTrue(copier.writtenFiles().isEmpty());
+    }
+
+    /** A file on disk the workspace has not registered is refused too, so a rollback can never remove it. */
+    @Test
+    public void aTargetOnlyOnDiskIsRefusedAndNeverRecorded() throws Exception
+    {
+        java.nio.file.Path stray = java.nio.file.Files.createTempFile("clone-stray", ".mxlx");
+        try
+        {
+            IFile target = mock(IFile.class);
+            when(target.exists()).thenReturn(false);
+            when(target.getLocation()).thenReturn(new Path(stray.toString()));
+            when(target.getProjectRelativePath()).thenReturn(new Path("src/Catalogs/C/Templates/T/Template.mxlx"));
+            var copier = setCopier(MdClassFactory.eINSTANCE.createReport(), "Copy", PrefixRename.NONE);
+
+            assertThrows(IllegalStateException.class, () -> copier.copyResource(mock(IFile.class), target));
+            assertTrue(copier.writtenFiles().isEmpty());
+            assertTrue(copier.createdFolders().isEmpty());
+        }
+        finally
+        {
+            java.nio.file.Files.deleteIfExists(stray);
+        }
+    }
+
+    /** A folder on disk the workspace has not seen is not recorded as created, so a rollback never removes it. */
+    @Test
+    public void aFolderOnlyOnDiskIsNotRecordedAsCreated() throws Exception
+    {
+        java.nio.file.Path onDisk = java.nio.file.Files.createTempDirectory("clone-folder");
+        try
+        {
+            IFolder unseen = mock(IFolder.class);
+            when(unseen.exists()).thenReturn(false);
+            when(unseen.getLocation()).thenReturn(new Path(onDisk.toString()));
+            when(unseen.getProjectRelativePath()).thenReturn(new Path("src/Reports/Copy"));
+            IFolder templates = mock(IFolder.class);
+            when(templates.getParent()).thenReturn(unseen);
+            when(templates.getProjectRelativePath()).thenReturn(new Path("src/Reports/Copy/Templates"));
+            IFile target = mock(IFile.class);
+            when(target.getParent()).thenReturn(templates);
+            when(target.getProjectRelativePath()).thenReturn(new Path("src/Reports/Copy/Templates/Template.mxlx"));
+
+            var copier = setCopier(MdClassFactory.eINSTANCE.createReport(), "Copy", PrefixRename.NONE);
+            copier.copyResource(mock(IFile.class), target);
+
+            assertEquals(List.of("src/Reports/Copy/Templates"), copier.createdFolders());
+        }
+        finally
+        {
+            java.nio.file.Files.deleteIfExists(onDisk);
+        }
     }
 
     /** Review 1 point 2: one CopyContext serves every owner of a copy, and its registry is scoped by EClass. */

@@ -11,6 +11,7 @@ import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetRewrites;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetProblems;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetPlan;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetValidation;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneTemplateSet;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneProblems;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -183,6 +184,29 @@ public class CloneMetadataSetToolTest
             true, "Доп_", true, "ИИ_", false, null));
         assertNull(CloneSetValidation.requestError("Source", "Target", List.of("Catalog.A"),
             false, null, false, null, true, "abc"));
+    }
+
+    @Test
+    public void ownedTemplatesAreAcceptedInEitherLanguageButOnlyAsTheWholeSetAndWithoutPrefixes()
+    {
+        assertTrue(CloneTemplateSet.address("Report.R.Template.T"));
+        assertTrue(CloneTemplateSet.address("Обработка.Печать.Макет.ПФ_MXL_Счет"));
+        assertTrue(CloneTemplateSet.address("Документ.Заказ.Template.Печать"));
+        assertFalse(CloneTemplateSet.address("CommonTemplate.T"));
+        assertFalse(CloneTemplateSet.address("Report.R.Form.T"));
+        assertFalse(CloneTemplateSet.address("Report.R.Template."));
+        assertFalse(CloneTemplateSet.address("Report.R.Template.T.Extra"));
+
+        assertNull(CloneSetValidation.requestError("Source", "Target",
+            List.of("DataProcessor.P.Template.T", "Обработка.Печать.Макет.ПФ"), false, null, false, null, false,
+            null));
+        String mixed = CloneSetValidation.requestError("Source", "Target",
+            List.of("Catalog.A", "DataProcessor.P.Template.T"), false, null, false, null, false, null);
+        assertTrue(mixed, mixed.contains("two calls"));
+        String renamed = CloneSetValidation.requestError("Source", "Target", List.of("DataProcessor.P.Template.T"),
+            true, "Old_", true, "New_", false, null);
+        assertTrue(renamed, renamed.contains("keeps its name"));
+        assertTrue(refusal(params("fqns", "[\"Catalog.A.Attribute.T\"]")).contains("Catalog.Name"));
     }
 
     @Test

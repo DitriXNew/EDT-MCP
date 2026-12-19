@@ -154,8 +154,9 @@ public class MutationBoundaryRatchetTest
             "Build/export evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/CleanProjectTool.java", new MarkerOwner(12, //$NON-NLS-1$
             "Clean/restart outcome evidence (MODEL I7/I9), independent of catch phase.")), //$NON-NLS-1$
-        Map.entry("tools/metadata/clone/CloneProblems.java", new MarkerOwner(2, //$NON-NLS-1$
-            "Clone transaction and external-file evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/metadata/clone/CloneProblems.java", new MarkerOwner(3, //$NON-NLS-1$
+            "Clone transaction and external-file evidence, and a rollback that left files it could not remove; " //$NON-NLS-1$
+            + "independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/CreateProjectTool.java", new MarkerOwner(3, //$NON-NLS-1$
             "Import/restart evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/metadata/write/FormBatchDelete.java", new MarkerOwner(1, //$NON-NLS-1$

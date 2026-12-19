@@ -37,11 +37,20 @@ public final class BslMethodTransfer
      * masked preamble line: several pragmas may share one line ({@code &AtServer &Before("Base")}).
      */
     static final Pattern INTERCEPTION_ANNOTATION = Pattern.compile(
-        "&\\s*(?:Before|After|Around|ChangeAndValidate" //$NON-NLS-1$
-            + "|\u041F\u0435\u0440\u0435\u0434|\u041F\u043E\u0441\u043B\u0435|\u0412\u043C\u0435\u0441\u0442\u043E" //$NON-NLS-1$
-            + "|\u0418\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u0435\u0418\u041A\u043E\u043D\u0442\u0440\u043E\u043B\u044C)" //$NON-NLS-1$
+        "&\\s*(?:(?<Before>Before|\u041F\u0435\u0440\u0435\u0434)|(?<After>After|\u041F\u043E\u0441\u043B\u0435)" //$NON-NLS-1$
+            + "|(?<Around>Around|\u0412\u043C\u0435\u0441\u0442\u043E)" //$NON-NLS-1$
+            + "|(?<ChangeAndValidate>ChangeAndValidate" //$NON-NLS-1$
+            + "|\u0418\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u0435\u0418\u041A\u043E\u043D\u0442\u0440\u043E\u043B\u044C))" //$NON-NLS-1$
             + "(?![\\p{L}\\p{N}_])", //$NON-NLS-1$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    /** The interception kinds, named as the groups of {@link #INTERCEPTION_ANNOTATION}. */
+    private static final String AROUND = "Around"; //$NON-NLS-1$
+    private static final String CHANGE_AND_VALIDATE = "ChangeAndValidate"; //$NON-NLS-1$
+    private static final List<String> INTERCEPTION_KINDS = List.of("Before", "After", AROUND, CHANGE_AND_VALIDATE); //$NON-NLS-1$ //$NON-NLS-2$
+
+    /** The string argument right after an interception keyword: the intercepted method of the extended module. */
+    private static final Pattern INTERCEPTED_METHOD = Pattern.compile("\\G\\s*\\(\\s*\"([^\"]*)\""); //$NON-NLS-1$
 
     private BslMethodTransfer()
     {
@@ -131,14 +140,18 @@ public final class BslMethodTransfer
      * Refused, naming the method: a module this scanner cannot address; a name declared nowhere, more than
      * once (preprocessor branches) or without its terminator; a method inside or crossing an
      * {@code #If}/{@code #Если} block (the copy would drop the condition); a method carrying an interception
-     * annotation (it binds the method to its own module).
+     * annotation, unless {@code interceptionVeto} is {@code null} (it binds the method to a method of the extended
+     * module).
      *
      * @param sourceLines the source module's lines
      * @param names the validated names (see {@link #validateNames})
      * @param sourceLabel the source module, for the messages
+     * @param interceptionVeto why this copy may not carry an interception method, or {@code null} when it may: the
+     *     same module of another extension of the same configuration (#1400)
      * @return the copied lines and the declared names, or the refusal
      */
-    public static Result extract(List<String> sourceLines, List<String> names, String sourceLabel)
+    public static Result extract(List<String> sourceLines, List<String> names, String sourceLabel,
+        String interceptionVeto)
     {
         String unaddressable = unaddressableModule(sourceLines, "fromModulePath '" + sourceLabel + "'"); //$NON-NLS-1$ //$NON-NLS-2$
         if (unaddressable != null)
@@ -151,10 +164,17 @@ public final class BslMethodTransfer
         {
             return Result.refused(lookup.error);
         }
-        return extractConditionalSections(sourceLines, sourceLabel, lookup);
+        return extractConditionalSections(sourceLines, sourceLabel, lookup, interceptionVeto);
     }
 
-    private static Result extractConditionalSections(List<String> sourceLines, String sourceLabel, Lookup lookup)
+    /** {@link #extract(List, List, String, String)} of a copy within one project. */
+    public static Result extract(List<String> sourceLines, List<String> names, String sourceLabel)
+    {
+        return extract(sourceLines, names, sourceLabel, "the copy stays in one project"); //$NON-NLS-1$
+    }
+
+    private static Result extractConditionalSections(List<String> sourceLines, String sourceLabel, Lookup lookup,
+        String interceptionVeto)
     {
         int[] conditionals = BslSyntaxChecker.openConditionalLines(sourceLines);
         // Read on the MASKED lines: a keyword inside a pragma's string argument or a trailing comment is no pragma.
@@ -169,13 +189,16 @@ public final class BslMethodTransfer
                     + "): copying it would drop the condition. Nothing was written. Copy it with " //$NON-NLS-1$
                     + "read_method_source and source, keeping the #If lines."); //$NON-NLS-1$
             }
-            for (int line = span.startLine; line < span.declarationLine; line++)
+            for (int line = span.startLine; line < span.declarationLine && interceptionVeto != null; line++)
             {
                 if (INTERCEPTION_ANNOTATION.matcher(masked.get(line)).find())
                 {
                     return Result.refused(METHOD + span.name + "' in '" + sourceLabel //$NON-NLS-1$
                         + "' carries an interception annotation (" + sourceLines.get(line).trim() //$NON-NLS-1$
-                        + ") that binds it to its own module, so it is not copied. Nothing was written."); //$NON-NLS-1$
+                        + ") that binds it to a method of the extended module, so it is copied only into the same " //$NON-NLS-1$
+                        + "module of another extension of the same configuration (projectName = that extension, " //$NON-NLS-1$
+                        + "modulePath = this module, fromProjectName = this project), and here " + interceptionVeto //$NON-NLS-1$
+                        + ". Nothing was written."); //$NON-NLS-1$
                 }
             }
         }
@@ -227,6 +250,113 @@ public final class BslMethodTransfer
         return "cannot copy " + quotedList(taken) + ": the target module already declares " //$NON-NLS-1$ //$NON-NLS-2$
             + (taken.size() == 1 ? "it" : "them") + ". Nothing was written. A repeated copy is refused this way; " //$NON-NLS-1$ //$NON-NLS-2$
             + "to finish a move, delete the methods from the source with mode=deleteMethods."; //$NON-NLS-1$
+    }
+
+    /**
+     * Refuses a copy whose method intercepts a base method the target already intercepts in a way EDT's extension
+     * check reports as an error: the same kind twice, or {@code &Around} together with {@code &After} or
+     * {@code &Before}. Kinds compare across spellings, the intercepted names ignoring case.
+     *
+     * @param targetLines the target module's lines (empty for a module that does not exist yet)
+     * @param copiedLines the copied methods' lines
+     * @return the refusal, or {@code null}
+     */
+    public static String interceptionConflict(List<String> targetLines, List<String> copiedLines)
+    {
+        List<Interception> existing = interceptions(targetLines);
+        List<Interception> incoming = interceptions(copiedLines);
+        for (int i = 0; i < incoming.size(); i++)
+        {
+            Interception copied = incoming.get(i);
+            String conflict = conflict(copied, existing, "the target module already intercepts '"); //$NON-NLS-1$
+            if (conflict == null)
+            {
+                // Two copied methods clash with each other just as with the target's own.
+                conflict = conflict(copied, incoming.subList(0, i), "this copy also intercepts '"); //$NON-NLS-1$
+            }
+            if (conflict != null)
+            {
+                return conflict;
+            }
+        }
+        return null;
+    }
+
+    private static String conflict(Interception copied, List<Interception> others, String where)
+    {
+        for (Interception other : others)
+        {
+            String clash = other.intercepted.equalsIgnoreCase(copied.intercepted) ? clash(copied.kind, other.kind) : null;
+            if (clash != null)
+            {
+                return "cannot copy '" + copied.method + "' (&" + copied.kind + "): " + where + copied.intercepted //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + "' with &" + other.kind + " in method '" + other.method + "', and " + clash //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + " is a platform error. Nothing was written."; //$NON-NLS-1$
+            }
+        }
+        return null;
+    }
+
+    /** Why two interceptions of one base method cannot share a module, or {@code null} when they can. */
+    private static String clash(String kind, String otherKind)
+    {
+        if (kind.equals(otherKind))
+        {
+            return "a second interceptor of the same kind"; //$NON-NLS-1$
+        }
+        boolean withAround = AROUND.equals(kind) || AROUND.equals(otherKind);
+        boolean withAfterOrBefore = !CHANGE_AND_VALIDATE.equals(kind) && !CHANGE_AND_VALIDATE.equals(otherKind);
+        return withAround && withAfterOrBefore ? "&Around together with &After or &Before" : null; //$NON-NLS-1$
+    }
+
+    /** One interception annotation: its English kind, the intercepted method and the intercepting one. */
+    private static final class Interception
+    {
+        final String kind;
+        final String intercepted;
+        final String method;
+
+        Interception(String kind, String intercepted, String method)
+        {
+            this.kind = kind;
+            this.intercepted = intercepted;
+            this.method = method;
+        }
+    }
+
+    /** The interception annotations in the method preambles of {@code lines}, read outside comments and strings. */
+    private static List<Interception> interceptions(List<String> lines)
+    {
+        List<Interception> found = new ArrayList<>();
+        List<String> masked = BslSyntaxChecker.maskLiteralsAndComments(lines);
+        for (BslModuleUtils.MethodSpan span : BslModuleUtils.findMethodSpansViaText(lines))
+        {
+            for (int line = span.startLine; line < span.declarationLine; line++)
+            {
+                Matcher annotation = INTERCEPTION_ANNOTATION.matcher(masked.get(line));
+                while (annotation.find())
+                {
+                    Matcher argument = INTERCEPTED_METHOD.matcher(lines.get(line));
+                    if (argument.find(annotation.end()))
+                    {
+                        found.add(new Interception(kindOf(annotation), argument.group(1).trim(), span.name));
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    private static String kindOf(Matcher annotation)
+    {
+        for (String kind : INTERCEPTION_KINDS)
+        {
+            if (annotation.group(kind) != null)
+            {
+                return kind;
+            }
+        }
+        throw new IllegalStateException(annotation.group());
     }
 
     /**

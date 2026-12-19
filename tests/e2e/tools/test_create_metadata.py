@@ -3325,6 +3325,83 @@ def test_create_reports_the_locales_still_missing_a_translation():
 
 
 @e2e_test(tool="create_metadata", kind="write-metadata")
+def test_create_writes_a_synonym_entry_per_language_1401():
+    # Issue #1401: two synonym entries in two languages kept only the last one at creation, while
+    # modify_metadata applies both. Both must land, and the answer must not pretend one language.
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Language.Z1401Fr"}),
+              "add a second language to the configuration")
+    wait_for_project_ready()
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": "Language.Z1401Fr",
+                                       "properties": [{"name": "languageCode", "value": "fr"}]}),
+              "give the second language its code")
+    wait_for_project_ready()
+
+    r = call("create_metadata", {
+        "projectName": PROJECT,
+        "fqn": "Catalog.Catalog.Template.Z1401Tpl",
+        "properties": [{"name": "templateType", "value": "SpreadsheetDocument"},
+                       {"name": "synonym", "value": "Z1401 Invoice", "language": "en"},
+                       {"name": "synonym", "value": "Z1401 Facture", "language": "fr"}],
+    })
+    assert_ok(r, "create a template with a synonym in each declared language")
+    assert "language" not in r.structured and "synonym" not in r.structured, \
+        "two languages were written: one synonym/language pair would misdescribe the other: %r" % (r.structured,)
+    assert r.structured.get("localesMissing") == [], \
+        "every language in use got its synonym: %r" % (r.structured,)
+    assert r.structured.get("localeUnusedInConfiguration") is True, \
+        "'fr' is declared but unused by the configuration, so the write is flagged: %r" % (r.structured,)
+    poll_diff_contains("<value>Z1401 Invoice</value>", ctx="the 'en' synonym is in the owner .mdo")
+    poll_diff_contains("<value>Z1401 Facture</value>", ctx="the 'fr' synonym is in the owner .mdo too")
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_create_keeps_the_last_synonym_of_a_repeated_language_1401():
+    # The same language twice (in two spellings of its code) keeps the last entry, as modify_metadata does.
+    r = call("create_metadata", {
+        "projectName": PROJECT,
+        "fqn": "Catalog.Z1401Twice",
+        "properties": [{"name": "synonym", "value": "Z1401 First", "language": "en"},
+                       {"name": "synonym", "value": "Z1401 Second", "language": "EN"}],
+    })
+    assert_ok(r, "create with the same language twice")
+    assert r.structured.get("language") == "en" and r.structured.get("synonym") == "Z1401 Second", \
+        "the last entry of the language wins and is echoed: %r" % (r.structured,)
+    poll_diff_contains("<value>Z1401 Second</value>", ctx="the last synonym is on disk")
+    mdo = read_disk("src/Catalogs/Z1401Twice/Z1401Twice.mdo")
+    assert "Z1401 First" not in mdo, "the replaced synonym must not be stored: %s" % mdo[:600]
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_create_refuses_every_synonym_when_one_language_is_undeclared_1401():
+    # One undeclared code among several refuses the whole call before anything is written - the
+    # declared entry is not created alone either.
+    r = call("create_metadata", {
+        "projectName": PROJECT,
+        "fqn": "Catalog.Z1401Undeclared",
+        "properties": [{"name": "synonym", "value": "Goods", "language": "en"},
+                       {"name": "synonym", "value": "Marchandises", "language": "fr_CA"}],
+    })
+    e = assert_error(r, "an undeclared code among several synonyms must be refused")
+    assert_error_quality(e, names=["fr_CA"], suggests=["en"],
+                         ctx="the error names the bad code and lists the declared ones")
+    assert_no_diff("a refused create must not create the object with its declared synonym alone")
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_create_form_member_refuses_a_second_title_1401():
+    # Only one title reaches the form writers; a second one used to be dropped silently.
+    r = call("create_metadata", {
+        "projectName": PROJECT,
+        "fqn": "Catalog.Catalog.Form.ItemForm.Decoration.Z1401Deco",
+        "properties": [{"name": "title", "value": "Label", "language": "en"},
+                       {"name": "title", "value": "Other", "language": "en"}],
+    })
+    e = assert_error(r, "a second title must be refused, not dropped")
+    assert_error_quality(e, names=["title"], suggests=["modify_metadata"], ctx="the refusal says how to add languages")
+    assert_no_diff("a refused form-member create must not change the project")
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
 def test_create_form_member_rejects_a_title_in_an_undeclared_locale():
     # The same guard on the OTHER localized create path (a form element's title).
     r = call("create_metadata", {

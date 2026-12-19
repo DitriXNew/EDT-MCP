@@ -29,6 +29,11 @@ final class CloneSetExecution
     static String run(Setup s, String projectName, String targetName, Request request,
         CloneCallEvidence evidence)
     {
+        if (CloneTemplateSet.address(request.fqns().get(0)))
+        {
+            // The request check allows owned templates only as the whole set.
+            return CloneTemplateSet.run(s, projectName, targetName, request, evidence);
+        }
         MetadataCloneEditors.requireClean(s.source());
         MetadataCloneEditors.requireClean(s.target());
         Preview preview;

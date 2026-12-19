@@ -379,6 +379,91 @@ public class BslMethodTransferTest
         assertNull(BslMethodTransfer.extract(source, List.of("P"), SOURCE).error); //$NON-NLS-1$
     }
 
+    /** #1400: into the same module of another extension an interception method is copied, in both spellings. */
+    @Test
+    public void anInterceptionIsCopiedWhenTheCallerAllowsIt()
+    {
+        List<String> source = lines("&НаСервере &После(\"Печать\")", "Процедура Расш_Печать()", "КонецПроцедуры", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "", "&ChangeAndValidate(\"Post\")", "Procedure ExtA_Post()", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        BslMethodTransfer.Result result = BslMethodTransfer.extract(source, List.of("Расш_Печать", "ExtA_Post"), SOURCE, //$NON-NLS-1$ //$NON-NLS-2$
+            (String) null);
+        assertNull(result.error);
+        assertEquals(source, result.lines);
+        String refused = BslMethodTransfer.extract(source, List.of("ExtA_Post"), SOURCE).error; //$NON-NLS-1$
+        assertTrue(refused, refused.contains("copied only into the same module of another extension of the same " //$NON-NLS-1$
+            + "configuration")); //$NON-NLS-1$
+        assertTrue(refused, refused.contains("and here the copy stays in one project. Nothing was written.")); //$NON-NLS-1$
+        String vetoed = BslMethodTransfer.extract(source, List.of("ExtA_Post"), SOURCE, "project 'X' is not a configuration extension").error; //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(vetoed, vetoed.contains("and here project 'X' is not a configuration extension. Nothing was written.")); //$NON-NLS-1$
+    }
+
+    /** #1400: two copied methods of one request that clash with each other are refused as with the target's own. */
+    @Test
+    public void copiedInterceptorsThatClashWithEachOtherAreRefused()
+    {
+        String sameKind = BslMethodTransfer.interceptionConflict(Collections.emptyList(), lines("&After(\"Print\")", //$NON-NLS-1$
+            "Procedure A_Print()", "EndProcedure", "", "&После(\"print\")", "Процедура Б_Печать()", "КонецПроцедуры")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertEquals("cannot copy 'Б_Печать' (&After): this copy also intercepts 'print' with &After in method 'A_Print', " //$NON-NLS-1$
+            + "and a second interceptor of the same kind is a platform error. Nothing was written.", sameKind); //$NON-NLS-1$
+        String around = BslMethodTransfer.interceptionConflict(Collections.emptyList(), lines("&Around(\"Run\")", //$NON-NLS-1$
+            "Procedure A_Run()", "EndProcedure", "", "&Before(\"Run\")", "Procedure B_Run()", "EndProcedure")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertTrue(around, around.contains("this copy also intercepts 'Run' with &Around in method 'A_Run'")); //$NON-NLS-1$
+        assertNull(BslMethodTransfer.interceptionConflict(Collections.emptyList(), lines("&Before(\"Run\")", //$NON-NLS-1$
+            "Procedure A_Run()", "EndProcedure", "", "&After(\"Run\")", "Procedure B_Run()", "EndProcedure"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+    }
+
+    /**
+     * The grammar lets an annotation's argument sit on the next line; the shared pragma rule refuses such a
+     * module for a copy and a deletion, so the method is never separated from its interception annotation.
+     */
+    @Test
+    public void anAnnotationWhoseArgumentContinuesOnTheNextLineIsRefused()
+    {
+        for (List<String> source : List.of(
+            lines("&After(", "\"Print\")", "Procedure ExtA_Print()", "EndProcedure"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            lines("&После", "(\"Печать\")", "Процедура Расш_Печать()", "КонецПроцедуры"))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            String name = source.get(2).split("[ (]")[1]; //$NON-NLS-1$
+            String copy = BslMethodTransfer.extract(source, List.of(name), SOURCE, (String) null).error;
+            assertTrue(source + ": " + copy, copy != null && copy.contains("has a pragma this scanner cannot delimit at line 1")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(BslMethodTransfer.remove(source, List.of(name)).failed());
+        }
+        assertNull(BslMethodTransfer.extract(lines("&After(\"Print\")", "Procedure ExtA_Print()", "EndProcedure"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            List.of("ExtA_Print"), SOURCE, (String) null).error); //$NON-NLS-1$
+    }
+
+    /**
+     * #1400: what EDT's extension check reports for one base method is refused - the same kind twice (across
+     * spellings and case), &Around with &After or &Before; another allowed kind, another base method or an
+     * annotation inside a comment is no conflict.
+     */
+    @Test
+    public void aConflictingInterceptorOfTheSameBaseMethodIsRefused()
+    {
+        List<String> target = lines("&AtServer &After(\"Print\")", "Procedure ExtB_Print()", "EndProcedure", "", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "// &Around(\"Post\")", "Procedure Other()", "EndProcedure", "", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "&Вместо(\"Run\")", "Procedure ExtB_Run()", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String error = BslMethodTransfer.interceptionConflict(target,
+            lines("&После( \"print\" )", "Процедура Расш_Печать()", "КонецПроцедуры")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("cannot copy 'Расш_Печать' (&After): the target module already intercepts 'print' with &After in " //$NON-NLS-1$
+            + "method 'ExtB_Print', and a second interceptor of the same kind is a platform error. Nothing was written.", //$NON-NLS-1$
+            error);
+        String around = BslMethodTransfer.interceptionConflict(target,
+            lines("&Before(\"run\")", "Procedure ExtA_Run()", "EndProcedure")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(around, around.contains("with &Around in method 'ExtB_Run', and &Around together with &After or " //$NON-NLS-1$
+            + "&Before is a platform error")); //$NON-NLS-1$
+        assertNull(BslMethodTransfer.interceptionConflict(target,
+            lines("&ChangeAndValidate(\"Run\")", "Procedure ExtA_Run()", "EndProcedure"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(BslMethodTransfer.interceptionConflict(target,
+            lines("&Before(\"Print\")", "Procedure ExtA_Print()", "EndProcedure"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(BslMethodTransfer.interceptionConflict(target,
+            lines("&After(\"Post\")", "Procedure ExtA_Post()", "EndProcedure"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(BslMethodTransfer.interceptionConflict(target,
+            lines("&Вместо(\"Post\")", "Procedure ExtA_Post()", "EndProcedure"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(BslMethodTransfer.interceptionConflict(Collections.emptyList(),
+            lines("&After(\"Print\")", "Procedure ExtA_Print()", "EndProcedure"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
     @Test
     public void deletionRefusesAMissingOrAmbiguousNameAndKeepsTheModule()
     {

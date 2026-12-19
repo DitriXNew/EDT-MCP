@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.utils;
 import static com.ditrix.edt.mcp.server.utils.FormModelNames.*;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.BiFunction;
 
@@ -85,8 +86,7 @@ public final class FormObjectWriter
      * @param tx the active BM write transaction
      * @param owner the owner metadata object, re-fetched inside {@code tx}
      * @param formName the programmatic Name of the new form (already validated)
-     * @param synonymLanguage the resolved synonym language CODE, or {@code null} when no synonym
-     * @param synonym the synonym text, or {@code null}
+     * @param synonyms the synonym texts keyed by resolved language CODE, or {@code null} when none
      * @param comment the comment text to set on the MD-form, or {@code null}
      * @param setAsDefault when {@code true}, registers the form as the owner's default object form
      * @param mdFactory the MD model-object factory (creates the BasicForm)
@@ -110,25 +110,25 @@ public final class FormObjectWriter
      * @return the content form's own top-object FQN (serialized to {@code Form.form}), for force-export
      */
     public static String createForm(IBmTransaction tx, MdObject owner, String formName, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
-        String synonymLanguage, String synonym, String comment, boolean setAsDefault,
+        Map<String, String> synonyms, String comment, boolean setAsDefault,
         IModelObjectFactory mdFactory, IModelObjectFactory formFactory,
         ITopObjectFqnGenerator fqnGenerator, Version version, boolean russianAutoNames,
         boolean generateContent, String ownerEnglishType, List<String> objectFields)
     {
-        return createForm(tx, owner, formName, synonymLanguage, synonym, comment, setAsDefault,
+        return createForm(tx, owner, formName, synonyms, comment, setAsDefault,
             mdFactory, formFactory, fqnGenerator, version, russianAutoNames, generateContent,
             ownerEnglishType, objectFields, FormType.OBJECT, null);
     }
 
     /** Creates content through the wizard generator while retaining the shared BM attachment/export path. */
     public static String createForm(IBmTransaction tx, MdObject owner, String formName,
-        String synonymLanguage, String synonym, String comment, boolean setAsDefault,
+        Map<String, String> synonyms, String comment, boolean setAsDefault,
         IModelObjectFactory mdFactory, IModelObjectFactory formFactory, ITopObjectFqnGenerator fqnGenerator,
         Version version, boolean russianAutoNames, boolean generateContent, String ownerEnglishType,
         List<String> objectFields, FormType formType,
         BiFunction<MdObject, BasicForm, EObject> generator)
     {
-        BasicForm mdForm = createMdForm(owner, formName, synonymLanguage, synonym, comment, mdFactory, version);
+        BasicForm mdForm = createMdForm(owner, formName, synonyms, comment, mdFactory, version);
 
         List<String> resolvedFields = resolveAndValidateFields(owner, ownerEnglishType, objectFields,
             russianAutoNames, generateContent);
@@ -182,13 +182,13 @@ public final class FormObjectWriter
         return contentFqn;
     }
 
-    private static void nameForm(BasicForm mdForm, String formName, String synonymLanguage, String synonym, String comment)
+    private static void nameForm(BasicForm mdForm, String formName, Map<String, String> synonyms, String comment)
     {
         mdForm.setName(formName);
         mdForm.setUuid(UUID.randomUUID());
-        if (synonym != null && !synonym.isEmpty() && synonymLanguage != null)
+        if (synonyms != null)
         {
-            mdForm.getSynonym().put(synonymLanguage, synonym);
+            synonyms.forEach(mdForm.getSynonym()::put);
         }
         if (comment != null && !comment.isEmpty())
         {
@@ -196,8 +196,8 @@ public final class FormObjectWriter
         }
     }
 
-    private static BasicForm createMdForm(MdObject owner, String formName, String synonymLanguage,
-        String synonym, String comment, IModelObjectFactory mdFactory, Version version)
+    private static BasicForm createMdForm(MdObject owner, String formName, Map<String, String> synonyms,
+        String comment, IModelObjectFactory mdFactory, Version version)
     {
         EStructuralFeature formsFeature = owner.eClass().getEStructuralFeature(KEY_FORMS);
         if (formsFeature == null || !(formsFeature.getEType() instanceof EClass))
@@ -217,7 +217,7 @@ public final class FormObjectWriter
         {
             throw new IllegalStateException("Factory returned null for form type: " + mdFormEClass.getName()); //$NON-NLS-1$
         }
-        nameForm(mdForm, formName, synonymLanguage, synonym, comment);
+        nameForm(mdForm, formName, synonyms, comment);
         return mdForm;
     }
 
