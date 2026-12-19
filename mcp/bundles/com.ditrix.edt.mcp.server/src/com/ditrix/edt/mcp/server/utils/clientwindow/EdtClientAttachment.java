@@ -33,6 +33,12 @@ import com.e1c.g5.dt.applications.IApplicationAttributeRepository;
 /** Resolves and attaches the local or remote debug target before starting a client. */
 final class EdtClientAttachment
 {
+    /** The resolved runtime installation, infobase and component manager the debug target is built from. */
+    record AttachRuntime(IResolvableRuntimeInstallation installation, InfobaseReference infobase,
+        IRuntimeComponentManager components)
+    {
+    }
+
     private EdtClientAttachment() { }
 
     private static final String DEBUG = "com._1c.g5.v8.dt.debug.core.ATTR_";
@@ -50,8 +56,7 @@ final class EdtClientAttachment
         }
     }
 
-    static void attach(ILaunchConfiguration config, ILaunch launch, IApplication application,
-        IResolvableRuntimeInstallation resolvable, InfobaseReference infobase, IRuntimeComponentManager components,
+    static void attach(ILaunchConfiguration config, ILaunch launch, IApplication application, AttachRuntime runtime,
         RuntimeExecutionArguments arguments, URL preparedUrl) throws Exception
     {
         Object service = EdtAccess.applications().getRuntimeDebugClientTargetManager();
@@ -60,9 +65,9 @@ final class EdtClientAttachment
             throw new IllegalStateException("EDT debug target manager is unavailable; enable the 1C debugger and retry.");
         }
         String location = config.getAttribute(DEBUG + "USE_LOCAL_DEBUG_SERVER", "AUTO");
-        IRuntimeDebugClientTarget target = useLocal(preparedUrl, location, infobase)
-            ? local(targets, config, launch, application, resolvable, infobase)
-            : remote(targets, config, launch, resolvable, infobase, components, preparedUrl, location);
+        IRuntimeDebugClientTarget target = useLocal(preparedUrl, location, runtime.infobase())
+            ? local(targets, config, launch, application, runtime.installation(), runtime.infobase())
+            : remote(targets, config, launch, runtime, preparedUrl, location);
         if (target == null) { throw new IllegalStateException("EDT did not create an attach debug session; inspect the EDT debug-server configuration."); }
         launch.addDebugTarget(target);
         arguments.setDebugServerUrl(new URL(target.getDebugServerUrl()));
@@ -85,10 +90,10 @@ final class EdtClientAttachment
     }
 
     private static IRuntimeDebugClientTarget remote(IRuntimeDebugClientTargetManager targets,
-        ILaunchConfiguration config, ILaunch launch, IResolvableRuntimeInstallation resolvable,
-        InfobaseReference infobase, IRuntimeComponentManager components, URL preparedUrl, String location)
+        ILaunchConfiguration config, ILaunch launch, AttachRuntime runtime, URL preparedUrl, String location)
         throws Exception
     {
+        InfobaseReference infobase = runtime.infobase();
         String preparedAlias = launch.getAttribute(LaunchConfigUtils.ATTR_DEBUG_INFOBASE_ALIAS);
         String alias = config.getAttribute(LaunchConfigUtils.ATTR_DEBUG_INFOBASE_ALIAS,
             preparedAlias != null ? preparedAlias : InfobaseReferences.getAlias(infobase));
@@ -96,8 +101,8 @@ final class EdtClientAttachment
             : config.getAttribute(LaunchConfigUtils.ATTR_DEBUG_SERVER_URL, (String)null);
         if (preparedUrl == null && !"REMOTE".equals(location))
         {
-            RuntimeInstallation thickInstallation = resolvable.resolve(List.of(IRuntimeComponentTypes.THICK_CLIENT), infobase.getAppArch());
-            var executor = components.resolveExecutor(ILaunchableRuntimeComponent.class, IThickClientLauncher.class,
+            RuntimeInstallation thickInstallation = runtime.installation().resolve(List.of(IRuntimeComponentTypes.THICK_CLIENT), infobase.getAppArch());
+            var executor = runtime.components().resolveExecutor(ILaunchableRuntimeComponent.class, IThickClientLauncher.class,
                 thickInstallation, IRuntimeComponentTypes.THICK_CLIENT);
             if (!(executor.getExecutor() instanceof IDesignerSessionThickClientLauncher designer))
             {

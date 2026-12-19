@@ -208,7 +208,8 @@ final class NamedClientLaunch
         AtomicBoolean handedOver = new AtomicBoolean();
         ClientWindowLaunch.Execution execution = ClientLaunchDispatch.startClientWindow(operation, () ->
             ClientWindowLaunch.start(config, options.windowRequest(), LaunchRequest.eclipseLaunchMode(options.mode()),
-                options.updateBeforeLaunch(), options.policy(), options.portPolicy(), options.prepared(),
+                new ClientWindowLaunch.InfobasePreparation(options.updateBeforeLaunch(), options.policy(),
+                    options.portPolicy(), options.prepared()),
                 windowConfig -> ClientLaunchDispatch.performLaunch(windowConfig, options.updateBeforeLaunch(),
                     attach ? null : options.policy(), attach ? null : options.portPolicy(),
                     LaunchRequest.eclipseLaunchMode(options.mode()), () -> handedOver.set(true))));

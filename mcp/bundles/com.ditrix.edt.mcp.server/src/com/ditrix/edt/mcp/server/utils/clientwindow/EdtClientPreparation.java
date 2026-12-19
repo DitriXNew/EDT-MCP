@@ -84,7 +84,8 @@ final class EdtClientPreparation
         if (ILaunchManager.DEBUG_MODE.equals(launch.getLaunchMode()))
         {
             Object preparedUrl = context.getProperty("debugUrl").orElse(null);
-            EdtClientAttachment.attach(config, launch, application, runtime.installation(), infobase, components, arguments,
+            EdtClientAttachment.attach(config, launch, application,
+                new EdtClientAttachment.AttachRuntime(runtime.installation(), infobase, components), arguments,
                 preparedUrl instanceof URL url ? url : null);
         }
         var encoding = PlatformServicesSupport.resolve(IProcessEncodingProvider.class);

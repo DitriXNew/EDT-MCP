@@ -342,6 +342,16 @@ public final class ComparisonNodeRenderer
         }
     }
 
+    /**
+     * How far the rendered document reaches: child levels to descend and maximum rows per table.
+     *
+     * @param depth child levels to descend (clamped to at least 1 by {@link Request})
+     * @param limit maximum rows per table (clamped to at least 1 by {@link Request})
+     */
+    public record Bounds(int depth, int limit)
+    {
+    }
+
     /** Everything about the CALL that the rendered document reports back to the caller. */
     public static final class Request
     {
@@ -367,22 +377,21 @@ public final class ComparisonNodeRenderer
          * @param address how the caller addressed the node
          * @param side the addressed side
          * @param status the node's own comparison status (may be {@code null} when unknown)
-         * @param depth child levels to descend
-         * @param limit maximum rows per table
+         * @param bounds child levels to descend and maximum rows per table
          * @param language language code for the form snapshot (may be {@code null})
          * @param coverage whether the RUN compared content everywhere; {@code null} is read as
          *     {@link ContentCoverage#COMPARED}, which is what a whole-configuration run always is
          */
         public Request(String comparisonId, String address, ComparisonSide side,
-            ComparisonNodeStatus status, int depth, int limit, String language,
+            ComparisonNodeStatus status, Bounds bounds, String language,
             ContentCoverage coverage)
         {
             this.comparisonId = comparisonId == null ? "" : comparisonId; //$NON-NLS-1$
             this.address = address == null ? "" : address; //$NON-NLS-1$
             this.side = side == null ? ComparisonSide.MAIN : side;
             this.status = status;
-            this.depth = Math.max(1, depth);
-            this.limit = Math.max(1, limit);
+            this.depth = Math.max(1, bounds.depth());
+            this.limit = Math.max(1, bounds.limit());
             this.language = language;
             this.coverage = coverage == null ? ContentCoverage.COMPARED : coverage;
         }
