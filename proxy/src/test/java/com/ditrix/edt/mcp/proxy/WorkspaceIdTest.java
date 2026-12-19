@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.proxy;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -35,6 +36,10 @@ public class WorkspaceIdTest
         { "\\\\host\\share\\WS", "ws~e7be" },
         { "\\\\?\\C:\\WS", "ws~953a" },
         { "C:", "workspace~826c" },
+        // whitespace is part of a folder name, never trimmed; only a trailing separator is
+        { "/tmp/ws", "ws~b011" },
+        { "/tmp/ws ", "ws ~2842" },
+        { "/tmp/ws /", "ws ~2842" },
         // a rootless string is never a Windows location: kept as spelled
         { "ws", "ws~50a6" },
         // a root has no last segment
@@ -73,9 +78,19 @@ public class WorkspaceIdTest
     }
 
     @Test
+    public void foldersThatDifferOnlyInWhitespaceHaveDifferentIds()
+    {
+        assertNotEquals(WorkspaceId.of("/tmp/ws"), WorkspaceId.of("/tmp/ws ")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotEquals(WorkspaceId.of("/tmp/ws"), WorkspaceId.of(" /tmp/ws")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(WorkspaceId.of("/tmp/ws "), WorkspaceId.of("/tmp/ws /")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
     public void noLocationHasNoId()
     {
         assertNull(WorkspaceId.of(null));
+        // a blank string is no folder location
+        assertNull(WorkspaceId.of("")); //$NON-NLS-1$
         assertNull(WorkspaceId.of("  ")); //$NON-NLS-1$
     }
 }

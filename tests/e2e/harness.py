@@ -3599,7 +3599,9 @@ def assert_not_contains(haystack, needle, ctx=""):
 
 def workspace_id(location):
     """The id list_projects names a workspace by - the plugin's WorkspaceId, pinned by its vectors."""
-    path = location.strip()
+    if location is None or not location.strip():
+        return None
+    path = location
     windows = re.match(r"[A-Za-z]:(?:[\\/]|$)|\\\\", path) is not None
     separators = "/\\" if windows else "/"
     if windows:

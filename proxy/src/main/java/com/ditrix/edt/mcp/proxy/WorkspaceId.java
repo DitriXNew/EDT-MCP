@@ -16,11 +16,17 @@ import java.util.regex.Pattern;
 
 /**
  * The name a workspace is selected by without saying where it lives: the last segment of its folder, {@code ~},
- * and the first four hex digits of the SHA-256 of its normalised location - {@code edt-main~2120}. A Windows
- * location - known by its root alone ({@link #isWindowsLocation}) - is case-folded, folder name included, and spelled
- * with {@code \}, so every spelling of one folder gives one id; it is computed from the string alone, as the proxy
- * derives it from an older plugin's location. Any other location keeps its case, and {@code \} is an ordinary
- * filename character in it.
+ * and the first four hex digits of the SHA-256 of its normalised location - {@code edt-main~2120}. It is computed
+ * from the string alone, as the proxy derives it from an older plugin's location. The only transformations, each
+ * mapping spellings of ONE folder to one string:
+ * <ul>
+ * <li>a Windows location (known by its root, {@link #isWindowsLocation}): case folding, {@code /} to {@code \},
+ * trailing {@code \} removed;</li>
+ * <li>any other location: trailing {@code /} removed; {@code \} is a filename character.</li>
+ * </ul>
+ * Nothing else: no whitespace trimming, no Unicode normalisation. Runs of separators and {@code .} segments are left
+ * as they are - the plugin passes Eclipse's canonical {@code IPath.toOSString()}, which has none. A {@code null} or
+ * blank string names no folder and has no id.
  */
 public final class WorkspaceId
 {
@@ -40,7 +46,7 @@ public final class WorkspaceId
      */
     public static boolean isWindowsLocation(String location)
     {
-        return location != null && WINDOWS_ROOT.matcher(location.strip()).lookingAt();
+        return location != null && WINDOWS_ROOT.matcher(location).lookingAt();
     }
 
     /**
@@ -53,7 +59,7 @@ public final class WorkspaceId
         {
             return null;
         }
-        String path = location.strip();
+        String path = location;
         boolean windows = isWindowsLocation(path);
         if (windows)
         {
