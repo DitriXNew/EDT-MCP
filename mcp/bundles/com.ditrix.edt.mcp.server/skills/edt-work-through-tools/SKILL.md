@@ -8,7 +8,7 @@ Work on the project's metadata and code only through this server's tools. Do not
 
 1. Discover. `list_projects` names the projects. `get_metadata_objects` (projectName, metadataType, nameFilter) finds objects. `get_metadata_details` (objectFqns) shows their properties and members. `list_modules` lists the BSL modules.
 2. Read before you change: `get_module_structure`, then `read_method_source` or `read_module_source`.
-3. Change only through the write tools: `create_metadata`, `modify_metadata`, `delete_metadata`, `write_module_source` and the like. A tool with a `confirm` parameter answers a preview first; repeat with `confirm=true` only after reading it.
+3. Change only through the write tools: `create_metadata`, `modify_metadata`, `delete_metadata`, `write_module_source` and the like. Destructive tools preview first and apply with `confirm=true`, but not every tool with `confirm` does: read the tool's description before the first call.
 4. Check after every change: `get_project_errors` (projectName, objectFqns); `get_problem_summary` for counts.
 5. For a tool's parameters and examples call `get_tool_guide("<tool>")`.
 
