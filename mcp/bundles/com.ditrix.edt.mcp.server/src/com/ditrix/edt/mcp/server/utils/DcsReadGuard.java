@@ -39,9 +39,21 @@ final class DcsReadGuard
 {
     private DcsReadGuard() {}
 
+    /** The catalogues a walk checks values against, the nodes it skips, and where it reports. */
+    private record Scan(DcsWriterCatalogues catalogues, Set<EObject> outsideScope, List<Unmodellable> result)
+    {
+    }
+
     static void collectUnmodellable(EObject object, String address, String collection,
         DcsWriterCatalogues catalogues, Set<EObject> outsideScope, List<Unmodellable> result)
     {
+        collect(object, address, collection, new Scan(catalogues, outsideScope, result));
+    }
+
+    private static void collect(EObject object, String address, String collection, Scan scan)
+    {
+        DcsWriterCatalogues catalogues = scan.catalogues();
+        List<Unmodellable> result = scan.result();
         if (isTemplateNode(object, collection))
         {
             // A template or a binding is judged as a unit by the template writer's own dry run;
@@ -76,7 +88,7 @@ final class DcsReadGuard
             result.add(new Unmodellable(object.eClass().getName(), address, reason));
             return;
         }
-        checkContainments(object, address, catalogues, outsideScope, result);
+        checkContainments(object, address, scan);
     }
 
     private static boolean isTemplateNode(EObject object, String collection)
@@ -93,9 +105,8 @@ final class DcsReadGuard
             : child(featureAddress, selector(feature, object, childObject, index));
     }
 
-    private static void checkIndexedChildren(EObject object, String address, DcsWriterCatalogues catalogues,
-        Set<EObject> outsideScope, List<Unmodellable> result, String feature, String featureAddress,
-        Object value)
+    private static void checkIndexedChildren(EObject object, String address, Scan scan, String feature,
+        String featureAddress, Object value)
     {
         List<?> children = (List<?>)value;
         Set<Object> keys = new LinkedHashSet<>();
@@ -107,25 +118,23 @@ final class DcsReadGuard
                 EObject childObject = (EObject)contained;
                 // An indexed target excludes duplicate siblings from both key accounting
                 // and descendant scans, regardless of their position in the collection.
-                if (outsideScope.contains(childObject)) continue;
+                if (scan.outsideScope().contains(childObject)) continue;
                 String childAddress = indexedAddress(object, feature, featureAddress, childObject, i);
                 String keyRefusal = DcsReadKeys.collectionKeyRefusal(object, feature, childObject,
-                    keys, catalogues);
+                    keys, scan.catalogues());
                 if (keyRefusal != null)
                 {
                     // A key failure must not hide descendants from a narrower replace.
-                    result.add(new Unmodellable(childObject.eClass().getName(),
+                    scan.result().add(new Unmodellable(childObject.eClass().getName(),
                         object instanceof DataCompositionAppearance ? address : childAddress,
                         keyRefusal));
                 }
-                collectUnmodellable(childObject, childAddress, feature,
-                    catalogues, outsideScope, result);
+                collect(childObject, childAddress, feature, scan);
             }
         }
     }
 
-    private static void checkContainments(EObject object, String address, DcsWriterCatalogues catalogues,
-        Set<EObject> outsideScope, List<Unmodellable> result)
+    private static void checkContainments(EObject object, String address, Scan scan)
     {
         for (EReference reference : object.eClass().getEAllContainments())
         {
@@ -134,18 +143,17 @@ final class DcsReadGuard
             String featureAddress = child(address, feature);
             if (value == null && DcsReadProjection.valueSlot(reference).requiresValue())
             {
-                result.add(new Unmodellable(object.eClass().getName(), address,
+                scan.result().add(new Unmodellable(object.eClass().getName(), address,
                     DcsSettingsValues.untypedValueRefusal(null)));
                 continue;
             }
             if (reference.isMany() && value instanceof List<?>)
             {
-                checkIndexedChildren(object, address, catalogues, outsideScope, result, feature, featureAddress, value);
+                checkIndexedChildren(object, address, scan, feature, featureAddress, value);
             }
             else if (value instanceof EObject)
             {
-                collectUnmodellable((EObject)value, featureAddress, feature,
-                    catalogues, outsideScope, result);
+                collect((EObject)value, featureAddress, feature, scan);
             }
         }
     }

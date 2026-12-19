@@ -30,9 +30,17 @@ final class DcsReadNode
 
     private DcsReadNode() {}
 
-    static Result renderRoot(TargetKind kind, EObject root, String type, String language,
-        Integer limit, int offset, int maxPageChars, String canonicalRoot)
+    /** The caller's page size (or {@code null}), the page offset, and the character budget of one page. */
+    record PageWindow(Integer limit, int offset, int maxPageChars)
     {
+    }
+
+    static Result renderRoot(TargetKind kind, EObject root, String type, String language, PageWindow page,
+        String canonicalRoot)
+    {
+        Integer limit = page.limit();
+        int offset = page.offset();
+        int maxPageChars = page.maxPageChars();
         if (kind == TargetKind.FORM)
         {
             if (!DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE.equals(type))
@@ -66,8 +74,7 @@ final class DcsReadNode
             return Result.success(DcsReadPages.renderSettingsPage(canonicalRoot, kind, root, type, language,
                 DcsReadPages.characterPageLimit(limit, maxPageChars), offset, maxPageChars));
         }
-        return renderRootCollection(canonicalRoot, kind, root, type, language,
-            DcsReadPages.itemPageLimit(limit), offset, maxPageChars);
+        return renderRootCollection(canonicalRoot, kind, root, type, language, page);
     }
 
     static Result renderTypeMismatch(String type, NodeRef node, String actualType)
@@ -122,7 +129,7 @@ final class DcsReadNode
     }
 
     private static Result renderRootCollection(String rootFqn, TargetKind kind, EObject root,
-        String type, String language, int limit, int offset, int maxPageChars)
+        String type, String language, PageWindow page)
     {
         CollectionRef collection = DcsReadCollections.rootCollection(rootFqn, kind, root, type);
         if (collection.error != null)
@@ -130,7 +137,7 @@ final class DcsReadNode
             return Result.failure(collection.error);
         }
         return Result.success(DcsCollectionPages.renderCollectionPage(collection.address, type, collection.items,
-            language, limit, offset, maxPageChars));
+            language, DcsReadPages.itemPageLimit(page.limit()), page.offset(), page.maxPageChars()));
     }
 
     private static Result typeMismatch(String requested, String actual, String address)

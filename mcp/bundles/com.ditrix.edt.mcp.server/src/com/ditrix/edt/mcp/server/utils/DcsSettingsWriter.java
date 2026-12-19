@@ -133,7 +133,8 @@ public final class DcsSettingsWriter
     {
         try (var scope = openParseScope())
         {
-            return DcsListSettings.planFormConditionalAppearanceScoped(current, action, type, address, body, languages, version, namedColors);
+            return DcsListSettings.planFormConditionalAppearanceScoped(current,
+                new DcsListSettings.AppearanceEdit(action, type, address, body), languages, version, namedColors);
         }
     }
 

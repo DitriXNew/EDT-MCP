@@ -33,11 +33,15 @@ public final class DcsQueryAutoFill
 {
     private DcsQueryAutoFill() { }
 
+    /** The address, type and body of the write whose query data sets are filled. */
+    public record Written(DcsAddress address, String type, JsonObject body) { }
+
     public static int fill(ProjectContext.ConfigurationResult context, IBmModel model,
         IBmTransaction tx, IProgressMonitor monitor, DataCompositionSchema schema,
-        DcsAddress address, String type, JsonObject body, String language)
+        Written written, String language)
     {
-        List<DataCompositionSchemaDataSetQuery> targets = targets(schema, address, type, body);
+        List<DataCompositionSchemaDataSetQuery> targets = targets(schema, written.address(), written.type(),
+            written.body());
         if (targets.isEmpty()) return 0;
         IV8Project project = EdtAccess.projects().getV8ProjectManager().getProject(context.project());
         var injector = MdPlugin.getDefault().getInjector();

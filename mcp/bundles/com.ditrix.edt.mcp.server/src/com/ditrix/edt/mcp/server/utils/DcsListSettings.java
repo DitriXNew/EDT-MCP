@@ -31,11 +31,20 @@ final class DcsListSettings
 
     private DcsListSettings() {}
 
-    static SettingsResult planFormConditionalAppearanceScoped(
-        DataCompositionConditionalAppearance current, String action, String type,
-        DcsAddress address, JsonObject body, DcsPresentationParser.LanguageContext languages,
-        Version version, StyleValueBuilder.NamedColorResolver namedColors)
+    /** The requested action and type, the addressed node and the body of one form appearance write. */
+    record AppearanceEdit(String action, String type, DcsAddress address, JsonObject body)
     {
+    }
+
+    static SettingsResult planFormConditionalAppearanceScoped(
+        DataCompositionConditionalAppearance current, AppearanceEdit edit,
+        DcsPresentationParser.LanguageContext languages, Version version,
+        StyleValueBuilder.NamedColorResolver namedColors)
+    {
+        String action = edit.action();
+        String type = edit.type();
+        DcsAddress address = edit.address();
+        JsonObject body = edit.body();
         if (!TYPE_CONDITIONAL_APPEARANCE.equals(type))
         {
             return SettingsResult.failure("A form DCS root supports only " //$NON-NLS-1$

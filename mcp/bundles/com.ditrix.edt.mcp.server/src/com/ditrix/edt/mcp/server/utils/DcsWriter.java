@@ -204,6 +204,15 @@ public final class DcsWriter
     }
 
     /**
+     * What a write body is read against in the target project: value types, presentation languages,
+     * the platform version and named style colors.
+     */
+    public record Vocabulary(TypeResolver typeResolver, DcsPresentationParser.LanguageContext languages,
+        Version version, StyleValueBuilder.NamedColorResolver namedColors)
+    {
+    }
+
+    /**
      * Model-aware exceptions to lifecycle requirements enforced by the otherwise shape-only parser.
      * Data-set paths include every containing union; expression keys include their collection, so one
      * legacy node cannot relax validation for an unrelated new entry in the same payload.
@@ -454,7 +463,7 @@ public final class DcsWriter
         StyleValueBuilder.NamedColorResolver namedColors)
     {
         return DcsDynamicItems.planDynamicListItems(fields, calculatedFields, parameters, action, body,
-            typeResolver, languages, version, namedColors);
+            new Vocabulary(typeResolver, languages, version, namedColors));
     }
 
     /** Detached dynamic-list item plan produced by the schema item implementation. */

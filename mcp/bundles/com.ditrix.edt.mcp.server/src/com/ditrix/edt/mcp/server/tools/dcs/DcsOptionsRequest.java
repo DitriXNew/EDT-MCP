@@ -80,8 +80,8 @@ final class DcsOptionsRequest
         {
             DcsRootReader.Result read = DcsRootReader.read(tx, target);
             if (!read.isSuccess()) return ToolResult.error(read.error()).toJson();
-            DcsOptions.Result options = DcsOptions.render(target.normalizedRootFqn(),
-                target.kind(), read.root(), address, type, currentRoot(context).scope().defaultLanguageCode(),
+            DcsOptions.Result options = DcsOptions.render(new DcsOptions.OptionsRoot(target.normalizedRootFqn(),
+                target.kind(), read.root()), address, type, currentRoot(context).scope().defaultLanguageCode(),
                 version, limit, offset);
             return options.isSuccess() ? options.markdown()
                 : ToolResult.error(options.error()).toJson();

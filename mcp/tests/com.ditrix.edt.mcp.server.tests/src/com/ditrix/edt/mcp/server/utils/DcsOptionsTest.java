@@ -47,10 +47,10 @@ public class DcsOptionsTest
         try (DcsCatalogueTestRuntime.Scope ignored =
             DcsCatalogueTestRuntime.prepareCatalogues(Version.V8_3_27))
         {
-            result = DcsOptions.render("Report.Options", TargetKind.REPORT_MAIN_DCS, null, //$NON-NLS-1$
+            result = DcsOptions.render(new DcsOptions.OptionsRoot("Report.Options", TargetKind.REPORT_MAIN_DCS, null), //$NON-NLS-1$
                 address("Report.Options"), "outputParameter", "en", Version.V8_3_27, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 Integer.valueOf(1000), 0);
-            russian = DcsOptions.render("Report.Options", TargetKind.REPORT_MAIN_DCS, null, //$NON-NLS-1$
+            russian = DcsOptions.render(new DcsOptions.OptionsRoot("Report.Options", TargetKind.REPORT_MAIN_DCS, null), //$NON-NLS-1$
                 address("Report.Options"), "outputParameter", "ru", Version.V8_3_27, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 Integer.valueOf(1000), 0);
         }
@@ -74,7 +74,7 @@ public class DcsOptionsTest
         try (DcsCatalogueTestRuntime.Scope ignored =
             DcsCatalogueTestRuntime.prepareCatalogues(Version.V8_3_27))
         {
-            appearance = DcsOptions.render("Report.Options", TargetKind.REPORT_MAIN_DCS, null, //$NON-NLS-1$
+            appearance = DcsOptions.render(new DcsOptions.OptionsRoot("Report.Options", TargetKind.REPORT_MAIN_DCS, null), //$NON-NLS-1$
                 address("Report.Options"), "conditionalAppearance", "en", Version.V8_3_27, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 Integer.valueOf(1000), 0);
         }
@@ -82,7 +82,7 @@ public class DcsOptionsTest
         assertTrue(appearance.markdown(), appearance.markdown().contains("TextColor")); //$NON-NLS-1$
         assertTrue(appearance.markdown(), appearance.markdown().contains("Color")); //$NON-NLS-1$
 
-        DcsOptions.Result filter = DcsOptions.render("Report.Options", TargetKind.REPORT_MAIN_DCS, null, //$NON-NLS-1$
+        DcsOptions.Result filter = DcsOptions.render(new DcsOptions.OptionsRoot("Report.Options", TargetKind.REPORT_MAIN_DCS, null), //$NON-NLS-1$
             address("Report.Options"), "filter", "en", Version.V8_3_27, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             Integer.valueOf(1), 0);
         assertTrue(filter.error(), filter.isSuccess());
@@ -90,7 +90,7 @@ public class DcsOptionsTest
             || filter.markdown().contains("viewMode")); //$NON-NLS-1$
         assertTrue(filter.markdown(), filter.markdown().contains("**Next offset:** `1`")); //$NON-NLS-1$
 
-        DcsOptions.Result allFilter = DcsOptions.render("Report.Options", TargetKind.REPORT_MAIN_DCS, null, //$NON-NLS-1$
+        DcsOptions.Result allFilter = DcsOptions.render(new DcsOptions.OptionsRoot("Report.Options", TargetKind.REPORT_MAIN_DCS, null), //$NON-NLS-1$
             address("Report.Options"), "filter", "en", Version.V8_3_27, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             Integer.valueOf(100), 0);
         assertTrue(allFilter.markdown(), allFilter.markdown().contains("comparisonType")); //$NON-NLS-1$
@@ -108,7 +108,7 @@ public class DcsOptionsTest
         {
             catalogue = DcsPlatformParameters.appearanceParameters(
                 DcsSettingsWriter.AppearanceCatalogue.SCHEMA, Version.V8_3_27, "en"); //$NON-NLS-1$
-            options = DcsOptions.render("Report.Options", TargetKind.REPORT_MAIN_DCS, null, //$NON-NLS-1$
+            options = DcsOptions.render(new DcsOptions.OptionsRoot("Report.Options", TargetKind.REPORT_MAIN_DCS, null), //$NON-NLS-1$
                 address("Report.Options"), "conditionalAppearance", "en", Version.V8_3_27, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 Integer.valueOf(1000), 0);
         }
@@ -149,7 +149,7 @@ public class DcsOptionsTest
         try (DcsCatalogueTestRuntime.Scope ignored =
             DcsCatalogueTestRuntime.prepareCatalogues(Version.V8_3_27))
         {
-            chart = DcsOptions.render("Report.Options", TargetKind.REPORT_MAIN_DCS, null, //$NON-NLS-1$
+            chart = DcsOptions.render(new DcsOptions.OptionsRoot("Report.Options", TargetKind.REPORT_MAIN_DCS, null), //$NON-NLS-1$
                 address("Report.Options"), "chart", "en", Version.V8_3_27, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 Integer.valueOf(1000), 0);
         }
@@ -274,8 +274,8 @@ public class DcsOptionsTest
         try (DcsCatalogueTestRuntime.Scope ignored =
             DcsCatalogueTestRuntime.prepareCatalogues(Version.V8_3_27))
         {
-            return DcsOptions.render("Catalog.Products.Form.ListForm.Attribute.List", //$NON-NLS-1$
-                TargetKind.DYNAMIC_LIST, list, address(address), type, "en", Version.V8_3_27, //$NON-NLS-1$
+            return DcsOptions.render(new DcsOptions.OptionsRoot("Catalog.Products.Form.ListForm.Attribute.List", //$NON-NLS-1$
+                TargetKind.DYNAMIC_LIST, list), address(address), type, "en", Version.V8_3_27, //$NON-NLS-1$
                 Integer.valueOf(1000), 0);
         }
     }
@@ -286,7 +286,7 @@ public class DcsOptionsTest
         try (DcsCatalogueTestRuntime.Scope ignored =
             DcsCatalogueTestRuntime.prepareCatalogues(Version.V8_3_27))
         {
-            result = DcsOptions.render("Report.Options", TargetKind.REPORT_MAIN_DCS, schema, //$NON-NLS-1$
+            result = DcsOptions.render(new DcsOptions.OptionsRoot("Report.Options", TargetKind.REPORT_MAIN_DCS, schema), //$NON-NLS-1$
                 address(address), type, "en", Version.V8_3_27, Integer.valueOf(1000), 0); //$NON-NLS-1$
         }
         assertTrue(result.error(), result.isSuccess());
@@ -301,7 +301,7 @@ public class DcsOptionsTest
         try (DcsCatalogueTestRuntime.Scope ignored =
             DcsCatalogueTestRuntime.prepareCatalogues(Version.V8_3_27))
         {
-            options = DcsOptions.render("Report.Options", TargetKind.REPORT_MAIN_DCS, null, //$NON-NLS-1$
+            options = DcsOptions.render(new DcsOptions.OptionsRoot("Report.Options", TargetKind.REPORT_MAIN_DCS, null), //$NON-NLS-1$
                 address("Report.Options"), "conditionalAppearance", "en", Version.V8_3_27, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 Integer.valueOf(1000), 0);
         }

@@ -23,7 +23,6 @@ import org.eclipse.emf.ecore.util.EcoreUtil;
 import com._1c.g5.v8.dt.dcs.model.core.ParameterValues;
 import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionConditionalAppearance;
 import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionSelectedFields;
-import com._1c.g5.v8.dt.platform.version.Version;
 import com.google.gson.JsonObject;
 
 /** Edits selection, appearance and output parameters on tables, charts and their groups. */
@@ -50,21 +49,22 @@ final class DcsAxisHolders
     }
 
     /** Authors the selection, conditional appearance and output parameters a body names. */
-    static String applyAxisHolders(EObject owner, JsonObject body, String action,
-        DcsPresentationParser.LanguageContext languages, Version version, String path,
+    static String applyAxisHolders(EObject owner, JsonObject body, DcsAuthoring authoring, String path,
         OutputParameterCatalogue catalogue)
     {
+        String action = authoring.action();
         boolean fresh = ACTION_REPLACE.equals(action);
-        String error = applyAxisSelection(owner, body, action, languages, path, fresh);
+        String error = applyAxisSelection(owner, body, action, authoring.languages(), path, fresh);
         if (error != null) return error;
-        error = applyAxisAppearance(owner, body, action, languages, version, path, fresh);
+        error = applyAxisAppearance(owner, body, authoring, path, fresh);
         if (error != null) return error;
-        return applyAxisOutput(owner, body, action, languages, version, path, fresh, catalogue);
+        return applyAxisOutput(owner, body, authoring, path, fresh, catalogue);
     }
 
-    private static String applyAxisAppearance(EObject owner, JsonObject body, String action,
-        DcsPresentationParser.LanguageContext languages, Version version, String path, boolean fresh)
+    private static String applyAxisAppearance(EObject owner, JsonObject body, DcsAuthoring authoring,
+        String path, boolean fresh)
     {
+        String action = authoring.action();
         if (body.has(DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE))
         {
             JsonObject value = object(body, DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE, path);
@@ -75,18 +75,18 @@ final class DcsAxisHolders
             if (missing != null) return missing;
             DataCompositionConditionalAppearance holder = workingHolder(owner,
                 DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE, fresh);
-            String error = DcsConditionalAppearanceWriter.applyConditionalAppearance(holder, value, action, languages, version,
-                path + ".conditionalAppearance"); //$NON-NLS-1$
+            String error = DcsConditionalAppearanceWriter.applyConditionalAppearance(holder, value, action,
+                authoring.languages(), authoring.version(), path + ".conditionalAppearance"); //$NON-NLS-1$
             if (error != null) return error;
             DcsStructureWriter.setFeature(owner, DcsSettingsWriter.TYPE_CONDITIONAL_APPEARANCE, holder);
         }
         return null;
     }
 
-    private static String applyAxisOutput(EObject owner, JsonObject body, String action,
-        DcsPresentationParser.LanguageContext languages, Version version, String path, boolean fresh,
-        OutputParameterCatalogue catalogue)
+    private static String applyAxisOutput(EObject owner, JsonObject body, DcsAuthoring authoring,
+        String path, boolean fresh, OutputParameterCatalogue catalogue)
     {
+        String action = authoring.action();
         if (body.has(OUTPUT_PARAMETERS))
         {
             JsonObject value = object(body, OUTPUT_PARAMETERS, path);
@@ -95,8 +95,8 @@ final class DcsAxisHolders
                 path + ".outputParameters"); //$NON-NLS-1$
             if (missing != null) return missing;
             ParameterValues holder = workingHolder(owner, OUTPUT_PARAMETERS, fresh);
-            String error = DcsParameterWriter.applyParameters(holder, value, action, languages, version, catalogue,
-                path + ".outputParameters"); //$NON-NLS-1$
+            String error = DcsParameterWriter.applyParameters(holder, value, action, authoring.languages(),
+                authoring.version(), catalogue, path + ".outputParameters"); //$NON-NLS-1$
             if (error != null) return error;
             DcsStructureWriter.setFeature(owner, OUTPUT_PARAMETERS, holder);
         }
@@ -123,9 +123,9 @@ final class DcsAxisHolders
 
     /** Authors one addressed holder of a table, chart, or axis group, or a descendant of it. */
     static String applyAxisHolderPath(EObject owner, String member, List<String> tail,
-        JsonObject body, String action, DcsPresentationParser.LanguageContext languages,
-        Version version, String where, OutputParameterCatalogue catalogue)
+        JsonObject body, DcsAuthoring authoring, String where, OutputParameterCatalogue catalogue)
     {
+        String action = authoring.action();
         String relativeAddress = (where.startsWith("settings.") //$NON-NLS-1$
             ? where.substring("settings.".length()) : where) + "/" + member; //$NON-NLS-1$ //$NON-NLS-2$
         if (ACTION_UPDATE.equals(action) && DcsStructureWriter.feature(owner, member) == null)
@@ -142,17 +142,17 @@ final class DcsAxisHolders
         if (holder instanceof DataCompositionSelectedFields)
         {
             error = DcsSelectionWriter.applySelectionPath((DataCompositionSelectedFields)holder, tail, body, action,
-                languages, at);
+                authoring.languages(), at);
         }
         else if (holder instanceof DataCompositionConditionalAppearance)
         {
             error = DcsConditionalAppearanceWriter.applyConditionalAppearancePath((DataCompositionConditionalAppearance)holder, tail,
-                body, action, languages, version, at);
+                body, action, authoring.languages(), authoring.version(), at);
         }
         else
         {
-            error = DcsParameterWriter.applyParameterValuesPath((ParameterValues)holder, tail, body, action, languages,
-                version, catalogue, at);
+            error = DcsParameterWriter.applyParameterValuesPath((ParameterValues)holder, tail, body, authoring,
+                catalogue, at);
         }
         if (error == null) DcsStructureWriter.setFeature(owner, member, holder);
         return error;

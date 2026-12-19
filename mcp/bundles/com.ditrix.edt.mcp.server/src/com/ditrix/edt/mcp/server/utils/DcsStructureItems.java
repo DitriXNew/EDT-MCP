@@ -75,7 +75,7 @@ final class DcsStructureItems
         {
             StructureItem item = axisKind.create();
             items.set(index, item);
-            return DcsAxisWriter.applyAxisItem(axisKind, item, body, action, languages, version,
+            return DcsAxisWriter.applyAxisItem(axisKind, item, body, new DcsAuthoring(action, languages, version),
                 where + "/" + selector, items); //$NON-NLS-1$
         }
         if (DcsSettingsWriter.TYPE_GROUPING.equalsIgnoreCase(kind))
@@ -107,7 +107,8 @@ final class DcsStructureItems
         {
             StructureItem item = axisKind.create();
             items.add(item);
-            return DcsAxisWriter.applyAxisItem(axisKind, item, body, action, languages, version, where, items);
+            return DcsAxisWriter.applyAxisItem(axisKind, item, body, new DcsAuthoring(action, languages, version),
+                where, items);
         }
         String kindError = groupingKindError(kind, body, where);
         if (kindError != null) return kindError;

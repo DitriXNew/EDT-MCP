@@ -20,6 +20,7 @@ import com.ditrix.edt.mcp.server.tools.dcs.DcsWriteServices.WriteOperation;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com.ditrix.edt.mcp.server.utils.DcsChartReferences;
 import com.ditrix.edt.mcp.server.utils.DcsHash;
+import com.ditrix.edt.mcp.server.utils.DcsQueryAutoFill;
 import com.ditrix.edt.mcp.server.utils.DcsReadProjection;
 import com.ditrix.edt.mcp.server.utils.DcsSchemaContent;
 import com.ditrix.edt.mcp.server.utils.DcsSchemaWriter;
@@ -111,8 +112,9 @@ final class DcsStructuredMutation
     {
         try
         {
-            return com.ditrix.edt.mcp.server.utils.DcsQueryAutoFill.fill(request.context(), request.model(),
-                tx, monitor, content.schema(), request.address(), request.type(), request.body(), request.languages().configurationCode());
+            return DcsQueryAutoFill.fill(request.context(), request.model(), tx, monitor, content.schema(),
+                new DcsQueryAutoFill.Written(request.address(), request.type(), request.body()),
+                request.languages().configurationCode());
         }
         catch (RuntimeException e)
         {

@@ -21,7 +21,6 @@ import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionChart;
 import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionTable;
 import com._1c.g5.v8.dt.dcs.model.settings.DcsFactory;
 import com._1c.g5.v8.dt.dcs.model.settings.StructureItem;
-import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.google.gson.JsonObject;
 
@@ -97,8 +96,7 @@ final class DcsAxisWriter
     }
 
     static String applyAxisItem(AxisItemKind kind, StructureItem item, JsonObject body,
-        String action, DcsPresentationParser.LanguageContext languages, Version version, String path,
-        List<StructureItem> siblings)
+        DcsAuthoring authoring, String path, List<StructureItem> siblings)
     {
         String kindError = kindMustBe(body, path, kind.token);
         if (kindError != null)
@@ -120,20 +118,21 @@ final class DcsAxisWriter
         if (nameError != null) return nameError;
         String stateError = applyAxisState(item, body, path);
         if (stateError != null) return stateError;
-        String scaffold = DcsSettingsScaffold.applyAxisScaffold(item, body, languages, path, first, second);
+        String scaffold = DcsSettingsScaffold.applyAxisScaffold(item, body, authoring.languages(), path, first, second);
         if (scaffold != null)
         {
             return scaffold;
         }
+        String action = authoring.action();
         String error = DcsAxisGroups.applyAxisGroupsMember(kind, DcsStructureWriter.axisGroups(item, first), body, first, action,
-            languages, version, path);
+            authoring.languages(), authoring.version(), path);
         if (error == null)
         {
             error = DcsAxisGroups.applyAxisGroupsMember(kind, DcsStructureWriter.axisGroups(item, second), body, second, action,
-                languages, version, path);
+                authoring.languages(), authoring.version(), path);
         }
         return error != null ? error
-            : DcsAxisHolders.applyAxisHolders(item, body, action, languages, version, path, kind.catalogue);
+            : DcsAxisHolders.applyAxisHolders(item, body, authoring, path, kind.catalogue);
     }
 
     private static String applyAxisName(AxisItemKind kind, StructureItem item, JsonObject body,
@@ -162,11 +161,10 @@ final class DcsAxisWriter
     }
 
     static String applyAxisPath(AxisItemKind kind, StructureItem item, List<String> tail,
-        JsonObject body, String action, DcsPresentationParser.LanguageContext languages, Version version,
-        String where, List<StructureItem> siblings)
+        JsonObject body, DcsAuthoring authoring, String where, List<StructureItem> siblings)
     {
-        return tail.isEmpty() ? applyAxisItem(kind, item, body, action, languages, version, where, siblings)
-            : applyAxisItemChildPath(kind, item, tail, body, action, languages, version, where);
+        return tail.isEmpty() ? applyAxisItem(kind, item, body, authoring, where, siblings)
+            : applyAxisItemChildPath(kind, item, tail, body, authoring, where);
     }
 
     private static String applyAxisState(StructureItem item, JsonObject body, String path)
@@ -191,20 +189,18 @@ final class DcsAxisWriter
     }
 
     private static String applyAxisItemChildPath(AxisItemKind kind, StructureItem item,
-        List<String> path, JsonObject body, String action,
-        DcsPresentationParser.LanguageContext languages, Version version, String where)
+        List<String> path, JsonObject body, DcsAuthoring authoring, String where)
     {
         String head = path.get(0);
         List<String> tail = path.subList(1, path.size());
         if (kind.isAxis(head))
         {
-            return DcsAxisGroups.applyAxisGroupsPath(kind, DcsStructureWriter.axisGroups(item, head), tail, body, action, languages,
-                version, where + "/" + head); //$NON-NLS-1$
+            return DcsAxisGroups.applyAxisGroupsPath(kind, DcsStructureWriter.axisGroups(item, head), tail, body,
+                authoring.action(), authoring.languages(), authoring.version(), where + "/" + head); //$NON-NLS-1$
         }
         if (DcsAxisHolders.isAxisHolder(head))
         {
-            return DcsAxisHolders.applyAxisHolderPath(item, head, tail, body, action, languages, version, where,
-                kind.catalogue);
+            return DcsAxisHolders.applyAxisHolderPath(item, head, tail, body, authoring, where, kind.catalogue);
         }
         return kind.label + " path segment '" + head + "' at '" + where //$NON-NLS-1$ //$NON-NLS-2$
             + "' is not authorable. Use " + kind.firstAxis + ", " + kind.secondAxis //$NON-NLS-1$ //$NON-NLS-2$
