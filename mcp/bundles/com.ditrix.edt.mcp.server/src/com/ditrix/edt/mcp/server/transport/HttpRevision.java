@@ -12,6 +12,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcErrors;
 import com.google.gson.JsonObject;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
@@ -48,7 +49,7 @@ final class HttpRevision
             || !(meta.get(McpRevision.CAPABILITIES) instanceof Map<?, ?>))
         {
             return reject(exchange, JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INVALID_PARAMS,
-                "Include io.modelcontextprotocol/protocolVersion and a clientCapabilities object in params._meta."));
+                "Set io.modelcontextprotocol/protocolVersion and io.modelcontextprotocol/clientCapabilities (object) in params._meta."));
         }
         if (!version.equals(single(headers, McpConstants.HEADER_PROTOCOL_VERSION))
             || !request.getMethod().equals(single(headers, METHOD)) || !matchesName(headers, request))
@@ -66,7 +67,7 @@ final class HttpRevision
         if (request.hasIdMember() && (request.getId() == null
             || request.getId() instanceof Number number && !number.toString().matches("-?[0-9]+")))
         {
-            return reject(exchange, com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcErrors.invalidRequest(id));
+            return reject(exchange, JsonRpcErrors.invalidRequest(id));
         }
         request.admitStateless();
         return true;

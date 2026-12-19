@@ -22,7 +22,6 @@ import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.dispatch.McpRequestRouter;
-import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
 import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.McpSessionRegistry;
 import com.ditrix.edt.mcp.server.protocol.ServerResponses;
@@ -238,9 +237,10 @@ public class McpHttpHandler implements HttpHandler
     }
 
     /** @return the responder of this exchange, which frames a response the way its client asked for */
-    private ToolCallResponder.Http responder(HttpExchange exchange)
+    private ToolCallResponder responder(HttpExchange exchange, JsonRpcRequest request)
     {
-        return new ToolCallResponder.Http(exchange, acceptsSse(exchange), eventIdCounter);
+        return request != null && request.stateless() ? new StatelessResponse(exchange, request)
+            : new ToolCallResponder.Http(exchange, acceptsSse(exchange), eventIdCounter);
     }
 
     private static void unauthorized(HttpExchange exchange)
@@ -558,15 +558,7 @@ public class McpHttpHandler implements HttpHandler
             {
                 exchange.getResponseHeaders().add(McpConstants.HEADER_SESSION_ID, issuedSessionId);
             }
-            // Framed as a tool call's response is: one SSE event for a client that accepts them, plain JSON otherwise.
-            if (request != null && request.stateless())
-            {
-                new StatelessResponse(exchange, request).send(response);
-            }
-            else
-            {
-                responder(exchange).send(response);
-            }
+            responder(exchange, request).send(response);
             return false;
         }
 
@@ -590,7 +582,7 @@ public class McpHttpHandler implements HttpHandler
             // The call takes one of the execution permits there, or waits for one in their queue; one that gets its
             // permit from the queue after its session was closed does not start.
             if (!interruptibleExecutor.handOff(new InterruptibleToolExecutor.Start(
-                request.stateless() ? new StatelessResponse(exchange, request) : responder(exchange),
+                responder(exchange, request),
                 requestBody, request, startNanos,
                 sessionCapabilities, sessionId, null, null, toolCalls, deferredResponseDeadlineMs,
                 server.laneFor(request.getToolName()), server.getToolQueueWaitMs(),
@@ -723,7 +715,7 @@ public class McpHttpHandler implements HttpHandler
                 McpConstants.PLUGIN_VERSION,
                 EdtVersion.getEdtVersion(),
                 McpConstants.PROTOCOL_VERSION);
-            responder(exchange).sendImmediate(response);
+            responder(exchange, null).sendImmediate(response);
         }
     }
 }

@@ -131,6 +131,10 @@ public class ModernHttpTest
     @Test
     public void versionErrorsAndRemovedMethods() throws Exception
     {
+        var unknown = post("tools/call", "{\"name\":\"unknown_test_tool\"}");
+        unknown.exchange.getRequestHeaders().set("Mcp-Name", "unknown_test_tool");
+        assertEquals("Unknown tool. Select a name from tools/list.", error(unknown, 200, -32602)
+            .get("message").getAsString());
         var data = error(request("server/discover", "{}", "2099-01-01", "{}"), 400, -32022)
             .getAsJsonObject("data");
         assertEquals("2099-01-01", data.get("requested").getAsString());
@@ -195,6 +199,14 @@ public class ModernHttpTest
         var version = post("tools/list", "{}");
         version.exchange.getRequestHeaders().set("MCP-Protocol-Version", "2025-11-25");
         error(version, 400, -32020);
+        var noMeta = MockedExchange.post(route, "/mcp", session,
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\",\"params\":{}}");
+        noMeta.exchange.getRequestHeaders().set("Mcp-Method", "tools/list");
+        noMeta.exchange.getRequestHeaders().set("MCP-Protocol-Version", VERSION);
+        error(noMeta, 400, -32602);
+        var delete = MockedExchange.delete(route, session);
+        delete.exchange.getRequestHeaders().set("MCP-Protocol-Version", VERSION);
+        assertEquals(405, delete.answer().status());
         var invalidOrigin = post("server/discover", "{}");
         invalidOrigin.exchange.getRequestHeaders().set("Origin", "https://example.invalid");
         assertEquals(403, invalidOrigin.answer().status());
@@ -250,13 +262,20 @@ public class ModernHttpTest
     @Test
     public void listenAcknowledgesOnlyToolsAndTagsChanges() throws Exception
     {
+        error(post("subscriptions/listen", "{\"notifications\":{\"toolsListChanged\":1}}"), 400, -32602);
+        checkSubscription(true);
+        checkSubscription(false);
+    }
+
+    private static void checkSubscription(boolean tools) throws Exception
+    {
         var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
         var registry = com.ditrix.edt.mcp.server.execution.SseStreamRegistry.getInstance();
         var listener = MockedExchange.route(new McpServer() {
             @Override public java.util.concurrent.ExecutorService getSseExecutor() { return pool; }
         }, new McpProtocolHandler());
         var request = request(listener, "subscriptions/listen",
-            "{\"notifications\":{\"toolsListChanged\":true,\"promptsListChanged\":true}}", VERSION, "{}");
+            "{\"notifications\":{\"toolsListChanged\":" + tools + ",\"promptsListChanged\":true}}", VERSION, "{}");
         var ready = new java.util.concurrent.CountDownLatch(1);
         org.mockito.Mockito.when(request.exchange.getResponseBody()).thenReturn(new java.io.OutputStream() {
             @Override public void write(int b) { request.output.write(b); }
@@ -268,14 +287,18 @@ public class ModernHttpTest
         {
             request.start();
             assertTrue(ready.await(MockedExchange.WAIT_S, java.util.concurrent.TimeUnit.SECONDS));
-            assertEquals(1, registry.notifyToolsListChanged());
+            assertEquals(0, registry.broadcast("{\"method\":\"notifications/message\"}"));
+            assertEquals(tools ? 1 : 0, registry.notifyToolsListChanged());
             var frames = request.body().lines().filter(line -> line.startsWith("data: "))
                 .map(line -> JsonParser.parseString(line.substring(6)).getAsJsonObject()).toList();
-            assertEquals(2, frames.size());
+            assertEquals(tools ? 2 : 1, frames.size());
             assertEquals("notifications/subscriptions/acknowledged", frames.get(0).get("method").getAsString());
-            assertEquals("{\"toolsListChanged\":true}",
+            assertEquals(tools ? "{\"toolsListChanged\":true}" : "{}",
                 frames.get(0).getAsJsonObject("params").get("notifications").toString());
-            assertEquals("notifications/tools/list_changed", frames.get(1).get("method").getAsString());
+            if (tools)
+            {
+                assertEquals("notifications/tools/list_changed", frames.get(1).get("method").getAsString());
+            }
             for (var frame : frames)
             {
                 assertEquals("7", frame.getAsJsonObject("params").getAsJsonObject("_meta")

@@ -7,9 +7,9 @@ import java.util.concurrent.TimeUnit;
 
 import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
 import com.ditrix.edt.mcp.server.execution.ServerRuntime;
-import com.ditrix.edt.mcp.server.host.DaemonThreads;
-
 import com.ditrix.edt.mcp.server.execution.ToolCallResponder;
+import com.ditrix.edt.mcp.server.host.DaemonThreads;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
@@ -65,7 +65,7 @@ final class StatelessResponse implements ToolCallResponder
             {
                 if (server.endCancelled(call))
                 {
-                    com.ditrix.edt.mcp.server.host.Log.debug("Disconnected POST ended the tool wait.");
+                    Log.debug("POST response stream disconnected.");
                 }
             }
         }).start();
