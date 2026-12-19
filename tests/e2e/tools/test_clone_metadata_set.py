@@ -555,3 +555,98 @@ def test_clone_set_negative_contract():
                          suggests=[], ctx="a missing targetProjectName")
     assert_no_diff_rel(TESTS_PROJECT_REL, "request refusals write nothing in the extension")
     _assert_source_unchanged(before_source, "request refusals write nothing in the source")
+
+
+# ----------------------------------------------------------------------------- owned templates (#1399)
+_TEMPLATE = "Catalog.Catalog.Template.tests_E2ETpl"
+_TEMPLATE_FILE = "src/Catalogs/Catalog/Templates/tests_E2ETpl/Template.mxlx"
+# "Справочник.Catalog.Макет.tests_E2ETpl": both type tokens in Russian.
+_RU_TEMPLATE = "\u0421\u043f\u0440\u0430\u0432\u043e\u0447\u043d\u0438\u043a.Catalog.\u041c\u0430\u043a\u0435\u0442.tests_E2ETpl"
+
+
+def _own_template_seeds(fqn, text):
+    return [("create_metadata", {"fqn": fqn}, "seed the own template " + fqn),
+            ("template_content", {"method": "modify", "fqn": fqn,
+                                  "template": {"cells": [{"row": 0, "col": 0, "text": text}]}}, "fill " + fqn)]
+
+
+def _template_names(owner_path, read):
+    return [node.findtext("name") for node in read(owner_path).findall("templates")]
+
+
+@e2e_test(tool="clone_metadata_set", kind="write-metadata")
+def test_clone_set_of_an_owned_template_into_its_owner_in_another_project():
+    """An own template of the extension, inside the adopted Catalog.Catalog, is cloned into the same owner of the
+    base configuration: the base owner lists it, its content is byte-equal and reads back; addressed with Russian
+    type tokens. A second clone of the same template is refused: clone never overwrites a template."""
+    def body():
+        _seed(*_own_template_seeds(_TEMPLATE, "E2E template 1399"), project=TESTS_PROJECT)
+        settle_or_fail("the owned template clone")
+        extension_before = _ext_state()
+        scope = {"fqns": [_RU_TEMPLATE]}
+        preview = _preview(_from=TESTS_PROJECT, _to=PROJECT, **scope)
+        assert [row["fqn"] for row in preview["objects"]] == [_TEMPLATE], preview["objects"]
+        assert "tests_E2ETpl" not in _template_names("src/Catalogs/Catalog/Catalog.mdo", _base_xml)
+        data = _apply(preview, _from=TESTS_PROJECT, _to=PROJECT, **scope)
+        assert [row["fqn"] for row in data["objects"]] == [_TEMPLATE], data["objects"]
+        assert "templateOwners" not in data, data
+        assert _source_bytes(_TEMPLATE_FILE) == _ext_bytes(_TEMPLATE_FILE), "the content is copied byte for byte"
+        assert "tests_E2ETpl" in _template_names("src/Catalogs/Catalog/Catalog.mdo", _base_xml)
+        assert _ext_state() == extension_before, "the clone out of the extension must not touch it"
+        read = call("template_content", {"method": "read", "projectName": PROJECT, "fqn": _TEMPLATE})
+        assert_ok(read, "read the cloned template from the base model")
+        assert [cell.get("text") for cell in read.structured["template"]["cells"]] == ["E2E template 1399"]
+
+        settle_or_fail("the repeated owned template clone")
+        before_source = _source_state()
+        again = assert_error(_set(TESTS_PROJECT, PROJECT, fqns=[_TEMPLATE]), "a template the owner already has")
+        assert_error_quality(again, names=[_TEMPLATE, PROJECT, "already exists"], suggests=["delete_metadata"],
+                             ctx="a template the owner already has")
+        _assert_source_unchanged(before_source, "the refusal writes nothing in the base")
+    _restoring_extension("an owned template clone", body)
+
+
+@e2e_test(tool="clone_metadata_set", kind="write-metadata")
+def test_clone_set_refuses_owned_templates_it_cannot_carry():
+    """Before any write: a base template into the extension whose adopted owner inherits its name, an own template
+    whose owner the destination lacks, and an adopted template (its replaced content cannot be carried)."""
+    def body():
+        _seed(_create("Catalog.Catalog.Template.E2EBaseTpl"))
+        _seed(*_own_template_seeds("Catalog.tests_ExtOnly.Template.tests_E2ETpl", "own owner"), project=TESTS_PROJECT)
+        assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "extensionProjectName": TESTS_PROJECT,
+                                                 "fqn": "Catalog.Catalog.Template.Invoice"}), "adopt a base template")
+        wait_for_project_ready()
+        settle_or_fail("the owned template refusals")
+        cases = [
+            (PROJECT, TESTS_PROJECT, "Catalog.Catalog.Template.E2EBaseTpl",
+             ["Catalog.Catalog.Template.E2EBaseTpl", "base configuration"], ["adopt_metadata_object"]),
+            (TESTS_PROJECT, PROJECT, "Catalog.tests_ExtOnly.Template.tests_E2ETpl",
+             ["Catalog.tests_ExtOnly", PROJECT], ["create_metadata", "preview again"]),
+            (TESTS_PROJECT, PROJECT, "Catalog.Catalog.Template.Invoice",
+             ["Catalog.Catalog.Template.Invoice", "adopted"], ["template_content"]),
+        ]
+        for source, target, fqn, names, suggests in cases:
+            ctx = "%s from %s into %s" % (fqn, source, target)
+            source_before = _source_state()
+            extension_before = _ext_state()
+            message = assert_error(_set(source, target, fqns=[fqn]), ctx)
+            assert_error_quality(message, names=names, suggests=suggests, ctx=ctx)
+            assert _ext_state() == extension_before, ctx + " writes nothing in the extension"
+            _assert_source_unchanged(source_before, ctx + " writes nothing in the base configuration")
+    _restoring_extension("owned template refusals", body)
+
+
+@e2e_test(tool="clone_metadata_set", kind="read")
+def test_clone_set_owned_template_request_refusals():
+    """Owned templates and top objects in one call, and a prefix pair with templates, are refused before any
+    project is read."""
+    def refused(arguments, names, suggests, ctx):
+        result = call("clone_metadata_set", {"projectName": TESTS_PROJECT, "targetProjectName": PROJECT,
+                                             **arguments})
+        assert_error_quality(assert_error(result, ctx), names=names, suggests=suggests, ctx=ctx)
+
+    refused({"fqns": [_TEMPLATE, "Catalog.tests_ExtOnly"]}, ["Type.Owner.Template.Name"], ["two calls"],
+            "templates mixed with top objects")
+    refused({"fqns": [_TEMPLATE], "fromPrefix": "tests_", "toPrefix": "E2E_"}, ["fromPrefix"], ["Omit both"],
+            "a prefix pair with templates")
+    assert_no_diff_rel(TESTS_PROJECT_REL, "request refusals write nothing in the extension")
