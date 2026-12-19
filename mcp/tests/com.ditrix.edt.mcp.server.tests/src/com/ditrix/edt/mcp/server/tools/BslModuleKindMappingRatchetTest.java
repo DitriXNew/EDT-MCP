@@ -78,10 +78,25 @@ public class BslModuleKindMappingRatchetTest
             assertTrue(literal, MAPPING.matcher(literal).matches());
         }
         for (String literal : new String[] { "docs/Module", "/ObjectModule", "Forms\\F\\Module", "module", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "MODULE", BslModuleAddress.Kind.MODULE.russianToken().toLowerCase(java.util.Locale.ROOT), //$NON-NLS-1$
             "Modules", "ModuleType", "Module.bsl.bak", "Module.txt", "FormModule", "ObjectModule ", "" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
         {
             assertFalse(literal, MAPPING.matcher(literal).matches());
         }
+    }
+
+    /** A classifier that normalises case before it compares is still a classifier. */
+    @Test
+    public void theMatcherIgnoresTheCaseOfAModuleFileName()
+    {
+        for (String literal : new String[] { "objectmodule.bsl", "OBJECTMODULE.BSL", "/module.bsl", "module.bsl", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "forms/f/module.bsl", "managermodule", "MANAGERMODULE", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            BslModuleAddress.Kind.OBJECT_MODULE.russianToken().toLowerCase(java.util.Locale.ROOT) })
+        {
+            assertTrue(literal, MAPPING.matcher(literal).matches());
+        }
+        assertEquals(List.of("objectmodule.bsl"), mappingLiteralsIn( //$NON-NLS-1$
+            "class A { boolean b(String path) { return path.toLowerCase(Locale.ROOT).endsWith(\"objectmodule.bsl\"); } }")); //$NON-NLS-1$
     }
 
     /** The source scan decodes Java escapes, so a backslash path or a unicode escape cannot hide a literal. */
@@ -122,7 +137,9 @@ public class BslModuleKindMappingRatchetTest
 
     /**
      * A whole literal that is a kind token, a Russian token or a feature name, optionally with {@code .bsl};
-     * or a path of either separator that ends in a module file name.
+     * or a path of either separator that ends in a module file name. Case is ignored, so a classifier that
+     * normalises case first ({@code "objectmodule.bsl"}) is seen too, except for the bare {@code Module} and
+     * its Russian token: in lower case they are parameter and JSON key names.
      */
     private static Pattern mappingLiteral()
     {
@@ -131,14 +148,12 @@ public class BslModuleKindMappingRatchetTest
         {
             names.add(Pattern.quote(kind.token()));
             names.add(Pattern.quote(kind.russianToken()));
-            if (kind != BslModuleAddress.Kind.MODULE)
-            {
-                // The bare "module" is a parameter and JSON key name too, so only the longer feature names count.
-                names.add(Pattern.quote(kind.featureName()));
-            }
         }
-        String any = "(?:" + String.join("|", names) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        return Pattern.compile(any + "(?:\\.bsl)?|[\\s\\S]*[/\\\\]" + any + "\\.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        String any = "(?iu:" + String.join("|", names) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String bare = Pattern.quote(BslModuleAddress.Kind.MODULE.token()) + '|'
+            + Pattern.quote(BslModuleAddress.Kind.MODULE.russianToken());
+        return Pattern.compile("(?:[\\s\\S]*[/\\\\])?" + any + "(?i:\\.bsl)" //$NON-NLS-1$ //$NON-NLS-2$
+            + "|(?!(?iu:" + bare + ")$)" + any + "|" + bare); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /** Decodes the Java escapes of a string literal body. */
@@ -195,6 +210,8 @@ public class BslModuleKindMappingRatchetTest
         // The moduleType values of its objectName input; they go with that input.
         expected.put(core + "tools/impl/WriteModuleSourceTool.java", List.of("CommandModule", "ManagerModule", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "Module", "ObjectModule", "RecordSetModule")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        // A dummy URI for the BSL resource-service lookup; it names no real module.
+        expected.put(core + "utils/BslModuleUtils.java", List.of("/nopr/module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
         expected.put(core + "utils/BslCallTargetResolver.java", List.of("ManagerModule.bsl", "Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "ObjectModule.bsl", "ValueManagerModule.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
         expected.put(core + "utils/EmptyModuleRemoval.java", List.of("ManagerModule.bsl", "ObjectModule.bsl", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
