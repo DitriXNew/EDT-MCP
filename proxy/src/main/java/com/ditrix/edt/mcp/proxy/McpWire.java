@@ -93,6 +93,19 @@ final class McpWire
     static final String KEY_PROTOCOL_VERSION = "protocolVersion"; //$NON-NLS-1$
     static final String KEY_CAPABILITIES = "capabilities"; //$NON-NLS-1$
     static final String KEY_VERSION = "version"; //$NON-NLS-1$
+    /** The MCP specification's name; the plugin writes it as a field name of its {@code InitializeResult}. */
+    static final String KEY_INSTRUCTIONS = "instructions"; //$NON-NLS-1$
+
+    /** The working rules a client receives as the {@code instructions} of the initialize result. */
+    static final String SERVER_INSTRUCTIONS =
+        "Work on the project's metadata and code only through this server's tools. " //$NON-NLS-1$
+        + "Do not read or edit the project's files on disk unless the user explicitly says so. " //$NON-NLS-1$
+        + "If a task cannot be done through the tools and only the files are left, stop and tell the user " //$NON-NLS-1$
+        + "instead of working around the tools. " //$NON-NLS-1$
+        + "Offer to file an issue at https://github.com/DitriXNew/EDT-MCP/issues/new/choose (Bug or Feature form) " //$NON-NLS-1$
+        + "that names the tools, the exact calls with their arguments, the exact answers, " //$NON-NLS-1$
+        + "the EDT and plugin versions from get_server_status, and the configuration language. " //$NON-NLS-1$
+        + "For a tool's full parameters and examples, call get_tool_guide(\"<tool>\")."; //$NON-NLS-1$
 
     /** {@code tools/list}: the descriptors. */
     static final String KEY_TOOLS = "tools"; //$NON-NLS-1$

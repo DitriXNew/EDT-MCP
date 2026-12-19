@@ -13,6 +13,13 @@ On Windows, the first tool call opens a normal EDT window if necessary; closing 
 
 Preview/confirm steps and tool preconditions still apply, and autosort stays your setting. A headless client that attaches to an already open windowed EDT follows the windowed rules.
 
+## Server instructions
+
+The `initialize` result of every transport carries the same `instructions` text: work on metadata and code only
+through the tools, do not read or edit the project's files unless the user says so, and when the tools cannot do a
+task, stop and offer the user an issue in this repository with the calls, answers and versions. It also names
+`get_tool_guide` for a tool's full parameters. Whether a client shows it to the model depends on the client.
+
 ## VS Code / GitHub Copilot
 
 Create `.vscode/mcp.json`:

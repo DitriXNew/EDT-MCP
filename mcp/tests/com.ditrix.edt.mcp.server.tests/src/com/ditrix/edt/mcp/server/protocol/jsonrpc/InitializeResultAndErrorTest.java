@@ -69,6 +69,28 @@ public class InitializeResultAndErrorTest
     }
 
     @Test
+    public void testInitializeResultCarriesTheServerInstructions()
+    {
+        JsonObject parsed = JsonParser.parseString(GsonProvider.toJson(
+            new InitializeResult(McpConstants.PROTOCOL_VERSION, "S", "1.0", "A"))).getAsJsonObject();
+        assertEquals(McpConstants.SERVER_INSTRUCTIONS, parsed.get("instructions").getAsString());
+    }
+
+    @Test
+    public void testServerInstructionsStateTheRulesAndStaySmall()
+    {
+        String text = McpConstants.SERVER_INSTRUCTIONS;
+        // Every client pays for this text in every session: grow it only by cutting elsewhere.
+        assertTrue("instructions are " + text.length() + " characters, over 700", text.length() <= 700);
+        assertTrue(text, text.contains("only through this server's tools"));
+        assertTrue(text, text.contains("Do not read or edit the project's files on disk unless the user explicitly says so"));
+        assertTrue(text, text.contains("stop and tell the user"));
+        assertTrue(text, text.contains("https://github.com/DitriXNew/EDT-MCP/issues/new/choose"));
+        assertTrue(text, text.contains(McpConstants.TOOL_GET_SERVER_STATUS));
+        assertTrue(text, text.contains(McpConstants.TOOL_GET_TOOL_GUIDE + "(\"<tool>\")"));
+    }
+
+    @Test
     public void testInitializeResultWrappedInResponse()
     {
         InitializeResult result = new InitializeResult("2025-11-25", "S", "1.0", "A");

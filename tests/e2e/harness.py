@@ -1772,6 +1772,22 @@ def _notify(method, params):
     raw_request(rpc_message(method, params), session=_SESSION_ID, timeout=30)
 
 
+def assert_server_instructions(text, where):
+    """The `instructions` of an initialize result state the working rules: tools only, no direct file edits, stop
+    and offer an issue when the tools cannot do it, and where a tool's guide is. Kept small: every session pays."""
+    if not isinstance(text, str):
+        _fail("%s must carry an instructions string, got %r" % (where, text))
+    for rule in ("only through this server's tools",
+                 "Do not read or edit the project's files on disk unless the user explicitly says so",
+                 "stop and tell the user",
+                 "https://github.com/DitriXNew/EDT-MCP/issues/new/choose",
+                 'get_tool_guide("<tool>")'):
+        if rule not in text:
+            _fail("%s: the instructions must say %r, got %r" % (where, rule, text))
+    if len(text) > 700:
+        _fail("%s: the instructions are %d characters, over 700" % (where, len(text)))
+
+
 def initialize(capabilities=None):
     """MCP lifecycle handshake: initialize -> capture session id -> notifications/initialized.
 

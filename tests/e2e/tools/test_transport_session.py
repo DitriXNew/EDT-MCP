@@ -21,7 +21,8 @@ import uuid
 
 from harness import (
     INVALID_REQUEST, MCP_URL, PROTOCOL_VERSION, SESSION_HEADER, answered_while_every_slot_is_held, assert_no_diff,
-    assert_ok, call, close_raw_session, e2e_test, open_raw_session, raw_request, raw_tool_call, rpc_message, _fail,
+    assert_ok, assert_server_instructions, call, close_raw_session, e2e_test, open_raw_session, raw_request,
+    raw_tool_call, rpc_message, _fail, _initialize_params,
 )
 
 
@@ -72,6 +73,25 @@ def test_initialize_issues_a_session_that_then_works():
     if not (answer.body or {}).get("result", {}).get("tools"):
         _fail("tools/list on a valid session must return tools: %s" % _error_text(answer.body))
     assert_no_diff("the session handshake must not mutate the project")
+
+
+@e2e_test(tool="_transport_session", kind="read")
+def test_initialize_carries_the_working_rules_on_both_routes():
+    texts = {}
+    for url in (MCP_URL, MCP_URL + "/plaintext"):
+        answer = raw_request(rpc_message("initialize", _initialize_params(CLIENT_NAME), request_id="init"), url=url)
+        session = answer.headers.get(SESSION_HEADER)
+        try:
+            if answer.status != 200:
+                _fail("initialize on %s must be answered 200, got %s: %s" % (url, answer.status, _error_text(answer.body)))
+            texts[url] = (answer.body or {}).get("result", {}).get("instructions")
+        finally:
+            if session:
+                close_raw_session(session, url=url)
+    assert_server_instructions(texts[MCP_URL], "initialize on " + MCP_URL)
+    if texts[MCP_URL + "/plaintext"] != texts[MCP_URL]:
+        _fail("both HTTP routes must send the same instructions: %r" % texts)
+    assert_no_diff("initialize must not mutate the project")
 
 
 @e2e_test(tool="_transport_session", kind="read")

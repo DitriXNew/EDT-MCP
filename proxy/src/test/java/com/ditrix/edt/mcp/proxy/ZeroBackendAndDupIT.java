@@ -91,6 +91,8 @@ public class ZeroBackendAndDupIT
             McpTestClient.PROTOCOL_VERSION, initResult.get("protocolVersion").getAsString()); //$NON-NLS-1$
         assertEquals("serverInfo must identify the proxy", "edt-mcp-proxy", //$NON-NLS-1$ //$NON-NLS-2$
             initResult.getAsJsonObject("serverInfo").get("name").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("initialize must carry the plugin's working rules", McpWire.SERVER_INSTRUCTIONS, //$NON-NLS-1$
+            initResult.get(McpWire.KEY_INSTRUCTIONS).getAsString());
 
         // tools/list: no backend and no cache -> the minimal router_*-only list.
         JsonObject toolsList = client.listTools();

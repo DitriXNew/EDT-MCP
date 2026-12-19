@@ -392,7 +392,8 @@ Discovery): then the call needs `workspace`.
 
 ### Other MCP methods
 
-- `initialize` / `ping` — the proxy answers itself and issues its own session id.
+- `initialize` / `ping` — the proxy answers itself and issues its own session id. Its `initialize`
+  sends the plugin's `instructions` text unchanged.
 - `tools/list` — prefers an authenticated backend supporting the machine project-list
   contract, and one that did not answer its last project listing last, with the two router
   tools injected. A rejected/unreachable donor is skipped;

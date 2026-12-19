@@ -193,6 +193,21 @@ public class McpHttpHandlerTest
     }
 
     @Test
+    public void initializeOnBothHttpRoutesCarriesTheServerInstructions() throws Exception
+    {
+        var server = new com.ditrix.edt.mcp.server.McpServer();
+        var executor = new InterruptibleToolExecutor(server, handler);
+        var routes = java.util.Map.of("/mcp", new McpHttpHandler(server, handler, executor, false), //$NON-NLS-1$
+            "/mcp/plaintext", new McpHttpHandler(server, handler, executor, false, true)); //$NON-NLS-1$
+        for (var route : routes.entrySet())
+        {
+            var result = MockedExchange.post(route.getValue(), route.getKey(), "none", TestFrames.initialize("1")) //$NON-NLS-1$ //$NON-NLS-2$
+                .answer().json().getAsJsonObject("result"); //$NON-NLS-1$
+            assertEquals(route.getKey(), McpConstants.SERVER_INSTRUCTIONS, result.get("instructions").getAsString()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
     public void anInitializePastTheSessionLimitIsRefusedWithItsCodeInTheOwnersWords() throws Exception
     {
         McpHttpHandler route = MockedExchange.route(new com.ditrix.edt.mcp.server.McpServer(), handler);
