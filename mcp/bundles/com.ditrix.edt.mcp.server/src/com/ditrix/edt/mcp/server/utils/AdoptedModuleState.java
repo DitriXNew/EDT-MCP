@@ -775,7 +775,7 @@ public final class AdoptedModuleState
         }
         String path = projectRelativePath.replace('\\', '/');
         String owner = VendorSupportGuard.moduleOwnerFqn(path, false);
-        String file = path.substring(path.lastIndexOf('/') + 1);
+        String file = path.substring(path.lastIndexOf('/') + 1); // NOSONAR path is replace() of the argument null-checked above, never null
         if (owner == null || !file.regionMatches(true, file.length() - BSL.length(), BSL, 0, BSL.length()))
         {
             return false;

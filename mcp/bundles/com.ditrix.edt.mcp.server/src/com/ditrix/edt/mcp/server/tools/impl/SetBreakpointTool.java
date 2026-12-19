@@ -18,6 +18,7 @@ import java.util.function.Consumer;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IMarker;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.debug.core.model.IBreakpoint;
 
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
@@ -677,7 +678,7 @@ public class SetBreakpointTool implements IMcpTool
     /** Creates a line breakpoint; {@link BreakpointUtils#createLineBreakpoint} in production. */
     interface LineBreakpointFactory
     {
-        IBreakpoint create(IFile file, int line) throws Exception;
+        IBreakpoint create(IFile file, int line) throws CoreException;
     }
 
     /**

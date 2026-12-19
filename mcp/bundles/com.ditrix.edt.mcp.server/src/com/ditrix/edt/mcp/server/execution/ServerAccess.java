@@ -8,14 +8,14 @@ import java.util.function.Supplier;
 /** Resolves the host-owned server for callers outside the startup path. */
 public final class ServerAccess
 {
-    private static final AtomicReference<Supplier<? extends ServerRuntime>> PROVIDER =
+    private static final AtomicReference<Supplier<ServerRuntime>> PROVIDER =
         new AtomicReference<>(() -> null);
 
     /**
      * @param source the new provider
      * @return the provider it replaced, so a test can put it back
      */
-    public static Supplier<? extends ServerRuntime> install(Supplier<? extends ServerRuntime> source)
+    public static Supplier<ServerRuntime> install(Supplier<ServerRuntime> source)
     {
         return PROVIDER.getAndSet(source);
     }

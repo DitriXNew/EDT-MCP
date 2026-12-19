@@ -13,6 +13,7 @@ import org.eclipse.core.resources.IFile;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BreakpointUtils;
@@ -48,7 +49,7 @@ public class RemoveBreakpointTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .integerProperty("breakpointId", "Marker id returned by set_breakpoint") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("projectName", "EDT project name (when looking up by coordinates)") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("modulePath", "Module path from src/ (when looking up by coordinates)") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty(McpKeys.MODULE_PATH, "Module path from src/ (when looking up by coordinates)") //$NON-NLS-1$
             .stringProperty("module", "Deprecated alias of modulePath; pass modulePath instead") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("lineNumber", "1-based line number (when looking up by coordinates)") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
@@ -75,7 +76,7 @@ public class RemoveBreakpointTool implements IMcpTool
         long breakpointId = JsonNumbers.extractLongArgument(params, "breakpointId", -1L); //$NON-NLS-1$
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
         // modulePath is the canonical parameter; "module" is a legacy alias.
-        String modulePath = JsonUtils.extractStringArgument(params, "modulePath"); //$NON-NLS-1$
+        String modulePath = JsonUtils.extractStringArgument(params, McpKeys.MODULE_PATH);
         String module = (modulePath != null && !modulePath.isEmpty())
             ? modulePath
             : JsonUtils.extractStringArgument(params, "module"); //$NON-NLS-1$
@@ -94,7 +95,7 @@ public class RemoveBreakpointTool implements IMcpTool
                 {
                     return ToolResult.error("Provide either breakpointId or modulePath+lineNumber").toJson(); //$NON-NLS-1$
                 }
-                String problem = BslModuleFiles.modulePathProblem(module, "modulePath"); //$NON-NLS-1$
+                String problem = BslModuleFiles.modulePathProblem(module, McpKeys.MODULE_PATH);
                 if (problem != null)
                 {
                     return ToolResult.error(problem).toJson();
