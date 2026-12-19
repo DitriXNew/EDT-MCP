@@ -63,6 +63,7 @@ public class ListModulesTool implements IMcpTool
     private static final String MODULE_BSL = BslModuleAddress.Kind.MODULE.fileName();
     private static final String MODULE = BslModuleAddress.Kind.MODULE.token();
     private static final String FORM_MODULE = "FormModule"; //$NON-NLS-1$
+    private static final String COMMON_FORMS = "CommonForms"; //$NON-NLS-1$
     private static final String CONFIGURATION = "Configuration"; //$NON-NLS-1$
 
     @Override
@@ -248,7 +249,7 @@ public class ListModulesTool implements IMcpTool
             case "commonforms": //$NON-NLS-1$
                 collectSingleModuleType(scanCtx,
                     config.getCommonForms(), CommonForm::getName,
-                    "CommonForms", MODULE_BSL, FORM_MODULE, "CommonForm"); //$NON-NLS-1$ //$NON-NLS-2$
+                    COMMON_FORMS, MODULE_BSL, FORM_MODULE, "CommonForm"); //$NON-NLS-1$
                 break;
             case "webservices": //$NON-NLS-1$
                 collectSingleModuleType(scanCtx,
@@ -590,9 +591,10 @@ public class ListModulesTool implements IMcpTool
     }
 
     /**
-     * The module type label of a module path: {@code FormModule} for a form's {@code Module.bsl}
-     * ({@link BslModuleAddress#ofPath}) or an adopted form's base form, otherwise the file's own stem
-     * ({@code ObjectModule}, {@code ManagerModule}, {@code CommandModule}, {@code Module}...).
+     * The module type label of a module path: {@code FormModule} for an object form's {@code Module.bsl}
+     * ({@link BslModuleAddress#ofPath}) or its base form, otherwise the file's own stem ({@code ObjectModule},
+     * {@code ManagerModule}, {@code CommandModule}, {@code Module}...). A common form's file keeps the stem
+     * {@code Module} the scan has always printed; only {@code metadataType=commonForms} labels it {@code FormModule}.
      */
     static String determineModuleType(String modulePath)
     {
@@ -600,9 +602,13 @@ public class ListModulesTool implements IMcpTool
         String baseName = fileName.endsWith(BslModuleAddress.BSL_EXTENSION)
             ? fileName.substring(0, fileName.length() - BslModuleAddress.BSL_EXTENSION.length())
             : fileName;
+        if (!MODULE.equals(baseName) || modulePath.startsWith(COMMON_FORMS + '/'))
+        {
+            return baseName;
+        }
         BslModuleAddress address = BslModuleAddress.ofPath(modulePath);
         boolean formModule = address != null ? address.isFormModule() : BslModuleAddress.isBaseFormModule(modulePath);
-        return MODULE.equals(baseName) && formModule ? FORM_MODULE : baseName;
+        return formModule ? FORM_MODULE : baseName;
     }
 
     // ========== Helper methods ==========
