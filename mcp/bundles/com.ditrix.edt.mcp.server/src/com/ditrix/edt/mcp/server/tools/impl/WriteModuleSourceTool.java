@@ -299,9 +299,8 @@ public class WriteModuleSourceTool implements IMcpTool
             .booleanProperty("overwrite", //$NON-NLS-1$
                 "Force mode=replace over an existing module without an expectedSource check (default false).") //$NON-NLS-1$
             .stringProperty("expectedHash", //$NON-NLS-1$
-                "Lost-update guard: the hash from the read that produced your edit. The write is " //$NON-NLS-1$
-                + "rejected if the module changed since; required for every method-targeted mode " //$NON-NLS-1$
-                + "and deleteMethods/deleteModule.") //$NON-NLS-1$
+                "Lost-update guard: the hash from the read that produced your edit; a module changed since " //$NON-NLS-1$
+                + "is refused. Required for replaceMethod, insertBefore, insertAfter, deleteMethods, deleteModule.") //$NON-NLS-1$
             .booleanProperty(AWAIT_MARKERS,
                 "Wait for EDT's validation and return the module's markers (default true); false returns at once.") //$NON-NLS-1$
             .enumProperty(REJECT_ON_NEW_MARKERS,

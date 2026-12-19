@@ -93,6 +93,38 @@ public class WriteModuleSourceToolTest
     }
 
     @Test
+    public void testTheWireExpectedHashNamesExactlyTheModesThatRequireIt()
+    {
+        JsonObject properties = com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor.compact(
+            WriteModuleSourceTool.NAME, JsonParser.parseString(new WriteModuleSourceTool().getInputSchema()))
+            .getAsJsonObject().getAsJsonObject("properties"); //$NON-NLS-1$
+        assertEquals("Lost-update guard: the hash from the read that produced your edit; a module changed since is " //$NON-NLS-1$
+            + "refused. Required for replaceMethod, insertBefore, insertAfter, deleteMethods, deleteModule.", //$NON-NLS-1$
+            properties.getAsJsonObject("expectedHash").get("description").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        for (String mode : new String[] {"replaceMethod", "insertBefore", "insertAfter", "deleteMethods", "deleteModule"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("projectName", "NoSuchProjectHashProbe"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("modulePath", "CommonModules/Calc/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("mode", mode); //$NON-NLS-1$
+            if (mode.startsWith("delete")) //$NON-NLS-1$
+            {
+                if ("deleteMethods".equals(mode)) //$NON-NLS-1$
+                {
+                    params.put("methodNames", "[\"Add\"]"); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+            }
+            else
+            {
+                params.put("methodName", "Add"); //$NON-NLS-1$ //$NON-NLS-2$
+                params.put("source", "Procedure X()\nEndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            String result = new WriteModuleSourceTool().execute(params);
+            assertTrue(mode + ": " + result, result.contains("expectedHash is required for mode=" + mode)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
     public void testDescriptionContainsConditionalSearchFirstNudge()
     {
         String sentence = "If semantic_search is available, search for an existing implementation before writing a new method."; //$NON-NLS-1$
