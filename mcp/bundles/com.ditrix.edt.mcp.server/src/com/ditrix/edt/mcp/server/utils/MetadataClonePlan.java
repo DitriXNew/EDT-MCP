@@ -132,7 +132,9 @@ public final class MetadataClonePlan
         if (!supportedAddress(fqn))
         {
             return "Unsupported source '" + fqn + "'. Pass one top object as Type.Name (e.g. Catalog.Name) "
-                + "in a configuration or extension project; Type is one of " + KIND_LIST + ".";
+                + "in a configuration or extension project; Type is one of " + KIND_LIST + "."
+                + (ownedTemplate(fqn) ? " An owned template is cloned into another project with clone_metadata_set."
+                    : "");
         }
         if (newName != null && (newName.isBlank() || !StringUtils.isValidName(newName)))
         {
@@ -145,6 +147,20 @@ public final class MetadataClonePlan
                 + "first, then repeat the same newName and transfer selection with its contentHash.";
         }
         return rawTransfer == null ? null : transferError(rawTransfer);
+    }
+
+    /** Whether {@code fqn} addresses an owned template: {@code Type.Owner.Template.Name}, either language. */
+    public static boolean ownedTemplate(String fqn)
+    {
+        if (fqn == null)
+        {
+            return false;
+        }
+        String[] parts = MetadataTypeUtils.normalizeFqn(fqn).split("\\.", -1);
+        MetadataTypeUtils.NestedKindInfo kind = parts.length == 4 ? MetadataTypeUtils.resolveNestedKind(parts[2])
+            : null;
+        return kind != null && "Template".equals(kind.getEnglish())
+            && MetadataTypeUtils.toEnglishSingular(parts[0]) != null && !parts[1].isBlank() && !parts[3].isBlank();
     }
 
     private static boolean supportedAddress(String fqn)

@@ -57,22 +57,12 @@ public final class CloneTemplateSet
     /** The answer member that routes the post-export verification here; removed once verified. */
     public static final String TEMPLATE_OWNERS = "templateOwners";
 
-    private static final String TEMPLATE = "Template";
-
     private CloneTemplateSet() { }
 
     /** Whether {@code fqn} addresses an owned template: {@code Type.Owner.Template.Name}, either language. */
     public static boolean address(String fqn)
     {
-        if (fqn == null)
-        {
-            return false;
-        }
-        String[] parts = MetadataTypeUtils.normalizeFqn(fqn).split("\\.", -1);
-        MetadataTypeUtils.NestedKindInfo kind = parts.length == 4 ? MetadataTypeUtils.resolveNestedKind(parts[2])
-            : null;
-        return kind != null && TEMPLATE.equals(kind.getEnglish()) && MetadataTypeUtils.toEnglishSingular(parts[0])
-            != null && !parts[1].isBlank() && !parts[3].isBlank();
+        return MetadataClonePlan.ownedTemplate(fqn);
     }
 
     /** One template of the call, valid only inside the transaction that read it. */

@@ -346,6 +346,16 @@ public class CloneMetadataObjectToolTest
             String result = new CloneMetadataObjectTool().execute(Map.of("projectName", "NoProject", "fqn", fqn));
             assertTrue(result, ToolResult.isErrorPayload(result));
             assertTrue(result, result.contains("Catalog.Name"));
+            assertFalse(result, result.contains("clone_metadata_set"));
+        }
+        // "Документ.Заказ.Макет.Печать": an owned template, Russian tokens.
+        for (String fqn : new String[] {"Report.R.Template.T",
+            "\u0414\u043e\u043a\u0443\u043c\u0435\u043d\u0442.Order.\u041c\u0430\u043a\u0435\u0442.Print"})
+        {
+            String result = new CloneMetadataObjectTool().execute(Map.of("projectName", "NoProject", "fqn", fqn));
+            assertTrue(result, ToolResult.isErrorPayload(result));
+            assertTrue(result, result.contains("An owned template is cloned into another project with "
+                + "clone_metadata_set"));
         }
     }
 
