@@ -128,10 +128,32 @@ public class NetworkPathRefusalTest
         assertTrue(profiling.getMessage(), profiling.getMessage().contains("network share")); //$NON-NLS-1$
     }
 
+    private static boolean windows()
+    {
+        return java.io.File.separatorChar == '\\';
+    }
+
+    /** A native absolute root that never exists, so nothing below it can be probed by accident. */
+    private static Path nativeRoot()
+    {
+        return Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().resolve("zz-no-such-allowed-root"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** Elsewhere a Windows share spelling is not an absolute path, so no root can contain it. */
+    @Test
+    public void aWindowsShareSpellingIsUnderNoRootOffWindows()
+    {
+        org.junit.Assume.assumeFalse(windows());
+        String configured = nativeRoot().toString();
+        assertFalse(WorkspacePaths.isUnderAllowedRootByName(SHARE + "\\x.cfe", null, configured)); //$NON-NLS-1$
+        assertNotNull(WorkspacePaths.networkPathProblem(SHARE + "\\x.cfe", "cfePath")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     @Test
     public void aShareNamedByAnAllowedRootIsJudgedByNameOnly()
     {
-        String configured = SHARE + ";" + Path.of("C:\\work"); //$NON-NLS-1$ //$NON-NLS-2$
+        org.junit.Assume.assumeTrue("a share is an absolute root only on Windows", windows()); //$NON-NLS-1$
+        String configured = SHARE + ";" + nativeRoot(); //$NON-NLS-1$
         assertTrue(WorkspacePaths.isUnderAllowedRootByName(SHARE + "\\x.cfe", null, configured)); //$NON-NLS-1$
         assertFalse(WorkspacePaths.isUnderAllowedRootByName("\\\\192.0.2.2\\share\\x.cfe", null, configured)); //$NON-NLS-1$
         assertFalse(WorkspacePaths.isUnderAllowedRootByName(SHARE + "\\..\\other\\x.cfe", null, configured)); //$NON-NLS-1$
@@ -143,14 +165,14 @@ public class NetworkPathRefusalTest
     public void theAllowedRootsCheckNeverAsksAboutAPathUnderNoRoot() throws IOException
     {
         RecordingProbe probe = new RecordingProbe();
-        String configured = Path.of("C:\\work").toString(); //$NON-NLS-1$
+        String configured = nativeRoot().toString();
         for (String value : new String[] { SHARE + "\\x", "//192.0.2.1/share/x" }) //$NON-NLS-1$ //$NON-NLS-2$
         {
             assertFalse(WorkspacePaths.isAllowed(Path.of(value), null, configured, probe));
         }
         assertTrue("asked about " + probe.asked, probe.asked.isEmpty()); //$NON-NLS-1$
         // A path under a root by name is asked about, so the probe is genuinely the one consulted.
-        WorkspacePaths.isAllowed(Path.of("C:\\work\\x"), null, configured, probe); //$NON-NLS-1$
+        WorkspacePaths.isAllowed(nativeRoot().resolve("x"), null, configured, probe); //$NON-NLS-1$
         assertFalse(probe.asked.isEmpty());
     }
 }

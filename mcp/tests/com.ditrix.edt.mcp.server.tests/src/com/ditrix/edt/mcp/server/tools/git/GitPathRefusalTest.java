@@ -113,7 +113,8 @@ public class GitPathRefusalTest
         String share = GitClone.targetRootProblem(SHARE + "\\repo", probe); //$NON-NLS-1$
         assertNotNull(share);
         assertTrue(share, share.contains(SHARE + "\\repo")); //$NON-NLS-1$
-        assertTrue(share, share.contains("mcpAllowedRoots")); //$NON-NLS-1$
+        // On Windows the share is absolute and under no root; elsewhere the spelling is not absolute at all.
+        assertTrue(share, share.contains("Allowed roots")); //$NON-NLS-1$
         assertTrue("asked about " + probe.asked, probe.asked.isEmpty()); //$NON-NLS-1$
         assertNotNull(GitClone.targetRootProblem("relative-repo")); //$NON-NLS-1$
         assertNull(GitClone.targetRootProblem(workTree.resolve("repo").toString())); //$NON-NLS-1$
@@ -152,5 +153,37 @@ public class GitPathRefusalTest
             assertNotNull(argv.toString(), problem);
             assertTrue(problem, problem.endsWith("Pass a path inside the project.")); //$NON-NLS-1$
         }
+    }
+
+    /** The hint is offered only when the attached token would become a non-path value of the option. */
+    @Test
+    public void theAttachHintIsOfferedOnlyWhereAttachingMakesAValue()
+    {
+        // Offered: a cluster of one, and a cluster whose only rest-consuming letter is its last.
+        assertHint(List.of("git", "log", "-S", "//x"), "'-S//x'"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        assertHint(List.of("git", "log", "-pS", "//x"), "'-pS//x'"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        assertHint(List.of("git", "commit", "-am", "//x"), "'-am//x'"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        // Not offered: a file-taking letter consumes the rest ('-OS' reads 'S//x' as an order file), an earlier
+        // value letter already owns the rest, a letter that takes a file ('commit -t', 'blame -S'), no letter
+        // takes a value, or the subcommand has no table entry.
+        for (List<String> argv : List.of(List.of("git", "diff", "-OS", "//x"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            List.of("git", "log", "-Sp", "//x"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            List.of("git", "commit", "-t", "//x"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            List.of("git", "blame", "-S", "//x"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            List.of("git", "log", "-p", "//x"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            List.of("git", "status", "-s", "//x"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            List.of("git", "log", "--grep", "//x"))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            String problem = GitOperands.outsideRepositoryOperand(argv, workTree.toFile(), new RecordingProbe());
+            assertNotNull(argv.toString(), problem);
+            assertTrue(argv + ": " + problem, problem.endsWith("Pass a path inside the project.")); //$NON-NLS-1$
+        }
+    }
+
+    private void assertHint(List<String> argv, String attached)
+    {
+        String problem = GitOperands.outsideRepositoryOperand(argv, workTree.toFile(), new RecordingProbe());
+        assertNotNull(argv.toString(), problem);
+        assertTrue(argv + ": " + problem, problem.endsWith("attach it to the option as one argument: " + attached + ".")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 }

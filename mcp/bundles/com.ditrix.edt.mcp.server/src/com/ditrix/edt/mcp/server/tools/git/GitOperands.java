@@ -95,14 +95,17 @@ final class GitOperands
         {
             return ""; //$NON-NLS-1$
         }
-        // The cluster's FIRST value-taking letter must be its last: an earlier one would already own the rest.
+        // Attached, the token must become a VALUE: the cluster's first letter that consumes the rest must be its
+        // last, and must take a value - a file-taking letter would read the attached token as a file.
         String valueTaking = GitOptions.VALUE_TAKING_SHORT_OPTIONS.getOrDefault(subcommand, ""); //$NON-NLS-1$
+        String fileTaking = GitOptions.FILE_TAKING_SHORT_OPTIONS.getOrDefault(subcommand, ""); //$NON-NLS-1$
         int first = 1;
-        while (first < previous.length() && valueTaking.indexOf(previous.charAt(first)) < 0)
+        while (first < previous.length() && valueTaking.indexOf(previous.charAt(first)) < 0
+            && fileTaking.indexOf(previous.charAt(first)) < 0)
         {
             first++;
         }
-        if (first != previous.length() - 1)
+        if (first != previous.length() - 1 || fileTaking.indexOf(previous.charAt(first)) >= 0)
         {
             return ""; //$NON-NLS-1$
         }
