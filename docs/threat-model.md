@@ -13,6 +13,9 @@ credentials and local processes. The proxy also holds credentials for several
 EDT instances. Build jobs produce executable plugins and update sites.
 
 - A user who enables a tool delegates its capabilities to every admitted client.
+  Stateless HTTP requests must pass listener admission and match their version, method
+  and required name headers before dispatch. A supplied session ID grants no access.
+  Only the individual POST response owns its cancellation and subscription state.
   Sessions identify connections. They do not isolate projects or grant separate
   permissions. All clients share the history and the enabled tool surface.
 - Treat browser pages, caller input, repository configuration, imported files,

@@ -177,8 +177,10 @@ does not declare resources, so stdio clients do not see them yet.
 | `edt-long-operations` | Job mode: `jobId`, polling, cancelling, an unknown outcome and safe retries |
 | `edt-run-and-debug` | Launching, updating an infobase, breakpoints and YAXUnit runs |
 
-Clients that list skills over MCP (the `io.modelcontextprotocol/skills` extension, as `<server>:<skill>`) require MCP
-revision 2026-07-28; this server speaks 2025-11-25, so it serves the skills as plain resources.
+Connect directly to the plugin over Streamable HTTP for MCP 2026-07-28. The plugin declares
+`io.modelcontextprotocol/skills` in `server/discover`. Clients can list the skills with `skills/list`,
+load a manifest with `skills/get` and read each file with `resources/read`. Earlier clients can still
+use `initialize` and read the resources. The proxy and stdio bridge still require the handshake.
 
 ## Security in brief
 

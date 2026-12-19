@@ -10,6 +10,7 @@ re-implement them. See SKILL.md for the full guide.
 Python stdlib only. No third-party dependencies.
 """
 
+import base64
 import collections
 import contextlib
 import fnmatch
@@ -1835,11 +1836,58 @@ def raw_request(message=None, session=None, origin=None, http_method="POST", url
     An HTTP error status is a result here, not an exception: the status is what such a test asserts.
     `message` is sent as the JSON body (see rpc_message); None sends no body, as a DELETE does."""
     req = _http_request(message, session=session, origin=origin, http_method=http_method, url=url)
+    return _raw_response(req, timeout)
+
+
+def _raw_response(req, timeout):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return RawResponse(resp.status, resp.headers, resp.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         return RawResponse(e.code, e.headers, e.read().decode("utf-8", "replace"))
+
+
+MODERN_VERSION = "2026-07-28"
+
+
+def modern_request(method, params=None, *, version=MODERN_VERSION, capabilities=None, headers=None, request_id=None):
+    """Build a sessionless POST. Callers may close an open response to cancel it."""
+    fields = dict(params or {})
+    fields["_meta"] = {"io.modelcontextprotocol/protocolVersion": version,
+                       "io.modelcontextprotocol/clientCapabilities": capabilities or {},
+                       "io.modelcontextprotocol/clientInfo": {"name": "edt-e2e", "version": "1"}}
+    req = _http_request(rpc_message(method, fields, uuid.uuid4().hex if request_id is None else request_id))
+    mirrors = {PROTOCOL_VERSION_HEADER: version, "Mcp-Method": method}
+    if method in ("tools/call", "prompts/get", "resources/read"):
+        name = fields["uri" if method == "resources/read" else "name"]
+        if (not name.isascii() or not name.isprintable() or name.strip() != name
+                or (name.startswith("=?base64?") and name.endswith("?="))):
+            name = "=?base64?" + base64.b64encode(name.encode()).decode("ascii") + "?="
+        mirrors["Mcp-Name"] = name
+    mirrors.update(headers or {})
+    for key, value in mirrors.items():
+        req.add_header(key, value)
+    return req
+
+
+def modern_rpc(method, params=None, *, status=200, **options):
+    req = modern_request(method, params, **options)
+    response = _raw_response(req, CALL_TIMEOUT)
+    if response.status != status or response.headers.get(SESSION_HEADER):
+        _fail("%s expected sessionless HTTP %s, got %s" % (method, status, response.status))
+    answer = _parse_response(response.text)
+    if answer.get("jsonrpc") != "2.0" or answer.get("id") != json.loads(req.data)["id"]:
+        _fail("%s returned the wrong envelope" % method)
+    if status != 200:
+        return answer["error"]
+    result = answer["result"]
+    if result.get("resultType") != "complete":
+        _fail("%s must return a complete result" % method)
+    cacheable = method.endswith("/list") or method in ("server/discover", "skills/get", "resources/read")
+    if cacheable and (type(result.get("ttlMs")) is not int or result["ttlMs"] < 0
+                      or result.get("cacheScope") not in ("private", "public")):
+        _fail("%s returned invalid cache hints" % method)
+    return result
 
 
 def open_raw_session(client_name, url=None, opened=None):
