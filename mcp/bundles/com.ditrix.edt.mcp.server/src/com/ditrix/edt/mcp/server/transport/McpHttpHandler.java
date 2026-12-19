@@ -190,7 +190,7 @@ public class McpHttpHandler implements HttpHandler
             return;
         }
 
-        if ("GET".equals(method)) //$NON-NLS-1$
+        if ("GET".equals(method) && !HttpRevision.modernHeader(exchange.getRequestHeaders())) //$NON-NLS-1$
         {
             handleSseInDedicatedPool(exchange);
             return;
@@ -286,7 +286,7 @@ public class McpHttpHandler implements HttpHandler
         {
             return posts.handleMcpRequest(exchange);
         }
-        else if ("DELETE".equals(method)) //$NON-NLS-1$
+        else if ("DELETE".equals(method) && !HttpRevision.modernHeader(exchange.getRequestHeaders())) //$NON-NLS-1$
         {
             // Session termination, and it now terminates something: the named session is
             // closed and its next request answers 404. Idempotent - an absent or already
@@ -440,21 +440,17 @@ public class McpHttpHandler implements HttpHandler
             Route route = Route.of(request);
 
             boolean isInitialize = route == Route.INITIALIZE;
-            // Session admission. initialize needs no session - it is what mints one; a body that did not parse, or
-            // that is not a valid message, never had a method to attach to a session and is answered as the invalid
-            // request it is, as on every transport - never under an id of a type no answer can carry. Everything else
-            // must present the id this listener issued, and is answered with the capabilities THAT client declared.
+            // Only valid requests enter admission. A handshake mints a session, a stateless POST never reads one.
             ClientCapabilities sessionCapabilities = null;
             String presentedSessionId = null;
-            if (request != null && request.isValid() && McpRevision.DISCOVER.equals(request.getMethod())
-                && request.getParams() != null && request.getParams().get(McpRevision.META) instanceof java.util.Map<?, ?> meta
-                && McpRevision.VERSION.equals(meta.get(McpRevision.PROTOCOL))
-                && meta.get(McpRevision.CAPABILITIES) instanceof java.util.Map<?, ?>
-                && McpRevision.VERSION.equals(exchange.getRequestHeaders().getFirst(McpConstants.HEADER_PROTOCOL_VERSION))
-                && McpRevision.DISCOVER.equals(exchange.getRequestHeaders().getFirst("Mcp-Method")))
+            if (!isInitialize && request != null && request.isValid()
+                && !HttpRevision.admit(exchange, request))
             {
-                request.admitStateless();
-                sessionCapabilities = ClientCapabilities.ABSENT;
+                return false;
+            }
+            if (request != null && request.stateless())
+            {
+                sessionCapabilities = McpRequestRouter.parseClientCapabilities(request).withPlainTextMode(plainTextMode);
             }
             else if (!isInitialize && request != null && request.isValid())
             {
@@ -484,7 +480,7 @@ public class McpHttpHandler implements HttpHandler
             // Only a JSON-RPC 2.0 notification cancels, here as on IPC and stdio. A message of another version, or
             // one that carries an id and so is a request, falls through to the dispatch below, which answers it as
             // what it is.
-            if (request != null && request.isNotification()
+            if (request != null && !request.stateless() && request.isNotification()
                 && McpConstants.METHOD_CANCELLED.equals(request.getMethod()))
             {
                 // Only a call of the presenting session can be cancelled: its request ids are its own.
@@ -552,7 +548,7 @@ public class McpHttpHandler implements HttpHandler
             // Framed as a tool call's response is: one SSE event for a client that accepts them, plain JSON otherwise.
             if (request != null && request.stateless())
             {
-                responder(exchange).sendImmediate(response);
+                new StatelessResponse(exchange, request).send(response);
             }
             else
             {
@@ -581,10 +577,11 @@ public class McpHttpHandler implements HttpHandler
             // The call takes one of the execution permits there, or waits for one in their queue; one that gets its
             // permit from the queue after its session was closed does not start.
             if (!interruptibleExecutor.handOff(new InterruptibleToolExecutor.Start(
-                responder(exchange), requestBody, request, startNanos,
+                request.stateless() ? new StatelessResponse(exchange, request) : responder(exchange),
+                requestBody, request, startNanos,
                 sessionCapabilities, sessionId, null, null, toolCalls, deferredResponseDeadlineMs,
                 server.laneFor(request.getToolName()), server.getToolQueueWaitMs(),
-                () -> sessions.isValid(sessionId)),
+                () -> request.stateless() || sessions.isValid(sessionId)),
                 HeadlessLifetime.current()))
             {
                 return false;
@@ -593,7 +590,7 @@ public class McpHttpHandler implements HttpHandler
             // nothing below may throw, or the caller would do both.
             try
             {
-                if (!sessions.isValid(sessionId))
+                if (!request.stateless() && !sessions.isValid(sessionId))
                 {
                     // A DELETE closed the session after this request's lookup, and swept the queue before the call
                     // was in it. The session is closed before the sweep, so one of the two sweeps finds the call - or

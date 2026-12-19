@@ -45,7 +45,7 @@ final class GuidedWorkflows
     static final String GUIDES_URI = "edt://projects/{projectName}/guides/{guideName}";
     static final int COMPLETION_LIMIT = 50;
     static final int COMPLETIONS_PER_SECOND = 100;
-    private static final int RESOURCE_NOT_FOUND = -32002;
+    static final int RESOURCE_NOT_FOUND = -32002;
     private static final String HEALTH_DESCRIPTION = "Review current EDT project problems and propose a prioritized repair plan without changing the project.";
 
     private final McpToolRegistry registry;

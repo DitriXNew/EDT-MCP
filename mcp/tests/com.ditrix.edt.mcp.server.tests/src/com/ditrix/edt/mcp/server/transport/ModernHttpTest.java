@@ -90,4 +90,117 @@ public class ModernHttpTest
             }
         }
     }
+
+    private static JsonObject error(MockedExchange post, int status, int code) throws Exception
+    {
+        post.answer();
+        assertEquals(post.body(), status, post.status());
+        var error = post.json().getAsJsonObject("error");
+        assertEquals(post.body(), code, error.get("code").getAsInt());
+        return error;
+    }
+
+    @Test
+    public void validationPrecedesExecution() throws Exception
+    {
+        var wrong = post("tools/call", "{\"name\":\"wrong\"}");
+        wrong.exchange.getRequestHeaders().set("Mcp-Name", "other");
+        error(wrong, 400, -32020);
+        for (String header : new String[] {"Mcp-Method", "MCP-Protocol-Version", "Mcp-Name"})
+        {
+            var missing = post("resources/read", "{\"uri\":\"skill://x\"}");
+            var headers = missing.exchange.getRequestHeaders();
+            headers.set("Mcp-Name", "skill://x");
+            headers.remove(header);
+            error(missing, 400, -32020);
+            missing = post("resources/read", "{\"uri\":\"skill://x\"}");
+            headers = missing.exchange.getRequestHeaders();
+            headers.set("Mcp-Name", "skill://x");
+            headers.add(header, "another");
+            error(missing, 400, -32020);
+        }
+        var encoded = post("resources/read", "{\"uri\":\"\u00e9\"}");
+        encoded.exchange.getRequestHeaders().set("Mcp-Name", "=?base64?w6k=?=");
+        error(encoded, 200, -32602);
+        var invalid = post("resources/read", "{\"uri\":\"\u00e9\"}");
+        invalid.exchange.getRequestHeaders().set("Mcp-Name", "=?base64?!!!?=");
+        error(invalid, 400, -32020);
+        error(request("tools/list", "{}", VERSION, "false"), 400, -32602);
+    }
+
+    @Test
+    public void versionErrorsAndRemovedMethods() throws Exception
+    {
+        var data = error(request("server/discover", "{}", "2099-01-01", "{}"), 400, -32022)
+            .getAsJsonObject("data");
+        assertEquals("2099-01-01", data.get("requested").getAsString());
+        assertEquals(VERSION, data.getAsJsonArray("supported").get(0).getAsString());
+        for (String method : new String[] {"ping", "logging/setLevel", "unknown", "resources/subscribe"})
+        {
+            error(post(method, "{}"), 404, -32601);
+        }
+        assertEquals(0, result(post("resources/templates/list", "{}")).getAsJsonArray("resourceTemplates").size());
+    }
+
+    @Test
+    public void toolsUseOnlyThisRequestsCapabilities() throws Exception
+    {
+        var registry = com.ditrix.edt.mcp.server.tools.McpToolRegistry.getInstance();
+        var tool = new com.ditrix.edt.mcp.server.tools.IMcpTool() {
+            public String getName() { return "test_modern"; }
+            public String getDescription() { return "Return a value"; }
+            public String getInputSchema() { return StdioTestSupport.NO_PROPERTIES; }
+            public ResponseType getResponseType() { return ResponseType.JSON; }
+            public String execute(java.util.Map<String, String> params) { return "{\"answer\":42}"; }
+        };
+        registry.replaceAll(java.util.List.of(tool));
+        for (boolean enabled : new boolean[] {false, true})
+        {
+            String caps = enabled ? "{}" : "{\"experimental\":{\"structuredContent\":false}}";
+            assertEquals("test_modern", result(request("tools/list", "{}", VERSION, caps))
+                .getAsJsonArray("tools").get(0).getAsJsonObject().get("name").getAsString());
+            var call = request("tools/call", "{\"name\":\"test_modern\"}", VERSION, caps);
+            call.exchange.getRequestHeaders().set("Mcp-Name", "test_modern");
+            call.exchange.getRequestHeaders().set("Mcp-Session-Id", "unrelated");
+            call.answer();
+            assertEquals(200, call.status());
+            String body = call.body();
+            if (body.contains("data: "))
+            {
+                assertFalse(body.contains("\nid: "));
+                body = body.substring(body.indexOf("data: ") + 6).strip();
+            }
+            var value = JsonParser.parseString(body).getAsJsonObject().getAsJsonObject("result");
+            assertEquals("complete", value.get("resultType").getAsString());
+            assertEquals(enabled, value.has("structuredContent"));
+            if (enabled)
+            {
+                assertEquals(42, value.getAsJsonObject("structuredContent").get("answer").getAsInt());
+            }
+        }
+    }
+
+    @org.junit.Rule
+    public final com.ditrix.edt.mcp.server.SavedToolsAndHistory savedToolsAndHistory =
+        new com.ditrix.edt.mcp.server.SavedToolsAndHistory();
+
+    @Test
+    public void modernRequestsCannotBorrowASessionOrSkipOriginValidation() throws Exception
+    {
+        String session = route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+        var mismatch = post("tools/list", "{}");
+        mismatch.exchange.getRequestHeaders().set("Mcp-Session-Id", session);
+        mismatch.exchange.getRequestHeaders().set("Mcp-Method", "tools/call");
+        error(mismatch, 400, -32020);
+        var version = post("tools/list", "{}");
+        version.exchange.getRequestHeaders().set("MCP-Protocol-Version", "2025-11-25");
+        error(version, 400, -32020);
+        var invalidOrigin = post("server/discover", "{}");
+        invalidOrigin.exchange.getRequestHeaders().set("Origin", "https://example.invalid");
+        assertEquals(403, invalidOrigin.answer().status());
+        var get = MockedExchange.get(route, session);
+        get.exchange.getRequestHeaders().set("MCP-Protocol-Version", VERSION);
+        assertEquals(405, get.answer().status());
+        assertTrue(route.getSessions().isValid(session));
+    }
 }

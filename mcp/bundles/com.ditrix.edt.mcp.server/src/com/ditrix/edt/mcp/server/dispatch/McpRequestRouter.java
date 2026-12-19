@@ -174,7 +174,7 @@ public final class McpRequestRouter
 
         // Ping utility (MCP basic utilities): a connection-health check that takes no
         // params and MUST respond promptly with an empty result object.
-        if (McpConstants.METHOD_PING.equals(method))
+        if (!request.stateless() && McpConstants.METHOD_PING.equals(method))
         {
             return GsonProvider.toJson(JsonRpcResponse.success(requestId, new JsonObject()));
         }
@@ -214,7 +214,6 @@ public final class McpRequestRouter
             capabilities.add("extensions", extensions);
             discovery.add("capabilities", capabilities);
             discovery.addProperty("instructions", result.getInstructions());
-            McpRevision.complete(discovery, McpRevision.DISCOVER);
             return JsonRpcResponse.resultEnvelope(requestId, discovery);
         }
         return GsonProvider.toJson(JsonRpcResponse.success(requestId, result));
@@ -243,7 +242,9 @@ public final class McpRequestRouter
         {
             return ClientCapabilities.ABSENT;
         }
-        Object capabilities = params.get("capabilities"); //$NON-NLS-1$
+        Object capabilities = request.stateless()
+            ? ((Map<?, ?>) params.get(McpRevision.META)).get(McpRevision.CAPABILITIES)
+            : params.get("capabilities"); //$NON-NLS-1$
         if (capabilities == null)
         {
             return ClientCapabilities.ABSENT;
@@ -287,6 +288,11 @@ public final class McpRequestRouter
         }
         catch (GuidedWorkflows.RequestError e)
         {
+            if (request.stateless() && e.code() == GuidedWorkflows.RESOURCE_NOT_FOUND)
+            {
+                return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
+                    "Unknown resource. Check resources/templates/list and the project name.");
+            }
             return JsonRpcResponse.errorEnvelope(requestId, e.code(), e.getMessage());
         }
     }
