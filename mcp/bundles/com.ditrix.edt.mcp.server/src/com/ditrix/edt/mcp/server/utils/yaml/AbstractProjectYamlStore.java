@@ -530,26 +530,6 @@ public abstract class AbstractProjectYamlStore<S> {
         Object of(java.nio.file.Path location) throws IOException;
     }
 
-    /**
-     * Removes a file the failed first save created, unless the path names another file by now (a rename over
-     * it): that file is not this edit's to remove.
-     */
-    static boolean discardCreated(java.nio.file.Path location, Object key, FileKeys keys) throws IOException {
-        if (key != null) {
-            Object now;
-            try {
-                now = keys.of(location);
-            } catch (NoSuchFileException e) {
-                return false;
-            }
-            if (!key.equals(now)) {
-                Log.warning("Association file was replaced during a failed save; leaving it: " + location);
-                return false;
-            }
-        }
-        return Files.deleteIfExists(location);
-    }
-
     /** The workspace learns about a file written or deleted on disk; a failure leaves it out of sync only. */
     private static void refresh(IFile file) {
         try {
@@ -606,9 +586,11 @@ public abstract class AbstractProjectYamlStore<S> {
      * <h2>Declared limitations</h2>
      * <ul>
      * <li><b>A write cut off by a crash can leave a partial file</b>, as the in-place write always could. A
-     * write that fails with an exception puts the previous bytes back. A temporary file moved over the target
-     * is not used: the move replaces a symbolic link, drops the file's mode and group, and needs a second lock
-     * that every writer would have to find, which the file's own lock already is.</li>
+     * write that fails with an exception puts the previous bytes back; a first save that fails leaves the
+     * file it created empty, which reads as no entries. Nothing is deleted by path on a failure. A temporary
+     * file moved over the target is not used: the move replaces a symbolic link, drops the file's mode and
+     * group, and needs a second lock that every writer would have to find, which the file's own lock already
+     * is.</li>
      * <li><b>The lock binds this store's writers only.</b> On POSIX it is advisory: git or an editor does
      * not take it, which is why the bytes are compared under the lock. A file system that cannot lock at all
      * is written without a lock, as before.</li>
@@ -619,24 +601,22 @@ public abstract class AbstractProjectYamlStore<S> {
      * </ul>
      */
     static final class Held implements AutoCloseable {
-        static final Held BUSY = new Held(null, null, null, null, false, null);
+        static final Held BUSY = new Held(null, null, null, null, null);
         private final RandomAccessFile file;
         /** {@code null} on a file system that cannot lock. */
         private final FileLock lock;
         private final java.nio.file.Path location;
         /** What the path named when the lock was taken; {@code null} where the platform has no file key. */
         private final Object key;
-        private final boolean created;
 
         private final FileKeys keys;
 
         private Held(RandomAccessFile file, FileLock lock, java.nio.file.Path location, Object key,
-                boolean created, FileKeys keys) {
+                FileKeys keys) {
             this.file = file;
             this.lock = lock;
             this.location = location;
             this.key = key;
-            this.created = created;
             this.keys = keys;
         }
 
@@ -669,7 +649,7 @@ public abstract class AbstractProjectYamlStore<S> {
                     held = BUSY;
                     return held;
                 }
-                held = new Held(file, lock.held(), location, key, created, keys);
+                held = new Held(file, lock.held(), location, key, keys);
                 return held;
             } finally {
                 if (held == null || held == BUSY) {
@@ -692,19 +672,21 @@ public abstract class AbstractProjectYamlStore<S> {
 
         /**
          * Rewrites the file in place, as before this store re-read it under the lock. A write that fails half
-         * way puts the previous bytes back through the same handle, or removes a file this edit created.
+         * way puts the previous bytes back through the same handle - none for a file this edit created, which
+         * stays empty. The path is never deleted here: it may be a link, or name another file by now.
          */
         void write(byte[] content) throws IOException {
+            write(content, Held::replace);
+        }
+
+        /** {@link #write(byte[])} with the step that writes {@code content}; the restore is always the real one. */
+        void write(byte[] content, Replace step) throws IOException {
             byte[] previous = read();
             try {
-                replace(content);
+                step.apply(file, content);
             } catch (IOException e) {
                 try {
-                    if (created && previous.length == 0) {
-                        discardCreated(location, key, keys);
-                    } else {
-                        replace(previous);
-                    }
+                    replace(file, previous);
                 } catch (IOException restore) {
                     e.addSuppressed(restore);
                 }
@@ -712,7 +694,12 @@ public abstract class AbstractProjectYamlStore<S> {
             }
         }
 
-        private void replace(byte[] content) throws IOException {
+        /** Writes {@code content} as the whole file through {@code file}. */
+        interface Replace {
+            void apply(RandomAccessFile file, byte[] content) throws IOException;
+        }
+
+        private static void replace(RandomAccessFile file, byte[] content) throws IOException {
             file.setLength(0);
             file.seek(0);
             file.write(content);

@@ -573,27 +573,87 @@ public class ProjectYamlStoreTest {
         assertNull(onDisk.getTagByName("Lost"));
     }
 
+    /** A write step that writes part of the content and then fails, as a full disk or a size limit does. */
+    private static AbstractProjectYamlStore.Held.Replace failingAfterPart(Runnable meanwhile) {
+        return (file, content) -> {
+            file.setLength(0);
+            file.seek(0);
+            file.write(content, 0, content.length / 2);
+            meanwhile.run();
+            throw new java.io.IOException("No space left on device");
+        };
+    }
+
+    private static void assertLockFree(Path path) throws Exception {
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            FileLock lock = channel.tryLock();
+            assertNotNull("the lock was released", lock);
+            lock.release();
+        }
+    }
+
+    /** #1397: a write that fails half way puts the previous bytes back through the handle. */
+    @Test
+    public void failedWriteRestoresThePreviousBytes() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, "tags:\n- name: Kept\n", StandardCharsets.UTF_8);
+        try (var held = AbstractProjectYamlStore.Held.open(path, false)) {
+            byte[] content = "tags:\n- name: Kept\n- name: New\n".getBytes(StandardCharsets.UTF_8);
+            assertThrows(java.io.IOException.class, () -> held.write(content, failingAfterPart(() -> { })));
+        }
+        assertEquals("tags:\n- name: Kept\n", Files.readString(path, StandardCharsets.UTF_8));
+        assertLockFree(path);
+    }
+
     /**
-     * #1397: a failed first save removes the file it created, but not a file renamed over it meanwhile (a
-     * checkout, an editor's safe save).
+     * #1397: a first save that fails leaves the file it created empty and deletes nothing by path, so a
+     * dangling link through which it was created stays a link.
      */
     @Test
-    public void failedFirstSaveRemovesOnlyTheFileItCreated() throws Exception {
+    public void failedFirstSaveLeavesTheCreatedFileEmptyAndTheLinkInPlace() throws Exception {
         Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
-        Files.writeString(path, "", StandardCharsets.UTF_8);
-        Object ours = AbstractProjectYamlStore.Held.fileKey(path);
-        assertTrue(AbstractProjectYamlStore.discardCreated(path, ours, AbstractProjectYamlStore.Held::fileKey));
-        assertFalse(Files.exists(path));
+        Path target = directory.resolve(".settings").resolve("target.yaml");
+        boolean linked;
+        try {
+            Files.createSymbolicLink(path, target.getFileName());
+            linked = true;
+        } catch (java.io.IOException | UnsupportedOperationException e) {
+            linked = false;
+        }
+        byte[] content = "tags:\n- name: New\n".getBytes(StandardCharsets.UTF_8);
+        try (var held = AbstractProjectYamlStore.Held.open(path, true)) {
+            assertThrows(java.io.IOException.class, () -> held.write(content, failingAfterPart(() -> { })));
+        }
+        assertTrue(Files.exists(path));
+        assertEquals(0L, Files.size(path));
+        assertTrue("an empty file reads as no tags", new TagYamlStore().load(project).getTags().isEmpty());
+        if (linked) {
+            assertTrue("the link stays", Files.isSymbolicLink(path));
+            assertTrue(Files.exists(target));
+        }
+        assertLockFree(path);
+    }
 
-        Files.writeString(path, "", StandardCharsets.UTF_8);
-        Object created = AbstractProjectYamlStore.Held.fileKey(path);
-        org.junit.Assume.assumeNotNull("file keys are not available here", created);
+    /** #1397: a file renamed over the path while a failing first save writes it is not touched. */
+    @Test
+    public void failedFirstSaveLeavesAFileRenamedOverItInPlace() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
         Path replacement = directory.resolve("replacement.yaml");
         Files.writeString(replacement, "tags:\n- name: Checkout\n", StandardCharsets.UTF_8);
-        Files.move(replacement, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-        assertFalse(AbstractProjectYamlStore.discardCreated(path, created, AbstractProjectYamlStore.Held::fileKey));
-        assertEquals("tags:\n- name: Checkout\n", Files.readString(path, StandardCharsets.UTF_8));
+        byte[] content = "tags:\n- name: New\n".getBytes(StandardCharsets.UTF_8);
+        try (var held = AbstractProjectYamlStore.Held.open(path, true)) {
+            assertThrows(java.io.IOException.class, () -> held.write(content, failingAfterPart(() -> {
+                try {
+                    Files.move(replacement, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                } catch (java.io.IOException e) {
+                    // Windows does not rename over a file this handle holds open: nothing to replace there.
+                }
+            })));
+        }
+        if (!Files.exists(replacement)) {
+            assertEquals("tags:\n- name: Checkout\n", Files.readString(path, StandardCharsets.UTF_8));
+        }
     }
 
     /** #1397: where the file system cannot lock, the last group's file is still deleted, as before. */
