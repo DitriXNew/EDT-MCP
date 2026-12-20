@@ -211,6 +211,21 @@ public class ListModulesToolTest
         }
     }
 
+    /** The default listing labels a common form's module Module, as master did; an object form's FormModule. */
+    @Test
+    public void testDefaultListingKeepsTheCommonFormLabel() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            fixture.file("src/CommonForms/F/Module.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/Catalogs/X/Forms/F/Module.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            String all = fixture.call(new ListModulesTool(), Map.of());
+            assertTrue(all, all.contains("| CommonForms/F/Module.bsl | Module | CommonForm | F |")); //$NON-NLS-1$
+            assertFalse(all, all.contains("| CommonForms/F/Module.bsl | FormModule |")); //$NON-NLS-1$
+            assertTrue(all, all.contains("| Catalogs/X/Forms/F/Module.bsl | FormModule | Catalog | X |")); //$NON-NLS-1$
+        }
+    }
+
     @Test
     public void testRestartFailureIsRetriedOnceAndSucceeds() throws Exception
     {
@@ -252,5 +267,23 @@ public class ListModulesToolTest
             assertEquals(ToolResult.error("boom").toJson(), result);
             verify(fixture.configurations, times(1)).getConfiguration(fixture.project());
         }
+    }
+
+    /** EDT keeps an adopted form's base form module at {@code <form>/BaseForm/Module.bsl}: still a form module. */
+    @Test
+    public void testFormModuleLabelCoversTheBaseForm()
+    {
+        assertEquals("FormModule", ListModulesTool.determineModuleType("Catalogs/X/Forms/F/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("FormModule", ListModulesTool.determineModuleType("Catalogs/X/Forms/F/BaseForm/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+        // The scan has always printed a common form's file as Module, its base form's too.
+        assertEquals("Module", ListModulesTool.determineModuleType("CommonForms/F/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Module", ListModulesTool.determineModuleType("CommonForms/F/BaseForm/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("FormModule", //$NON-NLS-1$
+            ListModulesTool.determineModuleType("ExternalDataSources/E/Tables/T/Forms/F/BaseForm/Module.bsl")); //$NON-NLS-1$
+        assertEquals("Module", ListModulesTool.determineModuleType("CommonModules/C/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("ObjectModule", ListModulesTool.determineModuleType("Catalogs/X/ObjectModule.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+        // The Designer XML export layout; EDT projects never hold it.
+        assertEquals("Module", ListModulesTool.determineModuleType("Catalogs/X/Forms/F/Ext/Form/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Module", ListModulesTool.determineModuleType("Catalogs/X/BaseForm/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 }

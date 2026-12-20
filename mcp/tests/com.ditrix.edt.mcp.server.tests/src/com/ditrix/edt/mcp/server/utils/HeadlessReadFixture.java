@@ -133,6 +133,12 @@ public final class HeadlessReadFixture implements AutoCloseable
         stubber.doReturn(config).when(configurations).getConfiguration(files.project());
     }
 
+    /** Adds a project file, e.g. {@code src/CommonForms/F/Module.bsl}. */
+    public void file(String projectRelativePath, String content) throws Exception
+    {
+        files.file(projectRelativePath, content);
+    }
+
     public String name() { return files.name(); }
     public org.eclipse.core.resources.IProject project() { return files.project(); }
 

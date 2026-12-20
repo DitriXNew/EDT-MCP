@@ -91,6 +91,15 @@ public class SchemaExecuteParamParityTest
 
     private static final Pattern QUOTED = Pattern.compile("\"([a-zA-Z][a-zA-Z0-9]*)\""); //$NON-NLS-1$
 
+    /** The shared module-address reader: each entry point reads a fixed pair of keys from {@code params}. */
+    private static final Pattern MODULE_ADDRESS_READER = Pattern.compile(
+        "ModuleAddressArguments\\s*\\.\\s*(read|readCopySource|readList)\\s*\\(\\s*params\\b"); //$NON-NLS-1$
+
+    private static final Map<String, List<String>> MODULE_ADDRESS_KEYS = Map.of(
+        "read", List.of("fqn", "moduleType"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "readCopySource", List.of("fromFqn", "fromModuleType"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "readList", List.of("modules")); //$NON-NLS-1$ //$NON-NLS-2$
+
     /** A {@code [modifier] static final String NAME = "value"} constant definition. */
     private static final Pattern STRING_CONSTANT = Pattern.compile(
         "static\\s+final\\s+String\\s+(\\w+)\\s*=\\s*\"((?:[^\"\\\\]|\\\\.)*+)\""); //$NON-NLS-1$
@@ -115,6 +124,15 @@ public class SchemaExecuteParamParityTest
         Matcher match = SINGLE_KEY.matcher("JsonNumbers.extractStrictInt(params, \"depth\", 1, 1, 10)");
         org.junit.Assert.assertTrue(match.find());
         org.junit.Assert.assertEquals("depth", match.group(1));
+    }
+
+    @Test
+    public void theModuleAddressReaderReadsItsKeys()
+    {
+        String source = "ModuleAddressArguments.read(params, ctx, Need.EXISTING_FILE); " //$NON-NLS-1$
+            + "ModuleAddressArguments.readCopySource(params, source); ModuleAddressArguments.readList(params, ctx, n);"; //$NON-NLS-1$
+        org.junit.Assert.assertEquals(Set.of("fqn", "moduleType", "fromFqn", "fromModuleType", "modules"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            readKeys(source, Map.of()));
     }
 
     @After
@@ -246,6 +264,11 @@ public class SchemaExecuteParamParityTest
         while (m.find())
         {
             keys.add(m.group(1));
+        }
+        m = MODULE_ADDRESS_READER.matcher(source);
+        while (m.find())
+        {
+            keys.addAll(MODULE_ADDRESS_KEYS.get(m.group(1)));
         }
         m = MULTI_KEY.matcher(source);
         while (m.find())

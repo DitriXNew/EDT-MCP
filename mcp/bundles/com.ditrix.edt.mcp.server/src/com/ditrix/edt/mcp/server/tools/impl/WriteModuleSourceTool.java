@@ -42,6 +42,7 @@ import org.eclipse.core.runtime.jobs.MultiRule;
 import org.eclipse.core.runtime.preferences.IScopeContext;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.emf.ecore.EClass;
+import org.eclipse.emf.ecore.EClassifier;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.swt.widgets.Display;
 
@@ -64,6 +65,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.BslDuplicateMethods;
 import com.ditrix.edt.mcp.server.utils.BslMethodTransfer;
 import com.ditrix.edt.mcp.server.utils.BslMethodInsertion;
+import com.ditrix.edt.mcp.server.utils.BslModuleAddress;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
@@ -146,7 +148,9 @@ public class WriteModuleSourceTool implements IMcpTool
     private static final String MODULE_TYPE_OBJECT_MODULE = "ObjectModule"; //$NON-NLS-1$
     private static final String MODULE_TYPE_COMMAND_MODULE = "CommandModule"; //$NON-NLS-1$
 
-    private static final String MODULE_FILE_SUFFIX = "/Module.bsl"; //$NON-NLS-1$
+    private static final String MODULE_FILE_SUFFIX = '/' + BslModuleAddress.Kind.MODULE.fileName();
+    private static final String FORM_KIND = "Form"; //$NON-NLS-1$
+    private static final String COMMAND_KIND = "Command"; //$NON-NLS-1$
 
     /** Maximum source length to prevent accidental huge writes */
     private static final int MAX_SOURCE_LENGTH = 500_000;
@@ -3598,16 +3602,15 @@ public class WriteModuleSourceTool implements IMcpTool
         moduleType = resolveDefaultModuleType(moduleType, englishType);
 
         EClass ownerClass = (EClass)MdClassPackage.eINSTANCE.getEClassifier(englishType);
+        List<BslModuleAddress.Kind> kinds = BslModuleAddress.kindsOf(ownerClass);
         boolean supported = switch (moduleType)
         {
             case FORM_MODULE -> COMMON_FORM.equals(englishType)
                 || ownerClass.getEStructuralFeature("forms") instanceof EReference; //$NON-NLS-1$
             case MODULE_TYPE_COMMAND_MODULE -> COMMON_COMMAND.equals(englishType)
                 || ownerClass.getEStructuralFeature("commands") instanceof EReference; //$NON-NLS-1$
-            case MODULE_TYPE_MODULE -> COMMON_FORM.equals(englishType)
-                || AdoptedModuleState.moduleFeature(ownerClass, moduleType) != null;
-            case MODULE_TYPE_OBJECT_MODULE, MANAGER_MODULE, RECORD_SET_MODULE ->
-                AdoptedModuleState.moduleFeature(ownerClass, moduleType) != null;
+            case MODULE_TYPE_MODULE, MODULE_TYPE_OBJECT_MODULE, MANAGER_MODULE, RECORD_SET_MODULE ->
+                kinds.contains(BslModuleAddress.Kind.ofStem(moduleType));
             default -> true;
         };
         if (!supported)
@@ -3619,41 +3622,36 @@ public class WriteModuleSourceTool implements IMcpTool
         // Build path based on moduleType
         switch (moduleType)
         {
-            case MODULE_TYPE_MODULE:
-                return dirName + "/" + namePart + MODULE_FILE_SUFFIX; //$NON-NLS-1$
-
-            case MODULE_TYPE_OBJECT_MODULE:
-                return dirName + "/" + namePart + "/ObjectModule.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
-
-            case MANAGER_MODULE:
-                return dirName + "/" + namePart + "/ManagerModule.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
-
-            case RECORD_SET_MODULE:
-                return dirName + "/" + namePart + "/RecordSetModule.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            case MODULE_TYPE_MODULE, MODULE_TYPE_OBJECT_MODULE, MANAGER_MODULE, RECORD_SET_MODULE:
+                return BslModuleAddress.sourcePathOf(List.of(typePart, namePart),
+                    BslModuleAddress.Kind.ofStem(moduleType));
 
             case FORM_MODULE:
                 // CommonForms don't need formName — path is always Module.bsl
                 if (COMMON_FORM.equals(englishType))
                 {
-                    return dirName + "/" + namePart + MODULE_FILE_SUFFIX; //$NON-NLS-1$
+                    return BslModuleAddress.sourcePathOf(List.of(typePart, namePart), BslModuleAddress.Kind.MODULE);
                 }
                 if (formName == null || formName.isEmpty())
                 {
                     return ToolResult.error("formName is required when moduleType=FormModule").toJson(); //$NON-NLS-1$
                 }
-                return dirName + "/" + namePart + "/Forms/" + formName + MODULE_FILE_SUFFIX; //$NON-NLS-1$ //$NON-NLS-2$
+                return BslModuleAddress.sourcePathOf(List.of(typePart, namePart, FORM_KIND, formName),
+                    BslModuleAddress.Kind.MODULE);
 
             case MODULE_TYPE_COMMAND_MODULE:
                 // CommonCommands don't need commandName — path is always CommandModule.bsl
                 if (COMMON_COMMAND.equals(englishType))
                 {
-                    return dirName + "/" + namePart + "/CommandModule.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+                    return BslModuleAddress.sourcePathOf(List.of(typePart, namePart),
+                        BslModuleAddress.Kind.COMMAND_MODULE);
                 }
                 if (commandName == null || commandName.isEmpty())
                 {
                     return ToolResult.error("commandName is required when moduleType=CommandModule").toJson(); //$NON-NLS-1$
                 }
-                return dirName + "/" + namePart + "/Commands/" + commandName + "/CommandModule.bsl"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return BslModuleAddress.sourcePathOf(List.of(typePart, namePart, COMMAND_KIND, commandName),
+                    BslModuleAddress.Kind.COMMAND_MODULE);
 
             default:
                 return ToolResult.error("unknown moduleType: " + moduleType + //$NON-NLS-1$
@@ -3684,19 +3682,14 @@ public class WriteModuleSourceTool implements IMcpTool
 
     private static String defaultModuleForType(String englishType)
     {
-        if ("CommonModule".equals(englishType) //$NON-NLS-1$
-            || COMMON_FORM.equals(englishType)
-            || "WebService".equals(englishType) //$NON-NLS-1$
-            || "HTTPService".equals(englishType) //$NON-NLS-1$
-            || "Bot".equals(englishType) //$NON-NLS-1$
-            || "IntegrationService".equals(englishType) //$NON-NLS-1$
-            || "WebSocketClient".equals(englishType)) //$NON-NLS-1$
+        EClassifier ownerClass = MdClassPackage.eINSTANCE.getEClassifier(englishType);
+        List<BslModuleAddress.Kind> kinds =
+            BslModuleAddress.kindsOf(ownerClass instanceof EClass eClass ? eClass : null);
+        // A type whose one module is a Module or a CommandModule needs no moduleType; the rest default to ObjectModule.
+        if (kinds.size() == 1 && (kinds.get(0) == BslModuleAddress.Kind.MODULE
+            || kinds.get(0) == BslModuleAddress.Kind.COMMAND_MODULE))
         {
-            return MODULE_TYPE_MODULE;
-        }
-        if (COMMON_COMMAND.equals(englishType))
-        {
-            return MODULE_TYPE_COMMAND_MODULE;
+            return kinds.get(0).token();
         }
         return MODULE_TYPE_OBJECT_MODULE;
     }

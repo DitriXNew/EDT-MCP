@@ -352,7 +352,18 @@ public final class BslMethodRecovery
 
     public static TextScan scanSavedModule(IProject project, String modulePath)
     {
-        IFile file = BslModuleFiles.resolveModuleFile(project, modulePath);
+        return scanSavedModule(BslModuleFiles.resolveModuleFile(project, modulePath), modulePath);
+    }
+
+    /**
+     * The saved text of a resolved module file, scanned for method spans.
+     *
+     * @param file the module file, may be {@code null} or missing
+     * @param label how the module is named in the log, e.g. its address
+     * @return the scan, or {@code null} when the file is absent or unreadable
+     */
+    public static TextScan scanSavedModule(IFile file, String label)
+    {
         if (file == null || !file.exists())
         {
             return null;
@@ -363,7 +374,7 @@ public final class BslMethodRecovery
         }
         catch (Exception e)
         {
-            Log.warning("Could not scan saved BSL module '" + modulePath + "': " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+            Log.warning("Could not scan saved BSL module '" + label + "': " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
     }
@@ -377,6 +388,15 @@ public final class BslMethodRecovery
     public static String missingMethodForAnalysis(Module module, IProject project, String modulePath, String name)
     {
         return missingMethodInScan(module, modulePath, name, scanSavedModule(project, modulePath));
+    }
+
+    /**
+     * {@link #missingMethodForAnalysis(Module, IProject, String, String)} for a resolved module file, named in the
+     * answer by {@code label} (its address, not a path).
+     */
+    public static String missingMethodForAnalysis(Module module, IFile file, String label, String name)
+    {
+        return missingMethodInScan(module, label, name, scanSavedModule(file, label));
     }
 
     public static String missingMethodInScan(Module module, String modulePath, String name, TextScan text)
