@@ -23,6 +23,7 @@ import org.junit.Test;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.error.YAMLException;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -127,114 +128,103 @@ public class SkillCatalogueTest
     }
 
     @Test
-    public void testFrontmatterParserAcceptsOnlyThePlainSubset()
+    public void testFrontmatterIsAMapOfStringsAndMapsOfStringsOnly()
     {
         assertEquals(Map.of("name", "a", "description", "Use when x; also y."),
             SkillCatalogue.frontmatter("---\nname: a\ndescription: Use when x; also y.\n---\nbody"));
-        assertEquals("quoted value", SkillCatalogue.frontmatter(
-            "---\nname: a\ndescription: \"quoted value\"\n---\n").get("description"));
         assertEquals(Map.of("name", "a", "metadata", Map.of("edt-mcp-tools", "x y", "other", "z")),
             SkillCatalogue.frontmatter("---\nname: a\nmetadata:\n  edt-mcp-tools: x y\n  other: z\n---\n"));
-        List<String> refused = new ArrayList<>(List.of(
+        for (String text : List.of(
             "name: a\n---\n", // no opening fence
             "---\nname: a\n", // no closing fence
-            "---\nname: a\ndescription: x: y\n---\n", // a nested mapping
-            "---\nname: a\ndescription: x #comment\n---\n", // a comment
-            "---\nname: a\ndescription: [x]\n---\n", // a flow sequence
-            "---\nname: a\ndescription: \"x\\\"y\"\n---\n", // an escape
-            "---\nname: a\n\ndescription: x\n---\n", // a blank line
+            "---\njust text\n---\n", // not a map
+            "---\n- a\n---\n", // a sequence
+            "---\nname: a\ndescription: [x]\n---\n", // a sequence value
             "---\nname: a\nname: b\n---\n", // a repeated key
-            "---\n  name: a\n---\n", // an indented key
-            "---\nmetadata:\n---\n", // an empty map
-            "---\nmetadata:\nname: a\n---\n", // an empty map before a key
-            "---\nmetadata:\n    edt-mcp-tools: x\n---\n", // a deeper indent
+            "---\nname: a\nmetadata:\n---\n", // an empty value
+            "---\nname: a\nmetadata: {}\n---\n", // an empty map
             "---\nmetadata:\n\tedt-mcp-tools: x\n---\n", // a tab indent
             "---\nmetadata:\n  edt-mcp-tools: x\n  edt-mcp-tools: y\n---\n", // a repeated nested key
             "---\nmetadata:\n  edt-mcp-tools:\n    deeper: x\n---\n", // a map in the map
-            "---\nmetadata:\n  edt-mcp-tools: [x, y]\n---\n", // a flow sequence in the map
-            "---\nmetadata:\n  edt-mcp-tools:\n  - x\n---\n", // a block sequence
-            "---\nmetadata: x\nmetadata:\n  a: b\n---\n")); // a repeated key, scalar then map
-        for (String text : refused)
+            "---\nmetadata:\n  edt-mcp-tools: [x, y]\n---\n", // a sequence in the map
+            "---\nname: a\ndescription: text:\n---\n", // not valid YAML
+            "---\nname: a\ndescription: true\n---\n", // a boolean
+            "---\nname: a\n1: x\n---\n")) // a number key
         {
             assertThrows(text, IllegalArgumentException.class, () -> SkillCatalogue.frontmatter(text));
         }
     }
 
+    /**
+     * The YAML parser decides. For every form: when it reads a map of strings and maps of strings, the served JSON is
+     * exactly its reading; otherwise the frontmatter is refused.
+     */
     @Test
     public void testAcceptedFrontmatterIsWhatAYamlParserReads()
     {
-        Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
         Gson gson = new Gson();
-        for (String fields : List.of("name: a\ndescription: Use when x; also y.\n",
+        int accepted = 0;
+        int refused = 0;
+        List<String> forms = new ArrayList<>(List.of("name: a\ndescription: Use when x; also y.\n",
             "name: a\ndescription: \"quoted: value #1\"\n",
             "name: a\ndescription: x\nmetadata:\n  edt-mcp-tools: list_modules read_module_source\n",
-            "name: a\nmetadata:\n  edt-mcp-tools: x\n  other: \"y z\"\ndescription: last\n"))
-        {
-            assertEquals(fields, gson.toJsonTree(yaml.load(fields)),
-                SkillCatalogue.frontmatterJson(SkillCatalogue.frontmatter("---\n" + fields + "---\n")));
-        }
-    }
-
-    /**
-     * The YAML parser decides: a value or key it types as something other than a string is refused, and whatever is
-     * accepted is served exactly as it reads it.
-     */
-    @Test
-    public void testImplicitlyTypedScalarsAreRefusedOrReadAsYamlDoes()
-    {
-        Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
-        Gson gson = new Gson();
-        int typedValues = 0;
+            "name: a\nmetadata:\n  edt-mcp-tools: x\n  other: \"y z\"\ndescription: last\n",
+            "name: a\ndescription: >\n  folded\n  text\n", "name: a\n\ndescription: x\n", "  name: a\n"));
         for (String value : List.of("true", "False", "yes", "No", "on", "OFF", "null", "Null", "~", "123", "+1", "0x1F",
             "0o17", "017", "1_000", "1.5", "1e3", "1.5e3", ".inf", ".nan", "2026-01-02", "2026-01-02T03:04:05Z",
             "2026-01-02 03:04:05", "2001-12-14\t21:59:43.10Z", "190:20:30", "=", "y", "n", "1 TB of data",
-            "3 ways to read a module", "truely", "nothing", "x 123", "v1.2", "\"true\"", "\"123\"", "2026 edition"))
+            "3 ways to read a module", "truely", "x 123", "v1.2", "\"true\"", "\"123\"", "2026 edition",
+            "text\t#comment", "text #comment", "text:", "x: y", "\u2003text\u2003", "\"text\"\u2003",
+            "\"text\u0085more\"", "\"x\\\"y\"", "'single'", "[x]", "{x: y}", "&a x", "!!str 5", "- x", "text  "))
         {
-            for (String fields : List.of("name: a\ndescription: " + value + "\n", //$NON-NLS-1$ //$NON-NLS-2$
-                "name: a\nmetadata:\n  other: " + value + "\n")) //$NON-NLS-1$ //$NON-NLS-2$
-            {
-                boolean typed = !(lastValue(yaml.load(fields)) instanceof String);
-                if (typed)
-                {
-                    typedValues++;
-                    assertThrows(fields, IllegalArgumentException.class,
-                        () -> SkillCatalogue.frontmatter("---\n" + fields + "---\n")); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-                else
-                {
-                    assertEquals(fields, gson.toJsonTree(yaml.load(fields)),
-                        SkillCatalogue.frontmatterJson(SkillCatalogue.frontmatter("---\n" + fields + "---\n"))); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-            }
+            forms.add("name: a\ndescription: " + value + "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            forms.add("name: a\nmetadata:\n  other: " + value + "\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        assertTrue("the list must hold typed values", typedValues >= 30); //$NON-NLS-1$
-        for (String key : List.of("true", "false", "null", "yes", "no", "on", "off"))
+        for (String key : List.of("true", "null", "yes", "on", "1", "y", "\"quoted\"", "? x"))
         {
-            for (String fields : List.of("name: a\n" + key + ": x\n", "name: a\n" + key + ":\n  other: x\n", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                "name: a\nmetadata:\n  " + key + ": x\n")) //$NON-NLS-1$ //$NON-NLS-2$
+            forms.add("name: a\n" + key + ": x\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            forms.add("name: a\nmetadata:\n  " + key + ": x\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        for (String fields : forms)
+        {
+            Object yaml = yamlReading(fields);
+            if (isMapOfStrings(yaml, true))
             {
-                assertTrue(fields, hasNonStringKey(yaml.load(fields)));
+                accepted++;
+                assertEquals(fields, gson.toJsonTree(yaml),
+                    SkillCatalogue.frontmatterJson(SkillCatalogue.frontmatter("---\n" + fields + "---\n"))); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            else
+            {
+                refused++;
                 assertThrows(fields, IllegalArgumentException.class,
                     () -> SkillCatalogue.frontmatter("---\n" + fields + "---\n")); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
+        assertTrue("accepted " + accepted, accepted >= 30); //$NON-NLS-1$
+        assertTrue("refused " + refused, refused >= 40); //$NON-NLS-1$
     }
 
-    private static boolean hasNonStringKey(Object loaded)
+    /** What the YAML parser reads, or null when it cannot read the text. */
+    private static Object yamlReading(String fields)
     {
-        return ((Map<?, ?>)loaded).entrySet().stream().anyMatch(entry -> !(entry.getKey() instanceof String)
-            || entry.getValue() instanceof Map<?, ?> && hasNonStringKey(entry.getValue()));
-    }
-
-    /** The value of the last entry, one level into a nested map. */
-    private static Object lastValue(Object loaded)
-    {
-        Object last = null;
-        for (Object value : ((Map<?, ?>)loaded).values())
+        LoaderOptions options = new LoaderOptions();
+        options.setAllowDuplicateKeys(false);
+        try
         {
-            last = value;
+            return new Yaml(new SafeConstructor(options)).load(fields);
         }
-        return last instanceof Map<?, ?> ? lastValue(last) : last;
+        catch (YAMLException e)
+        {
+            return null;
+        }
+    }
+
+    private static boolean isMapOfStrings(Object value, boolean nestedAllowed)
+    {
+        return value instanceof Map<?, ?> map && !map.isEmpty() && map.entrySet().stream()
+            .allMatch(entry -> entry.getKey() instanceof String && (entry.getValue() instanceof String
+                || nestedAllowed && isMapOfStrings(entry.getValue(), false)));
     }
 
     @Test

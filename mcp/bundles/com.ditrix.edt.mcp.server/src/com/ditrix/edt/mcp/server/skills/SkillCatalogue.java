@@ -25,9 +25,10 @@ import java.util.stream.Collectors;
 
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
-import org.yaml.snakeyaml.nodes.NodeId;
-import org.yaml.snakeyaml.nodes.Tag;
-import org.yaml.snakeyaml.resolver.Resolver;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.error.YAMLException;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.google.gson.JsonArray;
@@ -71,9 +72,6 @@ public final class SkillCatalogue
     private static final String KEY_NAME = "name"; //$NON-NLS-1$
     private static final String KEY_DESCRIPTION = "description"; //$NON-NLS-1$
     private static final String FENCE = "---"; //$NON-NLS-1$
-    private static final String NESTED_INDENT = "  "; //$NON-NLS-1$
-    private static final String KEY_PATTERN = "[a-z][a-z0-9-]*"; //$NON-NLS-1$
-    private static final Resolver YAML_TYPES = new Resolver();
 
     /**
      * One served skill: its {@code SKILL.md} text and what the manifest says of those bytes.
@@ -372,9 +370,9 @@ public final class SkillCatalogue
     }
 
     /**
-     * Parses the frontmatter subset bundled skills use: one {@code key: value} per line, the value plain or wrapped in
-     * double quotes without escapes; or {@code key:} alone followed by one or more {@code "  key: value"} lines, a map
-     * of strings. Anything else is refused, so the JSON rendering is always what a YAML parser reads.
+     * Reads the frontmatter with the bundled YAML parser and accepts one shape: string keys, each value a string or a
+     * map of strings. The JSON rendering is therefore that parser's own reading of the file; anything it reads as
+     * another type, and anything it cannot read, is refused.
      */
     static Map<String, Object> frontmatter(String text)
     {
@@ -387,84 +385,54 @@ public final class SkillCatalogue
         {
             throw new IllegalArgumentException("frontmatter has no closing --- line"); //$NON-NLS-1$
         }
-        Map<String, Object> fields = new LinkedHashMap<>();
-        Map<String, String> nested = null;
-        for (String line : text.substring(FENCE.length() + 1, end + 1).split("\n")) //$NON-NLS-1$
+        LoaderOptions options = new LoaderOptions();
+        options.setAllowDuplicateKeys(false);
+        Object loaded;
+        try
         {
-            if (nested != null && line.startsWith(NESTED_INDENT))
-            {
-                String entry = line.substring(NESTED_INDENT.length());
-                putValue(nested, key(entry, line), scalar(entry.substring(entry.indexOf(": ") + 2).strip(), line), //$NON-NLS-1$
-                    line);
-                continue;
-            }
-            requireFilled(nested, line);
-            nested = null;
-            if (line.endsWith(":") && line.substring(0, line.length() - 1).matches(KEY_PATTERN) //$NON-NLS-1$
-                && isYamlString(line.substring(0, line.length() - 1)))
-            {
-                nested = new LinkedHashMap<>();
-                putValue(fields, line.substring(0, line.length() - 1), nested, line);
-                continue;
-            }
-            putValue(fields, key(line, line), scalar(line.substring(line.indexOf(": ") + 2).strip(), line), line); //$NON-NLS-1$
+            loaded = new Yaml(new SafeConstructor(options)).load(text.substring(FENCE.length() + 1, end + 1));
         }
-        requireFilled(nested, "the closing ---"); //$NON-NLS-1$
-        fields.replaceAll((key, value) -> value instanceof Map<?, ?> map ? Collections.unmodifiableMap(map) : value);
+        catch (YAMLException e)
+        {
+            throw new IllegalArgumentException("frontmatter is not valid YAML: " + e.getMessage(), e); //$NON-NLS-1$
+        }
+        if (!(loaded instanceof Map<?, ?> map))
+        {
+            throw new IllegalArgumentException("frontmatter is not a YAML map"); //$NON-NLS-1$
+        }
+        Map<String, Object> fields = new LinkedHashMap<>();
+        map.forEach((key, value) -> fields.put(stringKey(key),
+            value instanceof Map<?, ?> nested ? strings(nested, key) : stringValue(value, key)));
         return Collections.unmodifiableMap(fields);
     }
 
-    /** The key of a {@code key: value} entry, or a refusal naming the line. */
-    private static String key(String entry, String line)
+    private static Map<String, String> strings(Map<?, ?> nested, Object owner)
     {
-        int colon = entry.indexOf(": "); //$NON-NLS-1$
-        if (colon <= 0 || !entry.substring(0, colon).matches(KEY_PATTERN) || !isYamlString(entry.substring(0, colon)))
+        if (nested.isEmpty())
         {
-            throw new IllegalArgumentException("frontmatter line is not 'key: value': " + line); //$NON-NLS-1$
+            throw new IllegalArgumentException("frontmatter map is empty: " + owner); //$NON-NLS-1$
         }
-        return entry.substring(0, colon);
+        Map<String, String> strings = new LinkedHashMap<>();
+        nested.forEach((key, value) -> strings.put(stringKey(key), stringValue(value, key)));
+        return Collections.unmodifiableMap(strings);
     }
 
-    private static void requireFilled(Map<String, String> nested, String line)
+    private static String stringKey(Object key)
     {
-        if (nested != null && nested.isEmpty())
+        if (!(key instanceof String text))
         {
-            throw new IllegalArgumentException("frontmatter map has no '  key: value' line before: " + line); //$NON-NLS-1$
+            throw new IllegalArgumentException("frontmatter key is not a string: " + key); //$NON-NLS-1$
         }
+        return text;
     }
 
-    private static <V> void putValue(Map<String, V> fields, String key, V value, String line)
+    private static String stringValue(Object value, Object key)
     {
-        if (fields.put(key, value) != null)
+        if (!(value instanceof String text))
         {
-            throw new IllegalArgumentException("frontmatter key repeated: " + line); //$NON-NLS-1$
+            throw new IllegalArgumentException("frontmatter value of '" + key + "' is not a string or a map of strings"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-    }
-
-    private static String scalar(String value, String line)
-    {
-        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) //$NON-NLS-1$ //$NON-NLS-2$
-        {
-            String inner = value.substring(1, value.length() - 1);
-            if (inner.indexOf('"') >= 0 || inner.indexOf('\\') >= 0)
-            {
-                throw new IllegalArgumentException("quoted frontmatter value with escapes: " + line); //$NON-NLS-1$
-            }
-            return inner;
-        }
-        // A plain YAML scalar: no indicator first, no ": " or " #", and nothing YAML reads as a non-string.
-        if (value.isEmpty() || "-?:,[]{}#&*!|>'\"%@`".indexOf(value.charAt(0)) >= 0 //$NON-NLS-1$
-            || value.contains(": ") || value.contains(" #") || !isYamlString(value)) //$NON-NLS-1$ //$NON-NLS-2$
-        {
-            throw new IllegalArgumentException("frontmatter value is not a plain scalar: " + line); //$NON-NLS-1$
-        }
-        return value;
-    }
-
-    /** Whether YAML reads this unquoted text as a string: the bundled YAML parser's own implicit typing decides. */
-    private static boolean isYamlString(String plain)
-    {
-        return Tag.STR.equals(YAML_TYPES.resolve(NodeId.scalar, plain, true));
+        return text;
     }
 
     private static String sha256(byte[] bytes)
