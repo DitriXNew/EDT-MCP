@@ -103,6 +103,7 @@ Fixture inventory used (TestConfiguration, English Names): the project itself
 
 from harness import (
     module_address,
+    module_file,
     call,
     assert_ok,
     assert_contains,
@@ -134,7 +135,7 @@ def test_live_changed_configuration_module_is_current_on_first_run():
     The large-configuration FORM denominator is a separate attended log/progress check.
     """
     requires_live_infobase("changes Calc and runs the real YAXUnit suite")
-    module = "CommonModules/Calc/Module.bsl"
+    module = module_file("CommonModules/Calc/Module.bsl", "CommonModule.Calc", "Module")
     old = "A + B"
     new = "A + B + 663"
     launch = {"launchConfigurationName": LIVE_LAUNCH_CONFIG}

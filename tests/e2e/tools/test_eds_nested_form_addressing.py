@@ -18,7 +18,6 @@ import os
 import time
 
 from harness import (
-    module_address,
     PROJECT,
     PROJECT_DIR,
     _fail,
@@ -277,11 +276,10 @@ def test_eds_nested_form_handler_writes_module():
                                          "awaitMarkers": False, "rejectOnNewMarkers": "none"})
         assert_ok(w, "write the handler procedure into the form module of " + owner)
         poll_disk_contains_all(module, ["E2EOnOpen"], ctx="the handler procedure is in the form module")
-        rel = module[len("src/"):]
-        read = call("read_module_source", {"projectName": PROJECT, **module_address(rel)})
+        read = call("read_module_source", {"projectName": PROJECT, "fqn": form, "moduleType": "Module"})
         assert_ok(read, "read_module_source of the nested form module")
         assert_contains(read.text, "E2EOnOpen", "read_module_source returns the handler")
-        structure = call("get_module_structure", {"projectName": PROJECT, **module_address(rel)})
+        structure = call("get_module_structure", {"projectName": PROJECT, "fqn": form, "moduleType": "Module"})
         assert_ok(structure, "get_module_structure of the nested form module")
         assert_contains(structure.text, "E2EOnOpen", "get_module_structure lists the handler")
 

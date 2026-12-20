@@ -2585,52 +2585,32 @@ def read_disk(relpath):
         return f.read()
 
 
-# Folder -> FQN type/kind token of EDT's source layout, for module_address.
-_MODULE_FOLDER_TOKENS = {
-    "AccountingRegisters": "AccountingRegister", "AccumulationRegisters": "AccumulationRegister",
-    "BusinessProcesses": "BusinessProcess", "CalculationRegisters": "CalculationRegister",
-    "Catalogs": "Catalog", "ChartsOfAccounts": "ChartOfAccounts",
-    "ChartsOfCalculationTypes": "ChartOfCalculationTypes",
-    "ChartsOfCharacteristicTypes": "ChartOfCharacteristicTypes", "CommonCommands": "CommonCommand",
-    "CommonForms": "CommonForm", "CommonModules": "CommonModule", "Constants": "Constant",
-    "DataProcessors": "DataProcessor", "DocumentJournals": "DocumentJournal", "Documents": "Document",
-    "Enums": "Enum", "ExchangePlans": "ExchangePlan", "ExternalDataSources": "ExternalDataSource",
-    "FilterCriteria": "FilterCriterion", "HTTPServices": "HTTPService",
-    "InformationRegisters": "InformationRegister", "Reports": "Report", "Sequences": "Sequence",
-    "SettingsStorages": "SettingsStorage", "Tasks": "Task", "WebServices": "WebService",
-    "IntegrationServices": "IntegrationService", "Bots": "Bot", "WebSocketClients": "WebSocketClient",
-    "Forms": "Form", "Commands": "Command", "Tables": "Table", "Cubes": "Cube",
-    "DimensionTables": "DimensionTable", "Recalculations": "Recalculation",
-}
+class ModuleFile(str):
+    """A module a test names twice, both stated by the test: the src-relative path its disk checks read (the string
+    itself) and the {fqn, moduleType} pair its tool calls take. Nothing derives one from the other - the server owns
+    the path grammar."""
+
+    def __new__(cls, path, fqn, module_type):
+        value = super().__new__(cls, path)
+        value.fqn = fqn
+        value.module_type = module_type
+        return value
 
 
-def module_address(path, copy_source=False):
-    """The module address ({"fqn", "moduleType"}) of a src-relative module path, for tests that keep a path to
-    read the file on disk: 'Catalogs/X/Forms/F/Module.bsl' -> {"fqn": "Catalog.X.Form.F", "moduleType": "Module"}.
-    copy_source=True answers write_module_source's copy source keys (fromFqn, fromModuleType).
-    Spelling only, like the server's own path reading; a path it cannot map fails the test."""
-    address = _module_address(path)
-    if copy_source:
-        return {"fromFqn": address["fqn"], "fromModuleType": address["moduleType"]}
+def module_file(path, fqn, module_type):
+    """A ModuleFile: ``path`` for the disk, ``fqn`` + ``module_type`` for the call (``module_type`` None omits it)."""
+    return ModuleFile(path, fqn, module_type)
+
+
+def module_address(module, copy_source=False):
+    """The tool-call address of a ModuleFile: {"fqn", "moduleType"}, or write_module_source's copy-source keys
+    (fromFqn, fromModuleType) with copy_source=True. A bare path string is refused: the test states the pair."""
+    assert isinstance(module, ModuleFile), "state the module's fqn and moduleType with module_file(): %r" % (module,)
+    keys = ("fromFqn", "fromModuleType") if copy_source else ("fqn", "moduleType")
+    address = {keys[0]: module.fqn}
+    if module.module_type is not None:
+        address[keys[1]] = module.module_type
     return address
-
-
-def _module_address(path):
-    parts = path.replace("\\", "/").split("/")
-    if parts and parts[0] == "src":
-        parts = parts[1:]
-    assert parts and parts[-1].endswith(".bsl"), "not a module path: " + path
-    kind = parts[-1][:-len(".bsl")]
-    folders = parts[:-1]
-    if folders == ["Configuration"]:
-        return {"fqn": "Configuration", "moduleType": kind}
-    assert len(folders) >= 2 and len(folders) % 2 == 0, "not a module path: " + path
-    segments = []
-    for i in range(0, len(folders), 2):
-        token = _MODULE_FOLDER_TOKENS.get(folders[i])
-        assert token, "unknown module folder %r in %s" % (folders[i], path)
-        segments += [token, folders[i + 1]]
-    return {"fqn": ".".join(segments), "moduleType": kind}
 
 
 def metadata_collection_state(project_name, fqn):

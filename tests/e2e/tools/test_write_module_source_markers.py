@@ -23,12 +23,13 @@ import time
 
 from harness import (
     module_address,
+    module_file,
     call, assert_ok, assert_contains, assert_error, assert_no_diff, e2e_test, E2EAssertion, E2ESkip, PROJECT,
     split_markdown_row, problem_table_rows,
     poll_disk_path_gone, PROJECT_DIR, read_disk,
 )
 
-MODULE = "CommonModules/\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435/Module.bsl"
+MODULE = module_file("CommonModules/\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435/Module.bsl", "CommonModule.\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435", "Module")
 BAD = "\nE2eMarkersProbeXyz\n"
 
 
@@ -67,7 +68,7 @@ def _module_errors(module=MODULE, severity=None):
 
     The columns are found by their header names: the detailed format adds Offset/Length/Has docs columns, so a
     fixed column count or position would silently match nothing."""
-    owner = _common_module_fqn(module)
+    owner = module.fqn
     args = {"projectName": PROJECT, "modules": [{"fqn": owner}], "limit": 1000}
     if severity is not None:
         args["severity"] = severity
@@ -77,13 +78,6 @@ def _module_errors(module=MODULE, severity=None):
     text = structured.get("report") if isinstance(structured.get("report"), str) else (r.text or "")
     return [(row["Check code"].strip("`"), row["Line"]) for row in problem_table_rows(text)
             if row.get("fqn") == owner and row.get("moduleType") == "Module"]
-
-
-def _common_module_fqn(module):
-    """The owner of a common module's path, as get_project_errors addresses and reports it."""
-    parts = module.split("/")
-    assert len(parts) == 3 and parts[0] == "CommonModules" and parts[2] == "Module.bsl", module
-    return "CommonModule." + parts[1]
 
 
 def _write(mode, must_finish=False, module=MODULE, **args):
@@ -179,7 +173,7 @@ def test_a_harmless_write_does_not_turn_the_modules_old_markers_into_new_ones():
         raise E2EAssertion("markerCount %s != %d markers before the write" % (_field(r.text, "markerCount"), len(before)))
 
 
-CALC = "CommonModules/Calc/Module.bsl"
+CALC = module_file("CommonModules/Calc/Module.bsl", "CommonModule.Calc", "Module")
 SECOND_ADD = "\n\u0424\u0443\u043d\u043a\u0446\u0438\u044f add(A, B)\n\t\u0412\u043e\u0437\u0432\u0440\u0430\u0442 0;\n" \
              "\u041a\u043e\u043d\u0435\u0446\u0424\u0443\u043d\u043a\u0446\u0438\u0438\n"
 
@@ -590,7 +584,7 @@ def test_reject_on_all_keeps_a_harmless_write():
 def test_reject_removes_a_new_module():
     """Catalog.Catalog exists without an object module: the rejected creation removes the new file again and
     leaves the owner's folder and its .mdo as they were."""
-    module = "Catalogs/Catalog/ObjectModule.bsl"
+    module = module_file("Catalogs/Catalog/ObjectModule.bsl", "Catalog.Catalog", "ObjectModule")
     r = _reject("replace", "errors", module=module, skipSyntaxCheck=True, source=PARSE_ERROR.lstrip("\n"))
     data = _error_json(r)
     if data.get("status") != "rejected" or data.get("rollback") != "done" or data.get("newFile") is not True:

@@ -20,6 +20,7 @@ rubber-stamping.
 
 from harness import (
     module_address,
+    module_file,
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_no_diff, assert_no_diff_rel, FIXTURE_REL_BY_PROJECT,
     e2e_test, PROJECT, TESTS_PROJECT, assert_diff_contains, read_disk, time,
@@ -342,7 +343,7 @@ def test_stored_module_queries_map_diagnostics_and_skip_dynamic_in_both_language
         fqn = "CommonModule." + module
         # The Russian case addresses its module with the Russian type token; the answer is canonical English.
         address = fqn if module.startswith("E2EQueries") else "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c." + module
-        path = "CommonModules/%s/Module.bsl" % module
+        path = module_file("CommonModules/%s/Module.bsl" % module, "CommonModule." + module, "Module")
         assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}),
                   "seed dedicated query module")
         assert_diff_contains("<name>%s</name>" % module, "the dedicated module must be exported")
@@ -410,7 +411,7 @@ def test_stored_module_with_regions_is_scanned_where_edt_accepts_a_missing_semic
          '#EndRegion\n'),
     ]
     for module, method, first_line, lines, source in cases:
-        path = "CommonModules/%s/Module.bsl" % module
+        path = module_file("CommonModules/%s/Module.bsl" % module, "CommonModule." + module, "Module")
         assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + module}),
                   "seed dedicated region module")
         assert_diff_contains("<name>%s</name>" % module, "the dedicated module must be exported")
@@ -432,7 +433,7 @@ def test_stored_module_with_regions_is_scanned_where_edt_accepts_a_missing_semic
 
     # Control: a statement AFTER the region still needs the ';' (EDT reports it too), and the refusal says it is
     # the module's BSL, not a query, at the region line.
-    path = "CommonModules/E2EОбласти921/Module.bsl"
+    path = module_file("CommonModules/E2EОбласти921/Module.bsl", "CommonModule.E2EОбласти921", "Module")
     broken = ('Процедура Запросы921() Экспорт\n'
               '\t#Область ТекстЗапроса\n'
               '\tТекст = "ВЫБРАТЬ 1 КАК Ч"\n'

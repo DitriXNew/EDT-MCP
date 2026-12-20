@@ -14,6 +14,7 @@ from contextlib import contextmanager
 
 from harness import (
     module_address,
+    module_file,
     PROJECT,
     assert_contains,
     assert_ok,
@@ -31,7 +32,7 @@ from harness import (
 
 
 _BIG = "E2E1225BigModule"
-_BIG_PATH = "CommonModules/%s/Module.bsl" % _BIG
+_BIG_PATH = module_file("CommonModules/%s/Module.bsl" % _BIG, "CommonModule." + _BIG, "Module")
 # Few procedures with long bodies: parsing them is heavy while EDT's derived data stays small (a module of
 # 100k+ short procedures kept the project building for over 30 minutes). write_module_source takes at most
 # 500,000 characters per call, so the ~3.4 MB module is written in _PARTS parts.
@@ -42,7 +43,7 @@ _LINES_PER_PROCEDURE = 4000
 _MIN_BIG_PARSE_SECONDS = 0.8
 # Session B keeps this many parses in flight, so before #1225 a short read always queued behind one.
 _PARSERS = 2
-_SHORT_PATH = "CommonModules/Calc/Module.bsl"
+_SHORT_PATH = module_file("CommonModules/Calc/Module.bsl", "CommonModule.Calc", "Module")
 _SHORT_METHOD = "Add"
 _PROBES = 10
 # A floor under 2x the solo time: sub-second timings on a loaded stand are noisy.

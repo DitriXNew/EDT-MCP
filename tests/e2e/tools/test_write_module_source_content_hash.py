@@ -14,11 +14,12 @@ import re
 
 from harness import (
     module_address,
+    module_file,
     call, assert_ok, assert_error, assert_error_quality, assert_contains, read_disk,
     e2e_test, E2EAssertion, PROJECT,
 )
 
-MODULE = "CommonModules/OK/Module.bsl"
+MODULE = module_file("CommonModules/OK/Module.bsl", "CommonModule.OK", "Module")
 
 _HASH_RE = re.compile(r'contentHash:\s*"?([0-9a-f]{16})"?')
 

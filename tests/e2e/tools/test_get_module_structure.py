@@ -23,11 +23,12 @@ import re
 
 from harness import (
     call, assert_ok, assert_error, assert_error_quality,
-    assert_contains, assert_not_contains, assert_no_diff, e2e_test, read_disk, module_address, PROJECT,
+    assert_contains, assert_not_contains, assert_no_diff, e2e_test, read_disk, module_address,
+    module_file, PROJECT,
 )
 
 # The Calc module: its file (for the disk checks) and its address (for the calls and the answers).
-OVERLAP_PATH = "CommonModules/Calc/Module.bsl"
+OVERLAP_PATH = module_file("CommonModules/Calc/Module.bsl", "CommonModule.Calc", "Module")
 OVERLAP_FQN = "CommonModule.Calc"
 OVERLAP_LABEL = "CommonModule.Calc Module"
 OVERLAP_SOURCE = """Procedure Head()

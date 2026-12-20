@@ -31,6 +31,7 @@ import time
 
 from harness import (
     module_address,
+    module_file,
     call,
     assert_no_marker_fields,
     assert_ok,
@@ -1589,8 +1590,8 @@ def test_a_bsl_caller_is_previewed_blocks_the_delete_and_is_left_dangling_by_for
     """#1371: EDT's refactoring never rewrites nor reports a BSL caller, so the preview lists it from the
     code index, a plain confirm is blocked, and force reports it as left dangling."""
     callee, user = "E2EDelCallee1371", "E2EDelCaller1371"
-    callee_path = "CommonModules/%s/Module.bsl" % callee
-    caller = "CommonModules/%s/Module.bsl" % user
+    callee_path = module_file("CommonModules/%s/Module.bsl" % callee, "CommonModule." + callee, "Module")
+    caller = module_file("CommonModules/%s/Module.bsl" % user, "CommonModule." + user, "Module")
     for name in (callee, user):
         assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + name}),
                   "create CommonModule." + name)

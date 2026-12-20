@@ -22,6 +22,7 @@ from contextlib import contextmanager
 
 from harness import (
     module_address,
+    module_file,
     PENDING_PREFIX,
     PROJECT,
     assert_contains,
@@ -46,7 +47,7 @@ from tools.test_rename_metadata_object import _frontmatter_value
 _TARGET = "E2E803TextHit"
 _RENAMED = "E2E803TextHitRenamed"
 _USER = "E2E803TextHitUser"
-_USER_PATH = "CommonModules/%s/Module.bsl" % _USER
+_USER_PATH = module_file("CommonModules/%s/Module.bsl" % _USER, "CommonModule." + _USER, "Module")
 _COMMENT = "// %s is mentioned here only as text" % _TARGET
 _LITERAL = 'S = "%s";' % _TARGET
 _REFERENCE = "X = %s.Marker();" % _TARGET
@@ -182,7 +183,7 @@ def _seed_modules():
                 "commonModuleKind": "Server",
             }), "create disposable common module " + name)
             settle_or_fail("write the disposable common module")
-            path = "CommonModules/%s/Module.bsl" % name
+            path = module_file("CommonModules/%s/Module.bsl" % name, "CommonModule." + name, "Module")
             assert_ok(call("write_module_source", {
                 "projectName": PROJECT, **module_address(path), "mode": "replace",
                 "overwrite": True, "source": source,
@@ -391,7 +392,7 @@ def _seed_busy_modules():
                 "commonModuleKind": "Server",
             }), "create disposable common module " + name)
             settle_or_fail("write the disposable common module")
-            path = "CommonModules/%s/Module.bsl" % name
+            path = module_file("CommonModules/%s/Module.bsl" % name, "CommonModule." + name, "Module")
             assert_ok(call("write_module_source", {
                 "projectName": PROJECT, **module_address(path), "mode": "replace",
                 "overwrite": True, "source": source,

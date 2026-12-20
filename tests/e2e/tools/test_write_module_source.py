@@ -41,10 +41,11 @@ from harness import (
     poll_disk_contains_all, read_fixture_file, restore_extension_fixture,
     E2EAssertion, E2ECallTimeout, E2ESkip, PROJECT, REPO_ROOT, TESTS_PROJECT, TESTS_PROJECT_REL,
     module_address,
+    module_file,
 )
 
 # The target module: its file for the disk checks, its address for the calls.
-MODULE = "CommonModules/OK/Module.bsl"
+MODULE = module_file("CommonModules/OK/Module.bsl", "CommonModule.OK", "Module")
 FQN = "CommonModule.OK"
 
 
@@ -1323,7 +1324,7 @@ _ADOPTED = "<objectBelonging>Adopted</objectBelonging>"
 _STATE_KEY = "moduleExtensionState"
 _STATE_VALUES = ("moduleExtensionState: switchedToExtended", "moduleExtensionState: alreadyExtended")
 # The base common module the reporter's flow adopts: not adopted in the committed fixture.
-_DRY_SIGNAL_MODULE = "CommonModules/DrySignal/Module.bsl"
+_DRY_SIGNAL_MODULE = module_file("CommonModules/DrySignal/Module.bsl", "CommonModule.DrySignal", "Module")
 _DRY_SIGNAL_MDO = "src/CommonModules/DrySignal/DrySignal.mdo"
 # An interceptor of the base DrySignal.Test (the reporter's shape), inside a standard region and not empty,
 # so a desktop EDT's v8codestyle checks add no markers for it.
@@ -1634,7 +1635,7 @@ def test_adopted_root_without_its_extension_block_answers_a_success_with_a_note(
     answers a missing block without throwing. Red on a jar without #711: a plain success without the
     key."""
     mdo = "src/Configuration/Configuration.mdo"
-    module = "Configuration/SessionModule.bsl"
+    module = module_file("Configuration/SessionModule.bsl", "Configuration", "SessionModule")
     ctx = "a write into the session module of an extension root without its extension block"
     try:
         block = _remove_root_extension_block(mdo)
@@ -2004,8 +2005,8 @@ def test_russian_tokens_create_first_module_under_real_object_folder():
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_delete_module_rechecks_hash_and_removes_only_the_blank_owned_module():
-    obj = "Catalogs/Catalog/ObjectModule.bsl"
-    mgr = "Catalogs/Catalog/ManagerModule.bsl"
+    obj = module_file("Catalogs/Catalog/ObjectModule.bsl", "Catalog.Catalog", "ObjectModule")
+    mgr = module_file("Catalogs/Catalog/ManagerModule.bsl", "Catalog.Catalog", "ManagerModule")
     owner = os.path.join(PROJECT_DIR, "src", "Catalogs", "Catalog", "Catalog.mdo")
     obj_path = os.path.join(PROJECT_DIR, "src", *obj.split("/"))
     mgr_path = os.path.join(PROJECT_DIR, "src", *mgr.split("/"))

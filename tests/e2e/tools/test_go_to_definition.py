@@ -49,6 +49,7 @@ Outcomes that ARE real ToolResult.error (is_error == true):
 
 from harness import (
     module_address,
+    module_file,
     call,
     assert_ok,
     assert_error,
@@ -60,7 +61,7 @@ from harness import (
     PROJECT,
 )
 
-CALC_MODULE_PATH = "CommonModules/Calc/Module.bsl"  # for the file-addressed read/write helpers
+CALC_MODULE_PATH = module_file("CommonModules/Calc/Module.bsl", "CommonModule.Calc", "Module")  # for the file-addressed read/write helpers
 CALC = "CommonModule.Calc"
 CALC_RU = "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.Calc"
 CALC_LABEL = "CommonModule.Calc Module"

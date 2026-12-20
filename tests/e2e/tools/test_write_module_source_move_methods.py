@@ -10,7 +10,7 @@ address (fqn + moduleType; moduleType omitted for a single-kind owner):
              expectedHash = fromContentHash, so it deletes exactly what was copied.
 
 Fixture modules (the orchestrator resets the fixture before every test; the path constants are for
-the disk checks, module_address() turns them into the call's address):
+the disk checks and carry the call's fqn + moduleType, stated by module_file()):
   CommonModules/Calc       - Add(A, B) and Test(), where Test calls Add unqualified;
   CommonModules/DrySignal  - the same two methods;
   CommonModules/Вычисление - Маркер();
@@ -22,16 +22,17 @@ import re
 
 from harness import (
     module_address,
+    module_file,
     call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_not_contains,
     read_disk, tree_snapshot, assert_tree_unchanged, wait_for_project_ready,
     e2e_test, E2EAssertion, PROJECT, PROJECT_DIR, REPO_ROOT, TESTS_PROJECT, TESTS_PROJECT_REL,
 )
 
-CALC = "CommonModules/Calc/Module.bsl"
-DRY = "CommonModules/DrySignal/Module.bsl"
-RUSSIAN = "CommonModules/\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435/Module.bsl"
+CALC = module_file("CommonModules/Calc/Module.bsl", "CommonModule.Calc", "Module")
+DRY = module_file("CommonModules/DrySignal/Module.bsl", "CommonModule.DrySignal", "Module")
+RUSSIAN = module_file("CommonModules/\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435/Module.bsl", "CommonModule.\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435", "Module")
 MARKER = "\u041c\u0430\u0440\u043a\u0435\u0440"
-OK = "CommonModules/OK/Module.bsl"
+OK = module_file("CommonModules/OK/Module.bsl", "CommonModule.OK", "Module")
 
 _HASH_RE = r'%s:\s*"?([0-9a-f]{16})"?'
 
@@ -51,7 +52,7 @@ def _read_hash(module, ctx):
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_move_copies_into_a_new_module_and_deletes_with_the_source_token():
     name = "E2E978Target"
-    target = "CommonModules/%s/Module.bsl" % name
+    target = module_file("CommonModules/%s/Module.bsl" % name, "CommonModule." + name, "Module")
     assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + name}),
               "seed the target common module")
     wait_for_project_ready()
@@ -191,7 +192,7 @@ def test_deleting_every_method_leaves_an_empty_module():
 
 # A plain (not adopted) module of the extension fixture TESTS_PROJECT, and the adopted Calc there, whose
 # tests_Test intercepts the base Calc.Test with &ChangeAndValidate.
-EXT_HELPER = "CommonModules/tests_MathHelper/Module.bsl"
+EXT_HELPER = module_file("CommonModules/tests_MathHelper/Module.bsl", "CommonModule.tests_MathHelper", "Module")
 
 
 def _read_ext_disk(module):

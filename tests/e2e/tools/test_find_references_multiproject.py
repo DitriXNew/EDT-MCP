@@ -9,6 +9,7 @@ import re
 
 from harness import (
     module_address,
+    module_file,
     call, assert_ok, assert_contains, assert_not_contains, assert_no_diff, assert_no_diff_rel,
     read_disk, read_fixture_file, tree_snapshot, assert_tree_unchanged,
     restore_extension_fixture, wait_for_named_projects_ready, e2e_test,
@@ -16,10 +17,10 @@ from harness import (
 )
 
 
-COMMON = "CommonModules/E2E1095Refs/Module.bsl"
-FORM = "Catalogs/Catalog/Forms/ItemForm/Module.bsl"
-EXT_COMMON = "CommonModules/tests_E2E1095Refs/Module.bsl"
-DOCUMENT = "Documents/tests_E2E1095Doc/ObjectModule.bsl"
+COMMON = module_file("CommonModules/E2E1095Refs/Module.bsl", "CommonModule.E2E1095Refs", "Module")
+FORM = module_file("Catalogs/Catalog/Forms/ItemForm/Module.bsl", "Catalog.Catalog.Form.ItemForm", "Module")
+EXT_COMMON = module_file("CommonModules/tests_E2E1095Refs/Module.bsl", "CommonModule.tests_E2E1095Refs", "Module")
+DOCUMENT = module_file("Documents/tests_E2E1095Doc/ObjectModule.bsl", "Document.tests_E2E1095Doc", "ObjectModule")
 # How find_references names each module row: its fqn + moduleType, another project in parentheses.
 COMMON_ROW = "CommonModule.E2E1095Refs Module"
 FORM_ROW = "Catalog.Catalog.Form.ItemForm Module"

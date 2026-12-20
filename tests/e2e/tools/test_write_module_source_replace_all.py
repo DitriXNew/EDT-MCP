@@ -15,12 +15,13 @@ import re
 
 from harness import (
     module_address,
+    module_file,
     call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_not_contains,
     read_disk, tree_snapshot, assert_tree_unchanged, e2e_test, E2EAssertion, PROJECT,
 )
 
-MODULE = "CommonModules/OK/Module.bsl"
-CALC = "CommonModules/Calc/Module.bsl"
+MODULE = module_file("CommonModules/OK/Module.bsl", "CommonModule.OK", "Module")
+CALC = module_file("CommonModules/Calc/Module.bsl", "CommonModule.Calc", "Module")
 
 # The old name as an assignment target, a call argument, part of a longer identifier, in a comment, in a string
 # and once in another letter case.

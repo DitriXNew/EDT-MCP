@@ -28,6 +28,7 @@ from uuid import uuid4
 
 from harness import (
     module_address,
+    module_file,
     rename_call,
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_not_contains, assert_no_diff, settle_or_fail,
@@ -243,7 +244,7 @@ def test_base_module_footers_include_an_extension_created_after_first_read():
     adopted through MCP must appear in both module footers as it does in the
     individual method footer. The per-method read establishes actual eligibility.
     """
-    path = "CommonModules/Calc/Module.bsl"
+    path = module_file("CommonModules/Calc/Module.bsl", "CommonModule.Calc", "Module")
     base_args = {"projectName": PROJECT, **module_address(path)}
     method_args = dict(base_args, methodName="Test")
     tools = ("get_module_structure", "read_module_source")

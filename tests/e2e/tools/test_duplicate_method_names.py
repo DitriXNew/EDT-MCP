@@ -17,12 +17,13 @@ import time
 
 from harness import (
     module_address,
+    module_file,
     call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_not_contains,
     read_disk, tree_snapshot, assert_tree_unchanged, wait_for_project_ready,
     e2e_test, E2EAssertion, PROJECT,
 )
 
-CALC = "CommonModules/Calc/Module.bsl"
+CALC = module_file("CommonModules/Calc/Module.bsl", "CommonModule.Calc", "Module")
 CALC_OWNER = "CommonModule.Calc"
 # A second Add, another letter case, Russian keywords - the reported shape.
 SECOND_ADD = "\nФункция add(A, B)\n\tВозврат 0;\n" \

@@ -37,6 +37,7 @@ import xml.etree.ElementTree as ET
 
 from harness import (
     module_address,
+    module_file,
     clean_call,
     E2ECallTimeout,
     E2ESkip,
@@ -2675,7 +2676,7 @@ def test_create_form_command_action_missing_command_is_error():
 
 # The module tools address a module RELATIVE TO src/, while read_disk / poll_disk_* address it
 # relative to the PROJECT - the two spellings are named apart, as in test_rename_metadata_object.
-_ITEM_FORM_MODULE_SRC_REL = "Catalogs/Catalog/Forms/ItemForm/Module.bsl"
+_ITEM_FORM_MODULE_SRC_REL = module_file("Catalogs/Catalog/Forms/ItemForm/Module.bsl", "Catalog.Catalog.Form.ItemForm", "Module")
 _ITEM_FORM_MODULE = "src/" + _ITEM_FORM_MODULE_SRC_REL
 
 # A procedure and a function named like the commands the tests below create - one in another case,
@@ -3172,7 +3173,7 @@ def test_create_common_module_server_call_preset_sets_flags():
     assert_ok(r, "create CommonModule.%s with commonModuleKind=ServerCall" % name)
     assert r.structured.get("commonModuleKind") == "ServerCall", \
         "the create must echo the resolved CommonModule kind: %r" % (r.structured,)
-    module = "CommonModules/%s/Module.bsl" % name
+    module = module_file("CommonModules/%s/Module.bsl" % name, "CommonModule." + name, "Module")
     assert_contains(r.structured.get("message") or "",
                     "Its module has no source file yet: create it with write_module_source fqn=CommonModule.%s "
                     "mode=replace" % name,

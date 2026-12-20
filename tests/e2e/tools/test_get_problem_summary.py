@@ -41,6 +41,7 @@ import time
 
 from harness import (
     module_address,
+    module_file,
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT, _fail,
     wait_for_project_ready,
@@ -49,7 +50,7 @@ from harness import (
 # The fixture common module the marker is seeded into (Cyrillic Name on purpose: the module
 # path carries the programmatic Name verbatim).
 SEEDED_MODULE_NAME = "Вычисление"
-SEEDED_MODULE_PATH = "CommonModules/%s/Module.bsl" % SEEDED_MODULE_NAME
+SEEDED_MODULE_PATH = module_file("CommonModules/%s/Module.bsl" % SEEDED_MODULE_NAME, "CommonModule." + SEEDED_MODULE_NAME, "Module")
 SEEDED_MODULE_OWNER = "CommonModule.%s" % SEEDED_MODULE_NAME
 SEEDED_MODULE_OWNER_RU = "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.%s" % SEEDED_MODULE_NAME
 # A bare identifier at module level is not a statement in BSL -> a hard syntax error.

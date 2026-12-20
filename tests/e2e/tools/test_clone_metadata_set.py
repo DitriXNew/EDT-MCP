@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 import harness
 from harness import (
     module_address,
+    module_file,
     call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_no_diff_rel,
     e2e_test, PROJECT, PROJECT_DIR, TESTS_PROJECT, TESTS_PROJECT_REL, PROJECT_REL, REPO_ROOT,
     E2ECallTimeout, EXT_OBJECTS_PROJECT, read_fixture_file, restore_extension_fixture, settle_or_fail,
@@ -231,9 +232,10 @@ def test_clone_set_of_a_mutual_pair_with_code_form_role_and_job():
         _seed(*_pair_seeds(),
               _create("Catalog.E2ESet_A.Attribute.E2ESet_Kind"),
               _create("Catalog.E2ESet_A.Form.E2ESet_ItemForm"),
-              _module("Catalogs/E2ESet_A/Forms/E2ESet_ItemForm/Module.bsl", _FORM_MODULE, "seed the form module"),
+              _module(module_file("Catalogs/E2ESet_A/Forms/E2ESet_ItemForm/Module.bsl", "Catalog.E2ESet_A.Form.E2ESet_ItemForm", "Module"),
+                      _FORM_MODULE, "seed the form module"),
               _create("CommonModule.E2ESet_Util"),
-              _module("CommonModules/E2ESet_Util/Module.bsl", _UTIL_MODULE, "seed the common module"),
+              _module(module_file("CommonModules/E2ESet_Util/Module.bsl", "CommonModule.E2ESet_Util", "Module"), _UTIL_MODULE, "seed the common module"),
               _create("ScheduledJob.E2ESet_Job"),
               ("modify_metadata", {"fqn": "ScheduledJob.E2ESet_Job", "properties": [
                   {"name": "methodName", "value": "CommonModule.E2ESet_Util.Run"}]}, "seed the job's method"),
@@ -343,7 +345,7 @@ def test_clone_set_with_a_cyrillic_prefix_and_lowercase_code():
         code = ("// %s\nProcedure Run() Export\n\t%s.%s.EmptyRef();\n\t%s.%s();\nEndProcedure\n" % (
             module, _RU_CATALOG, catalog, module.lower(), _RU_METHOD))
         _seed(_create("Catalog." + catalog), _create("CommonModule." + module),
-              _module("CommonModules/%s/Module.bsl" % module, code, "seed the Cyrillic module"))
+              _module(module_file("CommonModules/%s/Module.bsl" % module, "CommonModule." + module, "Module"), code, "seed the Cyrillic module"))
         settle_or_fail("the Cyrillic set clone")
         source_text = _source_bytes("src/CommonModules/%s/Module.bsl" % module).decode("utf-8")
         assert module.lower() in source_text, "the lowercase token must be on disk"

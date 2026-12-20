@@ -26,6 +26,7 @@ import time
 
 from harness import (
     module_address,
+    module_file,
     PROJECT,
     PROJECT_DIR,
     assert_contains,
@@ -45,7 +46,7 @@ from tools.test_dcs import _with_read_hash
 
 MARKER = "E2EDCS541_MARKER_"
 BSL_MARKER = "E2EBSL541_ONLY_IN_BSL"
-BSL_MODULE = "CommonModules/OK/Module.bsl"
+BSL_MODULE = module_file("CommonModules/OK/Module.bsl", "CommonModule.OK", "Module")
 
 
 def _seed_report(name, marker, query=None):

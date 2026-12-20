@@ -77,6 +77,7 @@ import time
 
 from harness import (
     module_address,
+    module_file,
     clean_call,
     call,
     assert_ok,
@@ -583,7 +584,7 @@ def test_adopted_object_from_the_extension_lists_base_callers_and_names_the_copy
     """#1373: Calc is adopted by the extension. Asked from the extension, the BSL step runs from the base
     project, so a base caller is listed with its project; both answers name the adoption."""
     user = "E2ECalcUser1373"
-    path = "CommonModules/%s/Module.bsl" % user
+    path = module_file("CommonModules/%s/Module.bsl" % user, "CommonModule." + user, "Module")
     assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + user}),
               "create the base caller module")
     assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path), "mode": "replace",

@@ -56,6 +56,7 @@ import xml.etree.ElementTree as ET
 
 from harness import (
     module_address,
+    module_file,
     rename_call,
     call,
     assert_ok,
@@ -927,7 +928,7 @@ _FORM = "src/Catalogs/Catalog/Forms/ItemForm/Form.form"
 # it relative to the PROJECT. Passing the project-relative path to write_module_source is not
 # an error - it silently writes src/src/... beside the real tree - so the two spellings are
 # named apart here rather than derived from one another.
-_FORM_MODULE_SRC_REL = "Catalogs/Catalog/Forms/ItemForm/Module.bsl"
+_FORM_MODULE_SRC_REL = module_file("Catalogs/Catalog/Forms/ItemForm/Module.bsl", "Catalog.Catalog.Form.ItemForm", "Module")
 
 
 def _form_fqn(kind, name):

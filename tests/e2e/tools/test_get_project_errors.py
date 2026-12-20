@@ -60,6 +60,7 @@ import time
 
 from harness import (
     module_address,
+    module_file,
     call, assert_ok, assert_contains, assert_not_contains, assert_error,
     assert_error_quality, assert_no_diff, e2e_test, PROJECT, _fail,
     wait_for_project_ready, diff, problem_table_rows,
@@ -96,7 +97,7 @@ GHOST_HANDLER_PROC = "E2eGpeGhostHandlerXyz"
 # programmatic name must survive the bilingual normalization untouched (only the STRUCTURAL
 # segments are translated), which is exactly what the language-symmetry test relies on.
 SEEDED_MODULE_NAME = "Вычисление"
-SEEDED_MODULE_PATH = "CommonModules/%s/Module.bsl" % SEEDED_MODULE_NAME
+SEEDED_MODULE_PATH = module_file("CommonModules/%s/Module.bsl" % SEEDED_MODULE_NAME, "CommonModule." + SEEDED_MODULE_NAME, "Module")
 # A bare identifier at module level is not a statement in BSL -> a hard syntax error, the
 # same shape the fixture's own CommonModules/Error/Module.bsl uses.
 SEEDED_BAD_SOURCE = "\nE2eSyntaxProbeXyz\n"
