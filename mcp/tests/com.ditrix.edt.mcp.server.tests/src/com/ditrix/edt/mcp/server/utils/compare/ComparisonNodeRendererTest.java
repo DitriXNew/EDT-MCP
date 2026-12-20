@@ -2214,7 +2214,8 @@ public class ComparisonNodeRendererTest
     private static String renderAddressed(String address)
     {
         ComparisonNodeRenderer.Request request = new ComparisonNodeRenderer.Request("cmp-1", //$NON-NLS-1$
-            address, ComparisonSide.MAIN, ComparisonNodeStatus.FINISHED, 1, 100, null,
+            address, ComparisonSide.MAIN, ComparisonNodeStatus.FINISHED, new ComparisonNodeRenderer.Bounds(1, 100),
+            null,
             ComparisonNodeRenderer.ContentCoverage.COMPARED);
         return ComparisonNodeRenderer.render(request, topNode("TopMdObjectComparisonNode"), //$NON-NLS-1$
             access(null));
@@ -2251,7 +2252,8 @@ public class ComparisonNodeRendererTest
         ComparisonNodeRenderer.ContentCoverage coverage)
     {
         ComparisonNodeRenderer.Request request = new ComparisonNodeRenderer.Request("cmp-1", //$NON-NLS-1$
-            "Catalog.Products", ComparisonSide.MAIN, status, depth, limit, null, coverage); //$NON-NLS-1$
+            "Catalog.Products", ComparisonSide.MAIN, status, new ComparisonNodeRenderer.Bounds(depth, limit), null, //$NON-NLS-1$
+            coverage);
         return ComparisonNodeRenderer.render(request, node, access);
     }
 
