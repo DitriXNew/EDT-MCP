@@ -29,7 +29,7 @@ public final class ModuleAddressSchema
      * The module kind vocabulary of the input. A bilingual vocabulary is a plain string, as {@code ScalarProperties}
      * prescribes: an enum would make the argument validator refuse a Russian token the reader accepts.
      */
-    private static final String MODULE_TYPE_VALUES = "One of " + String.join(", ", moduleTypes()) //$NON-NLS-1$ //$NON-NLS-2$
+    public static final String MODULE_TYPE_VALUES = "One of " + String.join(", ", moduleTypes()) //$NON-NLS-1$ //$NON-NLS-2$
         + "; Russian names accepted."; //$NON-NLS-1$
 
     /** The {@code moduleType} text: the kinds, and when it may be left out. */

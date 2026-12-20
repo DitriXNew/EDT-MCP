@@ -66,9 +66,10 @@ public final class SearchScopeArguments
      */
     public static JsonSchemaBuilder addModuleTypes(JsonSchemaBuilder schema)
     {
+        // Plain strings, not an enum: the validator would refuse the Russian kind names read() accepts.
         return schema.property(PARAM_MODULE_TYPES, "Only modules of these kinds, e.g. ['ManagerModule']; " //$NON-NLS-1$
-            + "text templates are excluded.", //$NON-NLS-1$
-            Map.of("type", "array", "items", Map.of("type", "string", "enum", List.of(ModuleAddressSchema.moduleTypes())))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            + "text templates are excluded. " + ModuleAddressSchema.MODULE_TYPE_VALUES, //$NON-NLS-1$
+            Map.of("type", "array", "items", Map.of("type", "string"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     /**

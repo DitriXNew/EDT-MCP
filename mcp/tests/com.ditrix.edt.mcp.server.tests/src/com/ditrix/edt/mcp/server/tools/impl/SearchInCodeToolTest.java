@@ -9,9 +9,9 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,11 +19,11 @@ import java.util.Map;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.ToolArgumentValidator;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.UnknownArguments;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
-import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -95,14 +95,24 @@ public class SearchInCodeToolTest
     }
 
     @Test
-    public void testTheModuleTypesEnumIsTheSharedOne()
+    public void testTheModuleTypesAreTheSharedVocabularyInBothLanguages()
     {
-        JsonObject moduleTypes = JsonParser.parseString(new SearchInCodeTool().getInputSchema()).getAsJsonObject()
+        String schema = new SearchInCodeTool().getInputSchema();
+        JsonObject moduleTypes = JsonParser.parseString(schema).getAsJsonObject()
             .getAsJsonObject("properties").getAsJsonObject("moduleTypes"); //$NON-NLS-1$ //$NON-NLS-2$
-        JsonArray kinds = moduleTypes.getAsJsonObject("items").getAsJsonArray("enum"); //$NON-NLS-1$ //$NON-NLS-2$
-        List<String> tokens = new ArrayList<>();
-        kinds.forEach(kind -> tokens.add(kind.getAsString()));
-        assertEquals(List.of(ModuleAddressSchema.moduleTypes()), tokens);
+        // Plain strings: an enum would make the argument validator refuse the Russian names the reader accepts.
+        assertNull(moduleTypes.getAsJsonObject("items").get("enum")); //$NON-NLS-1$ //$NON-NLS-2$
+        String description = moduleTypes.get("description").getAsString(); //$NON-NLS-1$
+        for (String token : ModuleAddressSchema.moduleTypes())
+        {
+            assertTrue(description, description.contains(token));
+        }
+        Map<String, Object> russian = Map.of("projectName", "P", "query", "x", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "moduleTypes", List.of("\u041c\u043e\u0434\u0443\u043b\u044c\u041c\u0435\u043d\u0435\u0434\u0436\u0435\u0440\u0430", "ObjectModule")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(ToolArgumentValidator.validate(SearchInCodeTool.NAME, schema, russian));
+        // An unknown kind passes the validator and is refused by the reader, naming the vocabulary.
+        assertNull(ToolArgumentValidator.validate(SearchInCodeTool.NAME, schema,
+            Map.of("projectName", "P", "query", "x", "moduleTypes", List.of("Bogus")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
     }
 
     @Test
