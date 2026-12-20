@@ -208,6 +208,56 @@ public class LocationScrubberTest
     }
 
     @Test
+    public void testAQuotedCallerValueIsOneWord()
+    {
+        LocationScrubber scrubber = new LocationScrubber(List.of(LocationScrubber.Root.of("/home/ivan", //$NON-NLS-1$
+            LocationScrubber.HOME)));
+        String text = "/home/ivan/private/config.xml and '/home/ivan exports/file'"; //$NON-NLS-1$
+        assertEquals("{user home}/private/config.xml and '/home/ivan exports/file'", //$NON-NLS-1$
+            scrubber.scrub(text, List.of("diff '/home/ivan exports/file'"))); //$NON-NLS-1$
+        assertEquals(List.of("diff", "--output=a b", "a b", "c d"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            LocationScrubber.words("diff --output='a b' \"c d\"")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testARealPathIsResolvedAgainAfterItsLifetimeAndAFailureIsNotKept() throws Exception
+    {
+        java.nio.file.Path base = java.nio.file.Files.createTempDirectory("scrub-ttl").toRealPath(); //$NON-NLS-1$
+        java.nio.file.Path first = java.nio.file.Files.createDirectory(base.resolve("first")); //$NON-NLS-1$
+        java.nio.file.Path second = java.nio.file.Files.createDirectory(base.resolve("second")); //$NON-NLS-1$
+        java.nio.file.Path link = base.resolve("link"); //$NON-NLS-1$
+        List<LocationScrubber.Root> roots = List.of(LocationScrubber.Root.project("Linked", link.toString())); //$NON-NLS-1$
+        try
+        {
+            // Not there yet: no alias, and the failure is not remembered.
+            assertEquals(1, LocationScrubber.withRealPaths(roots, 0L).size());
+            try
+            {
+                java.nio.file.Files.createSymbolicLink(link, first);
+            }
+            catch (UnsupportedOperationException | java.io.IOException e)
+            {
+                org.junit.Assume.assumeNoException("symbolic links are not available here", e); //$NON-NLS-1$
+            }
+            assertEquals(first.toString(), LocationScrubber.withRealPaths(roots, 1L).get(1).location());
+
+            java.nio.file.Files.delete(link);
+            java.nio.file.Files.createSymbolicLink(link, second);
+            assertEquals("reused within its lifetime", first.toString(), //$NON-NLS-1$
+                LocationScrubber.withRealPaths(roots, 2L).get(1).location());
+            assertEquals("resolved again after it", second.toString(), //$NON-NLS-1$
+                LocationScrubber.withRealPaths(roots, 2L + LocationScrubber.REAL_PATH_TTL_NANOS).get(1).location());
+        }
+        finally
+        {
+            java.nio.file.Files.deleteIfExists(link);
+            java.nio.file.Files.deleteIfExists(first);
+            java.nio.file.Files.deleteIfExists(second);
+            java.nio.file.Files.deleteIfExists(base);
+        }
+    }
+
+    @Test
     public void testAConfiguredFolderIsNamedByItsName()
     {
         LocationScrubber scrubber = new LocationScrubber(List.of(LocationScrubber.Root.folder("/srv/manuals"))); //$NON-NLS-1$

@@ -34,7 +34,7 @@ import com.ditrix.edt.mcp.server.protocol.WorkspaceId;
  * project-relative rest behind the project name, and a module file becomes its {@code fqn moduleType} label.
  * <p>
  * A location the caller passed in the same call is kept: a match that lies inside one of the {@code keep} values,
- * or inside one of their blank-separated words, is left as written.
+ * or inside one of their words (split at blanks outside quotes), is left as written.
  */
 public final class LocationScrubber
 {
@@ -194,14 +194,19 @@ public final class LocationScrubber
         return new LocationScrubber(withRealPaths(roots));
     }
 
-    /** Real paths resolved so far, by written location: an error path resolves each folder once. */
-    private static final Map<String, String> REAL_PATHS = java.util.Collections.synchronizedMap(
-        new java.util.LinkedHashMap<String, String>(16, 0.75f, true)
+    /** How long a resolved real path is reused: a retargeted link is seen again after it. */
+    static final long REAL_PATH_TTL_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+
+    private record Resolved(String real, long atNanos) { }
+
+    /** Real paths resolved recently, by written location; a failed resolution is not kept. */
+    private static final Map<String, Resolved> REAL_PATHS = java.util.Collections.synchronizedMap(
+        new java.util.LinkedHashMap<String, Resolved>(16, 0.75f, true)
         {
             private static final long serialVersionUID = 1L;
 
             @Override
-            protected boolean removeEldestEntry(Map.Entry<String, String> eldest)
+            protected boolean removeEldestEntry(Map.Entry<String, Resolved> eldest)
             {
                 return size() > 512;
             }
@@ -216,6 +221,12 @@ public final class LocationScrubber
      */
     static List<Root> withRealPaths(List<Root> roots)
     {
+        return withRealPaths(roots, System.nanoTime());
+    }
+
+    /** {@link #withRealPaths(List)} at {@code nowNanos} on the {@link System#nanoTime()} scale. */
+    static List<Root> withRealPaths(List<Root> roots, long nowNanos)
+    {
         List<Root> result = new ArrayList<>(roots);
         for (Root root : roots)
         {
@@ -224,13 +235,32 @@ public final class LocationScrubber
             {
                 continue;
             }
-            String real = REAL_PATHS.computeIfAbsent(written, LocationScrubber::realPath);
+            String real = realPath(written, nowNanos);
             if (!real.isEmpty() && !real.equals(written))
             {
                 result.add(new Root(real, root.replacement(), root.project()));
             }
         }
         return result;
+    }
+
+    private static String realPath(String written, long nowNanos)
+    {
+        Resolved cached = REAL_PATHS.get(written);
+        if (cached != null && nowNanos - cached.atNanos() < REAL_PATH_TTL_NANOS)
+        {
+            return cached.real();
+        }
+        String real = realPath(written);
+        if (real.isEmpty())
+        {
+            REAL_PATHS.remove(written);
+        }
+        else
+        {
+            REAL_PATHS.put(written, new Resolved(real, nowNanos));
+        }
+        return real;
     }
 
     private static String realPath(String location)
@@ -459,7 +489,7 @@ public final class LocationScrubber
     }
 
     /**
-     * The ranges of the text that spell a value the caller passed, or one of its blank-separated words (unquoted,
+     * The ranges of the text that spell a value the caller passed, or one of its words (split at blanks outside quotes,
      * and an option's value after {@code =}), in any spelling a location may take.
      */
     private static List<int[]> keptRanges(String text, Collection<String> keep)
@@ -498,19 +528,65 @@ public final class LocationScrubber
         return ranges;
     }
 
-    /** The blank-separated words of a caller value, without quotes, plus the value of a {@code -x=value} option. */
+    /** The words of a caller value, split at blanks outside quotes, plus the value of a {@code -x=value} option. */
     static List<String> words(String value)
     {
         List<String> words = new ArrayList<>();
-        for (String word : value.strip().split("\\s+")) //$NON-NLS-1$
+        for (String word : quotedWords(value))
         {
-            String unquoted = word.replaceAll("^['\"]+|['\"]+$", ""); //$NON-NLS-1$ //$NON-NLS-2$
-            words.add(unquoted);
-            int equals = unquoted.indexOf('=');
-            if (unquoted.startsWith("-") && equals > 0) //$NON-NLS-1$
+            words.add(word);
+            int equals = word.indexOf('=');
+            if (word.startsWith("-") && equals > 0) //$NON-NLS-1$
             {
-                words.add(unquoted.substring(equals + 1));
+                words.add(word.substring(equals + 1));
             }
+        }
+        return words;
+    }
+
+    /** Words split at blanks outside quotes; a quoted run is one word, without its quotes. */
+    private static List<String> quotedWords(String value)
+    {
+        List<String> words = new ArrayList<>();
+        StringBuilder word = new StringBuilder();
+        char quote = 0;
+        boolean inWord = false;
+        for (char c : value.toCharArray())
+        {
+            if (quote != 0)
+            {
+                if (c == quote)
+                {
+                    quote = 0;
+                }
+                else
+                {
+                    word.append(c);
+                }
+            }
+            else if (c == '\'' || c == '"')
+            {
+                quote = c;
+                inWord = true;
+            }
+            else if (Character.isWhitespace(c))
+            {
+                if (inWord)
+                {
+                    words.add(word.toString());
+                    word.setLength(0);
+                    inWord = false;
+                }
+            }
+            else
+            {
+                word.append(c);
+                inWord = true;
+            }
+        }
+        if (inWord)
+        {
+            words.add(word.toString());
         }
         return words;
     }

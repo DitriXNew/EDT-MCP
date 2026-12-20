@@ -2025,4 +2025,21 @@ public class GitCommandTest
         assertEquals("{repository}\n", GitProcess.withoutLocations(tree.getAbsolutePath() + "\n", //$NON-NLS-1$ //$NON-NLS-2$
             List.of("git", "rev-parse", "--show-toplevel"), tree)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
+
+    @Test
+    public void testRemoteAndTransferAnswersNameNoHostFolder()
+    {
+        // The stored remote was not passed in this command: it comes from the repository's configuration.
+        String remote = HOME + "/private-backups/project.git"; //$NON-NLS-1$
+        java.io.File tree = new java.io.File("repo"); //$NON-NLS-1$
+        String listed = GitProcess.withoutLocations("origin\t" + remote + " (fetch)\norigin\t" + remote + " (push)\n", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            List.of("git", "remote", "-v"), tree); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertFalse(listed, listed.contains(remote));
+        String url = GitProcess.withoutLocations(remote + "\n", List.of("git", "remote", "get-url", "origin"), tree); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        assertFalse(url, url.contains(remote));
+        String fetched = GitProcess.withoutLocations("From " + remote + "\n * branch main -> FETCH_HEAD\n", //$NON-NLS-1$ //$NON-NLS-2$
+            List.of("git", "fetch"), tree); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(fetched, fetched.contains(remote));
+        assertTrue(GitProcess.LOCATION_SUBCOMMANDS.containsAll(List.of("remote", "fetch", "pull", "push", "clone"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+    }
 }
