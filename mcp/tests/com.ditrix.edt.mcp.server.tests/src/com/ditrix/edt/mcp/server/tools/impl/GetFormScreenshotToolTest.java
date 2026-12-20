@@ -102,18 +102,6 @@ public class GetFormScreenshotToolTest
         assertTrue(result, result.contains("projectName is required when fqn is specified")); //$NON-NLS-1$
     }
 
-    /** The retired path parameter would silently fall back to the active editor; it is refused instead. */
-    @Test
-    public void testTheRetiredFormPathIsRefusedNotIgnored()
-    {
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "P"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("formPath", "Catalog.Products.Forms.ItemForm"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = text(new GetFormScreenshotTool().execute(params));
-        assertTrue(result, result.contains("Unknown argument 'formPath'")); //$NON-NLS-1$
-        assertTrue("the refusal offers the parameter that replaced it: " + result, result.contains("fqn")); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
     @Test
     public void testANonFormFqnIsRefusedWithTheShapeInBothLanguages()
     {

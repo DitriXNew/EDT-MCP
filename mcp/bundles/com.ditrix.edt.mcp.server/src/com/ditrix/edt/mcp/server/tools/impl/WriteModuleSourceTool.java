@@ -52,7 +52,6 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.utils.AdoptedModuleState;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BoundedRule;
@@ -309,11 +308,6 @@ public class WriteModuleSourceTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
-        if (retired != null)
-        {
-            return ToolResult.error(retired).toJson();
-        }
         Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, WAIT_SECONDS,
             WriteReadinessWait.DEFAULT_WAIT_SECONDS, WriteReadinessWait.MAX_WAIT_SECONDS);
         if (waitSeconds == null)

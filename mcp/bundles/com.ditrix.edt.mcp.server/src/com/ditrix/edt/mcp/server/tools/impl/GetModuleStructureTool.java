@@ -39,7 +39,6 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
@@ -112,11 +111,6 @@ public class GetModuleStructureTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
-        if (retired != null)
-        {
-            return ToolResult.error(retired).toJson();
-        }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         boolean includeVariables = JsonUtils.extractBooleanArgument(params, "includeVariables", false); //$NON-NLS-1$
         boolean includeComments = JsonUtils.extractBooleanArgument(params, "includeComments", false); //$NON-NLS-1$

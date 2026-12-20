@@ -5,10 +5,10 @@
  */
 package com.ditrix.edt.mcp.server.tools;
 
-import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.util.Map;
+import java.util.List;
 
 import org.junit.Test;
 
@@ -21,24 +21,20 @@ public class RetiredPathArgumentsTest
     @Test
     public void aRetiredPathIsRefusedWithTheAddressAdvice()
     {
-        for (String retired : new String[] { "modulePath", "modulePaths", "fromModulePath", "filePath", "objectName", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-            "formName", "commandName" }) //$NON-NLS-1$ //$NON-NLS-2$
+        for (String retired : RetiredPathArguments.NAMES)
         {
-            String refusal = RetiredPathArguments.refusal("get_symbol_info", SCHEMA, //$NON-NLS-1$
-                Map.of("projectName", "P", retired, "CommonModules/Calc/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            assertTrue(retired, refusal != null && refusal.contains(retired));
-            assertTrue(refusal, refusal.contains("fqn")); //$NON-NLS-1$
-            assertTrue(refusal, refusal.contains("moduleType")); //$NON-NLS-1$
+            assertTrue(retired, RetiredPathArguments.anyIn(List.of("verbose", retired))); //$NON-NLS-1$
+            String refusal = UnknownArguments.refusal("get_symbol_info", SCHEMA, List.of(retired)); //$NON-NLS-1$
+            assertTrue(refusal, refusal.contains("Unknown argument '" + retired + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(refusal, refusal.endsWith(RetiredPathArguments.ADVICE));
         }
     }
 
     @Test
-    public void declaredOrOtherUnknownArgumentsAreLeftToTheDispatcher()
+    public void anotherUnknownArgumentGetsNoAddressAdvice()
     {
-        assertNull(RetiredPathArguments.refusal("get_symbol_info", SCHEMA, null)); //$NON-NLS-1$
-        assertNull(RetiredPathArguments.refusal("get_symbol_info", SCHEMA, //$NON-NLS-1$
-            Map.of("projectName", "P", "fqn", "CommonModule.Calc", "line", "1"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-        assertNull(RetiredPathArguments.refusal("get_symbol_info", SCHEMA, //$NON-NLS-1$
-            Map.of("projectName", "P", "verbose", "true"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertFalse(RetiredPathArguments.anyIn(List.of("verbose", "modules"))); //$NON-NLS-1$ //$NON-NLS-2$
+        String refusal = UnknownArguments.refusal("get_symbol_info", SCHEMA, List.of("verbose")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(refusal, refusal.contains(RetiredPathArguments.ADVICE));
     }
 }

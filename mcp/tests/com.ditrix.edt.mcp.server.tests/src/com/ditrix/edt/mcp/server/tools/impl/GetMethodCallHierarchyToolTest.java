@@ -197,19 +197,6 @@ public class GetMethodCallHierarchyToolTest
     }
 
     @Test
-    public void testRetiredModulePathIsRefusedWithTheAddressAdvice()
-    {
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("methodName", "Bar"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = new GetMethodCallHierarchyTool().execute(params);
-        assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
-        assertTrue(result, result.contains("modulePath")); //$NON-NLS-1$
-        assertTrue(result, result.contains("moduleType")); //$NON-NLS-1$
-    }
-
-    @Test
     public void testCallerRowsNameTheModuleByItsAddress()
     {
         assertEquals("CommonModule.Calc Module", CallerReport.moduleAnswer("CommonModules/Calc/Module.bsl").label()); //$NON-NLS-1$ //$NON-NLS-2$

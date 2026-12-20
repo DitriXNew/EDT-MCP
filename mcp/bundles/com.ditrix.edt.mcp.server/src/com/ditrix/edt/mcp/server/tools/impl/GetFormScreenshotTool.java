@@ -15,6 +15,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.ActiveEditorFallback;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.form.FormToolArguments;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper;
@@ -28,7 +29,7 @@ import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe.NativeRenderMode;
  * Tool to capture a screenshot of a form WYSIWYG editor as PNG.
  * Can automatically open and activate a form by its metadata FQN.
  */
-public class GetFormScreenshotTool implements IMcpTool
+public class GetFormScreenshotTool implements IMcpTool, ActiveEditorFallback
 {
     public static final String NAME = "get_form_screenshot"; //$NON-NLS-1$
 
@@ -102,11 +103,6 @@ public class GetFormScreenshotTool implements IMcpTool
         if (formRequested && (projectName == null || projectName.isEmpty()))
         {
             return ToolResult.error("projectName is required when fqn is specified").toJson(); //$NON-NLS-1$
-        }
-        String unknown = FormToolArguments.activeEditorRefusal(NAME, getInputSchema(), formRequested, params);
-        if (unknown != null)
-        {
-            return ToolResult.error(unknown).toJson();
         }
         FormEditorAddress target = formRequested ? FormEditorAddress.resolve(projectName, fqn, PRODUCT) : null;
         if (target != null && !target.ok())

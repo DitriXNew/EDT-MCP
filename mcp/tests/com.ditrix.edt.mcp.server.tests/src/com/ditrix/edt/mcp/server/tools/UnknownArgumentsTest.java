@@ -264,9 +264,76 @@ public class UnknownArgumentsTest
         assertTrue(response, response.contains("Ignored argument 'ful'")); //$NON-NLS-1$
     }
 
+    @Test
+    public void readerWithARetiredPathIsRefusedBeforeItRuns()
+    {
+        McpToolRegistry registry = McpToolRegistry.getInstance();
+        registry.clear();
+        Stub reader = new Stub("get_metadata_details", IMcpTool.ResponseType.JSON, "{\"value\":7}"); //$NON-NLS-1$ //$NON-NLS-2$
+        registry.register(reader);
+
+        String response = new McpProtocolHandler().processRequest(callWith("get_metadata_details", //$NON-NLS-1$
+            "{\"projectName\":\"P\",\"modulePaths\":[\"CommonModules/M/Module.bsl\"]}")); //$NON-NLS-1$
+        JsonObject result = JsonParser.parseString(response).getAsJsonObject().getAsJsonObject("result"); //$NON-NLS-1$
+
+        assertFalse("the tool must not run unfiltered", reader.ran); //$NON-NLS-1$
+        assertTrue(result.get("isError").getAsBoolean()); //$NON-NLS-1$
+        assertTrue(response, response.contains("Unknown argument 'modulePaths' for 'get_metadata_details'")); //$NON-NLS-1$
+        assertTrue(response, response.contains(RetiredPathArguments.ADVICE.strip()));
+    }
+
+    @Test
+    public void activeEditorReaderWithATypoAndNoFqnIsRefused()
+    {
+        McpToolRegistry registry = McpToolRegistry.getInstance();
+        registry.clear();
+        EditorStub reader = new EditorStub();
+        registry.register(reader);
+
+        String response = new McpProtocolHandler().processRequest(callWith("get_metadata_details", //$NON-NLS-1$
+            "{\"projectName\":\"P\",\"fgn\":\"CommonForm.F\"}")); //$NON-NLS-1$
+
+        assertFalse("without fqn the tool would read the active editor", reader.ran); //$NON-NLS-1$
+        assertTrue(response, response.contains("Unknown argument 'fgn'")); //$NON-NLS-1$
+        assertFalse(response, response.contains(RetiredPathArguments.ADVICE.strip()));
+
+        String named = new McpProtocolHandler().processRequest(callWith("get_metadata_details", //$NON-NLS-1$
+            "{\"projectName\":\"P\",\"fqn\":\"CommonForm.F\",\"ful\":true}")); //$NON-NLS-1$
+        assertTrue("a call that names its form runs: " + named, reader.ran); //$NON-NLS-1$
+        assertTrue(named, named.contains(UnknownArguments.MEMBER));
+    }
+
     private static String callWith(String tool, String arguments)
     {
         return TestFrames.request("1", "tools/call", "{\"name\":\"" + tool + "\",\"arguments\":" + arguments + "}"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+    }
+
+    private static final class EditorStub implements IMcpTool, ActiveEditorFallback
+    {
+        boolean ran;
+
+        @Override
+        public String getName() { return "get_metadata_details"; } //$NON-NLS-1$
+
+        @Override
+        public String getDescription() { return "stub"; } //$NON-NLS-1$
+
+        @Override
+        public String getInputSchema()
+        {
+            return "{\"type\":\"object\",\"properties\":{\"projectName\":{\"type\":\"string\"}," //$NON-NLS-1$
+                + "\"fqn\":{\"type\":\"string\"}}}"; //$NON-NLS-1$
+        }
+
+        @Override
+        public ResponseType getResponseType() { return ResponseType.JSON; }
+
+        @Override
+        public String execute(Map<String, String> params)
+        {
+            ran = true;
+            return "{\"value\":1}"; //$NON-NLS-1$
+        }
     }
 
     private static final class Stub implements IMcpTool

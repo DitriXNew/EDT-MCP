@@ -496,8 +496,7 @@ def test_the_retired_form_path_is_refused_not_ignored():
     """Without fqn the call would snapshot whatever editor is active, so the retired formPath is
     refused as an unknown argument instead of being ignored."""
     r = call("get_form_layout_snapshot", {"projectName": PROJECT, "formPath": "CommonForm.Form"})
-    _assert_is_failure(r, "the retired formPath")
-    body = _normalized_body(r)
+    body = assert_error(r, "the retired formPath")
     assert_error_quality(body, names=["formPath"], suggests=["fqn"],
                          ctx="the refusal names the retired argument and the parameter to use")
     assert "elements:" not in body, "a refused call must carry no snapshot:\n%s" % body[:400]

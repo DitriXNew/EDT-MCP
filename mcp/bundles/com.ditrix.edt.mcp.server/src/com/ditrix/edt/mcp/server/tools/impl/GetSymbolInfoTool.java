@@ -14,7 +14,6 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.tools.symbol.SymbolInfoService;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
@@ -77,11 +76,6 @@ public class GetSymbolInfoTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
-        if (retired != null)
-        {
-            return ToolResult.error(retired).toJson();
-        }
         String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, McpKeys.FQN);
         if (err != null)
         {

@@ -887,12 +887,13 @@ def test_modules_refuses_an_unknown_owner_and_a_foreign_kind():
 
 
 @e2e_test(tool="get_project_errors", kind="read")
-def test_the_old_module_paths_parameter_is_ignored_and_named():
-    """modulePaths is gone: a read-only call computes without it and says so."""
-    r = call("get_project_errors", {"projectName": PROJECT, "checkId": NO_MATCH_CHECK,
-                                    "modulePaths": [SEEDED_MODULE_PATH]})
-    assert_ok(r, "the retired modulePaths parameter")
-    assert_contains(r.text, "Ignored argument 'modulePaths'", "the ignored parameter is named")
+def test_the_old_module_paths_parameter_is_refused():
+    """modulePaths is gone: ignoring it would report every module as the answer for the path."""
+    e = assert_error(call("get_project_errors", {"projectName": PROJECT, "modulePaths": [SEEDED_MODULE_PATH]}),
+                     "the retired modulePaths parameter")
+    assert_error_quality(e, names=["modulePaths"], suggests=["fqn", "moduleType"], ctx="retired modulePaths")
+    assert_not_contains(e, "# Project Errors", "a refused call carries no report")
+    assert_no_diff("a refused call must not touch the project on disk")
 
 
 @e2e_test(tool="get_project_errors", kind="read")

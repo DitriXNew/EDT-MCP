@@ -94,13 +94,6 @@ public class OpenEditorToolTest
     }
 
     @Test
-    public void retiredModulePathIsRefusedWithTheAddressAdvice()
-    {
-        errorContains(accepting().execute(Map.of("projectName", "P", "modulePath", "CommonModules/OK/Module.bsl")),
-            "modulePath", "fqn", "moduleType");
-    }
-
-    @Test
     public void lineOrMethodAsksForTheModuleEditor()
     {
         AtomicReference<Request> received = new AtomicReference<>();

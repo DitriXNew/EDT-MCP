@@ -14,7 +14,6 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.utils.EditorNavigation;
 import com.ditrix.edt.mcp.server.utils.EditorNavigation.Request;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
@@ -80,11 +79,6 @@ public class OpenEditorTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
-        if (retired != null)
-        {
-            return ToolResult.error(retired).toJson();
-        }
         String error = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME);
         if (error != null)
         {

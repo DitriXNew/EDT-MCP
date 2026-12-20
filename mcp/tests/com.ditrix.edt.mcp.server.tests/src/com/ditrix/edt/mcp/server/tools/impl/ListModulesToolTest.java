@@ -192,18 +192,6 @@ public class ListModulesToolTest
         assertTrue(result.contains("projectName is required")); //$NON-NLS-1$
     }
     @Test
-    public void testRetiredObjectNameIsRefusedWithTheAddressAdvice()
-    {
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "P"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "CommonModule.Calc"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = new ListModulesTool().execute(params);
-        assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
-        assertTrue(result, result.contains("Unknown argument 'objectName'")); //$NON-NLS-1$
-        assertTrue(result, result.contains("A module is addressed by fqn")); //$NON-NLS-1$
-    }
-
-    @Test
     public void testUnknownMetadataTypeIsRefusedWithTheSupportedList()
     {
         Map<String, String> params = new HashMap<>();

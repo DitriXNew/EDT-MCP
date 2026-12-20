@@ -11,6 +11,7 @@ import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.tools.ActiveEditorFallback;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.form.FormLayoutSnapshotService;
 import com.ditrix.edt.mcp.server.tools.form.FormToolArguments;
@@ -19,7 +20,7 @@ import com.ditrix.edt.mcp.server.utils.FormEditorAddress;
 /**
  * Tool to extract calculated WYSIWYG layout data from an EDT form editor.
  */
-public class GetFormLayoutSnapshotTool implements IMcpTool
+public class GetFormLayoutSnapshotTool implements IMcpTool, ActiveEditorFallback
 {
     public static final String NAME = "get_form_layout_snapshot"; //$NON-NLS-1$
 
@@ -82,11 +83,6 @@ public class GetFormLayoutSnapshotTool implements IMcpTool
         if (formRequested && (projectName == null || projectName.isEmpty()))
         {
             return service.errorYaml("projectName is required when fqn is specified"); //$NON-NLS-1$
-        }
-        String unknown = FormToolArguments.activeEditorRefusal(NAME, getInputSchema(), formRequested, params);
-        if (unknown != null)
-        {
-            return service.errorYaml(unknown);
         }
         FormEditorAddress target = formRequested
             ? FormEditorAddress.resolve(projectName, fqn, FormLayoutSnapshotService.PRODUCT) : null;

@@ -44,7 +44,6 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
@@ -153,11 +152,6 @@ public class GetContentAssistTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
-        if (retired != null)
-        {
-            return ToolResult.error(retired).toJson();
-        }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String lineStr = JsonUtils.extractStringArgument(params, "line"); //$NON-NLS-1$
         String columnStr = JsonUtils.extractStringArgument(params, KEY_COLUMN);

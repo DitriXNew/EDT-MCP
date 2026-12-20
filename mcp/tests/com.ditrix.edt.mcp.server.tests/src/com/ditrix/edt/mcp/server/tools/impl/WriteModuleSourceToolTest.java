@@ -319,38 +319,6 @@ public class WriteModuleSourceToolTest
     // ============= retired path arguments (one precise error each) =============
 
     @Test
-    public void testRetiredModulePathIsRefusedWithTheFqnAdvice()
-    {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = docParams();
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        assertStructuredError(result);
-        assertTrue(result, result.contains("'modulePath'")); //$NON-NLS-1$
-        assertTrue(result, result.contains("A module is addressed by fqn")); //$NON-NLS-1$
-        assertFalse("refused before the project lookup", result.contains("Project not found")); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    @Test
-    public void testEveryRetiredAddressingArgumentIsRefused()
-    {
-        for (String retired : new String[] { "objectName", "formName", "commandName", "fromModulePath" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        {
-            Map<String, String> params = docParams();
-            params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put(retired, "ItemForm"); //$NON-NLS-1$
-            String result = new WriteModuleSourceTool().execute(params);
-            assertStructuredError(result);
-            assertTrue(retired + ": " + result, result.contains("'" + retired + "'")); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue(retired + ": " + result, result.contains("A module is addressed by fqn")); //$NON-NLS-1$
-        }
-    }
-
-    @Test
     public void testExecuteSearchReplaceMissingOldSourceConditional()
     {
         // oldSource is conditionally required ONLY for mode=searchReplace; the error

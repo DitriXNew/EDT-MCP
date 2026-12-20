@@ -15,9 +15,7 @@ import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
-import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallHierarchyService;
 import com.ditrix.edt.mcp.server.tools.hierarchy.HierarchyRequest;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
@@ -139,7 +137,6 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
-        return retired != null ? ToolResult.error(retired).toJson() : service.execute(params);
+        return service.execute(params);
     }
 }

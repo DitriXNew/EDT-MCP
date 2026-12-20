@@ -852,3 +852,13 @@ def test_a_client_cancellation_during_the_inline_wait_cancels_the_search_job():
         quietly(lambda: caller.join(30))
         for session in sessions:
             quietly(lambda session=session: close_raw_session(session))
+
+
+@e2e_test(tool="search_in_code", kind="read")
+def test_the_old_file_mask_parameter_is_refused():
+    """fileMask is gone: ignoring it would search the whole project as the answer for the mask."""
+    e = assert_error(call("search_in_code", {"projectName": PROJECT, "query": "Procedure",
+                                             "fileMask": "CommonModules/*"}),
+                     "the retired fileMask parameter")
+    assert_error_quality(e, names=["fileMask"], suggests=["objectFqns"], ctx="retired fileMask")
+    assert_no_diff("a refused call must not touch the project on disk")

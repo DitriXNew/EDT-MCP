@@ -282,3 +282,13 @@ def test_nonexistent_project_errors_and_names_value():
     assert_error_quality(err, names=[bad], suggests=[],
                          ctx="non-existent project names the bad value")
     assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="get_problem_summary", kind="read")
+def test_the_old_module_paths_parameter_is_refused():
+    """modulePaths is gone: ignoring it would summarise every module as the answer for the path."""
+    e = assert_error(call("get_problem_summary", {"projectName": PROJECT, "groupBy": "check",
+                                                  "modulePaths": [SEEDED_MODULE_PATH]}),
+                     "the retired modulePaths parameter")
+    assert_error_quality(e, names=["modulePaths"], suggests=["fqn", "modules"], ctx="retired modulePaths")
+    assert_no_diff("a refused call must not touch the project on disk")

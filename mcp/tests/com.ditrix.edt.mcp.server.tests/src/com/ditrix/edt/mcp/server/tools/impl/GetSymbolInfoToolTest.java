@@ -100,23 +100,6 @@ public class GetSymbolInfoToolTest
     }
 
     @Test
-    public void testRetiredPathArgumentsAreRefusedWithTheAddressAdvice()
-    {
-        for (String retired : new String[] { "modulePath", "filePath" }) //$NON-NLS-1$ //$NON-NLS-2$
-        {
-            Map<String, String> params = new HashMap<>();
-            params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put(retired, "CommonModules/MyModule/Module.bsl"); //$NON-NLS-1$
-            params.put("line", "1"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("column", "1"); //$NON-NLS-1$ //$NON-NLS-2$
-            String result = new GetSymbolInfoTool().execute(params);
-            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
-            assertTrue(result, result.contains(retired));
-            assertTrue(result, result.contains("moduleType")); //$NON-NLS-1$
-        }
-    }
-
-    @Test
     public void testNonNumericLineColumn()
     {
         Map<String, String> params = new HashMap<>();

@@ -271,23 +271,6 @@ public class GetContentAssistToolTest
         assertTrue(result, result.contains("Invalid line or column number")); //$NON-NLS-1$
     }
 
-    @Test
-    public void testRetiredPathArgumentsAreRefusedWithTheAddressAdvice()
-    {
-        for (String retired : new String[] { "modulePath", "filePath" }) //$NON-NLS-1$ //$NON-NLS-2$
-        {
-            Map<String, String> params = new HashMap<>();
-            params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put(retired, "CommonModules/M/Module.bsl"); //$NON-NLS-1$
-            params.put("line", "1"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("column", "1"); //$NON-NLS-1$ //$NON-NLS-2$
-            String result = new GetContentAssistTool().execute(params);
-            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
-            assertTrue(result, result.contains(retired));
-            assertTrue(result, result.contains("moduleType")); //$NON-NLS-1$
-        }
-    }
-
     private static com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer module(String fqn, String moduleType)
     {
         return com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer.of(

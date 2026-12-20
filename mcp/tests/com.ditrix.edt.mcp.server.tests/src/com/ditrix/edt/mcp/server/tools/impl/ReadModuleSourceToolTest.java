@@ -275,21 +275,6 @@ public class ReadModuleSourceToolTest
     }
 
     @Test
-    public void testRetiredPathArgumentsAreRefusedWithTheAddressAdvice()
-    {
-        for (String retired : List.of("modulePath", "objectName")) //$NON-NLS-1$ //$NON-NLS-2$
-        {
-            Map<String, String> params = new HashMap<>();
-            params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put(retired, "CommonModules/MyModule/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-            String result = new ReadModuleSourceTool().execute(params);
-            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
-            assertTrue(result, result.contains("Unknown argument '" + retired + "'")); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue(result, result.contains("A module is addressed by fqn")); //$NON-NLS-1$
-        }
-    }
-
-    @Test
     public void testATemplateFqnIsRefusedNamingTheTemplateTools()
     {
         for (String fqn : List.of("CommonTemplate.Shared", "Report.Stock.Template.Main", //$NON-NLS-1$ //$NON-NLS-2$

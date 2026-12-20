@@ -145,18 +145,6 @@ public class GetOutgoingStructuresToolTest
         assertTrue(result.contains("fqn is required")); //$NON-NLS-1$
     }
 
-    @Test
-    public void testRetiredModulePathIsRefusedWithTheAddressAdvice()
-    {
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/MyModule/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = new GetOutgoingStructuresTool().execute(params);
-        assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
-        assertTrue(result, result.contains("modulePath")); //$NON-NLS-1$
-        assertTrue(result, result.contains("moduleType")); //$NON-NLS-1$
-    }
-
     // ==================== method-not-found envelope must be parseable JSON ====================
 
     @Test

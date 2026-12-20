@@ -268,24 +268,6 @@ public class GoToDefinitionToolTest
     }
 
     @Test
-    public void aRetiredPathArgumentIsRefusedWithTheAddressAdvice()
-    {
-        for (String retired : new String[] { "modulePath", "filePath" })
-        {
-            Map<String, String> params = new HashMap<>();
-            params.put("projectName", "P");
-            params.put("symbol", "MyMethod");
-            params.put(retired, "CommonModules/Calc/Module.bsl");
-            var error = com.google.gson.JsonParser.parseString(new GoToDefinitionTool().execute(params)).getAsJsonObject();
-            assertFalse(error.get("success").getAsBoolean());
-            String message = error.get("error").getAsString();
-            assertTrue(message, message.contains(retired));
-            assertTrue(message, message.contains("fqn"));
-            assertTrue(message, message.contains("moduleType"));
-        }
-    }
-
-    @Test
     public void missingMethodIsAnErrorWithTheRealHintInBothResolutionPaths() throws Exception
     {
         var module = com._1c.g5.v8.dt.bsl.model.BslFactory.eINSTANCE.createModule();

@@ -235,16 +235,11 @@ public class ValidateQueryToolTest
     }
 
     @Test
-    public void rejectsModuleTypeWithoutFqnAndTheRetiredModulePath()
+    public void rejectsModuleTypeWithoutFqn()
     {
         String result = new ValidateQueryTool().execute(Map.of("projectName", "AnyProject", "queryText", "SELECT 1",
             "moduleType", "\u041c\u043e\u0434\u0443\u043b\u044c\u041c\u0435\u043d\u0435\u0434\u0436\u0435\u0440\u0430"));
         assertTrue(result, result.contains("moduleType requires fqn"));
-        result = new ValidateQueryTool().execute(Map.of("projectName", "AnyProject",
-            "modulePath", "CommonModules/Calc/Module.bsl"));
-        assertTrue(result, result.contains("\"success\":false"));
-        assertTrue(result, result.contains("modulePath"));
-        assertTrue(result, result.contains("moduleType"));
     }
 
 }

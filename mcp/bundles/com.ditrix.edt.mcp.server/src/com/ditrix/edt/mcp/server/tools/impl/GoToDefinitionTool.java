@@ -32,7 +32,6 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
@@ -167,12 +166,7 @@ public class GoToDefinitionTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String err = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
-        if (err != null)
-        {
-            return ToolResult.error(err).toJson();
-        }
-        err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
+        String err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
         if (err == null)
         {
             err = JsonUtils.requireArgument(params, KEY_SYMBOL,

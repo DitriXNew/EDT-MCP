@@ -300,18 +300,6 @@ public class GetModuleStructureToolTest
         assertTrue(result.contains("fqn is required")); //$NON-NLS-1$
     }
 
-    @Test
-    public void testRetiredModulePathIsRefusedWithTheAddressAdvice()
-    {
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/MyModule/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = new GetModuleStructureTool().execute(params);
-        assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
-        assertTrue(result, result.contains("modulePath")); //$NON-NLS-1$
-        assertTrue(result, result.contains("A module is addressed by fqn")); //$NON-NLS-1$
-    }
-
     // ==================== Region end-line matching (pure logic) ====================
 
     // Russian region markers, built from code points so this source file stays

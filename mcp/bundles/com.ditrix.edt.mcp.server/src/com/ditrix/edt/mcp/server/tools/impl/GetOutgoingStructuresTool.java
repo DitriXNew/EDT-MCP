@@ -41,7 +41,6 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
 import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
@@ -185,11 +184,6 @@ public class GetOutgoingStructuresTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
-        if (retired != null)
-        {
-            return ToolResult.error(retired).toJson();
-        }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String method = JsonUtils.extractStringArgument(params, KEY_METHOD);
         String qualifier = JsonUtils.extractStringArgument(params, KEY_QUALIFIER);

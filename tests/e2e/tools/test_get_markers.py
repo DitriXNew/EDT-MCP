@@ -137,11 +137,13 @@ def test_objects_and_object_fqns_are_exclusive():
 
 
 @e2e_test(tool="get_markers", kind="read")
-def test_the_old_file_path_parameter_is_ignored_and_named():
-    r = call("get_markers", {"filePath": "zzz_no_such_path_substring_e2e"})
-    assert_ok(r, "the retired filePath parameter")
-    assert_contains(r.text, "Ignored argument 'filePath'", "the ignored parameter is named")
-    assert_no_diff("a read tool must not touch the project on disk")
+def test_the_old_file_path_parameter_is_refused():
+    """filePath is gone: ignoring it would list every marker as the answer for the path."""
+    e = assert_error(call("get_markers", {"filePath": "CommonModules/Calc/Module.bsl"}),
+                     "the retired filePath parameter")
+    assert_error_quality(e, names=["filePath"], suggests=["fqn", "objectFqns"], ctx="retired filePath")
+    assert_not_contains(e, "## Markers", "a refused call carries no report")
+    assert_no_diff("a refused call must not touch the project on disk")
 
 
 @e2e_test(tool="get_markers", kind="read")

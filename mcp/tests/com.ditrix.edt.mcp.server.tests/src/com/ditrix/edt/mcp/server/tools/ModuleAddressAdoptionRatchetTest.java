@@ -9,22 +9,30 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.TestFrames;
+import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.settings.ToolPolicy;
 import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.google.gson.JsonElement;
@@ -67,10 +75,92 @@ public class ModuleAddressAdoptionRatchetTest
     private static final Pattern PATH_READ = Pattern.compile("\"(" + String.join("|", PATH_PARAMETERS) + ")\"" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         + "|McpKeys\\s*\\.\\s*MODULE_PATH\\b"); //$NON-NLS-1$
 
+    private final ToolPolicy savedPolicy = McpToolRegistry.getInstance().policy();
+
     @After
     public void tearDown()
     {
+        McpToolRegistry.getInstance().setPolicy(savedPolicy);
         McpToolRegistry.getInstance().clear();
+    }
+
+    /**
+     * Every converted tool, called through dispatch with each retired path parameter, is refused with the address
+     * advice before it runs; a read-only one would otherwise run unfiltered and only note the ignored key.
+     */
+    @Test
+    public void convertedToolsRefuseEveryRetiredPathBeforeTheyRun()
+    {
+        McpToolRegistry registry = McpToolRegistry.getInstance();
+        BuiltInToolRegistrar.registerAll(registry);
+        List<IMcpTool> catalogue = new ArrayList<>();
+        Map<String, AtomicBoolean> ran = new TreeMap<>();
+        for (IMcpTool tool : registry.getAllTools())
+        {
+            if (CONVERTED.contains(tool.getName()))
+            {
+                AtomicBoolean flag = new AtomicBoolean();
+                ran.put(tool.getName(), flag);
+                catalogue.add(recording(tool, flag));
+            }
+            else
+            {
+                catalogue.add(tool);
+            }
+        }
+        registry.replaceAll(catalogue);
+        registry.setPolicy(new ToolPolicy()
+        {
+            @Override public Set<String> getDisabledTools() { return Set.of(); }
+            @Override public boolean storedProgressiveDisclosure() { return false; }
+        });
+        assertEquals(CONVERTED, ran.keySet());
+
+        List<String> problems = new ArrayList<>();
+        for (Map.Entry<String, AtomicBoolean> tool : ran.entrySet())
+        {
+            for (String retired : new TreeSet<>(RetiredPathArguments.NAMES))
+            {
+                String response = new McpProtocolHandler().processRequest(TestFrames.request("1", "tools/call", //$NON-NLS-1$ //$NON-NLS-2$
+                    "{\"name\":\"" + tool.getKey() + "\",\"arguments\":{\"projectName\":\"P\",\"" + retired //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        + "\":\"x\"}}")); //$NON-NLS-1$
+                JsonObject result = JsonParser.parseString(response).getAsJsonObject().getAsJsonObject("result"); //$NON-NLS-1$
+                boolean refused = result != null && result.has("isError") && result.get("isError").getAsBoolean() //$NON-NLS-1$ //$NON-NLS-2$
+                    && response.contains("Unknown argument") && response.contains("'" + retired + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    && response.contains(RetiredPathArguments.ADVICE.strip());
+                if (tool.getValue().getAndSet(false) || !refused)
+                {
+                    problems.add(tool.getKey() + " ran or was not refused with '" + retired + "': " + response); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+            }
+        }
+        assertTrue("retired path parameters not refused:\n  " + String.join("\n  ", problems), problems.isEmpty()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** The tool with its every interface, whose {@code execute} only records that it ran. */
+    private static IMcpTool recording(IMcpTool tool, AtomicBoolean ran)
+    {
+        Set<Class<?>> interfaces = new LinkedHashSet<>();
+        for (Class<?> type = tool.getClass(); type != null; type = type.getSuperclass())
+        {
+            interfaces.addAll(List.of(type.getInterfaces()));
+        }
+        return (IMcpTool) Proxy.newProxyInstance(ModuleAddressAdoptionRatchetTest.class.getClassLoader(),
+            interfaces.toArray(new Class<?>[0]), (proxy, method, args) -> {
+                if ("execute".equals(method.getName())) //$NON-NLS-1$
+                {
+                    ran.set(true);
+                    return "{\"success\":true}"; //$NON-NLS-1$
+                }
+                try
+                {
+                    return method.invoke(tool, args);
+                }
+                catch (InvocationTargetException e)
+                {
+                    throw e.getCause();
+                }
+            });
     }
 
     @Test
