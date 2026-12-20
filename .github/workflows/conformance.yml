@@ -165,3 +165,60 @@ jobs:
       - name: Stop EDT
         if: always()
         run: kill "${edt_pid:-0}" 2>/dev/null || true
+
+  modern:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      EDT_MCP_GUIDED_WORKFLOWS: "false"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up the JDK EDT ${{ inputs.edt }} runs on
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java }}
+
+      - name: Download plugin p2 repository
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: mcp-plugin-p2
+          path: plugin-p2
+
+      - name: Set up headless EDT ${{ inputs.edt }} + MCP server
+        uses: ./.github/actions/setup-edt
+        with:
+          plugin-repo: plugin-p2
+          edt-p2: "https://edt.1c.ru/downloads/releases/ruby/${{ inputs.edt }}/"
+          java-runtime: ${{ inputs.java }}
+          eclipse-archive: ${{ inputs.eclipse-archive }}
+          eclipse-p2: ${{ inputs.eclipse-p2 }}
+          orbit-simrel-p2: ${{ inputs.orbit-simrel-p2 }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          # @modelcontextprotocol/conformance uses fs.globSync, which is Node 22+
+          # only (Node 20 errors: "module 'fs' does not provide an export named 'globSync'").
+          node-version: "22"
+
+      - name: Run MCP 2026-07-28 conformance and Skills
+        run: |
+          npm ci --prefix .github/conformance-modern --ignore-scripts --no-audit --no-fund
+          bash tests/conformance/modern.sh http://127.0.0.1:8765/mcp --locked
+
+      - name: Upload EDT log
+        if: ${{ always() && env.edt_log != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: conformance-modern-edt-log-${{ inputs.edt }}
+          path: ${{ env.edt_log }}
+          if-no-files-found: ignore
+
+      - name: Stop EDT
+        if: always()
+        run: if [[ -n "${edt_pid:-}" ]]; then kill "$edt_pid" 2>/dev/null || true; fi

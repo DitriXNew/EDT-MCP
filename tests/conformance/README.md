@@ -14,7 +14,7 @@ which connects to the server as a real MCP client.
 
 ## Run it (needs a live server on :8765)
 ```
-npx @modelcontextprotocol/conformance@latest server \
+npx @modelcontextprotocol/conformance@0.1.16 server \
   --url http://127.0.0.1:8765/mcp \
   --spec-version 2025-11-25 \
   --expected-failures tests/conformance/baseline.yml
@@ -24,7 +24,7 @@ gaps fail. A failure of any scenario **not** in `baseline.yml` is a real protoco
 regression → fix the server. If a pinned scenario starts passing, drop it from
 the baseline.
 
-- List scenarios: `npx @modelcontextprotocol/conformance@latest list --server`
+- List scenarios: `npx @modelcontextprotocol/conformance@0.1.16 list --server`
 - Verbose (JSON): add `--verbose`.
 
 ## Stateless HTTP and Skills
@@ -34,11 +34,11 @@ An optional first argument overrides the URL. Keep guided workflows off for this
 The runner uses conformance 0.2.0 for `--spec-version 2026-07-28`. The legacy CI package
 0.1.16 predates that wire format.
 
-`baseline-2026-07-28.yml` is provisional, derived from the suite's fixture requirements.
-Check every expected failure on the first live run, particularly the composite caching scenario.
-Inspect its individual resource and tool checks even when the missing prompts endpoint fails.
-Keep `server-stateless` unpinned so a missing diagnostic tool cannot hide discovery or
-subscription regressions. Report untestable fixture checks separately. The script also runs
+CI runs the two jobs in parallel on separate fresh EDT workspaces using the
+same plugin artifact. The modern job installs the lockfile in
+`.github/conformance-modern` and passes `--locked` after the URL. Its baseline
+is `baseline-2026-07-28.yml`. The composite `server-stateless` pin covers
+missing diagnostic tools. The script also runs
 standard header validation and both mandatory Skills scenarios individually without exclusions.
 
 ## Baseline (`baseline.yml`)
@@ -51,9 +51,8 @@ One real bug was found and fixed during the first run: `ping` returned
 
 ## CI
 `.github/workflows/conformance.yml` runs this on **stock GitHub-hosted runners**
-(`ubuntu-latest`) — no docker image, no self-hosted runner. A `build` job builds
-the plugin once; a `conformance` job then runs against the latest **EDT 2026.2**
-(currently 2026.2.2), and the [`setup-edt`](../../.github/actions/setup-edt/action.yml)
+(`ubuntu-24.04`). The `build` job builds the plugin once. The `conformance` and
+`modern` jobs each run against **EDT 2026.2**. The [`setup-edt`](../../.github/actions/setup-edt/action.yml)
 composite action materializes Eclipse + 1C:EDT of that version (from the public p2
 via `p2 director`) + the built plugin and boots EDT headless under Xvfb, so the
 conformance client can hit the local `:8765`. Protocol-only conformance needs no
@@ -64,8 +63,6 @@ earlier versions is not guaranteed. The gate stays parameterized by EDT version 
 `conformance-2026.2.yml` caller), so the next EDT is a one-line change; EDT version ⇄
 Eclipse base ⇄ JDK is one tuple.
 
-The headless-EDT boot is new — the first real CI run validates it end-to-end (the
-job uploads the EDT log as an artifact for diagnosis). Until it's confirmed green,
-also run the gate locally per the dev loop (see the `edt-mcp-ready-to-deploy` skill).
+Each job uploads its own EDT log for diagnosis.
 
 The repo shows a **MCP Conformance** badge (README) reflecting the latest run.
