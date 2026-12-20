@@ -69,7 +69,7 @@ public class CheckoutReloadGateRatchetTest
 
     private static final List<WritePath> DELEGATED_WRITES = List.of(
         new WritePath("AdoptMetadataObjectTool", "AdoptMetadataObjectTool",
-            List.of("AdoptionTransaction", "FormAdoptionFailure")),
+            List.of("AdoptedUpdate", "AdoptionTransaction", "FormAdoptionFailure")),
         new WritePath("CloneMetadataObjectTool", "AbstractMetadataCloneTool", List.of("CloneWrite")),
         new WritePath("CloneMetadataSetTool", "AbstractMetadataCloneTool",
             List.of("CloneSetWrite", "CloneTemplateWrite")),
