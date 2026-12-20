@@ -225,7 +225,8 @@ public class ReadModuleSourceTool implements IMcpTool
         {
             return null;
         }
-        String[] parts = fqn.trim().split("\\."); //$NON-NLS-1$
+        // -1 keeps the empty segments of "." and "..": the shared validator refuses them as malformed.
+        String[] parts = fqn.trim().split("\\.", -1); //$NON-NLS-1$
         boolean template = TEMPLATE_TYPE.equals(MetadataTypeUtils.toEnglishSingular(parts[0]));
         for (int i = 2; !template && i < parts.length; i += 2)
         {

@@ -23,6 +23,8 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
 import com.ditrix.edt.mcp.server.utils.SearchFixtureProject;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * Tests for {@link ReadModuleSourceTool}.
@@ -292,6 +294,20 @@ public class ReadModuleSourceToolTest
         for (String fqn : List.of("CommonModule.Templates", "Report.Stock", "Report.Stock.Form.Template", "")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         {
             assertNull(fqn, ReadModuleSourceTool.templateRefusal(fqn));
+        }
+    }
+
+    /** An all-dot fqn splits into no segment: refused as a malformed address, never thrown out of the tool. */
+    @Test
+    public void testAnAllDotFqnIsRefusedAsAMalformedAddress()
+    {
+        for (String fqn : List.of(".", "..", " . ")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            String result = new ReadModuleSourceTool().execute(Map.of("projectName", "NoSuchProject", "fqn", fqn)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            JsonObject json = JsonParser.parseString(result).getAsJsonObject();
+            assertFalse(result, json.get("success").getAsBoolean()); //$NON-NLS-1$
+            assertTrue(result, json.get("error").getAsString() //$NON-NLS-1$
+                .startsWith("'" + fqn.trim() + "' is not a metadata object address.")); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
