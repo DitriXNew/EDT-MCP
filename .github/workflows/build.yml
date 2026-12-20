@@ -135,17 +135,28 @@ jobs:
           name: MCP-EDT.v${{ steps.version.outputs.version }}
           path: mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository/
 
-      # Strict layering and package cycle checks over the compiled bundle. Its plugins are
-      # not in the shared setup-java cache (another workflow saves that key first), so these
-      # Maven Central downloads go through the retry wrapper too.
+      # The arch-check plugins are not in the shared setup-java cache (another workflow saves
+      # that key first), so they get a local repository and a cache of their own: a warm run
+      # asks Maven Central for nothing, and a cold one retries with a longer cool-down.
+      - name: Cache arch-check Maven repository
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.m2/arch-check
+          key: ${{ runner.os }}-arch-check-${{ hashFiles('tools/arch-check/pom.xml') }}
+          restore-keys: |
+            ${{ runner.os }}-arch-check-
+
+      # Strict layering and package cycle checks over the compiled bundle.
       - name: Architecture rules (ArchUnit)
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" --batch-mode --no-transfer-progress -f tools/arch-check/pom.xml test
+        env:
+          MVN_RETRY_SLEEP_SECONDS: 90
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" --batch-mode --no-transfer-progress "-Dmaven.repo.local=$HOME/.m2/arch-check" -f tools/arch-check/pom.xml test
 
       - name: PMD coupling report (never fails the build)
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
-          bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" --batch-mode --no-transfer-progress -f tools/arch-check/pom.xml pmd:pmd
+          bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" --batch-mode --no-transfer-progress "-Dmaven.repo.local=$HOME/.m2/arch-check" -f tools/arch-check/pom.xml pmd:pmd
           python3 tools/arch-check/pmd_summary.py tools/arch-check/target/pmd.xml >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload PMD report
