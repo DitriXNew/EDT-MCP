@@ -9,14 +9,29 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Function;
+
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
 import org.junit.Test;
 
+import com._1c.g5.v8.bm.core.BmUriUtil;
+import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
+import com._1c.g5.v8.dt.metadata.mdclass.CatalogTabularSection;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 
 /** The refusals of an adopted-template clone, decided before anything is adopted. */
 public class CloneAdoptedTemplateTest
 {
     private static final String ADDRESS = "Catalog.Catalog.Template.Invoice"; //$NON-NLS-1$
+    private static final String BASE_NS = "base"; //$NON-NLS-1$
 
     /** Another extension of the same base is the only destination that can adopt the same base template. */
     @Test
@@ -71,6 +86,46 @@ public class CloneAdoptedTemplateTest
     {
         String refusal = CloneAdoptedTemplate.presentRefusal(ADDRESS, "ExtB"); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("never overwrites") && refusal.contains("delete_metadata")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Without the owner in the destination, only what the base owner's adoption brings is exempt from the preview's
+     * missing references: the owner and what it holds directly. A member reference, of a base member or of one only
+     * the source extension has, stays missing, because EDT adopts the owner without its members. Both name languages.
+     */
+    @Test
+    public void onlyWhatTheBaseOwnerAdoptionSuppliesIsExempt()
+    {
+        for (String name : List.of("Products", "\u0422\u043e\u0432\u0430\u0440\u044b")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String owner = "Catalog." + name; //$NON-NLS-1$
+            Catalog base = MdClassFactory.eINSTANCE.createCatalog();
+            base.setName(name);
+            base.setUuid(UUID.randomUUID());
+            CatalogTabularSection section = MdClassFactory.eINSTANCE.createCatalogTabularSection();
+            section.setName("Rows"); //$NON-NLS-1$
+            section.setUuid(UUID.randomUUID());
+            base.getTabularSections().add(section);
+            EObject ownType = mock(EObject.class);
+            when(ownType.eContainer()).thenReturn(base);
+            EObject rowType = mock(EObject.class);
+            when(rowType.eContainer()).thenReturn(section);
+            Map<URI, EObject> model = Map.of(
+                BmUriUtil.createContainedBmObjectUri(BASE_NS, owner, "/producedTypes/refType/type"), ownType, //$NON-NLS-1$
+                BmUriUtil.createContainedBmObjectUri(BASE_NS, owner, "/tabularSections:Rows/producedTypes/rowType/type"), //$NON-NLS-1$
+                rowType);
+            Function<URI, EObject> resolve = model::get;
+
+            assertTrue(CloneAdoptedTemplate.suppliedByAdoption(owner, owner, base, BASE_NS, resolve));
+            assertTrue(CloneAdoptedTemplate.suppliedByAdoption(owner + "#/producedTypes/refType/type", owner, base, //$NON-NLS-1$
+                BASE_NS, resolve));
+            assertFalse("a base member is not adopted with its owner", CloneAdoptedTemplate.suppliedByAdoption( //$NON-NLS-1$
+                owner + "#/tabularSections:Rows/producedTypes/rowType/type", owner, base, BASE_NS, resolve)); //$NON-NLS-1$
+            assertFalse("a member only the source extension has", CloneAdoptedTemplate.suppliedByAdoption( //$NON-NLS-1$
+                owner + "#/tabularSections:Extra/producedTypes/rowType/type", owner, base, BASE_NS, resolve)); //$NON-NLS-1$
+            assertFalse("another top object", CloneAdoptedTemplate.suppliedByAdoption( //$NON-NLS-1$
+                "Catalog.Other#/producedTypes/refType/type", owner, base, BASE_NS, resolve)); //$NON-NLS-1$
+        }
     }
 
     /** The apply warning speaks of the adoption only when the call has an adopted template. */

@@ -17,6 +17,7 @@ import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 
+import com._1c.g5.v8.bm.core.BmUriUtil;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.core.platform.IExtensionProject;
@@ -96,9 +97,11 @@ final class CloneAdoptedTemplate
             throw new IllegalStateException("EDT's model object adopter is unavailable (the md.extension bundle may "
                 + "be inactive). Wait for EDT to finish starting, then preview again.");
         }
-        // A reference to the owner itself (its own reference type, say) is there once the adoption adds the owner.
+        MdObject baseOwner = (MdObject)baseTemplate.eContainer();
+        Function<URI, EObject> resolve = resolver(tx);
         List<String> missing = CloneTemplateContent.missing(content, s.sourceNamespace(), s.targetNamespace(),
-            resolver(tx)).stream().filter(top -> targetOwner != null || !ownedBy(top, ownerFqn)).toList();
+            resolve).stream().filter(reference -> targetOwner != null
+                || !suppliedByAdoption(reference, ownerFqn, baseOwner, s.baseNamespace(), resolve)).toList();
         if (!missing.isEmpty())
         {
             throw destination.missing(address, missing);
@@ -206,10 +209,31 @@ final class CloneAdoptedTemplate
             + "template_content.";
     }
 
-    private static boolean ownedBy(String address, String ownerFqn)
+    /**
+     * Whether adopting the base owner supplies {@code reference} ({@code Top} or {@code Top#path}): the owner itself
+     * or what the base owner holds directly, such as its produced types. EDT adopts the owner without its members, so
+     * a member reference (and one only the source extension has) stays missing.
+     */
+    static boolean suppliedByAdoption(String reference, String ownerFqn, MdObject baseOwner, String baseNamespace,
+        Function<URI, EObject> resolve)
     {
-        String top = address.contains("#") ? address.substring(0, address.indexOf('#')) : address;
-        return top.equalsIgnoreCase(ownerFqn);
+        int hash = reference.indexOf('#');
+        String top = hash < 0 ? reference : reference.substring(0, hash);
+        if (!top.equalsIgnoreCase(ownerFqn))
+        {
+            return false;
+        }
+        if (hash < 0)
+        {
+            return true;
+        }
+        EObject holder = resolve.apply(
+            BmUriUtil.createContainedBmObjectUri(baseNamespace, top, reference.substring(hash + 1)));
+        while (holder != null && !(holder instanceof MdObject))
+        {
+            holder = holder.eContainer();
+        }
+        return holder instanceof MdObject md && md.getUuid() != null && md.getUuid().equals(baseOwner.getUuid());
     }
 
     static void append(StringBuilder text, Member member)
