@@ -2,6 +2,8 @@
 
 Check which EDT debug sessions are running or paused. Parameters and examples: get_tool_guide('debug_status').
 
+Skill: `edt-run-and-debug`: load it by name, or resources/read `skill://edt-run-and-debug/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

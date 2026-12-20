@@ -512,6 +512,27 @@ public final class WriteScope
     }
 
     /**
+     * Withdraws {@link #undeterminable(String, Collection)}: the opaque write was observed to roll back and every
+     * file it wrote was removed, so it queued nothing and nothing of it is left to mark as unknown.
+     */
+    public void undone()
+    {
+        this.undeterminableReason = null;
+        this.undeterminableFallback.set(null);
+        queuedNothing();
+    }
+
+    /** Static face of {@link #undone()}. */
+    public static void recordUndone()
+    {
+        WriteScope scope = BOUND.get();
+        if (scope != null)
+        {
+            scope.undone();
+        }
+    }
+
+    /**
      * @return the projects declared as written in, in the order they were declared - the same set
      *     the barrier waits for strictly and publishes to the caller
      */

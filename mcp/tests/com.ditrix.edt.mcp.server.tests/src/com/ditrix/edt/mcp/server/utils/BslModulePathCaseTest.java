@@ -327,18 +327,18 @@ public class BslModulePathCaseTest
         project.create(null);
         try
         {
-            String requested = "CommonModules/CALCULATION/Module.bsl";
+            // A module is addressed by fqn: the closed project's model cannot resolve it, and that is answered
+            // as a structured refusal naming the project, not an exception and not a file created by path.
             Map<String, String> params = new HashMap<>(extra);
             params.put("projectName", name);
-            params.put("modulePath", requested);
+            params.put("fqn", "CommonModule.CALCULATION");
 
             JsonObject error = JsonParser.parseString(tool.execute(params)).getAsJsonObject();
 
             assertFalse(error.toString(), error.get("success").getAsBoolean());
             String message = error.get("error").getAsString();
-            assertTrue(message, message.contains(requested));
-            assertTrue(message, message.contains("Open and refresh"));
-            assertTrue(message, message.contains("list_modules"));
+            assertTrue(message, message.contains(name));
+            assertFalse(message, message.contains("Unknown argument"));
         }
         finally
         {

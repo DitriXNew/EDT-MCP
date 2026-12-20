@@ -274,7 +274,7 @@ def test_authored_template_renders_via_screenshot():
 
     # Round-trip: the content just authored must be a valid SpreadsheetDocument the renderer can read
     # back and rasterize (the render is editor-free — an error here is a real bug, not a cold-editor flake).
-    shot = call("get_template_screenshot", {"projectName": PROJECT, "templatePath": fqn})
+    shot = call("get_template_screenshot", {"projectName": PROJECT, "fqn": fqn})
     assert not shot.is_error, \
         "the authored template must render without error; got: %r" % (shot.error_text()[:300],)
     assert _png_ok(shot), \

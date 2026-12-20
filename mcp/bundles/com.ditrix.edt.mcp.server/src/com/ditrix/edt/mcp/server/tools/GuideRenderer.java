@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools;
 
 import java.util.Map;
 
+import com.ditrix.edt.mcp.server.skills.SkillCatalogue;
 import com.ditrix.edt.mcp.server.utils.GuideSections;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.google.gson.JsonArray;
@@ -20,7 +21,8 @@ import com.google.gson.JsonObject;
  * The guide is the on-demand companion to the lean {@code tools/list} surface: it
  * stitches together the tool's {@link IMcpTool#getName() name}, its
  * {@link IMcpTool#getDescription() description}, a parsed parameter table derived
- * from {@link IMcpTool#getInputSchema() the input schema}, and, when present, the
+ * from {@link IMcpTool#getInputSchema() the input schema}, the skills that cover the tool
+ * ({@link SkillCatalogue#guidePointer}), and, when present, the
  * extended {@link IMcpTool#getGuide() guide} text. This keeps the always-loaded
  * tool list small while still letting a client pull the full depth for one tool.
  * <p>
@@ -52,6 +54,13 @@ public final class GuideRenderer
 
         String description = tool.getDescription();
         sb.append(description != null ? description : "").append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        // Above the first section, so every view of the guide (default, summary, full) keeps it.
+        String skills = SkillCatalogue.bundled().guidePointer(tool.getName());
+        if (skills != null)
+        {
+            sb.append(skills).append("\n\n"); //$NON-NLS-1$
+        }
 
         sb.append("## Parameters\n"); //$NON-NLS-1$
         appendParameters(sb, tool.getInputSchema());

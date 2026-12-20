@@ -37,6 +37,7 @@ final class CloneSetWrite
     private final List<String> written = new ArrayList<>();
     private final AtomicReference<List<String>> dirty = new AtomicReference<>(List.of());
     private final AtomicBoolean started = new AtomicBoolean();
+    private final CloneRollback rollback = new CloneRollback();
 
     CloneSetWrite(Setup s, String projectName, String targetName, Request request, CloneCallEvidence evidence)
     {
@@ -52,11 +53,11 @@ final class CloneSetWrite
         AtomicReference<String> result = new AtomicReference<>();
         try
         {
-            WorkspaceModelWrite.run(s.target().getWorkspace(), s.model(), NAME,
+            WorkspaceModelWrite.run(s.target().getWorkspace(), s.model(), NAME, () -> rollback.write(s.target(),
                 () -> evidence.write(() -> BmTransactions.writeInGlobalContext(s.model(), NAME, (tx, progress) -> {
                     evidence.enterTransaction();
-                    return apply(tx, warning);
-                }, event -> evidence.committed())), result::set);
+                    return rollback.body(() -> apply(tx, warning));
+                }, event -> evidence.committed()))), result::set);
             WriteScope.recordWrite(s.target());
             if (!BmTransactions.forceExportToDisk(s.target(), dirty.get()))
             {
@@ -72,14 +73,23 @@ final class CloneSetWrite
                 return MetadataClonePlan.Refusal.in(e) != null
                     ? CloneSetProblems.previewError(new IllegalStateException(e)) : ToolResult.error(unwrapCauseMessage(e)).toJson();
             }
-            return CloneProblems.partialSet(created, unwrapCauseMessage(e), warning, false)
-                .put("writtenFiles", written).toJson();
+            CloneRollback.Outcome undone = rollback.outcome();
+            if (undone == null)
+            {
+                return CloneProblems.partialSet(created, unwrapCauseMessage(e), warning, false)
+                    .put("writtenFiles", written).toJson();
+            }
+            if (undone.remaining().isEmpty())
+            {
+                WriteScope.recordUndone();
+            }
+            return CloneProblems.rolledBack(unwrapCauseMessage(e), warning, undone).toJson();
         }
     }
 
     private String apply(IBmTransaction tx, String warning)
     {
-        List<NativeMetadataClone> copiers = new ArrayList<>();
+        List<NativeMetadataClone> copiers = rollback.copiers;
         try
         {
             Captured current = CloneSetCapture.capture(tx, s, projectName, targetName, request);

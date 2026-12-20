@@ -75,7 +75,8 @@ from harness import (
 # The breakpoint target: tests_SampleTests.TwoPlusTwoIsFour is a one-line assertion
 # `ЮТест.ОжидаетЧто(2 + 2).Равно(4);`. We pin the method (not the raw line number) by
 # locating the assertion line at run time so the test survives edits above it.
-SAMPLE_MODULE_PATH = "CommonModules/tests_SampleTests/Module.bsl"
+SAMPLE_MODULE_PATH = "CommonModules/tests_SampleTests/Module.bsl"  # read locally to find the line
+SAMPLE_MODULE_FQN = "CommonModule.tests_SampleTests"  # how the tools address and answer it
 SAMPLE_TEST = "tests_SampleTests.TwoPlusTwoIsFour"
 # A dedicated module with one passing + one DELIBERATELY failing test (kept separate
 # so tests_SampleTests stays all-green). Used for the fail-count round-trip.
@@ -367,7 +368,7 @@ def test_live_debug_breakpoint_suspend_inspect_resume():
         line = _assertion_line(SAMPLE_MODULE_PATH, ".Равно(4)") or 51
         bset = call("set_breakpoint", {
             "projectName": TESTS_PROJECT,
-            "module": SAMPLE_MODULE_PATH,
+            "fqn": SAMPLE_MODULE_FQN,
             "lineNumber": line,
         })
         assert_ok(bset, "set breakpoint on the assertion line")
@@ -397,10 +398,14 @@ def test_live_debug_breakpoint_suspend_inspect_resume():
         frame_ref = sc.get("topFrameRef") or frames[0].get("frameRef")
         if not frame_ref:
             _fail("no usable frameRef in the suspend snapshot: %r" % (sc,))
-        # The top frame should be our test module — proves the right breakpoint tripped.
+        # The top frame should be our test module — proves the right breakpoint tripped — named by the
+        # pair set_breakpoint takes, in the project it lives in.
         top = frames[0]
-        if "tests_SampleTests" not in (top.get("modulePath") or ""):
-            _fail("top frame is not the test module: %r" % (top,))
+        if top.get("fqn") != SAMPLE_MODULE_FQN or top.get("moduleType") != "Module" \
+                or top.get("project") != TESTS_PROJECT:
+            _fail("top frame is not the test module by its address: %r" % (top,))
+        if "modulePath" in top or any(".bsl" in str(v) for v in top.values()):
+            _fail("a frame must not carry a module path: %r" % (top,))
 
         # Evaluate a BSL expression in the SUSPENDED frame: 2 + 2 must be 4.
         ev = call("evaluate_expression", {"frameRef": frame_ref, "expression": "2 + 2"})
@@ -485,14 +490,14 @@ def test_live_debug_pause_running_session_inspect_resume():
         frame_ref = sc.get("topFrameRef")
         if not frames or not frame_ref or frames[0].get("frameRef") != frame_ref:
             _fail("the pause must return the stack with topFrameRef = frames[0]: %r" % (sc,))
-        if not frames[0].get("modulePath") or not frames[0].get("line"):
+        if not frames[0].get("fqn") or not frames[0].get("moduleType") or not frames[0].get("line"):
             _fail("the top frame must locate the BSL line it paused on: %r" % (frames[0],))
 
         # wait_for_break reads the same stop. Compare the stop, not the id: a SUSPEND event
         # dispatched after the poll mints a second threadId for it, and both must address it.
         def _stop(s):
             top = (s.get("frames") or [{}])[0]
-            return (s.get("threadName"), top.get("modulePath"), top.get("name"), top.get("line"))
+            return (s.get("threadName"), top.get("fqn"), top.get("moduleType"), top.get("name"), top.get("line"))
 
         w = call("wait_for_break", {"applicationId": app_id, "timeout": 5})
         ws = w.structured or {}
@@ -613,7 +618,7 @@ def test_live_profiling_start_results_stop_roundtrip():
         _ready_for_launch()  # quiet the infobase + wait for the index to be fully built
         line = _assertion_line(SAMPLE_MODULE_PATH, ".Равно(4)") or 51
         bset = call("set_breakpoint", {
-            "projectName": TESTS_PROJECT, "module": SAMPLE_MODULE_PATH, "lineNumber": line,
+            "projectName": TESTS_PROJECT, "fqn": SAMPLE_MODULE_FQN, "lineNumber": line,
         })
         assert_ok(bset, "breakpoint so the session pauses while we enable profiling")
         bp_id = (bset.structured or {}).get("breakpointId")

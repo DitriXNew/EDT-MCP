@@ -2,6 +2,8 @@
 
 Set properties of any metadata node, including managed-form roots, items, attributes, commands, and handlers, and edit a section's command interface. Parameters and examples: get_tool_guide('modify_metadata').
 
+Skill: `edt-metadata-changes`: load it by name, or resources/read `skill://edt-metadata-changes/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

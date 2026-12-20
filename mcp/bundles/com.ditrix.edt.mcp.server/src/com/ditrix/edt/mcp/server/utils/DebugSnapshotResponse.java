@@ -97,11 +97,10 @@ public final class DebugSnapshotResponse
     }
 
     /**
-     * Best-effort: resolves a BSL frame's source file and adds {@code modulePath}
-     * (relative to {@code src/}) and {@code project} to the DTO so the caller can
-     * chain straight into {@code set_breakpoint} / {@code read_module_source}. A
-     * non-BSL frame, a null source or a source outside {@code src/} is silently
-     * skipped — the {@code line}/{@code name} fields still describe the frame.
+     * Best-effort: names a BSL frame's module as the {@code fqn} + {@code moduleType} pair and its {@code project},
+     * so the caller can chain straight into {@code set_breakpoint} / {@code read_module_source}. The pair is read
+     * from the source's spelling alone: the application is suspended, so no model is opened per frame. A non-BSL
+     * frame or one with no source gets neither field; the {@code line}/{@code name} fields still describe it.
      */
     private static void putSourceLocation(Map<String, Object> dto, IStackFrame f)
     {
@@ -118,36 +117,35 @@ public final class DebugSnapshotResponse
         {
             return;
         }
-        if (source == null || !source.isPlatformResource())
+        dto.putAll(sourceLocation(source));
+    }
+
+    /**
+     * The frame fields of a module source URI: {@code project} with the module pair, or with the project-relative
+     * {@code file} and {@code outsideMetadata} for a resource that is not a module of the metadata tree (a base-form
+     * module, a file outside {@code src}). A source outside the workspace is only flagged {@code outsideMetadata}:
+     * its location is never printed.
+     *
+     * @param source the frame's source, may be {@code null}
+     * @return the fields, empty without a source
+     */
+    static Map<String, Object> sourceLocation(URI source)
+    {
+        Map<String, Object> fields = new LinkedHashMap<>();
+        if (source == null)
         {
-            return;
+            return fields;
         }
-        // EDT module sources are platform-resource URIs laid out as
-        // /<project>/src/<modulePath>. Decode via toPlatformString(true): a plain
-        // URI.toString() leaves segments percent-encoded, which would corrupt the
-        // Cyrillic project/module names that set_breakpoint / read_module_source
-        // expect decoded.
-        String platformPath = source.toPlatformString(true);
-        if (platformPath == null)
+        // toPlatformString(true) decodes the segments, so Cyrillic Names are not left percent-encoded.
+        String platformPath = source.isPlatformResource() ? source.toPlatformString(true) : null;
+        int projectEnd = platformPath == null ? -1 : platformPath.indexOf('/', 1);
+        if (projectEnd < 0 || projectEnd == platformPath.length() - 1)
         {
-            return;
+            fields.put(McpKeys.OUTSIDE_METADATA, Boolean.TRUE);
+            return fields;
         }
-        String marker = "/" + BslModuleUtils.SOURCE_FOLDER + "/"; //$NON-NLS-1$ //$NON-NLS-2$
-        int idx = platformPath.indexOf(marker);
-        if (idx <= 0)
-        {
-            // No project segment before /src/ — not a resolvable workspace module.
-            return;
-        }
-        dto.put("modulePath", platformPath.substring(idx + marker.length())); //$NON-NLS-1$
-        String project = platformPath.substring(0, idx);
-        if (project.startsWith("/")) //$NON-NLS-1$
-        {
-            project = project.substring(1);
-        }
-        if (!project.isEmpty())
-        {
-            dto.put("project", project); //$NON-NLS-1$
-        }
+        fields.put("project", platformPath.substring(1, projectEnd)); //$NON-NLS-1$
+        fields.putAll(ModuleAddressAnswer.ofPath(platformPath.substring(projectEnd + 1)).toMap());
+        return fields;
     }
 }

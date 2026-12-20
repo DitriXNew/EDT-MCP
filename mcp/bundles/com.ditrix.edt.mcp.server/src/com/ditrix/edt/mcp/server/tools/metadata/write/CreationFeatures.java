@@ -8,6 +8,8 @@ package com.ditrix.edt.mcp.server.tools.metadata.write;
 
 import static com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService.Props;
 
+import java.util.Map;
+
 import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
@@ -21,8 +23,8 @@ final class CreationFeatures
 {
     private CreationFeatures() {}
 
-    /** Applies the synonym (keyed by language CODE) and comment to a freshly created node. */
-    static void applyScalarProps(MdObject obj, Props props, String synonymLanguage)
+    /** Applies the synonyms (keyed by language CODE) and comment to a freshly created node. */
+    static void applyScalarProps(MdObject obj, Props props, Map<String, String> synonyms)
     {
         if (props.templateType != null)
         {
@@ -33,10 +35,7 @@ final class CreationFeatures
             }
             ((BasicTemplate)obj).setTemplateType(props.templateType);
         }
-        if (props.synonym != null && !props.synonym.isEmpty() && synonymLanguage != null)
-        {
-            obj.getSynonym().put(synonymLanguage, props.synonym);
-        }
+        CreationSynonyms.writeTo(obj.getSynonym(), synonyms);
         if (props.comment != null && !props.comment.isEmpty())
         {
             obj.setComment(props.comment);

@@ -94,6 +94,27 @@ public class TemplateScreenshotResolutionTest
     }
 
     @Test
+    public void testCyrillicNamesResolveByProgrammaticNameFromEitherToken()
+    {
+        var config = FACTORY.createConfiguration();
+        var catalog = FACTORY.createCatalog();
+        catalog.setName("Товары"); //$NON-NLS-1$
+        Template label = template("Этикетка"); //$NON-NLS-1$
+        catalog.getTemplates().add(label);
+        config.getCatalogs().add(catalog);
+        var common = FACTORY.createCommonTemplate();
+        common.setName("Счет"); //$NON-NLS-1$
+        config.getCommonTemplates().add(common);
+        MetadataScope scope = MetadataScope.ofConfiguration(config);
+
+        assertSame(label, TemplateScreenshotHelper.resolveOnce(scope, "Catalog.Товары.Template.Этикетка")); //$NON-NLS-1$
+        assertSame(label, TemplateScreenshotHelper.resolveOnce(scope, "Справочник.Товары.Макет.Этикетка")); //$NON-NLS-1$
+        assertSame(common, TemplateScreenshotHelper.resolveOnce(scope, "ОбщийМакет.Счет")); //$NON-NLS-1$
+        assertNull("a synonym is not a Name", //$NON-NLS-1$
+            TemplateScreenshotHelper.resolveOnce(scope, "Catalog.Goods.Template.Этикетка")); //$NON-NLS-1$
+    }
+
+    @Test
     public void testYoFallbackResolvesTemplateWithOtherLetter()
     {
         var common = FACTORY.createCommonTemplate();

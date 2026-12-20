@@ -5,7 +5,9 @@
  */
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.resources.IFile;
@@ -18,6 +20,7 @@ import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.host.PluginContext;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
@@ -31,21 +34,23 @@ public final class EditorNavigation
 {
     public static final long UI_TIMEOUT_MILLIS = 5000;
 
-    public record Request(String projectName, String fqn, String modulePath, Integer line, String methodName)
+    /**
+     * What to open: the object's own editor by {@code fqn}, or its BSL module when {@code moduleType}, {@code line}
+     * or {@code methodName} is given.
+     */
+    public record Request(String projectName, String fqn, String moduleType, Integer line, String methodName)
     {
         public Request
         {
-            if ((fqn != null && fqn.isBlank()) || (modulePath != null && modulePath.isBlank()))
+            if (fqn == null || fqn.isBlank())
             {
-                throw new IllegalArgumentException("fqn/modulePath cannot be blank. Pass exactly one valid target.");
+                throw new IllegalArgumentException("fqn is required: the object to open, or the object that owns "
+                    + "the module to open (e.g. 'Catalog.Products', 'CommonModule.Calc').");
             }
-            if ((fqn == null || fqn.isBlank()) == (modulePath == null || modulePath.isBlank()))
+            if (moduleType != null && moduleType.isBlank())
             {
-                throw new IllegalArgumentException("Pass exactly one of fqn or modulePath.");
-            }
-            if (fqn != null && (line != null || methodName != null))
-            {
-                throw new IllegalArgumentException("line and methodName require modulePath; omit fqn.");
+                throw new IllegalArgumentException("moduleType is blank. Pass a module type, or omit it when the "
+                    + "object has only one module.");
             }
             if (line != null && methodName != null)
             {
@@ -60,6 +65,34 @@ public final class EditorNavigation
                 throw new IllegalArgumentException("methodName is blank. Use get_module_structure to find a method.");
             }
         }
+
+        /** @return whether the module editor is asked for rather than the object's own editor */
+        public boolean moduleEditor()
+        {
+            return moduleType != null || line != null || methodName != null;
+        }
+
+        /** The arguments {@link ModuleAddressArguments#read} takes. */
+        Map<String, String> moduleArguments()
+        {
+            Map<String, String> arguments = new HashMap<>();
+            arguments.put(McpKeys.FQN, fqn);
+            if (moduleType != null)
+            {
+                arguments.put(McpKeys.MODULE_TYPE, moduleType);
+            }
+            return arguments;
+        }
+    }
+
+    /**
+     * What was opened, in canonical English.
+     *
+     * @param fqn the object's FQN
+     * @param moduleType the module's type, or {@code null} for the object's own editor
+     */
+    public record Opened(String fqn, String moduleType)
+    {
     }
 
     interface Editors
@@ -83,15 +116,26 @@ public final class EditorNavigation
             .getBoolean(ToolPreferences.PREF_ALLOW_UI_NAVIGATION);
     }
 
-    public static void open(Request request) throws Exception
+    public static Opened open(Request request) throws Exception
     {
-        BoundedUiCall.call(active -> {
-            openOnUi(request, active);
-            return null;
-        }, UI_TIMEOUT_MILLIS);
+        ModuleAddressArguments.Module module = null;
+        if (request.moduleEditor())
+        {
+            // Resolved off the UI thread: the lookup opens a BM read.
+            ModuleAddressArguments.Outcome outcome = ModuleAddressArguments.read(request.moduleArguments(),
+                ProjectContext.of(request.projectName()), ModuleAddressArguments.Need.EXISTING_FILE);
+            if (!outcome.ok())
+            {
+                throw new IllegalArgumentException(FormEditorAddress.errorTextOf(outcome.errorJson()));
+            }
+            module = outcome.module();
+        }
+        ModuleAddressArguments.Module target = module;
+        return BoundedUiCall.call(active -> openOnUi(request, target, active), UI_TIMEOUT_MILLIS);
     }
 
-    private static void openOnUi(Request request, BooleanSupplier active) throws Exception
+    private static Opened openOnUi(Request request, ModuleAddressArguments.Module module, BooleanSupplier active)
+        throws Exception
     {
         requireActive(active);
         IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
@@ -109,20 +153,13 @@ public final class EditorNavigation
         {
             throw new IllegalArgumentException("Project '" + request.projectName() + "' is closed. Open it in EDT.");
         }
-        if (request.modulePath() != null)
+        if (module != null)
         {
-            IFile file = BslModuleFiles.resolveModuleFile(context.project(), request.modulePath());
-            if (file == null || !file.exists() || !context.project().equals(file.getProject())
-                || !"bsl".equalsIgnoreCase(file.getFileExtension()))
-            {
-                throw new IllegalArgumentException("BSL module '" + request.modulePath() + "' not found in project '"
-                    + request.projectName() + "'. Use list_modules to select a modulePath in this project.");
-            }
-            openModule(request, file, module -> {
+            openModule(request, module.file(), module.address().describe(), file -> {
                 requireActive(active);
-                return IDE.openEditor(page, module, true);
+                return IDE.openEditor(page, file, true);
             });
-            return;
+            return new Opened(module.address().fqn(), module.address().kind().token());
         }
         IBmModelManager manager = EdtAccess.projects().getBmModelManager();
         IBmModel model = BmModelResolver.resolve(context.project(), manager).getModel();
@@ -131,33 +168,33 @@ public final class EditorNavigation
             throw new IllegalStateException("BM model unavailable for '" + request.projectName()
                 + "'. Wait for the project to start; check list_projects.");
         }
-        BmTransactions.read(model, "OpenEditor", (tx, monitor) -> {
+        return BmTransactions.read(model, "OpenEditor", (tx, monitor) -> {
             ProjectContext.ConfigurationResult root = context.resolveMetadataRoot();
             if (!root.ok())
             {
                 throw new IllegalStateException(root.errorJson());
             }
-            openMetadata(root.scope(), request.fqn(), object -> {
+            MdObject opened = openMetadata(root.scope(), request.fqn(), object -> {
                 requireActive(active);
                 return new OpenHelper(page).openEditor(object) != null;
             });
-            return null;
+            return new Opened(MetadataNodeResolver.addressOf(opened), null);
         });
     }
 
-    static void openModule(Request request, IFile file, ModuleEditors editors) throws Exception
+    static void openModule(Request request, IFile file, String label, ModuleEditors editors) throws Exception
     {
         IEditorPart editor = editors.open(file);
         if (!(editor instanceof ITextEditor))
         {
-            throw new IllegalStateException("EDT did not provide a text editor for '" + request.modulePath()
+            throw new IllegalStateException("EDT did not provide a text editor for '" + label
                 + "'. Check its BSL editor association in EDT.");
         }
         ITextEditor textEditor = (ITextEditor)editor;
         IDocument document = textEditor.getDocumentProvider().getDocument(textEditor.getEditorInput());
         if (document == null)
         {
-            throw new IllegalStateException("EDT did not provide a document for '" + request.modulePath()
+            throw new IllegalStateException("EDT did not provide a document for '" + label
                 + "'. Reopen its BSL editor and retry open_editor.");
         }
         int line = resolveLine(List.of(document.get().split("\\r\\n|\\n|\\r", -1)),
@@ -174,7 +211,7 @@ public final class EditorNavigation
         }
     }
 
-    static void openMetadata(MetadataScope scope, String fqn, Editors editors)
+    static MdObject openMetadata(MetadataScope scope, String fqn, Editors editors)
     {
         MdObject object = MetadataNodeResolver.resolveAddress(scope, MetadataTypeUtils.normalizeFqn(fqn), false);
         if (object == null)
@@ -192,6 +229,7 @@ public final class EditorNavigation
             throw new IllegalStateException("EDT could not open an editor for '" + fqn
                 + "'. Check that this object has an editor and the project is ready in EDT.");
         }
+        return object;
     }
 
     static int resolveLine(List<String> lines, Integer line, String methodName)

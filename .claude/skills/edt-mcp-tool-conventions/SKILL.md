@@ -12,7 +12,7 @@ The same concept must behave the same way across every tool. This skill is the c
 | Concept | Canonical | Anti-example |
 |---|---|---|
 | Project | `projectName` | `project` |
-| Module | `modulePath` (relative to `src/`; an absolute, network, device or `..` path is refused by its spelling) | `module`, or a decomposed `objectName+moduleType+formName+commandName` |
+| Module | `fqn` (the owner object) + `moduleType` (omit when the owner has one module); a copy source `fromFqn` + `fromModuleType`; a list `modules: [{fqn, moduleType}]` — all declared through `ModuleAddressSchema`, read through `ModuleAddressArguments`, answered through `ModuleAddressAnswer` | a file path (`modulePath`, `filePath`, `fileMask`), `module`, or a decomposed `objectName+formName+commandName` |
 | Fully-qualified name | `fqn` | — |
 | Object name | `objectName` | — |
 | Synonym / language | `synonym` / `language` | — |

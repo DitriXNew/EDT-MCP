@@ -76,12 +76,6 @@ public final class VendorSupportGuard
     /** The folder of an object's commands, below the object's own folder. */
     private static final String COMMANDS = "Commands"; //$NON-NLS-1$
 
-    /** The one module file a command holds. */
-    private static final String COMMAND_MODULE_FILE = "CommandModule.bsl"; //$NON-NLS-1$
-
-    /** The extension of a module file. */
-    private static final String BSL_EXTENSION = ".bsl"; //$NON-NLS-1$
-
     /**
      * An address is resolved ({@link MetadataNodeResolver#resolveAddress}) WITH the yo fallback that
      * modify/delete use, so a yo-spelled address of an existing object is judged, not skipped.
@@ -259,12 +253,18 @@ public final class VendorSupportGuard
     public static String refusalForModule(IProject project, MetadataScope scope, String projectRelativePath,
         EObject module)
     {
+        return refusalForModule(project, scope, projectRelativePath, projectRelativePath, module);
+    }
+
+    private static String refusalForModule(IProject project, MetadataScope scope, String projectRelativePath,
+        String callerAddress, EObject module)
+    {
         if (scope == null || scope.isExternalObjects())
         {
             return null;
         }
         String verb = "written"; //$NON-NLS-1$
-        return inModelRead(project, projectRelativePath, verb, () -> {
+        return inModelRead(project, callerAddress, verb, () -> {
             Configuration configuration = scope.configuration();
             String ownerFqn = moduleOwnerFqn(projectRelativePath);
             EObject owner;
@@ -288,12 +288,12 @@ public final class VendorSupportGuard
                 label = configurationLabel(configuration);
             }
             String refusal = owner == null ? null
-                : check(owner, false, label, configuration, projectRelativePath, verb, REMEDY);
+                : check(owner, false, label, configuration, callerAddress, verb, REMEDY);
             if (refusal != null || module == null)
             {
                 return refusal;
             }
-            return check(module, false, "the module", configuration, projectRelativePath, verb, REMEDY); //$NON-NLS-1$
+            return check(module, false, "the module", configuration, callerAddress, verb, REMEDY); //$NON-NLS-1$
         });
     }
 
@@ -326,7 +326,8 @@ public final class VendorSupportGuard
         }
         EObject module = file.exists() ? BslModuleModels.loadModule(file) : null;
         String path = sourceRelative ? BslModuleFiles.sourceRelativePath(file) : file.getProjectRelativePath().toString();
-        return refusalForModule(project, scope, path, module);
+        // The message names the module by its address, never by its file.
+        return refusalForModule(project, scope, path, ModuleAddressAnswer.ofFile(file).label(), module);
     }
 
     /**
@@ -676,7 +677,7 @@ public final class VendorSupportGuard
             }
         }
         String file = rest.length == 0 ? "" : rest[rest.length - 1]; //$NON-NLS-1$
-        if (!file.endsWith(BSL_EXTENSION) || file.length() == BSL_EXTENSION.length())
+        if (!file.endsWith(BslModuleAddress.BSL_EXTENSION) || file.length() == BslModuleAddress.BSL_EXTENSION.length())
         {
             return false;
         }
@@ -688,7 +689,7 @@ public final class VendorSupportGuard
         case 3:
             return !root;
         case 5:
-            return !root && COMMANDS.equals(rest[2]) && COMMAND_MODULE_FILE.equals(file);
+            return !root && COMMANDS.equals(rest[2]) && BslModuleAddress.Kind.COMMAND_MODULE.fileName().equals(file);
         default:
             return false;
         }

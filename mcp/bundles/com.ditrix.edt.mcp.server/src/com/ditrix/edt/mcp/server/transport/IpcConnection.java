@@ -30,6 +30,10 @@ import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.dispatch.McpRequestRouter;
 import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.InitializeResult;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.host.DaemonThreads;
@@ -139,7 +143,7 @@ public final class IpcConnection implements AutoCloseable
 
     private void dispatch(String frame, long start, JsonRpcRequest request) throws IOException
     {
-        if (McpConstants.METHOD_INITIALIZE.equals(request.getMethod()))
+        if (request.isSessionHandshake())
         {
             capabilities = McpRequestRouter.parseClientCapabilities(request).withPlainTextMode(plainTextMode);
         }
@@ -160,26 +164,44 @@ public final class IpcConnection implements AutoCloseable
             }
             return;
         }
+        ClientCapabilities effective = request.stateless()
+            ? McpRequestRouter.parseClientCapabilities(request).withPlainTextMode(plainTextMode) : capabilities;
         if (McpConstants.METHOD_TOOLS_CALL.equals(request.getMethod()))
         {
             awaitDeliveryRoom();
-            startToolCall(frame, request, start);
+            startToolCall(frame, request, start, effective);
             return;
         }
         // The dispatcher answers nothing but a notification with null.
-        String response = dispatcher.processRequest(frame, request, start, capabilities);
-        if (response != null) { send(response); }
+        String response = dispatcher.processRequest(frame, request, start, effective);
+        if (response != null) { respond(request, response); }
     }
-    private void startToolCall(String frame, JsonRpcRequest request, long start) throws IOException
+    private void respond(JsonRpcRequest request, String response)
+    {
+        if (request.stateless())
+        {
+            var envelope = com.google.gson.JsonParser.parseString(response).getAsJsonObject();
+            if (envelope.has(McpKeys.RESULT))
+            {
+                McpRevision.completeStdio(envelope.getAsJsonObject(McpKeys.RESULT), request.getMethod(),
+                    GsonProvider.get().toJsonTree(InitializeResult.identity()));
+                response = envelope.toString();
+            }
+        }
+        send(response);
+    }
+
+    private void startToolCall(String frame, JsonRpcRequest request, long start, ClientCapabilities effective)
+        throws IOException
     {
         // The call delivers itself when it ends; a write the socket refuses closes this connection.
         ToolCallResponder responder = new ToolCallResponder.Ipc(response -> {
-            try { send(response); }
+            try { respond(request, response); }
             catch (RuntimeException e) { close(); throw e; }
         });
         // Admitted once for both owners: the worker can outlive the response waiter. A connection that is
         // closing refuses the call inside the start, and it never runs.
-        executor.handOff(new InterruptibleToolExecutor.Start(responder, frame, request, start, capabilities,
+        executor.handOff(new InterruptibleToolExecutor.Start(responder, frame, request, start, effective,
             this, null, null, calls, 0, null, 0, () -> true), lifetime);
     }
 

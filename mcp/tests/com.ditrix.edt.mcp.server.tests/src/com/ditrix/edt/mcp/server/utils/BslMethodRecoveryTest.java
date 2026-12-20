@@ -46,6 +46,26 @@ public class BslMethodRecoveryTest
         assertTrue(missing, missing.contains("**Available methods** (3):\n\n- Before\n- Пропущенная\n- Tail\n"));
     }
 
+    /** A resolved module file is scanned and named by the caller's label, never by its path. */
+    @Test
+    public void aResolvedFileIsScannedAndNamedByItsLabel() throws Exception
+    {
+        try (SearchFixtureProject fixture = SearchFixtureProject.create())
+        {
+            var file = fixture.file("src/CommonModules/Calc/Module.bsl", //$NON-NLS-1$
+                "Procedure Before()\nEndProcedure\nФункция Пропущенная()\nВозврат 1;\nКонецФункции\n"); //$NON-NLS-1$
+            var module = BslFactory.eINSTANCE.createModule();
+            String result = BslMethodRecovery.missingMethodForAnalysis(module, file, "CommonModule.Calc Module", //$NON-NLS-1$
+                "Пропущенная"); //$NON-NLS-1$
+            assertTrue(result, result.startsWith("Method 'Пропущенная' in CommonModule.Calc Module was found in saved " //$NON-NLS-1$
+                + "source at lines 3-5.")); //$NON-NLS-1$
+            assertFalse(result, result.contains("src/")); //$NON-NLS-1$
+            assertNull(BslMethodRecovery.scanSavedModule(fixture.project().getFile("src/CommonModules/None/Module.bsl"), //$NON-NLS-1$
+                "CommonModule.None Module")); //$NON-NLS-1$
+            assertNull(BslMethodRecovery.scanSavedModule((org.eclipse.core.resources.IFile)null, "x")); //$NON-NLS-1$
+        }
+    }
+
     /** Declaration line, end line (1-based) and kind of every method of both marker fixtures. */
     private static final int[][] MARKER_SPANS = { { 2, 3, 12 }, { 14, 15, 24 }, { 26, 27, 35 }, { 37, 38, 43 }, { 45, 45, 46 } };
 

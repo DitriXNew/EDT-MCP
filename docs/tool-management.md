@@ -27,8 +27,8 @@ progressive-disclosure visibility and does not enable disabled tools:
 Enable or disable entire groups or individual tools from the **Tools** tab in **Window → Preferences → MCP Server**. Disabled tools are filtered out of `tools/list` responses. If a client calls a disabled tool directly through `tools/call`, the server returns a message explaining that the tool is disabled.
 
 `open_editor` additionally requires **Allow UI navigation** in **MCP Server > General**
-(off by default). It opens metadata objects, members and managed forms by `fqn`, or BSL modules
-by `modulePath` with an optional `line` or `methodName`. Pass `projectName` and exactly one target.
+(off by default). It opens metadata objects, members and managed forms by `fqn`, or a BSL module
+by `fqn` + `moduleType` with an optional `line` or `methodName`. Pass `projectName`.
 Calls require an EDT workbench and wait at most 5 seconds for its UI thread; timed-out queued
 requests are cancelled. See the [open_editor guide](../mcp/bundles/com.ditrix.edt.mcp.server/guides/open_editor.md).
 

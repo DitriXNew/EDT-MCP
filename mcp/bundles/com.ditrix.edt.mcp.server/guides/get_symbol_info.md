@@ -7,7 +7,7 @@ The "what is this?" tool for a point in BSL code - it gives you the same hover t
 
 ## Parameter details
 - `projectName` (required) - the EDT project.
-- `modulePath` (required) - the module from `src/`, e.g. `CommonModules/MyModule/Module.bsl`. (`filePath` is a deprecated alias.)
+- `fqn` (required) + `moduleType` - the module: its owner, e.g. `CommonModule.MyModule` or `Catalog.Goods`, and its kind (omit it when the owner has one module).
 - `line`, `column` (required) - 1-based position of the symbol you are asking about.
 
 ## What you get

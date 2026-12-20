@@ -67,26 +67,15 @@ public final class CreationResult
 
     private static void addSynonymDetails(ToolResult result, SuccessInfo info)
     {
-        if (info.props.synonym != null && !info.props.synonym.isEmpty() && info.synonymLanguage != null)
-        {
-            result.put(KEY_SYNONYM, info.props.synonym).put(KEY_LANGUAGE, info.synonymLanguage);
-            if (info.localesMissing != null)
-            {
-                result.put(KEY_LOCALES_MISSING, info.localesMissing);
-            }
-            if (info.localeUnused)
-            {
-                result.put(KEY_LOCALE_UNUSED, true);
-            }
-        }
+        CreationSynonyms.addTo(result, info.synonyms, info.localesMissing, info.localeUnused);
     }
 
     /** A new common module has no Module.bsl yet; empty for any other kind. */
     static String moduleNote(EClass kind, String name)
     {
         return kind == MdClassPackage.Literals.COMMON_MODULE
-            ? ". Its module has no source file yet: create CommonModules/" + name //$NON-NLS-1$
-                + "/Module.bsl with write_module_source mode=replace" : ""; //$NON-NLS-1$ //$NON-NLS-2$
+            ? ". Its module has no source file yet: create it with write_module_source fqn=CommonModule." + name //$NON-NLS-1$
+                + " mode=replace" : ""; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** Names the properties a subsystem create set by modify_metadata's rules (issue #930); empty when none. */

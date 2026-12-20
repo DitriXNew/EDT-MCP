@@ -2,6 +2,8 @@
 
 Inspect metadata objects and members, including managed-form root properties and structure, and a section's command interface. Parameters and examples: get_tool_guide('get_metadata_details').
 
+Skill: `edt-metadata-changes`: load it by name, or resources/read `skill://edt-metadata-changes/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
@@ -111,7 +113,7 @@ For an object that a configuration on vendor support locks, the output carries o
 
 ## Owned templates
 
-Read an owner's FQN with `full: true` to see its `### Templates` table (name, localized synonym, declared template type, and FQN). The list contains the templates of that owner only and does not load their contents. For an object-owned spreadsheet, pass its FQN (e.g. `Catalog.Products.Template.Invoice`) to `get_template_screenshot` as `templatePath`. Pass the FQN of the template you want to edit to `modify_metadata` as `fqn`. The screenshot tool supports only spreadsheet templates (in configuration and external-objects projects); a template's FQN alone does not imply screenshot support.
+Read an owner's FQN with `full: true` to see its `### Templates` table (name, localized synonym, declared template type, and FQN). The list contains the templates of that owner only and does not load their contents. For an object-owned spreadsheet, pass its FQN (e.g. `Catalog.Products.Template.Invoice`) to `get_template_screenshot` as `fqn`. Pass the FQN of the template you want to edit to `modify_metadata` as `fqn`. The screenshot tool supports only spreadsheet templates (in configuration and external-objects projects); a template's FQN alone does not imply screenshot support.
 
 ## Text templates
 

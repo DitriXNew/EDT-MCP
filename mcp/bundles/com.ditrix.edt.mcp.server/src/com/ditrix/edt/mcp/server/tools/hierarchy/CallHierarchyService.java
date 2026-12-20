@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.Resource;
@@ -26,7 +27,7 @@ import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.TransitiveConte
 import com.ditrix.edt.mcp.server.tools.hierarchy.HierarchyRequest.RequestArgs;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
-import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
@@ -57,7 +58,6 @@ public final class CallHierarchyService
     public String execute(Map<String, String> params)
     {
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
-        String modulePath = JsonUtils.extractStringArgument(params, McpKeys.MODULE_PATH);
         // Trim these three so a whitespace-only value is treated as absent (defaults to callers /
         // whole-module scope / default prefix) and a padded value like " outgoing " still routes.
         String methodName = HierarchyRequest.normalizeArg(JsonUtils.extractStringArgument(params, HierarchyRequest.KEY_METHOD_NAME));
@@ -69,7 +69,7 @@ public final class CallHierarchyService
 
         // methodName is optional (only required for callers/callees); require it manually below
         // after we have parsed and validated direction, so the guard can honour 'outgoing'.
-        String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, McpKeys.MODULE_PATH);
+        String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, McpKeys.FQN);
         if (err != null)
         {
             return err;
@@ -83,23 +83,34 @@ public final class CallHierarchyService
         {
             return validationError;
         }
-        String addressProblem = BslModuleFiles.modulePathProblem(modulePath, McpKeys.MODULE_PATH);
-        if (addressProblem != null)
+        ModuleAddressArguments.Outcome target = ModuleAddressArguments.read(params, ProjectContext.of(projectName),
+            ModuleAddressArguments.Need.EXISTING_FILE);
+        if (!target.ok())
         {
-            return ToolResult.error(addressProblem).toJson();
+            return target.errorJson();
         }
+        IFile moduleFile = target.module().file();
 
         // Caller searches run as BM read slices so that BM writers get gaps (see runCallerSearch).
         if (request.depth > HierarchyRequest.DEFAULT_DEPTH)
         {
-            return runCallerSearch(projectName, modulePath, request);
+            return runCallerSearch(projectName, moduleFile, request);
         }
 
         if (HierarchyRequest.KEY_CALLERS.equals(request.direction))
         {
-            return findCallers(projectName, modulePath, request.methodName, request.limit, request.exactTotal);
+            return findCallers(projectName, moduleFile, request.methodName, request.limit, request.exactTotal);
         }
-        return runDirectionRead(projectName, modulePath, request);
+        return runDirectionRead(projectName, moduleFile, request);
+    }
+
+    /**
+     * @param file a module file of the project
+     * @return its path relative to the project's {@code src} folder, as the module loader and candidate scan key it
+     */
+    static String sourcePathOf(IFile file)
+    {
+        return file.getProjectRelativePath().removeFirstSegments(1).toString();
     }
 
     /**
@@ -107,15 +118,15 @@ public final class CallHierarchyService
      * result. The module is parsed into a resource set of this call alone.
      *
      * @param projectName the EDT project name (already validated as present)
-     * @param modulePath the source-relative module path (already validated as present)
+     * @param moduleFile the resolved module file
      * @param request the normalized/validated request arguments
      * @return the rendered Markdown, or a {@link ToolResult#error} JSON string on failure
      */
-    private String runDirectionRead(String projectName, String modulePath, RequestArgs request)
+    private String runDirectionRead(String projectName, IFile moduleFile, RequestArgs request)
     {
         return ReadToolExecution.dispatchReadToolOnCaller(projectName, "Error finding call hierarchy", //$NON-NLS-1$
             () -> SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME,
-                () -> dispatch(projectName, modulePath, request))),
+                () -> dispatch(projectName, moduleFile, request))),
             e -> ToolResult.error(e.getMessage()).toJson());
     }
 
@@ -124,19 +135,19 @@ public final class CallHierarchyService
      * called inside the BM read of {@link #runDirectionRead}.
      *
      * @param projectName the EDT project name
-     * @param modulePath the source-relative module path
+     * @param moduleFile the resolved module file
      * @param request the normalized/validated request arguments
      * @return the rendered result of the selected finder
      */
-    private String dispatch(String projectName, String modulePath, RequestArgs request)
+    private String dispatch(String projectName, IFile moduleFile, RequestArgs request)
     {
         String dir = request.direction;
         if (HierarchyRequest.KEY_OUTGOING.equals(dir))
         {
-            return OutgoingCalls.findOutgoing(moduleLoader, projectName, modulePath, request.methodName,
+            return OutgoingCalls.findOutgoing(moduleLoader, projectName, moduleFile, request.methodName,
                 request.extApiPrefix, request.limit);
         }
-        return Callees.findCallees(moduleLoader, projectName, modulePath, request.methodName, request.limit);
+        return Callees.findCallees(moduleLoader, projectName, moduleFile, request.methodName, request.limit);
     }
 
     /**
@@ -148,13 +159,13 @@ public final class CallHierarchyService
      * name, parse only those, and match each invocation to this exact method by its resolved
      * feature entry (falling back to the call qualifier when the resolver left entries empty).
      */
-    private String findCallers(String projectName, String modulePath, String methodName, int limit,
+    private String findCallers(String projectName, IFile moduleFile, String methodName, int limit,
         boolean exactTotal)
     {
         RequestArgs request =
             new RequestArgs(HierarchyRequest.KEY_CALLERS, methodName, null, limit, HierarchyRequest.DEFAULT_DEPTH);
         request.exactTotal = exactTotal;
-        return runCallerSearch(projectName, modulePath, request);
+        return runCallerSearch(projectName, moduleFile, request);
     }
 
     /**
@@ -167,11 +178,11 @@ public final class CallHierarchyService
      * budget, and a clock check cannot preempt a chunk that has already started.
      *
      * @param projectName the EDT project name
-     * @param modulePath the source-relative path of the module DECLARING the method
+     * @param moduleFile the module DECLARING the method
      * @param request the normalized caller request (depth already clamped)
      * @return the rendered Markdown, or a {@link ToolResult#error} JSON string on failure
      */
-    private String runCallerSearch(String projectName, String modulePath, RequestArgs request)
+    private String runCallerSearch(String projectName, IFile moduleFile, RequestArgs request)
     {
         // Charge scope capture and any root retry to the same search budget.
         final long callStartedNanos = System.nanoTime();
@@ -192,7 +203,7 @@ public final class CallHierarchyService
             String settleProject = baseName == null || baseName.isEmpty() ? projectName : baseName;
             return ProjectRestartEvidence.withReadScope(projectName, settleProject,
                 () -> SavedModuleSource.noteUnsavedEditors(
-                    () -> runScopedCallerSearch(projectName, settleProject, modulePath, request, callStartedNanos)));
+                    () -> runScopedCallerSearch(projectName, settleProject, moduleFile, request, callStartedNanos)));
         }
         catch (Exception e)
         {
@@ -202,7 +213,7 @@ public final class CallHierarchyService
 
     /** The caller thread and every host slice share the same captured requested/base scope. */
     private String runScopedCallerSearch(String projectName, String settleProject,
-        String modulePath, RequestArgs request, long callStartedNanos)
+        IFile moduleFile, RequestArgs request, long callStartedNanos)
     {
         try
         {
@@ -220,7 +231,7 @@ public final class CallHierarchyService
             String rootFailure = ReadToolExecution.dispatchReadToolOnCaller(projectName, settleProject,
                 "Error resolving call-hierarchy root", //$NON-NLS-1$
                 () -> ReadToolExecution.parseOnHost(projectName, NAME, () -> {
-                    resolveRoot(ctx.project(), modulePath, request.methodName, root);
+                    resolveRoot(ctx.project(), moduleFile, request.methodName, root);
                     return root.error;
                 }),
                 e -> ToolResult.error(e.getMessage()).toJson());
@@ -237,7 +248,7 @@ public final class CallHierarchyService
             long deadline = CallerExpansion.transitiveDeadlineNanos(callStartedNanos);
             BooleanSupplier expired = () -> System.nanoTime() - deadline >= 0;
 
-            CallerNode rootPayload = new CallerNode(modulePath, root.methodName, root.methodUri, 0, root.exported);
+            CallerNode rootPayload = new CallerNode(sourcePathOf(moduleFile), root.methodName, root.methodUri, 0, root.exported);
             if (request.depth == HierarchyRequest.DEFAULT_DEPTH)
             {
                 return direct.findSingleHopCallers(context, rootPayload, request.limit, request.exactTotal, expired);
@@ -253,7 +264,7 @@ public final class CallHierarchyService
                 request.limit, expired,
                 (frontier, remainingBudget, stillRunning) -> CallerExpansion.expandCallers(context, frontier, stillRunning));
 
-            return CallerReport.formatTransitiveCallersOutput(modulePath, root.methodName, request, result);
+            return CallerReport.formatTransitiveCallersOutput(sourcePathOf(moduleFile), root.methodName, request, result);
         }
         catch (Exception e)
         {
@@ -275,25 +286,25 @@ public final class CallHierarchyService
      * root identity into {@code out}; an unexpected failure propagates to the caller.
      *
      * @param project the EDT project
-     * @param modulePath the source-relative module path
+     * @param moduleFile the resolved module file
      * @param methodName the requested method name (case-insensitive)
      * @param out the holder to populate
      */
-    private void resolveRoot(IProject project, String modulePath, String methodName, RootResolution out)
+    private void resolveRoot(IProject project, IFile moduleFile, String methodName, RootResolution out)
     {
         // No catch: a failure propagates to ReadToolExecution.dispatchReadTool (the caller), which
         // logs it, retries the EDT context-restart one and maps every other one to an error JSON.
-        Module module = moduleLoader.apply(project, modulePath);
+        Module module = moduleLoader.apply(project, sourcePathOf(moduleFile));
         if (module == null)
         {
-            out.error = CandidateModules.moduleLoadFailure(modulePath);
+            out.error = CandidateModules.moduleLoadFailure(moduleFile);
             return;
         }
         Method method = BslMethodDescription.findMethod(module, methodName);
         if (method == null)
         {
             out.error = ToolResult.error(CallerReport
-                .missingMethod(module, project, modulePath, methodName)).toJson();
+                .missingMethod(module, moduleFile, methodName)).toJson();
             return;
         }
         if (method.eResource() == null || method.eResource().getResourceSet() == null)

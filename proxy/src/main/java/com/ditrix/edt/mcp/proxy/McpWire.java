@@ -105,10 +105,14 @@ final class McpWire
         + "Offer to file an issue at https://github.com/DitriXNew/EDT-MCP/issues/new/choose (Bug or Feature form) " //$NON-NLS-1$
         + "that names the tools, the exact calls with their arguments, the exact answers, " //$NON-NLS-1$
         + "the EDT and plugin versions from get_server_status, and the configuration language. " //$NON-NLS-1$
-        + "For a tool's full parameters and examples, call get_tool_guide(\"<tool>\")."; //$NON-NLS-1$
+        + "For a tool's full parameters and examples, call get_tool_guide(\"<tool>\"). " //$NON-NLS-1$
+        + "For workflows, read the skill:// resources from resources/list."; //$NON-NLS-1$
 
     /** {@code tools/list}: the descriptors. */
     static final String KEY_TOOLS = "tools"; //$NON-NLS-1$
+
+    /** The {@code resources} capability of the initialize result. */
+    static final String KEY_RESOURCES = "resources"; //$NON-NLS-1$
 
     /** {@code params.name} of a {@code tools/call}, and the name of whatever else has one. */
     static final String KEY_NAME = "name"; //$NON-NLS-1$

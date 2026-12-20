@@ -289,7 +289,7 @@ final class ProblemMarkers
     /**
      * As {@link #buildIfMatches(Marker, MarkerSeverity, String, Set, ICheckRepository, IFixRepository, int[], int[])}
      * but threading {@code exactScope} into the objects filter (segment-boundary vs substring - see
-     * {@link MarkerRows#excludedByObjectsFilter(Set, boolean, String, int[], boolean)}).
+     * {@link com.ditrix.edt.mcp.server.utils.ObjectScopeFilter#excludes}).
      */
     static ErrorInfo buildIfMatches(Marker marker, MarkerSeverity severityFilter, String checkId,
         Set<String> objects, ICheckRepository checkRepository, IFixRepository fixRepository,
@@ -297,22 +297,6 @@ final class ProblemMarkers
     {
         return MarkerRows.buildIfMatches(marker, severityFilter, checkId, objects, checkRepository,
             fixRepository, unresolvedShown, unresolvedFilteredOut, exactScope, ErrorInfo::new);
-    }
-
-    /** @see MarkerRows#excludedByObjectsFilter(Set, boolean, String, int[], boolean) */
-    static boolean excludedByObjectsFilter(Set<String> objects, boolean presentationResolved,
-        String objectPresentation, int[] unresolvedFilteredOut)
-    {
-        return excludedByObjectsFilter(objects, presentationResolved, objectPresentation,
-            unresolvedFilteredOut, false);
-    }
-
-    /** @see MarkerRows#excludedByObjectsFilter(Set, boolean, String, int[], boolean) */
-    static boolean excludedByObjectsFilter(Set<String> objects, boolean presentationResolved,
-        String objectPresentation, int[] unresolvedFilteredOut, boolean exactScope)
-    {
-        return MarkerRows.excludedByObjectsFilter(objects, presentationResolved, objectPresentation,
-            unresolvedFilteredOut, exactScope);
     }
 
     /**

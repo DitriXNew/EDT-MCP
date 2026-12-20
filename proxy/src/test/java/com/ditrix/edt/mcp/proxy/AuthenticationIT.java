@@ -193,6 +193,105 @@ public class AuthenticationIT
         assertEquals(0, second.rejectedAuthCount());
     }
 
+    private HttpRequest.Builder post(String method, String version, String fields)
+    {
+        String body = """
+            {"jsonrpc":"2.0","id":7,"method":"%s","params":{%s"_meta":{
+            "io.modelcontextprotocol/protocolVersion":"%s","io.modelcontextprotocol/clientCapabilities":{}}}}
+            """.formatted(method, fields, version);
+        return HttpRequest.newBuilder(uri("/mcp")).timeout(Duration.ofSeconds(8))
+            .header("Content-Type", "application/json").header("MCP-Protocol-Version", version)
+            .header("Mcp-Method", method).header("Authorization", "Bearer " + CLIENT_TOKEN)
+            .POST(HttpRequest.BodyPublishers.ofString(body));
+    }
+
+    private HttpResponse<String> send(HttpRequest.Builder request) throws Exception
+    {
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test public void eachLegacyHandshakeKeepsItsOwnSessionAfterModernDiscovery() throws Exception
+    {
+        start();
+        assertEquals(200, send(post("server/discover", "2026-07-28", "")
+            .header("Edt-Workspace", "/work/second")).statusCode());
+        for (String legacy : com.ditrix.edt.mcp.server.protocol.McpVersions.LEGACY)
+        {
+            var init = send(post("initialize", legacy, "\"protocolVersion\":\"" + legacy + "\","));
+            String session = init.headers().firstValue(McpWire.HEADER_SESSION_ID).orElseThrow();
+            var result = Json.parseObject(init.body()).getAsJsonObject("result");
+            assertEquals(legacy, result.get("protocolVersion").getAsString());
+            assertFalse(result.getAsJsonObject("capabilities").has("extensions"));
+            var ping = send(post("ping", legacy, "").header(McpWire.HEADER_SESSION_ID, session));
+            assertEquals(JsonRpc.result(new JsonObject(), 7), ping.body());
+        }
+        assertEquals(1, second.stateless.get());
+        assertEquals(0, first.stateless.get());
+    }
+
+    @Test public void statelessSelectionAndIsolation() throws Exception
+    {
+        start();
+        for (String legacy : com.ditrix.edt.mcp.server.protocol.McpVersions.LEGACY)
+        {
+            var refusal = send(post("skills/list", legacy, ""));
+            assertEquals(400, refusal.statusCode());
+            assertTrue(refusal.body(), refusal.body().contains(McpWire.REFUSAL_MISSING_SESSION));
+        }
+        String modern = "2026-07-28";
+        var probe = post("server/discover", modern, "");
+        assertEquals(401, send(probe.copy().setHeader("Authorization", "wrong")).statusCode());
+        assertEquals(403, send(probe.copy().header("Origin", "https://evil.invalid")).statusCode());
+        var ambiguous = send(probe);
+        assertEquals(400, ambiguous.statusCode());
+        assertTrue(ambiguous.body(), ambiguous.body().contains("Alpha") && ambiguous.body().contains("Beta"));
+        assertEquals(0, first.stateless.get() + second.stateless.get());
+        for (String method : java.util.List.of("server/discover", "skills/list", "skills/get", "resources/read"))
+        {
+            boolean read = method.equals("resources/read");
+            String uri = "skill://x/SKILL.md";
+            var request = post(method, modern, read || method.equals("skills/get") ? "\"uri\":\"" + uri + "\"," : "")
+                .header("Edt-Workspace", "/work/second").header("Mcp-Session-Id", "ignore")
+                .header("Mcp-Param-Unrecognized", "pass-through");
+            if (read) { request.header("Mcp-Name", uri); }
+            var result = send(request);
+            assertEquals(result.body(), 200, result.statusCode());
+            assertEquals(second.modernBody, result.body());
+            assertEquals(method, second.mirrored.getFirst("Mcp-Method"));
+            assertNull(second.mirrored.getFirst("Mcp-Session-Id"));
+            assertEquals("pass-through", second.mirrored.getFirst("Mcp-Param-Unrecognized"));
+            assertEquals(read ? uri : null, second.mirrored.getFirst("Mcp-Name"));
+            assertEquals("Bearer " + SECOND_TOKEN, second.lastAuthorization());
+        }
+        var invalid = send(probe.header("Edt-Workspace", "/work/second").setHeader("Mcp-Method", "wrong"));
+        assertEquals(400, invalid.statusCode());
+        assertTrue(invalid.body().contains("-32020"));
+        assertEquals(5, second.stateless.get());
+        assertEquals(0, first.stateless.get());
+        assertEquals(0, proxy.activeSessions());
+    }
+
+    @Test public void statelessCallsRequireUniqueOwnershipAndFreshProof() throws Exception
+    {
+        start();
+        var call = post("tools/call", "2026-07-28",
+            "\"name\":\"echo_port\",\"arguments\":{\"projectName\":\"Alpha\"},").header("Mcp-Name", "echo_port");
+        assertEquals(200, send(call).statusCode());
+        assertEquals(1, first.stateless.get());
+        var duplicate = send(post("tools/call", "2026-07-28",
+            "\"name\":\"echo_port\",\"arguments\":{\"projectName\":\"Shared\"},").header("Mcp-Name", "echo_port"));
+        assertEquals(400, duplicate.statusCode());
+        assertTrue(duplicate.body().contains("Shared"));
+        first.setWorkspace("/work/replaced");
+        assertEquals(502, send(call).statusCode());
+        assertEquals(1, first.stateless.get());
+        first.setWorkspace("/work/first");
+        first.setProofToken(null);
+        assertEquals(502, send(call).statusCode());
+        assertEquals(1, first.stateless.get());
+        assertEquals(0, second.stateless.get());
+    }
+
     @Test
     public void refusesUnauthenticatedRequestsBeforeParsingOrAllocatingSessions() throws Exception
     {

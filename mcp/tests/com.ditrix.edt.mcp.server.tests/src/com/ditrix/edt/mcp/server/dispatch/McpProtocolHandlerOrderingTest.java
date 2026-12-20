@@ -18,6 +18,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.skills.SkillCatalogue;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.google.gson.JsonArray;
@@ -62,6 +63,11 @@ public class McpProtocolHandlerOrderingTest
         for (JsonElement resource : resources)
         {
             String uri = resource.getAsJsonObject().get("uri").getAsString(); //$NON-NLS-1$
+            if (uri.startsWith(SkillCatalogue.SCHEME))
+            {
+                // The bundled skills follow the guides, in their fixed order.
+                continue;
+            }
             String name = uri.substring(McpConstants.GUIDE_URI_SCHEME.length());
             assertEquals(McpConstants.GUIDE_URI_SCHEME + name, uri);
             assertEquals(name + " guide", resource.getAsJsonObject().get("name").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$

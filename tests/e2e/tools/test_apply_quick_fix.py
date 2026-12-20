@@ -2,13 +2,13 @@
 e2e tests for apply_quick_fix.
 
 Applies EDT's official quick-fix to one validation marker, addressed by the SAME
-locator get_project_errors prints (Check code + optional Module path + Line) — EDT
+locator get_project_errors prints (Check code + optional fqn / moduleType + Line) — EDT
 markers carry no stable per-marker id. JSON-response tool: success lands in
 Result.structured, errors in structured.error.
 
 The happy path is DISCOVERY-based: it scans the extension project's detailed problems
 for a row whose 'Fix registered' column says 'yes' (the doc-comment checks reliably
-expose fixes), reads that row's Check code / Module path / Line, and applies it; a
+expose fixes), reads that row's Check code / fqn / moduleType / Line, and applies it; a
 locator that still matches several markers (or a multi-variant fix) is disambiguated with
 index / variant. It then RE-SCANS get_project_errors and requires the marker COUNT for
 that locator to have dropped - proving the fix actually changed something, not just
@@ -33,7 +33,7 @@ import re
 from harness import (
     call, assert_ok, assert_error, assert_error_quality, e2e_test,
     PROJECT, TESTS_PROJECT, E2ESkip, restore_extension_fixture, wait_for_project_ready,
-    split_markdown_row,
+    problem_table_rows,
 )
 
 _INDEX_RANGE_RE = re.compile(r"index=<1\.\.(\d+)>")
@@ -150,8 +150,8 @@ _DETAILED_SCAN_LIMIT = 1000  # Pagination.clampLimit's own cap - the highest get
 
 
 def _scan_detailed_rows(project):
-    """Yields each detailed-table row of get_project_errors(project) as a 7-cell dict:
-    desc, loc, modulePath, line, checkId, fix, hasDocs.
+    """Yields each detailed-table row of get_project_errors(project) as a dict:
+    desc, loc, module (the (fqn, moduleType) pair), line, checkId, fix, hasDocs.
 
     Requests the tool's maximum limit rather than relying on its smaller default: a
     truncated scan would silently read as "no fixable marker beyond the cut exists", and a
@@ -162,7 +162,7 @@ def _scan_detailed_rows(project):
 
     Rows are split with the shared escape-aware parser (harness.split_markdown_row): a
     literal '|' inside a cell is escaped as '\\|' by production, and a naive split would
-    cut such a row into 8+ cells, so the exact-7 filter below would silently DROP a real,
+    cut such a row into extra cells, so the header-width filter would silently DROP a real,
     fixable marker. The parser's own contract is pinned by test_markdown_table.py.
     """
     r = call("get_project_errors",
@@ -174,25 +174,33 @@ def _scan_detailed_rows(project):
             "get_project_errors hit its %d-row limit scanning %s - the marker set is "
             "incomplete, so a fixable-marker scan/count here would be unreliable"
             % (_DETAILED_SCAN_LIMIT, project))
-    for line in text.splitlines():
-        cells = split_markdown_row(line)
-        if len(cells) != 7 or cells[0].lower() == "description":  # skip the header row too
-            continue
-        desc, loc, module, ln, check, fix, docs = cells
-        yield {"desc": desc, "loc": loc, "modulePath": module, "line": ln,
-               "checkId": check.strip("`"), "fix": fix, "hasDocs": docs}
+    for row in problem_table_rows(text):
+        yield {"desc": row["Description"], "loc": row["Location"], "module": (row["fqn"], row["moduleType"]),
+               "line": row["Line"], "checkId": row["Check code"].strip("`"), "fix": row["Fix registered"],
+               "hasDocs": row["Has docs"]}
 
 
 def _find_fixable(project):
     """Scan a project's DETAILED problems for rows flagged fixable (Fix registered == 'yes').
-    Returns a list of {checkId, modulePath, line}."""
-    return [{"checkId": row["checkId"], "modulePath": row["modulePath"], "line": row["line"]}
+    Returns a list of {checkId, module, line}."""
+    return [{"checkId": row["checkId"], "module": row["module"], "line": row["line"]}
             for row in _scan_detailed_rows(project) if row["fix"].lower() == "yes"]
 
 
-def _count_markers(project, check_id, module_path):
+def _locator(candidate):
+    """apply_quick_fix arguments for a discovered row: its module pair (a module outside metadata has none)."""
+    args = {"projectName": TESTS_PROJECT, "checkId": candidate["checkId"]}
+    fqn, module_type = candidate["module"]
+    if fqn and module_type and module_type != "outsideMetadata":
+        args.update(fqn=fqn, moduleType=module_type)
+    if candidate["line"]:
+        args["line"] = int(candidate["line"])
+    return args
+
+
+def _count_markers(project, check_id, module):
     """How many markers get_project_errors(project) reports for this exact
-    (checkId, modulePath) pair.
+    (checkId, module) pair.
 
     A COUNT, not a boolean: the locator can legitimately match SEVERAL markers (that is
     exactly the collision this tool disambiguates with `index`), so "is any still there?"
@@ -203,7 +211,7 @@ def _count_markers(project, check_id, module_path):
     number would be fragile in the other direction.
     """
     return sum(1 for row in _scan_detailed_rows(project)
-               if row["checkId"] == check_id and row["modulePath"] == module_path)
+               if row["checkId"] == check_id and row["module"] == module)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -245,12 +253,8 @@ def test_never_reports_success_without_actually_changing_anything():
         raise E2ESkip("the fixture advertises no 'Fix registered' marker at all - nothing to assert")
     try:
         for position, c in enumerate(candidates):
-            before = _count_markers(TESTS_PROJECT, c["checkId"], c["modulePath"])
-            args = {"projectName": TESTS_PROJECT, "checkId": c["checkId"],
-                    "modulePath": c["modulePath"]}
-            if c["line"]:
-                args["line"] = int(c["line"])
-            r = _apply_resolving_ambiguity(args)
+            before = _count_markers(TESTS_PROJECT, c["checkId"], c["module"])
+            r = _apply_resolving_ambiguity(_locator(c))
 
             if r.is_error:
                 # Acceptable outcome 1: refused for one of the tool's documented per-marker
@@ -263,7 +267,7 @@ def test_never_reports_success_without_actually_changing_anything():
                     raise AssertionError(
                         "a refused quick-fix must be one of the documented reasons (no fix "
                         "available, interactive-only, or selection refused), got an unexpected "
-                        "error for %s in %s: %r" % (c["checkId"], c["modulePath"], err))
+                        "error for %s in %s: %r" % (c["checkId"], c["module"], err))
                 continue
 
             # Acceptable outcome 2: claimed applied -> the effect must be real.
@@ -283,13 +287,13 @@ def test_never_reports_success_without_actually_changing_anything():
                     "apply_quick_fix cannot know what the fix touched, so it must publish no "
                     "write scope at all; got %r" % (structured.get("writtenProjects"),))
             wait_for_project_ready()
-            after = _count_markers(TESTS_PROJECT, c["checkId"], c["modulePath"])
+            after = _count_markers(TESTS_PROJECT, c["checkId"], c["module"])
             if after >= before:
                 raise AssertionError(
                     "apply_quick_fix reported SUCCESS for '%s' in %s but the marker count did "
                     "not drop (before=%d, after=%d) - a success that changed nothing is exactly "
                     "the false report this tool must never produce"
-                    % (c["checkId"], c["modulePath"], before, after))
+                    % (c["checkId"], c["module"], before, after))
             # This candidate really applied, so the extension now differs from the committed
             # fixture. Put it back before judging the next one: the remaining candidates were
             # discovered against the baseline, and their before/after counts have to be measured
@@ -327,17 +331,13 @@ def test_apply_a_discovered_fixable_marker():
         refusals = []
         for c in candidates:
             # Baseline for the effect assertion below, captured BEFORE the mutation.
-            before = _count_markers(TESTS_PROJECT, c["checkId"], c["modulePath"])
-            args = {"projectName": TESTS_PROJECT, "checkId": c["checkId"],
-                    "modulePath": c["modulePath"]}
-            if c["line"]:
-                args["line"] = int(c["line"])
-            r = _apply_resolving_ambiguity(args)
+            before = _count_markers(TESTS_PROJECT, c["checkId"], c["module"])
+            r = _apply_resolving_ambiguity(_locator(c))
 
             if r.is_error:
                 # No headless path for THIS candidate (typically INTERACTIVE) - move on to
                 # the next discovered candidate rather than giving up on the whole test.
-                refusals.append("%s in %s: %s" % (c["checkId"], c["modulePath"],
+                refusals.append("%s in %s: %s" % (c["checkId"], c["module"],
                                                     (r.error_text() or "")[:120]))
                 continue
 
@@ -346,6 +346,8 @@ def test_apply_a_discovered_fixable_marker():
                 raise AssertionError("apply_quick_fix structured.success must be true: %r" % r.structured)
             if not r.structured.get("appliedVariant"):
                 raise AssertionError("apply_quick_fix must name the applied fix variant: %r" % r.structured)
+            if "modulePath" in r.structured or "location" in r.structured:
+                raise AssertionError("the fixed marker's module is answered as fqn + moduleType: %r" % r.structured)
 
             # Anti-cheat: a self-reported success alone does not prove the fix did anything (a
             # stub that always returns success=true without touching the source would pass
@@ -357,12 +359,12 @@ def test_apply_a_discovered_fixable_marker():
             # `index` above), and this call fixed exactly ONE of them - demanding the whole
             # locator be clean would fail the test even though the tool worked correctly.
             wait_for_project_ready()
-            after = _count_markers(TESTS_PROJECT, c["checkId"], c["modulePath"])
+            after = _count_markers(TESTS_PROJECT, c["checkId"], c["module"])
             if after >= before:
                 raise AssertionError(
                     "applying the quick-fix for '%s' in %s must REMOVE a marker, but the count "
                     "did not drop (before=%d, after=%d) - success:true alone does not prove the "
-                    "fix changed anything" % (c["checkId"], c["modulePath"], before, after))
+                    "fix changed anything" % (c["checkId"], c["module"], before, after))
             return  # a genuinely applied fix proves the whole path; stop mutating the fixture
 
         raise E2ESkip(
@@ -418,3 +420,21 @@ def test_nonexistent_project_is_rejected():
         names=[bad],
         ctx="non-existent project names the bad value",
     )
+
+
+@e2e_test(tool="apply_quick_fix", kind="write")
+def test_the_old_module_path_parameter_is_refused():
+    """modulePath is gone: a mutating call naming it is refused before anything runs."""
+    r = call("apply_quick_fix", {"projectName": PROJECT, "checkId": "anything",
+                                 "modulePath": "CommonModules/Calc/Module.bsl"})
+    err = assert_error(r, "the retired modulePath parameter")
+    assert_error_quality(err, names=["modulePath"], suggests=["fqn"], ctx="old modulePath is an unknown argument")
+
+
+@e2e_test(tool="apply_quick_fix", kind="write")
+def test_an_unknown_module_owner_is_refused():
+    """The module locator is resolved against the model: an owner that does not exist is refused by name."""
+    bad = "CommonModule.NoSuchModule_e2e_qfix"
+    r = call("apply_quick_fix", {"projectName": PROJECT, "checkId": "anything", "fqn": bad})
+    err = assert_error(r, "unknown module owner")
+    assert_error_quality(err, names=[bad], suggests=["get_metadata_objects"], ctx="unknown fqn names the owner")

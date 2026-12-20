@@ -6,9 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.problems;
 
-import java.util.Collection;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -26,7 +23,7 @@ import com.e1c.g5.v8.dt.check.qfix.IFixRepository;
 import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
-import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.ObjectScopeFilter;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 
 import com.ditrix.edt.mcp.server.tools.problems.ProblemMarkers.CollectContext;
@@ -37,24 +34,6 @@ public final class ProjectProblems
 {
     private ProjectProblems()
     {
-    }
-
-    /**
-     * Appends the not-found note for {@code modulePaths} entries that name no module file - only when
-     * {@code projectName} is given (with no project there is no single place to look the path up).
-     */
-    static void appendModulePathsNotFound(StringBuilder md, String projectName, List<String> modulePaths)
-    {
-        if (projectName == null || projectName.isEmpty() || modulePaths == null || modulePaths.isEmpty())
-        {
-            return;
-        }
-        ProjectContext ctx = ProjectContext.of(projectName);
-        if (ctx.exists())
-        {
-            MarkerRows.appendModulePathsNotFoundWarning(md, projectName,
-                MarkerRows.missingModulePaths(ctx.project(), modulePaths));
-        }
     }
 
     /**
@@ -102,36 +81,24 @@ public final class ProjectProblems
     /**
      * As {@link #getProjectErrors(String, String, String, List, int, boolean)} but with an
      * {@code exactScope} objects filter: segment-boundary matching instead of the default substring
-     * (see {@link ProblemMarkers#excludedByObjectsFilter(Set, boolean, String, int[], boolean)}). Package-private -
-     * only validate_xdto_package needs exact per-object scoping (a substring match across
-     * prefix-sharing package names would report a sibling package's problems).
+     * (see {@link ObjectScopeFilter#excludes}). Only validate_xdto_package needs exact per-object scoping
+     * (a substring match across prefix-sharing package names would report a sibling package's problems).
      */
     public static String getProjectErrors(String projectName, String severity, String checkId,
         List<String> objects, int limit, boolean detailed, boolean exactScope)
     {
         return getProjectErrors(projectName, severity, checkId, objects, limit, detailed, exactScope,
-            Collections.<String> emptyList());
+            ProblemModules.NONE, 0);
     }
 
     /**
-     * As {@link #getProjectErrors(String, String, String, List, int, boolean, boolean)} plus the
-     * {@code modulePaths} filter (normalised paths; empty = no module filter). The filter is applied to
-     * each marker BEFORE the limit, so {@code limit} counts only the rows of the requested modules.
+     * As {@link #getProjectErrors(String, String, String, List, int, boolean, boolean)} for one PAGE of the
+     * named {@code modules} (none = every module): the module filter is applied to each marker BEFORE the
+     * page, the first {@code offset} matching problems are skipped and at most {@code limit} rows follow. Every
+     * matching problem is still counted, so the report states the total and the offset of the next page.
      */
     public static String getProjectErrors(String projectName, String severity, String checkId,
-        List<String> objects, int limit, boolean detailed, boolean exactScope, List<String> modulePaths)
-    {
-        return getProjectErrors(projectName, severity, checkId, objects, limit, detailed, exactScope, modulePaths, 0);
-    }
-
-    /**
-     * As {@link #getProjectErrors(String, String, String, List, int, boolean, boolean, List)} for one PAGE:
-     * the first {@code offset} matching problems are skipped and at most {@code limit} rows follow. Every
-     * matching problem is still counted, so the report states the total and the offset of the next page
-     * instead of ending silently at the limit.
-     */
-    public static String getProjectErrors(String projectName, String severity, String checkId,
-        List<String> objects, int limit, boolean detailed, boolean exactScope, List<String> modulePaths,
+        List<String> objects, int limit, boolean detailed, boolean exactScope, ProblemModules modules,
         int offset)
     {
         try
@@ -161,10 +128,10 @@ public final class ProjectProblems
                 return projectNotFound;
             }
 
-            final Set<String> finalObjects = scanFilterVariants(objects, exactScope);
+            final Set<String> finalObjects = ObjectScopeFilter.variants(objects, exactScope);
 
             IProject indexProject = MarkerRows.indexProject(projectName);
-            Set<String> moduleIds = MarkerRows.moduleObjectIds(indexProject, modulePaths);
+            Set<String> moduleIds = modules.objectIds();
             Map<IProject, List<Marker>> markersByProject = MarkerRows.groupMarkersByProject(markerManager,
                 projectName, indexProject, finalSeverityFilter, moduleIds);
 
@@ -179,7 +146,7 @@ public final class ProjectProblems
 
             final CollectContext collectContext = new CollectContext(finalSeverityFilter,
                 finalCheckId, finalObjects, checkRepository, fixRepository, limit, unresolvedShown,
-                unresolvedFilteredOut, exactScope, null, MarkerRows.modulePathKeys(modulePaths), offset);
+                unresolvedFilteredOut, exactScope, null, MarkerRows.modulePathKeys(modules.paths()), offset);
             final List<ErrorInfo> errors = ProblemMarkers.collectErrors(markersByProject, bmModelManager,
                 collectContext);
 
@@ -188,7 +155,8 @@ public final class ProjectProblems
 
             if (collectContext.total() == 0)
             {
-                ProblemTable.appendNoErrorsSection(md, projectName, severity, objects, ProblemFields.PARAM_OBJECTS, modulePaths);
+                ProblemTable.appendNoErrorsSection(md, projectName, severity, objects, ProblemFields.PARAM_OBJECTS,
+                    modules.labels());
                 ProblemMarkers.appendOtherSeverities(md, MarkerRows.otherSeveritiesScope(markerManager, projectName,
                     indexProject, finalSeverityFilter, markersByProject, moduleIds), bmModelManager, collectContext);
             }
@@ -203,8 +171,8 @@ public final class ProjectProblems
             // entry that matched nothing is indistinguishable from a typo. Only the exact
             // objectFqns input can answer that question - see getProjectErrorsByAddress.
             ProblemWarnings.appendUnresolvedWarnings(md, unresolvedShown, unresolvedFilteredOut);
-            // modulePaths, by contrast, names files: an unknown path is a provable miss.
-            appendModulePathsNotFound(md, projectName, modulePaths);
+            // A named module that was never written is a provable miss, not a clean module.
+            modules.appendWithoutFileNote(md);
 
             return md.toString();
         }
@@ -234,36 +202,5 @@ public final class ProjectProblems
             }
         }
         return null;
-    }
-
-    /**
-     * The variants ONE marker scan compares against, derived from {@code exactScope}.
-     *
-     * <p>THE single producer of filter variants - there is deliberately no second helper and no
-     * defaulting overload. A caller that asked for segment-boundary matching gave a full ADDRESS,
-     * whose offset is known, so only the one parity may be expanded; a loose entry is a FRAGMENT
-     * whose offset is unknown, so both are. {@code validate_xdto_package} is an exact caller, and
-     * when this choice was a hardcoded literal at the call site it gave {@code XDTOPackage.Package}
-     * the variant {@code xdtopackage.<Paket>}, which matches the markers of a DIFFERENT package
-     * named {@code <Paket>} - exact validation reporting a sibling's problems. Taking
-     * {@code exactScope} itself, rather than an inverted "fragments" flag, is what keeps a caller
-     * from picking the wrong polarity.</p>
-     *
-     * @param objects the requested entries, may be {@code null}
-     * @param exactScope whether the caller asked for segment-boundary matching (a full address)
-     * @return the deduplicated, lowercased variants (never {@code null})
-     */
-    static Set<String> scanFilterVariants(Collection<String> objects, boolean exactScope)
-    {
-        final Set<String> finalObjects = new HashSet<>();
-        if (objects != null)
-        {
-            for (String fqn : objects)
-            {
-                finalObjects.addAll(exactScope ? MetadataTypeUtils.getAllFqnVariants(fqn)
-                    : MetadataTypeUtils.getAllFragmentVariants(fqn));
-            }
-        }
-        return finalObjects;
     }
 }

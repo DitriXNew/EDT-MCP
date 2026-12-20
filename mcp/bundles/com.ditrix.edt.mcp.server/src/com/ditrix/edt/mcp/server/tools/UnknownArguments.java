@@ -13,6 +13,7 @@ import java.util.Set;
 
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
@@ -28,7 +29,9 @@ import com.google.gson.JsonParser;
  *
  * <ul>
  * <li>A tool that is not read-only ({@link #isReadOnly}) is refused before anything runs
- * ({@link #refusal}); the message names the key, the closest declared parameter and every declared parameter.</li>
+ * ({@link #refusal}); the message names the key, the closest declared parameter and every declared parameter.
+ * So is any tool given a {@linkplain RetiredPathArguments retired path parameter}, and an {@link ActiveEditorFallback}
+ * tool called without {@code fqn} ({@link #refuses}).</li>
  * <li>A read-only tool runs, and its answer carries the keys it ignored: an {@code ignoredArguments} array in a
  * JSON answer (JSON output schemas declare no {@code additionalProperties: false}, as for {@code userSignal}), a
  * warning line at the start of a text, Markdown or YAML answer (an oversized answer is cut at its end, so the
@@ -94,7 +97,30 @@ public final class UnknownArguments
     }
 
     /**
-     * The refusal for a call that is not read-only.
+     * Whether a call with these unknown arguments is refused before the tool runs rather than run with them ignored.
+     *
+     * @param tool the tool
+     * @param unknown the keys {@link #find} returned
+     * @param arguments the raw tools/call arguments (may be {@code null})
+     * @return {@code true} when the call must not run
+     */
+    public static boolean refuses(IMcpTool tool, List<String> unknown, Map<String, Object> arguments)
+    {
+        if (unknown.isEmpty())
+        {
+            return false;
+        }
+        if (!isReadOnly(tool) || RetiredPathArguments.anyIn(unknown))
+        {
+            return true;
+        }
+        // Without fqn the tool reads whatever editor is active, not the object the caller meant.
+        Object fqn = arguments != null ? arguments.get(McpKeys.FQN) : null;
+        return tool instanceof ActiveEditorFallback && !(fqn instanceof String text && !text.isEmpty());
+    }
+
+    /**
+     * The refusal for a call {@link #refuses} stops; a retired path parameter adds the address advice.
      *
      * @param toolName the tool name
      * @param inputSchema the tool's input schema JSON
@@ -114,6 +140,10 @@ public final class UnknownArguments
         sb.append(" Accepted top-level parameters: ").append(declared.isEmpty() ? "(none)" : String.join(", ", declared)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .append(". Remove the unknown argument").append(unknown.size() > 1 ? "s" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .append(" or fix the name and call again."); //$NON-NLS-1$
+        if (RetiredPathArguments.anyIn(unknown))
+        {
+            sb.append(RetiredPathArguments.ADVICE);
+        }
         return sb.toString();
     }
 

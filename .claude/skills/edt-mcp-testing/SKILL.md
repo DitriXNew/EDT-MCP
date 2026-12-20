@@ -34,7 +34,7 @@ How to **run MCP tools live against a working EDT** and confirm it actually work
 ## Index — navigation / read (`references/navigation/`)
 
 Read-only navigation and read tools, each with a real live call on `TestConfiguration`.
-- [SETUP](references/navigation/SETUP.md) — project ready (not `building`), BSL index built, modulePath addressing, UI-thread tools.
+- [SETUP](references/navigation/SETUP.md) — project ready (not `building`), BSL index built, fqn + moduleType addressing, UI-thread tools.
 - Workspace/listing: [list_projects](references/navigation/list_projects.md), [list_modules](references/navigation/list_modules.md).
 - Source: [read_module_source](references/navigation/read_module_source.md), [read_method_source](references/navigation/read_method_source.md), [get_module_structure](references/navigation/get_module_structure.md).
 - AST/refs: [go_to_definition](references/navigation/go_to_definition.md), [find_references](references/navigation/find_references.md), [get_method_call_hierarchy](references/navigation/get_method_call_hierarchy.md), [get_symbol_info](references/navigation/get_symbol_info.md), [get_content_assist](references/navigation/get_content_assist.md).

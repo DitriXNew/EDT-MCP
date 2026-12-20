@@ -76,6 +76,23 @@ def test_initialize_issues_a_session_that_then_works():
 
 
 @e2e_test(tool="_transport_session", kind="read")
+def test_session_metadata_preserves_tools_list():
+    session = open_raw_session(CLIENT_NAME)
+    try:
+        plain = _tools_list(7, session)
+        assert plain.status == 200 and plain.body["result"]["tools"]
+        meta = {"io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+                "io.modelcontextprotocol/clientCapabilities": {}}
+        tagged = raw_request(rpc_message("tools/list", {"_meta": meta}, 7), session=session)
+        # SSE event ids advance independently of the JSON-RPC response.
+        assert tagged.status == 200 and tagged.body == plain.body
+    finally:
+        closed = close_raw_session(session)
+        assert closed.status == 200, closed.body
+    assert_no_diff()
+
+
+@e2e_test(tool="_transport_session", kind="read")
 def test_initialize_carries_the_working_rules_on_both_routes():
     texts = {}
     for url in (MCP_URL, MCP_URL + "/plaintext"):
@@ -176,6 +193,19 @@ def test_two_sessions_are_independent():
 # ──────────────────────────────────────────────────────────────────────────────
 # Origin allow-list (#561)
 # ──────────────────────────────────────────────────────────────────────────────
+
+@e2e_test(tool="_transport_session", kind="read")
+def test_loopback_preflight_allows_stateless_headers():
+    origin = "http://localhost:3000"
+    answer = raw_request(origin=origin, http_method="OPTIONS")
+    assert answer.status == 204 and answer.headers.get("Access-Control-Allow-Origin") == origin
+    allowed = {name.strip().lower() for name in answer.headers["Access-Control-Allow-Headers"].split(",")}
+    assert allowed == {"content-type", "accept", "authorization", "mcp-session-id",
+                       "mcp-protocol-version", "mcp-method", "mcp-name"}
+    denied = raw_request(origin="https://example.invalid", http_method="OPTIONS")
+    assert denied.status == 403 and not denied.headers.get("Access-Control-Allow-Headers")
+    assert_no_diff()
+
 
 @e2e_test(tool="_transport_session", kind="read")
 def test_a_loopback_origin_is_still_served():

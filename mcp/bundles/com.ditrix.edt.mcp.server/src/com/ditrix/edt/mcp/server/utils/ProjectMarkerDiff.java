@@ -692,7 +692,9 @@ public final class ProjectMarkerDiff
                 break;
             }
             md.append(MarkdownUtils.tableRow(entry.severity == null ? "" : entry.severity.name(), //$NON-NLS-1$
-                entry.checkId, entry.modulePath != null ? entry.modulePath : entry.location,
+                entry.checkId, entry.modulePath != null
+                    ? ModuleAddressAnswer.ofPath(BslModuleUtils.SOURCE_FOLDER + '/' + entry.modulePath).label()
+                    : entry.location,
                 entry.line == null ? "" : entry.line.toString(), entry.message)); //$NON-NLS-1$
         }
         return md.toString().stripTrailing();

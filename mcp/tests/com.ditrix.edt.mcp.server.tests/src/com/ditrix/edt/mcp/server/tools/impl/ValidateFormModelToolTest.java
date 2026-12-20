@@ -30,7 +30,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 public class ValidateFormModelToolTest
 {
     /** The exact set of input parameters {@code execute()} reads. Keep in lockstep with the schema. */
-    private static final String[] EXECUTE_PARAMS = {"projectName", "formFqn"}; //$NON-NLS-1$ //$NON-NLS-2$
+    private static final String[] EXECUTE_PARAMS = {"projectName", "fqn"}; //$NON-NLS-1$ //$NON-NLS-2$
 
     @Test
     public void testName()
@@ -89,7 +89,7 @@ public class ValidateFormModelToolTest
         assertTrue("the schema must carry a required array: " + schema, required >= 0); //$NON-NLS-1$
         String tail = schema.substring(required);
         assertTrue("projectName must be required: " + tail, tail.contains("projectName")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("formFqn must be required: " + tail, tail.contains("formFqn")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("fqn must be required: " + tail, tail.contains("\"fqn\"")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -97,7 +97,7 @@ public class ValidateFormModelToolTest
     {
         String schema = new ValidateFormModelTool().getOutputSchema();
         assertNotNull("a JSON tool must declare its output schema", schema); //$NON-NLS-1$
-        for (String key : new String[]{"valid", "formPath", "errors", "warnings", "findings"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        for (String key : new String[]{"valid", "fqn", "errors", "warnings", "findings"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         {
             assertTrue("the output schema must declare '" + key + "': " + schema, //$NON-NLS-1$ //$NON-NLS-2$
                 schema.contains("\"" + key + "\"")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -119,7 +119,7 @@ public class ValidateFormModelToolTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "NoSuchProject_validate_form_model"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("formFqn", "Catalog.Goods.Form.ItemForm"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "Catalog.Goods.Form.ItemForm"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new ValidateFormModelTool().execute(params);
         assertTrue("the refusal must name the project that was not found: " + result, //$NON-NLS-1$
             result.contains("NoSuchProject_validate_form_model")); //$NON-NLS-1$

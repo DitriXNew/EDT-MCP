@@ -27,9 +27,6 @@ public final class ProblemFields
     /** The EXACT, resolver-backed model-address filter (mutually exclusive with {@link #PARAM_OBJECTS}). */
     public static final String PARAM_OBJECT_FQNS = "objectFqns"; //$NON-NLS-1$
 
-    /** The EXACT (normalised) module-path filter, AND-ed with every other filter. */
-    public static final String PARAM_MODULE_PATHS = "modulePaths"; //$NON-NLS-1$
-
     /** structuredContent field: the addresses that resolved to a real model node. */
     public static final String KEY_OBJECTS_RESOLVED = "objectsResolved"; //$NON-NLS-1$
 

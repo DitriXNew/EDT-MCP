@@ -251,21 +251,25 @@ def seed_and_read_modules(invoke, project):
         previous = file.read_text(encoding="utf-8-sig") if file.exists() else ""
         source = ("Procedure Send(Data) Export\nEndProcedure\n\nProcedure Build() Export\n"
                   "    Data = New Structure;\n    Data.Insert(\"ProofKey\", 1);\n    " + name + ".Send(Data);\nEndProcedure\n")
-        _ok(invoke, "write_module_source", {"projectName": p, "modulePath": module,
+        _ok(invoke, "write_module_source", {"projectName": p, "fqn": token + "." + name,
             "source": source, "mode": "replace", "expectedSource": previous, "overwrite": True})
         assert "ProofKey" in file.read_text(encoding="utf-8")
         for tool, args, expected in (
-            ("read_method_source", {"methodName": "Build"}, "ProofKey"),
-            ("get_module_structure", {}, "Build"),
-            ("get_symbol_info", {"line": 1, "column": 2}, "Send"),
+            ("read_method_source", {"fqn": token + "." + name, "methodName": "Build"}, "ProofKey"),
+            ("get_module_structure", {"fqn": token + "." + name, "moduleType": "Module"}, "Build"),
+            ("get_symbol_info", {"fqn": token + "." + name, "line": 1, "column": 2}, "Send"),
             ("go_to_definition", {"symbol": name + ".Send"}, "Send"),
-            ("get_method_call_hierarchy", {"methodName": "Build", "direction": "outgoing"}, "Send"),
+            ("get_method_call_hierarchy", {"fqn": token + "." + name, "methodName": "Build",
+                                           "direction": "outgoing"}, "Send"),
         ):
-            result = _ok(invoke, tool, dict(projectName=p, modulePath=module, **args))
+            result = _ok(invoke, tool, dict(projectName=p, **args))
             assert_contains(result.text, expected, tool + " must inspect saved BSL")
+        symbol = _ok(invoke, "get_symbol_info", {"projectName": p, "fqn": token + "." + name, "line": 1, "column": 2})
+        assert_contains(symbol.text, "fqn: CommonModule." + name + "\nmoduleType: Module\n",
+                        "get_symbol_info must answer the canonical English module address")
         refs = _ok(invoke, "find_references", {"projectName": p, "objectFqn": token + "." + name})
         assert_contains(refs.text, name, "references must resolve the stored Name")
-        outgoing = _ok(invoke, "get_outgoing_structures", {"projectName": p, "modulePath": module})
+        outgoing = _ok(invoke, "get_outgoing_structures", {"projectName": p, "fqn": token + "." + name})
         assert any("ProofKey" in row["keys"] for row in outgoing.structured["structures"]), outgoing.structured
 
 

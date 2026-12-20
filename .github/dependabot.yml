@@ -12,6 +12,8 @@ updates:
       # Pinned to the Gson EDT ships; WireIds models that reader on both sides.
       - dependency-name: com.google.code.gson:gson
   - package-ecosystem: npm
-    directory: /.github/conformance
+    directories:
+      - /.github/conformance
+      - /.github/conformance-modern
     schedule:
       interval: weekly
