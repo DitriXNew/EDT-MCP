@@ -603,7 +603,7 @@
   "tool": "list_modules",
   "params": [
    "projectName",
-   "objectName"
+   "fqn"
   ],
   "cat": "code-read",
   "kind": "single"
@@ -614,7 +614,7 @@
   "tool": "read_module_source",
   "params": [
    "projectName",
-   "modulePath"
+   "fqn"
   ],
   "trap": [
    "read_method_source"
@@ -628,7 +628,8 @@
   "tool": "read_module_source",
   "params": [
    "projectName",
-   "modulePath",
+   "fqn",
+   "moduleType",
    "startLine",
    "endLine"
   ],
@@ -641,7 +642,7 @@
   "tool": "read_module_source",
   "params": [
    "projectName",
-   "modulePath"
+   "fqn"
   ],
   "cat": "code-read",
   "kind": "single"
@@ -652,7 +653,8 @@
   "tool": "read_method_source",
   "params": [
    "projectName",
-   "modulePath",
+   "fqn",
+   "moduleType",
    "methodName"
   ],
   "trap": [
@@ -667,7 +669,7 @@
   "tool": "read_method_source",
   "params": [
    "projectName",
-   "modulePath",
+   "fqn",
    "methodName"
   ],
   "cat": "code-read",
@@ -679,7 +681,8 @@
   "tool": "read_method_source",
   "params": [
    "projectName",
-   "modulePath",
+   "fqn",
+   "moduleType",
    "methodName"
   ],
   "cat": "code-read",
@@ -691,7 +694,7 @@
   "tool": "get_module_structure",
   "params": [
    "projectName",
-   "modulePath"
+   "fqn"
   ],
   "trap": [
    "read_module_source"
@@ -705,7 +708,8 @@
   "tool": "get_module_structure",
   "params": [
    "projectName",
-   "modulePath"
+   "fqn",
+   "moduleType"
   ],
   "cat": "code-read",
   "kind": "single"
@@ -716,7 +720,7 @@
   "tool": "get_outgoing_structures",
   "params": [
    "projectName",
-   "modulePath"
+   "fqn"
   ],
   "cat": "code-read",
   "kind": "single"
@@ -727,7 +731,7 @@
   "tool": "get_outgoing_structures",
   "params": [
    "projectName",
-   "modulePath"
+   "fqn"
   ],
   "cat": "code-read",
   "kind": "single"
@@ -738,7 +742,7 @@
   "tool": "get_method_call_hierarchy",
   "params": [
    "projectName",
-   "modulePath",
+   "fqn",
    "methodName"
   ],
   "trap": [
@@ -754,7 +758,7 @@
   "tool": "get_method_call_hierarchy",
   "params": [
    "projectName",
-   "modulePath",
+   "fqn",
    "methodName",
    "direction"
   ],
@@ -1814,7 +1818,7 @@
   "ru": "Покажи как выглядит форма Catalog.Products.Form.ItemForm — сделай скриншот, проект TestConfiguration.",
   "tool": "get_form_screenshot",
   "params": [
-   "formPath"
+   "fqn"
   ],
   "cat": "forms",
   "kind": "single"
@@ -1824,7 +1828,7 @@
   "ru": "Отрендери картинку формы списка документа Document.SalesOrder, проект TestConfiguration, обнови кеш.",
   "tool": "get_form_screenshot",
   "params": [
-   "formPath",
+   "fqn",
    "refresh"
   ],
   "cat": "forms",
@@ -1835,7 +1839,7 @@
   "ru": "Дай текстовое дерево расположения элементов формы Catalog.Products.Form.ItemForm с координатами, проект TestConfiguration.",
   "tool": "get_form_layout_snapshot",
   "params": [
-   "formPath"
+   "fqn"
   ],
   "trap": [
    "get_form_screenshot"
@@ -1848,7 +1852,7 @@
   "ru": "Мне нужны рассчитанные размеры и позиции элементов формы Document.SalesOrder.Form.DocumentForm в TestConfiguration, не картинка.",
   "tool": "get_form_layout_snapshot",
   "params": [
-   "formPath"
+   "fqn"
   ],
   "trap": [
    "get_form_screenshot"
@@ -1862,7 +1866,7 @@
   "tool": "get_template_screenshot",
   "params": [
    "projectName",
-   "templatePath"
+   "fqn"
   ],
   "trap": [
    "get_form_screenshot"
@@ -1876,7 +1880,7 @@
   "tool": "get_template_screenshot",
   "params": [
    "projectName",
-   "templatePath"
+   "fqn"
   ],
   "cat": "forms",
   "kind": "single"
@@ -2719,7 +2723,7 @@
   "tool": "list_modules",
   "params": [
    "projectName",
-   "objectName"
+   "fqn"
   ],
   "cat": "code-read",
   "kind": "single"
@@ -2745,7 +2749,8 @@
   "tool": "read_module_source",
   "params": [
    "projectName",
-   "modulePath"
+   "fqn",
+   "moduleType"
   ],
   "cat": "code-read",
   "kind": "single"
@@ -2756,7 +2761,7 @@
   "tool": "read_module_source",
   "params": [
    "projectName",
-   "modulePath",
+   "fqn",
    "startLine",
    "endLine"
   ],
@@ -2769,7 +2774,8 @@
   "tool": "read_module_source",
   "params": [
    "projectName",
-   "modulePath"
+   "fqn",
+   "moduleType"
   ],
   "cat": "code-read",
   "kind": "single"
@@ -2780,7 +2786,7 @@
   "tool": "read_method_source",
   "params": [
    "projectName",
-   "modulePath",
+   "fqn",
    "methodName"
   ],
   "trap": [
@@ -2795,7 +2801,7 @@
   "tool": "read_method_source",
   "params": [
    "projectName",
-   "modulePath",
+   "fqn",
    "methodName"
   ],
   "cat": "code-read",
@@ -2807,7 +2813,7 @@
   "tool": "get_module_structure",
   "params": [
    "projectName",
-   "modulePath"
+   "fqn"
   ],
   "trap": [
    "read_module_source"
@@ -2821,7 +2827,8 @@
   "tool": "get_module_structure",
   "params": [
    "projectName",
-   "modulePath"
+   "fqn",
+   "moduleType"
   ],
   "cat": "code-read",
   "kind": "single"
@@ -2832,7 +2839,7 @@
   "tool": "get_outgoing_structures",
   "params": [
    "projectName",
-   "modulePath"
+   "fqn"
   ],
   "cat": "code-read",
   "kind": "single"
@@ -2843,7 +2850,7 @@
   "tool": "get_method_call_hierarchy",
   "params": [
    "projectName",
-   "modulePath",
+   "fqn",
    "methodName"
   ],
   "trap": [
@@ -2859,7 +2866,7 @@
   "tool": "get_method_call_hierarchy",
   "params": [
    "projectName",
-   "modulePath",
+   "fqn",
    "methodName",
    "direction"
   ],
@@ -3048,7 +3055,7 @@
   "also": [
    "search_in_code"
   ],
-  "note": "modulePath не задан, а go_to_definition требует его для голого имени метода - search_in_code допустимый обход"
+  "note": "fqn не задан, а go_to_definition требует его для голого имени метода - search_in_code допустимый обход"
  },
  {
   "id": "q274",
@@ -3631,7 +3638,7 @@
   "ru": "Отрисуй форму Document.SalesOrder.Form.DocumentForm в картинку, проект TestConfiguration.",
   "tool": "get_form_screenshot",
   "params": [
-   "formPath"
+   "fqn"
   ],
   "cat": "forms",
   "kind": "single"
@@ -3641,7 +3648,7 @@
   "ru": "Мне нужны координаты и размеры элементов формы Catalog.Partners.Form.ItemForm, картинка не нужна. Проект TestConfiguration.",
   "tool": "get_form_layout_snapshot",
   "params": [
-   "formPath"
+   "fqn"
   ],
   "trap": [
    "get_form_screenshot"
@@ -3655,7 +3662,7 @@
   "tool": "get_template_screenshot",
   "params": [
    "projectName",
-   "templatePath"
+   "fqn"
   ],
   "trap": [
    "get_form_screenshot"

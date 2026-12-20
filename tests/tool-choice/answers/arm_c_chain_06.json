@@ -6,9 +6,9 @@
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "DataProcessor.ЗагрузкаПрайса"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "DataProcessor.ЗагрузкаПрайса.Form.ФормаОбъекта"}},
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "DataProcessor.ЗагрузкаПрайса", "moduleType": "ObjectModule", "mode": "replace", "overwrite": true, "source": "Процедура ПриСозданииНаСервере() Экспорт\n\nКонецПроцедуры"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "DataProcessor.ЗагрузкаПрайса", "moduleType": "ObjectModule", "mode": "replace", "overwrite": true, "source": "Процедура ПриСозданииНаСервере() Экспорт\n\nКонецПроцедуры"}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_form_screenshot"}},
-   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "formPath": "DataProcessor.ЗагрузкаПрайса.Forms.ФормаОбъекта"}}
+   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "DataProcessor.ЗагрузкаПрайса.Forms.ФормаОбъекта"}}
   ],
   "expected_result": "Создана обработка ЗагрузкаПрайса с формой и кодом модуля объекта, форма отрисована скриншотом.",
   "confidence": 4
@@ -33,7 +33,7 @@
    {"tool": "get_tool_guide", "args": {"toolName": "create_metadata"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.РегламентныеЗаданияСервер", "commonModuleKind": "Server"}},
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "CommonModule.РегламентныеЗаданияСервер", "moduleType": "Module", "mode": "replace", "overwrite": true, "source": "Процедура ВыполнитьЗадание() Экспорт\n\nКонецПроцедуры"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.РегламентныеЗаданияСервер", "moduleType": "Module", "mode": "replace", "overwrite": true, "source": "Процедура ВыполнитьЗадание() Экспорт\n\nКонецПроцедуры"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "ScheduledJob.РегламентноеЗадание"}},
    {"tool": "modify_metadata", "args": {"projectName": "TestConfiguration", "fqn": "ScheduledJob.РегламентноеЗадание", "properties": [{"name": "methodName", "value": "РегламентныеЗаданияСервер.ВыполнитьЗадание"}]}}
   ],
@@ -101,7 +101,7 @@
    {"tool": "get_tool_guide", "args": {"toolName": "create_metadata"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Products.Form.ItemForm.Attribute.НовоеПоле"}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_form_screenshot"}},
-   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "formPath": "Catalog.Products.Forms.ItemForm", "refresh": true}}
+   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Products.Forms.ItemForm", "refresh": true}}
   ],
   "expected_result": "Показан текущий состав элементов формы, добавлен новый реквизит формы, и показано обновлённое отображение формы.",
   "confidence": 3
@@ -110,11 +110,11 @@
   "id": "c134",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "get_form_screenshot"}},
-   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "formPath": "Catalog.Номенклатура.Forms.ItemForm"}},
+   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура.Forms.ItemForm"}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_form_layout_snapshot"}},
-   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "formPath": "Catalog.Номенклатура.Forms.ItemForm"}},
-   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "formPath": "Catalog.Номенклатура.Forms.ListForm"}},
-   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "formPath": "Catalog.Номенклатура.Forms.ListForm"}}
+   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура.Forms.ItemForm"}},
+   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура.Forms.ListForm"}},
+   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура.Forms.ListForm"}}
   ],
   "expected_result": "Отрисованы и показаны раскладки формы элемента и формы списка справочника Номенклатура для сравнения.",
   "confidence": 4
@@ -125,7 +125,7 @@
    {"tool": "get_tool_guide", "args": {"toolName": "get_metadata_details"}},
    {"tool": "get_metadata_details", "args": {"projectName": "TestConfiguration", "objectFqns": ["Document.SalesOrder"], "full": true}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_template_screenshot"}},
-   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "templatePath": "Document.SalesOrder.Template.PrintForm"}}
+   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.PrintForm"}}
   ],
   "expected_result": "Показан список макетов документа SalesOrder, каждый отрисован скриншотом, назван макет похожий на счёт.",
   "confidence": 3
@@ -138,7 +138,7 @@
    {"tool": "update_database", "args": {"projectName": "TestConfiguration", "applicationId": "<applicationId from get_applications>", "confirm": true}},
    {"tool": "get_tool_guide", "args": {"toolName": "run_yaxunit_tests"}},
    {"tool": "run_yaxunit_tests", "args": {"projectName": "TestConfiguration", "applicationId": "<applicationId from get_applications>"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "<module of failed test>", "methodName": "<failed test method>"}}
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "<module of failed test>", "methodName": "<failed test method>"}}
   ],
   "expected_result": "База обновлена, прогнаны все тесты YAXUnit, для каждого упавшего теста показан его код.",
   "confidence": 3
@@ -147,7 +147,7 @@
   "id": "c137",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "set_breakpoint"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "<test module path in ТестовоеРасширение>", "lineNumber": 1}},
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "<test module path in ТестовоеРасширение>", "lineNumber": 1}},
    {"tool": "get_tool_guide", "args": {"toolName": "run_yaxunit_tests"}},
    {"tool": "run_yaxunit_tests", "args": {"projectName": "TestConfiguration", "extensions": ["ТестовоеРасширение"], "debug": true}},
    {"tool": "get_tool_guide", "args": {"toolName": "wait_for_break"}},
@@ -164,7 +164,7 @@
    {"tool": "get_tool_guide", "args": {"toolName": "run_yaxunit_tests"}},
    {"tool": "run_yaxunit_tests", "args": {"projectName": "TestConfiguration", "modules": ["<one test module>"]}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_module_structure"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "<one test module path>"}}
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "<one test module path>"}}
   ],
   "expected_result": "Показан список тестовых модулей, тесты прогнаны только по одному из них, и показана структура этого модуля.",
   "confidence": 3
@@ -174,10 +174,10 @@
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "search_in_code"}},
    {"tool": "search_in_code", "args": {"projectName": "TestConfiguration", "query": "себестоимост"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "<found module>"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "<found module>"}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_module_structure"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "<found module>"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "<found module>", "methodName": "<main method>"}}
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "<found module>"}},
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "<found module>", "methodName": "<main method>"}}
   ],
   "expected_result": "Найден в коде модуль с расчётом себестоимости, показаны его структура и код главного метода.",
   "confidence": 3
@@ -209,9 +209,9 @@
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "get_markers"}},
    {"tool": "get_markers", "args": {"projectName": "TestConfiguration"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "<module with most markers>"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "<module with most markers>"}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_module_structure"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "<module with most markers>"}}
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "<module with most markers>"}}
   ],
   "expected_result": "Показаны закладки и TODO, открыт модуль с наибольшим их числом, показана его структура.",
   "confidence": 3
@@ -223,7 +223,7 @@
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Attribute.Скидка"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Form.DocumentForm.Field.Скидка", "properties": [{"name": "dataPath", "value": "Object.Скидка"}]}},
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "Document.SalesOrder", "moduleType": "ObjectModule", "mode": "append", "source": "// Пересчёт суммы с учётом скидки"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "moduleType": "ObjectModule", "mode": "append", "source": "// Пересчёт суммы с учётом скидки"}},
    {"tool": "get_tool_guide", "args": {"toolName": "revalidate_objects"}},
    {"tool": "revalidate_objects", "args": {"projectName": "TestConfiguration", "objects": ["Document.SalesOrder"]}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_project_errors"}},
@@ -237,9 +237,9 @@
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "get_project_errors"}},
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "<module from error>"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "<module from error>"}},
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "<module from error>", "mode": "searchReplace", "oldSource": "<ошибочный фрагмент>", "source": "<исправленный фрагмент>"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "<module from error>", "mode": "searchReplace", "oldSource": "<ошибочный фрагмент>", "source": "<исправленный фрагмент>"}},
    {"tool": "get_tool_guide", "args": {"toolName": "revalidate_objects"}},
    {"tool": "revalidate_objects", "args": {"projectName": "TestConfiguration", "objects": ["<object from error>"]}},
    {"tool": "get_tool_guide", "args": {"toolName": "run_yaxunit_tests"}},
@@ -261,7 +261,7 @@
    {"tool": "get_problem_summary", "args": {"projectName": "TestConfiguration"}},
    {"tool": "get_tool_guide", "args": {"toolName": "run_yaxunit_tests"}},
    {"tool": "run_yaxunit_tests", "args": {"projectName": "TestConfiguration"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Расчеты/Module.bsl"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты"}},
    {"tool": "get_tool_guide", "args": {"toolName": "export_configuration_to_xml"}},
    {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "D:\\accept"}}
   ],

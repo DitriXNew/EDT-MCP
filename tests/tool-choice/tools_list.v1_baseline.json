@@ -61,11 +61,15 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Apply EDT's official quick-fix (auto-fix) to one validation marker — the headless counterpart of the 'Quick Fix' action in the problems view. Address the marker by the locator get_project_errors prints: its Check code (+ Module path + Line to narrow); its 'Fix registered' column flags rows whose CHECK TYPE has one (not a guarantee for that exact marker - this tool reports when none is applicable). When the locator matches several markers (or the fix has several variants) the error lists them, each with its location, and you re-call with index / variant. Full parameters and examples: call get_tool_guide('apply_quick_fix').",
+    "description": "Apply EDT's official quick-fix (auto-fix) to one validation marker — the headless counterpart of the 'Quick Fix' action in the problems view. Address the marker by the locator get_project_errors prints: its Check code (+ fqn + moduleType + Line to narrow); its 'Fix registered' column flags rows whose CHECK TYPE has one (not a guarantee for that exact marker - this tool reports when none is applicable). When the locator matches several markers (or the fix has several variants) the error lists them, each with its location, and you re-call with index / variant. Full parameters and examples: call get_tool_guide('apply_quick_fix').",
     "inputSchema": {
       "properties": {
         "checkId": {
           "description": "Check id of the marker to fix (required): the 'Check code' from get_project_errors (symbolic id like 'doc-comment-parameter-section', or the short UID). Matched by EXACT case-insensitive equality against either - not a substring, since this mutates the model and a loose match could silently pick the wrong check.",
+          "type": "string"
+        },
+        "fqn": {
+          "description": "Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'.",
           "type": "string"
         },
         "index": {
@@ -76,8 +80,8 @@
           "description": "Narrow to the 1-based 'Line' from get_project_errors. Optional; if supplied it must be >= 1 - 0 or negative is rejected rather than treated as 'omitted'.",
           "type": "integer"
         },
-        "modulePath": {
-          "description": "Narrow to a BSL module: the 'Module path' from get_project_errors (e.g. 'CommonModules/MyModule/Module.bsl'). Optional but recommended when the same check fires in several modules.",
+        "moduleType": {
+          "description": "One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module.",
           "type": "string"
         },
         "projectName": {
@@ -1719,8 +1723,8 @@
           "description": "Include full documentation per proposal (default: false)",
           "type": "boolean"
         },
-        "filePath": {
-          "description": "Deprecated alias for modulePath",
+        "fqn": {
+          "description": "Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'.",
           "type": "string"
         },
         "limit": {
@@ -1731,8 +1735,8 @@
           "description": "Line number (1-based)",
           "type": "integer"
         },
-        "modulePath": {
-          "description": "BSL module path under src (e.g. 'CommonModules/MyModule/Module.bsl'); alias: filePath",
+        "moduleType": {
+          "description": "One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module.",
           "type": "string"
         },
         "offset": {
@@ -1747,7 +1751,8 @@
       "required": [
         "projectName",
         "line",
-        "column"
+        "column",
+        "fqn"
       ],
       "type": "object"
     },
@@ -1944,8 +1949,8 @@
     "description": "Return a YAML snapshot of a form's calculated WYSIWYG layout (bounds, element types, display properties) as text; use it to inspect or compare what a form actually renders. Requires EDT launched with -DnativeFormBufferedLayoutRender=true, else the result is blank (missing flag, not a bad call). Full parameters and examples: call get_tool_guide('get_form_layout_snapshot').",
     "inputSchema": {
       "properties": {
-        "formPath": {
-          "description": "Form FQN (e.g. 'Catalog.Products.Forms.ItemForm' or 'CommonForm.MyForm'); if omitted, uses the active form editor.",
+        "fqn": {
+          "description": "Form FQN, e.g. 'Catalog.Products.Form.ItemForm' or 'CommonForm.MyForm'; if omitted, the active form editor is used.",
           "type": "string"
         },
         "mode": {
@@ -1957,7 +1962,7 @@
           "type": "string"
         },
         "projectName": {
-          "description": "EDT project name. Required when formPath is specified.",
+          "description": "EDT project name. Required when fqn is specified.",
           "type": "string"
         },
         "refresh": {
@@ -1977,15 +1982,15 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Capture a PNG screenshot of a form's WYSIWYG editor; pass formPath to open the form automatically or omit it to shoot the active editor. Requires EDT launched with -DnativeFormBufferedLayoutRender=true, else the image is blank (missing flag, not a bad call). Full parameters and examples: call get_tool_guide('get_form_screenshot').",
+    "description": "Capture a PNG screenshot of a form's WYSIWYG editor; pass fqn to open the form automatically or omit it to shoot the active editor. Requires EDT launched with -DnativeFormBufferedLayoutRender=true, else the image is blank (missing flag, not a bad call). Full parameters and examples: call get_tool_guide('get_form_screenshot').",
     "inputSchema": {
       "properties": {
-        "formPath": {
-          "description": "Form FQN (e.g. 'Catalog.Products.Forms.ItemForm' or 'CommonForm.MyForm'); if omitted, captures the active form editor.",
+        "fqn": {
+          "description": "Form FQN, e.g. 'Catalog.Products.Form.ItemForm' or 'CommonForm.MyForm'; if omitted, the active form editor is used.",
           "type": "string"
         },
         "projectName": {
-          "description": "EDT project name. Required when formPath is specified.",
+          "description": "EDT project name. Required when fqn is specified.",
           "type": "string"
         },
         "refresh": {
@@ -2031,13 +2036,9 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "List workspace markers: bookmarks and/or task markers (TODO, FIXME, XXX, HACK). Filter by markerKind (bookmark | task; omit to list both), projectName, filePath substring, and - for task markers only - priority. Returns a markdown table of Kind, Type, Priority, Message, Path and Line.",
+    "description": "List workspace markers: bookmarks and/or task markers (TODO, FIXME, XXX, HACK). Filter by markerKind (bookmark | task; omit to list both), projectName, object (objects: substring, objectFqns: exact address), and - for task markers only - priority. Returns a markdown table of Kind, Type, Priority, Message, Project, fqn, moduleType and Line.",
     "inputSchema": {
       "properties": {
-        "filePath": {
-          "description": "Filter by file path substring (optional)",
-          "type": "string"
-        },
         "limit": {
           "description": "Maximum number of results (default: 100, max: 1000)",
           "type": "integer"
@@ -2049,6 +2050,20 @@
             "task"
           ],
           "type": "string"
+        },
+        "objectFqns": {
+          "description": "EXACT model addresses; a marker matches when its object or module is the address or under it. Mutually exclusive with objects; unknown addresses are reported as objectsNotFound.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "objects": {
+          "description": "Loose case-insensitive SUBSTRING match against the marker's object or module ('Catalog.Goods', 'CommonModule.Calc.Module'); mutually exclusive with objectFqns.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "priority": {
           "description": "Filter task markers by priority (optional). Applies to task markers only; bookmarks have no priority and are unaffected. Cannot be combined with markerKind=bookmark.",
@@ -2266,6 +2281,10 @@
           "description": "For direction 'outgoing': literal call-qualifier prefix (case-insensitive) that flags a target as an external service API. Default: the 1C region name 'ПрограммныйИнтерфейсСервиса'.",
           "type": "string"
         },
+        "fqn": {
+          "description": "Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'.",
+          "type": "string"
+        },
         "limit": {
           "description": "Max results. Default: 100, max: 500",
           "type": "integer"
@@ -2274,8 +2293,8 @@
           "description": "Name of the procedure/function (case-insensitive). Required for direction 'callers'/'callees'; optional for 'outgoing' (omit to aggregate the whole module).",
           "type": "string"
         },
-        "modulePath": {
-          "description": "Path from src/ folder, e.g. 'CommonModules/MyModule/Module.bsl' (required)",
+        "moduleType": {
+          "description": "One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module.",
           "type": "string"
         },
         "projectName": {
@@ -2285,7 +2304,7 @@
       },
       "required": [
         "projectName",
-        "modulePath"
+        "fqn"
       ],
       "type": "object"
     },
@@ -2298,9 +2317,13 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Get structure of a BSL module: all procedures/functions with signatures, line numbers, regions, execution context (&AtServer, &AtClient), export flag, and parameters. responseFormat=concise (default) returns a leaner methods table (drops the verbose Parameters and Description columns; keeps type, name, export, context, lines, region); responseFormat=detailed returns the full table with signatures and doc-comments. Use detailed when you need parameter lists or descriptions. Use this for the structure of ONE module; to discover module paths across a project use list_modules.",
+    "description": "Get structure of a BSL module: all procedures/functions with signatures, line numbers, regions, execution context (&AtServer, &AtClient), export flag, and parameters. responseFormat=concise (default) returns a leaner methods table (drops the verbose Parameters and Description columns; keeps type, name, export, context, lines, region); responseFormat=detailed returns the full table with signatures and doc-comments. Use detailed when you need parameter lists or descriptions. Use this for the structure of ONE module; to discover the modules of a project use list_modules.",
     "inputSchema": {
       "properties": {
+        "fqn": {
+          "description": "Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'.",
+          "type": "string"
+        },
         "includeComments": {
           "description": "Include documentation comments for methods. Default: false",
           "type": "boolean"
@@ -2309,8 +2332,8 @@
           "description": "Include module-level variable declarations. Default: false",
           "type": "boolean"
         },
-        "modulePath": {
-          "description": "Path from src/ folder, e.g. 'CommonModules/MyModule/Module.bsl' (required)",
+        "moduleType": {
+          "description": "One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module.",
           "type": "string"
         },
         "projectName": {
@@ -2328,7 +2351,7 @@
       },
       "required": [
         "projectName",
-        "modulePath"
+        "fqn"
       ],
       "type": "object"
     },
@@ -2378,6 +2401,10 @@
     "description": "For each outgoing qualified call in a BSL module (or one method), report the top-level literal keys of the Structure passed as its first argument (local .Insert keys plus a one-level same-module seed/template helper). Best-effort, literal keys only. Full parameters and examples: call get_tool_guide('get_outgoing_structures').",
     "inputSchema": {
       "properties": {
+        "fqn": {
+          "description": "Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'.",
+          "type": "string"
+        },
         "limit": {
           "description": "Max records. Default: 100, max: 500",
           "type": "integer"
@@ -2386,8 +2413,8 @@
           "description": "Optional method name (case-insensitive) to scope to one method; omit to scan the whole module",
           "type": "string"
         },
-        "modulePath": {
-          "description": "Path from src/ folder, e.g. 'CommonModules/MyModule/Module.bsl' (required)",
+        "moduleType": {
+          "description": "One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module.",
           "type": "string"
         },
         "projectName": {
@@ -2401,7 +2428,7 @@
       },
       "required": [
         "projectName",
-        "modulePath"
+        "fqn"
       ],
       "type": "object"
     },
@@ -2586,7 +2613,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "List EDT configuration problems (validation markers) with optional project / severity / check-id / object filters. Each row carries the check code, message, object location and severity; BSL-module problems also expose a structural locator (Module path + Line) you can feed straight into read_module_source or set_breakpoint. Two MUTUALLY EXCLUSIVE object filters: 'objects' is a loose case-insensitive SUBSTRING match against the reported location (fragments welcome, nothing is reported back); 'objectFqns' takes EXACT model addresses, resolves each one and returns objectsNotFound / objectsUnsupported in structuredContent. Both accept English or Russian tokens for the TYPE and for every nested KIND segment of an mdclass / form / Subsystem / Predefined address; the XDTO grammar is the documented exception - English-only, and an XDTO MEMBER is not a filter address at all (objectFqns answers objectsUnsupported). A 'Fix registered' column flags rows whose CHECK TYPE has an official EDT auto-fix registered (not a promise this exact marker will produce an applicable fix) - pass that row's Check code (+ Module path + Line) to apply_quick_fix to try applying it. Use this for the detailed marker list; for severity totals only call get_problem_summary. Full parameters and examples: call get_tool_guide('get_project_errors').",
+    "description": "List EDT configuration problems (validation markers) with optional project / severity / check-id / object filters. Each row carries the check code, message, object location and severity; BSL-module problems also expose a structural locator (fqn + moduleType + Line) you can feed straight into read_module_source or set_breakpoint. Two MUTUALLY EXCLUSIVE object filters: 'objects' is a loose case-insensitive SUBSTRING match against the reported location (fragments welcome, nothing is reported back); 'objectFqns' takes EXACT model addresses, resolves each one and returns objectsNotFound / objectsUnsupported in structuredContent. Both accept English or Russian tokens for the TYPE and for every nested KIND segment of an mdclass / form / Subsystem / Predefined address; the XDTO grammar is the documented exception - English-only, and an XDTO MEMBER is not a filter address at all (objectFqns answers objectsUnsupported). A 'Fix registered' column flags rows whose CHECK TYPE has an official EDT auto-fix registered (not a promise this exact marker will produce an applicable fix) - pass that row's Check code (+ fqn + moduleType + Line) to apply_quick_fix to try applying it. Use this for the detailed marker list; for severity totals only call get_problem_summary. Full parameters and examples: call get_tool_guide('get_project_errors').",
     "inputSchema": {
       "properties": {
         "checkId": {
@@ -2749,16 +2776,16 @@
           "description": "Column number (1-based)",
           "type": "integer"
         },
-        "filePath": {
-          "description": "Deprecated alias for modulePath",
+        "fqn": {
+          "description": "Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'.",
           "type": "string"
         },
         "line": {
           "description": "Line number (1-based)",
           "type": "integer"
         },
-        "modulePath": {
-          "description": "BSL module path from src/, e.g. 'CommonModules/MyModule/Module.bsl' (canonical; alias: filePath)",
+        "moduleType": {
+          "description": "One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module.",
           "type": "string"
         },
         "projectName": {
@@ -2769,7 +2796,8 @@
       "required": [
         "projectName",
         "line",
-        "column"
+        "column",
+        "fqn"
       ],
       "type": "object"
     },
@@ -2807,18 +2835,18 @@
     "description": "Capture a PNG screenshot of a 1C template (a SpreadsheetDocument print form) as EDT renders it, so its layout and text are visible to an AI. Works for a common template 'CommonTemplate.<Name>' OR an object-owned template '<Type>.<Owner>.Template.<Name>' (e.g. 'DataProcessor.Invoices.Template.Printout'). Renders off-screen (no JVM flag needed). Full parameters and examples: call get_tool_guide('get_template_screenshot').",
     "inputSchema": {
       "properties": {
-        "projectName": {
-          "description": "EDT project name.",
+        "fqn": {
+          "description": "Template FQN, e.g. 'CommonTemplate.Invoice' or 'DataProcessor.Invoices.Template.Printout'.",
           "type": "string"
         },
-        "templatePath": {
-          "description": "Template FQN: a common template 'CommonTemplate.<Name>' or an object-owned template '<Type>.<Owner>.Template.<Name>' (e.g. 'DataProcessor.Invoices.Template.Printout').",
+        "projectName": {
+          "description": "EDT project name.",
           "type": "string"
         }
       },
       "required": [
         "projectName",
-        "templatePath"
+        "fqn"
       ],
       "type": "object"
     },
@@ -2926,15 +2954,19 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Go to the definition of a symbol (the inverse of find_references): a qualified method 'ModuleName.MethodName', a bare 'MethodName' (also pass modulePath), or a metadata FQN like 'Catalog.Products'. A bare method name requires modulePath. Use this for where a symbol is DEFINED; for all its USAGES use find_references, for a literal (non-symbol) text scan use search_in_code. Full parameters and examples: call get_tool_guide('go_to_definition').",
+    "description": "Go to the definition of a symbol (the inverse of find_references): a qualified method 'ModuleName.MethodName', a bare 'MethodName' (also pass fqn, the module it is declared in), or a metadata FQN like 'Catalog.Products'. A bare method name requires fqn. Use this for where a symbol is DEFINED; for all its USAGES use find_references, for a literal (non-symbol) text scan use search_in_code. Full parameters and examples: call get_tool_guide('go_to_definition').",
     "inputSchema": {
       "properties": {
+        "fqn": {
+          "description": "Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'.",
+          "type": "string"
+        },
         "includeSource": {
           "description": "Include the source body (default true)",
           "type": "boolean"
         },
-        "modulePath": {
-          "description": "Module path from src/, e.g. 'CommonModules/My/Module.bsl'; required for a bare method name",
+        "moduleType": {
+          "description": "One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module.",
           "type": "string"
         },
         "projectName": {
@@ -2942,7 +2974,7 @@
           "type": "string"
         },
         "symbol": {
-          "description": "'ModuleName.MethodName', bare 'MethodName' (needs modulePath), or metadata FQN 'Catalog.Products'",
+          "description": "'ModuleName.MethodName', bare 'MethodName' (needs fqn, the module it is declared in), or metadata FQN 'Catalog.Products'",
           "type": "string"
         }
       },
@@ -3135,9 +3167,13 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "List BSL modules in an EDT project as a table (module path, module type, parent type, parent name). Use it to discover module paths before reading or editing code; filter by metadataType, objectName or nameFilter. Use this to enumerate a project's modules; for the methods/regions inside one module use get_module_structure. Full parameters and examples: call get_tool_guide('list_modules').",
+    "description": "List BSL modules in an EDT project as a table (fqn, moduleType). Use it to discover module addresses before reading or editing code; filter by metadataType, fqn or nameFilter. Use this to enumerate a project's modules; for the methods/regions inside one module use get_module_structure. Full parameters and examples: call get_tool_guide('list_modules').",
     "inputSchema": {
       "properties": {
+        "fqn": {
+          "description": "One object to list, with its forms and commands, e.g. 'Catalog.Products'.",
+          "type": "string"
+        },
         "limit": {
           "description": "Max rows, default 200 (clamped to 1000)",
           "type": "integer"
@@ -3165,11 +3201,7 @@
           "type": "string"
         },
         "nameFilter": {
-          "description": "Case-insensitive substring matched against the module path",
-          "type": "string"
-        },
-        "objectName": {
-          "description": "Programmatic Name of one object to scope to, e.g. 'Products' (case-insensitive)",
+          "description": "Case-insensitive substring of a row's 'fqn moduleType'",
           "type": "string"
         },
         "projectName": {
@@ -3431,12 +3463,16 @@
     "description": "Read a specific procedure/function from a BSL module by name. Returns source code with metadata. Lists available methods if not found. Use this for one method body; to read the whole module source use read_module_source.",
     "inputSchema": {
       "properties": {
+        "fqn": {
+          "description": "Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'.",
+          "type": "string"
+        },
         "methodName": {
           "description": "Procedure/function name (case-insensitive)",
           "type": "string"
         },
-        "modulePath": {
-          "description": "Path from src/, e.g. 'CommonModules/MyModule/Module.bsl'",
+        "moduleType": {
+          "description": "One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module.",
           "type": "string"
         },
         "projectName": {
@@ -3446,7 +3482,7 @@
       },
       "required": [
         "projectName",
-        "modulePath",
+        "fqn",
         "methodName"
       ],
       "type": "object"
@@ -3467,8 +3503,12 @@
           "description": "Last line, 1-based inclusive; omit to read to the end.",
           "type": "integer"
         },
-        "modulePath": {
-          "description": "Path from src/, e.g. 'CommonModules/MyModule/Module.bsl' (required)",
+        "fqn": {
+          "description": "Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'.",
+          "type": "string"
+        },
+        "moduleType": {
+          "description": "One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module.",
           "type": "string"
         },
         "projectName": {
@@ -3482,7 +3522,7 @@
       },
       "required": [
         "projectName",
-        "modulePath"
+        "fqn"
       ],
       "type": "object"
     },
@@ -3495,23 +3535,23 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Remove a 1C BSL line breakpoint. Either pass breakpointId (returned from set_breakpoint) or projectName+module+lineNumber to look it up by coordinates.",
+    "description": "Remove a 1C BSL line breakpoint. Either pass breakpointId (returned from set_breakpoint) or projectName+fqn (with moduleType)+lineNumber to look it up by coordinates.",
     "inputSchema": {
       "properties": {
         "breakpointId": {
           "description": "Marker id returned by set_breakpoint",
           "type": "integer"
         },
+        "fqn": {
+          "description": "Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'.",
+          "type": "string"
+        },
         "lineNumber": {
           "description": "1-based line number (when looking up by coordinates)",
           "type": "integer"
         },
-        "module": {
-          "description": "Legacy alias for modulePath (deprecated)",
-          "type": "string"
-        },
-        "modulePath": {
-          "description": "EDT module path or absolute path (when looking up by coordinates)",
+        "moduleType": {
+          "description": "One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module.",
           "type": "string"
         },
         "projectName": {
@@ -3872,10 +3912,6 @@
           "description": "Lines of context before/after each match. Default: 2, max: 5",
           "type": "integer"
         },
-        "fileMask": {
-          "description": "Filter by module path substring (e.g. 'CommonModules' or 'Documents/SalesOrder')",
-          "type": "string"
-        },
         "isRegex": {
           "description": "Treat query as a regular expression. Default: false",
           "type": "boolean"
@@ -3889,8 +3925,22 @@
           "type": "integer"
         },
         "metadataType": {
-          "description": "Filter by metadata type (e.g. 'documents', 'catalogs', 'commonModules'); more precise than fileMask. See guide for the full list.",
+          "description": "Filter by metadata type (e.g. 'documents', 'catalogs', 'commonModules'). See guide for the full list.",
           "type": "string"
+        },
+        "objectFqns": {
+          "description": "EXACT model addresses; a file matches when its object is the address or under it. Mutually exclusive with objects; unknown addresses are reported as objectsNotFound.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "objects": {
+          "description": "Loose case-insensitive SUBSTRING match against each hit's FQN ('Catalog.Goods', 'CommonModule.Calc'); mutually exclusive with objectFqns.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "outputMode": {
           "description": "Output mode: 'full' (matches with context, default), 'count', or 'files'",
@@ -3991,28 +4041,30 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Set a line breakpoint on a 1C BSL module. Accepts either an EDT module-relative path (e.g. 'CommonModules/Foo/Module.bsl') or an absolute filesystem path. Use wait_for_break afterwards to block until the breakpoint is hit.",
+    "description": "Set a line breakpoint on a 1C BSL module. Address the module by fqn (e.g. 'CommonModule.Foo') and moduleType. Use wait_for_break afterwards to block until the breakpoint is hit.",
     "inputSchema": {
       "properties": {
+        "fqn": {
+          "description": "Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'.",
+          "type": "string"
+        },
         "lineNumber": {
           "description": "1-based line number (required)",
           "type": "integer"
         },
-        "module": {
-          "description": "Legacy alias for modulePath (deprecated)",
-          "type": "string"
-        },
-        "modulePath": {
-          "description": "Module identifier — EDT module path (CommonModules/Foo/Module.bsl) or absolute file path (required)",
+        "moduleType": {
+          "description": "One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module.",
           "type": "string"
         },
         "projectName": {
-          "description": "EDT project name (required when modulePath is module-relative)",
+          "description": "EDT project name",
           "type": "string"
         }
       },
       "required": [
-        "lineNumber"
+        "lineNumber",
+        "projectName",
+        "fqn"
       ],
       "type": "object"
     },
@@ -4728,13 +4780,9 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Write BSL source code to a 1C metadata object module. Use to edit a module: searchReplace a fragment (default, needs oldSource), replace the whole file, or append. Target the module by EITHER modulePath OR objectName (mutually exclusive — pass exactly one). Runs a BSL syntax check before writing (skipSyntaxCheck=true to force). Full parameters and examples: call get_tool_guide('write_module_source').",
+    "description": "Write BSL source code to a 1C metadata object module. Use to edit a module: searchReplace a fragment (default, needs oldSource), replace the whole file, or append. Target the module by fqn (+ moduleType when the object has more than one module). Runs a BSL syntax check before writing (skipSyntaxCheck=true to force). Full parameters and examples: call get_tool_guide('write_module_source').",
     "inputSchema": {
       "properties": {
-        "commandName": {
-          "description": "Command name; required when moduleType=CommandModule (e.g. 'FillByTemplate').",
-          "type": "string"
-        },
         "expectedHash": {
           "description": "Lost-update guard for any mode: the contentHash from your last read; mismatch rejects.",
           "type": "string"
@@ -4743,8 +4791,8 @@
           "description": "Lost-update guard for mode=replace: the module content you last read; mismatch rejects.",
           "type": "string"
         },
-        "formName": {
-          "description": "Form name; required when moduleType=FormModule (e.g. 'ItemForm').",
+        "fqn": {
+          "description": "Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'.",
           "type": "string"
         },
         "mode": {
@@ -4756,24 +4804,8 @@
           ],
           "type": "string"
         },
-        "modulePath": {
-          "description": "src/-relative module path, e.g. 'CommonModules/MyModule/Module.bsl'. Alternative to objectName (pass exactly one).",
-          "type": "string"
-        },
         "moduleType": {
-          "description": "Module type for objectName resolution (default ObjectModule).",
-          "enum": [
-            "ObjectModule",
-            "ManagerModule",
-            "FormModule",
-            "CommandModule",
-            "RecordSetModule",
-            "Module"
-          ],
-          "type": "string"
-        },
-        "objectName": {
-          "description": "Object name 'Type.Name', e.g. 'Document.MyDoc'. Resolved with moduleType. Alternative to modulePath.",
+          "description": "One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module.",
           "type": "string"
         },
         "oldSource": {
@@ -4799,7 +4831,8 @@
       },
       "required": [
         "projectName",
-        "source"
+        "source",
+        "fqn"
       ],
       "type": "object"
     },

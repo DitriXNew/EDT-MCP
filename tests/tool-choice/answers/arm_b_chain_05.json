@@ -2,9 +2,9 @@
  {
   "id": "c101",
   "calls": [
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "objectName": "Номенклатура", "metadataType": "catalogs"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "<list-form module path from step 1>"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "<same list-form module path>", "methodName": "ПриОткрытии"}}
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура", "metadataType": "catalogs"}},
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "<list-form module path from step 1>"}},
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "<same list-form module path>", "methodName": "ПриОткрытии"}}
   ],
   "expected_result": "Найден модуль формы списка Номенклатуры, показана его структура и код обработчика ПриОткрытии, где, вероятно, кроется причина зависания.",
   "confidence": 4
@@ -23,8 +23,8 @@
  {
   "id": "c103",
   "calls": [
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl", "lineNumber": 50}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl", "lineNumber": 120}},
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен", "lineNumber": 50}},
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен", "lineNumber": 120}},
    {"tool": "list_breakpoints", "args": {"projectName": "TestConfiguration"}},
    {"tool": "debug_launch", "args": {"projectName": "TestConfiguration", "updateBeforeLaunch": true}}
   ],
@@ -46,8 +46,8 @@
   "id": "c105",
   "calls": [
    {"tool": "get_profiling_results", "args": {"applicationId": "app-1", "moduleFilter": "Обмен"}},
-   {"tool": "read_method_source", "args": {"projectName": "<project>", "modulePath": "<самый тяжёлый модуль из результатов профилирования>", "methodName": "<самый тяжёлый метод из результатов профилирования>"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "<project>", "modulePath": "<тот же модуль>", "methodName": "<тот же метод>", "direction": "callees"}}
+   {"tool": "read_method_source", "args": {"projectName": "<project>", "fqn": "<самый тяжёлый модуль из результатов профилирования>", "methodName": "<самый тяжёлый метод из результатов профилирования>"}},
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "<project>", "fqn": "<тот же модуль>", "methodName": "<тот же метод>", "direction": "callees"}}
   ],
   "expected_result": "Результаты профилирования по модулям с Обмен показаны, самый тяжёлый метод открыт и построено дерево его вызовов вниз.",
   "confidence": 3
@@ -55,9 +55,9 @@
  {
   "id": "c106",
   "calls": [
-   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl"}},
-   {"tool": "go_to_definition", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl", "symbol": "<метод-получатель из результата>"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "<модуль из go_to_definition>", "methodName": "<метод-получатель>"}}
+   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен"}},
+   {"tool": "go_to_definition", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен", "symbol": "<метод-получатель из результата>"}},
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "<модуль из go_to_definition>", "methodName": "<метод-получатель>"}}
   ],
   "expected_result": "Исходящие структуры модуля CommonModule.Обмен показаны, найдено определение метода-получателя и показан его код с ключами структуры.",
   "confidence": 4
@@ -66,9 +66,9 @@
   "id": "c107",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl", "methodName": "ОтправитьДанные"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl", "methodName": "ОтправитьДанные", "direction": "callers"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl", "mode": "searchReplace", "oldSource": "<старая сигнатура ОтправитьДанные>", "source": "<новая сигнатура ОтправитьДанные>"}}
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен", "methodName": "ОтправитьДанные"}},
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен", "methodName": "ОтправитьДанные", "direction": "callers"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен", "mode": "searchReplace", "oldSource": "<старая сигнатура ОтправитьДанные>", "source": "<новая сигнатура ОтправитьДанные>"}}
   ],
   "expected_result": "Код функции ОтправитьДанные показан, найдены все вызывающие места, и только после этого сигнатура переписана в модуле.",
   "confidence": 4
@@ -97,10 +97,10 @@
   "id": "c110",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Номенклатура/Ext/ObjectModule.bsl"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Номенклатура/Ext/ManagerModule.bsl"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Номенклатура/Ext/ManagerModule.bsl", "mode": "append", "source": "<код, перенесённый из модуля объекта>"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Номенклатура/Ext/ObjectModule.bsl", "mode": "searchReplace", "oldSource": "<перенесённый код>", "source": ""}}
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура", "moduleType": "ObjectModule"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура", "moduleType": "ManagerModule"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура", "moduleType": "ManagerModule", "mode": "append", "source": "<код, перенесённый из модуля объекта>"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура", "moduleType": "ObjectModule", "mode": "searchReplace", "oldSource": "<перенесённый код>", "source": ""}}
   ],
   "expected_result": "Оба модуля справочника Номенклатура показаны, код добавлен в модуль менеджера, а модуль объекта очищен от перенесённого кода.",
   "confidence": 4
@@ -153,7 +153,7 @@
   "calls": [
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration", "objectFqns": ["Document.SalesOrder"]}},
    {"tool": "get_check_description", "args": {"projectName": "TestConfiguration", "checkId": "<checkId первой диагностики>"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "<модуль из первой диагностики>", "startLine": "<строка из диагностики>", "endLine": "<строка из диагностики>"}}
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "<модуль из первой диагностики>", "startLine": "<строка из диагностики>", "endLine": "<строка из диагностики>"}}
   ],
   "expected_result": "Проблемы по Document.SalesOrder показаны точным адресом, первая диагностика объяснена, код в указанной строке открыт, правка только предложена, не применена.",
   "confidence": 4
@@ -207,7 +207,7 @@
   "calls": [
    {"tool": "get_metadata_objects", "args": {"projectName": "ДоработкиУТ"}},
    {"tool": "adopt_metadata_object", "args": {"projectName": "УправлениеТорговлей", "extensionProjectName": "ДоработкиУТ", "fqn": "Document.РеализацияТоваров"}},
-   {"tool": "list_modules", "args": {"projectName": "ДоработкиУТ", "objectName": "РеализацияТоваров"}}
+   {"tool": "list_modules", "args": {"projectName": "ДоработкиУТ", "fqn": "Document.РеализацияТоваров"}}
   ],
   "expected_result": "Показано текущее содержимое расширения ДоработкиУТ, в него добавлен документ РеализацияТоваров, и показаны появившиеся у него модули.",
   "confidence": 3

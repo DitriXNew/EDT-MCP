@@ -3,9 +3,9 @@
   "id": "c001",
   "calls": [
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration", "objectFqns": ["Document.РеализацияТоваров"]}},
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "objectName": "РеализацияТоваров"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/РеализацияТоваров/Module.bsl"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/РеализацияТоваров/Module.bsl", "lineNumber": 42}}
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "fqn": "Document.РеализацияТоваров"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.РеализацияТоваров", "moduleType": "Module"}},
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "Document.РеализацияТоваров", "moduleType": "Module", "lineNumber": 42}}
   ],
   "expected_result": "Проверяем замечания валидации на документе, изучаем код модуля объекта (обработку проведения) и ставим точку останова в подозрительном месте для последующей отладки.",
   "confidence": 3
@@ -37,8 +37,8 @@
  {
   "id": "c004",
   "calls": [
-   {"tool": "get_module_structure", "args": {"projectName": "УправлениеТорговлей", "modulePath": "CommonModules/Расчеты/Module.bsl"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "УправлениеТорговлей", "modulePath": "CommonModules/Расчеты/Module.bsl", "lineNumber": 5}},
+   {"tool": "get_module_structure", "args": {"projectName": "УправлениеТорговлей", "fqn": "CommonModule.Расчеты"}},
+   {"tool": "set_breakpoint", "args": {"projectName": "УправлениеТорговлей", "fqn": "CommonModule.Расчеты", "lineNumber": 5}},
    {"tool": "debug_launch", "args": {"projectName": "УправлениеТорговлей"}},
    {"tool": "wait_for_break", "args": {}},
    {"tool": "get_variables", "args": {"frameRef": 1}}
@@ -60,7 +60,7 @@
   "id": "c006",
   "calls": [
    {"tool": "list_breakpoints", "args": {"projectName": "TestConfiguration"}},
-   {"tool": "remove_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Проведение/Module.bsl"}}
+   {"tool": "remove_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Проведение"}}
   ],
   "expected_result": "Смотрим список точек останова в проекте TestConfiguration и убираем те, что стоят в модуле CommonModule.Проведение.",
   "confidence": 3
@@ -69,7 +69,7 @@
   "id": "c007",
   "calls": [
    {"tool": "get_event_log", "args": {"projectName": "TestConfiguration", "severity": ["Error"], "from": "2026-08-14T06:00:00"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Module/Module.bsl", "methodName": "Method"}}
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Module", "methodName": "Method"}}
   ],
   "expected_result": "Достаём ошибки из журнала регистрации базы TestConfiguration за сегодняшнее утро, и по найденному общему модулю показываем код метода, который бросает ошибку.",
   "confidence": 2
@@ -95,10 +95,10 @@
  {
   "id": "c010",
   "calls": [
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/SalesOrder/Module.bsl", "methodName": "РассчитатьСкидку"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/SalesOrder/Module.bsl", "methodName": "РассчитатьСкидку", "direction": "callers"}},
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "moduleType": "Module", "methodName": "РассчитатьСкидку"}},
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "moduleType": "Module", "methodName": "РассчитатьСкидку", "direction": "callers"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ОбщегоНазначенияРасчеты"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/ОбщегоНазначенияРасчеты/Module.bsl", "source": "Функция РассчитатьСкидку() Экспорт\n\tКонецФункции", "mode": "append"}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ОбщегоНазначенияРасчеты", "source": "Функция РассчитатьСкидку() Экспорт\n\tКонецФункции", "mode": "append"}}
   ],
   "expected_result": "Показываем текущий код функции РассчитатьСкидку из модуля объекта Document.SalesOrder, смотрим кто её вызывает, создаём общий модуль ОбщегоНазначенияРасчеты и переносим функцию туда.",
   "confidence": 4
@@ -107,7 +107,7 @@
   "id": "c011",
   "calls": [
    {"tool": "search_in_code", "args": {"projectName": "TestConfiguration", "query": "Сообщить("}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Module/Module.bsl"}}
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Module"}}
   ],
   "expected_result": "Находим все прямые вызовы Сообщить() в коде проекта, показываем структуру модуля с наибольшим числом таких вызовов и предлагаем чем их заменить, ничего не переписывая без подтверждения.",
   "confidence": 3
@@ -127,7 +127,7 @@
   "id": "c013",
   "calls": [
    {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "commonModules", "limit": 1000}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Module/Module.bsl"}},
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Module"}},
    {"tool": "find_references", "args": {"projectName": "TestConfiguration", "objectFqn": "CommonModule.Module"}}
   ],
   "expected_result": "Получаем список всех общих модулей проекта TestConfiguration, для каждого смотрим структуру, чтобы найти экспортирующие больше десяти методов, и проверяем ссылки на каждый, чтобы найти модули без использований.",
@@ -254,7 +254,7 @@
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "adopt_metadata_object"}},
    {"tool": "adopt_metadata_object", "args": {"projectName": "УправлениеТорговлей", "extensionProjectName": "ДоработкиУТ", "fqn": "Document.РеализацияТоваров"}},
-   {"tool": "write_module_source", "args": {"projectName": "ДоработкиУТ", "objectName": "Document.РеализацияТоваров", "moduleType": "ObjectModule", "mode": "append", "source": "&Вместо(\"ОбработкаПроведения\")\nПроцедура ОбработкаПроведения_ДоработкиУТ(Отказ, РежимПроведения)\nКонецПроцедуры"}}
+   {"tool": "write_module_source", "args": {"projectName": "ДоработкиУТ", "fqn": "Document.РеализацияТоваров", "moduleType": "ObjectModule", "mode": "append", "source": "&Вместо(\"ОбработкаПроведения\")\nПроцедура ОбработкаПроведения_ДоработкиУТ(Отказ, РежимПроведения)\nКонецПроцедуры"}}
   ],
   "expected_result": "Захватываем документ РеализацияТоваров из базовой конфигурации УправлениеТорговлей в расширение ДоработкиУТ и добавляем в его модуль объекта перехватчик обработки проведения.",
   "confidence": 3

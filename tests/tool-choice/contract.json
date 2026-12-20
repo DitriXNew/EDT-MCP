@@ -24,9 +24,10 @@
   "has_confirm": false,
   "params": [
    "checkId",
+   "fqn",
    "index",
    "line",
-   "modulePath",
+   "moduleType",
    "projectName",
    "variant"
   ],
@@ -36,9 +37,10 @@
   ],
   "types": {
    "checkId": "string",
+   "fqn": "string",
    "index": "integer",
    "line": "integer",
-   "modulePath": "string",
+   "moduleType": "string",
    "projectName": "string",
    "variant": "integer"
   }
@@ -271,6 +273,7 @@
   },
   "has_confirm": false,
   "params": [
+   "autoSortTopObjects",
    "baseProjectName",
    "comment",
    "commonChecks",
@@ -290,6 +293,7 @@
    "name"
   ],
   "types": {
+   "autoSortTopObjects": "boolean",
    "baseProjectName": "string",
    "comment": "string",
    "commonChecks": "boolean",
@@ -617,26 +621,27 @@
    "column",
    "contains",
    "extendedDocumentation",
-   "filePath",
+   "fqn",
    "limit",
    "line",
-   "modulePath",
+   "moduleType",
    "offset",
    "projectName"
   ],
   "required": [
    "projectName",
    "line",
-   "column"
+   "column",
+   "fqn"
   ],
   "types": {
    "column": "integer",
    "contains": "string",
    "extendedDocumentation": "boolean",
-   "filePath": "string",
+   "fqn": "string",
    "limit": "integer",
    "line": "integer",
-   "modulePath": "string",
+   "moduleType": "string",
    "offset": "integer",
    "projectName": "string"
   }
@@ -704,14 +709,14 @@
   },
   "has_confirm": false,
   "params": [
-   "formPath",
+   "fqn",
    "mode",
    "projectName",
    "refresh"
   ],
   "required": [],
   "types": {
-   "formPath": "string",
+   "fqn": "string",
    "mode": "string",
    "projectName": "string",
    "refresh": "boolean"
@@ -722,13 +727,13 @@
   "enums": {},
   "has_confirm": false,
   "params": [
-   "formPath",
+   "fqn",
    "projectName",
    "refresh"
   ],
   "required": [],
   "types": {
-   "formPath": "string",
+   "fqn": "string",
    "projectName": "string",
    "refresh": "boolean"
   }
@@ -764,17 +769,19 @@
   },
   "has_confirm": false,
   "params": [
-   "filePath",
    "limit",
    "markerKind",
+   "objectFqns",
+   "objects",
    "priority",
    "projectName"
   ],
   "required": [],
   "types": {
-   "filePath": "string",
    "limit": "integer",
    "markerKind": "string",
+   "objectFqns": "array<string>",
+   "objects": "array<string>",
    "priority": "string",
    "projectName": "string"
   }
@@ -871,21 +878,23 @@
   "params": [
    "direction",
    "extApiPrefix",
+   "fqn",
    "limit",
    "methodName",
-   "modulePath",
+   "moduleType",
    "projectName"
   ],
   "required": [
    "projectName",
-   "modulePath"
+   "fqn"
   ],
   "types": {
    "direction": "string",
    "extApiPrefix": "string",
+   "fqn": "string",
    "limit": "integer",
    "methodName": "string",
-   "modulePath": "string",
+   "moduleType": "string",
    "projectName": "string"
   }
  },
@@ -899,20 +908,22 @@
   },
   "has_confirm": false,
   "params": [
+   "fqn",
    "includeComments",
    "includeVariables",
-   "modulePath",
+   "moduleType",
    "projectName",
    "responseFormat"
   ],
   "required": [
    "projectName",
-   "modulePath"
+   "fqn"
   ],
   "types": {
+   "fqn": "string",
    "includeComments": "boolean",
    "includeVariables": "boolean",
-   "modulePath": "string",
+   "moduleType": "string",
    "projectName": "string",
    "responseFormat": "string"
   }
@@ -941,20 +952,22 @@
   "enums": {},
   "has_confirm": false,
   "params": [
+   "fqn",
    "limit",
    "method",
-   "modulePath",
+   "moduleType",
    "projectName",
    "qualifier"
   ],
   "required": [
    "projectName",
-   "modulePath"
+   "fqn"
   ],
   "types": {
+   "fqn": "string",
    "limit": "integer",
    "method": "string",
-   "modulePath": "string",
+   "moduleType": "string",
    "projectName": "string",
    "qualifier": "string"
   }
@@ -1115,21 +1128,22 @@
   "has_confirm": false,
   "params": [
    "column",
-   "filePath",
+   "fqn",
    "line",
-   "modulePath",
+   "moduleType",
    "projectName"
   ],
   "required": [
    "projectName",
    "line",
-   "column"
+   "column",
+   "fqn"
   ],
   "types": {
    "column": "integer",
-   "filePath": "string",
+   "fqn": "string",
    "line": "integer",
-   "modulePath": "string",
+   "moduleType": "string",
    "projectName": "string"
   }
  },
@@ -1152,16 +1166,16 @@
   "enums": {},
   "has_confirm": false,
   "params": [
-   "projectName",
-   "templatePath"
+   "fqn",
+   "projectName"
   ],
   "required": [
    "projectName",
-   "templatePath"
+   "fqn"
   ],
   "types": {
-   "projectName": "string",
-   "templatePath": "string"
+   "fqn": "string",
+   "projectName": "string"
   }
  },
  "get_tool_guide": {
@@ -1215,8 +1229,9 @@
   "enums": {},
   "has_confirm": false,
   "params": [
+   "fqn",
    "includeSource",
-   "modulePath",
+   "moduleType",
    "projectName",
    "symbol"
   ],
@@ -1225,8 +1240,9 @@
    "symbol"
   ],
   "types": {
+   "fqn": "string",
    "includeSource": "boolean",
-   "modulePath": "string",
+   "moduleType": "string",
    "projectName": "string",
    "symbol": "string"
   }
@@ -1340,20 +1356,20 @@
   },
   "has_confirm": false,
   "params": [
+   "fqn",
    "limit",
    "metadataType",
    "nameFilter",
-   "objectName",
    "projectName"
   ],
   "required": [
    "projectName"
   ],
   "types": {
+   "fqn": "string",
    "limit": "integer",
    "metadataType": "string",
    "nameFilter": "string",
-   "objectName": "string",
    "projectName": "string"
   }
  },
@@ -1442,18 +1458,20 @@
   "enums": {},
   "has_confirm": false,
   "params": [
+   "fqn",
    "methodName",
-   "modulePath",
+   "moduleType",
    "projectName"
   ],
   "required": [
    "projectName",
-   "modulePath",
+   "fqn",
    "methodName"
   ],
   "types": {
+   "fqn": "string",
    "methodName": "string",
-   "modulePath": "string",
+   "moduleType": "string",
    "projectName": "string"
   }
  },
@@ -1463,17 +1481,19 @@
   "has_confirm": false,
   "params": [
    "endLine",
-   "modulePath",
+   "fqn",
+   "moduleType",
    "projectName",
    "startLine"
   ],
   "required": [
    "projectName",
-   "modulePath"
+   "fqn"
   ],
   "types": {
    "endLine": "integer",
-   "modulePath": "string",
+   "fqn": "string",
+   "moduleType": "string",
    "projectName": "string",
    "startLine": "integer"
   }
@@ -1484,17 +1504,17 @@
   "has_confirm": false,
   "params": [
    "breakpointId",
+   "fqn",
    "lineNumber",
-   "module",
-   "modulePath",
+   "moduleType",
    "projectName"
   ],
   "required": [],
   "types": {
    "breakpointId": "integer",
+   "fqn": "string",
    "lineNumber": "integer",
-   "module": "string",
-   "modulePath": "string",
+   "moduleType": "string",
    "projectName": "string"
   }
  },
@@ -1627,11 +1647,12 @@
   "params": [
    "caseSensitive",
    "contextLines",
-   "fileMask",
    "isRegex",
    "limit",
    "maxResults",
    "metadataType",
+   "objectFqns",
+   "objects",
    "outputMode",
    "projectName",
    "query"
@@ -1643,11 +1664,12 @@
   "types": {
    "caseSensitive": "boolean",
    "contextLines": "integer",
-   "fileMask": "string",
    "isRegex": "boolean",
    "limit": "integer",
    "maxResults": "integer",
    "metadataType": "string",
+   "objectFqns": "array<string>",
+   "objects": "array<string>",
    "outputMode": "string",
    "projectName": "string",
    "query": "string"
@@ -1687,18 +1709,20 @@
   "enums": {},
   "has_confirm": false,
   "params": [
+   "fqn",
    "lineNumber",
-   "module",
-   "modulePath",
+   "moduleType",
    "projectName"
   ],
   "required": [
-   "lineNumber"
+   "lineNumber",
+   "projectName",
+   "fqn"
   ],
   "types": {
+   "fqn": "string",
    "lineNumber": "integer",
-   "module": "string",
-   "modulePath": "string",
+   "moduleType": "string",
    "projectName": "string"
   }
  },
@@ -1949,31 +1973,16 @@
    "mode": [
     "searchReplace",
     "replace",
-    "append",
-    "replaceMethod",
-    "insertBefore",
-    "insertAfter"
-   ],
-   "moduleType": [
-    "ObjectModule",
-    "ManagerModule",
-    "FormModule",
-    "CommandModule",
-    "RecordSetModule",
-    "Module"
+    "append"
    ]
   },
   "has_confirm": false,
   "params": [
-   "commandName",
    "expectedHash",
    "expectedSource",
-   "formName",
-   "methodName",
+   "fqn",
    "mode",
-   "modulePath",
    "moduleType",
-   "objectName",
    "oldSource",
    "overwrite",
    "projectName",
@@ -1982,18 +1991,15 @@
   ],
   "required": [
    "projectName",
-   "source"
+   "source",
+   "fqn"
   ],
   "types": {
-   "commandName": "string",
    "expectedHash": "string",
    "expectedSource": "string",
-   "formName": "string",
-   "methodName": "string",
+   "fqn": "string",
    "mode": "string",
-   "modulePath": "string",
    "moduleType": "string",
-   "objectName": "string",
    "oldSource": "string",
    "overwrite": "boolean",
    "projectName": "string",

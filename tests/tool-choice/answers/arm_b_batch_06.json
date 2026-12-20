@@ -3,7 +3,7 @@
   "id": "q251",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "read_module_source"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Ext/SessionModule.bsl"}}
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Configuration", "moduleType": "SessionModule"}}
   ],
   "expected_result": "Возвращается полный текст модуля сеанса конфигурации TestConfiguration с YAML-шапкой и contentHash.",
   "confidence": 3
@@ -12,7 +12,7 @@
   "id": "q252",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "read_method_source"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/РаботаСВалютами/Module.bsl", "methodName": "ПолучитьКурс"}}
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.РаботаСВалютами", "methodName": "ПолучитьКурс"}}
   ],
   "expected_result": "Возвращается только текст функции ПолучитьКурс из общего модуля РаботаСВалютами без остального модуля.",
   "confidence": 5
@@ -21,7 +21,7 @@
   "id": "q253",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "read_method_source"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Products/Forms/ItemForm/Module.bsl", "methodName": "ОбработчикОжидания"}}
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Products.Form.ItemForm", "methodName": "ОбработчикОжидания"}}
   ],
   "expected_result": "Возвращается тело процедуры ОбработчикОжидания из модуля формы ItemForm справочника Products.",
   "confidence": 4
@@ -30,7 +30,7 @@
   "id": "q254",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "get_module_structure"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/РаботаСВалютами/Module.bsl", "responseFormat": "concise"}}
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.РаботаСВалютами", "responseFormat": "concise"}}
   ],
   "expected_result": "Возвращается таблица методов модуля РаботаСВалютами с флагом Export, из которой видны только экспортные функции без тел.",
   "confidence": 5
@@ -39,7 +39,7 @@
   "id": "q255",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "get_module_structure"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/РеализацияТоваров/ObjectModule.bsl"}}
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "Document.РеализацияТоваров", "moduleType": "ObjectModule"}}
   ],
   "expected_result": "Возвращается список регионов модуля объекта документа РеализацияТоваров с их диапазонами строк.",
   "confidence": 4
@@ -47,7 +47,7 @@
  {
   "id": "q256",
   "calls": [
-   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Печать/Module.bsl"}}
+   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Печать"}}
   ],
   "expected_result": "Возвращается список структур с полями, собираемых перед исходящими вызовами в модуле Печать.",
   "confidence": 5
@@ -55,7 +55,7 @@
  {
   "id": "q257",
   "calls": [
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Проведение/Module.bsl", "methodName": "ЗаписатьДвижения", "direction": "callers"}}
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Проведение", "methodName": "ЗаписатьДвижения", "direction": "callers"}}
   ],
   "expected_result": "Возвращается список мест кода, вызывающих процедуру ЗаписатьДвижения из модуля Проведение.",
   "confidence": 5
@@ -63,7 +63,7 @@
  {
   "id": "q258",
   "calls": [
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Отчеты/Module.bsl", "methodName": "СформироватьОтчет", "direction": "callees"}}
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Отчеты", "methodName": "СформироватьОтчет", "direction": "callees"}}
   ],
   "expected_result": "Возвращается список методов, вызываемых изнутри функции СформироватьОтчет модуля Отчеты.",
   "confidence": 5
@@ -71,7 +71,7 @@
  {
   "id": "q259",
   "calls": [
-   {"tool": "get_symbol_info", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Отчеты/Module.bsl", "line": 88, "column": 12}}
+   {"tool": "get_symbol_info", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Отчеты", "line": 88, "column": 12}}
   ],
   "expected_result": "Возвращается тип и описание символа в строке 88, колонке 12 модуля Отчеты.",
   "confidence": 5
@@ -79,7 +79,7 @@
  {
   "id": "q260",
   "calls": [
-   {"tool": "get_content_assist", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Печать/Module.bsl", "line": 55, "column": 30}}
+   {"tool": "get_content_assist", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Печать", "line": 55, "column": 30}}
   ],
   "expected_result": "Возвращается список вариантов автодополнения BSL в указанной позиции модуля Печать.",
   "confidence": 5
@@ -88,7 +88,7 @@
   "id": "q261",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "CommonModule.Проверки", "moduleType": "Module", "mode": "append", "source": "\nФункция ПроверитьЗаполнение() Экспорт\n\nКонецФункции\n"}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Проверки", "moduleType": "Module", "mode": "append", "source": "\nФункция ПроверитьЗаполнение() Экспорт\n\nКонецФункции\n"}}
   ],
   "expected_result": "В конец общего модуля Проверки дописывается новая функция ПроверитьЗаполнение.",
   "confidence": 3
@@ -97,7 +97,7 @@
   "id": "q262",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "Справочник.Контрагенты", "moduleType": "ManagerModule", "mode": "replace", "overwrite": true}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Справочник.Контрагенты", "moduleType": "ManagerModule", "mode": "replace", "overwrite": true}}
   ],
   "expected_result": "Модуль менеджера справочника Контрагенты полностью заменяется новым текстом.",
   "confidence": 3
@@ -106,7 +106,7 @@
   "id": "q263",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "Документ.РеализацияТоваров", "moduleType": "ObjectModule", "mode": "append", "source": "\nПроцедура ПередЗаписью(Отказ, ПараметрыЗаписи)\n\nКонецПроцедуры\n"}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Документ.РеализацияТоваров", "moduleType": "ObjectModule", "mode": "append", "source": "\nПроцедура ПередЗаписью(Отказ, ПараметрыЗаписи)\n\nКонецПроцедуры\n"}}
   ],
   "expected_result": "В модуль объекта документа РеализацияТоваров дописывается обработчик ПередЗаписью.",
   "confidence": 3
@@ -115,8 +115,8 @@
   "id": "q264",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/SalesOrder/Forms/DocumentForm/Module.bsl"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "Document.SalesOrder", "moduleType": "FormModule", "formName": "DocumentForm", "mode": "searchReplace", "expectedHash": "<contentHash из предыдущего чтения>"}}
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Form.DocumentForm"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Form.DocumentForm", "mode": "searchReplace", "expectedHash": "<contentHash из предыдущего чтения>"}}
   ],
   "expected_result": "Модуль формы DocumentForm документа SalesOrder правится с проверкой contentHash, чтобы отклонить запись при чужом изменении с момента чтения.",
   "confidence": 4
@@ -125,7 +125,7 @@
   "id": "q265",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "Document.SalesOrder", "moduleType": "CommandModule", "commandName": "ЗаполнитьПоОстаткам", "mode": "replace", "overwrite": true}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Command.ЗаполнитьПоОстаткам", "moduleType": "CommandModule", "mode": "replace", "overwrite": true}}
   ],
   "expected_result": "Модуль команды ЗаполнитьПоОстаткам документа SalesOrder заполняется переданным кодом.",
   "confidence": 3
@@ -276,7 +276,7 @@
  {
   "id": "q283",
   "calls": [
-   {"tool": "apply_quick_fix", "args": {"projectName": "TestConfiguration", "checkId": "bsl-region-empty", "modulePath": "CommonModules/Проверки/Module.bsl", "line": 40}}
+   {"tool": "apply_quick_fix", "args": {"projectName": "TestConfiguration", "checkId": "bsl-region-empty", "fqn": "CommonModule.Проверки", "line": 40}}
   ],
   "expected_result": "Применяется автофикс проверки bsl-region-empty к маркеру на строке 40 модуля Проверки.",
   "confidence": 5
@@ -348,7 +348,7 @@
  {
   "id": "q292",
   "calls": [
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Проведение/Module.bsl", "lineNumber": 120}}
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Проведение", "lineNumber": 120}}
   ],
   "expected_result": "Устанавливается точка останова на строке 120 модуля Проведение.",
   "confidence": 5
@@ -358,7 +358,7 @@
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "remove_breakpoint"}},
    {"tool": "list_breakpoints", "args": {"projectName": "TestConfiguration"}},
-   {"tool": "remove_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Проведение/Module.bsl"}}
+   {"tool": "remove_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Проведение"}}
   ],
   "expected_result": "Все точки останова в модуле Проведение снимаются (после списка брейкпоинтов, так как инструмент удаляет их по одной координате).",
   "confidence": 3
