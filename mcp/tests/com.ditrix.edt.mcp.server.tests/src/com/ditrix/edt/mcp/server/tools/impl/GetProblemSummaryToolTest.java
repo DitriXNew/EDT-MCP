@@ -185,10 +185,10 @@ public class GetProblemSummaryToolTest
         assertEquals(0, GetProblemSummaryTool.sumDisplayedSeverities(counts));
     }
 
-    // ========== groupBy / top / severity / checkId / modulePaths ==========
+    // ========== groupBy / top / severity / checkId / modules ==========
 
     @Test
-    public void testSchemaDeclaresGroupByTopSeverityCheckIdAndModulePaths()
+    public void testSchemaDeclaresGroupByTopSeverityCheckIdAndModules()
     {
         JsonObject props = JsonParser.parseString(new GetProblemSummaryTool().getInputSchema())
             .getAsJsonObject().getAsJsonObject("properties"); //$NON-NLS-1$
@@ -198,7 +198,8 @@ public class GetProblemSummaryToolTest
         JsonArray severity = props.getAsJsonObject("severity").getAsJsonArray("enum"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(ProblemFields.SEVERITY_VALUES.size(), severity.size());
         assertEquals("string", props.getAsJsonObject("checkId").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals("array", props.getAsJsonObject("modulePaths").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("array", props.getAsJsonObject("modules").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertFalse(props.has("modulePaths")); //$NON-NLS-1$
     }
 
     @Test
@@ -214,12 +215,12 @@ public class GetProblemSummaryToolTest
         // With none of them the legacy path (byte-identical output) must stay in charge.
         assertFalse(GetProblemSummaryTool.hasAggregationArguments(params()));
         assertFalse(GetProblemSummaryTool.hasAggregationArguments(params("projectName", "P"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(GetProblemSummaryTool.hasAggregationArguments(params("severity", " ", "modulePaths", "[]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertFalse(GetProblemSummaryTool.hasAggregationArguments(params("severity", " ", "modules", "[]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertTrue(GetProblemSummaryTool.hasAggregationArguments(params("groupBy", "check"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(GetProblemSummaryTool.hasAggregationArguments(params("severity", "MAJOR"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(GetProblemSummaryTool.hasAggregationArguments(params("checkId", "ql-"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(GetProblemSummaryTool.hasAggregationArguments(
-            params("modulePaths", "[\"CommonModules/A/Module.bsl\"]"))); //$NON-NLS-1$ //$NON-NLS-2$
+            params("modules", "[{\"fqn\":\"CommonModule.A\"}]"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -268,17 +269,19 @@ public class GetProblemSummaryToolTest
     public void testTopFoldsTheRestIntoOneOtherRowAndTotalsStillAddUp()
     {
         List<SummaryRow> rows = new ArrayList<>();
-        rows.addAll(rows(5, "x", MarkerSeverity.MAJOR, "M/A/Module.bsl", "CommonModule.A.Module")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        rows.addAll(rows(3, "x", MarkerSeverity.MAJOR, "M/B/Module.bsl", "CommonModule.B.Module")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        rows.addAll(rows(2, "x", MarkerSeverity.MAJOR, "M/C/Module.bsl", "CommonModule.C.Module")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        rows.addAll(rows(1, "x", MarkerSeverity.MAJOR, "M/D/Module.bsl", "CommonModule.D.Module")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        rows.addAll(rows(5, "x", MarkerSeverity.MAJOR, "CommonModules/A/Module.bsl", "CommonModule.A.Module")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        rows.addAll(rows(3, "x", MarkerSeverity.MAJOR, "CommonModules/B/Module.bsl", "CommonModule.B.Module")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        rows.addAll(rows(2, "x", MarkerSeverity.MAJOR, "CommonModules/C/Module.bsl", "CommonModule.C.Module")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        rows.addAll(rows(1, "x", MarkerSeverity.MAJOR, "CommonModules/D/Module.bsl", "CommonModule.D.Module")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String md = GetProblemSummaryTool.renderGroups(rows, GroupBy.MODULE, 2, ""); //$NON-NLS-1$
         assertTrue(md, md.contains("**Total:** 11 problems in 4 groups (showing top 2)")); //$NON-NLS-1$
-        assertTrue(md, md.contains("| M/A/Module.bsl | 5 | x |")); //$NON-NLS-1$
-        assertTrue(md, md.contains("| M/B/Module.bsl | 3 | x |")); //$NON-NLS-1$
-        assertFalse(md, md.contains("M/C/Module.bsl")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| fqn | moduleType | Count | Checks |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| CommonModule.A | Module | 5 | x |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| CommonModule.B | Module | 3 | x |")); //$NON-NLS-1$
+        assertFalse(md, md.contains("CommonModule.C")); //$NON-NLS-1$
+        assertFalse(md, md.contains(".bsl")); //$NON-NLS-1$
         // 2 + 1 folded: shown rows + other row add up to the total.
-        assertTrue(md, md.contains("| *(2 other groups)* | 3 |  |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| *(2 other groups)* |  | 3 |  |")); //$NON-NLS-1$
 
         String all = GetProblemSummaryTool.renderGroups(rows, GroupBy.MODULE, 4, ""); //$NON-NLS-1$
         assertFalse(all, all.contains("other group")); //$NON-NLS-1$
@@ -314,8 +317,8 @@ public class GetProblemSummaryToolTest
         rows.addAll(rows(1, "md-check", MarkerSeverity.MAJOR, null, "Catalog.Y")); //$NON-NLS-1$ //$NON-NLS-2$
         rows.addAll(rows(1, "bsl", MarkerSeverity.MAJOR, "CommonModules/A/Module.bsl", "CommonModule.A.Module")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String md = GetProblemSummaryTool.renderGroups(rows, GroupBy.MODULE, 25, ""); //$NON-NLS-1$
-        assertTrue(md, md.contains("| - | 3 | md-check |")); //$NON-NLS-1$
-        assertTrue(md, md.contains("| CommonModules/A/Module.bsl | 1 | bsl |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| - |  | 3 | md-check |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| CommonModule.A | Module | 1 | bsl |")); //$NON-NLS-1$
         assertTrue(md, md.contains("**Total:** 4 problems in 2 groups")); //$NON-NLS-1$
     }
 
@@ -323,12 +326,12 @@ public class GetProblemSummaryToolTest
     public void testChecksCellListsTheTopThreeByCount()
     {
         List<SummaryRow> rows = new ArrayList<>();
-        rows.addAll(rows(1, "d", MarkerSeverity.MAJOR, "M/A/Module.bsl", "x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        rows.addAll(rows(3, "c", MarkerSeverity.MAJOR, "M/A/Module.bsl", "x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        rows.addAll(rows(2, "b", MarkerSeverity.MAJOR, "M/A/Module.bsl", "x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        rows.addAll(rows(2, "a", MarkerSeverity.MAJOR, "M/A/Module.bsl", "x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        rows.addAll(rows(1, "d", MarkerSeverity.MAJOR, "CommonModules/A/Module.bsl", "x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        rows.addAll(rows(3, "c", MarkerSeverity.MAJOR, "CommonModules/A/Module.bsl", "x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        rows.addAll(rows(2, "b", MarkerSeverity.MAJOR, "CommonModules/A/Module.bsl", "x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        rows.addAll(rows(2, "a", MarkerSeverity.MAJOR, "CommonModules/A/Module.bsl", "x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String md = GetProblemSummaryTool.renderGroups(rows, GroupBy.MODULE, 25, ""); //$NON-NLS-1$
-        assertTrue(md, md.contains("| M/A/Module.bsl | 8 | c, a, b, ... (1 more) |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| CommonModule.A | Module | 8 | c, a, b, ... (1 more) |")); //$NON-NLS-1$
     }
 
     @Test
@@ -497,22 +500,16 @@ public class GetProblemSummaryToolTest
     }
 
     @Test
-    public void testModulePathsEntryThatNormalisesToNothingIsRefusedNotWidened()
+    public void testModuleGroupingNamesARussianModuleAndAFileOutsideTheTree()
     {
-        // An all-"src/" list used to normalise to nothing and fall back to the whole-project report.
-        for (String entry : Arrays.asList("src/", "/", "\\", "src\\")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        {
-            JsonArray array = new JsonArray();
-            array.add(entry);
-            JsonObject json = JsonParser.parseString(new GetProblemSummaryTool().execute(
-                params("modulePaths", array.toString()))).getAsJsonObject(); //$NON-NLS-1$
-            assertFalse(entry + ": " + json, json.get("success").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
-            String error = json.get("error").getAsString(); //$NON-NLS-1$
-            assertTrue(entry + " must be named: " + error, error.contains("'" + entry + "'")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            assertTrue(error, error.contains("CommonModules/X/Module.bsl")); //$NON-NLS-1$
-        }
-        // Blank entries and an empty array keep their meaning: no filter, the legacy report.
-        assertFalse(GetProblemSummaryTool.hasAggregationArguments(params("modulePaths", "[\"\", \" \"]"))); //$NON-NLS-1$ //$NON-NLS-2$
+        List<SummaryRow> rows = new ArrayList<>();
+        rows.addAll(rows(2, "x", MarkerSeverity.MAJOR, "Catalogs/\u0422\u043e\u0432\u0430\u0440\u044b/ObjectModule.bsl", "c")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        SummaryRow outside = rows(1, "y", MarkerSeverity.MAJOR, null, "P").get(0); //$NON-NLS-1$ //$NON-NLS-2$
+        com.ditrix.edt.mcp.server.utils.MarkerRows.nameResource(".project", outside); //$NON-NLS-1$
+        rows.add(outside);
+        String md = GetProblemSummaryTool.renderGroups(rows, GroupBy.MODULE, 25, ""); //$NON-NLS-1$
+        assertTrue(md, md.contains("| Catalog.\u0422\u043e\u0432\u0430\u0440\u044b | ObjectModule | 2 | x |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| .project | outsideMetadata | 1 | y |")); //$NON-NLS-1$
     }
 
     private static IBmModelManager managerWithReadModel(IProject project, boolean[] inReadTransaction)
@@ -539,9 +536,9 @@ public class GetProblemSummaryToolTest
     public void testFilterLineEchoesEveryActiveFilter()
     {
         String line = GetProblemSummaryTool.filterLine("P", "major", "ql-", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            Arrays.asList("CommonModules/A/Module.bsl")); //$NON-NLS-1$
+            Arrays.asList("CommonModule.A Module")); //$NON-NLS-1$
         assertEquals("Project: P · Severity filter: MAJOR · checkId filter: ql- · " //$NON-NLS-1$
-            + "Module paths filter: CommonModules/A/Module.bsl", line); //$NON-NLS-1$
+            + "modules filter: CommonModule.A Module", line); //$NON-NLS-1$
         assertEquals("", GetProblemSummaryTool.filterLine(null, null, null, Collections.<String> emptyList())); //$NON-NLS-1$
     }
 
@@ -572,6 +569,10 @@ public class GetProblemSummaryToolTest
             row.checkCode = "SU0"; //$NON-NLS-1$
             row.severity = severity;
             row.modulePath = modulePath;
+            if (modulePath != null)
+            {
+                com.ditrix.edt.mcp.server.utils.MarkerRows.nameResource("src/" + modulePath, row); //$NON-NLS-1$
+            }
             row.objectPresentation = presentation;
             rows.add(row);
         }

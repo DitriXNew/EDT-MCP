@@ -6,8 +6,8 @@ Inspect the type and documentation of a BSL symbol at its source location. Param
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name |
-| modulePath | — | string | BSL module path from src/, e.g. 'CommonModules/MyModule/Module.bsl' (canonical; alias: filePath) |
-| filePath | — | string | Deprecated alias for modulePath |
+| fqn | yes | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
+| moduleType | — | string (one of: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule) | Omit when the object has only one module. |
 | line | yes | integer | Line number (1-based) |
 | column | yes | integer | Column number (1-based) |
 
@@ -21,7 +21,7 @@ The "what is this?" tool for a point in BSL code - it gives you the same hover t
 
 ## Parameter details
 - `projectName` (required) - the EDT project.
-- `modulePath` (required) - the module from `src/`, e.g. `CommonModules/MyModule/Module.bsl`. (`filePath` is a deprecated alias.)
+- `fqn` (required) + `moduleType` - the module: its owner, e.g. `CommonModule.MyModule` or `Catalog.Goods`, and its kind (omit it when the owner has one module).
 - `line`, `column` (required) - 1-based position of the symbol you are asking about.
 
 ## What you get

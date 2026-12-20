@@ -142,19 +142,6 @@ public class MarkerRowsModulePathTest
     }
 
     @Test
-    public void testUnusableModulePathsAreNamedAndBlanksAreNot()
-    {
-        String error = MarkerRows.unusableModulePathsError(Arrays.asList("src/", " ", MODULE_A, "/", "\\", "src\\")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-        assertNotNull(error);
-        assertTrue(error, error.contains("'src/', '/', '\\', 'src\\'")); //$NON-NLS-1$
-        assertFalse("a usable entry is not named: " + error, error.contains("'" + MODULE_A + "'")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertTrue(error, error.contains("CommonModules/X/Module.bsl")); //$NON-NLS-1$
-        assertNull(MarkerRows.unusableModulePathsError(Arrays.asList("", "  ", MODULE_A))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(MarkerRows.unusableModulePathsError(Collections.<String> emptyList()));
-        assertNull(MarkerRows.unusableModulePathsError(null));
-    }
-
-    @Test
     public void testGroupMarkersByProjectHonoursTheNameFilterAndSkipsDeletedProjects()
     {
         IProject alive = project("Alive", true); //$NON-NLS-1$
@@ -292,7 +279,7 @@ public class MarkerRowsModulePathTest
         MarkerIndexFixture index = new MarkerIndexFixture(a1, b1, metadata, a2);
         List<String> paths = Arrays.asList(MODULE_A);
 
-        Set<String> ids = MarkerRows.moduleObjectIds(p, paths);
+        Set<String> ids = moduleObjectIds(p, paths);
         Map<IProject, List<Marker>> narrowed = MarkerRows.groupMarkersByProject(index.manager(), "P", p, null, ids); //$NON-NLS-1$
 
         assertEquals(Collections.singleton("/P/src/" + MODULE_A), ids); //$NON-NLS-1$
@@ -319,7 +306,7 @@ public class MarkerRowsModulePathTest
         MarkerIndexFixture index = new MarkerIndexFixture(a1, stale, b1);
         List<String> paths = Arrays.asList(MODULE_A, gone);
 
-        Set<String> ids = MarkerRows.moduleObjectIds(p, paths);
+        Set<String> ids = moduleObjectIds(p, paths);
         Map<IProject, List<Marker>> grouped = MarkerRows.groupMarkersByProject(index.manager(), "P", p, null, ids); //$NON-NLS-1$
 
         assertTrue("one path the index cannot express means no module narrowing", ids.isEmpty()); //$NON-NLS-1$
@@ -407,20 +394,6 @@ public class MarkerRowsModulePathTest
         assertTrue("the corpus holds matches: " + kept, kept >= 6); //$NON-NLS-1$
     }
 
-    @Test
-    public void testModulePathsNotFoundWarningNamesTheProjectThePathsAndTheRecovery()
-    {
-        StringBuilder md = new StringBuilder();
-        MarkerRows.appendModulePathsNotFoundWarning(md, "P", Arrays.asList("CommonModules/Nope/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
-        String text = md.toString();
-        assertTrue(text, text.contains("modulePaths not found in P: CommonModules/Nope/Module.bsl")); //$NON-NLS-1$
-        assertTrue(text, text.contains("list_modules")); //$NON-NLS-1$
-
-        StringBuilder empty = new StringBuilder();
-        MarkerRows.appendModulePathsNotFoundWarning(empty, "P", Collections.<String> emptyList()); //$NON-NLS-1$
-        assertEquals("", empty.toString()); //$NON-NLS-1$
-    }
-
     private static Marker marker(String modulePath)
     {
         IProject project = project("P", true); //$NON-NLS-1$
@@ -492,6 +465,26 @@ public class MarkerRowsModulePathTest
     }
 
     /** An open project whose source folder holds exactly the given module files. */
+    /** The marker-index values the modules filter narrows the walk to, as get_project_errors resolves them. */
+    private static Set<String> moduleObjectIds(IProject project, List<String> paths)
+    {
+        List<ModuleAddressArguments.Module> modules = new ArrayList<>();
+        for (String path : paths)
+        {
+            IFile file = project.getFile(new Path("src/" + path)); //$NON-NLS-1$
+            if (!file.exists())
+            {
+                String name = project.getName();
+                IFile missing = MockLocations.stub(mock(IFile.class));
+                when(missing.getProjectRelativePath()).thenReturn(new Path("src/" + path)); //$NON-NLS-1$
+                when(missing.getFullPath()).thenReturn(new Path("/" + name + "/src/" + path)); //$NON-NLS-1$ //$NON-NLS-2$
+                file = missing;
+            }
+            modules.add(new ModuleAddressArguments.Module(BslModuleAddress.ofPath("src/" + path), file, file.exists())); //$NON-NLS-1$
+        }
+        return com.ditrix.edt.mcp.server.tools.problems.ProblemModules.of(modules).objectIds();
+    }
+
     private static IProject projectWithModules(String name, String... modulePaths) throws Exception
     {
         IProject project = project(name, true);

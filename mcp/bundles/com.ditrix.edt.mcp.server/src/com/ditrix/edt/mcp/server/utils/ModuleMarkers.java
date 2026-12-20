@@ -33,7 +33,7 @@ import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
  * Unlike {@link WrittenObjectMarkers}, which slices by BM top object, a module's markers are sliced by the
  * module itself: a BSL marker carries the URI of its problem ({@code TEXT_URI_TO_PROBLEM}), and the slice is
  * the project's markers whose module path is the written one - the same {@link MarkerRows} reading
- * {@code get_project_errors modulePaths} uses, so the two always agree. That reading is a handful of map
+ * {@code get_project_errors modules} uses, so the two always agree. That reading is a handful of map
  * reads per marker and needs no BM transaction (the object presentation is not read).
  * <p>
  * {@code newMarkers} is a multiset difference by {@code short check UID + message}: the line is NOT part of the key
@@ -1160,13 +1160,13 @@ public final class ModuleMarkers
         if (report.skipped)
         {
             return "Markers of the written module were not read (awaitMarkers=false); check them with " //$NON-NLS-1$
-                + "get_project_errors modulePaths=[\"" + report.modulePath + "\"]."; //$NON-NLS-1$ //$NON-NLS-2$
+                + recheckCall(report.modulePath) + '.';
         }
         if (report.unread)
         {
             return "Markers of the written module were not read: the call came on the EDT UI thread, where " //$NON-NLS-1$
                 + "waiting for validation could stall EDT; do not treat the module as clean - check it with " //$NON-NLS-1$
-                + "get_project_errors modulePaths=[\"" + report.modulePath + "\"]."; //$NON-NLS-1$ //$NON-NLS-2$
+                + recheckCall(report.modulePath) + '.';
         }
         String counts = report.markers.size() + " markers (" //$NON-NLS-1$
             + (report.newMarkers == null ? "new ones unknown: the markers before the write are not known" //$NON-NLS-1$
@@ -1177,8 +1177,27 @@ public final class ModuleMarkers
             return "EDT validation of the written module finished: " + counts + '.'; //$NON-NLS-1$
         }
         return "EDT validation of the written module " + whyIncomplete(report) + ", so this marker list may be " //$NON-NLS-1$ //$NON-NLS-2$
-            + "stale or incomplete - do not treat it as clean; re-check with get_project_errors modulePaths=[\"" //$NON-NLS-1$
-            + report.modulePath + "\"]. Seen so far: " + counts + '.'; //$NON-NLS-1$
+            + "stale or incomplete - do not treat it as clean; re-check with " + recheckCall(report.modulePath) //$NON-NLS-1$
+            + ". Seen so far: " + counts + '.'; //$NON-NLS-1$
+    }
+
+    /**
+     * The {@code get_project_errors} call that re-reads one module's markers, addressed by its pair: a base form's
+     * module, which has no pair, is narrowed to its owner object instead.
+     *
+     * @param modulePath the src/-relative module path
+     * @return the call, e.g. {@code get_project_errors modules=[{"fqn":"CommonModule.Calc","moduleType":"Module"}]}
+     */
+    public static String recheckCall(String modulePath)
+    {
+        ModuleAddressAnswer module = ModuleAddressAnswer.ofPath(BslModuleUtils.SOURCE_FOLDER + '/' + modulePath);
+        if (!module.outsideMetadata())
+        {
+            return "get_project_errors modules=[{\"fqn\":\"" + module.fqn() + "\",\"moduleType\":\"" //$NON-NLS-1$ //$NON-NLS-2$
+                + module.moduleType() + "\"}]"; //$NON-NLS-1$
+        }
+        String owner = VendorSupportGuard.moduleOwnerFqn(modulePath);
+        return owner == null ? "get_project_errors" : "get_project_errors objectFqns=[\"" + owner + "\"]"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     private static String whyIncomplete(Report report)
@@ -1350,7 +1369,7 @@ public final class ModuleMarkers
             Set<String> moduleKeys = MarkerRows.modulePathKeys(List.of(modulePath));
             List<Entry> entries = new ArrayList<>();
             // One complete pass over the project's markers filtered by the module path (the slice
-            // get_project_errors modulePaths uses): no TOP_OBJECT_ID shortcut, which could miss a marker of the
+            // get_project_errors modules uses): no TOP_OBJECT_ID shortcut, which could miss a marker of the
             // module indexed under another object. Outside a transaction; the object presentation (the only
             // model read of a row) is not requested.
             markerManager.markers(MarkerFilter.createProjectFilter(context.project())).forEach(marker -> {

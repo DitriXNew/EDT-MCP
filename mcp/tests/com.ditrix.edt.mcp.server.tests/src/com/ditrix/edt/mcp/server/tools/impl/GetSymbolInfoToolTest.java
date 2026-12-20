@@ -24,13 +24,12 @@ import com.ditrix.edt.mcp.server.tools.symbol.SymbolInfoService;
  * <p>
  * Covers tool metadata, the input schema, and the argument-validation
  * sentinels that return before any Eclipse/EDT access (missing projectName /
- * filePath, non-numeric line/column, out-of-range line/column). Symbol
+ * fqn, non-numeric line/column, out-of-range line/column). Symbol
  * resolution at a position runs on the UI thread and needs a live workbench,
  * so it is covered by the E2E suite, not here.
  * <p>
- * This tool is position-addressed (filePath + line/column), not identifier-
- * addressed, so there is no Russian-identifier case to assert; the bilingual
- * resolution shared by the navigation tools is covered in MetadataTypeUtilsTest.
+ * This tool is position-addressed (fqn + moduleType + line/column); the bilingual
+ * module address is resolved by the shared ModuleAddressArguments.
  */
 public class GetSymbolInfoToolTest
 {
@@ -68,8 +67,10 @@ public class GetSymbolInfoToolTest
         String schema = new GetSymbolInfoTool().getInputSchema();
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"modulePath\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"filePath\"")); //$NON-NLS-1$ deprecated alias
+        assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"moduleType\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"modulePath\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"filePath\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"line\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"column\"")); //$NON-NLS-1$
     }
@@ -80,7 +81,7 @@ public class GetSymbolInfoToolTest
     public void testMissingProjectName()
     {
         Map<String, String> params = new HashMap<>();
-        params.put("filePath", "CommonModules/MyModule/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.MyModule"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("line", "1"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("column", "1"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetSymbolInfoTool().execute(params);
@@ -88,14 +89,31 @@ public class GetSymbolInfoToolTest
     }
 
     @Test
-    public void testMissingFilePath()
+    public void testMissingFqn()
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("line", "1"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("column", "1"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetSymbolInfoTool().execute(params);
-        assertTrue(result.contains("modulePath is required")); //$NON-NLS-1$
+        assertTrue(result.contains("fqn is required")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testRetiredPathArgumentsAreRefusedWithTheAddressAdvice()
+    {
+        for (String retired : new String[] { "modulePath", "filePath" }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put(retired, "CommonModules/MyModule/Module.bsl"); //$NON-NLS-1$
+            params.put("line", "1"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("column", "1"); //$NON-NLS-1$ //$NON-NLS-2$
+            String result = new GetSymbolInfoTool().execute(params);
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains(retired));
+            assertTrue(result, result.contains("moduleType")); //$NON-NLS-1$
+        }
     }
 
     @Test
@@ -103,7 +121,7 @@ public class GetSymbolInfoToolTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("filePath", "CommonModules/MyModule/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.MyModule"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("line", "abc"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("column", "1"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetSymbolInfoTool().execute(params);
@@ -115,7 +133,7 @@ public class GetSymbolInfoToolTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("filePath", "CommonModules/MyModule/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.MyModule"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("line", "0"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("column", "1"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetSymbolInfoTool().execute(params);
@@ -197,7 +215,7 @@ public class GetSymbolInfoToolTest
             for (String value : java.util.List.of("12.7", "NaN", "Infinity", "2147483648", "1e100"))
             {
                 java.util.Map<String, String> params = new java.util.HashMap<>(java.util.Map.of(
-                    "projectName", "P", "modulePath", "CommonModules/Calc/Module.bsl", "line", "1", "column", "1"));
+                    "projectName", "P", "fqn", "CommonModule.Calc", "line", "1", "column", "1"));
                 params.put(key, value);
                 String result = new GetSymbolInfoTool().execute(params);
                 assertTrue(key + "=" + value + ": " + result, result.contains("Invalid line or column number"));
@@ -212,7 +230,7 @@ public class GetSymbolInfoToolTest
         for (String key : java.util.List.of("line", "column"))
         {
             var params = new java.util.HashMap<>(java.util.Map.of("projectName", "P",
-                "modulePath", "CommonModules/Calc/Module.bsl", "line", "2", "column", "2"));
+                "fqn", "CommonModule.Calc", "line", "2", "column", "2"));
             params.put(key, "0.4");
             String result = new GetSymbolInfoTool().execute(params);
             assertTrue(result, result.contains("Line and column must be"));

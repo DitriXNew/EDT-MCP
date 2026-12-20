@@ -5,7 +5,7 @@ WHAT THE TOOL DOES
 ------------------
 Returns a YAML snapshot of a 1C form's calculated WYSIWYG layout (element
 bounds, types, display-affecting properties). It can open + activate a form by
-its metadata FQN (formPath), or snapshot the currently active form editor.
+its metadata FQN (fqn), or snapshot the currently active form editor.
 
 CRITICAL CONTRACT FACTS (verified against the Java, not assumed)
 ----------------------------------------------------------------
@@ -27,7 +27,7 @@ CRITICAL CONTRACT FACTS (verified against the Java, not assumed)
       QUALITY via the harness assert_error_quality() on the extracted message.
    # AUDIT (major): this tool reports ALL failures with isError:false. A
    #   schema-driven MCP client cannot machine-detect that a snapshot call failed
-   #   (bad formPath, missing project, render unavailable all look "ok" at the
+   #   (bad fqn, missing project, render unavailable all look "ok" at the
    #   protocol layer). Fix-card: route errorYaml failures through ToolResult.error
    #   (or declare ResponseType.YAML and emit a JSON-detectable error payload) so
    #   the wire isError flag reflects the failure.
@@ -39,14 +39,13 @@ CRITICAL CONTRACT FACTS (verified against the Java, not assumed)
    A blank/empty snapshot is NOT a bad call. The happy-path test below therefore
    accepts EITHER a real snapshot (success:true + the snapshot scaffold keyed to our
    call) OR a known render-availability sentinel — but it still FAILS if a VALID call
-   produces an *argument* failure (Cannot resolve form path / Form file not found /
-   Project not found), because that would mean the tool mishandled good input.
+   produces an *argument* failure (is not a form FQN / not found / Project not
+   found), because that would mean the tool mishandled good input.
 
 Fixture truth (TestConfiguration, English Names):
-  - CommonForm "Form" on disk at src/CommonForms/Form/Form.form  -> FQN "CommonForm.Form"
-    (MetadataPathResolver.resolveFormFilePath maps "CommonForm.X" -> src/CommonForms/X/Form.form).
-  - Catalog "Catalog" exists but has NO form -> any "Catalog.Catalog.Forms.X" form file
-    is absent (a real "Form file not found" case).
+  - CommonForm "Form" -> FQN "CommonForm.Form", resolved through the model.
+  - Catalog "Catalog" has no form "NoSuchForm_e2e" -> "Catalog.Catalog.Form.X" is a
+    real "not found" case.
 
 Read tool -> every test ends with assert_no_diff(): opening/snapshotting a form must
 never mutate the project tree on disk.
@@ -87,8 +86,9 @@ _RENDER_UNAVAILABLE_SENTINELS = (
 # Argument-level failures: if a VALID call hits one of these, the tool mishandled
 # good input -> that IS a bug and the happy path must fail.
 _ARG_FAILURE_MARKERS = (
-    "Cannot resolve form path",
-    "Form file not found",
+    "is not a form FQN",
+    "not found on owner",
+    "Common form '",
     "Project not found",
     "projectName is required",
     "Invalid mode",
@@ -100,7 +100,7 @@ def _yaml_error_message(text):
 
     The body is produced by snakeyaml block dump, e.g.:
         success: false
-        error: 'Cannot resolve form path: Bad. Expected ...'
+        error: '''Bad'' is not a form FQN. Address a form as ...'
     Returns the message (quotes stripped) or "" if there is no error line."""
     for line in (text or "").splitlines():
         stripped = line.strip()
@@ -205,12 +205,12 @@ def test_snapshot_common_form_returns_render_dependent_yaml():
     an argument-level failure (that would mean the form/project was mishandled).
 
     Mutation sensitivity: if the tool were broken so that a good FQN produced
-    "Form file not found"/"Cannot resolve form path"/"Project not found", this test
-    fails. If it produced a populated snapshot, we assert the snapshot scaffold is
-    really keyed to OUR call (formPath echoed, mode echoed) — not a canned blob."""
+    "is not a form FQN"/"not found"/"Project not found", this test fails. If it
+    produced a populated snapshot, we assert the snapshot scaffold is really keyed to
+    OUR call (fqn echoed, mode echoed) — not a canned blob."""
     r = call("get_form_layout_snapshot", {
         "projectName": PROJECT,
-        "formPath": "CommonForm.Form",
+        "fqn": "CommonForm.Form",
     })
     # TEXT/YAML tool: the protocol layer reports success (isError stays false even on
     # the tool's own errors, fact 2). assert_ok only guards against a *protocol* error
@@ -223,15 +223,16 @@ def test_snapshot_common_form_returns_render_dependent_yaml():
     # A VALID call must never be rejected as an argument error.
     for marker in _ARG_FAILURE_MARKERS:
         assert marker not in body, (
-            "a valid CommonForm.Form call must NOT fail with %r (the form exists at "
-            "src/CommonForms/Form/Form.form); body:\n%s" % (marker, body[:500])
+            "a valid CommonForm.Form call must NOT fail with %r (the form exists); "
+            "body:\n%s" % (marker, body[:500])
         )
 
     if "success: true" in body:
         # Real snapshot path: assert the scaffold is keyed to our request, proving the
         # tool actually built the YAML for THIS form (not an echo / canned response).
-        assert_contains(body, "formPath: CommonForm.Form",
-                        "snapshot must echo the requested formPath")
+        assert_contains(body, "fqn: CommonForm.Form",
+                        "snapshot must echo the requested form as fqn")
+        assert "formPath:" not in body, "the retired answer field is gone:\n%s" % body[:400]
         assert_contains(body, "mode: compact",
                         "default mode must be 'compact' and echoed in the snapshot")
         # Structural keys only the real builder emits (FormLayoutSnapshotService).
@@ -265,7 +266,7 @@ def test_full_mode_is_honoured_and_echoed():
     'compact'), proving the enum value was read and honoured rather than dropped."""
     r = call("get_form_layout_snapshot", {
         "projectName": PROJECT,
-        "formPath": "CommonForm.Form",
+        "fqn": "CommonForm.Form",
         "mode": "full",
     })
     assert_ok(r, "snapshot CommonForm.Form mode=full")
@@ -307,7 +308,7 @@ def test_invalid_mode_enum_errors_actionably():
     bad = "wide_e2e"
     r = call("get_form_layout_snapshot", {
         "projectName": PROJECT,
-        "formPath": "CommonForm.Form",
+        "fqn": "CommonForm.Form",
         "mode": bad,
     })
     msg = assert_error(r, "invalid mode enum")
@@ -318,32 +319,31 @@ def test_invalid_mode_enum_errors_actionably():
 
 
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
-def test_formpath_without_projectname_errors_clearly():
-    """Conditional-required: formPath is specified but projectName is missing ->
-    execute() returns errorYaml("projectName is required when formPath is specified").
+def test_fqn_without_projectname_errors_clearly():
+    """Conditional-required: fqn is specified but projectName is missing ->
+    execute() returns errorYaml("projectName is required when fqn is specified").
     Without projectName the tool cannot resolve which project owns the form."""
     r = call("get_form_layout_snapshot", {
-        "formPath": "CommonForm.Form",
+        "fqn": "CommonForm.Form",
     })
-    msg = _assert_is_failure(r, "formPath without projectName")
+    msg = _assert_is_failure(r, "fqn without projectName")
     # The message names the missing parameter AND states the condition that requires
-    # it ("when formPath is specified") -> genuinely actionable for this branch.
-    assert_error_quality(msg, names=["projectName"], suggests=["formPath"],
-                         ctx="formPath-without-projectName names the missing param + condition")
+    # it ("when fqn is specified") -> genuinely actionable for this branch.
+    assert_error_quality(msg, names=["projectName"], suggests=["fqn"],
+                         ctx="fqn-without-projectName names the missing param + condition")
     assert_no_diff("a rejected call must not touch the project on disk")
 
 
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
 def test_nonexistent_project_errors_and_names_value():
-    """Well-formed args but the project does not exist. openAndActivateForm ->
-    ProjectContext.notFoundMessage(projectName) (JSON), unwrapped by
-    extractToolErrorMessage and re-wrapped as errorYaml. The migrated message names
+    """Well-formed args but the project does not exist. FormEditorAddress.resolve ->
+    the shared project-not-found message, re-wrapped as errorYaml. The migrated message names
     the bad project AND points the caller at list_projects to discover a valid one:
     "Project not found: <name>. Use list_projects to see available projects."."""
     bad = "NoSuchProject_ZZZ_e2e"
     r = call("get_form_layout_snapshot", {
         "projectName": bad,
-        "formPath": "CommonForm.Form",
+        "fqn": "CommonForm.Form",
     })
     msg = _assert_is_failure(r, "non-existent project")
     # The migrated not-found message names the bad value AND offers the next step
@@ -354,65 +354,55 @@ def test_nonexistent_project_errors_and_names_value():
 
 
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
-def test_nonexistent_form_file_errors_and_names_value():
-    """The FQN is well-formed and the project exists, but no such form file is on
-    disk: Catalog "Catalog" exists yet has no form, so resolveFormFilePath yields
-    src/Catalogs/Catalog/Forms/NoForm/Form.form which does not exist ->
-    "Form file not found: <relativePath> in project <project>"."""
+def test_nonexistent_form_errors_and_names_value():
+    """The FQN is well-formed and the owner exists, but it has no such form in the model ->
+    "Form '<Name>' not found on owner '<owner>'. Use get_metadata_details ...". The plural
+    forms token is accepted, and the refusal names no file."""
     bad_form = "Catalog.Catalog.Forms.NoSuchForm_e2e"
     r = call("get_form_layout_snapshot", {
         "projectName": PROJECT,
-        "formPath": bad_form,
+        "fqn": bad_form,
     })
-    msg = _assert_is_failure(r, "non-existent form file")
-    # The resolved relative path is named in the message; assert on the discriminating
-    # parts (object + form name) that prove the right path was computed and reported.
-    # AUDIT: the message names the missing file but gives no recovery hint (e.g.
-    # get_metadata_objects/get_form_layout_snapshot with a valid CommonForm.Form, or
-    # list the object's forms). suggests=[] -> fix-card.
-    assert_error_quality(msg, names=["Form file not found", "NoSuchForm_e2e"], suggests=[],
-                         ctx="non-existent form file names the missing path")
+    msg = _assert_is_failure(r, "non-existent form")
+    msg = _normalized_body(r)  # a long message is folded across YAML lines
+    assert_error_quality(msg, names=["NoSuchForm_e2e", "Catalog.Catalog"], suggests=["get_metadata_details"],
+                         ctx="a missing form names the value, its owner and the listing tool")
+    for fragment in ("src/", "Forms/", "Form.form"):
+        assert fragment not in msg, "the refusal must not name a file (%r): %r" % (fragment, msg)
     assert_no_diff("a rejected call must not touch the project on disk")
 
 
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
-def test_malformed_formpath_errors_with_format_hint():
-    """A malformed FQN that resolveFormFilePath cannot parse: a single-segment path
-    has neither the 2-part 'CommonForm.X' nor the 4-part 'Type.Obj.Forms.Name' shape
-    -> resolveFormFilePath returns null -> "Cannot resolve form path: <v>. Expected
-    format: 'MetadataType.ObjectName.Forms.FormName' or 'CommonForm.FormName'."
-    This is the tool's most actionable error: it names the bad value AND the formats."""
+def test_malformed_fqn_errors_with_format_hint():
+    """A single-segment value has neither the 2-part 'CommonForm.X' nor the 4-part
+    'Type.Obj.Form.Name' shape -> "'<v>' is not a form FQN. Address a form as
+    'Type.Object.Form.FormName' ... or 'CommonForm.Name'". It names the bad value AND the shapes."""
     bad_form = "GarbageFormPath_e2e"
     r = call("get_form_layout_snapshot", {
         "projectName": PROJECT,
-        "formPath": bad_form,
+        "fqn": bad_form,
     })
-    msg = _assert_is_failure(r, "malformed formPath")
+    msg = _assert_is_failure(r, "malformed fqn")
+    msg = _normalized_body(r)  # a long message is folded across YAML lines
     # Names the bad value and points at the two accepted FQN shapes -> actionable.
-    assert_error_quality(msg, names=[bad_form], suggests=["CommonForm.FormName"],
-                         ctx="malformed formPath names value and shows the expected format")
+    assert_error_quality(msg, names=[bad_form, "is not a form FQN"], suggests=["CommonForm.Name"],
+                         ctx="malformed fqn names value and shows the expected format")
     assert_no_diff("a rejected call must not touch the project on disk")
 
 
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
-def test_wrong_type_token_in_formpath_errors_clearly():
-    """A 2-part FQN whose type token is NOT a common form: "Catalog.Catalog" parses
-    as 2 parts but resolveMetadataDir("Catalog")="Catalogs" != "CommonForms" ->
-    resolveFormFilePath returns null -> the same "Cannot resolve form path" error.
-    Confirms the tool does not silently treat a catalog FQN as a form path."""
+def test_wrong_type_token_in_fqn_errors_clearly():
+    """A 2-part FQN whose type token is NOT a common form ("Catalog.Catalog") -> the
+    same "is not a form FQN" error. Confirms the tool does not treat a catalog as a form."""
     bad_form = "Catalog.Catalog"
     r = call("get_form_layout_snapshot", {
         "projectName": PROJECT,
-        "formPath": bad_form,
+        "fqn": bad_form,
     })
     msg = _assert_is_failure(r, "wrong type token (2-part non-CommonForm)")
-    # AUDIT: a 2-part "Catalog.Catalog" is reported with the generic "Cannot resolve
-    # form path" message; it does not explain that a 2-part FQN must use the
-    # 'CommonForm.' token (vs the 4-part 'Catalog.Catalog.Forms.Name' shape for object
-    # forms). It does name the bad value and lists the formats, so it is partially
-    # actionable; the format hint is the recoverable next step.
-    assert_error_quality(msg, names=[bad_form], suggests=["CommonForm.FormName"],
-                         ctx="wrong-type-token formPath names value and shows the expected format")
+    msg = _normalized_body(r)  # a long message is folded across YAML lines
+    assert_error_quality(msg, names=[bad_form], suggests=["CommonForm.Name"],
+                         ctx="wrong-type-token fqn names value and shows the expected format")
     assert_no_diff("a rejected call must not touch the project on disk")
 
 
@@ -434,7 +424,7 @@ def test_show_element_unknown_name_names_the_form_and_lists_its_pages():
     opening the editor needs no image, so nothing excuses a missing not-found here."""
     r = call("get_form_layout_snapshot", {
         "projectName": PROJECT,
-        "formPath": "CommonForm.Form",
+        "fqn": "CommonForm.Form",
         "showElement": "NoSuchElementXyz",
     })
     _assert_is_failure(r, "unknown showElement")
@@ -467,7 +457,7 @@ def test_show_element_on_a_non_default_page_has_bounds_in_java_render_and_is_ref
     mode = native_form_layout_render_mode()
     r = call("get_form_layout_snapshot", {
         "projectName": PROJECT,
-        "formPath": "CommonForm.Form",
+        "fqn": "CommonForm.Form",
         "showElement": "extrapagelabel",
     })
     assert_ok(r, "snapshot with showElement")
@@ -498,4 +488,34 @@ def test_show_element_on_a_non_default_page_has_bounds_in_java_render_and_is_ref
     assert tree_bounds and tree_bounds.groups() == shown.groups(), (
         "shownElement must report the bounds the element tree gives ExtraPageLabel; "
         "shownElement %r, tree %r" % (shown.groups(), tree_bounds.groups() if tree_bounds else None))
+    assert_no_diff("snapshotting a form is read-only; nothing may change on disk")
+
+
+@e2e_test(tool="get_form_layout_snapshot", kind="read")
+def test_the_retired_form_path_is_refused_not_ignored():
+    """Without fqn the call would snapshot whatever editor is active, so the retired formPath is
+    refused as an unknown argument instead of being ignored."""
+    r = call("get_form_layout_snapshot", {"projectName": PROJECT, "formPath": "CommonForm.Form"})
+    _assert_is_failure(r, "the retired formPath")
+    body = _normalized_body(r)
+    assert_error_quality(body, names=["formPath"], suggests=["fqn"],
+                         ctx="the refusal names the retired argument and the parameter to use")
+    assert "elements:" not in body, "a refused call must carry no snapshot:\n%s" % body[:400]
+    assert_no_diff("a rejected call must not touch the project on disk")
+
+
+@e2e_test(tool="get_form_layout_snapshot", kind="read")
+def test_russian_tokens_address_the_same_form_and_the_answer_is_canonical():
+    """Type tokens are bilingual: the Russian common-form token reaches the same form, and a
+    snapshot names it by its canonical English FQN."""
+    r = call("get_form_layout_snapshot", {"projectName": PROJECT, "fqn": "ОбщаяФорма.Form"})
+    body = r.text or ""
+    for marker in _ARG_FAILURE_MARKERS:
+        assert marker not in body, "a Russian token must resolve the form, not fail with %r:\n%s" % (
+            marker, body[:500])
+    if "success: true" in body:
+        assert_contains(body, "fqn: CommonForm.Form", "the answer is the canonical English FQN")
+    else:
+        msg = _assert_is_failure(r, "render-unavailable sentinel")
+        assert any(s in msg for s in _RENDER_UNAVAILABLE_SENTINELS), msg
     assert_no_diff("snapshotting a form is read-only; nothing may change on disk")

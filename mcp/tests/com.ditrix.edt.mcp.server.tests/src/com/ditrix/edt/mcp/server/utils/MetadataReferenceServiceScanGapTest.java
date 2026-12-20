@@ -123,8 +123,8 @@ public class MetadataReferenceServiceScanGapTest
             MetadataReferenceService.incompleteScanNote(FQN, gap()));
         assertTrue(report.startsWith("# References to CommonModule.Calc\n\n"
             + "**Total references found:** 2\n\n" + NOT_READY + "\n\n"));
-        assertTrue(report.contains("CommonModules/A/Module.bsl [Line 1]"));
-        assertTrue(report.contains("CommonModules/B/Module.bsl [Line 2]"));
+        assertTrue(report.contains("CommonModule.A Module [Line 1]"));
+        assertTrue(report.contains("CommonModule.B Module [Line 2]"));
     }
 
     @Test

@@ -71,7 +71,8 @@ public class GetFormScreenshotToolTest
         String schema = new GetFormScreenshotTool().getInputSchema();
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"formPath\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"formPath\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"refresh\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"showElement\"")); //$NON-NLS-1$
         // The refresh contract: a forced re-render either happens or the tool errors; it must
@@ -93,12 +94,59 @@ public class GetFormScreenshotToolTest
     // ==================== Argument validation (no live workbench needed) ====================
 
     @Test
-    public void testFormPathWithoutProjectName()
+    public void testFqnWithoutProjectName()
     {
         Map<String, String> params = new HashMap<>();
+        params.put("fqn", "Catalog.Products.Form.ItemForm"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = text(new GetFormScreenshotTool().execute(params));
+        assertTrue(result, result.contains("projectName is required when fqn is specified")); //$NON-NLS-1$
+    }
+
+    /** The retired path parameter would silently fall back to the active editor; it is refused instead. */
+    @Test
+    public void testTheRetiredFormPathIsRefusedNotIgnored()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("projectName", "P"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("formPath", "Catalog.Products.Forms.ItemForm"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = new GetFormScreenshotTool().execute(params);
-        assertTrue(result.contains("projectName is required when formPath is specified")); //$NON-NLS-1$
+        String result = text(new GetFormScreenshotTool().execute(params));
+        assertTrue(result, result.contains("Unknown argument 'formPath'")); //$NON-NLS-1$
+        assertTrue("the refusal offers the parameter that replaced it: " + result, result.contains("fqn")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testANonFormFqnIsRefusedWithTheShapeInBothLanguages()
+    {
+        for (String bad : new String[] { "Catalog.Products", "Catalog.Products.Attribute.Price", //$NON-NLS-1$ //$NON-NLS-2$
+            "\u0421\u043f\u0440\u0430\u0432\u043e\u0447\u043d\u0438\u043a.\u0422\u043e\u0432\u0430\u0440\u044b" }) // Справочник.Товары
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("projectName", "P"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("fqn", bad); //$NON-NLS-1$
+            String result = text(new GetFormScreenshotTool().execute(params));
+            assertTrue(result, result.contains("'" + bad + "' is not a form FQN")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(result, result.contains("Catalog.Products.Form.ItemForm")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testANestedFormIsRefusedBeforeAnyLookup()
+    {
+        for (String nested : new String[] { "ExternalDataSource.Eds.Table.T.Form.F", //$NON-NLS-1$
+            "\u0412\u043d\u0435\u0448\u043d\u0438\u0439\u0418\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0414\u0430\u043d\u043d\u044b\u0445.Eds.\u0422\u0430\u0431\u043b\u0438\u0446\u0430.T.\u0424\u043e\u0440\u043c\u0430.F" })
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("projectName", "P"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("fqn", nested); //$NON-NLS-1$
+            String result = text(new GetFormScreenshotTool().execute(params));
+            assertTrue(result, result.contains("not supported")); //$NON-NLS-1$
+        }
+    }
+
+    /** One line of the answer: a YAML scalar may be folded and quotes doubled. */
+    private static String text(String result)
+    {
+        return result.replaceAll("\\s+", " ").replace("''", "'"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     // ==================== showElement: a failed restore is never hidden ====================

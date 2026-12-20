@@ -26,7 +26,7 @@ subscriptions and scheduled jobs bound to a module's method), predefined-item us
 
 ## Result categories
 References are grouped by where they were found, e.g.:
-- `BSL Modules` - code references, each with module path and line number.
+- `BSL Modules` - code references, each naming its module (`CommonModule.Calc Module`; `(project P)` for another project) and line numbers.
 - Metadata features - objects that type-reference, contain or bind the object.
 - `Predefined items` - usages of the object's predefined values.
 - `Field references` - field-level usages.

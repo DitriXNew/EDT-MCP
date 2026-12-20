@@ -22,12 +22,14 @@ import org.eclipse.core.runtime.CoreException;
 
 import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.AgentTexts;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.search.SearchScopeArguments;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -136,7 +138,7 @@ public class SearchInCodeTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        JsonSchemaBuilder schema = JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
                 "EDT project name (required)", true) //$NON-NLS-1$
             .stringProperty(KEY_QUERY,
@@ -157,17 +159,16 @@ public class SearchInCodeTool implements IMcpTool
                 "Skip this many matched files in path order (files mode only, default: 0)") //$NON-NLS-1$
             .integerProperty(KEY_CONTEXT_LINES,
                 "Lines of context before/after each match. Default: 2, max: 5") //$NON-NLS-1$
-            .stringProperty("fileMask", //$NON-NLS-1$
-                "Filter by src-relative file path substring, or a glob with * ? ** " //$NON-NLS-1$
-                + "(e.g. 'Documents/SalesOrder', '*SalesOrder*')") //$NON-NLS-1$
             .stringProperty("metadataType", //$NON-NLS-1$
-                "Filter by metadata type (e.g. 'documents', 'catalogs', 'commonModules'); " + //$NON-NLS-1$
-                "more precise than fileMask. See guide for the full list.") //$NON-NLS-1$
+                "Filter by metadata type (e.g. 'documents', 'catalogs', 'commonModules'). " + //$NON-NLS-1$
+                "See guide for the full list."); //$NON-NLS-1$
+        SearchScopeArguments.addModuleTypes(SearchScopeArguments.addObjectScope(schema));
+        return schema
             .integerProperty(KEY_WAIT_SECONDS,
                 "Seconds to wait inline before returning a jobId (0-" + MAX_WAIT_SECONDS //$NON-NLS-1$
                 + ", default " + DEFAULT_WAIT_SECONDS + ")", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$ //$NON-NLS-2$
             .enumProperty("outputMode", //$NON-NLS-1$
-                "Output mode: 'full' (matches with context, default), 'lines' (one 'path:line: text' " //$NON-NLS-1$
+                "Output mode: 'full' (matches with context, default), 'lines' (one 'name:line: text' " //$NON-NLS-1$
                 + "row per match, no context), 'count', or 'files'", //$NON-NLS-1$
                 "full", SearchResultFormatter.MODE_LINES, MODE_COUNT, MODE_FILES) //$NON-NLS-1$
             .build();
@@ -220,7 +221,6 @@ public class SearchInCodeTool implements IMcpTool
         int maxResultsAlias = JsonUtils.extractIntArgument(params, KEY_MAX_RESULTS, configuredMaxResults);
         int maxResults = JsonUtils.extractIntArgument(params, "limit", maxResultsAlias); //$NON-NLS-1$
         int contextLines = JsonUtils.extractIntArgument(params, KEY_CONTEXT_LINES, configuredContextLines);
-        String fileMask = JsonUtils.extractStringArgument(params, "fileMask"); //$NON-NLS-1$
         String metadataType = JsonUtils.extractStringArgument(params, "metadataType"); //$NON-NLS-1$
         String outputMode = JsonUtils.extractStringArgument(params, "outputMode"); //$NON-NLS-1$
 
@@ -298,30 +298,37 @@ public class SearchInCodeTool implements IMcpTool
                 + "chartsOfAccounts, chartsOfCalculationTypes").toJson(); //$NON-NLS-1$
         }
 
-        // Search
-        // full and lines both print detailed matches (lines prints no context, but keeps limit)
-        boolean collectDetails = MODE_FULL.equals(outputMode) || SearchResultFormatter.MODE_LINES.equals(outputMode);
-        ResourceTextSearch search = includeTextTemplates
-            ? ResourceTextSearch.withTextTemplates(pattern, fileMask, metadataFolderPrefix,
-                maxResults, contextLines, collectDetails, path -> templateValidator.test(ctx, path))
-            : new ResourceTextSearch(pattern, ".bsl", fileMask, //$NON-NLS-1$
-                metadataFolderPrefix, maxResults, contextLines, collectDetails);
-
         IResource srcFolder = project.findMember("src"); //$NON-NLS-1$
         if (srcFolder == null)
         {
             return ToolResult.error("src/ folder not found in project " + projectName).toJson(); //$NON-NLS-1$
         }
 
+        SearchScopeArguments scope = SearchScopeArguments.read(params, projectName,
+            JsonArrayArguments.extractArrayArgument(params, SearchScopeArguments.PARAM_MODULE_TYPES));
+        if (scope.errorJson() != null)
+        {
+            return scope.errorJson();
+        }
+
+        // Search
+        // full and lines both print detailed matches (lines prints no context, but keeps limit)
+        boolean collectDetails = MODE_FULL.equals(outputMode) || SearchResultFormatter.MODE_LINES.equals(outputMode);
+        ResourceTextSearch search = includeTextTemplates
+            ? ResourceTextSearch.withTextTemplates(pattern, scope.scope(), metadataFolderPrefix,
+                maxResults, contextLines, collectDetails, path -> templateValidator.test(ctx, path))
+            : new ResourceTextSearch(pattern, ".bsl", scope.scope(), //$NON-NLS-1$
+                metadataFolderPrefix, maxResults, contextLines, collectDetails);
+
         String finalOutputMode = outputMode;
         int finalMaxResults = maxResults;
-        return startOrInline(waitSeconds, () -> runSearch(srcFolder, search, finalOutputMode, query,
+        return startOrInline(waitSeconds, () -> runSearch(srcFolder, search, scope, finalOutputMode, query,
             finalMaxResults, offset));
     }
 
     /** Scans and renders; the one body shared by the inline and the background path. */
-    private static String runSearch(IResource srcFolder, ResourceTextSearch search, String outputMode,
-        String query, int maxResults, int offset)
+    private static String runSearch(IResource srcFolder, ResourceTextSearch search, SearchScopeArguments scope,
+        String outputMode, String query, int maxResults, int offset)
     {
         try
         {
@@ -335,7 +342,7 @@ public class SearchInCodeTool implements IMcpTool
         {
             return ToolResult.error("Failed to search project: " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
-        return SearchResultFormatter.forCode().format(outputMode, query, search, maxResults, offset);
+        return scope.withWarnings(SearchResultFormatter.forCode().format(outputMode, query, search, maxResults, offset));
     }
 
     /**
@@ -406,7 +413,7 @@ public class SearchInCodeTool implements IMcpTool
     private static TimeoutMessages timeoutMessages(long budgetMs)
     {
         String message = "The search ran past its " + formatBudget(budgetMs) //$NON-NLS-1$
-            + " budget and was stopped. Narrow it with fileMask or metadataType."; //$NON-NLS-1$
+            + " budget and was stopped. Narrow it with objects, objectFqns, moduleTypes or metadataType."; //$NON-NLS-1$
         return new TimeoutMessages(message, message);
     }
 

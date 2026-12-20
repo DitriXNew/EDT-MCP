@@ -202,11 +202,9 @@ public class BslModuleKindMappingRatchetTest
         expected.put(semantic + "MethodExtractor.java", List.of("/ManagerModule.bsl", "ObjectModule.bsl", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "RecordSetModule.bsl", "ValueManagerModule.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
         expected.put(semantic + "SemanticUi.java", List.of("Module")); //$NON-NLS-1$ //$NON-NLS-2$
-        expected.put(core + "tools/hierarchy/CallerReport.java", List.of("Module")); //$NON-NLS-1$ //$NON-NLS-2$
         expected.put(core + "tools/impl/GetMetadataObjectsTool.java", List.of("ManagerModule", "ManagerModule", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "ObjectModule", "ObjectModule", "commandModule", "managerModule", "objectModule", "recordSetModule", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
             "valueManagerModule")); //$NON-NLS-1$
-        expected.put(core + "tools/impl/GoToDefinitionTool.java", List.of("/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
         // The moduleType values of its objectName input; they go with that input.
         expected.put(core + "tools/impl/WriteModuleSourceTool.java", List.of("CommandModule", "ManagerModule", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "Module", "ObjectModule", "RecordSetModule")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

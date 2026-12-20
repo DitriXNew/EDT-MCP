@@ -34,7 +34,7 @@ import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
  * <p>
  * Covers tool metadata, the input schema, and the argument-validation branches
  * that return before any live EDT access. {@code execute()} validates
- * projectName, modulePath, the direction value and (for callers/callees) methodName
+ * projectName, fqn, the direction value and (for callers/callees) methodName
  * before the first {@code PlatformUI.getWorkbench()} call, so those returns are
  * reachable headlessly. Project/module resolution and the reference-finder walk need
  * a live workbench and are covered by the E2E suite.
@@ -64,12 +64,12 @@ public class GetMethodCallHierarchyToolTest
             });
             for (String direction : java.util.List.of("callers", "callees", "outgoing"))
             {
-                assertMissingMethodError(fixture.call(tool, Map.of("modulePath", "CommonModules/Calc/Module.bsl",
+                assertMissingMethodError(fixture.call(tool, Map.of("fqn", "CommonModule.EnglishName",
                     "methodName", "Missing", "direction", direction)));
             }
             assertMissingMethodError(fixture.call(tool, missingMethodRequest("3")));
             assertEquals("Each refusal loads the root once", 4, loads[0]);
-            assertEquals("Each request owns one BM read and scans no candidates", 4, fixture.reads);
+            assertEquals("Each request owns its address read plus one BM read and scans no candidates", 8, fixture.reads);
             assertEquals("Every read boundary must be released", 0, fixture.depth);
         }
     }
@@ -80,7 +80,7 @@ public class GetMethodCallHierarchyToolTest
         assertFalse(error.get("success").getAsBoolean());
         String message = error.get("error").getAsString();
         assertTrue(message, message.contains("Missing"));
-        assertTrue(message, message.contains("CommonModules/Calc/Module.bsl"));
+        assertTrue(message, message.contains("CommonModule.EnglishName Module"));
         assertTrue(message, message.contains("Available methods"));
         assertTrue(message, message.contains("- AvailableSibling"));
         assertFalse("message must not contain nested error JSON", message.startsWith("{"));
@@ -145,7 +145,9 @@ public class GetMethodCallHierarchyToolTest
         String schema = new GetMethodCallHierarchyTool().getInputSchema();
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"modulePath\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"moduleType\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"modulePath\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"methodName\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"direction\"")); //$NON-NLS-1$
     }
@@ -164,14 +166,14 @@ public class GetMethodCallHierarchyToolTest
     public void testSchemaNoLongerRequiresMethodName()
     {
         // methodName was dropped from required[] (it is optional in outgoing mode).
-        // The required[] list still holds projectName + modulePath, so assert methodName
+        // The required[] list still holds projectName + fqn, so assert methodName
         // is absent from that JSON array specifically (not from the whole schema, where
         // it still appears as a declared-but-optional property).
         String schema = new GetMethodCallHierarchyTool().getInputSchema();
         String required = extractRequiredArray(schema);
         assertNotNull("schema has a required[] array", required); //$NON-NLS-1$
         assertTrue("projectName still required", required.contains("projectName")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("modulePath still required", required.contains("modulePath")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("fqn still required", required.contains("fqn")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("methodName is no longer required", required.contains("methodName")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -186,12 +188,33 @@ public class GetMethodCallHierarchyToolTest
     }
 
     @Test
-    public void testMissingModulePath()
+    public void testMissingFqn()
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetMethodCallHierarchyTool().execute(params);
-        assertTrue(result.contains("modulePath is required")); //$NON-NLS-1$
+        assertTrue(result.contains("fqn is required")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testRetiredModulePathIsRefusedWithTheAddressAdvice()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("methodName", "Bar"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new GetMethodCallHierarchyTool().execute(params);
+        assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+        assertTrue(result, result.contains("modulePath")); //$NON-NLS-1$
+        assertTrue(result, result.contains("moduleType")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testCallerRowsNameTheModuleByItsAddress()
+    {
+        assertEquals("CommonModule.Calc Module", CallerReport.moduleAnswer("CommonModules/Calc/Module.bsl").label()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Document.\u0417\u0430\u043a\u0430\u0437 ManagerModule", //$NON-NLS-1$
+            CallerReport.moduleAnswer("Documents/\u0417\u0430\u043a\u0430\u0437/ManagerModule.bsl").label()); //$NON-NLS-1$
     }
 
     @Test
@@ -200,7 +223,7 @@ public class GetMethodCallHierarchyToolTest
         // With the default direction (callers) a missing methodName is still an error.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetMethodCallHierarchyTool().execute(params);
         assertTrue(result.contains("methodName is required")); //$NON-NLS-1$
     }
@@ -211,7 +234,7 @@ public class GetMethodCallHierarchyToolTest
         // direction=callees + blank methodName -> the callers/callees methodName guard.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("methodName", ""); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("direction", "callees"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetMethodCallHierarchyTool().execute(params);
@@ -226,7 +249,7 @@ public class GetMethodCallHierarchyToolTest
         // workbench here) - that is fine; we only assert it is not the methodName guard.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("direction", "outgoing"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = runWithoutLiveModel(() -> new GetMethodCallHierarchyTool().execute(params));
         // Whatever comes back (an error from the live-model path, or null), it must not
@@ -243,7 +266,7 @@ public class GetMethodCallHierarchyToolTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("methodName", "DoWork"); //$NON-NLS-1$ //$NON-NLS-2$
         // A non-empty direction that is none of the accepted values is rejected before any
         // workbench access (an empty/missing direction defaults to callers).
@@ -532,7 +555,7 @@ public class GetMethodCallHierarchyToolTest
         // never resolves them to a defining module, so recursing it would invent a graph.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("methodName", "DoWork"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("direction", "callees"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("depth", "3"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -547,7 +570,7 @@ public class GetMethodCallHierarchyToolTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("direction", "outgoing"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("depth", "2"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetMethodCallHierarchyTool().execute(params);
@@ -561,7 +584,7 @@ public class GetMethodCallHierarchyToolTest
         // it would refuse a request that is identical to omitting the parameter.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("methodName", "DoWork"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("direction", "callees"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("depth", "0"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -580,7 +603,7 @@ public class GetMethodCallHierarchyToolTest
         // the live-model path rather than come back as an argument error.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("methodName", "DoWork"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("depth", "99"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = runWithoutLiveModel(() -> new GetMethodCallHierarchyTool().execute(params));
@@ -1009,7 +1032,7 @@ public class GetMethodCallHierarchyToolTest
         {
             Map<String, String> params = new HashMap<>();
             params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
             params.put("methodName", "Bar"); //$NON-NLS-1$ //$NON-NLS-2$
             params.put("direction", args[0]); //$NON-NLS-1$
             params.put("depth", args[1]); //$NON-NLS-1$
@@ -1031,7 +1054,7 @@ public class GetMethodCallHierarchyToolTest
     private static final String MARKER = "\u041c\u0430\u0440\u043a\u0435\u0440"; //$NON-NLS-1$
 
     /**
-     * Asks for the callers of {@code CommonModules/EnglishName/Module.bsl :: Marker} with limit 1. The
+     * Asks for the callers of {@code CommonModule.EnglishName :: Marker} with limit 1. The
      * walk meets the root module, then two modules with two calls each.
      *
      * @param exactTotal the value of the parameter
@@ -1089,7 +1112,7 @@ public class GetMethodCallHierarchyToolTest
             var tool = new GetMethodCallHierarchyTool((project, path) -> root,
                 new com.ditrix.edt.mcp.server.utils.BslCallTargetResolver((access, expired) -> java.util.List.of()));
             armed[0] = true;
-            Map<String, String> request = Map.of("modulePath", "CommonModules/EnglishName/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+            Map<String, String> request = Map.of("fqn", "CommonModule.EnglishName", //$NON-NLS-1$ //$NON-NLS-2$
                 "methodName", MARKER, "limit", "1", "exactTotal", exactTotal); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             if (windowed == null)
             {
@@ -1159,7 +1182,7 @@ public class GetMethodCallHierarchyToolTest
             var tool = new GetMethodCallHierarchyTool((project, path) -> module);
             for (String direction : new String[] { "outgoing", "callees" }) //$NON-NLS-1$ //$NON-NLS-2$
             {
-                String result = fixture.callWindowed(tool, Map.of("modulePath", "CommonModules/EnglishName/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+                String result = fixture.callWindowed(tool, Map.of("fqn", "CommonModule.EnglishName", //$NON-NLS-1$ //$NON-NLS-2$
                     "methodName", MARKER, "direction", direction)); //$NON-NLS-1$ //$NON-NLS-2$
                 assertFalse(result, result.contains("\"success\":false")); //$NON-NLS-1$
                 fixture.assertWindowedReadsStayedOnCaller(false);
@@ -1241,7 +1264,7 @@ public class GetMethodCallHierarchyToolTest
         try (HeadlessReadFixture fixture = new HeadlessReadFixture())
         {
             String result = new GetMethodCallHierarchyTool().execute(Map.of("projectName", "NoSuchProject_zz",
-                "modulePath", "CommonModules/X/Module.bsl", "direction", "outgoing"));
+                "fqn", "CommonModule.X", "direction", "outgoing"));
             assertTrue(result, result.contains("Project not found: NoSuchProject_zz"));
             assertTrue(result, result.contains("\"success\":false"));
         }
@@ -1268,7 +1291,7 @@ public class GetMethodCallHierarchyToolTest
 
     private static Map<String, String> missingMethodRequest(String depth)
     {
-        return Map.of("modulePath", "CommonModules/Calc/Module.bsl", "direction", "callers",
+        return Map.of("fqn", "CommonModule.EnglishName", "direction", "callers",
             "methodName", "Missing", "depth", depth);
     }
 

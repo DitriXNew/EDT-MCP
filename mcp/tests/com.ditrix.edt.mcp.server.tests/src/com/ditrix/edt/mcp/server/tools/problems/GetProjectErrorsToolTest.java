@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.problems;
 
+import com.ditrix.edt.mcp.server.utils.ObjectScopeFilter;
 import com.ditrix.edt.mcp.server.tools.impl.GetProjectErrorsTool;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
 
@@ -872,28 +873,28 @@ public class GetProjectErrorsToolTest
             exact.toString().contains("objectFqns filter: Catalog.Products")); //$NON-NLS-1$
     }
 
-    // ========== modulePaths: exact (normalised) module filter ==========
+    // ========== modules: resolved to exact (normalised) module keys ==========
 
     @Test
-    public void testSchemaDeclaresModulePaths()
+    public void testSchemaDeclaresModulesThroughTheSharedSchema()
     {
         JsonObject props = JsonParser.parseString(new GetProjectErrorsTool().getInputSchema())
             .getAsJsonObject().getAsJsonObject("properties"); //$NON-NLS-1$
-        JsonObject modulePaths = props.getAsJsonObject("modulePaths"); //$NON-NLS-1$
-        assertNotNull("modulePaths must be declared", modulePaths); //$NON-NLS-1$
-        assertEquals("array", modulePaths.get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonObject modules = props.getAsJsonObject("modules"); //$NON-NLS-1$
+        assertNotNull("modules must be declared", modules); //$NON-NLS-1$
+        assertEquals("array", modules.get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(props.has("modulePaths")); //$NON-NLS-1$
     }
 
     @Test
-    public void testModulePathsProseSurvivesCompaction()
+    public void testModulesProseSurvivesCompaction()
     {
-        // The value shape (a src-relative path, as in the Module path column) is the one fact the
-        // array schema cannot state, so it must reach tools/list.
+        // When moduleType may be left out is the one fact the item schema cannot state.
         JsonObject wire = com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor.compact(GetProjectErrorsTool.NAME,
             JsonParser.parseString(new GetProjectErrorsTool().getInputSchema())).getAsJsonObject()
-            .getAsJsonObject("properties").getAsJsonObject("modulePaths"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNotNull("modulePaths must keep its description on the wire", wire.get("description")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(wire.get("description").getAsString().contains("CommonModules/")); //$NON-NLS-1$ //$NON-NLS-2$
+            .getAsJsonObject("properties").getAsJsonObject("modules"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull("modules must keep its description on the wire", wire.get("description")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(wire.get("description").getAsString().contains("omit moduleType")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -940,69 +941,18 @@ public class GetProjectErrorsToolTest
     }
 
     @Test
-    public void testNoErrorsBannerEchoesModulePaths()
+    public void testNoErrorsBannerEchoesModulesByPair()
     {
         StringBuilder md = new StringBuilder();
         ProblemTable.appendNoErrorsSection(md, "P", null, null, ProblemFields.PARAM_OBJECTS, //$NON-NLS-1$
-            Arrays.asList(MODULE_A, MODULE_B));
-        assertTrue(md.toString(), md.toString().contains("Module paths filter: " + MODULE_A + ", " + MODULE_B)); //$NON-NLS-1$ //$NON-NLS-2$
+            Arrays.asList("CommonModule.A Module", "Catalog.B ObjectModule")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(md.toString(), md.toString().contains("modules filter: CommonModule.A Module, Catalog.B ObjectModule")); //$NON-NLS-1$
+        assertFalse(md.toString(), md.toString().contains(".bsl")); //$NON-NLS-1$
 
         StringBuilder none = new StringBuilder();
         ProblemTable.appendNoErrorsSection(none, "P", null, null, ProblemFields.PARAM_OBJECTS, //$NON-NLS-1$
             Collections.<String> emptyList());
-        assertFalse(none.toString(), none.toString().contains("Module paths")); //$NON-NLS-1$
-    }
-
-    @Test
-    public void testModulePathsEntryThatNormalisesToNothingIsRefusedNotDropped()
-    {
-        // "src/" and "/" name no module; dropping them silently turned the call into "no filter" (every
-        // module). The refusal names the value and the expected form. Validation runs before any
-        // project/BM access, so this is headless-safe.
-        for (String entry : Arrays.asList("src/", "/", "\\", "src\\")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        {
-            JsonArray array = new JsonArray();
-            array.add(entry);
-            Map<String, String> params = new HashMap<>();
-            params.put(ProblemFields.PARAM_MODULE_PATHS, array.toString());
-            String error = refusalOf(new GetProjectErrorsTool().execute(params));
-            assertTrue(entry + " must be named: " + error, error.contains("'" + entry + "'")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            assertTrue("the expected form is named: " + error, //$NON-NLS-1$
-                error.contains("CommonModules/X/Module.bsl")); //$NON-NLS-1$
-        }
-    }
-
-    @Test
-    public void testModulePathsRefusalNamesOnlyTheUnusableEntry()
-    {
-        Map<String, String> params = new HashMap<>();
-        params.put(ProblemFields.PARAM_MODULE_PATHS, "[\"" + MODULE_A + "\", \"src/\"]"); //$NON-NLS-1$ //$NON-NLS-2$
-        String error = refusalOf(new GetProjectErrorsTool().execute(params));
-        assertTrue(error, error.contains("'src/'")); //$NON-NLS-1$
-        assertFalse("a usable entry is not reported: " + error, error.contains("'" + MODULE_A + "'")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-    }
-
-    @Test
-    public void testBlankModulePathsEntriesStayIgnored()
-    {
-        // Blank entries and an empty array keep their meaning: ignored / no module filter.
-        Map<String, String> blank = new HashMap<>();
-        blank.put(ProblemFields.PARAM_MODULE_PATHS, "[\"\", \"  \"]"); //$NON-NLS-1$
-        assertTrue(GetProjectErrorsTool.modulePathsOf(blank).isEmpty());
-        assertNull(com.ditrix.edt.mcp.server.utils.MarkerRows.unusableModulePathsError(
-            com.ditrix.edt.mcp.server.protocol.JsonArrayArguments.extractArrayArgument(blank,
-                ProblemFields.PARAM_MODULE_PATHS)));
-        Map<String, String> empty = new HashMap<>();
-        empty.put(ProblemFields.PARAM_MODULE_PATHS, "[]"); //$NON-NLS-1$
-        assertTrue(GetProjectErrorsTool.modulePathsOf(empty).isEmpty());
-    }
-
-    /** The error text of a refusal; fails when the result is not a refusal. */
-    private static String refusalOf(String result)
-    {
-        JsonObject json = JsonParser.parseString(result).getAsJsonObject();
-        assertFalse("expected a refusal: " + result, json.get("success").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
-        return json.get("error").getAsString(); //$NON-NLS-1$
+        assertFalse(none.toString(), none.toString().contains("modules filter")); //$NON-NLS-1$
     }
 
     private static final String MODULE_A = "CommonModules/A/Module.bsl"; //$NON-NLS-1$
@@ -1239,6 +1189,7 @@ public class GetProjectErrorsToolTest
         ErrorInfo first = new ErrorInfo();
         first.project = "First";
         first.modulePath = "CommonModules/Probe/Module.bsl";
+        com.ditrix.edt.mcp.server.utils.MarkerRows.nameResource("src/" + first.modulePath, first);
         first.line = 2;
         first.offset = 18;
         first.length = 0;
@@ -1257,7 +1208,9 @@ public class GetProjectErrorsToolTest
         assertEquals(3, payload.get("problemsFound").getAsInt());
         JsonObject row = rows.get(0).getAsJsonObject();
         assertEquals("First", row.get("project").getAsString());
-        assertEquals(first.modulePath, row.get("modulePath").getAsString());
+        assertEquals("CommonModule.Probe", row.get("fqn").getAsString());
+        assertEquals("Module", row.get("moduleType").getAsString());
+        assertFalse("the internal path never reaches the answer", row.has("modulePath"));
         assertEquals(2, row.get("line").getAsInt());
         assertEquals(18, row.get("offset").getAsInt());
         assertEquals(0, row.get("length").getAsInt());
@@ -1282,6 +1235,7 @@ public class GetProjectErrorsToolTest
         row.message = "pipe|and\nnewline";
         row.objectPresentation = "CommonModule.Probe";
         row.modulePath = "CommonModules/Probe/Module.bsl";
+        com.ditrix.edt.mcp.server.utils.MarkerRows.nameResource("src/" + row.modulePath, row);
         row.line = 3;
         row.offset = 27;
         row.length = 0;
@@ -1292,16 +1246,18 @@ public class GetProjectErrorsToolTest
         String detailed = AddressProblemReport.assembleAddressReport(rows, "P", null,
             resolution.resolved, 2, true, resolution, new int[] {1}, new int[] {1});
         assertTrue(detailed.contains("| Offset | Length |"));
+        assertTrue(detailed, detailed.contains("| CommonModule.Probe | CommonModule.Probe | Module | 3 | 27 | 0 |"));
+        assertFalse(detailed, detailed.contains("CommonModules/Probe"));
         assertTrue(detailed.contains("| 3 | 27 | 0 | `SU23` |"));
         assertTrue(detailed.contains("pipe\\|and newline"));
         // The page states the total (#917) instead of the old "limit reached" notice, which had none.
         assertTrue(detailed.contains("**Found:** 2\n")); //$NON-NLS-1$
         assertTrue(detailed.contains("1 marker(s) could not be resolved"));
         assertTrue(detailed.contains("1 marker(s) were excluded from the object filter"));
-        assertTrue(detailed.contains("|  |  |  |  |  |  | `` |  | false |"));
+        assertTrue(detailed.contains("|  |  |  |  |  |  |  | `` |  | false |"));
         String concise = AddressProblemReport.assembleAddressReport(Collections.singletonList(row),
             "P", null, resolution.resolved, 100, false, resolution, new int[] {0}, new int[] {0});
-        assertTrue(concise.contains("| Description | Location | Module path | Line | Check code | Fix registered |"));
+        assertTrue(concise.contains("| Description | Location | fqn | moduleType | Line | Check code | Fix registered |"));
         assertFalse(concise.contains("Offset"));
         assertFalse(concise.contains("Length"));
         assertTrue(concise.contains("| 3 | `SU23` |"));
@@ -1330,8 +1286,8 @@ public class GetProjectErrorsToolTest
         // The guide body no longer repeats the tool-name H1 (GuideRenderer emits the
         // "# get_project_errors" title itself), so assert the migrated DETAIL instead.
         // Detail moved out of the description: the structural locator columns.
-        assertTrue("guide should document the Module path locator", //$NON-NLS-1$
-            guide.contains("Module path")); //$NON-NLS-1$
+        assertTrue("guide should document the fqn + moduleType locator", //$NON-NLS-1$
+            guide.contains("`fqn` + `moduleType` + `Line`")); //$NON-NLS-1$
         // Detail moved out of the schema: the checkId short-UID vs symbolic-id nuance.
         assertTrue("guide should explain the short UID / symbolic check id", //$NON-NLS-1$
             guide.contains("ql-temp-table-index") && guide.contains("SU23")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2540,9 +2496,9 @@ public class GetProjectErrorsToolTest
         // Entered through the SEAM the caller really crosses, so this pins the WIRING and not just
         // the catalogue: reading the variants straight out of MetadataTypeUtils would stay green
         // with exactScope ignored at the call site, which is exactly where the bug lived.
-        Set<String> exact = ProjectProblems.scanFilterVariants(
+        Set<String> exact = ObjectScopeFilter.variants(
             Collections.singletonList(address), true);
-        Set<String> loose = ProjectProblems.scanFilterVariants(
+        Set<String> loose = ObjectScopeFilter.variants(
             Collections.singletonList(address), false);
 
         assertTrue("the address itself must scope the scan", //$NON-NLS-1$
@@ -2557,10 +2513,10 @@ public class GetProjectErrorsToolTest
         // And the scan really is scoped that narrowly: the sibling package's marker is excluded.
         int[] filteredOut = {0};
         assertTrue("a sibling package's marker must NOT pass an exact scope", //$NON-NLS-1$
-            ProblemMarkers.excludedByObjectsFilter(exact, true,
+            ObjectScopeFilter.excludes(exact, true,
                 "XDTOPackage." + ruPackage + ".Package", filteredOut, true)); //$NON-NLS-1$
         assertFalse("...while the package's own marker still does", //$NON-NLS-1$
-            ProblemMarkers.excludedByObjectsFilter(exact, true,
+            ObjectScopeFilter.excludes(exact, true,
                 "XDTOPackage.Package.Package", filteredOut, true)); //$NON-NLS-1$
     }
 

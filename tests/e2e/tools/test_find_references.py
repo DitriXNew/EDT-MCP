@@ -29,7 +29,7 @@ Output shape (verified live against the committed TestConfiguration fixture):
   - <metadata path> [ - <feature>]      (one per metadata reference, sorted)
   ...
   ### BSL Modules                       (only when BSL refs exist)
-  - <module path> [Line X; Line Y]
+  - <fqn> <moduleType>[ (project P)] [Line X; Line Y]
 
 Fixture truth (committed; values confirmed by calling the live tool):
   - Catalog.Catalog -> 9 references, including the Configuration containment
@@ -37,7 +37,7 @@ Fixture truth (committed; values confirmed by calling the live tool):
     'Catalog.Catalog.Form.ItemForm.Form - Items.Code.Data path - Type: types'.
   - CommonModule.Calc -> 3 references, including its Configuration containment
     and the pre-existing extension usage, rendered project-qualified as
-    'TestConfiguration.tests/CommonModules/tests_SampleTests/Module.bsl'.
+    'CommonModule.tests_SampleTests Module (project TestConfiguration.tests)'.
   - CommonModule.OK -> 2 references (same Configuration containment shape).
   - Subsystem.Subsystem -> 1 reference: 'Configuration - Subsystems - subsystems'.
   Measured: extension BSL usages of an adopted copy are surfaced against the base object;
@@ -161,11 +161,12 @@ def test_common_module_references_configuration_containment():
     # It is the sole regression proof that searching the BASE Calc surfaces BSL references
     # resolved to the extension's ADOPTED Calc copy.
     # The row is qualified with its owning PROJECT because an adopted copy keeps the base module's
-    # relative path: without that prefix a base row and an extension row sharing a line collapse
+    # relative path: without that qualifier a base row and an extension row sharing a line collapse
     # into one (relative path plus line is the whole deduplication key).
-    assert_contains(r.text, "TestConfiguration.tests/CommonModules/tests_SampleTests/Module.bsl",
+    assert_contains(r.text, "- " + "CommonModule.tests_SampleTests Module (project TestConfiguration.tests)" + " [Line ",
                     "the extension BSL usage of the adopted Calc module must be listed, "
                     "qualified with the extension project it lives in")
+    assert_not_contains(r.text, ".bsl", "a BSL row names the module address, never a file path")
     assert_no_diff("a read tool must not touch the project on disk")
 
 
@@ -445,13 +446,13 @@ def test_limit_stops_in_the_bsl_step_before_the_extension_usage():
     assert_ok(stopped, "find_references CommonModule.Calc limit=2")
     assert_contains(stopped.text, "**References shown:** 2 (", "limit=2 shows the two metadata references")
     assert_contains(stopped.text, STOPPED_AT % (2, 2), "the extension usage proves that more exist")
-    assert_not_contains(stopped.text, "TestConfiguration.tests/CommonModules/tests_SampleTests/Module.bsl",
+    assert_not_contains(stopped.text, "CommonModule.tests_SampleTests",
                         "the reference past the limit is not shown")
 
     complete = call("find_references", {"projectName": PROJECT, "objectFqn": "CommonModule.Calc", "limit": 3})
     assert_ok(complete, "find_references CommonModule.Calc limit=3")
     assert_contains(complete.text, "**Total references found:** 3", "limit=3 is the whole set")
-    assert_contains(complete.text, "TestConfiguration.tests/CommonModules/tests_SampleTests/Module.bsl",
+    assert_contains(complete.text, "CommonModule.tests_SampleTests Module (project TestConfiguration.tests)",
                     "the extension BSL usage is found within the limit")
     assert_no_diff("a read tool must not touch the project on disk")
 
@@ -474,8 +475,8 @@ def test_limit_bounds_a_search_on_the_extension_project_with_a_russian_type_toke
                                         "objectFqn": "ОбщийМодуль.tests_MathHelper"})
     assert_ok(complete, "find_references on the extension project with the default limit")
     assert_contains(complete.text, "**Total references found:** 3", "the extension module has 3 references")
-    assert_contains(complete.text, "CommonModules/tests_SampleTests/Module.bsl",
-                    "the BSL call in tests_SampleTests is listed")
+    assert_contains(complete.text, "- CommonModule.tests_SampleTests Module [Line ",
+                    "the BSL call in tests_SampleTests is listed; its own project is not named")
     assert_not_contains(complete.text, "**Search stopped early:**", "the default limit leaves it complete")
     assert_no_diff("a read tool must not touch the project on disk")
 
@@ -538,7 +539,7 @@ def test_scan_of_a_scope_without_extensions_right_after_clean_is_complete_or_say
     settled = call("find_references", {"projectName": TESTS_PROJECT, "objectFqn": fqn})
     assert_ok(settled, "reference scan after the extension settled")
     assert_contains(settled.text, "**Total references found:** 3", "the settled extension scan is complete")
-    assert_contains(settled.text, "CommonModules/tests_SampleTests/Module.bsl", "the BSL caller is listed")
+    assert_contains(settled.text, "- CommonModule.tests_SampleTests Module [Line ", "the BSL caller is listed")
     assert_not_contains(settled.text, "**Scan incomplete:**", "a ready scope has no incomplete-scan note")
     assert_no_diff("clean and reference scans must preserve the base fixture")
 
@@ -560,7 +561,7 @@ def test_scheduled_job_method_name_is_a_reference_to_its_common_module():
     assert_contains(r.text, "**Total references found:** 4", "Calc's 3 references plus the job")
     assert_contains(r.text, "- ScheduledJob." + bound_job + " - Method name\n",
                     "the bound job is a metadata reference to the module")
-    assert_contains(r.text, "TestConfiguration.tests/CommonModules/tests_SampleTests/Module.bsl",
+    assert_contains(r.text, "CommonModule.tests_SampleTests Module (project TestConfiguration.tests)",
                     "the existing BSL reference is unchanged")
     assert_not_contains(r.text, idle_job, "a job with no method name references nothing")
 
@@ -588,21 +589,25 @@ def test_adopted_object_from_the_extension_lists_base_callers_and_names_the_copy
                                            "source": "Procedure Use() Export\n\tCalc.Add(1, 2);\nEndProcedure\n"}),
               "write the base caller")
     wait_for_named_projects_ready({PROJECT, TESTS_PROJECT, EXT_OBJECTS_PROJECT}, ctx="#1373 base caller")
-    base_row = PROJECT + "/" + path + " [Line 2]"
+    own_row = "CommonModule." + user + " Module [Line 2]"
+    base_row = "CommonModule." + user + " Module (project " + PROJECT + ") [Line 2]"
     ext = _references_until(TESTS_PROJECT, "CommonModule.Calc", base_row)
-    assert_contains(ext.text, "- " + base_row + "\n", "the base caller is listed, prefixed with its project")
-    assert_contains(ext.text, "- CommonModules/tests_SampleTests/Module.bsl [Line 68]\n",
-                    "the extension's own caller stays unprefixed")
+    assert_contains(ext.text, "- " + base_row + "\n", "the base caller is listed, marked with its project")
+    assert_contains(ext.text, "- CommonModule.tests_SampleTests Module [Line 68]\n",
+                    "the extension's own caller carries no project")
+    assert_contains(ext.text, "rows marked (project " + PROJECT + ") are callers in the base",
+                    "the adoption note explains the project marker")
     assert_contains(ext.text, "**Adopted object:** CommonModule.Calc in " + TESTS_PROJECT
                     + " is an adopted copy of the object in base project " + PROJECT + ".",
                     "the extension answer names the adopted copy and the base")
     assert_contains(ext.text, "- Configuration - Common modules - commonModules",
                     "the extension's own metadata references are kept")
 
-    base = _references_until(PROJECT, "CommonModule.Calc", "- " + path + " [Line 2]")
-    assert_contains(base.text, "- " + path + " [Line 2]\n", "from the base the caller is unprefixed")
-    assert_contains(base.text, "- " + TESTS_PROJECT + "/CommonModules/tests_SampleTests/Module.bsl [Line 68]\n",
+    base = _references_until(PROJECT, "CommonModule.Calc", "- " + own_row)
+    assert_contains(base.text, "- " + own_row + "\n", "from the base the caller carries no project")
+    assert_contains(base.text, "- CommonModule.tests_SampleTests Module (project " + TESTS_PROJECT + ") [Line 68]\n",
                     "from the base the extension caller carries its project")
+    assert_not_contains(base.text, ".bsl", "BSL rows name module addresses, never file paths")
     assert_contains(base.text, "**Adopted copies:** CommonModule.Calc is adopted by " + TESTS_PROJECT + ";",
                     "the base answer names the adopting extension")
     assert_not_contains(base.text, "**Adopted object:**", "the base object is not an adopted copy")

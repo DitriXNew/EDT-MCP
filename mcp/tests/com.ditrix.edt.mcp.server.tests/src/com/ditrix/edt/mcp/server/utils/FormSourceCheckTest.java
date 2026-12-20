@@ -31,6 +31,12 @@ public class FormSourceCheckTest
 {
     private static final String FILE = "src/Catalogs/Goods/Forms/ItemForm/Form.form"; //$NON-NLS-1$
 
+    private static final String LABEL = FormSourceCheck.contentLabel("Catalog.Goods.Form.ItemForm"); //$NON-NLS-1$
+
+    /** The file spellings the check replaces: the URI, the absolute and the project-relative path. */
+    private static final FormSourceCheck.Scrub SCRUB = new FormSourceCheck.Scrub(LABEL, List.of(
+        "platform:/resource/Proj/" + FILE, "C:\\ws\\Proj\\" + FILE.replace('/', '\\'), FILE)); //$NON-NLS-1$ //$NON-NLS-2$
+
     /** An extended tooltip's ext-info inside a named item, as the parser holds it when the value fails. */
     private static LabelDecorationExtInfo tooltipExtInfo()
     {
@@ -52,11 +58,11 @@ public class FormSourceCheckTest
     @Test
     public void testAnUnknownEnumLiteralNamesTheValueTheFeatureTheAllowedLiteralsAndTheDefault()
     {
-        FormSourceCheck.Problem problem = FormSourceCheck.problemOf(invalidLiteral("Leftmost", 21, 9), true, FILE); //$NON-NLS-1$
+        FormSourceCheck.Problem problem = FormSourceCheck.problemOf(invalidLiteral("Leftmost", 21, 9), true, SCRUB); //$NON-NLS-1$
 
         assertEquals(FormSourceCheck.Kind.INVALID_VALUE, problem.kind());
-        assertEquals("the location is taken from the wrapped parser exception", //$NON-NLS-1$
-            FILE + ":21:9", problem.location()); //$NON-NLS-1$
+        assertEquals("the location is taken from the wrapped parser exception and names the content", //$NON-NLS-1$
+            "Catalog.Goods.Form.ItemForm.Form:21:9", problem.location()); //$NON-NLS-1$
         String message = problem.message();
         assertTrue(message, message.startsWith("'Leftmost' is not a valid horizontalAlign of LabelDecorationExtInfo")); //$NON-NLS-1$
         assertTrue("the nearest named container identifies the item: " + message, //$NON-NLS-1$
@@ -75,10 +81,10 @@ public class FormSourceCheckTest
         XmlException unknown = new XmlException(new FeatureNotFoundException("childrenAlignment", //$NON-NLS-1$
             tooltipExtInfo(), FILE, 30, 5));
 
-        FormSourceCheck.Problem problem = FormSourceCheck.problemOf(unknown, true, FILE);
+        FormSourceCheck.Problem problem = FormSourceCheck.problemOf(unknown, true, SCRUB);
 
         assertEquals(FormSourceCheck.Kind.UNREADABLE, problem.kind());
-        assertEquals(FILE + ":30:5", problem.location()); //$NON-NLS-1$
+        assertEquals(LABEL + ":30:5", problem.location()); //$NON-NLS-1$
         assertTrue(problem.message(), problem.message().contains("childrenAlignment")); //$NON-NLS-1$
         assertTrue(problem.message(), problem.message().contains("not in the model")); //$NON-NLS-1$
         assertFalse("no doubled period between the parser's text and ours: " + problem.message(), //$NON-NLS-1$
@@ -88,7 +94,7 @@ public class FormSourceCheckTest
     @Test
     public void testAWarningStaysAWarningEvenForARejectedValue()
     {
-        FormSourceCheck.Problem problem = FormSourceCheck.problemOf(invalidLiteral("Leftmost", 3, 1), false, FILE); //$NON-NLS-1$
+        FormSourceCheck.Problem problem = FormSourceCheck.problemOf(invalidLiteral("Leftmost", 3, 1), false, SCRUB); //$NON-NLS-1$
 
         assertEquals(FormSourceCheck.Kind.WARNING, problem.kind());
     }
@@ -96,39 +102,56 @@ public class FormSourceCheckTest
     @Test
     public void testADiagnosticWithoutALineIsLocatedByTheFileAlone()
     {
-        FormSourceCheck.Problem problem = FormSourceCheck.problemOf(invalidLiteral("Leftmost", 0, 0), true, FILE); //$NON-NLS-1$
+        FormSourceCheck.Problem problem = FormSourceCheck.problemOf(invalidLiteral("Leftmost", 0, 0), true, SCRUB); //$NON-NLS-1$
 
-        assertEquals(FILE, problem.location());
+        assertEquals(LABEL, problem.location());
+    }
+
+    /** A parser message that quotes its resource names the form content, never the file. */
+    @Test
+    public void testAParserMessageQuotingTheFileNamesTheContentInstead()
+    {
+        XmlException quoting = new XmlException(new FeatureNotFoundException("childrenAlignment (" //$NON-NLS-1$
+            + "platform:/resource/Proj/" + FILE + ", 30, 5)", tooltipExtInfo(), FILE, 30, 5)); //$NON-NLS-1$ //$NON-NLS-2$
+
+        FormSourceCheck.Problem problem = FormSourceCheck.problemOf(quoting, true, SCRUB);
+
+        assertFalse(problem.message(), problem.message().contains("Form.form")); //$NON-NLS-1$
+        assertFalse(problem.message(), problem.message().contains("src/")); //$NON-NLS-1$
+        assertTrue(problem.message(), problem.message().contains(LABEL));
+        assertEquals("a Windows path is replaced as a whole", "at " + LABEL, //$NON-NLS-1$ //$NON-NLS-2$
+            SCRUB.apply("at C:\\ws\\Proj\\" + FILE.replace('/', '\\'))); //$NON-NLS-1$
     }
 
     @Test
     public void testEachKindBecomesItsOwnCodeAndSeverity()
     {
         List<FormModelValidator.Finding> findings = FormModelValidator.sourceFindings(List.of(
-            new FormSourceCheck.Problem(FormSourceCheck.Kind.INVALID_VALUE, FILE + ":1:1", "a"), //$NON-NLS-1$ //$NON-NLS-2$
-            new FormSourceCheck.Problem(FormSourceCheck.Kind.UNREADABLE, FILE + ":2:1", "b"), //$NON-NLS-1$ //$NON-NLS-2$
-            new FormSourceCheck.Problem(FormSourceCheck.Kind.WARNING, FILE + ":3:1", "c"), //$NON-NLS-1$ //$NON-NLS-2$
-            new FormSourceCheck.Problem(FormSourceCheck.Kind.NOT_CHECKED, FILE, "d"))); //$NON-NLS-1$
+            new FormSourceCheck.Problem(FormSourceCheck.Kind.INVALID_VALUE, LABEL + ":1:1", "a"), //$NON-NLS-1$ //$NON-NLS-2$
+            new FormSourceCheck.Problem(FormSourceCheck.Kind.UNREADABLE, LABEL + ":2:1", "b"), //$NON-NLS-1$ //$NON-NLS-2$
+            new FormSourceCheck.Problem(FormSourceCheck.Kind.WARNING, LABEL + ":3:1", "c"), //$NON-NLS-1$ //$NON-NLS-2$
+            new FormSourceCheck.Problem(FormSourceCheck.Kind.NOT_CHECKED, LABEL, "d"))); //$NON-NLS-1$
 
         assertEquals(4, findings.size());
         assertFinding(findings.get(0), FormModelValidator.SEVERITY_ERROR,
-            FormModelValidator.CODE_INVALID_SOURCE_VALUE, FILE + ":1:1", "a"); //$NON-NLS-1$ //$NON-NLS-2$
+            FormModelValidator.CODE_INVALID_SOURCE_VALUE, LABEL + ":1:1", "a"); //$NON-NLS-1$ //$NON-NLS-2$
         assertFinding(findings.get(1), FormModelValidator.SEVERITY_ERROR,
-            FormModelValidator.CODE_UNREADABLE_SOURCE_CONTENT, FILE + ":2:1", "b"); //$NON-NLS-1$ //$NON-NLS-2$
+            FormModelValidator.CODE_UNREADABLE_SOURCE_CONTENT, LABEL + ":2:1", "b"); //$NON-NLS-1$ //$NON-NLS-2$
         assertFinding(findings.get(2), FormModelValidator.SEVERITY_WARNING,
-            FormModelValidator.CODE_SOURCE_LOAD_WARNING, FILE + ":3:1", "c"); //$NON-NLS-1$ //$NON-NLS-2$
+            FormModelValidator.CODE_SOURCE_LOAD_WARNING, LABEL + ":3:1", "c"); //$NON-NLS-1$ //$NON-NLS-2$
         assertFinding(findings.get(3), FormModelValidator.SEVERITY_WARNING,
-            FormModelValidator.CODE_SOURCE_NOT_CHECKED, FILE, "d"); //$NON-NLS-1$
+            FormModelValidator.CODE_SOURCE_NOT_CHECKED, LABEL, "d"); //$NON-NLS-1$
     }
 
     @Test
     public void testAMissingSourcePathIsReportedAsNotCheckedInsteadOfFailing()
     {
-        List<FormSourceCheck.Problem> problems = FormSourceCheck.check(null, null, null, null);
+        List<FormSourceCheck.Problem> problems = FormSourceCheck.check(null, null, null, null, LABEL);
 
         assertEquals(1, problems.size());
         assertEquals(FormSourceCheck.Kind.NOT_CHECKED, problems.get(0).kind());
         assertTrue(problems.get(0).message(), problems.get(0).message().contains("not checked")); //$NON-NLS-1$
+        assertEquals(LABEL, problems.get(0).location());
     }
 
     private static void assertFinding(FormModelValidator.Finding finding, String severity, String code,

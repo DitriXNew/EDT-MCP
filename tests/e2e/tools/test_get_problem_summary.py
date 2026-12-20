@@ -22,7 +22,7 @@ Why the HAPPY assertions target structural anchors, not a marker count:
   found.*" branch depends on whether any marker exists, so it is NOT asserted as a
   fixed value.)
 
-Aggregation (groupBy / top / severity / checkId / modulePaths):
+Aggregation (groupBy / top / severity / checkId / modules):
   With none of them the legacy report above is returned unchanged (pinned below). With
   groupBy the report is ONE table of groups sorted by count, the rest folded into one
   "*(N other groups)*" row so the Count column always adds up to the Total line. A
@@ -50,6 +50,7 @@ from harness import (
 SEEDED_MODULE_NAME = "Вычисление"
 SEEDED_MODULE_PATH = "CommonModules/%s/Module.bsl" % SEEDED_MODULE_NAME
 SEEDED_MODULE_OWNER = "CommonModule.%s" % SEEDED_MODULE_NAME
+SEEDED_MODULE_OWNER_RU = "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.%s" % SEEDED_MODULE_NAME
 # A bare identifier at module level is not a statement in BSL -> a hard syntax error.
 SEEDED_BAD_SOURCE = "\nE2eSummaryProbeXyz\n"
 MARKER_POLL_TIMEOUT = 120
@@ -84,14 +85,14 @@ def _seed_and_wait_for_module_group():
     last = ""
     while time.time() < deadline:
         r = call("get_problem_summary", {"projectName": PROJECT, "groupBy": "module",
-                                         "modulePaths": [SEEDED_MODULE_PATH]})
+                                         "modules": [{"fqn": SEEDED_MODULE_OWNER_RU}]})
         assert_ok(r, "polling the module grouping for the seeded marker")
         last = r.text or ""
-        if "| %s |" % SEEDED_MODULE_PATH in last:
+        if "| %s | Module |" % SEEDED_MODULE_OWNER in last:
             return last
         time.sleep(2)
     _fail("no group for %s appeared within %ds; last report:\n%s"
-          % (SEEDED_MODULE_PATH, MARKER_POLL_TIMEOUT, last[:600]))
+          % (SEEDED_MODULE_OWNER, MARKER_POLL_TIMEOUT, last[:600]))
     return ""  # unreachable; _fail raises
 
 
@@ -152,17 +153,18 @@ def test_default_call_output_is_unchanged():
 
 @e2e_test(tool="get_problem_summary", kind="write-metadata")
 def test_group_by_check_counts_the_seeded_syntax_error():
-    """A seeded syntax error shows up as a module group of exactly that path, and the check
+    """A seeded syntax error shows up as a module group of exactly that module, and the check
     grouping inside that module lists at least one check whose counts add up."""
     module_report = _seed_and_wait_for_module_group()
     assert_contains(module_report, "## Problem Summary (by module)", "the grouping title")
-    assert_contains(module_report, "| Module path | Count | Checks |", "the module table header")
+    assert_contains(module_report, "| fqn | moduleType | Count | Checks |", "the module table header")
+    assert_not_contains(module_report, ".bsl", "a module is named by its pair, never by a path")
     for row in _data_rows(module_report):
-        if _cells(row)[0] != SEEDED_MODULE_PATH:
-            _fail("modulePaths let another module through: %r" % row)
+        if _cells(row)[:2] != [SEEDED_MODULE_OWNER, "Module"]:
+            _fail("modules let another module through: %r" % row)
 
     r = call("get_problem_summary", {"projectName": PROJECT, "groupBy": "check",
-                                     "modulePaths": [SEEDED_MODULE_PATH]})
+                                     "modules": [{"fqn": SEEDED_MODULE_OWNER, "moduleType": "Module"}]})
     assert_ok(r, "groupBy=check inside the seeded module")
     assert_contains(r.text, "## Problem Summary (by check)", "the grouping title")
     assert_contains(r.text, "| Check code | Severity | Count | Fix registered | Modules |",
@@ -191,7 +193,7 @@ def test_severity_that_leaves_nothing_names_the_other_levels():
     """
     _seed_and_wait_for_module_group()
     whole = call("get_problem_summary", {"projectName": PROJECT, "groupBy": "check",
-                                         "modulePaths": [SEEDED_MODULE_PATH]})
+                                         "modules": [{"fqn": SEEDED_MODULE_OWNER}]})
     assert_ok(whole, "the seeded module without a severity filter")
     m = TOTAL_RE.search(whole.text)
     if not m or int(m.group(1)) < 1:
@@ -199,7 +201,7 @@ def test_severity_that_leaves_nothing_names_the_other_levels():
     count = int(m.group(1))
 
     for args in ({"groupBy": "check"}, {}):
-        args = dict(args, projectName=PROJECT, modulePaths=[SEEDED_MODULE_PATH], severity="NONE")
+        args = dict(args, projectName=PROJECT, modules=[{"fqn": SEEDED_MODULE_OWNER}], severity="NONE")
         r = call("get_problem_summary", args)
         assert_ok(r, "severity NONE on the seeded module (%r)" % args)
         assert_contains(r.text, "Nothing has severity NONE, but %d problem(s)" % count,

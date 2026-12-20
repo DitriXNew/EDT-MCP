@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -61,7 +62,8 @@ public class GetTemplateScreenshotToolTest
         String schema = new GetTemplateScreenshotTool().getInputSchema();
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"templatePath\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"templatePath\"")); //$NON-NLS-1$
         // Both are required.
         assertTrue(schema.contains("\"required\"")); //$NON-NLS-1$
     }
@@ -78,10 +80,10 @@ public class GetTemplateScreenshotToolTest
     }
 
     @Test
-    public void testResultFileNameFromTemplatePath()
+    public void testResultFileNameFromFqn()
     {
         Map<String, String> params = new HashMap<>();
-        params.put("templatePath", "CommonTemplate.PrintForm"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonTemplate.PrintForm"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("PrintForm.png", new GetTemplateScreenshotTool().getResultFileName(params)); //$NON-NLS-1$
     }
 
@@ -98,29 +100,29 @@ public class GetTemplateScreenshotToolTest
     public void testMissingProjectName()
     {
         Map<String, String> params = new HashMap<>();
-        params.put("templatePath", "CommonTemplate.PrintForm"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonTemplate.PrintForm"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetTemplateScreenshotTool().execute(params);
         assertTrue(result.contains("projectName is required")); //$NON-NLS-1$
     }
 
     @Test
-    public void testMissingTemplatePath()
+    public void testMissingFqn()
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetTemplateScreenshotTool().execute(params);
-        assertTrue(result.contains("templatePath is required")); //$NON-NLS-1$
+        assertTrue(result, result.contains("fqn is required")); //$NON-NLS-1$
     }
 
     @Test
-    public void testTemplatePathPartsMustBeNamesNotPaths()
+    public void testFqnPartsMustBeNamesNotPaths()
     {
         for (String bad : new String[] { "CommonTemplate.../../x", "CommonTemplate.a/b", "Catalog.P.Template.C:x", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "CommonTemplate..", "CommonTemplate.a\\b" }) //$NON-NLS-1$ //$NON-NLS-2$
         {
             Map<String, String> params = new HashMap<>();
             params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("templatePath", bad); //$NON-NLS-1$
+            params.put("fqn", bad); //$NON-NLS-1$
             String result = new GetTemplateScreenshotTool().execute(params);
             assertTrue(result, result.contains("is not a template FQN")); //$NON-NLS-1$
             String fileName = new GetTemplateScreenshotTool().getResultFileName(params);

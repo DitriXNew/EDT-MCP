@@ -67,13 +67,13 @@ public final class TemplateScreenshotHelper
      * UI thread.
      *
      * @param projectName EDT project name
-     * @param templatePath template FQN - a common template ({@code CommonTemplate.<Name>}) an
+     * @param fqn template FQN - a common template ({@code CommonTemplate.<Name>}) an
      *            object-owned template ({@code <Type>.<Owner>.Template.<Name>}) or, in an external-objects
      *            project, an external data processor / report template
      *            ({@code ExternalDataProcessor.<Name>.Template.<Template>})
      * @return a {@link CaptureResult} carrying the base64 PNG on success, or an error JSON
      */
-    public static CaptureResult capture(String projectName, String templatePath)
+    public static CaptureResult capture(String projectName, String fqn)
     {
         try
         {
@@ -87,7 +87,7 @@ public final class TemplateScreenshotHelper
             IProject project = ProjectContext.of(projectName).project();
             Resolution resolution = resolveWithRetry(
                 () -> ReadToolExecution.readOnHost(project, "Resolve template screenshot target", //$NON-NLS-1$
-                    () -> describe(resolveOnce(cfg.scope(), templatePath))),
+                    () -> describe(resolveOnce(cfg.scope(), fqn))),
                 MODEL_RESOLVE_RETRIES, () -> {
                     EditorScreenshotHelper.processEvents(display);
                     sleep(MODEL_RESOLVE_INTERVAL_MS);
@@ -101,7 +101,7 @@ public final class TemplateScreenshotHelper
             if (templateRef == null)
             {
                 return CaptureResult.error(ToolResult.error(
-                    "Cannot resolve template '" + templatePath + "'." + cfg.scope().addressingHint(templatePath) //$NON-NLS-1$ //$NON-NLS-2$
+                    "Cannot resolve template '" + fqn + "'." + cfg.scope().addressingHint(fqn) //$NON-NLS-1$ //$NON-NLS-2$
                     + " Expected a template FQN: a common template 'CommonTemplate.<Name>', an object-owned " //$NON-NLS-1$
                     + "template '<Type>.<Owner>.Template.<Name>' (e.g. 'DataProcessor.Invoices.Template.Printout'), " //$NON-NLS-1$
                     + "or, in an external-objects project, 'ExternalDataProcessor.<Name>.Template.<Template>' / " //$NON-NLS-1$
@@ -111,7 +111,7 @@ public final class TemplateScreenshotHelper
             if (!templateRef.template())
             {
                 return CaptureResult.error(ToolResult.error(
-                    "'" + templatePath + "' is not a template (it resolves to a " //$NON-NLS-1$ //$NON-NLS-2$
+                    "'" + fqn + "' is not a template (it resolves to a " //$NON-NLS-1$ //$NON-NLS-2$
                     + templateRef.eClassName() + "). Pass a template FQN: 'CommonTemplate.<Name>', " //$NON-NLS-1$
                     + "'<Type>.<Owner>.Template.<Name>' or, in an external-objects project, " //$NON-NLS-1$
                     + "'ExternalDataProcessor.<Name>.Template.<Template>' / " //$NON-NLS-1$
@@ -138,21 +138,21 @@ public final class TemplateScreenshotHelper
             if (outcome.notSpreadsheet)
             {
                 return CaptureResult.error(ToolResult.error(
-                    "Template '" + templatePath + "' is not a SpreadsheetDocument template (its content " //$NON-NLS-1$ //$NON-NLS-2$
+                    "Template '" + fqn + "' is not a SpreadsheetDocument template (its content " //$NON-NLS-1$ //$NON-NLS-2$
                     + "is " + outcome.detail + "). Only SpreadsheetDocument (print form) templates can be " //$NON-NLS-1$ //$NON-NLS-2$
                     + "rendered to an image.").toJson()); //$NON-NLS-1$
             }
             if (outcome.emptyContent)
             {
                 return CaptureResult.error(ToolResult.error(
-                    "Template '" + templatePath + "' has no content to render (the SpreadsheetDocument " //$NON-NLS-1$ //$NON-NLS-2$
+                    "Template '" + fqn + "' has no content to render (the SpreadsheetDocument " //$NON-NLS-1$ //$NON-NLS-2$
                     + "is empty).").toJson()); //$NON-NLS-1$
             }
             ImageData imageData = outcome.imageData;
             if (imageData == null || imageData.width <= 0 || imageData.height <= 0)
             {
                 return CaptureResult.error(ToolResult.error(
-                    "Template image is not available: '" + templatePath + "' produced no image.") //$NON-NLS-1$ //$NON-NLS-2$
+                    "Template image is not available: '" + fqn + "' produced no image.") //$NON-NLS-1$ //$NON-NLS-2$
                     .toJson());
             }
 
@@ -233,10 +233,10 @@ public final class TemplateScreenshotHelper
      * {@link MetadataNodeResolver#resolveExistingWithYoFallback(MetadataScope, String)} that
      * template_content uses. Returns the resolved object or {@code null}.
      */
-    static EObject resolveOnce(MetadataScope scope, String templatePath)
+    static EObject resolveOnce(MetadataScope scope, String fqn)
     {
         MetadataNodeResolver.ResolvedNode resolved = MetadataNodeResolver
-            .resolveExistingWithYoFallback(scope, MetadataTypeUtils.normalizeFqn(templatePath));
+            .resolveExistingWithYoFallback(scope, MetadataTypeUtils.normalizeFqn(fqn));
         return resolved.node != null ? resolved.node.object : null;
     }
 

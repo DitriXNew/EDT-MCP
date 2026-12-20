@@ -26,8 +26,11 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
-import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.ModuleQueryExtractor;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.QueryValidationService;
@@ -78,15 +81,14 @@ public class ValidateQueryTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return ModuleAddressSchema.addModule(JsonSchemaBuilder.object()
             .stringProperty(PROJECT_NAME,
                 "EDT project name (required).", true) //$NON-NLS-1$
             .stringProperty(QUERY_TEXT,
-                "Full 1C query text, e.g. 'SELECT Ref FROM Catalog.Products'. Pass exactly one of queryText or modulePath.")
-            .stringProperty(McpKeys.MODULE_PATH,
-                "Stored BSL path from src/, e.g. 'CommonModules/MyModule/Module.bsl'. Exclusive with queryText; omit method to scan the whole module.")
+                "Full 1C query text, e.g. 'SELECT Ref FROM Catalog.Products'. Pass exactly one of queryText or "
+                    + "fqn (a stored module, whose query literals are validated)."), false)
             .stringProperty(METHOD,
-                "Procedure/function name (case-insensitive); only with modulePath.")
+                "Procedure/function name (case-insensitive); only with fqn. Omit to scan the whole module.")
             .booleanProperty(DCS_MODE,
                 "true for Data Composition System queries (allows DCS-specific syntax). Default: false.") //$NON-NLS-1$
             .booleanProperty(INCLUDE_FIELDS,
@@ -97,8 +99,8 @@ public class ValidateQueryTool implements IMcpTool
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
-            .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
+        return ModuleAddressSchema.addAnswerFields(JsonSchemaBuilder.object()
+            .booleanProperty("success", "Whether the operation succeeded", true)) //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("valid", "true only for complete validation without errors") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("validationState", "VALID, INVALID, or PARTIAL")
             .booleanProperty("validationComplete", "Whether all sources and native checks resolved")
@@ -111,7 +113,6 @@ public class ValidateQueryTool implements IMcpTool
             .integerProperty("infoCount", "Number of INFO-severity issues") //$NON-NLS-1$ //$NON-NLS-2$
             .objectArrayProperty(ISSUES,
                 "Validation issues; each has severity, message, optional line/column/offset") //$NON-NLS-1$
-            .stringProperty(McpKeys.MODULE_PATH, "Stored module scanned in modulePath mode")
             .objectArrayProperty("queries", "Validated literals: method, module line/column, shared verdict and module-mapped issues")
             .objectArrayProperty("skipped", "Keyword-leading literals refused by extraction: method, line/column, reason")
             .integerProperty("foundCount", "Number of standalone query literals validated")
@@ -129,9 +130,15 @@ public class ValidateQueryTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
+        if (retired != null)
+        {
+            return ToolResult.error(retired).toJson();
+        }
         String projectName = JsonUtils.extractStringArgument(params, PROJECT_NAME);
         String queryText = JsonUtils.extractStringArgument(params, QUERY_TEXT);
-        String modulePath = JsonUtils.extractStringArgument(params, McpKeys.MODULE_PATH);
+        String fqn = JsonUtils.extractStringArgument(params, McpKeys.FQN);
+        String moduleType = JsonUtils.extractStringArgument(params, McpKeys.MODULE_TYPE);
         String method = JsonUtils.extractStringArgument(params, METHOD);
         boolean dcsMode = JsonUtils.extractBooleanArgument(params, DCS_MODE, false);
         String rawFields = params == null ? null : params.get(INCLUDE_FIELDS);
@@ -143,14 +150,17 @@ public class ValidateQueryTool implements IMcpTool
         {
             return err;
         }
-        if (method != null && (modulePath == null || modulePath.isBlank()))
-            return ToolResult.error("method requires modulePath. Pass a stored modulePath from list_modules, "
-                + "or remove method to validate queryText.").toJson();
+        boolean hasModule = fqn != null && !fqn.isBlank();
+        if (method != null && !hasModule)
+            return ToolResult.error("method requires fqn, the object whose module declares it. Pass fqn (and moduleType "
+                + "when the object has several modules), or remove method to validate queryText.").toJson();
+        if (moduleType != null && !hasModule)
+            return ToolResult.error("moduleType requires fqn, the object that owns the module. Pass fqn, "
+                + "or remove moduleType to validate queryText.").toJson();
         boolean hasQuery = queryText != null && !queryText.isEmpty();
-        boolean hasModule = modulePath != null && !modulePath.isBlank();
-        if (queryText != null && modulePath != null || hasQuery == hasModule)
-            return ToolResult.error("Pass exactly one of queryText or modulePath. Use queryText for a complete query "
-                + "or list_modules to choose a stored modulePath.").toJson();
+        if (queryText != null && fqn != null || hasQuery == hasModule)
+            return ToolResult.error("Pass exactly one of queryText or fqn. Use queryText for a complete query, "
+                + "or fqn (+ moduleType) for the query literals of a stored module; list_modules lists them.").toJson();
         if (method != null && method.isBlank())
             return ToolResult.error("method must be a non-blank procedure/function name. "
                 + "Use get_module_structure to choose a name or omit method to scan the module.").toJson();
@@ -166,12 +176,24 @@ public class ValidateQueryTool implements IMcpTool
             return ToolResult.error("Project is closed: " + projectName).toJson(); //$NON-NLS-1$
         }
 
+        IFile moduleFile = null;
+        if (hasModule)
+        {
+            ModuleAddressArguments.Outcome target = ModuleAddressArguments.read(params, ctx,
+                ModuleAddressArguments.Need.EXISTING_FILE);
+            if (!target.ok())
+            {
+                return target.errorJson();
+            }
+            moduleFile = target.module().file();
+        }
+        IFile module = moduleFile;
         var server = ServerAccess.current();
         ActiveToolCall call = server == null ? null : server.getExecutingToolCall();
-        var progress = hasModule ? new ModuleProgress(modulePath, dcsMode) : null;
+        var progress = hasModule ? new ModuleProgress(ModuleAddressAnswer.ofFile(module), dcsMode) : null;
         return validateWithDeadline(QueryValidationJobs.shared(), TIMEOUT_MS, ctx.project().getName(),
             () -> call != null && call.isResponseDelivered(), cancel -> hasModule
-                ? doValidateModule(ctx.project(), modulePath, method, dcsMode, cancel, progress, includeFields)
+                ? doValidateModule(ctx.project(), module, method, dcsMode, cancel, progress, includeFields)
                 : doValidateQuery(ctx.project(), queryText, dcsMode, cancel, includeFields), progress);
     }
 
@@ -232,48 +254,49 @@ public class ValidateQueryTool implements IMcpTool
         return validator.validate(project, queryText, dcsMode, cancel).toJson(includeFields);
     }
 
-    String doValidateModule(IProject project, String modulePath, String method, boolean dcsMode,
+    String doValidateModule(IProject project, IFile file, String method, boolean dcsMode,
         CancelIndicator cancel)
     {
-        return doValidateModule(project, modulePath, method, dcsMode, cancel, new ModuleProgress(modulePath, dcsMode));
+        return doValidateModule(project, file, method, dcsMode, cancel,
+            new ModuleProgress(ModuleAddressAnswer.ofFile(file), dcsMode));
     }
 
-    String doValidateModule(IProject project, String modulePath, String method, boolean dcsMode,
+    String doValidateModule(IProject project, IFile file, String method, boolean dcsMode,
         CancelIndicator cancel, ModuleProgress progress)
     {
-        return doValidateModule(project, modulePath, method, dcsMode, cancel, progress, null);
+        return doValidateModule(project, file, method, dcsMode, cancel, progress, null);
     }
 
-    String doValidateModule(IProject project, String modulePath, String method, boolean dcsMode,
+    String doValidateModule(IProject project, IFile file, String method, boolean dcsMode,
         CancelIndicator cancel, ModuleProgress progress, Boolean includeFields)
     {
+        String label = ModuleAddressAnswer.ofFile(file).label();
         try
         {
-            IFile file = BslModuleFiles.resolveModuleFile(project, modulePath);
-            if (file == null || !file.exists())
-                return ToolResult.error("Module '" + modulePath
-                    + "' not found. Use list_modules to choose a stored BSL modulePath.").toJson();
+            if (!file.exists())
+                return ToolResult.error("Module '" + label
+                    + "' has no source file. Use list_modules to choose a stored module.").toJson();
             return validateModuleText(project, BslModuleText.readFileText(file), method, dcsMode, cancel, progress,
                 includeFields);
         }
         catch (Exception e)
         {
-            return ToolResult.error(moduleReadError(modulePath, e)).toJson();
+            return ToolResult.error(moduleReadError(label, e)).toJson();
         }
     }
 
     /** The extractor's refusals already name the queryText fallback; name it once, not twice. */
-    static String moduleReadError(String modulePath, Exception e)
+    static String moduleReadError(String moduleLabel, Exception e)
     {
-        String message = "Could not read query literals from modulePath '" + modulePath + "': " + e.getMessage();
+        String message = "Could not read query literals from module '" + moduleLabel + "': " + e.getMessage();
         return e.getMessage() != null && e.getMessage().contains(QUERY_TEXT) ? message
             : message + ". Check read_module_source or pass queryText directly.";
     }
 
-    String validateModuleText(IProject project, String modulePath, String source, String method,
+    String validateModuleText(IProject project, ModuleAddressAnswer module, String source, String method,
         boolean dcsMode, CancelIndicator cancel)
     {
-        return validateModuleText(project, source, method, dcsMode, cancel, new ModuleProgress(modulePath, dcsMode),
+        return validateModuleText(project, source, method, dcsMode, cancel, new ModuleProgress(module, dcsMode),
             null);
     }
 
@@ -319,14 +342,14 @@ public class ValidateQueryTool implements IMcpTool
 
     static final class ModuleProgress
     {
-        private final String modulePath;
+        private final ModuleAddressAnswer module;
         private final boolean dcsMode;
         private final List<Map<String, Object>> queries = new ArrayList<>();
         private final List<Map<String, Object>> skipped = new ArrayList<>();
 
-        ModuleProgress(String modulePath, boolean dcsMode)
+        ModuleProgress(ModuleAddressAnswer module, boolean dcsMode)
         {
-            this.modulePath = modulePath;
+            this.module = module;
             this.dcsMode = dcsMode;
         }
 
@@ -335,7 +358,8 @@ public class ValidateQueryTool implements IMcpTool
 
         synchronized ToolResult populate(ToolResult result)
         {
-            return result.put(McpKeys.MODULE_PATH, modulePath).put(DCS_MODE, dcsMode)
+            module.toMap().forEach(result::put);
+            return result.put(DCS_MODE, dcsMode)
                 .put("queries", List.copyOf(queries)).put("skipped", List.copyOf(skipped))
                 .put("foundCount", queries.size()).put("skippedCount", skipped.size());
         }

@@ -152,7 +152,7 @@ def test_capture_common_template_returns_nonempty_png():
     non-empty PNG is produced (the core contract). See _assert_nonempty_png."""
     r = call("get_template_screenshot", {
         "projectName": PROJECT,
-        "templatePath": "CommonTemplate.PrintForm",
+        "fqn": "CommonTemplate.PrintForm",
     })
     _assert_nonempty_png(r, "CommonTemplate.PrintForm")
     assert_no_diff("a template screenshot read must not touch the project on disk")
@@ -176,7 +176,7 @@ def test_capture_owned_template_returns_nonempty_png():
     assert row is not None, details.text
     fqn = row.split("|")[4].strip()
     assert fqn == "Catalog.Catalog.Template.Invoice", row
-    r = call("get_template_screenshot", {"projectName": PROJECT, "templatePath": fqn})
+    r = call("get_template_screenshot", {"projectName": PROJECT, "fqn": fqn})
     _assert_nonempty_png(r, fqn)
     assert_no_diff("discovering and rendering an owned template must not touch the project on disk")
 
@@ -207,11 +207,11 @@ def test_capture_external_objects_template_returns_nonempty_png():
             wait_for_project_ready()
             for address in (fqn, ru_fqn):
                 r = call("get_template_screenshot",
-                         {"projectName": EXT_OBJECTS_PROJECT, "templatePath": address})
+                         {"projectName": EXT_OBJECTS_PROJECT, "fqn": address})
                 _assert_nonempty_png(r, address)
 
         missing = "ExternalDataProcessor.ExtProc.Template.NoSuch_ZZZ_e2e"
-        r = call("get_template_screenshot", {"projectName": EXT_OBJECTS_PROJECT, "templatePath": missing})
+        r = call("get_template_screenshot", {"projectName": EXT_OBJECTS_PROJECT, "fqn": missing})
         err = assert_error(r, "unknown external template")
         assert_error_quality(err, names=[missing], suggests=["ExternalDataProcessor.<Name>.Template"],
                              ctx="an unknown external template names the value and lists the external forms")
@@ -229,9 +229,9 @@ def test_capture_external_objects_template_returns_nonempty_png():
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="get_template_screenshot", kind="read")
 def test_missing_projectname_errors_actionably():
-    """templatePath supplied but projectName omitted. execute() short-circuits before any
+    """fqn supplied but projectName omitted. execute() short-circuits before any
     Display access -> "projectName is required"."""
-    r = call("get_template_screenshot", {"templatePath": "CommonTemplate.PrintForm"})
+    r = call("get_template_screenshot", {"fqn": "CommonTemplate.PrintForm"})
     err = assert_error(r, "projectName missing")
     assert_error_quality(err, names=["projectName"], suggests=[],
                          ctx="missing projectName names the required param")
@@ -239,12 +239,21 @@ def test_missing_projectname_errors_actionably():
 
 
 @e2e_test(tool="get_template_screenshot", kind="read")
-def test_missing_templatepath_errors_actionably():
-    """projectName supplied but templatePath omitted -> "templatePath is required"."""
+def test_missing_fqn_errors_actionably():
+    """projectName supplied but fqn omitted -> "fqn is required"."""
     r = call("get_template_screenshot", {"projectName": PROJECT})
-    err = assert_error(r, "templatePath missing")
-    assert_error_quality(err, names=["templatePath"], suggests=[],
-                         ctx="missing templatePath names the required param")
+    err = assert_error(r, "fqn missing")
+    assert_error_quality(err, names=["fqn"], suggests=["CommonTemplate."],
+                         ctx="missing fqn names the required param and its shape")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="get_template_screenshot", kind="read")
+def test_the_retired_template_path_does_not_name_the_template():
+    """The retired templatePath is not a parameter: without fqn the call is refused."""
+    r = call("get_template_screenshot", {"projectName": PROJECT, "templatePath": "CommonTemplate.PrintForm"})
+    err = assert_error(r, "templatePath is not a parameter")
+    assert_error_quality(err, names=["fqn"], suggests=[], ctx="the refusal names the parameter to use")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
@@ -252,7 +261,7 @@ def test_missing_templatepath_errors_actionably():
 def test_nonexistent_project_errors_and_names_value():
     """The project does not exist -> "Project not found: <projectName>. Use list_projects ..."."""
     bad = "NoSuchProject_ZZZ_e2e"
-    r = call("get_template_screenshot", {"projectName": bad, "templatePath": "CommonTemplate.PrintForm"})
+    r = call("get_template_screenshot", {"projectName": bad, "fqn": "CommonTemplate.PrintForm"})
     err = assert_error(r, "non-existent project")
     assert_error_quality(err, names=[bad], suggests=["list_projects"],
                          ctx="non-existent project names the bad value and points at list_projects")
@@ -265,7 +274,7 @@ def test_nonexistent_common_template_cannot_resolve():
     "Cannot resolve template '<fqn>'. Expected a template FQN: ...". Names the bad FQN and the
     accepted shapes."""
     bad = "CommonTemplate.NoSuchTemplate_ZZZ_e2e"
-    r = call("get_template_screenshot", {"projectName": PROJECT, "templatePath": bad})
+    r = call("get_template_screenshot", {"projectName": PROJECT, "fqn": bad})
     err = assert_error(r, "non-existent common template")
     assert_error_quality(err, names=[bad], suggests=["CommonTemplate."],
                          ctx="unresolvable template names the value and the accepted shape")
@@ -278,7 +287,7 @@ def test_nonexistent_owned_template_cannot_resolve():
     "Cannot resolve template '<fqn>'." (the owner Catalog 'Catalog' exists; 'NoSuch' template
     does not). Confirms owned templates resolve through the same model path."""
     bad = "Catalog.Catalog.Template.NoSuch_ZZZ_e2e"
-    r = call("get_template_screenshot", {"projectName": PROJECT, "templatePath": bad})
+    r = call("get_template_screenshot", {"projectName": PROJECT, "fqn": bad})
     err = assert_error(r, "non-existent owned template")
     assert_error_quality(err, names=[bad], suggests=["Template"],
                          ctx="unresolvable owned template names the value and the accepted shape")
@@ -291,7 +300,7 @@ def test_non_template_object_rejected_with_guidance():
     not a template) -> "'<fqn>' is not a template (it resolves to a Catalog). Pass a template
     FQN ...". Names the value and the accepted shapes."""
     bad = "Catalog.Catalog"
-    r = call("get_template_screenshot", {"projectName": PROJECT, "templatePath": bad})
+    r = call("get_template_screenshot", {"projectName": PROJECT, "fqn": bad})
     err = assert_error(r, "non-template object")
     assert_error_quality(err, names=[bad, "is not a template"], suggests=["CommonTemplate."],
                          ctx="wrong-kind object names the value and the accepted shape")
@@ -303,7 +312,7 @@ def test_common_template_in_external_objects_project_is_refused():
     """Issue #1134: a configuration-only address in an external-objects project is refused with
     the external-objects explanation (it holds only ExternalDataProcessor / ExternalReport)."""
     bad = "CommonTemplate.PrintForm"
-    r = call("get_template_screenshot", {"projectName": EXT_OBJECTS_PROJECT, "templatePath": bad})
+    r = call("get_template_screenshot", {"projectName": EXT_OBJECTS_PROJECT, "fqn": bad})
     err = assert_error(r, "common template in an external-objects project")
     assert_error_quality(err, names=[bad, "EXTERNAL-OBJECTS"], suggests=["ExternalDataProcessor"],
                          ctx="a configuration-only address in an external-objects project says so")
@@ -399,7 +408,7 @@ def test_screenshot_leaves_no_moxel_listener_behind_after_a_project_restart():
     started = time.time()
     r = call("get_template_screenshot", {
         "projectName": PROJECT,
-        "templatePath": "CommonTemplate.PrintForm",
+        "fqn": "CommonTemplate.PrintForm",
     })
     _assert_nonempty_png(r, "CommonTemplate.PrintForm")
 

@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.problems;
 import java.util.List;
 import java.util.Objects;
 
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 
@@ -41,12 +42,12 @@ final class ProblemTable
 
     /**
      * As {@link #appendNoErrorsSection(StringBuilder, String, String, List, String)}, also echoing the
-     * {@code modulePaths} filter when one was applied.
+     * {@code modules} filter when one was applied.
      *
-     * @param modulePaths the normalised module-path filter, may be {@code null}/empty
+     * @param moduleLabels the named modules as {@code <fqn> <moduleType>}, may be {@code null}/empty
      */
     static void appendNoErrorsSection(StringBuilder md, String projectName, String severity,
-        List<String> objects, String objectsParam, List<String> modulePaths)
+        List<String> objects, String objectsParam, List<String> moduleLabels)
     {
         md.append("# No Errors Found\n\n"); //$NON-NLS-1$
         if (hasText(projectName))
@@ -64,9 +65,9 @@ final class ProblemTable
             String label = ProblemFields.PARAM_OBJECT_FQNS.equals(objectsParam) ? "objectFqns filter" : "Objects filter"; //$NON-NLS-1$ //$NON-NLS-2$
             md.append(label).append(": ").append(String.join(", ", objects)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
-        if (modulePaths != null && !modulePaths.isEmpty())
+        if (moduleLabels != null && !moduleLabels.isEmpty())
         {
-            md.append("Module paths filter: ").append(String.join(", ", modulePaths)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            md.append("modules filter: ").append(String.join(", ", moduleLabels)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         md.append("\nNo configuration problems match the specified criteria."); //$NON-NLS-1$
     }
@@ -164,7 +165,7 @@ final class ProblemTable
                 .append(offset + shown)
                 .append(", or narrow the call. For the overview first - which checks fire and in which modules,") //$NON-NLS-1$
                 .append(" with counts - call get_problem_summary with groupBy check or module and the same") //$NON-NLS-1$
-                .append(" projectName / severity / checkId / modulePaths.\n"); //$NON-NLS-1$
+                .append(" projectName / severity / checkId / modules.\n"); //$NON-NLS-1$
         }
         return shown;
     }
@@ -173,7 +174,7 @@ final class ProblemTable
      * Appends the Configuration Problems table header to {@code md}. Built via the shared
      * {@link MarkdownUtils} table builder so every cell is escaped. concise (default) drops the
      * range and 'Has docs' columns to save tokens; detailed includes saved Offset/Length.
-     * Every essential / actionable column (Description, Location, Module path, Line,
+     * Every essential / actionable column (Description, Location, fqn, moduleType, Line,
      * Check code) is present in BOTH modes.
      *
      * @param md the Markdown builder to append to
@@ -183,13 +184,13 @@ final class ProblemTable
     {
         if (detailed)
         {
-            md.append(MarkdownUtils.tableHeader("Description", "Location", //$NON-NLS-1$ //$NON-NLS-2$
-                "Module path", "Line", "Offset", "Length", "Check code", "Fix registered", "Has docs")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+            md.append(MarkdownUtils.tableHeader("Description", "Location", McpKeys.FQN, McpKeys.MODULE_TYPE, //$NON-NLS-1$ //$NON-NLS-2$
+                "Line", "Offset", "Length", "Check code", "Fix registered", "Has docs")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         }
         else
         {
-            md.append(MarkdownUtils.tableHeader("Description", "Location", //$NON-NLS-1$ //$NON-NLS-2$
-                "Module path", "Line", "Check code", "Fix registered")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            md.append(MarkdownUtils.tableHeader("Description", "Location", McpKeys.FQN, McpKeys.MODULE_TYPE, //$NON-NLS-1$ //$NON-NLS-2$
+                "Line", "Check code", "Fix registered")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
     }
 
@@ -210,7 +211,7 @@ final class ProblemTable
         // Wrap the check code in backticks; tableRow escapes the cell, so do NOT
         // pre-escape here (double-escaping would mangle a pipe in the id).
         String checkCell = "`" + (Objects.toString(displayCheckId, "")) + "`"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        String modulePathCell = Objects.toString(error.modulePath, ""); //$NON-NLS-1$
+        String[] address = error.addressCells();
         String lineCell = Objects.toString(error.line, ""); //$NON-NLS-1$
         // "Fix registered" flag: "yes" when this CHECK TYPE has a fix registered with
         // IFixRepository - NOT a promise that THIS specific marker will actually produce an
@@ -224,7 +225,7 @@ final class ProblemTable
         if (detailed)
         {
             md.append(MarkdownUtils.tableRow(boundedCell(error.message), boundedCell(error.objectPresentation),
-                modulePathCell, lineCell,
+                address[0], address[1], lineCell,
                 Objects.toString(error.offset, ""), //$NON-NLS-1$
                 Objects.toString(error.length, ""), //$NON-NLS-1$
                 checkCell, fixCell,
@@ -233,7 +234,7 @@ final class ProblemTable
         else
         {
             md.append(MarkdownUtils.tableRow(boundedCell(error.message), boundedCell(error.objectPresentation),
-                modulePathCell, lineCell, checkCell, fixCell));
+                address[0], address[1], lineCell, checkCell, fixCell));
         }
     }
 

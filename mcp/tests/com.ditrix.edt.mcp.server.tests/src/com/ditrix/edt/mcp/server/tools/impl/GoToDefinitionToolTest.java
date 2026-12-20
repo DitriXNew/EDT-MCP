@@ -77,24 +77,24 @@ public class GoToDefinitionToolTest
                 return lookup.apply(base, staleBase);
             });
 
-        String local = tool.resolveMethodInModule(extension, "Extension", localPath, "localonly", true, null);
+        String local = tool.resolveMethodInModule(extension, "Extension", moduleFile(extension, localPath), "localonly", true, null);
         assertTrue(local, local.contains("projectName: Extension\n"));
         assertFalse(local, local.contains("base configuration"));
         assertEquals(0, baseReads[0]);
 
-        String english = tool.resolveMethodInModule(extension, "Extension", localPath, "INTERNALCHECK", true, null);
-        assertTrue(english, english.contains("projectName: Base\nmodule: " + basePath + "\nmethod: InternalCheck\n"
+        String english = tool.resolveMethodInModule(extension, "Extension", moduleFile(extension, localPath), "INTERNALCHECK", true, null);
+        assertTrue(english, english.contains("projectName: Base\nfqn: CommonModule.Калькулятор\nmoduleType: Module\nmethod: InternalCheck\n"
             + "type: Procedure\nexport: false\nstartLine: 1\nendLine: 3\n"));
         assertTrue(english, english.contains("Declared in the base configuration."));
         assertTrue(english, english.contains("// Base-only documentation\nProcedure InternalCheck()\nEndProcedure"));
-        String russian = tool.resolveMethodInModule(extension, "Extension", localPath, "зАКРЫТАЯ", false, "Calc");
+        String russian = tool.resolveMethodInModule(extension, "Extension", moduleFile(extension, localPath), "зАКРЫТАЯ", false, "Calc");
         assertTrue(russian, russian.contains("projectName: Base"));
         assertTrue(russian, russian.contains("method: Закрытая\ntype: Function\nexport: false\nstartLine: 5\nendLine: 7"));
         assertTrue(russian, russian.contains("qualifiedName: Calc.Закрытая"));
         assertFalse(russian, russian.contains("Возврат 42;"));
         assertTrue(russian, russian.contains("Declared in the base configuration."));
 
-        String missing = tool.resolveMethodInModule(extension, "Extension", localPath, "Missing", true, null);
+        String missing = tool.resolveMethodInModule(extension, "Extension", moduleFile(extension, localPath), "Missing", true, null);
         var error = com.google.gson.JsonParser.parseString(missing).getAsJsonObject();
         assertFalse(error.get("success").getAsBoolean());
         String message = error.get("error").getAsString();
@@ -131,21 +131,21 @@ public class GoToDefinitionToolTest
         var tool = new GoToDefinitionTool((project, modulePath) -> project == base ? baseModule : extModule,
             (project, module, lookup) -> lookup.apply(base, baseModule), footer);
 
-        String fromBase = tool.resolveMethodInModule(base, "Base", path, "Target", true, "Calc");
+        String fromBase = tool.resolveMethodInModule(base, "Base", moduleFile(base, path), "Target", true, "Calc");
         assertTrue(fromBase, fromBase.endsWith("```bsl\nProcedure Target() Export\nEndProcedure\n```\n" + around));
         assertFalse(fromBase, fromBase.contains("Declared in the base configuration."));
 
-        String fromExtension = tool.resolveMethodInModule(extension, "Extension", path, "target", false, "Calc");
+        String fromExtension = tool.resolveMethodInModule(extension, "Extension", moduleFile(extension, path), "target", false, "Calc");
         assertTrue(fromExtension, fromExtension.contains("projectName: Base\n"));
         assertTrue(fromExtension, fromExtension.contains("> Declared in the base configuration.\n"));
         assertTrue(fromExtension, fromExtension.endsWith(around));
 
-        String cyrillic = tool.resolveMethodInModule(base, "Base", path, "цЕЛЬ", true, "Calc");
+        String cyrillic = tool.resolveMethodInModule(base, "Base", moduleFile(base, path), "цЕЛЬ", true, "Calc");
         assertTrue(cyrillic, cyrillic.endsWith("```bsl\nФункция Цель() Экспорт\nКонецФункции\n```\n" + russian));
 
-        String plain = tool.resolveMethodInModule(base, "Base", path, "Plain", true, "Calc");
+        String plain = tool.resolveMethodInModule(base, "Base", moduleFile(base, path), "Plain", true, "Calc");
         String unwired = new GoToDefinitionTool((project, modulePath) -> baseModule,
-            (project, module, lookup) -> null).resolveMethodInModule(base, "Base", path, "Plain", true, "Calc");
+            (project, module, lookup) -> null).resolveMethodInModule(base, "Base", moduleFile(base, path), "Plain", true, "Calc");
         assertEquals(unwired, plain);
         assertEquals(java.util.List.of("Base:Target", "Base:Target", "Base:Цель", "Base:Plain"), seen);
     }
@@ -165,7 +165,7 @@ public class GoToDefinitionToolTest
         var tool = new GoToDefinitionTool((project, path) -> project == base ? null : localModule,
             (project, module, lookup) -> lookup.apply(base, staleBase));
 
-        String result = tool.resolveMethodInModule(extension, "Extension", localPath, "InternalCheck", true, null);
+        String result = tool.resolveMethodInModule(extension, "Extension", moduleFile(extension, localPath), "InternalCheck", true, null);
         assertTrue(result, result.contains("projectName: Base\n"));
         assertTrue(result, result.contains("export: false"));
         assertTrue(result, result.contains("EDT could not load the base module now"));
@@ -188,11 +188,11 @@ public class GoToDefinitionToolTest
             var textOnly = new GoToDefinitionTool((p, modulePath) -> null);
             for (GoToDefinitionTool tool : java.util.List.of(recovering, textOnly))
             {
-                String result = tool.resolveMethodInModule(project, "Extension", path, "target", true, null);
+                String result = tool.resolveMethodInModule(project, "Extension", moduleFile(project, path), "target", true, null);
                 var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
                 assertFalse(result, error.get("success").getAsBoolean());
                 String message = error.get("error").getAsString();
-                assertTrue(message, message.startsWith("Method 'Target' in " + path
+                assertTrue(message, message.startsWith("Method 'Target' in CommonModule.Calc Module"
                     + " is declared in saved source at line 5, but its bounds cannot be read"));
                 com.ditrix.edt.mcp.server.utils.BslMethodRecoveryTest.assertQuotesNoSource(message);
                 assertFalse(message, message.contains("endLine"));
@@ -211,7 +211,7 @@ public class GoToDefinitionToolTest
         var tool = new GoToDefinitionTool((p, modulePath) -> partial, (p, m, lookup) -> {
             throw new AssertionError("Found the local declaration in saved text");
         });
-        String result = tool.resolveMethodInModule(project, "Extension", path, "recovered", true, null);
+        String result = tool.resolveMethodInModule(project, "Extension", moduleFile(project, path), "recovered", true, null);
         assertTrue(result, result.contains("method: Recovered\ntype: Function\nexport: true\nstartLine: 2\nendLine: 4"));
         assertTrue(result, result.contains("region: Internal"));
         assertTrue(result, result.contains("Span recovered from saved source text because EDT's parse of the module is incomplete."));
@@ -232,7 +232,7 @@ public class GoToDefinitionToolTest
             var tool = new GoToDefinitionTool((p, modulePath) -> module, (p, m, lookup) -> null);
             String name = com.ditrix.edt.mcp.server.utils.BslMethodRecovery.scan(lines).spans().get(0).name;
 
-            String result = tool.resolveMethodInModule(project, "Extension", path, name, true, null);
+            String result = tool.resolveMethodInModule(project, "Extension", moduleFile(project, path), name, true, null);
             assertTrue(result, result.contains("endLine: 12\n"));
             assertTrue(result, result.contains(lines.get(11) + "\n```"));
             assertTrue(result, result.contains("EDT's parse of the module is incomplete"));
@@ -256,33 +256,33 @@ public class GoToDefinitionToolTest
         when(file.exists()).thenReturn(true);
         when(file.getContents()).thenAnswer(invocation -> new ByteArrayInputStream(source.getBytes(StandardCharsets.UTF_8)));
         when(file.getCharset()).thenReturn("UTF-8");
+        when(file.getProject()).thenReturn(project);
+        when(file.getProjectRelativePath()).thenReturn(new Path("src/" + path));
+        when(file.getFullPath()).thenReturn(new Path("/" + name + "/src/" + path));
         return project;
     }
 
-    @Test
-    public void anAbsoluteModulePathIsRefusedByItsSpellingBeforeAnyLookup() throws Exception
+    private static IFile moduleFile(IProject project, String path)
     {
-        String path = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"),
-            "Unmapped-" + java.util.UUID.randomUUID() + ".bsl").toAbsolutePath().toString();
-        var resolve = GoToDefinitionTool.class.getDeclaredMethod("resolveMethodInModule",
-            org.eclipse.core.resources.IProject.class, String.class, String.class, String.class,
-            boolean.class, String.class);
-        resolve.setAccessible(true);
-        IProject project = mock(IProject.class);
-        try
+        return project.getFile(new Path("src/" + path));
+    }
+
+    @Test
+    public void aRetiredPathArgumentIsRefusedWithTheAddressAdvice()
+    {
+        for (String retired : new String[] { "modulePath", "filePath" })
         {
-            resolve.invoke(new GoToDefinitionTool((p, module) -> null), project, "P", path, "Missing", false, null);
-            org.junit.Assert.fail("an absolute modulePath must be refused");
+            Map<String, String> params = new HashMap<>();
+            params.put("projectName", "P");
+            params.put("symbol", "MyMethod");
+            params.put(retired, "CommonModules/Calc/Module.bsl");
+            var error = com.google.gson.JsonParser.parseString(new GoToDefinitionTool().execute(params)).getAsJsonObject();
+            assertFalse(error.get("success").getAsBoolean());
+            String message = error.get("error").getAsString();
+            assertTrue(message, message.contains(retired));
+            assertTrue(message, message.contains("fqn"));
+            assertTrue(message, message.contains("moduleType"));
         }
-        catch (java.lang.reflect.InvocationTargetException e)
-        {
-            assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof IllegalArgumentException);
-            String message = e.getCause().getMessage();
-            assertTrue(message, message.contains(path));
-            assertTrue(message, message.contains("must be relative"));
-            assertTrue(message, message.contains("list_modules"));
-        }
-        org.mockito.Mockito.verifyZeroInteractions(project);
     }
 
     @Test
@@ -300,20 +300,25 @@ public class GoToDefinitionToolTest
         org.mockito.Mockito.when(file.getContents()).thenAnswer(invocation -> new java.io.ByteArrayInputStream(
             "Procedure AvailableSibling()\nEndProcedure\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         org.mockito.Mockito.when(file.getCharset()).thenReturn("UTF-8");
+        org.mockito.Mockito.when(file.getProject()).thenReturn(project);
+        org.mockito.Mockito.when(file.getProjectRelativePath())
+            .thenReturn(new org.eclipse.core.runtime.Path("src/CommonModules/Calc/Module.bsl"));
         var resolve = GoToDefinitionTool.class.getDeclaredMethod("resolveMethodInModule",
-            org.eclipse.core.resources.IProject.class, String.class, String.class, String.class,
+            org.eclipse.core.resources.IProject.class, String.class, IFile.class, String.class,
             boolean.class, String.class);
         resolve.setAccessible(true);
         for (boolean emf : new boolean[] {true, false})
         {
             var tool = new GoToDefinitionTool((p, path) -> emf ? module : null);
-            String result = (String)resolve.invoke(tool, project, "P", "CommonModules/Calc/Module.bsl", "Missing", false, null);
+            String result = (String)resolve.invoke(tool, project, "P", file, "Missing", false, null);
             var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
             assertFalse(error.get("success").getAsBoolean());
             String message = error.get("error").getAsString();
             assertTrue(message, message.contains("Missing"));
             assertTrue(message, message.contains("Available methods"));
             assertTrue(message, message.contains("- AvailableSibling"));
+            assertTrue(message, message.contains("CommonModule.Calc Module"));
+            assertFalse(message, message.contains("Module.bsl"));
             assertFalse("message must not contain nested error JSON", message.startsWith("{"));
         }
     }
@@ -331,7 +336,7 @@ public class GoToDefinitionToolTest
         assertFalse(error.get("success").getAsBoolean());
         String message = error.get("error").getAsString();
         assertTrue(message, message.contains("MissingModule.MissingMethod"));
-        assertTrue(message, message.contains("modulePath"));
+        assertTrue(message, message.contains("fqn='Document.SalesOrder', moduleType='ObjectModule'"));
     }
 
     @Test
@@ -388,7 +393,9 @@ public class GoToDefinitionToolTest
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"symbol\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"modulePath\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"moduleType\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"modulePath\"")); //$NON-NLS-1$
     }
 
     /**
@@ -404,7 +411,7 @@ public class GoToDefinitionToolTest
     }
 
     /**
-     * The exhaustive detail (modes, conditional modulePath rule, bilingual
+     * The exhaustive detail (modes, conditional fqn rule, bilingual
      * notes) moved out of the always-loaded description/schema into getGuide().
      * Assert it landed there rather than vanishing.
      */
@@ -415,7 +422,7 @@ public class GoToDefinitionToolTest
         assertNotNull(guide);
         assertFalse(guide.isEmpty());
         // Conditional-parameter rule migrated from the schema/description.
-        assertTrue(guide.contains("modulePath")); //$NON-NLS-1$
+        assertTrue(guide.contains("fqn")); //$NON-NLS-1$
         // The three symbol forms / modes section migrated into the guide.
         assertTrue(guide.contains("Modes")); //$NON-NLS-1$
         // Metadata-FQN form example migrated into the guide.
@@ -445,14 +452,14 @@ public class GoToDefinitionToolTest
     }
 
     @Test
-    public void testBareMethodNeedsModulePath()
+    public void testBareMethodNeedsFqn()
     {
-        // An unqualified method name (no dot) must be rejected without modulePath.
+        // An unqualified method name (no dot) must be rejected without fqn.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("symbol", "MyMethod"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GoToDefinitionTool().execute(params);
-        assertTrue(result.contains("modulePath is required")); //$NON-NLS-1$
+        assertTrue(result.contains("fqn is required")); //$NON-NLS-1$
     }
 
     /**
@@ -503,18 +510,18 @@ public class GoToDefinitionToolTest
     }
 
     /**
-     * A bare method name WITH a blank modulePath is still rejected — an empty
-     * modulePath does not satisfy the "module context required" rule.
+     * A bare method name WITH a blank fqn is still rejected — an empty
+     * fqn does not satisfy the "module context required" rule.
      */
     @Test
-    public void testBareMethodWithBlankModulePathIsRejected()
+    public void testBareMethodWithBlankFqnIsRejected()
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("symbol", "MyMethod"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", ""); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GoToDefinitionTool().execute(params);
-        assertTrue(result.contains("modulePath is required")); //$NON-NLS-1$
+        assertTrue(result.contains("fqn is required")); //$NON-NLS-1$
     }
 
     // ==================== getResultFileName (pure, no workbench) ====================

@@ -14,10 +14,10 @@ import org.eclipse.core.resources.IProject;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
-import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
@@ -44,7 +44,7 @@ public class SymbolInfoService
 
     private final SymbolEditor editor = new SymbolEditor();
 
-    public Outcome getSymbolInfo(String projectName, String filePath, int line, int column)
+    public Outcome getSymbolInfo(String projectName, IFile file, int line, int column)
     {
         // Find the project
         ProjectContext ctx = ProjectContext.of(projectName);
@@ -60,30 +60,14 @@ public class SymbolInfoService
         }
 
         IProject project = ctx.project();
-
-        // Build the full path: project/src/filePath
-        IFile file;
-        try
-        {
-            file = BslModuleFiles.resolveModuleFile(project, filePath);
-        }
-        catch (RuntimeException e)
-        {
-            Refusals.log("Failed to resolve module", e); //$NON-NLS-1$
-            return Outcome.failure(e.getMessage());
-        }
-
-        if (file == null)
-        {
-            return Outcome.failure(BslModuleFiles.missingModule(filePath));
-        }
+        ModuleAddressAnswer module = ModuleAddressAnswer.ofFile(file);
         if (!file.exists())
         {
-            return Outcome.failure(BslModuleFiles.absentModuleFile(file, filePath) + " Project: " + projectName //$NON-NLS-1$
-                + "."); //$NON-NLS-1$
+            return Outcome.failure("Module '" + module.label() + "' has no source file in project '" + projectName //$NON-NLS-1$ //$NON-NLS-2$
+                + "'. Use list_modules to find the modules that exist."); //$NON-NLS-1$
         }
 
-        Outcome result = lookup(project, filePath, file, line, column);
+        Outcome result = lookup(project, file, line, column);
         if (result == null || result.error() == null && result.text() == null)
         {
             return Outcome.failure("Could not get symbol info");
@@ -92,14 +76,14 @@ public class SymbolInfoService
 
         FrontMatter fm = FrontMatter.create()
             .put("projectName", projectName) //$NON-NLS-1$
-            .put("module", filePath) //$NON-NLS-1$
+            .putModule(module)
             .put("line", line) //$NON-NLS-1$
             .put("column", column); //$NON-NLS-1$
 
         return Outcome.value(fm.wrapContent(result.text()));
     }
 
-    Outcome lookup(IProject project, String filePath, IFile targetFile, int targetLine, int targetColumn)
+    Outcome lookup(IProject project, IFile targetFile, int targetLine, int targetColumn)
     {
         AtomicReference<Outcome> resultRef = new AtomicReference<>();
 
@@ -121,7 +105,7 @@ public class SymbolInfoService
         if (result == null || result.canFallback() || result.error() == null && result.text() == null)
         {
             Outcome emfResult = ReadToolExecution.readModel(project, "get_symbol_info",
-                () -> getSymbolInfoViaEmf(project, filePath, targetLine, targetColumn));
+                () -> getSymbolInfoViaEmf(project, targetFile, targetLine, targetColumn));
             if (emfResult != null && (emfResult.text() != null || emfResult.error() != null)) result = emfResult;
         }
         return result;
@@ -173,11 +157,12 @@ public class SymbolInfoService
     /**
      * Fallback: gets symbol info via EMF model without opening editor.
      */
-    Outcome getSymbolInfoViaEmf(IProject project, String filePath, int line, int column)
+    Outcome getSymbolInfoViaEmf(IProject project, IFile file, int line, int column)
     {
         try
         {
-            Module module = BslModuleModels.loadModule(project, filePath);
+            Module module = BslModuleModels.loadModule(project,
+                file.getProjectRelativePath().removeFirstSegments(1).toString());
             if (module == null)
             {
                 return null;
@@ -185,11 +170,6 @@ public class SymbolInfoService
 
             // Read original file content to calculate correct offset
             // (readFileLines strips line terminators, so we read raw content instead)
-            IFile file = BslModuleFiles.resolveModuleFile(project, filePath);
-            if (file == null)
-            {
-                return null;
-            }
             String content = null;
             try (java.io.InputStream is = file.getContents())
             {

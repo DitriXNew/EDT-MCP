@@ -67,10 +67,77 @@ public class GetMarkersToolTest
         String schema = new GetMarkersTool().getInputSchema();
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"filePath\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"objects\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"objectFqns\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"filePath\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"markerKind\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"priority\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"limit\"")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testObjectsAndObjectFqnsAreExclusive()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("objects", "[\"Calc\"]"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("objectFqns", "[\"CommonModule.Calc\"]"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new GetMarkersTool().execute(params);
+        assertTrue(result, result.contains("not both")); //$NON-NLS-1$
+        assertFalse(result.contains("## Markers")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAMarkerFileIsNamedByItsPairAndFilteredInBothLanguages()
+    {
+        GetMarkersTool.MarkerRow module = row("src/CommonModules/" + CALC + "/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("CommonModule." + CALC, module.fqn); //$NON-NLS-1$
+        assertEquals("Module", module.moduleType); //$NON-NLS-1$
+        assertNull(module.file);
+
+        assertTrue(filter(false, CALC).keeps(module));
+        assertTrue(filter(true, "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c." + CALC).keeps(module)); //$NON-NLS-1$
+        assertTrue(filter(true, "CommonModule." + CALC).keeps(module)); //$NON-NLS-1$
+        assertFalse("an exact address matches at a segment boundary only", //$NON-NLS-1$
+            filter(true, "CommonModule." + CALC.substring(0, 3)).keeps(module)); //$NON-NLS-1$
+        assertTrue(filter(false).keeps(module));
+    }
+
+    @Test
+    public void testAFileOutsideTheTreeIsNamedByItsFileAndPassesOnlyNoFilter()
+    {
+        GetMarkersTool.MarkerRow outside = row(".project"); //$NON-NLS-1$
+        assertEquals(".project", outside.file); //$NON-NLS-1$
+        assertEquals(Boolean.TRUE, outside.outsideMetadata);
+        assertNull(outside.fqn);
+        assertTrue(filter(false).keeps(outside));
+        assertFalse(filter(false, "project").keeps(outside)); //$NON-NLS-1$
+
+        GetMarkersTool.MarkerRow mdo = row("src/Catalogs/Goods/Goods.mdo"); //$NON-NLS-1$
+        assertEquals("Catalog.Goods", mdo.fqn); //$NON-NLS-1$
+        assertTrue(filter(true, "Catalog.Goods").keeps(mdo)); //$NON-NLS-1$
+    }
+
+    private static final String CALC = "\u0420\u0430\u0441\u0447\u0435\u0442"; //$NON-NLS-1$
+
+    private static GetMarkersTool.ResourceFilter filter(boolean exact, String... entries)
+    {
+        return new GetMarkersTool.ResourceFilter(
+            com.ditrix.edt.mcp.server.utils.ObjectScopeFilter.variants(java.util.Arrays.asList(entries), exact), exact);
+    }
+
+    private static GetMarkersTool.MarkerRow row(String projectRelativePath)
+    {
+        org.eclipse.core.resources.IProject project = org.mockito.Mockito.mock(org.eclipse.core.resources.IProject.class);
+        org.mockito.Mockito.when(project.getName()).thenReturn("P"); //$NON-NLS-1$
+        org.eclipse.core.resources.IResource resource = org.mockito.Mockito.mock(org.eclipse.core.resources.IFile.class);
+        org.mockito.Mockito.when(resource.getType()).thenReturn(org.eclipse.core.resources.IResource.FILE);
+        org.mockito.Mockito.when(resource.getFullPath())
+            .thenReturn(new org.eclipse.core.runtime.Path("/P/" + projectRelativePath)); //$NON-NLS-1$
+        org.mockito.Mockito.when(resource.getProjectRelativePath())
+            .thenReturn(new org.eclipse.core.runtime.Path(projectRelativePath));
+        org.eclipse.core.resources.IMarker marker = org.mockito.Mockito.mock(org.eclipse.core.resources.IMarker.class);
+        org.mockito.Mockito.when(marker.getResource()).thenReturn(resource);
+        return GetMarkersTool.MarkerRow.of(project, marker);
     }
 
     @Test

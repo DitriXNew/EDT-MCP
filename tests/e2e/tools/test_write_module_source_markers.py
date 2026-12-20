@@ -8,7 +8,7 @@ by checkId + message against the module's markers read just before the write - n
 the `New markers` and `Markers` tables. The write is not blocked or rolled back by markers unless
 `rejectOnNewMarkers` asks for it (#1067, part B; the tests at the end of this file).
 
-Anti-cheat: every claim is cross-checked against a SEPARATE tool, get_project_errors modulePaths on the same
+Anti-cheat: every claim is cross-checked against a SEPARATE tool, get_project_errors modules on the same
 module - the tool's own report cannot vouch for itself, and a stub that always answered "no markers" or
 "everything is new" fails the before/after counts.
 
@@ -23,7 +23,7 @@ import time
 
 from harness import (
     call, assert_ok, assert_contains, assert_error, assert_no_diff, e2e_test, E2EAssertion, E2ESkip, PROJECT,
-    split_markdown_row,
+    split_markdown_row, problem_table_rows,
     poll_disk_path_gone, PROJECT_DIR,
 )
 
@@ -66,27 +66,23 @@ def _module_errors(module=MODULE, severity=None):
 
     The columns are found by their header names: the detailed format adds Offset/Length/Has docs columns, so a
     fixed column count or position would silently match nothing."""
-    args = {"projectName": PROJECT, "modulePaths": [module], "limit": 1000}
+    owner = _common_module_fqn(module)
+    args = {"projectName": PROJECT, "modules": [{"fqn": owner}], "limit": 1000}
     if severity is not None:
         args["severity"] = severity
     r = call("get_project_errors", args)
     assert_ok(r, "get_project_errors of the module")
     structured = r.structured if isinstance(r.structured, dict) else {}
     text = structured.get("report") if isinstance(structured.get("report"), str) else (r.text or "")
-    rows = []
-    index = None
-    for line in text.splitlines():
-        cells = split_markdown_row(line)
-        if not cells:
-            continue
-        if "Module path" in cells and "Check code" in cells and "Line" in cells:
-            index = (cells.index("Module path"), cells.index("Check code"), cells.index("Line"))
-            continue
-        if index is None or set("".join(cells)) <= set("-: ") or len(cells) <= max(index):
-            continue
-        if cells[index[0]] == module:
-            rows.append((cells[index[1]].strip("`"), cells[index[2]]))
-    return rows
+    return [(row["Check code"].strip("`"), row["Line"]) for row in problem_table_rows(text)
+            if row.get("fqn") == owner and row.get("moduleType") == "Module"]
+
+
+def _common_module_fqn(module):
+    """The owner of a common module's path, as get_project_errors addresses and reports it."""
+    parts = module.split("/")
+    assert len(parts) == 3 and parts[0] == "CommonModules" and parts[2] == "Module.bsl", module
+    return "CommonModule." + parts[1]
 
 
 def _write(mode, must_finish=False, module=MODULE, **args):

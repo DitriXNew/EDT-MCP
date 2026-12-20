@@ -86,7 +86,9 @@ public class ValidateQueryToolTest
         assertTrue(schema.contains("\"queryText\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"dcsMode\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"includeFields\""));
-        assertTrue(schema.contains("\"modulePath\""));
+        assertTrue(schema.contains("\"fqn\""));
+        assertTrue(schema.contains("\"moduleType\""));
+        assertFalse(schema.contains("\"modulePath\""));
         assertTrue(schema.contains("\"method\""));
         assertTrue(schema.contains("\"required\":[\"projectName\"]")); //$NON-NLS-1$
     }
@@ -134,7 +136,7 @@ public class ValidateQueryToolTest
 
         assertNotNull(result);
         assertTrue(result.contains("\"success\":false")); //$NON-NLS-1$
-        assertTrue(result.contains("exactly one of queryText or modulePath")); //$NON-NLS-1$
+        assertTrue(result.contains("exactly one of queryText or fqn")); //$NON-NLS-1$
     }
 
     @Test
@@ -189,15 +191,15 @@ public class ValidateQueryToolTest
         for (String query : new String[] { "SELECT 1", "" })
         {
             String result = new ValidateQueryTool().execute(Map.of("projectName", "AnyProject", "queryText", query,
-                "modulePath", "CommonModules/Calc/Module.bsl"));
+                "fqn", "CommonModule.Calc"));
             assertTrue(result.contains("\"success\":false"));
-            assertTrue(result.contains("exactly one of queryText or modulePath"));
+            assertTrue(result.contains("exactly one of queryText or fqn"));
             assertTrue(result.contains("list_modules"));
         }
     }
 
     @Test
-    public void rejectsMethodWithoutModulePathEvenWithQueryText()
+    public void rejectsMethodWithoutFqnEvenWithQueryText()
     {
         for (Map<String, String> params : java.util.List.of(
             Map.of("projectName", "AnyProject", "method", "Queries"),
@@ -205,20 +207,19 @@ public class ValidateQueryToolTest
         {
             String result = new ValidateQueryTool().execute(params);
             assertTrue(result.contains("\"success\":false"));
-            assertTrue(result.contains("method requires modulePath"));
-            assertTrue(result.contains("list_modules"));
+            assertTrue(result.contains("method requires fqn"));
         }
     }
 
     @Test
-    public void rejectsBlankMethodAndModulePath()
+    public void rejectsBlankMethodAndFqn()
     {
         String result = new ValidateQueryTool().execute(Map.of("projectName", "AnyProject", "method", " ",
-            "modulePath", "CommonModules/Calc/Module.bsl"));
+            "fqn", "CommonModule.Calc"));
         assertTrue(result.contains("method must be a non-blank"));
         assertTrue(result.contains("get_module_structure"));
-        result = new ValidateQueryTool().execute(Map.of("projectName", "AnyProject", "modulePath", " "));
-        assertTrue(result.contains("exactly one of queryText or modulePath"));
+        result = new ValidateQueryTool().execute(Map.of("projectName", "AnyProject", "fqn", " "));
+        assertTrue(result.contains("exactly one of queryText or fqn"));
     }
 
     @Test
@@ -228,8 +229,22 @@ public class ValidateQueryToolTest
             com.google.gson.JsonParser.parseString(new ValidateQueryTool().getInputSchema()));
         var properties = schema.getAsJsonObject().getAsJsonObject("properties");
         assertTrue(properties.getAsJsonObject("queryText").get("description").getAsString().contains("exactly one"));
-        assertTrue(properties.getAsJsonObject("method").get("description").getAsString().contains("only with modulePath"));
-        assertTrue(properties.getAsJsonObject("modulePath").get("description").getAsString().contains("CommonModules/"));
+        assertTrue(properties.getAsJsonObject("method").get("description").getAsString().contains("only with fqn"));
+        assertTrue(properties.has("fqn"));
+        assertTrue(properties.has("moduleType"));
+    }
+
+    @Test
+    public void rejectsModuleTypeWithoutFqnAndTheRetiredModulePath()
+    {
+        String result = new ValidateQueryTool().execute(Map.of("projectName", "AnyProject", "queryText", "SELECT 1",
+            "moduleType", "\u041c\u043e\u0434\u0443\u043b\u044c\u041c\u0435\u043d\u0435\u0434\u0436\u0435\u0440\u0430"));
+        assertTrue(result, result.contains("moduleType requires fqn"));
+        result = new ValidateQueryTool().execute(Map.of("projectName", "AnyProject",
+            "modulePath", "CommonModules/Calc/Module.bsl"));
+        assertTrue(result, result.contains("\"success\":false"));
+        assertTrue(result, result.contains("modulePath"));
+        assertTrue(result, result.contains("moduleType"));
     }
 
 }

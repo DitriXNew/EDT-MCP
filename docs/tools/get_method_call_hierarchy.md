@@ -6,7 +6,8 @@ Trace which BSL methods call a method or are called by it; optional depth walks 
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name (required) |
-| modulePath | yes | string | Path from src/ folder, e.g. 'CommonModules/MyModule/Module.bsl' (required) |
+| fqn | yes | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
+| moduleType | — | string (one of: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule) | Omit when the object has only one module. |
 | methodName | — | string | Name of the procedure/function (case-insensitive). Required for direction 'callers'/'callees'; optional for 'outgoing' (omit to aggregate the whole module). |
 | direction | — | string (one of: callers, callees, outgoing) | 'callers' = who calls this method, 'callees' = what it calls, 'outgoing' = aggregated distinct call targets (module-wide when methodName is omitted). |
 | extApiPrefix | — | string | For direction 'outgoing': literal call-qualifier prefix (case-insensitive) that flags a target as an external service API. Default: the 1C region name 'ПрограммныйИнтерфейсСервиса'. |
@@ -26,7 +27,7 @@ Resolves a BSL method's call graph in one direction at a time using the semantic
 
 ## Parameter details
 - `projectName` (required) - EDT project name.
-- `modulePath` (required) - path from the project's `src/` folder to the module that DEFINES the method, e.g. `CommonModules/MyModule/Module.bsl` or `Documents/SalesOrder/ManagerModule.bsl`.
+- `fqn` (required) + `moduleType` - the module that DEFINES the method: its owner, e.g. `CommonModule.MyModule` or `Document.SalesOrder`, and its kind (e.g. `ManagerModule`; omit it when the owner has one module). Type and kind tokens are accepted in either language.
 - `methodName` - the procedure/function name; case-insensitive, matched by programmatic Name (not by synonym). Required for `callers` and `callees`. Optional for `outgoing`: omit it to aggregate the whole module; supply it to aggregate a single method's body.
 - `direction` - `callers` (default) = who calls this method; `callees` = what this method calls; `outgoing` = aggregated distinct call targets. An unknown value returns an error.
 - `extApiPrefix` - only used by `outgoing`. A literal call-qualifier prefix, compared case-insensitively against each target's qualifier token; a match flags the row as an external service API (`ExtAPI = yes`). This is a plain text match on the call qualifier (`Module` part), NOT a resolved-module lookup. Default: the conventional 1C region name `ПрограммныйИнтерфейсСервиса`.
@@ -73,24 +74,24 @@ Each distinct pair reports the number of call sites (`Count`) and the smallest s
 
 ## Output
 Markdown table.
-- Callers, `depth=1` (default): # / Module / Method / Line / Call Code.
-- Callers, `depth>1`: # / Level / Module / Method / Line / Via # / Flags (one row per unique caller) - see "Transitive callers" above.
+- Callers, `depth=1` (default): # / fqn / moduleType / Method / Line / Call Code.
+- Callers, `depth>1`: # / Level / fqn / moduleType / Method / Line / Via # / Flags (one row per unique caller) - see "Transitive callers" above.
 - Callees: # / Called Method / Line / Call Code. Long or multi-line call expressions are compacted (comment lines stripped, body collapsed to `Name(...)`).
 - Outgoing: Qualifier / Method / Count / First line / ExtAPI (one row per distinct target, first-seen order).
 
 ## Examples
-- Callers (default): `{projectName, modulePath: "CommonModules/MyModule/Module.bsl", methodName: "DoWork"}`.
-- Transitive impact before a signature change: `{projectName, modulePath: "CommonModules/MyModule/Module.bsl", methodName: "DoWork", depth: 4}`.
-- Transitive on a hub method, with a wider budget: `{projectName, modulePath: "...", methodName: "DoWork", depth: 3, limit: 300}`.
-- Callees: `{projectName, modulePath: "CommonModules/MyModule/Module.bsl", methodName: "DoWork", direction: "callees"}`.
-- Outgoing, single method: `{projectName, modulePath: "CommonModules/MyModule/Module.bsl", methodName: "DoWork", direction: "outgoing"}`.
-- Outgoing, whole module (methodName omitted): `{projectName, modulePath: "CommonModules/MyModule/Module.bsl", direction: "outgoing"}`.
-- Outgoing with a custom ext-API prefix: `{projectName, modulePath: "CommonModules/MyModule/Module.bsl", direction: "outgoing", extApiPrefix: "PublicApi"}`.
+- Callers (default): `{projectName, fqn: "CommonModule.MyModule", methodName: "DoWork"}`; a manager method: `{projectName, fqn: "Document.SalesOrder", moduleType: "ManagerModule", methodName: "DoWork"}`.
+- Transitive impact before a signature change: `{projectName, fqn: "CommonModule.MyModule", methodName: "DoWork", depth: 4}`.
+- Transitive on a hub method, with a wider budget: `{projectName, fqn: "...", methodName: "DoWork", depth: 3, limit: 300}`.
+- Callees: `{projectName, fqn: "CommonModule.MyModule", methodName: "DoWork", direction: "callees"}`.
+- Outgoing, single method: `{projectName, fqn: "CommonModule.MyModule", methodName: "DoWork", direction: "outgoing"}`.
+- Outgoing, whole module (methodName omitted): `{projectName, fqn: "CommonModule.MyModule", direction: "outgoing"}`.
+- Outgoing with a custom ext-API prefix: `{projectName, fqn: "CommonModule.MyModule", direction: "outgoing", extApiPrefix: "PublicApi"}`.
 
 ## Notes & gotchas
 - **STATIC invocations only.** A call made dynamically - `Execute`/`Eval` over a built string, a handler named by string in metadata, platform dispatch - is invisible to this tool in every direction and at every depth. `Complete: yes` therefore means "complete for what a static scan can see", NOT "nothing else calls this method". Treat the result as a lower bound on impact and check dynamic dispatch separately.
 - The search covers `<project>/src` of the ONE project named in `projectName`. A caller living in a different project (an extension over this configuration, or a configuration this one is extended by) is not searched.
-- For `callers`/`callees`, `modulePath` must point at the module that DEFINES the method; if the method is not found there the tool returns a not-found response listing the module's methods. The same applies to a scoped `outgoing` call (with `methodName`).
+- For `callers`/`callees`, `fqn` + `moduleType` must name the module that DEFINES the method; if the method is not found there the tool returns a not-found response listing the module's methods. The same applies to a scoped `outgoing` call (with `methodName`).
 - `callees` and `outgoing` list raw invocation names from the scanned body and do not resolve each target to its defining module.
 - `extApiPrefix` matching is literal on the call qualifier text (e.g. `ПрограммныйИнтерфейсСервисаТовары` starts with the default prefix); it does not resolve or open the qualifying module.
 - Caller searches at every depth have a shared 45s budget, including root retries and native type inference, and release the UI/BM read boundary between batches. A parse already started can overrun that deadline. Search gaps (including unreadable/unloadable/unverified modules) make the answer incomplete. A missing root AST returns an error pointing at the EDT Error Log.

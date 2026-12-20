@@ -117,8 +117,8 @@ public class SearchInDcsReviewRegressionTest
         assertEquals(1, full.split("\\*\\*Line ", -1).length - 1); //$NON-NLS-1$
         assertCount("&Period", 2, "limit", "1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("## Search Files for \"&Period\"\n\n**Total matching lines:** 2 in **1** files\n\n" //$NON-NLS-1$
-            + MarkdownUtils.tableHeader("File", "Template", "Matching lines") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + MarkdownUtils.tableRow(DCS_PATH, "Report.Stock.Template.Main", "2"), //$NON-NLS-1$ //$NON-NLS-2$
+            + MarkdownUtils.tableHeader("fqn", "Matching lines") //$NON-NLS-1$ //$NON-NLS-2$
+            + MarkdownUtils.tableRow("Report.Stock.Template.Main", "2"), //$NON-NLS-1$ //$NON-NLS-2$
             search("&Period", "outputMode", "files", "limit", "1")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
     }
 
@@ -159,12 +159,13 @@ public class SearchInDcsReviewRegressionTest
         schema("<query>&amp;Period</query>\n"); //$NON-NLS-1$
         SearchInCodeTool code = new SearchInCodeTool();
         assertEquals("## Search Results for \"&amp;Period\"\n\n**Total:** 1 matching lines in 1 files\n\n" //$NON-NLS-1$
-            + "### " + BSL_PATH + "\n\n**Line 1:**\n```bsl\n1: // &amp;Period\n```\n\n", //$NON-NLS-1$ //$NON-NLS-2$
+            + "### CommonModule.Alpha Module\n\n**Line 1:**\n```bsl\n1: // &amp;Period\n```\n\n", //$NON-NLS-1$
             code.execute(params("&amp;Period"))); //$NON-NLS-1$
         assertEquals("## Search Count for \"&amp;Period\"\n\n**Total matching lines:** 1 in **1** files\n", //$NON-NLS-1$
             code.execute(params("&amp;Period", "outputMode", "count"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("## Search Files for \"&amp;Period\"\n\n**Total matching lines:** 1 in **1** files\n\n" //$NON-NLS-1$
-            + MarkdownUtils.tableHeader("File", "Matching lines") + MarkdownUtils.tableRow(BSL_PATH, "1"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + MarkdownUtils.tableHeader("fqn", "moduleType", "Matching lines") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + MarkdownUtils.tableRow("CommonModule.Alpha", "Module", "1"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             code.execute(params("&amp;Period", "outputMode", "files"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("## Search Results for \"&Period\"\n\n**Total:** 0 matching lines in 0 files\n\nNo matches found.\n", //$NON-NLS-1$
             code.execute(params("&Period"))); //$NON-NLS-1$
@@ -188,14 +189,14 @@ public class SearchInDcsReviewRegressionTest
     }
 
     @Test
-    public void testTemplateFqnPromiseIsLimitedToRecognisedLayouts() throws CoreException
+    public void testAnUnrecognisedLayoutIsNamedOutsideMetadataNeverByAGuessedFqn() throws CoreException
     {
         String description = new SearchInDcsTool().getDescription();
-        assertTrue(description, description.contains("template FQN when the layout is recognised")); //$NON-NLS-1$
+        assertTrue(description, description.contains("template FQN")); //$NON-NLS-1$
         fixture.file("src/Odd/Other.dcs", "<query>needle</query>\n"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = search("needle"); //$NON-NLS-1$
-        assertTrue(result, result.contains("### Odd/Other.dcs")); //$NON-NLS-1$
-        assertFalse(result, result.contains("**Template:**")); //$NON-NLS-1$
+        assertTrue(result, result.contains("### src/Odd/Other.dcs (outsideMetadata)\n")); //$NON-NLS-1$
+        assertFalse(result, result.contains("Template.")); //$NON-NLS-1$
     }
 
     @Test

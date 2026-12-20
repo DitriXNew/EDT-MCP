@@ -6,11 +6,11 @@ getResponseType() == MARKDOWN, so the payload is in r.text (NOT r.structured).
 It walks the project's src/ tree, matches each line against a compiled Pattern,
 and renders markdown. outputMode selects the shape:
   - "full"  (default): "## Search Results for \"<q>\"" + "**Total:** N matching lines in M files"
-            + per-file "### <path>" sections with "**Line K:**" + ```bsl``` context blocks.
+            + per-file "### <fqn> <moduleType>" sections with "**Line K:**" + ```bsl``` context blocks.
   - "count":           "## Search Count for \"<q>\"" + "**Total matching lines:** N in **M** files".
-  - "files":           "## Search Files for \"<q>\"" + a "| File | Matching lines |" table.
+  - "files":           "## Search Files for \"<q>\"" + a "| fqn | moduleType | Matching lines |" table.
   - "lines":           "## Search Lines for \"<q>\"" + the "**Total:**" line of full mode + ONE
-            ```text``` fence of "<path>:<line>: <matched line verbatim>" rows (no per-file
+            ```text``` fence of "<fqn> <moduleType>:<line>: <matched line verbatim>" rows (no per-file
             headings, no context: contextLines is ignored; limit caps the rows as in full).
 A query with no hits renders the literal sentinel "No matches found.".
 
@@ -90,9 +90,10 @@ def test_full_mode_finds_literal_token_in_real_file():
     # Header echoes the query -> proves the query reached the formatter.
     assert_contains(r.text, 'Search Results for "// TEST DEBUG"',
                     "full-mode header must echo the query")
-    # The match lives in this file -> its "### <path>" section must be present.
-    assert_contains(r.text, "### Configuration/ManagedApplicationModule.bsl",
-                    "the file actually containing the token must be reported")
+    # The match lives in this module -> its "### <fqn> <moduleType>" section must be present.
+    assert_contains(r.text, "### Configuration ManagedApplicationModule",
+                    "the module actually containing the token must be named by its address")
+    assert_not_contains(r.text, ".bsl", "no file path is printed")
     # The context block carries the matched source line verbatim (numbered, in a code
     # fence). A no-op tool that returns an empty result cannot produce this.
     assert_contains(r.text, "// TEST DEBUG",
@@ -131,7 +132,7 @@ def test_count_mode_reports_exact_totals_for_known_token():
 
 @e2e_test(tool="search_in_code", kind="read")
 def test_files_mode_lists_matching_file_with_count():
-    """files mode renders a "| File | Matching lines |" table, one row per matching file with
+    """files mode renders a "| fqn | moduleType | Matching lines |" table, one row per matching file with
     its per-file count. The literal word "Error" matches the single line of
     CommonModules/Error/Module.bsl (and nowhere else) -> exactly that file, count 1."""
     r = call("search_in_code",
@@ -142,10 +143,11 @@ def test_files_mode_lists_matching_file_with_count():
     assert_contains(r.text, 'Search Files for "Error"',
                     "files mode must use the files header")
     # The table row must name the file that contains the token, with its count.
-    assert_contains(r.text, "CommonModules/Error/Module.bsl",
-                    "files mode must list the file that contains the token")
+    assert_contains(r.text, "| fqn | moduleType | Matching lines |", "the address pair columns")
+    assert_contains(r.text, "| CommonModule.Error | Module | 1 |",
+                    "files mode must list the module that contains the token")
     # The OK module is empty -> it can never appear as a matching file.
-    assert_not_contains(r.text, "CommonModules/OK/Module.bsl",
+    assert_not_contains(r.text, "CommonModule.OK",
                         "the empty OK module must never be reported as a match")
     assert_no_diff("a read tool must not touch the project on disk")
 
@@ -163,12 +165,12 @@ def test_files_mode_limit_and_alias_fetch_the_complete_tail():
                         "all pages keep the scan totals")
     assert first.text == alias.text, "maxResults remains an alias for limit"
     assert_contains(first.text, "next page: offset=1", "the first page offers an exact offset")
-    assert_contains(first.text, "| CommonModules/Calc/Module.bsl | 1 |", "first path")
-    assert_not_contains(first.text, "CommonModules/DrySignal/Module.bsl", "limit=1")
-    assert_not_contains(first.text, "Configuration/ManagedApplicationModule.bsl", "limit=1")
-    assert_not_contains(tail.text, "CommonModules/Calc/Module.bsl", "the previous path was skipped")
-    assert_contains(tail.text, "| CommonModules/DrySignal/Module.bsl | 1 |", "second path")
-    assert_contains(tail.text, "| Configuration/ManagedApplicationModule.bsl | 1 |", "last path")
+    assert_contains(first.text, "| CommonModule.Calc | Module | 1 |", "first module")
+    assert_not_contains(first.text, "CommonModule.DrySignal", "limit=1")
+    assert_not_contains(first.text, "| Configuration |", "limit=1")
+    assert_not_contains(tail.text, "CommonModule.Calc", "the previous module was skipped")
+    assert_contains(tail.text, "| CommonModule.DrySignal | Module | 1 |", "second module")
+    assert_contains(tail.text, "| Configuration | ManagedApplicationModule | 1 |", "last module")
     assert_not_contains(tail.text, "next page", "the final page has no continuation")
     assert_no_diff("paging must not touch the project on disk")
 
@@ -188,7 +190,7 @@ def test_metadatatype_filter_scopes_search_to_folder():
     assert_contains(r.text, "No matches found.",
                     "the commonModules filter must exclude the Configuration module")
     # The Configuration file's section must NOT leak through the filter.
-    assert_not_contains(r.text, "### Configuration/ManagedApplicationModule.bsl",
+    assert_not_contains(r.text, "### Configuration ManagedApplicationModule",
                         "a respected metadata filter must not report out-of-scope files")
     assert_no_diff("a read tool must not touch the project on disk")
 
@@ -241,7 +243,7 @@ def test_regex_mode_matches_pattern():
     assert_no_diff("a read tool must not touch the project on disk")
 
 
-MANAGED_APP = "Configuration/ManagedApplicationModule.bsl"
+MANAGED_APP = "Configuration ManagedApplicationModule"
 
 
 def _lines_block(text):
@@ -252,9 +254,9 @@ def _lines_block(text):
 
 
 @e2e_test(tool="search_in_code", kind="read")
-def test_lines_mode_prints_path_line_text_without_file_headings():
-    """lines mode renders ONE fence of "<path>:<line>: <matched line verbatim>" rows. The
-    literal "A + B" is on line 2 of CommonModules/Calc/Module.bsl, written with a leading
+def test_lines_mode_prints_address_line_text_without_file_headings():
+    """lines mode renders ONE fence of "<fqn> <moduleType>:<line>: <matched line verbatim>" rows.
+    The literal "A + B" is on line 2 of the CommonModule.Calc module, written with a leading
     TAB ("\\tВозврат A + B;"): the row must carry that tab byte-for-byte. No "### " file
     heading and no "**Line" block may appear - those are the full-mode shape."""
     r = call("search_in_code",
@@ -263,8 +265,8 @@ def test_lines_mode_prints_path_line_text_without_file_headings():
 
     assert_contains(r.text, 'Search Lines for "A + B"', "lines mode must use the lines header")
     rows = _lines_block(r.text)
-    assert "CommonModules/Calc/Module.bsl:2: \tВозврат A + B;" in rows, \
-        "the Calc row must be path:line: + the verbatim source line:\n" + r.text
+    assert "CommonModule.Calc Module:2: \tВозврат A + B;" in rows, \
+        "the Calc row must be fqn moduleType:line: + the verbatim source line:\n" + r.text
     assert_contains(r.text, "**Total:** %d matching lines in %d files" % (len(rows), len(rows)),
                     "every match of this one-per-file literal is a row (no limit reached)")
     assert_not_contains(r.text, "### ", "lines mode has no per-file headings")
@@ -378,7 +380,7 @@ def _text_template(owner, root, name, text):
     })
     assert_ok(details, "seed template model read-back")
     assert_contains(details.text, "TextDocument", "seed model type")
-    return path[4:]
+    return fqn
 
 
 def _remove_text_owner(owner, root):
@@ -394,31 +396,33 @@ def _remove_text_owner(owner, root):
 
 
 @e2e_test(tool="search_in_code", kind="write-metadata")
-def test_text_templates_opt_in_bilingual_coordinates_filters_and_readable_paths():
+def test_text_templates_opt_in_bilingual_coordinates_filters_and_readable_fqns():
     owner, root = _text_owner("E2EПоиск1023")
     try:
-        path = _text_template(owner, root, "Запрос", "SELECT Temp1023\nВЫБРАТЬ ВТ1023.Поле\n")
+        fqn = _text_template(owner, root, "Запрос", "SELECT Temp1023\nВЫБРАТЬ ВТ1023.Поле\n")
         before = tree_snapshot()
         plain = _text_search("ВТ1023.Поле", includeTextTemplates=False)
         assert_contains(plain, "**Total:** 0 matching lines in 0 files", "default still excludes templates")
-        for mask in ("Template.txt", "Templates", "**/Запрос/Template.txt"):
-            text = _text_search("вт1023.поле", fileMask=mask, metadataType="reports", outputMode="lines")
+        for scope in ({"objects": [".Template."]}, {"objects": [".template.запрос"]}, {"objects": [fqn]},
+                      {"objectFqns": [owner]}, {"objectFqns": ["Отчет.E2EПоиск1023"]}):
+            text = _text_search("вт1023.поле", metadataType="reports", outputMode="lines", **scope)
             assert_contains(text, "**Total:** 1 matching lines in 1 files", "case-insensitive Cyrillic literal")
-            assert_contains(text, path + ":2:9 [text template]: ВЫБРАТЬ ВТ1023.Поле", "source coordinates")
-        english = _text_search("SELECT", fileMask=path, caseSensitive=True, outputMode="count")
+            assert_contains(text, fqn + ":2:9 [text template]: ВЫБРАТЬ ВТ1023.Поле", "source coordinates")
+            assert_contains(text, "get_metadata_details", "a template hit names the tool that reads it")
+        modules_only = _text_search("вт1023.поле", moduleTypes=["Module"], outputMode="count")
+        assert_contains(modules_only, "**Total matching lines:** 0 in **0** files", "moduleTypes excludes templates")
+        english = _text_search("SELECT", objects=[fqn], caseSensitive=True, outputMode="count")
         assert_contains(english, "**Total matching lines:** 1 in **1** files", "English literal is found")
-        dialect = _text_search("SELECT", fileMask=path, outputMode="count")
+        dialect = _text_search("SELECT", objects=[fqn], outputMode="count")
         assert_contains(dialect, "**Total matching lines:** 1 in **1** files", "no ru/en keyword expansion")
         for options in ({"caseSensitive": True, "query": "вт1023.поле"},
                         {"metadataType": "dataProcessors", "query": "ВТ1023.Поле"},
                         {"query": "ВТ1023.*"}):
             query = options.pop("query")
-            result = _text_search(query, fileMask=path, **options)
+            result = _text_search(query, objects=[fqn], **options)
             assert_contains(result, "**Total:** 0 matching lines in 0 files", "literal/case/type scope")
-        source = call("read_module_source", {
-            "projectName": PROJECT, "modulePath": path, "startLine": 2, "endLine": 2,
-        })
-        assert_ok(source, "search path is a readable modulePath")
+        source = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [fqn]})
+        assert_ok(source, "the hit's fqn is readable with get_metadata_details")
         assert_contains(source.text, "ВЫБРАТЬ ВТ1023.Поле", "read back matching template line")
         assert_tree_unchanged(before, "template searches and source read change nothing")
     finally:
@@ -430,12 +434,12 @@ def test_text_templates_long_html_tail_snippet_and_all_output_modes():
     owner, root = _text_owner("E2EHtml1023")
     try:
         source = "<html>" + "x" * 200000 + "Needle1023</html>"
-        path = _text_template(owner, root, "Html", source)
+        fqn = _text_template(owner, root, "Html", source)
         before = tree_snapshot()
         for mode in ("full", "lines"):
-            text = _text_search("Needle1023", fileMask=path, outputMode=mode, contextLines=5)
+            text = _text_search("Needle1023", objects=[fqn], outputMode=mode, contextLines=5)
             assert_contains(text, "**Total:** 1 matching lines in 1 files", "tail hit is counted")
-            assert_contains(text, path, "tail hit uses src-relative path")
+            assert_contains(text, fqn, "tail hit is named by the template fqn")
             assert_contains(text, "200007", "tail hit uses its absolute column")
             assert_contains(text, "Needle1023</html>", "snippet reaches the tail")
             assert_not_contains(text, "x" * 301, "no full long line or oversized snippet")
@@ -443,11 +447,10 @@ def test_text_templates_long_html_tail_snippet_and_all_output_modes():
             assert fences, "details must contain a fenced snippet"
             assert len(text) < 1500, "contextLines cannot inflate the template snippet"
         for mode in ("files", "count"):
-            text = _text_search("Needle1023", fileMask=path, outputMode=mode)
+            text = _text_search("Needle1023", objects=[fqn], outputMode=mode)
             assert_contains(text, "**Total matching lines:** 1 in **1** files", "exact template totals")
             if mode == "files":
-                assert_contains(text, path, "matching template file row")
-                assert_contains(text, "| 1 | text template |", "template source kind")
+                assert_contains(text, "| " + fqn + " |  | 1 | text template |", "template row and source kind")
         assert_tree_unchanged(before, "all search modes change nothing")
     finally:
         _remove_text_owner(owner, root)
@@ -506,13 +509,13 @@ def test_text_templates_require_current_text_document_metadata_before_reading():
     wait_for_project_ready()
     before = tree_snapshot()
     for mode in ("full", "lines", "count", "files"):
-        text = _text_search("MetadataNeedle1023", fileMask=root[4:], outputMode=mode)
+        text = _text_search("MetadataNeedle1023", objectFqns=[owner], outputMode=mode)
         total = "**Total:** 1 matching lines in 1 files" if mode in ("full", "lines") else (
             "**Total matching lines:** 1 in **1** files")
         assert_contains(text, total, "only the current TextDocument participates")
         assert_not_contains(text, "INCOMPLETE", "known non-target files are excluded")
-        assert_not_contains(text, "/Stale/Template.txt", "non-text stale file cannot match")
-        assert_not_contains(text, "/Orphan/Template.txt", "orphan file cannot match")
+        assert_not_contains(text, ".Template.Stale", "non-text stale file cannot match")
+        assert_not_contains(text, ".Template.Orphan", "orphan file cannot match")
         if mode != "count":
             assert_contains(text, good, "the valid owner's template still matches")
     assert_tree_unchanged(before, "metadata eligibility checks and searches do not change files")
@@ -524,13 +527,13 @@ def test_text_templates_malformed_bytes_are_incomplete_and_bom_keeps_column_one(
     source = "DecodeNeedle1023"
     disk = None
     try:
-        path = _text_template(owner, root, "Bytes", source)
-        disk = Path(PROJECT_DIR, "src", path)
+        fqn = _text_template(owner, root, "Bytes", source)
+        disk = Path(PROJECT_DIR, root, "Templates", "Bytes", "Template.txt")
         disk.write_bytes(b"\xef\xbb\xbfDecodeNeedle1023\xc3\x28")
         before = tree_snapshot()
         for query in (source, "\ufffd"):
             for mode in ("full", "lines", "count", "files"):
-                text = _text_search(query, fileMask=path, outputMode=mode)
+                text = _text_search(query, objects=[fqn], outputMode=mode)
                 total = "**Total:** 0 matching lines in 0 files" if mode in ("full", "lines") else (
                     "**Total matching lines:** 0 in **0** files")
                 assert_contains(text, total, "malformed file contributes no partial or fabricated hits")
@@ -540,8 +543,8 @@ def test_text_templates_malformed_bytes_are_incomplete_and_bom_keeps_column_one(
         assert_tree_unchanged(before, "strict decoding does not repair or replace bytes on disk")
         disk.write_bytes(b"\xef\xbb\xbfDecodeNeedle1023")
         before = tree_snapshot()
-        text = _text_search(source, fileMask=path, outputMode="lines")
-        assert_contains(text, path + ":1:1 [text template]: " + source, "BOM is not a source column")
+        text = _text_search(source, objects=[fqn], outputMode="lines")
+        assert_contains(text, fqn + ":1:1 [text template]: " + source, "BOM is not a source column")
         assert_not_contains(text, "INCOMPLETE", "valid BOM text is complete")
         assert_tree_unchanged(before, "BOM search leaves saved bytes unchanged")
     finally:
@@ -559,11 +562,11 @@ def test_text_templates_file_byte_limit_is_inclusive_and_skips_are_explicit():
         huge = _text_template(owner, root, "Huge", "я" * (size // 2) + "Needle1023")
         before = tree_snapshot()
         # Needle1023 is ten ASCII bytes; Exact is exactly 256 KiB, Huge exceeds it in UTF-8.
-        text = _text_search("Needle1023", fileMask=exact, outputMode="count")
+        text = _text_search("Needle1023", objects=[exact], outputMode="count")
         assert_contains(text, "**Total matching lines:** 1 in **1** files", "inclusive 256 KiB boundary")
         assert_not_contains(text, "INCOMPLETE", "the exact boundary must be searched")
         for mode in ("full", "lines", "count", "files"):
-            text = _text_search("Needle1023", fileMask=huge, outputMode=mode)
+            text = _text_search("Needle1023", objects=[huge], outputMode=mode)
             assert_contains(text, "INCOMPLETE", "an unread template cannot prove absence")
             assert_contains(text, "1 template(s) skipped by the 256 KiB/file limit", "specific size skip")
             assert_not_contains(text, "No matches found.", "no false absence sentinel")
@@ -577,18 +580,18 @@ def test_text_templates_total_read_budget_keeps_counts_honest_and_filters_narrow
     owner, root = _text_owner("E2ETotalLimit1023")
     try:
         size = 256 * 1024
-        paths = [_text_template(owner, root, "Query%02d" % index,
+        fqns = [_text_template(owner, root, "Query%02d" % index,
                                 "x" * (size - 10) + "Needle1023") for index in range(17)]
         before = tree_snapshot()
         for mode in ("full", "lines", "count", "files"):
-            text = _text_search("Needle1023", fileMask=root[4:], outputMode=mode, limit=1)
+            text = _text_search("Needle1023", objectFqns=[owner], outputMode=mode, limit=1)
             total = "**Total:** 16 matching lines in 16 files" if mode in ("full", "lines") else (
                 "**Total matching lines:** 16 in **16** files")
             assert_contains(text, total, "4 MiB covers exactly sixteen full templates even with limit=1")
             assert_contains(text, "INCOMPLETE", "seventeenth template is skipped")
             assert_contains(text, "1 template(s) skipped by the 4 MiB total read limit", "specific budget skip")
-        text = _text_search("Needle1023", fileMask=paths[-1], outputMode="count")
-        assert_contains(text, "**Total matching lines:** 1 in **1** files", "narrowing the mask searches the file")
+        text = _text_search("Needle1023", objects=[fqns[-1]], outputMode="count")
+        assert_contains(text, "**Total matching lines:** 1 in **1** files", "narrowing the scope searches the file")
         assert_not_contains(text, "INCOMPLETE", "filtered-out templates consume no read budget")
         assert_tree_unchanged(before, "budgeted search changes nothing")
     finally:
@@ -619,8 +622,7 @@ def test_text_templates_common_template_scope_and_file_kind():
         before = tree_snapshot()
         text = _text_search("CommonNeedle1023", metadataType="commonTemplates", outputMode="files")
         assert_contains(text, "**Total matching lines:** 1 in **1** files", "common template hit")
-        assert_contains(text, root[4:] + "/Template.txt", "common template path")
-        assert_contains(text, "| 1 | text template |", "explicit source kind")
+        assert_contains(text, "| " + fqn + " |  | 1 | text template |", "common template fqn and source kind")
         assert_tree_unchanged(before, "common template search changes nothing")
     finally:
         assert_ok(call("delete_metadata", {
@@ -821,7 +823,7 @@ def test_a_client_cancellation_during_the_inline_wait_cancels_the_search_job():
         try:
             answer = raw_tool_call(request_id, "search_in_code",
                                    {"projectName": PROJECT, "query": "(.*a){12}x", "isRegex": True,
-                                    "fileMask": module, "waitSeconds": 25}, session=own, timeout=60)
+                                    "objects": [module], "waitSeconds": 25}, session=own, timeout=60)
             outcome["status"], outcome["body"] = answer.status, answer.text
         except Exception as e:  # noqa: BLE001 - reported below
             outcome["error"] = repr(e)

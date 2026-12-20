@@ -16,7 +16,6 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IFile;
-import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
@@ -45,10 +44,12 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
-import com.ditrix.edt.mcp.server.utils.Refusals;
 import io.github.furstenheim.CopyDown;
 
 /**
@@ -117,10 +118,8 @@ public class GetContentAssistTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
-            .stringProperty(McpKeys.PROJECT_NAME, "EDT project name", true) //$NON-NLS-1$
-            .stringProperty("modulePath", "BSL module path under src (e.g. 'CommonModules/MyModule/Module.bsl'); alias: filePath") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("filePath", "Deprecated alias for modulePath") //$NON-NLS-1$ //$NON-NLS-2$
+        return ModuleAddressSchema.addModule(JsonSchemaBuilder.object()
+            .stringProperty(McpKeys.PROJECT_NAME, "EDT project name", true), true) //$NON-NLS-1$
             .integerProperty("line", "Line number (1-based)", true) //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty(KEY_COLUMN, "Column number (1-based)", true) //$NON-NLS-1$
             .integerProperty(McpKeys.LIMIT, "Max proposals to return (default: from preferences, max 1000)") //$NON-NLS-1$
@@ -133,9 +132,8 @@ public class GetContentAssistTool implements IMcpTool
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
-            .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("file", "Workspace-relative path of the module the proposals are for") //$NON-NLS-1$ //$NON-NLS-2$
+        return ModuleAddressSchema.addAnswerFields(JsonSchemaBuilder.object()
+            .booleanProperty("success", "Whether the operation succeeded", true)) //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("line", "1-based line where proposals were computed") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty(KEY_COLUMN, "1-based column where proposals were computed") //$NON-NLS-1$
             .integerProperty("totalProposals", "Total proposals offered before any filter") //$NON-NLS-1$ //$NON-NLS-2$
@@ -155,25 +153,20 @@ public class GetContentAssistTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
-        // Canonical modulePath; accept the deprecated filePath alias for back-compat.
-        String filePath = JsonUtils.extractStringArgument(params, "modulePath"); //$NON-NLS-1$
-        if (filePath == null || filePath.isEmpty())
+        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
+        if (retired != null)
         {
-            filePath = JsonUtils.extractStringArgument(params, "filePath"); //$NON-NLS-1$
+            return ToolResult.error(retired).toJson();
         }
+        String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String lineStr = JsonUtils.extractStringArgument(params, "line"); //$NON-NLS-1$
         String columnStr = JsonUtils.extractStringArgument(params, KEY_COLUMN);
         String containsFilter = JsonUtils.extractStringArgument(params, "contains"); //$NON-NLS-1$
         
-        String err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
+        String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, McpKeys.FQN);
         if (err != null)
         {
             return err;
-        }
-        if (filePath == null || filePath.isEmpty())
-        {
-            return ToolResult.error("modulePath is required (or the deprecated alias filePath)").toJson(); //$NON-NLS-1$
         }
 
         int line;
@@ -210,7 +203,13 @@ public class GetContentAssistTool implements IMcpTool
 
         ContentAssistRequest request =
             new ContentAssistRequest(line, column, limit, offset, containsFilter, extendedDocumentation);
-        return getContentAssist(projectName, filePath, request);
+        ModuleAddressArguments.Outcome target = ModuleAddressArguments.read(params, ProjectContext.of(projectName),
+            ModuleAddressArguments.Need.EXISTING_FILE);
+        if (!target.ok())
+        {
+            return target.errorJson();
+        }
+        return getContentAssist(projectName, target.module().file(), request);
     }
 
     /**
@@ -245,11 +244,11 @@ public class GetContentAssistTool implements IMcpTool
      * Must run on UI thread to access editors.
      *
      * @param projectName EDT project name
-     * @param filePath relative path from project's src folder (e.g. 'CommonModules/MyModule/Module.bsl')
+     * @param file the resolved module file
      * @param request the caret position and pagination/filter/format options
      * @return JSON result
      */
-    private String getContentAssist(String projectName, String filePath,
+    private String getContentAssist(String projectName, IFile file,
                                     ContentAssistRequest request)
     {
         // Find the project
@@ -265,28 +264,11 @@ public class GetContentAssistTool implements IMcpTool
             return ToolResult.error("Project is closed: " + projectName).toJson(); //$NON-NLS-1$
         }
 
-        IProject project = ctx.project();
-
-        // Build the full path: project/src/filePath
-        IFile file;
-        try
-        {
-            file = BslModuleFiles.resolveModuleFile(project, filePath);
-            if (file == null)
-            {
-                return ToolResult.error(BslModuleFiles.missingModule(filePath)).toJson();
-            }
-        }
-        catch (RuntimeException e)
-        {
-            Refusals.log("Failed to resolve module", e); //$NON-NLS-1$
-            return ToolResult.error(e.getMessage()).toJson();
-        }
-
         if (!file.exists())
         {
-            return ToolResult.error(BslModuleFiles.absentModuleFile(file, filePath) + " Project: " + projectName //$NON-NLS-1$
-                + ".").toJson(); //$NON-NLS-1$
+            return ToolResult.error("Module '" + ModuleAddressAnswer.ofFile(file).label() //$NON-NLS-1$
+                + "' has no source file in project '" + projectName //$NON-NLS-1$
+                + "'. Use list_modules to find the modules that exist.").toJson(); //$NON-NLS-1$
         }
 
         final IFile targetFile = file;
@@ -431,7 +413,7 @@ public class GetContentAssistTool implements IMcpTool
         // Format results
         return formatProposals(proposals, request.maxProposals, request.proposalOffset,
                                request.containsFilter, request.extendedDocumentation,
-                               request.line, request.column, file.getFullPath().toString());
+                               request.line, request.column, ModuleAddressAnswer.ofFile(file));
     }
 
     /**
@@ -619,12 +601,12 @@ public class GetContentAssistTool implements IMcpTool
      * @param extendedDocumentation whether to include full documentation
      * @param line original line number
      * @param column original column number
-     * @param filePath file path for result
+     * @param module the module the proposals are for, answered as its address
      * @return JSON string
      */
     static String formatProposals(ICompletionProposal[] proposals, int maxProposals, int proposalOffset, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
                                    String containsFilter, boolean extendedDocumentation,
-                                   int line, int column, String filePath)
+                                   int line, int column, ModuleAddressAnswer module)
     {
         // Deterministic page order (see PROPOSAL_ORDER): sort BEFORE applying offset/limit so a
         // caller paginating with offset sees the same items per call, independent of the engine's
@@ -674,8 +656,9 @@ public class GetContentAssistTool implements IMcpTool
         }
 
         int totalProposals = proposals != null ? proposals.length : 0;
-        return ToolResult.success()
-            .put("file", filePath) //$NON-NLS-1$
+        ToolResult result = ToolResult.success();
+        module.toMap().forEach(result::put);
+        return result
             .put("line", line) //$NON-NLS-1$
             .put(KEY_COLUMN, column)
             .put("totalProposals", totalProposals) //$NON-NLS-1$

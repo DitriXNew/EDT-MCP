@@ -150,7 +150,8 @@ public class ValidateQueryDeadlineTest
         var recorded = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var delivered = new AtomicBoolean();
-        var partial = new ValidateQueryTool.ModuleProgress("Demo/Module.bsl", false);
+        var partial = new ValidateQueryTool.ModuleProgress(
+            com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer.ofPath("src/CommonModules/Demo/Module.bsl"), false);
         try (var validations = new QueryValidationJobs(1, 2))
         {
             var response = caller.submit(() -> ValidateQueryTool.validateWithDeadline(validations, GUARD_MS,

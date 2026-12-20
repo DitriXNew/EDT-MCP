@@ -26,7 +26,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
  * <p>
  * Covers tool metadata, the input schema, and the argument-validation branches
  * that return before any live EDT access. {@code execute()} validates
- * projectName, filePath, and the numeric/positive line+column before the first
+ * projectName, fqn, and the numeric/positive line+column before the first
  * {@code ResourcesPlugin.getWorkspace()} / {@code PlatformUI.getWorkbench()}
  * call. The actual content-assist invocation needs a live workbench/editor and
  * is covered by the E2E suite.
@@ -65,8 +65,10 @@ public class GetContentAssistToolTest
         String schema = new GetContentAssistTool().getInputSchema();
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"modulePath\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"filePath\"")); //$NON-NLS-1$ deprecated alias
+        assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"moduleType\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"modulePath\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"filePath\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"line\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"column\"")); //$NON-NLS-1$
     }
@@ -137,7 +139,7 @@ public class GetContentAssistToolTest
         assertNotNull("a JSON tool must override getOutputSchema()", schema); //$NON-NLS-1$
         assertFalse(schema.isEmpty());
         assertTrue("output must declare success", schema.contains("\"success\"")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("output must declare file", schema.contains("\"file\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("output must declare fqn", schema.contains("\"fqn\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("output must declare line", schema.contains("\"line\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("output must declare column", schema.contains("\"column\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("output must declare totalProposals", schema.contains("\"totalProposals\"")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -170,12 +172,12 @@ public class GetContentAssistToolTest
     }
 
     @Test
-    public void testMissingFilePath()
+    public void testMissingFqn()
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetContentAssistTool().execute(params);
-        assertTrue(result.contains("modulePath is required")); //$NON-NLS-1$
+        assertTrue(result.contains("fqn is required")); //$NON-NLS-1$
     }
 
     @Test
@@ -183,7 +185,7 @@ public class GetContentAssistToolTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("filePath", "src/Foo.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         // line/column omitted -> parse fails -> "Invalid line or column number"
         String result = new GetContentAssistTool().execute(params);
         assertTrue(result.contains("Invalid line or column number")); //$NON-NLS-1$
@@ -194,7 +196,7 @@ public class GetContentAssistToolTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("filePath", "src/Foo.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("line", "0"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("column", "1"); //$NON-NLS-1$ //$NON-NLS-2$
         // Source message is "Line and column must be >= 1"; assert on the prefix
@@ -210,7 +212,7 @@ public class GetContentAssistToolTest
         // column 0 must still trip the "Line and column must be >= 1" branch.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/M/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.M"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("line", "5"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("column", "0"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetContentAssistTool().execute(params);
@@ -223,7 +225,7 @@ public class GetContentAssistToolTest
         // A negative line also fails the >= 1 guard (distinct from the 0 boundary).
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/M/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.M"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("line", "-3"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("column", "2"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetContentAssistTool().execute(params);
@@ -236,7 +238,7 @@ public class GetContentAssistToolTest
         // A numeric coordinate below one keeps the established range error.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/M/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.M"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("line", "0.4"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("column", "2"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetContentAssistTool().execute(params);
@@ -250,7 +252,7 @@ public class GetContentAssistToolTest
         // "Invalid line or column number" branch (column-side of the try).
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/M/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.M"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("line", "10"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("column", "abc"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetContentAssistTool().execute(params);
@@ -258,36 +260,38 @@ public class GetContentAssistToolTest
     }
 
     @Test
-    public void testModulePathCanonicalKeyIsReadBeforeFilePathAlias()
+    public void testFqnSatisfiesTheModuleRequirement()
     {
-        // Supplying ONLY the canonical modulePath (no filePath alias) must satisfy the
-        // file-path requirement; execution then proceeds to the numeric parse and fails
-        // there (line missing) rather than at the "modulePath is required" guard. This
-        // proves modulePath is read first.
+        // fqn alone satisfies the module requirement; the next stop is the numeric parse.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/M/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.M"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetContentAssistTool().execute(params);
-        assertFalse("modulePath provided -> must NOT report modulePath as missing", //$NON-NLS-1$
-            result.contains("modulePath is required")); //$NON-NLS-1$
-        assertTrue("with no line/column the next guard is the numeric parse", //$NON-NLS-1$
-            result.contains("Invalid line or column number")); //$NON-NLS-1$
+        assertFalse(result, result.contains("fqn is required")); //$NON-NLS-1$
+        assertTrue(result, result.contains("Invalid line or column number")); //$NON-NLS-1$
     }
 
     @Test
-    public void testEmptyModulePathFallsBackToFilePathAlias()
+    public void testRetiredPathArgumentsAreRefusedWithTheAddressAdvice()
     {
-        // An empty modulePath (present but blank) must fall through to the deprecated
-        // filePath alias rather than failing the requirement. With filePath set and no
-        // line/column the next stop is the numeric-parse error, NOT "modulePath is required".
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", ""); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("filePath", "src/Foo.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = new GetContentAssistTool().execute(params);
-        assertFalse("filePath alias must satisfy the requirement", //$NON-NLS-1$
-            result.contains("modulePath is required")); //$NON-NLS-1$
-        assertTrue(result.contains("Invalid line or column number")); //$NON-NLS-1$
+        for (String retired : new String[] { "modulePath", "filePath" }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put(retired, "CommonModules/M/Module.bsl"); //$NON-NLS-1$
+            params.put("line", "1"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("column", "1"); //$NON-NLS-1$ //$NON-NLS-2$
+            String result = new GetContentAssistTool().execute(params);
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains(retired));
+            assertTrue(result, result.contains("moduleType")); //$NON-NLS-1$
+        }
+    }
+
+    private static com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer module(String fqn, String moduleType)
+    {
+        return com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer.of(
+            com.ditrix.edt.mcp.server.utils.BslModuleAddress.parse(fqn, moduleType));
     }
 
     // ==================== formatProposals (filter / offset / limit) ====================
@@ -305,7 +309,7 @@ public class GetContentAssistToolTest
     public void testFormatProposalsBasic()
     {
         ICompletionProposal[] props = {proposal("AddRow"), proposal("InsertRow"), proposal("CountRows")}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        String json = GetContentAssistTool.formatProposals(props, 10, 0, null, false, 5, 2, "/P/src/Foo.bsl"); //$NON-NLS-1$
+        String json = GetContentAssistTool.formatProposals(props, 10, 0, null, false, 5, 2, module("CommonModule.Foo", null)); //$NON-NLS-1$
         assertTrue(json.contains("\"success\":true")); //$NON-NLS-1$
         assertTrue(json.contains("\"totalProposals\":3")); //$NON-NLS-1$
         assertTrue(json.contains("\"returnedProposals\":3")); //$NON-NLS-1$
@@ -320,7 +324,7 @@ public class GetContentAssistToolTest
     public void testFormatProposalsLimit()
     {
         ICompletionProposal[] props = {proposal("A"), proposal("B"), proposal("C"), proposal("D")}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        String json = GetContentAssistTool.formatProposals(props, 2, 0, null, false, 1, 1, "/f"); //$NON-NLS-1$
+        String json = GetContentAssistTool.formatProposals(props, 2, 0, null, false, 1, 1, module("Catalog.Goods", "ManagerModule")); //$NON-NLS-1$
         assertTrue(json.contains("\"totalProposals\":4")); //$NON-NLS-1$
         assertTrue(json.contains("\"returnedProposals\":2")); //$NON-NLS-1$
         assertTrue(json.contains("\"displayString\":\"A\"")); //$NON-NLS-1$
@@ -331,7 +335,7 @@ public class GetContentAssistToolTest
     public void testFormatProposalsOffset()
     {
         ICompletionProposal[] props = {proposal("A"), proposal("B"), proposal("C"), proposal("D")}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        String json = GetContentAssistTool.formatProposals(props, 10, 2, null, false, 1, 1, "/f"); //$NON-NLS-1$
+        String json = GetContentAssistTool.formatProposals(props, 10, 2, null, false, 1, 1, module("Catalog.Goods", "ManagerModule")); //$NON-NLS-1$
         assertTrue(json.contains("\"skipped\":2")); //$NON-NLS-1$
         assertTrue(json.contains("\"returnedProposals\":2")); //$NON-NLS-1$
         assertTrue(json.contains("\"displayString\":\"C\"")); //$NON-NLS-1$
@@ -348,7 +352,7 @@ public class GetContentAssistToolTest
         // limit 2 the page is bravo, Charlie - NOT the input's positional slice.
         ICompletionProposal[] props = //$NON-NLS-1$
             {proposal("Delta"), proposal("alpha"), proposal("Charlie"), proposal("bravo")}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        String json = GetContentAssistTool.formatProposals(props, 2, 1, null, false, 1, 1, "/f"); //$NON-NLS-1$
+        String json = GetContentAssistTool.formatProposals(props, 2, 1, null, false, 1, 1, module("Catalog.Goods", "ManagerModule")); //$NON-NLS-1$
         assertTrue(json.contains("\"skipped\":1")); //$NON-NLS-1$
         assertTrue(json.contains("\"returnedProposals\":2")); //$NON-NLS-1$
         assertTrue(json.contains("\"displayString\":\"bravo\"")); //$NON-NLS-1$
@@ -362,7 +366,7 @@ public class GetContentAssistToolTest
     {
         ICompletionProposal[] props = {proposal("GetName"), proposal("SetName"), proposal("GetValue")}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // case-insensitive substring filter on "get"
-        String json = GetContentAssistTool.formatProposals(props, 10, 0, "get", false, 1, 1, "/f"); //$NON-NLS-1$ //$NON-NLS-2$
+        String json = GetContentAssistTool.formatProposals(props, 10, 0, "get", false, 1, 1, module("Catalog.Goods", "ManagerModule")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(json.contains("\"filteredOut\":1")); //$NON-NLS-1$
         assertTrue(json.contains("\"returnedProposals\":2")); //$NON-NLS-1$
         assertTrue(json.contains("GetName")); //$NON-NLS-1$
@@ -373,7 +377,7 @@ public class GetContentAssistToolTest
     @Test
     public void testFormatProposalsEmpty()
     {
-        String json = GetContentAssistTool.formatProposals(new ICompletionProposal[0], 10, 0, null, false, 1, 1, "/f"); //$NON-NLS-1$
+        String json = GetContentAssistTool.formatProposals(new ICompletionProposal[0], 10, 0, null, false, 1, 1, module("Catalog.Goods", "ManagerModule")); //$NON-NLS-1$
         assertTrue(json.contains("\"success\":true")); //$NON-NLS-1$
         assertTrue(json.contains("\"totalProposals\":0")); //$NON-NLS-1$
         assertTrue(json.contains("\"returnedProposals\":0")); //$NON-NLS-1$
@@ -388,17 +392,20 @@ public class GetContentAssistToolTest
     @Test
     public void testFormatProposalsNullArrayIsEmptySuccess()
     {
-        String json = GetContentAssistTool.formatProposals(null, 10, 0, null, false, 7, 3, "/P/src/Bar.bsl"); //$NON-NLS-1$
+        String json = GetContentAssistTool.formatProposals(null, 10, 0, null, false, 7, 3, module("\u0414\u043e\u043a\u0443\u043c\u0435\u043d\u0442.Bar", "\u041c\u043e\u0434\u0443\u043b\u044c\u041e\u0431\u044a\u0435\u043a\u0442\u0430")); //$NON-NLS-1$
         assertTrue(json.contains("\"success\":true")); //$NON-NLS-1$
         assertTrue(json.contains("\"totalProposals\":0")); //$NON-NLS-1$
         assertTrue(json.contains("\"returnedProposals\":0")); //$NON-NLS-1$
         assertTrue(json.contains("\"filteredOut\":0")); //$NON-NLS-1$
         assertTrue(json.contains("\"skipped\":0")); //$NON-NLS-1$
         assertTrue(json.contains("\"proposals\":[]")); //$NON-NLS-1$
-        // line/column/file are echoed straight through, untouched by the null guard.
+        // line/column/module are echoed straight through; the module as its canonical English pair.
         assertTrue(json.contains("\"line\":7")); //$NON-NLS-1$
         assertTrue(json.contains("\"column\":3")); //$NON-NLS-1$
-        assertTrue(json.contains("Bar.bsl")); //$NON-NLS-1$
+        assertTrue(json, json.contains("\"fqn\":\"Document.Bar\"")); //$NON-NLS-1$
+        assertTrue(json, json.contains("\"moduleType\":\"ObjectModule\"")); //$NON-NLS-1$
+        assertFalse(json, json.contains(".bsl")); //$NON-NLS-1$
+        assertFalse(json, json.contains("\"file\"")); //$NON-NLS-1$
     }
 
     @Test
@@ -406,7 +413,7 @@ public class GetContentAssistToolTest
     {
         // A contains filter is parsed before the (skipped) loop; with a null array there is
         // nothing to filter, so filteredOut stays 0 and the result is still an empty success.
-        String json = GetContentAssistTool.formatProposals(null, 5, 2, "get,add", true, 1, 1, "/f"); //$NON-NLS-1$ //$NON-NLS-2$
+        String json = GetContentAssistTool.formatProposals(null, 5, 2, "get,add", true, 1, 1, module("Catalog.Goods", "ManagerModule")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(json.contains("\"success\":true")); //$NON-NLS-1$
         assertTrue(json.contains("\"totalProposals\":0")); //$NON-NLS-1$
         assertTrue(json.contains("\"returnedProposals\":0")); //$NON-NLS-1$
@@ -422,7 +429,7 @@ public class GetContentAssistToolTest
             for (String value : java.util.List.of("12.7", "NaN", "Infinity", "2147483648", "1e100"))
             {
                 java.util.Map<String, String> params = new java.util.HashMap<>(java.util.Map.of(
-                    "projectName", "P", "modulePath", "CommonModules/Calc/Module.bsl", "line", "1", "column", "1"));
+                    "projectName", "P", "fqn", "CommonModule.Calc", "line", "1", "column", "1"));
                 params.put(key, value);
                 String result = new GetContentAssistTool().execute(params);
                 assertTrue(key + "=" + value + ": " + result, result.contains("Invalid line or column number"));
@@ -437,7 +444,7 @@ public class GetContentAssistToolTest
         for (String key : java.util.List.of("line", "column"))
         {
             var params = new java.util.HashMap<>(java.util.Map.of("projectName", "P",
-                "modulePath", "CommonModules/Calc/Module.bsl", "line", "2", "column", "2"));
+                "fqn", "CommonModule.Calc", "line", "2", "column", "2"));
             params.put(key, "0.4");
             String result = new GetContentAssistTool().execute(params);
             assertTrue(result, result.contains("Line and column must be"));

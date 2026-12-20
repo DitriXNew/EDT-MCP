@@ -30,7 +30,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 
 public class EditorNavigationTest
 {
-    private static final String MODULE = "CommonModules/Calc/Module.bsl";
+    private static final String MODULE = "CommonModule.Calc Module";
 
     private static IFile diskFile(String content) throws Exception
     {
@@ -72,8 +72,8 @@ public class EditorNavigationTest
         document.replace(document.getLength(), 0, "\n" + method);
         ITextEditor editor = editor(document);
         IFile file = diskFile(saved);
-        EditorNavigation.openModule(new EditorNavigation.Request("Project", null, MODULE, null, name),
-            file, openedFile -> { assertSame(file, openedFile); return editor; });
+        EditorNavigation.openModule(new EditorNavigation.Request("Project", "CommonModule.Calc", null, null, name),
+            file, MODULE, openedFile -> { assertSame(file, openedFile); return editor; });
         verify(editor).selectAndReveal(saved.length() + 1, 0);
         verify(file, never()).getContents();
     }
@@ -84,8 +84,8 @@ public class EditorNavigationTest
         Document document = new Document("// saved");
         document.replace(document.getLength(), 0, "\n// unsaved");
         ITextEditor editor = editor(document);
-        EditorNavigation.openModule(new EditorNavigation.Request("Project", null, MODULE, 2, null),
-            diskFile("// saved"), openedFile -> editor);
+        EditorNavigation.openModule(new EditorNavigation.Request("Project", "CommonModule.Calc", null, 2, null),
+            diskFile("// saved"), MODULE, openedFile -> editor);
         verify(editor).selectAndReveal(9, 0);
     }
 
@@ -102,8 +102,8 @@ public class EditorNavigationTest
             assertEquals("Disk line reader omits the final empty document line", 1,
                 BslModuleText.readFileLines(file).size());
             ITextEditor editor = editor(document);
-            EditorNavigation.openModule(new EditorNavigation.Request("Project", null, MODULE, 2, null),
-                file, openedFile -> editor);
+            EditorNavigation.openModule(new EditorNavigation.Request("Project", "CommonModule.Calc", null, 2, null),
+                file, MODULE, openedFile -> editor);
             verify(editor).selectAndReveal(saved.length(), 0);
         }
     }
@@ -112,8 +112,8 @@ public class EditorNavigationTest
     public void savedLineStillNavigates() throws Exception
     {
         ITextEditor editor = editor(new Document("// saved"));
-        EditorNavigation.openModule(new EditorNavigation.Request("Project", null, MODULE, 1, null),
-            diskFile("// saved"), openedFile -> editor);
+        EditorNavigation.openModule(new EditorNavigation.Request("Project", "CommonModule.Calc", null, 1, null),
+            diskFile("// saved"), MODULE, openedFile -> editor);
         verify(editor).selectAndReveal(0, 0);
     }
 
@@ -123,8 +123,8 @@ public class EditorNavigationTest
         String method = "Procedure Existing()\nEndProcedure";
         Document document = new Document(method);
         ITextEditor editor = editor(document);
-        EditorNavigation.openModule(new EditorNavigation.Request("Project", null, MODULE, null, "Existing"),
-            diskFile("// removed\n// removed\n" + method), openedFile -> editor);
+        EditorNavigation.openModule(new EditorNavigation.Request("Project", "CommonModule.Calc", null, null, "Existing"),
+            diskFile("// removed\n// removed\n" + method), MODULE, openedFile -> editor);
         verify(editor).selectAndReveal(0, 0);
     }
 
@@ -133,8 +133,8 @@ public class EditorNavigationTest
     {
         ITextEditor editor = editor(new Document("// live"));
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-            () -> EditorNavigation.openModule(new EditorNavigation.Request("Project", null, MODULE, 2, null),
-                diskFile("// saved\n// removed"), openedFile -> editor));
+            () -> EditorNavigation.openModule(new EditorNavigation.Request("Project", "CommonModule.Calc", null, 2, null),
+                diskFile("// saved\n// removed"), MODULE, openedFile -> editor));
         assertTrue(error.getMessage().contains("Invalid line '2'"));
         verify(editor, never()).selectAndReveal(anyInt(), anyInt());
     }
@@ -144,8 +144,8 @@ public class EditorNavigationTest
     {
         ITextEditor editor = editor(new Document("// removed"));
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-            () -> EditorNavigation.openModule(new EditorNavigation.Request("Project", null, MODULE, null, "Old"),
-                diskFile("Procedure Old()\nEndProcedure"), openedFile -> editor));
+            () -> EditorNavigation.openModule(new EditorNavigation.Request("Project", "CommonModule.Calc", null, null, "Old"),
+                diskFile("Procedure Old()\nEndProcedure"), MODULE, openedFile -> editor));
         assertTrue(error.getMessage().contains("Method 'Old' not found"));
         verify(editor, never()).selectAndReveal(anyInt(), anyInt());
     }
@@ -154,8 +154,8 @@ public class EditorNavigationTest
     public void emptyDocumentDefaultsToFirstLine() throws Exception
     {
         ITextEditor editor = editor(new Document(""));
-        EditorNavigation.openModule(new EditorNavigation.Request("Project", null, MODULE, null, null),
-            diskFile(""), openedFile -> editor);
+        EditorNavigation.openModule(new EditorNavigation.Request("Project", "CommonModule.Calc", null, null, null),
+            diskFile(""), MODULE, openedFile -> editor);
         verify(editor).selectAndReveal(0, 0);
     }
 
@@ -164,8 +164,8 @@ public class EditorNavigationTest
     {
         ITextEditor editor = editor(null);
         IllegalStateException error = assertThrows(IllegalStateException.class,
-            () -> EditorNavigation.openModule(new EditorNavigation.Request("Project", null, MODULE, 1, null),
-                diskFile("// saved"), openedFile -> editor));
+            () -> EditorNavigation.openModule(new EditorNavigation.Request("Project", "CommonModule.Calc", null, 1, null),
+                diskFile("// saved"), MODULE, openedFile -> editor));
         assertTrue(error.getMessage().contains(MODULE));
         assertTrue(error.getMessage().contains("Reopen its BSL editor"));
         verify(editor, never()).selectAndReveal(anyInt(), anyInt());

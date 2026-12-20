@@ -44,7 +44,7 @@ import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
  * <ul>
  * <li>Tool metadata + schema/output-schema parity + the argument-validation branches that
  * return before the first {@code PlatformUI.getWorkbench()} call ({@code projectName}/{@code
- * modulePath} guards).</li>
+ * fqn} guards).</li>
  * <li>The package-visible pure statics driven with in-memory {@code BslFactory} model objects
  * (no live workbench, editor, Xtext resource or injector): the {@code Вставить}/{@code Insert}
  * recognition, the qualifier filter, the qualified-call/first-arg shape checks, and the
@@ -92,7 +92,9 @@ public class GetOutgoingStructuresToolTest
         String schema = new GetOutgoingStructuresTool().getInputSchema();
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"modulePath\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"moduleType\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"modulePath\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"method\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"qualifier\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"limit\"")); //$NON-NLS-1$
@@ -102,10 +104,11 @@ public class GetOutgoingStructuresToolTest
     public void testSchemaMarksRequired()
     {
         String schema = new GetOutgoingStructuresTool().getInputSchema();
-        // projectName + modulePath are the only required parameters.
+        // projectName + fqn are the only required parameters.
         assertTrue(schema.contains("\"required\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"modulePath\"")); //$NON-NLS-1$
+        String required = schema.substring(schema.indexOf("\"required\"")); //$NON-NLS-1$
+        assertTrue(required, required.contains("\"projectName\"")); //$NON-NLS-1$
+        assertTrue(required, required.contains("\"fqn\"")); //$NON-NLS-1$
     }
 
     // ==================== Output schema (success envelope) ====================
@@ -134,12 +137,24 @@ public class GetOutgoingStructuresToolTest
     }
 
     @Test
-    public void testMissingModulePath()
+    public void testMissingFqn()
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetOutgoingStructuresTool().execute(params);
-        assertTrue(result.contains("modulePath is required")); //$NON-NLS-1$
+        assertTrue(result.contains("fqn is required")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testRetiredModulePathIsRefusedWithTheAddressAdvice()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("modulePath", "CommonModules/MyModule/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new GetOutgoingStructuresTool().execute(params);
+        assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+        assertTrue(result, result.contains("modulePath")); //$NON-NLS-1$
+        assertTrue(result, result.contains("moduleType")); //$NON-NLS-1$
     }
 
     // ==================== method-not-found envelope must be parseable JSON ====================
@@ -538,7 +553,7 @@ public class GetOutgoingStructuresToolTest
         try (HeadlessReadFixture fixture = new HeadlessReadFixture())
         {
             String result = new GetOutgoingStructuresTool().execute(Map.of(
-                "projectName", "NoSuchProject_zz", "modulePath", "CommonModules/X/Module.bsl"));
+                "projectName", "NoSuchProject_zz", "fqn", "CommonModule.X"));
             assertTrue(result, result.contains("Project not found: NoSuchProject_zz"));
             assertTrue(result, result.contains("\"success\":false"));
         }
@@ -575,7 +590,7 @@ public class GetOutgoingStructuresToolTest
             var set = failModuleLoads(fixture, HeadlessReadFixture.restartNpe());
 
             String result = new GetOutgoingStructuresTool().execute(Map.of(
-                "projectName", fixture.name(), "modulePath", "CommonModules/EnglishName/Module.bsl"));
+                "projectName", fixture.name(), "fqn", "CommonModule.EnglishName"));
 
             // The retry reached the second load (an empty resource: an ordinary "could not load").
             org.mockito.Mockito.verify(set, org.mockito.Mockito.times(2)).getResource(
@@ -594,7 +609,7 @@ public class GetOutgoingStructuresToolTest
             failModuleLoads(fixture, HeadlessReadFixture.restartNpe(), HeadlessReadFixture.restartNpe());
 
             String result = new GetOutgoingStructuresTool().execute(Map.of(
-                "projectName", fixture.name(), "modulePath", "CommonModules/EnglishName/Module.bsl"));
+                "projectName", fixture.name(), "fqn", "CommonModule.EnglishName"));
 
             assertTrue(result, result.contains(
                 "EDT was restarting the context of project '" + fixture.name() + "'"));
@@ -607,10 +622,9 @@ public class GetOutgoingStructuresToolTest
     {
         try (HeadlessReadFixture fixture = new HeadlessReadFixture())
         {
-            for (String name : new String[] { "EnglishName", "\u041a\u043e\u0434" }) //$NON-NLS-1$ //$NON-NLS-2$
+            for (String fqn : new String[] { "CommonModule.EnglishName", "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.\u041a\u043e\u0434" }) //$NON-NLS-1$ //$NON-NLS-2$
             {
-                fixture.callWindowed(new GetOutgoingStructuresTool(),
-                    Map.of("modulePath", "CommonModules/" + name + "/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                fixture.callWindowed(new GetOutgoingStructuresTool(), Map.of("fqn", fqn)); //$NON-NLS-1$
                 fixture.assertWindowedReadsStayedOnCaller(true);
             }
         }

@@ -11,12 +11,21 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.tools.UnknownArguments;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * Tests for {@link SearchInCodeTool}.
@@ -77,10 +86,42 @@ public class SearchInCodeToolTest
         assertTrue("schema must declare the deprecated maxResults alias", //$NON-NLS-1$
             schema.contains("\"maxResults\"")); //$NON-NLS-1$
         assertTrue("schema must declare contextLines", schema.contains("\"contextLines\"")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("schema must declare fileMask", schema.contains("\"fileMask\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(schema.contains("\"objects\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"objectFqns\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"moduleTypes\"")); //$NON-NLS-1$
         assertTrue("schema must declare metadataType", schema.contains("\"metadataType\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(schema.contains("\"includeTextTemplates\"")); //$NON-NLS-1$
         assertTrue("schema must declare waitSeconds", schema.contains("\"waitSeconds\"")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testTheModuleTypesEnumIsTheSharedOne()
+    {
+        JsonObject moduleTypes = JsonParser.parseString(new SearchInCodeTool().getInputSchema()).getAsJsonObject()
+            .getAsJsonObject("properties").getAsJsonObject("moduleTypes"); //$NON-NLS-1$ //$NON-NLS-2$
+        JsonArray kinds = moduleTypes.getAsJsonObject("items").getAsJsonArray("enum"); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> tokens = new ArrayList<>();
+        kinds.forEach(kind -> tokens.add(kind.getAsString()));
+        assertEquals(List.of(ModuleAddressSchema.moduleTypes()), tokens);
+    }
+
+    @Test
+    public void testFormerPathParametersAreUnknownAndNotRead()
+    {
+        for (IMcpTool tool : List.<IMcpTool> of(new SearchInCodeTool(), new SearchInDcsTool()))
+        {
+            String schema = tool.getInputSchema();
+            assertFalse(schema, schema.contains("\"fileMask\"")); //$NON-NLS-1$
+            Map<String, Object> arguments = new LinkedHashMap<>();
+            arguments.put("projectName", "P"); //$NON-NLS-1$ //$NON-NLS-2$
+            arguments.put("query", "x"); //$NON-NLS-1$ //$NON-NLS-2$
+            arguments.put("fileMask", "CommonModules/Calc"); //$NON-NLS-1$ //$NON-NLS-2$
+            arguments.put("modulePath", "CommonModules/Calc/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(tool.getName(), List.of("fileMask", "modulePath"), //$NON-NLS-1$ //$NON-NLS-2$
+                UnknownArguments.find(tool.getName(), schema, arguments));
+            assertTrue(tool.getName() + " is read-only: it runs and names the ignored keys", //$NON-NLS-1$
+                UnknownArguments.isReadOnly(tool));
+        }
     }
 
     @Test

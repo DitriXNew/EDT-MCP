@@ -12,8 +12,8 @@ It is flow-insensitive and reports literal keys only; anything it cannot read re
 (non-literal key / `Новый Структура("a,b")` / an external helper / a multi-part literal)
 marks that record partial=true instead of guessing.
 
-Addressing is by (projectName, modulePath) only — there is NO fqn / moduleType
-parameter (this matches get_method_call_hierarchy). An optional `method` scopes the scan
+Addressing is by (projectName, fqn [+ moduleType]): the module's owner and its kind, type
+and kind tokens in either language. The retired `modulePath` is refused. An optional `method` scopes the scan
 to one procedure/function (resolved case-insensitively by the shared BslModuleUtils
 finder); an optional `qualifier` keeps only calls whose qualifier (the name before the
 dot) matches; an optional `limit` caps the record count.
@@ -58,21 +58,19 @@ This is ENVIRONMENT-TOLERANT in the same spirit as get_applications' count==0 ha
 
 Fixture truth (committed) used below
 ------------------------------------
-  CommonModules/CascadeUser/Module.bsl  (procedure Запуск, exported):
+  CommonModule.CascadeUser  (procedure Запуск, exported):
       X = CascadeEn.Marker();     <- outgoing qualified call, NO structure argument
       Y = Вычисление.Маркер();    <- outgoing qualified call, NO structure argument
-  CommonModules/Calc/Module.bsl  (Add exported; Test exported):
+  CommonModule.Calc  (Add exported; Test exported):
       Test body: `Результат = Add(1, 2);`  <- an UNqualified local call, no struct arg
-  CommonModules/Error/Module.bsl  (body is the literal token "Error" — NO methods).
-  Catalogs/Catalog/Catalog.mdo   (a real metadata file, NOT a BSL module).
-modulePath is always the src/-relative path.
+  Catalog.Catalog  (has ObjectModule and ManagerModule, so moduleType is required).
 
 Error contract (mirrors the frozen skeleton = GetMethodCallHierarchyTool)
 -------------------------------------------------------------------------
-requireArguments(projectName, modulePath) runs BEFORE syncExec; a missing one yields a
+requireArguments(projectName, fqn) runs BEFORE syncExec; a missing one yields a
 ToolResult.error(...).toJson() payload -> isError:true. A non-existent project fails
-ProjectContext.exists() -> "Project not found: <name>. Use list_projects ...". A path
-that is not a loadable BSL Module -> "Could not load EMF model for <modulePath>. ...".
+ProjectContext.exists() -> "Project not found: <name>. Use list_projects ...". An unknown
+owner, an omitted moduleType on a several-module owner and a foreign kind are refused by name.
 """
 
 from harness import (
@@ -85,9 +83,10 @@ from harness import (
     PROJECT,
 )
 
-# src/-relative module paths of fixture modules used below.
-CASCADE_USER = "CommonModules/CascadeUser/Module.bsl"   # 2 outgoing calls, NO struct args
-CALC = "CommonModules/Calc/Module.bsl"                   # local call only, no struct arg
+# Owners of the fixture modules used below (each has one module, so moduleType is omitted).
+CASCADE_USER = "CommonModule.CascadeUser"   # 2 outgoing calls, NO struct args
+CALC = "CommonModule.Calc"                   # local call only, no struct arg
+CALC_RU = "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.Calc"  # ОбщийМодуль.Calc
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -160,7 +159,7 @@ def test_whole_module_returns_wellformed_envelope():
     scan and emits the contract, independent of how many structures the fixture yields."""
     r = call("get_outgoing_structures", {
         "projectName": PROJECT,
-        "modulePath": CASCADE_USER,
+        "fqn": CASCADE_USER,
     })
     _validate_envelope(r, "whole-module scan of CascadeUser")
     assert_no_diff("a read tool must not touch the project on disk")
@@ -176,7 +175,7 @@ def test_outgoing_calls_without_struct_arg_yield_empty_structures():
     record per outgoing call (or invented keys) would fail structureCount==0."""
     r = call("get_outgoing_structures", {
         "projectName": PROJECT,
-        "modulePath": CASCADE_USER,
+        "fqn": CASCADE_USER,
     })
     s = _validate_envelope(r, "CascadeUser has outgoing calls but no struct arguments")
     assert s["structureCount"] == 0, \
@@ -197,7 +196,7 @@ def test_method_scope_restricts_to_one_method():
     proving the method branch is wired and resolves the real method rather than erroring."""
     r = call("get_outgoing_structures", {
         "projectName": PROJECT,
-        "modulePath": CASCADE_USER,
+        "fqn": CASCADE_USER,
         "method": "Запуск",
     })
     s = _validate_envelope(r, "method-scoped scan of CascadeUser.Запуск")
@@ -216,7 +215,7 @@ def test_qualifier_filter_narrows_calls():
     frozen shape (a broken filter would crash or violate the envelope)."""
     r = call("get_outgoing_structures", {
         "projectName": PROJECT,
-        "modulePath": CASCADE_USER,
+        "fqn": CASCADE_USER,
         "qualifier": "CascadeEn",
     })
     s = _validate_envelope(r, "qualifier-filtered scan of CascadeUser")
@@ -234,12 +233,15 @@ def test_local_only_module_yields_empty_structures():
     structure-carrying outgoing call."""
     r = call("get_outgoing_structures", {
         "projectName": PROJECT,
-        "modulePath": CALC,
+        "fqn": CALC,
     })
     s = _validate_envelope(r, "whole-module scan of Calc (local call only)")
     assert s["structureCount"] == 0, \
         "Calc has no Структура-carrying call -> zero records, got %d: %r" \
         % (s["structureCount"], s["structures"])
+    russian = call("get_outgoing_structures", {"projectName": PROJECT, "fqn": CALC_RU, "moduleType": "Модуль"})
+    assert _validate_envelope(russian, "Calc addressed with Russian type and kind tokens") == s, \
+        "the Russian tokens must address the same module: %r != %r" % (russian.structured, s)
     assert_no_diff("a read tool must not touch the project on disk")
 
 
@@ -248,11 +250,11 @@ def test_local_only_module_yields_empty_structures():
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="get_outgoing_structures", kind="read")
 def test_missing_projectname_errors():
-    """requireArguments(projectName, modulePath) checks projectName FIRST -> "projectName
+    """requireArguments(projectName, fqn) checks projectName FIRST -> "projectName
     is required". This runs BEFORE syncExec and returns a ToolResult.error payload, so it
     surfaces as a structured isError (McpProtocolHandler.isJsonErrorPayload diversion)."""
     r = call("get_outgoing_structures", {
-        "modulePath": CASCADE_USER,
+        "fqn": CASCADE_USER,
     })
     e = assert_error(r, "missing projectName")
     # AUDIT: the guard names the missing param but offers no next step (no list_projects
@@ -263,18 +265,30 @@ def test_missing_projectname_errors():
 
 
 @e2e_test(tool="get_outgoing_structures", kind="read")
-def test_missing_modulepath_errors():
-    """projectName present but modulePath omitted -> the second requireArguments check
-    fires -> "modulePath is required". (projectName must be present, else its guard wins
-    first — this isolates the modulePath branch.)"""
+def test_missing_fqn_errors():
+    """projectName present but fqn omitted -> the second requireArguments check
+    fires -> "fqn is required". (projectName must be present, else its guard wins
+    first — this isolates the fqn branch.)"""
     r = call("get_outgoing_structures", {
         "projectName": PROJECT,
     })
-    e = assert_error(r, "missing modulePath")
-    # AUDIT: names the param but no actionable next step (no list_modules / path-shape
-    # hint). suggests=[] -> fix-card.
-    assert_error_quality(e, names=["modulePath"], suggests=[],
-                         ctx="missing modulePath names the param")
+    e = assert_error(r, "missing fqn")
+    # AUDIT: names the param but no actionable next step. suggests=[] -> fix-card.
+    assert_error_quality(e, names=["fqn is required"], suggests=[],
+                         ctx="missing fqn names the param")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="get_outgoing_structures", kind="read")
+def test_retired_module_path_is_refused():
+    """The retired path parameter is refused, not silently ignored, and the refusal names the address."""
+    r = call("get_outgoing_structures", {
+        "projectName": PROJECT,
+        "modulePath": "CommonModules/CascadeUser/Module.bsl",
+    })
+    e = assert_error(r, "retired modulePath")
+    assert_error_quality(e, names=["modulePath"], suggests=["fqn", "moduleType"],
+                         ctx="the retired path names the module address")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
@@ -288,7 +302,7 @@ def test_nonexistent_project_errors_and_names_value():
     bad = "NoSuchProject_ZZZ_e2e"
     r = call("get_outgoing_structures", {
         "projectName": bad,
-        "modulePath": CASCADE_USER,
+        "fqn": CASCADE_USER,
     })
     e = assert_error(r, "non-existent project")
     assert_error_quality(e, names=[bad], suggests=["list_projects"],
@@ -297,37 +311,39 @@ def test_nonexistent_project_errors_and_names_value():
 
 
 @e2e_test(tool="get_outgoing_structures", kind="read")
-def test_nonexistent_module_path_errors_and_names_value():
-    """A well-formed but non-existent modulePath cannot be loaded as a BSL Module ->
-    loadModule returns null -> ToolResult.error("Could not load EMF model for
-    <modulePath>. ..."). Names the offending path."""
-    bad = "CommonModules/NoSuchModule_e2e/Module.bsl"
+def test_nonexistent_owner_errors_and_names_value():
+    """A well-formed fqn whose object does not exist is refused by name, pointing at the
+    tool that lists the objects."""
+    bad = "NoSuchModule_e2e"
     r = call("get_outgoing_structures", {
         "projectName": PROJECT,
-        "modulePath": bad,
+        "fqn": "CommonModule." + bad,
     })
-    e = assert_error(r, "non-existent module path")
-    # AUDIT: names the bad path but no sibling-tool hint (e.g. list_modules) to discover a
-    # valid module path -> fix-card. suggests=[].
-    assert_error_quality(e, names=[bad], suggests=[],
-                         ctx="non-existent module path names the bad value")
+    e = assert_error(r, "non-existent module owner")
+    assert_error_quality(e, names=[bad], suggests=["get_metadata_objects"],
+                         ctx="non-existent owner names the bad value")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
 @e2e_test(tool="get_outgoing_structures", kind="read")
-def test_non_module_path_errors_and_names_value():
-    """A path that exists in src/ but is NOT a BSL module ("Catalogs/Catalog/Catalog.mdo")
-    also fails to load as a Module (loadModule returns null) -> "Could not load EMF model
-    for <path>. ...". Uses a REAL metadata file so the rejection is about it not being a
-    BSL Module, not about it being missing."""
-    bad = "Catalogs/Catalog/Catalog.mdo"
+def test_ambiguous_or_foreign_module_type_errors_and_names_value():
+    """Catalog.Catalog has an object and a manager module: without moduleType the call is
+    refused with the kinds to choose from; a kind the catalog does not have is refused by name."""
     r = call("get_outgoing_structures", {
         "projectName": PROJECT,
-        "modulePath": bad,
+        "fqn": "\u0421\u043f\u0440\u0430\u0432\u043e\u0447\u043d\u0438\u043a.Catalog",
     })
-    e = assert_error(r, "path is not a BSL module")
-    assert_error_quality(e, names=[bad], suggests=[],
-                         ctx="non-module path named in the load error")
+    e = assert_error(r, "several modules without moduleType")
+    assert_error_quality(e, names=["Catalog.Catalog"], suggests=["ObjectModule", "ManagerModule", "moduleType"],
+                         ctx="an omitted moduleType lists the owner's modules")
+    r = call("get_outgoing_structures", {
+        "projectName": PROJECT,
+        "fqn": "Catalog.Catalog",
+        "moduleType": "RecordSetModule",
+    })
+    e = assert_error(r, "a kind the owner does not have")
+    assert_error_quality(e, names=["RecordSetModule"], suggests=["ObjectModule", "ManagerModule"],
+                         ctx="a foreign moduleType names the owner's real modules")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
@@ -335,7 +351,7 @@ def test_non_module_path_errors_and_names_value():
 def test_nonexistent_method_returns_actionable_notfound():
     """Project + module resolve, but the requested `method` does not exist -> the frozen
     skeleton returns BslMethodDescription.buildMethodNotFoundResponse ("Error: Method '<name>'
-    not found in <modulePath>" + an "**Available methods**" list).
+    not found in <fqn> <moduleType>" + an "**Available methods**" list).
 
     CHANNEL-TOLERANT contract. Whether that not-found body surfaces via r.text or via the
     JSON structuredContent (a JSON tool serializes the payload into structuredContent, and
@@ -348,7 +364,7 @@ def test_nonexistent_method_returns_actionable_notfound():
     bad_method = "NoSuchMethod_e2e"
     r = call("get_outgoing_structures", {
         "projectName": PROJECT,
-        "modulePath": CASCADE_USER,
+        "fqn": CASCADE_USER,
         "method": bad_method,
     })
     # Gather all human-readable channels (text, structured error/blob) into one blob so the

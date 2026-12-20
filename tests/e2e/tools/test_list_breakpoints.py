@@ -5,7 +5,9 @@ WHAT THIS TOOL ACTUALLY DOES (read ListBreakpointsTool.java):
   It enumerates the Eclipse workspace-level breakpoints via
   DebugPlugin.getDefault().getBreakpointManager().getBreakpoints() and returns a
   JSON result: {"success": true, "breakpoints": [ {...dto...} ], "count": N}.
-  Line DTOs carry coordinates plus optional condition/hit-count fields. BSL
+  Line DTOs carry project, the module as fqn + moduleType (never a file path;
+  a file off the metadata tree is file + outsideMetadata), lineNumber, plus
+  optional condition/hit-count fields. BSL
   exception DTOs are labelled workspaceWide and are always included. The
   OPTIONAL "projectName" argument filters line breakpoints only.
 
@@ -25,7 +27,7 @@ here, and it is FINE for this tool):
 
   Because of that, the happy path is exercised for real: we SET a breakpoint with
   the sibling set_breakpoint tool (also session-less — it creates an Eclipse
-  marker) on CommonModules/Calc/Module.bsl line 2, then list_breakpoints must read
+  marker) on CommonModule.Calc line 2, then list_breakpoints must read
   it back. We always REMOVE it again (remove_breakpoint) so the breakpoint manager
   is left as we found it. Throughout, assert_no_diff() holds: breakpoints live in
   the workspace, so a debug/breakpoint tool must NEVER modify the git-tracked
@@ -44,8 +46,8 @@ NEGATIVE / EDGE MATRIX for an argument-free read tool:
   See the per-test AUDIT note on why there is no is_error negative to assert.
 
 Fixture inventory used (TestConfiguration, English Names):
-  CommonModule.Calc -> src/CommonModules/Calc/Module.bsl (Function Add lines 1-3,
-  Procedure Test lines 5-7); line 2 is inside Add and is a valid breakpoint line.
+  CommonModule.Calc (Function Add lines 1-3, Procedure Test lines 5-7); line 2 is
+  inside Add and is a valid breakpoint line.
 """
 
 from harness import (
@@ -60,7 +62,7 @@ from harness import (
 
 # Module + line we set a probe breakpoint on. Line 2 is inside Function Add
 # (lines 1-3) of CommonModule.Calc — a real, resolvable BSL line.
-PROBE_MODULE = "CommonModules/Calc/Module.bsl"
+PROBE_FQN = "CommonModule.Calc"
 PROBE_LINE = 2
 
 
@@ -74,12 +76,11 @@ def _require_free_probe():
     existing = call("list_breakpoints", {"projectName": PROJECT})
     assert_ok(existing, "precondition: list_breakpoints must answer before the probe is set")
     for entry in (existing.structured or {}).get("breakpoints", []):
-        # The line DTO carries its path as "file" (a workspace path), not "modulePath".
         if entry.get("kind") == "line" and entry.get("lineNumber") == PROBE_LINE \
-                and str(entry.get("file") or "").replace(chr(92), "/").endswith(PROBE_MODULE):
+                and entry.get("fqn") == PROBE_FQN and entry.get("moduleType") == "Module":
             raise E2ESkip(
                 "%s:%d already holds a breakpoint (%r); this test would reconfigure and then "
-                "delete it" % (PROBE_MODULE, PROBE_LINE, entry)
+                "delete it" % (PROBE_FQN, PROBE_LINE, entry)
             )
 
 def _set_probe():
@@ -96,10 +97,10 @@ def _set_probe():
     _require_free_probe()
     s = call("set_breakpoint", {
         "projectName": PROJECT,
-        "modulePath": PROBE_MODULE,
+        "fqn": PROBE_FQN,
         "lineNumber": PROBE_LINE,
     })
-    assert_ok(s, "precondition: set_breakpoint on %s:%d must succeed" % (PROBE_MODULE, PROBE_LINE))
+    assert_ok(s, "precondition: set_breakpoint on %s:%d must succeed" % (PROBE_FQN, PROBE_LINE))
     sc = s.structured or {}
     bid = sc.get("breakpointId")
     if bid is None:
@@ -145,7 +146,7 @@ def test_lists_a_breakpoint_we_just_set():
     Mutation thinking: if list_breakpoints were broken (no-op, empty list, wrong
     field names, dropped lineNumber), it would NOT contain an entry on the Calc
     module at our line, and this test FAILS. We assert the SPECIFIC entry (project
-    + file naming Calc + the exact lineNumber), not merely "count > 0".
+    + the Calc module's fqn/moduleType pair + the exact lineNumber), not merely "count > 0".
     """
     bid = _set_probe()
     try:
@@ -166,11 +167,13 @@ def test_lists_a_breakpoint_we_just_set():
                 % (bid, [b.get("breakpointId") for b in bps if isinstance(b, dict)]))
         dto = mine[0]
 
-        # Real coordinates round-trip: project, file (names the Calc module), line.
+        # Real coordinates round-trip: project, the module pair set_breakpoint takes, line - and no path.
         if dto.get("project") != PROJECT:
             raise AssertionError("listed breakpoint.project=%r, expected %r" % (dto.get("project"), PROJECT))
-        if "Calc" not in str(dto.get("file") or ""):
-            raise AssertionError("listed breakpoint.file=%r must reference the Calc module" % dto.get("file"))
+        if dto.get("fqn") != PROBE_FQN or dto.get("moduleType") != "Module":
+            raise AssertionError("listed breakpoint must name the Calc module as fqn + moduleType: %r" % dto)
+        if "file" in dto or "outsideMetadata" in dto or any(".bsl" in str(v) for v in dto.values()):
+            raise AssertionError("a module breakpoint must not carry a file path: %r" % dto)
         if dto.get("lineNumber") != PROBE_LINE:
             raise AssertionError("listed breakpoint.lineNumber=%r, expected %d" % (dto.get("lineNumber"), PROBE_LINE))
     finally:
@@ -191,7 +194,7 @@ def test_reports_extended_fields_and_omits_them_after_clear():
     _require_free_probe()
     configured = call("set_breakpoint", {
         "projectName": PROJECT,
-        "modulePath": PROBE_MODULE,
+        "fqn": PROBE_FQN,
         "lineNumber": PROBE_LINE,
         "condition": "A > 0",
         "hitCount": 3,
@@ -216,7 +219,7 @@ def test_reports_extended_fields_and_omits_them_after_clear():
 
         cleared = call("set_breakpoint", {
             "projectName": PROJECT,
-            "modulePath": PROBE_MODULE,
+            "fqn": PROBE_FQN,
             "lineNumber": PROBE_LINE,
         })
         assert_ok(cleared, "same-coordinate call clears omitted extended settings")

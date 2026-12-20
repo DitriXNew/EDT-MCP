@@ -40,11 +40,16 @@ public class ModuleAddressAdoptionRatchetTest
 {
     // The converted tools by MCP name, one set per family so that parallel conversions edit different lines.
     private static final Set<String> FAMILY_A_MODULES = Set.of();
-    private static final Set<String> FAMILY_B_PROBLEMS = Set.of();
-    private static final Set<String> FAMILY_C_SEARCH = Set.of();
-    private static final Set<String> FAMILY_D_REFERENCES = Set.of();
-    private static final Set<String> FAMILY_E_DEBUG = Set.of();
-    private static final Set<String> FAMILY_F_FORMS = Set.of();
+    private static final Set<String> FAMILY_B_PROBLEMS = Set.of("get_project_errors", "get_problem_summary", "get_markers", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "apply_quick_fix"); //$NON-NLS-1$
+    private static final Set<String> FAMILY_C_SEARCH = Set.of("search_in_code", "search_in_dcs"); //$NON-NLS-1$ //$NON-NLS-2$
+    private static final Set<String> FAMILY_D_REFERENCES = Set.of("get_method_call_hierarchy", "find_references", //$NON-NLS-1$ //$NON-NLS-2$
+        "go_to_definition", "get_symbol_info", "get_content_assist", "get_outgoing_structures", "validate_query", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        "open_editor"); //$NON-NLS-1$
+    private static final Set<String> FAMILY_E_DEBUG = Set.of("set_breakpoint", "remove_breakpoint", "list_breakpoints", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "wait_for_break", "step", "debug_pause", "run_yaxunit_tests"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    private static final Set<String> FAMILY_F_FORMS = Set.of("get_form_screenshot", "get_form_layout_snapshot", //$NON-NLS-1$ //$NON-NLS-2$
+        "get_template_screenshot", "validate_form_model"); //$NON-NLS-1$ //$NON-NLS-2$
 
     static final Set<String> CONVERTED = union(FAMILY_A_MODULES, FAMILY_B_PROBLEMS, FAMILY_C_SEARCH,
         FAMILY_D_REFERENCES, FAMILY_E_DEBUG, FAMILY_F_FORMS);

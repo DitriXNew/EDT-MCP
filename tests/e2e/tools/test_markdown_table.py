@@ -24,9 +24,9 @@ involved, so they cannot flake on fixture content.
 
 from harness import e2e_test, split_markdown_row, _fail
 
-# The 7-column detailed shape get_project_errors renders (the consumer that motivated
-# the escape-aware parser): Description | Location | Module path | Line | Check code |
-# Fix registered | Has docs.
+# The 7-column concise shape get_project_errors renders (the consumer that motivated
+# the escape-aware parser): Description | Location | fqn | moduleType | Line | Check code |
+# Fix registered.
 _COLUMNS = 7
 
 
@@ -105,7 +105,7 @@ def test_escaped_pipe_in_the_last_cell_does_not_eat_the_row_boundary():
 
 @e2e_test(tool="_markdown_table_parser", kind="read")
 def test_empty_cells_are_preserved_as_empty_strings():
-    """Metadata-only problems render empty Module path / Line cells - those must stay
+    """Metadata-only problems render empty fqn / moduleType / Line cells - those must stay
     as positional empty cells, not collapse and shift every later column left."""
     row = "| desc | Catalog.Products | |  | `some-check` | | false |"
     _expect(row, ["desc", "Catalog.Products", "", "", "`some-check`", "", "false"],

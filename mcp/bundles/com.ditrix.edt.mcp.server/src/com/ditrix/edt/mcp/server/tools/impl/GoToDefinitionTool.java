@@ -32,12 +32,14 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
+import com.ditrix.edt.mcp.server.utils.BslModuleAddress;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
@@ -46,6 +48,9 @@ import com.ditrix.edt.mcp.server.utils.BslPreamble;
 import com.ditrix.edt.mcp.server.utils.BslRegions;
 import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
@@ -53,7 +58,7 @@ import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 /**
  * Tool to navigate to the definition of a symbol (method, metadata object).
  * Resolves references like "CommonModuleName.MethodName" to the actual definition location
- * with source code, signature, and module path.
+ * with source code, signature, and the module that declares it.
  *
  * This is the semantic "Go to Definition" — the inverse of find_references.
  * Instead of finding all usages, it finds where a symbol is defined.
@@ -129,14 +134,13 @@ public class GoToDefinitionTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        JsonSchemaBuilder schema = JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
                 "EDT project name", true) //$NON-NLS-1$
             .stringProperty(KEY_SYMBOL,
-                "'ModuleName.MethodName', bare 'MethodName' (needs modulePath), or metadata FQN " + //$NON-NLS-1$
-                "'Catalog.Products'", true) //$NON-NLS-1$
-            .stringProperty("modulePath", //$NON-NLS-1$
-                "Module path from src/, e.g. 'CommonModules/My/Module.bsl'; required for a bare method name") //$NON-NLS-1$
+                "'ModuleName.MethodName', bare 'MethodName' (needs fqn, the module it is declared in), or " + //$NON-NLS-1$
+                "metadata FQN 'Catalog.Products'", true); //$NON-NLS-1$
+        return ModuleAddressSchema.addModule(schema, false)
             .booleanProperty("includeSource", //$NON-NLS-1$
                 "Include the source body (default true)") //$NON-NLS-1$
             .build();
@@ -163,7 +167,12 @@ public class GoToDefinitionTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
+        String err = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
+        if (err != null)
+        {
+            return ToolResult.error(err).toJson();
+        }
+        err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
         if (err == null)
         {
             err = JsonUtils.requireArgument(params, KEY_SYMBOL,
@@ -176,31 +185,39 @@ public class GoToDefinitionTool implements IMcpTool
 
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String symbol = JsonUtils.extractStringArgument(params, KEY_SYMBOL);
-        String modulePath = JsonUtils.extractStringArgument(params, "modulePath"); //$NON-NLS-1$
+        String fqn = JsonUtils.extractStringArgument(params, McpKeys.FQN);
+        boolean moduleNamed = fqn != null && !fqn.isEmpty();
 
         boolean includeSource = JsonUtils.extractBooleanArgument(params, "includeSource", true); //$NON-NLS-1$
 
         // An unqualified method name (no dot) cannot be located without a module.
-        if (symbol != null && !symbol.contains(".") //$NON-NLS-1$
-            && (modulePath == null || modulePath.isEmpty()))
+        if (symbol != null && !symbol.contains(".") && !moduleNamed) //$NON-NLS-1$
         {
-            return ToolResult.error("modulePath is required for an unqualified method name like '" //$NON-NLS-1$
-                + symbol + "'. Or pass a qualified 'ModuleName.MethodName' or a metadata FQN like 'Catalog.Products'.").toJson(); //$NON-NLS-1$
+            return ToolResult.error("fqn is required for an unqualified method name like '" //$NON-NLS-1$
+                + symbol + "': pass the object whose module declares it (e.g. fqn='CommonModule.Calc', or " //$NON-NLS-1$
+                + "fqn='Document.SalesOrder' with moduleType='ObjectModule'). Or pass a qualified " //$NON-NLS-1$
+                + "'ModuleName.MethodName' or a metadata FQN like 'Catalog.Products'.").toJson(); //$NON-NLS-1$
         }
 
-        String addressProblem = modulePath == null || modulePath.isEmpty() ? null
-            : BslModuleFiles.modulePathProblem(modulePath, McpKeys.MODULE_PATH);
-        if (addressProblem != null)
+        IFile moduleFile = null;
+        if (moduleNamed)
         {
-            return ToolResult.error(addressProblem).toJson();
+            ModuleAddressArguments.Outcome target = ModuleAddressArguments.read(params,
+                ProjectContext.of(projectName), ModuleAddressArguments.Need.EXISTING_FILE);
+            if (!target.ok())
+            {
+                return target.errorJson();
+            }
+            moduleFile = target.module().file();
         }
+        IFile contextModule = moduleFile;
 
         // Execute on the calling thread inside a BM read; EDT resolves BSL off the UI thread. An
         // EDT context-restart failure is retried once by the dispatcher.
         return ReadToolExecution.dispatchReadToolOnCaller(projectName, settleProjectName(projectName),
             "Error resolving definition", //$NON-NLS-1$
             () -> SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME,
-                () -> resolveDefinition(projectName, symbol, modulePath, includeSource))),
+                () -> resolveDefinition(projectName, symbol, contextModule, includeSource))),
             e -> ToolResult.error(e.getMessage()).toJson());
     }
 
@@ -258,7 +275,7 @@ public class GoToDefinitionTool implements IMcpTool
      * Main entry point for definition resolution.
      * Dispatches to appropriate resolver based on symbol format.
      */
-    private String resolveDefinition(String projectName, String symbol, String modulePath, boolean includeSource)
+    private String resolveDefinition(String projectName, String symbol, IFile moduleFile, boolean includeSource)
     {
         ProjectContext ctx = ProjectContext.of(projectName);
         if (!ctx.exists())
@@ -280,8 +297,8 @@ public class GoToDefinitionTool implements IMcpTool
         }
         else
         {
-            // Single-part symbol: "MethodName" — needs modulePath context
-            return resolveSinglePartSymbol(project, projectName, symbol, modulePath, includeSource);
+            // Single-part symbol: "MethodName" - needs the module it is declared in
+            return resolveSinglePartSymbol(project, projectName, symbol, moduleFile, includeSource);
         }
     }
 
@@ -328,9 +345,12 @@ public class GoToDefinitionTool implements IMcpTool
             ? null : findCommonModuleByName(config, firstPart);
         if (commonModule != null)
         {
-            String cmModulePath = "CommonModules/" + commonModule.getName() + "/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
-            return resolveMethodInModule(project, projectName, cmModulePath, secondPart,
-                includeSource, commonModule.getName());
+            BslModuleAddress cmAddress = BslModuleAddress.parse(
+                MetadataTypeUtils.MetadataTypeInfo.COMMON_MODULE.getEnglishSingular() + '.' + commonModule.getName(),
+                null);
+            return resolveMethodInModule(project, projectName,
+                BslModuleFiles.resolveAddressedModuleFile(project, cmAddress), secondPart, includeSource,
+                commonModule.getName());
         }
 
         // 2. Try as metadata object FQN: firstPart = type, secondPart = name
@@ -348,16 +368,16 @@ public class GoToDefinitionTool implements IMcpTool
      * Resolves a single-part symbol (method name) within the context module.
      */
     private String resolveSinglePartSymbol(IProject project, String projectName, String methodName,
-                                            String modulePath, boolean includeSource)
+                                            IFile moduleFile, boolean includeSource)
     {
-        if (modulePath == null || modulePath.isEmpty())
+        if (moduleFile == null)
         {
-            return ToolResult.error("modulePath is required when symbol is an unqualified method name. " + //$NON-NLS-1$
-                   "Provide the context module path (e.g. 'CommonModules/MyModule/Module.bsl') " + //$NON-NLS-1$
+            return ToolResult.error("fqn is required when symbol is an unqualified method name: pass the " + //$NON-NLS-1$
+                   "object whose module declares it (e.g. fqn='CommonModule.Calc') " + //$NON-NLS-1$
                    "or use qualified name 'ModuleName.MethodName'.").toJson(); //$NON-NLS-1$
         }
 
-        return resolveMethodInModule(project, projectName, modulePath, methodName, includeSource, null);
+        return resolveMethodInModule(project, projectName, moduleFile, methodName, includeSource, null);
     }
 
     // ========== Method resolution ==========
@@ -366,19 +386,18 @@ public class GoToDefinitionTool implements IMcpTool
      * Resolves a method definition within a specific BSL module.
      * Returns full definition info including source code.
      */
-    String resolveMethodInModule(IProject project, String projectName, String modulePath,
+    String resolveMethodInModule(IProject project, String projectName, IFile moduleFile,
                                           String methodName, boolean includeSource, String qualifiedPrefix)
     {
         // Load module via EMF
-        Module module = moduleLoader.apply(project, modulePath);
+        Module module = moduleLoader.apply(project, sourcePathOf(moduleFile));
         if (module == null)
         {
-            // EMF not available — try text-based fallback
-            return resolveMethodViaText(project, projectName, modulePath, methodName,
-                includeSource, qualifiedPrefix);
+            // EMF not available - try text-based fallback
+            return resolveMethodViaText(projectName, moduleFile, methodName, includeSource, qualifiedPrefix);
         }
 
-        MethodLookup local = lookupInModule(project, projectName, modulePath, module, methodName,
+        MethodLookup local = lookupInModule(projectName, moduleFile, module, methodName,
             includeSource, qualifiedPrefix, false);
         if (local.definition() != null)
         {
@@ -390,19 +409,18 @@ public class GoToDefinitionTool implements IMcpTool
             String path = resource == null || resource.getURI() == null ? null : resource.getURI().toPlatformString(true);
             if (path == null || !path.startsWith("/" + baseProject.getName() + "/")) //$NON-NLS-1$ //$NON-NLS-2$
             {
-                throw Refusals.state("Cannot locate the source of '" + modulePath + "' in base project '" //$NON-NLS-1$ //$NON-NLS-2$
-                    + baseProject.getName() + "'. Use list_modules to check the base module path."); //$NON-NLS-1$
+                throw Refusals.state("Cannot locate the source of '" + moduleLabel(moduleFile) //$NON-NLS-1$
+                    + "' in base project '" + baseProject.getName() //$NON-NLS-1$
+                    + "'. Use list_modules on the base project to check the module."); //$NON-NLS-1$
             }
-            String relative = path.substring(baseProject.getName().length() + 2);
-            String baseModulePath = relative.startsWith(BslModuleUtils.SOURCE_FOLDER + "/") //$NON-NLS-1$
-                ? BslModuleFiles.extractModulePath(path) : relative;
+            IFile baseFile = baseProject.getFile(new Path(path.substring(baseProject.getName().length() + 2)));
             // EDT's source module can lag behind a base edit; the base project's own load is current.
-            Module current = moduleLoader.apply(baseProject, baseModulePath);
+            Module current = moduleLoader.apply(baseProject, sourcePathOf(baseFile));
             if (current == null)
             {
-                return lookupInSavedText(baseProject, baseModulePath, methodName, includeSource, qualifiedPrefix);
+                return lookupInSavedText(baseProject.getName(), baseFile, methodName, includeSource, qualifiedPrefix);
             }
-            return lookupInModule(baseProject, baseProject.getName(), baseModulePath,
+            return lookupInModule(baseProject.getName(), baseFile,
                 current, methodName, includeSource, qualifiedPrefix, true);
         });
         if (base != null && base.definition() != null)
@@ -410,7 +428,7 @@ public class GoToDefinitionTool implements IMcpTool
             return base.definition();
         }
         StringBuilder error = new StringBuilder(
-            BslMethodDescription.buildTextMethodNotFoundResponse(methodName, modulePath, local.names()));
+            BslMethodDescription.buildTextMethodNotFoundResponse(methodName, moduleLabel(moduleFile), local.names()));
         if (base != null)
         {
             error.append("\nBase configuration\n\n"); //$NON-NLS-1$
@@ -420,12 +438,13 @@ public class GoToDefinitionTool implements IMcpTool
     }
 
     /** The base module could not be loaded now: only its saved text is current. */
-    private static MethodLookup lookupInSavedText(IProject baseProject, String baseModulePath, String methodName,
+    private static MethodLookup lookupInSavedText(String baseProjectName, IFile baseFile, String methodName,
         boolean includeSource, String qualifiedPrefix)
     {
-        BslMethodRecovery.TextScan text = BslMethodRecovery.scanSavedModule(baseProject, baseModulePath);
+        String label = moduleLabel(baseFile);
+        BslMethodRecovery.TextScan text = BslMethodRecovery.scanSavedModule(baseFile, label);
         var span = text == null ? null : text.find(methodName);
-        String unbounded = span == null && text != null ? text.unbounded(methodName, baseModulePath) : null;
+        String unbounded = span == null && text != null ? text.unbounded(methodName, label) : null;
         if (unbounded != null)
         {
             return new MethodLookup(ToolResult.error(unbounded).toJson(), List.of());
@@ -434,31 +453,32 @@ public class GoToDefinitionTool implements IMcpTool
         {
             return new MethodLookup(null, text == null ? List.of() : text.names());
         }
-        return new MethodLookup(formatTextDefinition(baseProject.getName(), baseModulePath, includeSource,
+        return new MethodLookup(formatTextDefinition(baseProjectName, baseFile, includeSource,
             qualifiedPrefix, text, span, true, "Span read from the base module's saved source text: EDT could not " //$NON-NLS-1$
                 + "load the base module now."), List.of()); //$NON-NLS-1$
     }
 
-    private MethodLookup lookupInModule(IProject project, String projectName, String modulePath, Module module,
+    private MethodLookup lookupInModule(String projectName, IFile moduleFile, Module module,
         String methodName, boolean includeSource, String qualifiedPrefix, boolean base)
     {
+        String label = moduleLabel(moduleFile);
         Method method = BslMethodDescription.findMethod(module, methodName);
         if (method != null)
         {
-            return new MethodLookup(formatMethodDefinition(project, projectName, modulePath, method,
+            return new MethodLookup(formatMethodDefinition(projectName, moduleFile, method,
                 includeSource, qualifiedPrefix, base) + Objects.toString(interceptionFooter.apply(module, method), ""), //$NON-NLS-1$
                 List.of());
         }
 
-        BslMethodRecovery.TextScan text = BslMethodRecovery.scanSavedModule(project, modulePath);
+        BslMethodRecovery.TextScan text = BslMethodRecovery.scanSavedModule(moduleFile, label);
         List<String> modelNames = BslMethodDescription.methodNames(module);
         var span = text == null ? null : text.find(methodName);
         if (span != null)
         {
-            return new MethodLookup(formatTextDefinition(projectName, modulePath, includeSource,
+            return new MethodLookup(formatTextDefinition(projectName, moduleFile, includeSource,
                 qualifiedPrefix, text, span, base, BslMethodRecovery.recoveredSpanNotice(span)), List.of());
         }
-        String unbounded = text == null ? null : text.unbounded(methodName, modulePath);
+        String unbounded = text == null ? null : text.unbounded(methodName, label);
         if (unbounded != null)
         {
             return new MethodLookup(ToolResult.error(unbounded).toJson(), List.of());
@@ -469,7 +489,7 @@ public class GoToDefinitionTool implements IMcpTool
     /**
      * Formats method definition result with optional source code.
      */
-    private String formatMethodDefinition(IProject project, String projectName, String modulePath,
+    private String formatMethodDefinition(String projectName, IFile file,
         Method method, boolean includeSource, String qualifiedPrefix, boolean base)
     {
         int startLine = BslSourceLocations.getStartLine(method);
@@ -477,7 +497,6 @@ public class GoToDefinitionTool implements IMcpTool
         String typeStr = method instanceof Function ? "Function" : "Procedure"; //$NON-NLS-1$ //$NON-NLS-2$
 
         // Read source from file
-        IFile file = BslModuleFiles.resolveModuleFile(project, modulePath);
         List<String> allLines = null;
         try
         {
@@ -516,7 +535,7 @@ public class GoToDefinitionTool implements IMcpTool
         // Build frontmatter
         FrontMatter fm = FrontMatter.create()
             .put(McpKeys.PROJECT_NAME, projectName)
-            .put("module", modulePath) //$NON-NLS-1$
+            .putModule(ModuleAddressAnswer.ofFile(file))
             .put("method", method.getName()) //$NON-NLS-1$
             .put("type", typeStr) //$NON-NLS-1$
             .put("export", method.isExport()) //$NON-NLS-1$
@@ -587,25 +606,21 @@ public class GoToDefinitionTool implements IMcpTool
      * Fallback: resolves method definition via text-based parsing.
      * Used when EMF model is not available.
      */
-    private String resolveMethodViaText(IProject project, String projectName, String modulePath,
+    private String resolveMethodViaText(String projectName, IFile file,
                                          String methodName, boolean includeSource, String qualifiedPrefix)
     {
-        IFile file = BslModuleFiles.resolveModuleFile(project, modulePath);
-        if (file == null)
-        {
-            return ToolResult.error("Module not found: " + modulePath
-                + ". Use list_modules to find a workspace module path.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
-        }
+        String label = moduleLabel(file);
         if (!file.exists())
         {
-            return ToolResult.error("Module not found: src/" + modulePath).toJson(); //$NON-NLS-1$
+            return ToolResult.error("Module '" + label + "' has no source file in project '" + projectName //$NON-NLS-1$ //$NON-NLS-2$
+                + "'. Use list_modules to find the modules that exist.").toJson(); //$NON-NLS-1$
         }
 
         try
         {
             var text = BslMethodRecovery.scan(BslModuleText.readFileLines(file));
             var span = text.find(methodName);
-            String unbounded = span == null ? text.unbounded(methodName, modulePath) : null;
+            String unbounded = span == null ? text.unbounded(methodName, label) : null;
             if (unbounded != null)
             {
                 return ToolResult.error(unbounded).toJson();
@@ -613,9 +628,9 @@ public class GoToDefinitionTool implements IMcpTool
             if (span == null)
             {
                 return ToolResult.error(BslMethodDescription.buildTextMethodNotFoundResponse(
-                    methodName, modulePath, text.names())).toJson();
+                    methodName, label, text.names())).toJson();
             }
-            return formatTextDefinition(projectName, modulePath, includeSource, qualifiedPrefix,
+            return formatTextDefinition(projectName, file, includeSource, qualifiedPrefix,
                 text, span, false, null);
         }
         catch (Exception e)
@@ -624,7 +639,7 @@ public class GoToDefinitionTool implements IMcpTool
         }
     }
 
-    private static String formatTextDefinition(String projectName, String modulePath, boolean includeSource,
+    private static String formatTextDefinition(String projectName, IFile file, boolean includeSource,
         String qualifiedPrefix, BslMethodRecovery.TextScan text, BslModuleUtils.MethodSpan span,
         boolean base, String notice)
     {
@@ -635,7 +650,7 @@ public class GoToDefinitionTool implements IMcpTool
         String type = span.isFunction ? "Function" : "Procedure"; //$NON-NLS-1$ //$NON-NLS-2$
         FrontMatter fm = FrontMatter.create()
             .put(McpKeys.PROJECT_NAME, projectName)
-            .put("module", modulePath) //$NON-NLS-1$
+            .putModule(ModuleAddressAnswer.ofFile(file))
             .put("method", span.name) //$NON-NLS-1$
             .put("type", type); //$NON-NLS-1$
         if (recovered)
@@ -682,7 +697,7 @@ public class GoToDefinitionTool implements IMcpTool
 
     /**
      * Formats a metadata object definition result.
-     * Includes the object type, available modules, and module paths.
+     * Includes the object type and its available modules.
      */
     private String formatMetadataDefinition(IProject project, String projectName,
                                              MdObject mdObject, String typeName)
@@ -706,9 +721,9 @@ public class GoToDefinitionTool implements IMcpTool
             if (!modules.isEmpty())
             {
                 sb.append("### Available Modules\n\n"); //$NON-NLS-1$
-                for (String modPath : modules)
+                for (String module : modules)
                 {
-                    sb.append("- ").append(modPath).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                    sb.append("- ").append(module).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
             }
             else
@@ -718,7 +733,7 @@ public class GoToDefinitionTool implements IMcpTool
         }
 
         sb.append("\n*Use `get_metadata_details` for full object properties, " + //$NON-NLS-1$
-                  "or `read_module_source`/`read_method_source` to read specific modules.*\n"); //$NON-NLS-1$
+                  "or `read_module_source`/`read_method_source` with fqn and moduleType to read a module.*\n"); //$NON-NLS-1$
 
         return fm.wrapContent(sb.toString());
     }
@@ -755,12 +770,9 @@ public class GoToDefinitionTool implements IMcpTool
             if (member instanceof IFile)
             {
                 IFile file = (IFile) member;
-                if (file.getName().endsWith(".bsl")) //$NON-NLS-1$
+                if (file.getName().endsWith(BslModuleAddress.BSL_EXTENSION))
                 {
-                    String fullPath = file.getProjectRelativePath().toString();
-                    String modulePath = fullPath.startsWith("src/") //$NON-NLS-1$
-                        ? fullPath.substring(4) : fullPath;
-                    modules.add(modulePath);
+                    modules.add(moduleLabel(file));
                 }
             }
             else if (member instanceof org.eclipse.core.resources.IContainer)
@@ -881,13 +893,25 @@ public class GoToDefinitionTool implements IMcpTool
         sb.append("Russian metadata type names are also supported "); //$NON-NLS-1$
         sb.append("(\u0421\u043F\u0440\u0430\u0432\u043E\u0447\u043D\u0438\u043A, \u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442, \u0420\u0435\u0433\u0438\u0441\u0442\u0440\u0421\u0432\u0435\u0434\u0435\u043D\u0438\u0439, etc.).\n\n"); //$NON-NLS-1$ // Справочник, Документ, РегистрСведений
 
-        sb.append("**Tip:** For methods in non-common modules, use the full module path:\n"); //$NON-NLS-1$
-        sb.append("`go_to_definition(symbol='MethodName', modulePath='Documents/SalesOrder/ObjectModule.bsl')`\n"); //$NON-NLS-1$
+        sb.append("**Tip:** For methods in non-common modules, name the module that declares them:\n"); //$NON-NLS-1$
+        sb.append("`go_to_definition(symbol='MethodName', fqn='Document.SalesOrder', moduleType='ObjectModule')`\n"); //$NON-NLS-1$
 
         return ToolResult.error(sb.toString()).toJson();
     }
 
     // ========== Utility ==========
+
+    /** The module file's path relative to its project's {@code src} folder, as the module loader takes it. */
+    private static String sourcePathOf(IFile file)
+    {
+        return file.getProjectRelativePath().removeFirstSegments(1).toString();
+    }
+
+    /** How the answer names a module: {@code Catalog.Goods ObjectModule}. */
+    private static String moduleLabel(IFile file)
+    {
+        return ModuleAddressAnswer.ofFile(file).label();
+    }
 
     /**
      * Scans backwards from the method keyword line to find the start of a doc-comment block.

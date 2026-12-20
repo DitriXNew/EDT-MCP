@@ -29,17 +29,20 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BreakpointUtils;
-import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
+import com.ditrix.edt.mcp.server.utils.BslModuleAddress;
 import com.ditrix.edt.mcp.server.utils.ExecutingToolCall;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 
 /**
  * Sets a 1C BSL line breakpoint via the Eclipse breakpoint framework.
  *
- * <p>Accepts a module path relative to the project's {@code src} folder
- * ({@code "CommonModules/MyModule/Module.bsl"}). The tool delegates to {@link BreakpointUtils}, which
- * tries the EDT BSL breakpoint class first and falls back to a marker-based
+ * <p>The module is addressed by {@code fqn} + {@code moduleType} in {@code projectName}. The tool delegates to
+ * {@link BreakpointUtils}, which tries the EDT BSL breakpoint class first and falls back to a marker-based
  * implementation if the class is not available on the runtime classpath.
  */
 public class SetBreakpointTool implements IMcpTool
@@ -51,9 +54,6 @@ public class SetBreakpointTool implements IMcpTool
 
     private static final long PROJECT_READY_TIMEOUT_SECONDS = 45;
     private static final long PROJECT_READY_POLL_MS = 250;
-
-    /** Input/output key: legacy alias of the module identifier. */
-    private static final String KEY_MODULE = "module"; //$NON-NLS-1$
 
     /** Input/output key: 1-based line number. */
     private static final String KEY_LINE_NUMBER = "lineNumber"; //$NON-NLS-1$
@@ -79,11 +79,8 @@ public class SetBreakpointTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
-            .stringProperty("projectName", "EDT project name", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty(McpKeys.MODULE_PATH,
-                "Module path from src/, e.g. CommonModules/Foo/Module.bsl (required)") //$NON-NLS-1$
-            .stringProperty(KEY_MODULE, "Deprecated alias of modulePath; pass modulePath instead") //$NON-NLS-1$
+        return ModuleAddressSchema.addModule(JsonSchemaBuilder.object()
+            .stringProperty(McpKeys.PROJECT_NAME, "EDT project name", true), true) //$NON-NLS-1$
             .integerProperty(KEY_LINE_NUMBER, "1-based line number (required)", true) //$NON-NLS-1$
             .stringProperty(KEY_CONDITION,
                 "BSL boolean expression evaluated at the line; omit or pass an empty string to clear it") //$NON-NLS-1$
@@ -99,12 +96,9 @@ public class SetBreakpointTool implements IMcpTool
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return ModuleAddressSchema.addAnswerFields(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .integerProperty("breakpointId", "Eclipse marker id of the created breakpoint (-1 if none)") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty(McpKeys.MODULE_PATH, "Module path as supplied") //$NON-NLS-1$
-            .stringProperty(KEY_MODULE, "Legacy alias echo of the module identifier") //$NON-NLS-1$
-            .stringProperty("resolvedFile", "Workspace-relative path of the resolved .bsl file") //$NON-NLS-1$ //$NON-NLS-2$
+            .integerProperty("breakpointId", "Eclipse marker id of the created breakpoint (-1 if none)")) //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty(KEY_LINE_NUMBER, "1-based line number where the breakpoint was set") //$NON-NLS-1$
             .stringProperty("action", "Whether the breakpoint was created or updated") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(KEY_CONDITION, "Configured BSL condition; omitted when unset") //$NON-NLS-1$
@@ -138,13 +132,7 @@ public class SetBreakpointTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
-        // modulePath is the canonical parameter; "module" is a legacy alias kept for
-        // one release. Both resolve through the same BreakpointUtils resolver.
-        String modulePath = JsonUtils.extractStringArgument(params, McpKeys.MODULE_PATH);
-        String module = (modulePath != null && !modulePath.isEmpty())
-            ? modulePath
-            : JsonUtils.extractStringArgument(params, KEY_MODULE);
+        String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         int lineNumber = JsonUtils.extractIntArgument(params, KEY_LINE_NUMBER, -1);
         String condition = JsonUtils.extractStringArgument(params, KEY_CONDITION);
         int hitCount = JsonUtils.extractIntArgument(params, KEY_HIT_COUNT, 0);
@@ -190,10 +178,10 @@ public class SetBreakpointTool implements IMcpTool
         }
         String effectiveHitCondition = hitCondition == null ? "EQUALS" : hitCondition; //$NON-NLS-1$
 
-        ResolvedTarget target = validateAndResolve(projectName, module, lineNumber);
-        if (target.error != null)
+        String invalid = validate(params, projectName, lineNumber);
+        if (invalid != null)
         {
-            return target.error;
+            return invalid;
         }
 
         // Filled as the loop below walks the duplicates, and read by the failure handler: an
@@ -205,9 +193,15 @@ public class SetBreakpointTool implements IMcpTool
         List<Long> reconciledIds = new ArrayList<>();
         try
         {
-            IProject project = target.file.getProject();
+            IProject project = ProjectContext.of(projectName).project();
             BooleanSupplier responseDelivered = ExecutingToolCall.capture();
             awaitBreakpointProject(project, responseDelivered);
+            // Resolved once the project's model is up: the address is read from it.
+            ResolvedTarget target = resolveBreakpointModule(params, projectName);
+            if (target.error != null)
+            {
+                return target.error;
+            }
             // ALL of them, not the first: an upgraded workspace can hold duplicates at one line,
             // because an earlier build created a new marker on every call. Configuring one and
             // leaving its twin unconditional would defeat the very condition just requested.
@@ -287,7 +281,7 @@ public class SetBreakpointTool implements IMcpTool
                 }
                 BreakpointUtils.LineBreakpointConfiguration configuration =
                     aggregate(appliedEverywhere, fallbacks);
-                return buildSuccessResult(existing, target.file, module, lineNumber, action,
+                return buildSuccessResult(existing, target.file, target.answer, lineNumber, action,
                     effectiveCondition, hitCount, effectiveHitCondition, conditionProvided,
                     hitCountProvided, configuration,
                     created ? createdId : representativeId, reconciledIds);
@@ -514,62 +508,62 @@ public class SetBreakpointTool implements IMcpTool
     }
 
     /**
-     * Validates the input arguments and resolves the target {@code .bsl} file —
-     * the side-effect-free pre-flight extracted from {@link #execute}. Returns a
-     * holder carrying either the resolved {@link IFile} or the exact error JSON the
-     * inline guards produced (same value, same case); the caller re-checks
-     * {@code error} and returns it unchanged, leaving the mutating
-     * {@code createLineBreakpoint} call inline.
+     * The checks made before waiting for the project's model: the line, the address's shape and kind (read off the
+     * static metamodel), and the project the module is resolved in.
      *
-     * @param projectName the EDT project (required for module-relative paths)
-     * @param module the module identifier (already collapsed from modulePath/alias)
+     * @param params the tool's arguments
+     * @param projectName the EDT project
      * @param lineNumber the requested 1-based line
-     * @return a {@link ResolvedTarget} with a non-null {@code file} on success,
-     *         or a non-null {@code error} otherwise
+     * @return the error JSON, or {@code null} when the call may go on to resolve the module
      */
-    private static ResolvedTarget validateAndResolve(String projectName, String module, int lineNumber)
+    static String validate(Map<String, String> params, String projectName, int lineNumber)
     {
-        if (module == null || module.isEmpty())
-        {
-            return ResolvedTarget.failed(ToolResult.error("modulePath is required").toJson()); //$NON-NLS-1$
-        }
         if (lineNumber < 1)
         {
-            return ResolvedTarget.failed(ToolResult.error("lineNumber must be >= 1").toJson()); //$NON-NLS-1$
-        }
-
-        String problem = BslModuleFiles.modulePathProblem(module, "modulePath"); //$NON-NLS-1$
-        if (problem != null)
-        {
-            return ResolvedTarget.failed(ToolResult.error(problem).toJson());
+            return ToolResult.error("lineNumber must be >= 1").toJson(); //$NON-NLS-1$
         }
         if (projectName == null || projectName.isEmpty())
         {
-            return ResolvedTarget.failed(ToolResult.error(
-                "projectName is required: modulePath is relative to the project's src folder").toJson()); //$NON-NLS-1$
+            return ToolResult.error("projectName is required: the module is resolved in that project.").toJson(); //$NON-NLS-1$
         }
-
-        return resolveBreakpointFile(projectName, module);
-    }
-
-    private static ResolvedTarget resolveBreakpointFile(String projectName, String module)
-    {
-        IFile file;
         try
         {
-            file = BreakpointUtils.resolveModuleFile(projectName, module);
+            BslModuleAddress.parse(JsonUtils.extractStringArgument(params, McpKeys.FQN),
+                JsonUtils.extractStringArgument(params, McpKeys.MODULE_TYPE));
+        }
+        catch (IllegalArgumentException e)
+        {
+            String refusal = Refusals.messageOf(e);
+            if (refusal == null)
+            {
+                throw e;
+            }
+            return ToolResult.error(refusal).toJson();
+        }
+        ProjectContext context = ProjectContext.of(projectName);
+        return context.exists() ? null : ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
+    }
+
+    /** The module of {@code fqn} + {@code moduleType}; its file must exist and lie inside the project. */
+    private static ResolvedTarget resolveBreakpointModule(Map<String, String> params, String projectName)
+    {
+        ModuleAddressArguments.Outcome outcome;
+        try
+        {
+            outcome = ModuleAddressArguments.read(params, ProjectContext.of(projectName),
+                ModuleAddressArguments.Need.EXISTING_FILE);
         }
         catch (RuntimeException e)
         {
             Refusals.log("Failed to resolve breakpoint module", e); //$NON-NLS-1$
-            return ResolvedTarget.failed(ToolResult.error(e.getMessage()).toJson());
+            return ResolvedTarget.failed(ToolResult.error("Failed to resolve the module: " + e.getMessage()).toJson()); //$NON-NLS-1$
         }
-        if (file == null || !file.exists())
+        if (!outcome.ok())
         {
-            return ResolvedTarget.failed(ToolResult.error("Module file not found: " + module //$NON-NLS-1$
-                + " in project " + projectName + ". Use list_modules to select a module.").toJson()); //$NON-NLS-1$ //$NON-NLS-2$
+            return ResolvedTarget.failed(outcome.errorJson());
         }
-        return ResolvedTarget.of(file);
+        ModuleAddressArguments.Module module = outcome.module();
+        return ResolvedTarget.of(module.file(), ModuleAddressAnswer.of(module.address()));
     }
 
     /**
@@ -706,31 +700,28 @@ public class SetBreakpointTool implements IMcpTool
         }
     }
 
-    /**
-     * Holder threading the validation/resolution early-return out of
-     * {@link #validateAndResolve}: exactly one of {@code file} / {@code error} is
-     * non-null. {@code error} carries the same error JSON (same case) the inline
-     * guards returned.
-     */
+    /** The resolved module file and its answer, or the error JSON; exactly one side is set. */
     private static final class ResolvedTarget
     {
         final IFile file;
+        final ModuleAddressAnswer answer;
         final String error;
 
-        private ResolvedTarget(IFile file, String error)
+        private ResolvedTarget(IFile file, ModuleAddressAnswer answer, String error)
         {
             this.file = file;
+            this.answer = answer;
             this.error = error;
         }
 
-        static ResolvedTarget of(IFile file)
+        static ResolvedTarget of(IFile file, ModuleAddressAnswer answer)
         {
-            return new ResolvedTarget(file, null);
+            return new ResolvedTarget(file, answer, null);
         }
 
         static ResolvedTarget failed(String error)
         {
-            return new ResolvedTarget(null, error);
+            return new ResolvedTarget(null, null, error);
         }
     }
 
@@ -741,11 +732,11 @@ public class SetBreakpointTool implements IMcpTool
      *
      * @param bp the created breakpoint
      * @param file the resolved module file
-     * @param module the module path/alias echoed back to the caller
+     * @param module the module's address, answered as {@code fqn} + {@code moduleType}
      * @param lineNumber the breakpoint line
      * @return the success result JSON
      */
-    private static String buildSuccessResult(List<IBreakpoint> reconciled, IFile file, String module,
+    private static String buildSuccessResult(List<IBreakpoint> reconciled, IFile file, ModuleAddressAnswer module,
         int lineNumber, String action, String condition, int hitCount, String hitCondition,
         boolean conditionProvided, boolean hitCountProvided,
         BreakpointUtils.LineBreakpointConfiguration configuration, long markerId,
@@ -763,11 +754,9 @@ public class SetBreakpointTool implements IMcpTool
         Log.info("Breakpoint set: " + file.getFullPath() + ":" + lineNumber //$NON-NLS-1$ //$NON-NLS-2$
             + (degraded ? " (degraded — marker-only)" : "")); //$NON-NLS-1$ //$NON-NLS-2$
         ToolResult res = ToolResult.success()
-            .put("breakpointId", markerId) //$NON-NLS-1$
-            .put(McpKeys.MODULE_PATH, module)
-            .put(KEY_MODULE, module)
-            .put("resolvedFile", file.getFullPath().toString()) //$NON-NLS-1$
-            .put(KEY_LINE_NUMBER, lineNumber)
+            .put("breakpointId", markerId); //$NON-NLS-1$
+        module.toMap().forEach(res::put);
+        res.put(KEY_LINE_NUMBER, lineNumber)
             .put("action", action); //$NON-NLS-1$
         if (reconciled.size() > 1)
         {

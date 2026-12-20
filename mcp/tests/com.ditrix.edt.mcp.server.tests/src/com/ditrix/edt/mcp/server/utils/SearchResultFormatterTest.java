@@ -10,19 +10,22 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
+import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.CoreException;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 
 /**
- * Tests for {@link SearchResultFormatter}: what a per-file address and the fail-closed empty result
- * add to the shared rendering, and that {@link SearchResultFormatter#forCode()} adds neither. The
+ * Tests for {@link SearchResultFormatter}: every file named by its {@link SearchHit} in every mode,
+ * the one-column template rendering and its fail-closed empty result, and that
+ * {@link SearchResultFormatter#forCode()} keeps the plain sentinel. The
  * byte-for-byte {@code search_in_code} contract itself is pinned through the tool, in
  * {@code SearchInCodeRenderingPinTest}.
  */
@@ -39,7 +42,13 @@ public class SearchResultFormatterTest
 
     private static final String ALPHA = "CommonModules/Alpha/Module.bsl"; //$NON-NLS-1$
     private static final String BETA = "CommonModules/Beta/Module.bsl"; //$NON-NLS-1$
-    private static final UnaryOperator<String> ADDRESS = path -> ALPHA.equals(path) ? "Addr.Alpha" : null; //$NON-NLS-1$
+    private static final String ALPHA_HIT = "CommonModule.Alpha Module"; //$NON-NLS-1$
+    private static final String BETA_HIT = "CommonModule.Beta Module"; //$NON-NLS-1$
+
+    private static SearchResultFormatter templates()
+    {
+        return SearchResultFormatter.forTemplates("xml"); //$NON-NLS-1$
+    }
 
     private SearchFixtureProject fixture;
 
@@ -86,43 +95,60 @@ public class SearchResultFormatterTest
     }
 
     @Test
-    public void testTheAddressIsPrintedUnderItsFileHeadingAndTheFenceIsTheGivenLanguage() throws CoreException
+    public void testEveryFileIsNamedByItsHitAndTheFenceIsTheGivenLanguage() throws CoreException
     {
-        String text = SearchResultFormatter.withAddress("xml", "Template", ADDRESS) //$NON-NLS-1$ //$NON-NLS-2$
+        String text = templates()
             .format(SearchResultFormatter.MODE_FULL, "needle", scan("needle", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("## Search Results for \"needle\"\n\n" //$NON-NLS-1$
             + "**Total:** 2 matching lines in 2 files\n\n" //$NON-NLS-1$
-            + "### CommonModules/Alpha/Module.bsl\n\n" //$NON-NLS-1$
-            + "**Template:** `Addr.Alpha`\n\n" //$NON-NLS-1$
+            + "### " + ALPHA_HIT + "\n\n" //$NON-NLS-1$ //$NON-NLS-2$
             + "**Line 2:**\n```xml\n1: x\n2: Needle one\n3: y\n```\n\n" //$NON-NLS-1$
-            + "### CommonModules/Beta/Module.bsl\n\n" //$NON-NLS-1$
+            + "### " + BETA_HIT + "\n\n" //$NON-NLS-1$ //$NON-NLS-2$
             + "**Line 1:**\n```xml\n1: needle\n```\n\n", text); //$NON-NLS-1$
     }
 
     @Test
-    public void testTheFilesTableGainsAnAddressColumnWithADashForAFileWithoutOne() throws CoreException
+    public void testTheFilesTableNamesEachFileInOneColumnForTemplatesAndByThePairForCode() throws CoreException
     {
-        String text = SearchResultFormatter.withAddress("xml", "Template", ADDRESS) //$NON-NLS-1$ //$NON-NLS-2$
+        String text = templates()
             .format(SearchResultFormatter.MODE_FILES, "needle", scan("needle", false), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("## Search Files for \"needle\"\n\n" //$NON-NLS-1$
             + "**Total matching lines:** 2 in **2** files\n\n" //$NON-NLS-1$
-            + MarkdownUtils.tableHeader("File", "Template", "Matching lines") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + MarkdownUtils.tableRow(ALPHA, "Addr.Alpha", "1") //$NON-NLS-1$ //$NON-NLS-2$
-            + MarkdownUtils.tableRow(BETA, "-", "1"), text); //$NON-NLS-1$ //$NON-NLS-2$
+            + MarkdownUtils.tableHeader("fqn", "Matching lines") //$NON-NLS-1$ //$NON-NLS-2$
+            + MarkdownUtils.tableRow(ALPHA_HIT, "1") //$NON-NLS-1$
+            + MarkdownUtils.tableRow(BETA_HIT, "1"), text); //$NON-NLS-1$
+
+        String code = SearchResultFormatter.forCode()
+            .format(SearchResultFormatter.MODE_FILES, "needle", scan("needle", false), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(code, code.endsWith(MarkdownUtils.tableHeader("fqn", "moduleType", "Matching lines") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + MarkdownUtils.tableRow("CommonModule.Alpha", "Module", "1") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + MarkdownUtils.tableRow("CommonModule.Beta", "Module", "1"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /** A module file the walk meets but the disk does not hold, so its Name can exceed any path limit. */
+    private static IFile module(String name)
+    {
+        IFile file = Mockito.mock(IFile.class);
+        Mockito.when(file.getType()).thenReturn(IResource.FILE);
+        Mockito.when(file.getName()).thenReturn("Module.bsl"); //$NON-NLS-1$
+        Mockito.when(file.getProjectRelativePath())
+            .thenReturn(new org.eclipse.core.runtime.Path("src/CommonModules/" + name + "/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+        return file;
     }
 
     @Test
     public void testFilePageFitsWholeRowsBeforeAdvancingTheOffset() throws CoreException
     {
-        String longAddress = "address".repeat(8_000); //$NON-NLS-1$
-        SearchResultFormatter formatter = SearchResultFormatter.withAddress("xml", "Template", path -> longAddress); //$NON-NLS-1$ //$NON-NLS-2$
+        String alpha = "A" + "x".repeat(60_000); //$NON-NLS-1$ //$NON-NLS-2$
+        String beta = "B" + "x".repeat(60_000); //$NON-NLS-1$ //$NON-NLS-2$
+        SearchResultFormatter formatter = templates();
         // Visit in reverse path order so this checks a stable page independent of resource walk order.
         ResourceTextSearch search = new ResourceTextSearch(Pattern.compile("needle", Pattern.CASE_INSENSITIVE), //$NON-NLS-1$
-            ".bsl", null, null, 2, 0, false); //$NON-NLS-1$
-        search.visit(fixture.project().findMember("src/" + BETA)); //$NON-NLS-1$
-        search.visit(fixture.project().findMember("src/" + ALPHA)); //$NON-NLS-1$
+            ".bsl", null, null, 2, 0, false, file -> java.util.List.of("needle")); //$NON-NLS-1$ //$NON-NLS-2$
+        search.visit(module(beta));
+        search.visit(module(alpha));
         search.finish();
         String first = formatter.format(SearchResultFormatter.MODE_FILES, "needle", search, 2, 0); //$NON-NLS-1$
         String tail = formatter.format(SearchResultFormatter.MODE_FILES, "needle", search, 2, 1); //$NON-NLS-1$
@@ -130,8 +156,8 @@ public class SearchResultFormatterTest
         assertTrue(tail.length() <= OutputSizeGuard.MAX_CONTENT_CHARS);
         assertTrue(first.substring(0, 160), first.contains("(showing 1-1 of 2; next page: offset=1)")); //$NON-NLS-1$
         assertTrue(tail.substring(0, 160), tail.contains("(showing 2-2 of 2)")); //$NON-NLS-1$
-        assertTrue(first.endsWith(MarkdownUtils.tableRow(ALPHA, longAddress, "1"))); //$NON-NLS-1$
-        assertTrue(tail.endsWith(MarkdownUtils.tableRow(BETA, longAddress, "1"))); //$NON-NLS-1$
+        assertTrue(first.endsWith(MarkdownUtils.tableRow("CommonModule." + alpha + " Module", "1"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(tail.endsWith(MarkdownUtils.tableRow("CommonModule." + beta + " Module", "1"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertFalse(tail.contains("next page")); //$NON-NLS-1$
     }
 
@@ -141,27 +167,27 @@ public class SearchResultFormatterTest
         String line = "needle".repeat(OutputSizeGuard.MAX_CONTENT_CHARS / 5); //$NON-NLS-1$
         ResourceTextSearch search = scan("needle", true, file -> java.util.List.of(line)); //$NON-NLS-1$
         String code = SearchResultFormatter.forCode().format(SearchResultFormatter.MODE_LINES, "needle", search, 100, 0); //$NON-NLS-1$
-        String dcs = SearchResultFormatter.withAddress("xml", "Template", ADDRESS) //$NON-NLS-1$ //$NON-NLS-2$
+        String dcs = templates()
             .format(SearchResultFormatter.MODE_FULL, "needle", search, 100, 0); //$NON-NLS-1$
         for (String page : java.util.List.of(code, dcs))
         {
             assertEquals(OutputSizeGuard.MAX_CONTENT_CHARS, page.length());
             assertTrue(page.contains("[OUTPUT TRUNCATED]")); //$NON-NLS-1$
             assertTrue(page.contains("'outputMode=count'")); //$NON-NLS-1$
-            assertTrue(page.contains("'fileMask'")); //$NON-NLS-1$
+            assertTrue(page.contains("'objects' or 'objectFqns'") || page.contains("'objects', 'objectFqns'")); //$NON-NLS-1$ //$NON-NLS-2$
             assertFalse(page.contains("'offset'")); //$NON-NLS-1$
         }
-        assertTrue(code.contains("'metadataType'")); //$NON-NLS-1$
+        assertTrue(code.contains("'moduleTypes' or 'metadataType'")); //$NON-NLS-1$
         assertFalse(dcs.contains("'metadataType'")); //$NON-NLS-1$
     }
 
     @Test
-    public void testTheCountModeIsTheSameWithOrWithoutAnAddress() throws CoreException
+    public void testTheCountModeIsTheSameForCodeAndTemplates() throws CoreException
     {
         ResourceTextSearch search = scanWithBetaUnreadable("needle", false); //$NON-NLS-1$
 
         assertEquals(SearchResultFormatter.forCode().format(SearchResultFormatter.MODE_COUNT, "needle", search, 100, 0), //$NON-NLS-1$
-            SearchResultFormatter.withAddress("xml", "Template", ADDRESS) //$NON-NLS-1$ //$NON-NLS-2$
+            templates()
                 .format(SearchResultFormatter.MODE_COUNT, "needle", search, 100, 0)); //$NON-NLS-1$
     }
 
@@ -169,7 +195,7 @@ public class SearchResultFormatterTest
     public void testAnIncompleteEmptyScanNeverClaimsNoMatchesWhenFailingClosed() throws CoreException
     {
         ResourceTextSearch search = scanWithBetaUnreadable("absent", true); //$NON-NLS-1$
-        SearchResultFormatter dcs = SearchResultFormatter.withAddress("xml", "Template", ADDRESS); //$NON-NLS-1$ //$NON-NLS-2$
+        SearchResultFormatter dcs = templates();
 
         String full = dcs.format(SearchResultFormatter.MODE_FULL, "absent", search, 100, 0); //$NON-NLS-1$
         assertEquals("## Search Results for \"absent\"\n\n" //$NON-NLS-1$
@@ -197,7 +223,7 @@ public class SearchResultFormatterTest
             Thread.interrupted();
         }
 
-        String full = SearchResultFormatter.withAddress("xml", "Template", ADDRESS) //$NON-NLS-1$ //$NON-NLS-2$
+        String full = templates()
             .format(SearchResultFormatter.MODE_FULL, "needle", search, 100, 0); //$NON-NLS-1$
         assertTrue(full, full.contains("**Warning:** Search was interrupted, results may be incomplete\n")); //$NON-NLS-1$
         assertTrue(full, full.contains("the scan is INCOMPLETE (the search was interrupted)")); //$NON-NLS-1$
@@ -207,7 +233,7 @@ public class SearchResultFormatterTest
     @Test
     public void testACompleteEmptyScanPrintsTheSentinel() throws CoreException
     {
-        String full = SearchResultFormatter.withAddress("xml", "Template", ADDRESS) //$NON-NLS-1$ //$NON-NLS-2$
+        String full = templates()
             .format(SearchResultFormatter.MODE_FULL, "absent", scan("absent", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("## Search Results for \"absent\"\n\n**Total:** 0 matching lines in 0 files\n\n" //$NON-NLS-1$
@@ -245,8 +271,8 @@ public class SearchResultFormatterTest
         assertEquals("## Search Lines for \"needle\"\n\n" //$NON-NLS-1$
             + "**Total:** 2 matching lines in 2 files\n\n" //$NON-NLS-1$
             + "```text\n" //$NON-NLS-1$
-            + ALPHA + ":2: Needle one\n" //$NON-NLS-1$
-            + BETA + ":1: needle\n" //$NON-NLS-1$
+            + ALPHA_HIT + ":2: Needle one\n" //$NON-NLS-1$
+            + BETA_HIT + ":1: needle\n" //$NON-NLS-1$
             + "```\n", text); //$NON-NLS-1$
     }
 
@@ -270,18 +296,18 @@ public class SearchResultFormatterTest
             .format(SearchResultFormatter.MODE_LINES, "needle", scanLines("needle", 1, 2), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("## Search Lines for \"needle\"\n\n" //$NON-NLS-1$
             + "**Total:** 2 matching lines in 2 files (showing 1 of 2)\n\n" //$NON-NLS-1$
-            + "```text\n" + ALPHA + ":2: Needle one\n```\n", capped); //$NON-NLS-1$ //$NON-NLS-2$
+            + "```text\n" + ALPHA_HIT + ":2: Needle one\n```\n", capped); //$NON-NLS-1$ //$NON-NLS-2$
 
         String warned = SearchResultFormatter.forCode()
             .format(SearchResultFormatter.MODE_LINES, "needle", scanWithBetaUnreadable("needle", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("## Search Lines for \"needle\"\n\n" //$NON-NLS-1$
             + "**Total:** 1 matching lines in 1 files\n" //$NON-NLS-1$
             + "**Warning:** 1 file(s) could not be read (check EDT Error Log)\n\n" //$NON-NLS-1$
-            + "```text\n" + ALPHA + ":2: Needle one\n```\n", warned); //$NON-NLS-1$ //$NON-NLS-2$
+            + "```text\n" + ALPHA_HIT + ":2: Needle one\n```\n", warned); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
-    public void testLinesModeEmptyResultUsesTheSentinelAndFailsClosedWithAnAddressFormatter() throws CoreException
+    public void testLinesModeEmptyResultUsesTheSentinelAndFailsClosedForTemplates() throws CoreException
     {
         String code = SearchResultFormatter.forCode()
             .format(SearchResultFormatter.MODE_LINES, "absent", scan("absent", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
@@ -292,7 +318,7 @@ public class SearchResultFormatterTest
             .format(SearchResultFormatter.MODE_LINES, "absent", scanWithBetaUnreadable("absent", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(codeIncomplete, codeIncomplete.endsWith("\n\n" + SearchResultFormatter.NO_MATCHES)); //$NON-NLS-1$
 
-        String dcs = SearchResultFormatter.withAddress("xml", "Template", ADDRESS) //$NON-NLS-1$ //$NON-NLS-2$
+        String dcs = templates()
             .format(SearchResultFormatter.MODE_LINES, "absent", scanWithBetaUnreadable("absent", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("## Search Lines for \"absent\"\n\n" //$NON-NLS-1$
             + "**Total:** 0 matching lines in 0 files\n" //$NON-NLS-1$
@@ -302,17 +328,14 @@ public class SearchResultFormatterTest
     }
 
     @Test
-    public void testLinesModeWithAddressPrintsItAfterThePath() throws CoreException
+    public void testATemplateBodyIsNamedByItsFqn() throws CoreException
     {
-        String text = SearchResultFormatter.withAddress("xml", "Template", ADDRESS) //$NON-NLS-1$ //$NON-NLS-2$
-            .format(SearchResultFormatter.MODE_LINES, "needle", scan("needle", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
-
-        assertEquals("## Search Lines for \"needle\"\n\n" //$NON-NLS-1$
-            + "**Total:** 2 matching lines in 2 files\n\n" //$NON-NLS-1$
-            + "```text\n" //$NON-NLS-1$
-            + ALPHA + " [Template: Addr.Alpha]:2: Needle one\n" //$NON-NLS-1$
-            + BETA + ":1: needle\n" //$NON-NLS-1$
-            + "```\n", text); //$NON-NLS-1$
+        fixture.file("src/Reports/Stock/Templates/Main/Template.dcs", "<needle/>\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        Pattern pattern = Pattern.compile("needle"); //$NON-NLS-1$
+        ResourceTextSearch search = new ResourceTextSearch(pattern, ".dcs", null, null, 100, 0, true); //$NON-NLS-1$
+        search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
+        String text = templates().format(SearchResultFormatter.MODE_LINES, "needle", search, 100, 0); //$NON-NLS-1$
+        assertTrue(text, text.contains("```text\nReport.Stock.Template.Main:1: <needle/>\n```\n")); //$NON-NLS-1$
     }
 
     @Test
@@ -323,7 +346,7 @@ public class SearchResultFormatterTest
             .format(SearchResultFormatter.MODE_LINES, "needle", scan("needle", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(text, text.contains("\n\n`````text\n")); //$NON-NLS-1$
-        assertTrue(text, text.contains("CommonModules/Gamma/Module.bsl:1: x = \"````needle\";\n")); //$NON-NLS-1$
+        assertTrue(text, text.contains("CommonModule.Gamma Module:1: x = \"````needle\";\n")); //$NON-NLS-1$
         assertTrue(text, text.endsWith("\n`````\n")); //$NON-NLS-1$
     }
 
@@ -334,18 +357,18 @@ public class SearchResultFormatterTest
         fixture.file("src/CommonModules/Gamma/Module.bsl", "```needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
         String text = SearchResultFormatter.forCode()
             .format(SearchResultFormatter.MODE_FULL, "needle", scan("needle", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(text, text.contains("### CommonModules/Gamma/Module.bsl\n\n**Line 1:**\n```bsl\n1: ```needle\n```\n\n")); //$NON-NLS-1$
+        assertTrue(text, text.contains("### CommonModule.Gamma Module\n\n**Line 1:**\n```bsl\n1: ```needle\n```\n\n")); //$NON-NLS-1$
     }
 
     @Test
     public void testAnIncompleteScanWithMatchesShowsTheMatchesAndTheWarning() throws CoreException
     {
-        String full = SearchResultFormatter.withAddress("xml", "Template", ADDRESS) //$NON-NLS-1$ //$NON-NLS-2$
+        String full = templates()
             .format(SearchResultFormatter.MODE_FULL, "needle", scanWithBetaUnreadable("needle", true), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(full, full.contains("**Total:** 1 matching lines in 1 files\n" //$NON-NLS-1$
             + "**Warning:** 1 file(s) could not be read (check EDT Error Log)\n")); //$NON-NLS-1$
-        assertTrue(full, full.contains("### CommonModules/Alpha/Module.bsl")); //$NON-NLS-1$
+        assertTrue(full, full.contains("### " + ALPHA_HIT)); //$NON-NLS-1$
         assertFalse(full, full.contains("INCOMPLETE")); //$NON-NLS-1$
     }
 }

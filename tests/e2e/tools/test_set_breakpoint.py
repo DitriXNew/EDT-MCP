@@ -5,65 +5,48 @@ What the tool does
 ------------------
 set_breakpoint creates a 1C BSL line breakpoint via the Eclipse breakpoint
 framework (SetBreakpointTool -> BreakpointUtils.createLineBreakpoint). It takes a
-projectName and a module path relative to the project's src folder
-("CommonModules/Calc/Module.bsl"), plus a 1-based lineNumber. An absolute path,
-a network share or a device path is refused by its spelling, before any
-filesystem or workspace call.
+projectName, the module as `fqn` + `moduleType` (the owner's metadata FQN and the
+module kind; the kind may be omitted when the owner has one module; type and
+kind tokens are bilingual), plus a 1-based lineNumber. The answer names the
+module by its canonical English pair, never by a file path. The old `modulePath`
+/ `module` arguments are refused as unknown arguments.
 
 ENVIRONMENT / WHY THIS IS STILL A REAL HAPPY PATH
 -------------------------------------------------
-Unlike the other debug/runtime tools (resume/step/evaluate_expression/...),
 set_breakpoint does NOT require an active debug session or a running infobase.
 A breakpoint is a workspace-level Eclipse artifact: it is registered on the
 IBreakpointManager and its backing IMarker lives on the workspace resource, NOT
-in the git-tracked TestConfiguration source tree. So against this EDT (no debug
-session, no launched application) set_breakpoint genuinely SUCCEEDS — and the
-project working tree must stay clean. That is the realistic happy contract here,
-so we exercise the real success path against the fixture's Calc module.
+in the git-tracked TestConfiguration source tree. So set_breakpoint genuinely
+SUCCEEDS here, and the project working tree must stay clean.
 
 The breakpoint MAY come back "degraded" (marker-only) if the EDT BSL breakpoint
-class is not on the runtime classpath — BreakpointUtils falls back through EDT
-marker types to a generic Eclipse marker and sets degraded=true + a warning. Both
-the native and the degraded outcome are correct *successes*; we assert the parts
-of the contract that hold in either case (success + echoed coordinates + a real
-resolvedFile + a numeric breakpointId) and additionally assert that IF degraded,
-the warning is present and actionable (so a silent degradation can't hide).
+class is not on the runtime classpath. Both outcomes are successes; the test
+asserts what holds in either case and, IF degraded, that the warning is present.
 
 Response type / where the payload is
 ------------------------------------
-getResponseType() == JSON, so the real payload is in r.structured
-(structuredContent); r.text is only a "Done"/placeholder string. Success keys:
-  breakpointId (long marker id), modulePath, module, resolvedFile, lineNumber,
-  and on degraded: degraded=true + warning.
+getResponseType() == JSON, so the payload is in r.structured. Success keys:
+  breakpointId, fqn, moduleType, lineNumber, action, and on degraded:
+  degraded=true + warning.
 
-Real execute() error paths (SetBreakpointTool.java, all via ToolResult.error):
-  - module/modulePath missing            -> "modulePath is required"
+Error paths (SetBreakpointTool.java, all via ToolResult.error):
   - lineNumber < 1 (incl. omitted=-1)    -> "lineNumber must be >= 1"
-  - not a relative module path           -> "modulePath <rule>: '<value>'. Use
-                                            list_modules to select a module."
-  - no project                           -> "projectName is required: modulePath is
-                                            relative to the project's src folder"
-  - module project not ready          -> wait for its context and model before mutation.
-                                            (transient state ONLY; a missing/closed
-                                            project falls THROUGH to the not-found branch)
-  - file does not resolve/exist          -> "Module file not found: <module> in project
-                                            <projectName>. Use list_modules to select a
-                                            module." (a non-existent project lands here
-                                            and IS named)
+  - no project                           -> "projectName is required: the module is resolved in that project."
+  - fqn missing / not an address         -> the shared address refusal ("fqn is required: ...")
+  - a kind the owner lacks               -> "'<fqn>' has no <kind>; its modules: ..."
+  - missing project                      -> "Project not found: <name>. Use list_projects ..."
+  - no such object                       -> "No metadata object '<fqn>' in this project ... get_metadata_objects ..."
 
 Fixture inventory used (TestConfiguration, English Names):
-  CommonModule.Calc -> src/CommonModules/Calc/Module.bsl, with
-    Function Add  on lines 1-3 (line 2 = "Возврат A + B;", a real executable line)
-    Procedure Test on lines 5-7
-  This file is committed; line 2 is a deterministic, valid breakpoint target.
+  CommonModule.Calc -> Function Add on lines 1-3 (line 2 = "Возврат A + B;"),
+    Procedure Test on lines 5-7.
 
 Cleanup note: a breakpoint set here lives in the EDT workspace (NOT the project
-tree), so reset_fixture() does not remove it. The happy-path test therefore
-removes its own breakpoint via remove_breakpoint at the end so the workspace does
-not accumulate breakpoints across runs and the list_breakpoints read-back stays
-deterministic. assert_no_diff() still proves the project source was untouched.
+tree), so reset_fixture() does not remove it. The happy-path test removes its own
+breakpoint by id at the end.
 """
 
+import json
 from pathlib import Path
 
 from harness import (
@@ -79,8 +62,13 @@ from harness import (
     PROJECT_DIR,
 )
 
-CALC_MODULE = "CommonModules/Calc/Module.bsl"
+CALC_FQN = "CommonModule.Calc"
 CALC_LINE = 2
+
+
+def _is_calc(entry):
+    """A list_breakpoints line entry on the Calc module, by the pair the answer names it with."""
+    return entry.get("kind") == "line" and entry.get("fqn") == CALC_FQN and entry.get("moduleType") == "Module"
 
 
 def _require_free_probe():
@@ -94,12 +82,10 @@ def _require_free_probe():
     existing = call("list_breakpoints", {"projectName": PROJECT})
     assert_ok(existing, "precondition: list_breakpoints must answer before the breakpoint is set")
     for entry in (existing.structured or {}).get("breakpoints", []):
-        # The line DTO carries its path as "file" (a workspace path), not "modulePath".
-        if entry.get("kind") == "line" and entry.get("lineNumber") == CALC_LINE \
-                and str(entry.get("file") or "").replace(chr(92), "/").endswith(CALC_MODULE):
+        if _is_calc(entry) and entry.get("lineNumber") == CALC_LINE:
             raise E2ESkip(
                 "%s:%d already holds a breakpoint (%r); this test would reconfigure and then "
-                "delete it" % (CALC_MODULE, CALC_LINE, entry)
+                "delete it" % (CALC_FQN, CALC_LINE, entry)
             )
 
 
@@ -129,7 +115,7 @@ def test_sets_breakpoint_on_calc_module_line_and_does_not_touch_project():
     _require_free_probe()
     r = call("set_breakpoint", {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_FQN,
         "lineNumber": 2,
         "condition": "A > 0",
     })
@@ -140,21 +126,15 @@ def test_sets_breakpoint_on_calc_module_line_and_does_not_touch_project():
         "set_breakpoint is a JSON tool; structuredContent must carry the result"
     sc = r.structured
 
-    # Coordinates echoed back verbatim (proves the tool used OUR inputs, not defaults).
-    assert sc.get("modulePath") == CALC_MODULE, \
-        "structured modulePath must echo the requested module path; got %r" % sc.get("modulePath")
-    assert sc.get("module") == CALC_MODULE, \
-        "structured module (legacy alias) must echo the requested path; got %r" % sc.get("module")
+    # The module comes back as its canonical pair - the kind was omitted (Calc has one module) - and no
+    # answer field carries a file path.
+    assert sc.get("fqn") == CALC_FQN and sc.get("moduleType") == "Module", \
+        "the answer must name the module as fqn + moduleType; got %r" % sc
     assert sc.get("lineNumber") == 2, \
         "structured lineNumber must be the requested line 2; got %r" % sc.get("lineNumber")
-
-    # resolvedFile must point at the REAL Calc module under the project (the tool
-    # actually resolved the EDT module path to a workspace IFile, not a stub).
-    resolved = str(sc.get("resolvedFile") or "")
-    assert_contains(resolved, "Calc/Module.bsl",
-                    "resolvedFile must be the actual Calc module file path")
-    assert_contains(resolved, PROJECT,
-                    "resolvedFile must be under the requested project")
+    for gone in ("modulePath", "module", "resolvedFile"):
+        assert gone not in sc, "the answer must not carry the path field %r any more; got %r" % (gone, sc)
+    assert ".bsl" not in json.dumps(sc, ensure_ascii=False), "no answer field may print a module file: %r" % sc
 
     # A breakpoint was really created -> a numeric marker id is returned. -1 means
     # the marker was not created (a broken/degraded-to-nothing path).
@@ -191,6 +171,8 @@ def test_sets_breakpoint_on_calc_module_line_and_does_not_touch_project():
         % (bp_id, [b.get("breakpointId") for b in bps])
     assert mine[0].get("lineNumber") == 2, \
         "the listed breakpoint must report line 2; got %r" % mine[0].get("lineNumber")
+    assert _is_calc(mine[0]) and "file" not in mine[0], \
+        "the listed breakpoint must name the Calc module by its pair, not a file; got %r" % mine[0]
     # Native only: configureLineBreakpoint deliberately writes no condition onto the marker-only
     # fallback, so demanding the round-trip here would fail in exactly the degraded environment
     # this test declares a valid success above.
@@ -199,11 +181,12 @@ def test_sets_breakpoint_on_calc_module_line_and_does_not_touch_project():
             "the real BSL condition must round-trip through list_breakpoints; got %r" \
             % mine[0].get("condition")
 
-    # The same coordinates must UPDATE the existing breakpoint, not create a
-    # second independently firing marker. Also exercise all extended settings.
+    # The same coordinates, spelled with Russian type and kind tokens, must UPDATE the existing
+    # breakpoint, not create a second independently firing marker. Also exercise all extended settings.
     updated = call("set_breakpoint", {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": "ОбщийМодуль.Calc",
+        "moduleType": "Модуль",
         "lineNumber": 2,
         "condition": "B > 0",
         "hitCount": 2,
@@ -211,6 +194,8 @@ def test_sets_breakpoint_on_calc_module_line_and_does_not_touch_project():
     })
     assert_ok(updated, "update the existing conditioned breakpoint")
     usc = updated.structured or {}
+    assert usc.get("fqn") == CALC_FQN and usc.get("moduleType") == "Module", \
+        "Russian tokens must answer the canonical English pair; got %r" % usc
     assert usc.get("action") == "updated", \
         "same-coordinate set must report action=updated; got %r" % usc
     assert usc.get("breakpointId") == bp_id, \
@@ -222,7 +207,7 @@ def test_sets_breakpoint_on_calc_module_line_and_does_not_touch_project():
     same_position = [b for b in (relisted.structured or {}).get("breakpoints", [])
                      if b.get("project") == PROJECT
                      and b.get("lineNumber") == 2
-                     and "Calc" in str(b.get("file") or "")]
+                     and _is_calc(b)]
     assert len(same_position) == 1, \
         "updating one source position must leave exactly one breakpoint; got %r" % same_position
     if not degraded:
@@ -259,8 +244,7 @@ def _calc_breakpoint_lines():
     listed = call("list_breakpoints", {"projectName": PROJECT})
     assert_ok(listed, "list_breakpoints must answer")
     return sorted(entry.get("lineNumber") for entry in (listed.structured or {}).get("breakpoints", [])
-                  if entry.get("kind") == "line"
-                  and str(entry.get("file") or "").replace(chr(92), "/").endswith(CALC_MODULE))
+                  if _is_calc(entry))
 
 
 @e2e_test(tool="set_breakpoint", kind="read")
@@ -270,8 +254,8 @@ def test_blank_line_between_methods_is_refused_with_the_line_edt_uses():
     breakpoint that can never stop."""
     before = _calc_breakpoint_lines()
     if 4 in before:
-        raise E2ESkip("%s:4 already holds a breakpoint; an existing one is updated, not refused" % CALC_MODULE)
-    r = call("set_breakpoint", {"projectName": PROJECT, "modulePath": CALC_MODULE, "lineNumber": 4})
+        raise E2ESkip("%s:4 already holds a breakpoint; an existing one is updated, not refused" % CALC_FQN)
+    r = call("set_breakpoint", {"projectName": PROJECT, "fqn": CALC_FQN, "lineNumber": 4})
     e = assert_error(r, "a blank line between methods")
     assert_error_quality(e, names=["Line 4"],
                          suggests=["EDT places a breakpoint for it on line 5", "lineNumber=5",
@@ -282,29 +266,21 @@ def test_blank_line_between_methods_is_refused_with_the_line_edt_uses():
 
 
 @e2e_test(tool="set_breakpoint", kind="read")
-def test_missing_module_path_errors_clearly():
-    """modulePath/module omitted -> the first guard fires -> "modulePath is
-    required" (this guard runs before the lineNumber guard, so omitting both still
-    surfaces the modulePath message)."""
+def test_missing_fqn_errors_clearly():
+    """fqn omitted -> the shared address refusal "fqn is required: the metadata object that owns the module"."""
     r = call("set_breakpoint", {"projectName": PROJECT, "lineNumber": 2})
-    e = assert_error(r, "missing modulePath")
-    # AUDIT: names the missing param but offers no next step (no list_modules hint
-    # to discover a valid module path). suggests=[] is intentional -> fix-card.
-    assert_error_quality(e, names=["modulePath"], suggests=[],
-                         ctx="missing modulePath names the param")
+    e = assert_error(r, "missing fqn")
+    assert_error_quality(e, names=["fqn is required"], suggests=["CommonModule."],
+                         ctx="missing fqn names the param and the owner shape")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
 @e2e_test(tool="set_breakpoint", kind="read")
 def test_missing_line_number_errors_clearly():
     """lineNumber omitted -> JsonUtils.extractIntArgument defaults to -1 -> the
-    "lineNumber must be >= 1" guard fires. modulePath is present so the modulePath
-    guard does NOT win first; this isolates the lineNumber guard."""
-    r = call("set_breakpoint", {"projectName": PROJECT, "modulePath": CALC_MODULE})
+    "lineNumber must be >= 1" guard fires; the module is valid, isolating that guard."""
+    r = call("set_breakpoint", {"projectName": PROJECT, "fqn": CALC_FQN})
     e = assert_error(r, "missing lineNumber")
-    # The message names the offending parameter and the constraint (>= 1).
-    # AUDIT: actionable enough (states the >=1 rule) but does not name a sibling
-    # tool; the constraint itself is the next step, so suggests=["lineNumber"].
     assert_error_quality(e, names=["lineNumber"], suggests=["lineNumber"],
                          ctx="missing lineNumber names the param and the >=1 constraint")
     assert_no_diff("an invalid call must not touch the project on disk")
@@ -315,9 +291,7 @@ def test_zero_line_number_rejected_at_boundary():
     """Boundary: lineNumber == 0 is below the 1-based minimum -> "lineNumber must
     be >= 1". Guards the exact `lineNumber < 1` boundary (0 must be rejected, not
     coerced to line 1)."""
-    r = call("set_breakpoint", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE, "lineNumber": 0,
-    })
+    r = call("set_breakpoint", {"projectName": PROJECT, "fqn": CALC_FQN, "lineNumber": 0})
     e = assert_error(r, "zero lineNumber")
     assert_error_quality(e, names=["lineNumber"], suggests=["lineNumber"],
                          ctx="zero lineNumber rejected at the >=1 boundary")
@@ -326,12 +300,8 @@ def test_zero_line_number_rejected_at_boundary():
 
 @e2e_test(tool="set_breakpoint", kind="read")
 def test_negative_line_number_rejected():
-    """A negative lineNumber (-5) is below the minimum -> "lineNumber must be >= 1".
-    Confirms a negative value is rejected with the constraint named, not silently
-    accepted."""
-    r = call("set_breakpoint", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE, "lineNumber": -5,
-    })
+    """A negative lineNumber (-5) is below the minimum -> "lineNumber must be >= 1"."""
+    r = call("set_breakpoint", {"projectName": PROJECT, "fqn": CALC_FQN, "lineNumber": -5})
     e = assert_error(r, "negative lineNumber")
     assert_error_quality(e, names=["lineNumber"], suggests=["lineNumber"],
                          ctx="negative lineNumber rejected at the >=1 boundary")
@@ -343,7 +313,7 @@ def test_extended_breakpoint_validation_refusals_are_actionable():
     """Negative hit counts, orphan hit conditions, and unknown enum literals
     are rejected before any workspace lookup or mutation."""
     negative = call("set_breakpoint", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE, "lineNumber": 2,
+        "projectName": PROJECT, "fqn": CALC_FQN, "lineNumber": 2,
         "hitCount": -2,
     })
     error = assert_error(negative, "negative hitCount")
@@ -352,7 +322,7 @@ def test_extended_breakpoint_validation_refusals_are_actionable():
                          ctx="negative hitCount names the value and clearing rule")
 
     orphan = call("set_breakpoint", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE, "lineNumber": 2,
+        "projectName": PROJECT, "fqn": CALC_FQN, "lineNumber": 2,
         "hitCondition": "MULTIPLIER",
     })
     error = assert_error(orphan, "hitCondition without hitCount")
@@ -361,7 +331,7 @@ def test_extended_breakpoint_validation_refusals_are_actionable():
                          ctx="orphan hitCondition explains the required companion")
 
     unknown = call("set_breakpoint", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE, "lineNumber": 2,
+        "projectName": PROJECT, "fqn": CALC_FQN, "lineNumber": 2,
         "hitCount": 2, "hitCondition": "AFTER",
     })
     error = assert_error(unknown, "unknown hitCondition")
@@ -373,76 +343,69 @@ def test_extended_breakpoint_validation_refusals_are_actionable():
 
 
 @e2e_test(tool="set_breakpoint", kind="read")
-def test_module_relative_path_without_project_errors_actionably():
-    """A module path is relative to a project's src folder, so projectName is
-    always required with it: "projectName is required: modulePath is relative to
-    the project's src folder". The error names the missing parameter and why."""
-    r = call("set_breakpoint", {"modulePath": CALC_MODULE, "lineNumber": 2})
-    e = assert_error(r, "module path without projectName")
-    assert_error_quality(e, names=["projectName"],
-                         suggests=["relative", "src"],
-                         ctx="missing projectName for a module path is explained")
+def test_module_without_project_errors_actionably():
+    """The module is resolved in a project, so projectName is required:
+    "projectName is required: the module is resolved in that project."."""
+    r = call("set_breakpoint", {"fqn": CALC_FQN, "lineNumber": 2})
+    e = assert_error(r, "module without projectName")
+    assert_error_quality(e, names=["projectName"], suggests=["resolved in that project"],
+                         ctx="missing projectName for a module is explained")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
 @e2e_test(tool="set_breakpoint", kind="read")
 def test_nonexistent_project_errors():
-    """A module-relative path with a project that does not exist. File resolution precedes the context wait, so a missing project -> "Module file not found: <module> in project
-    <projectName>". The bad project name IS echoed, so the error names the value.
-    """
+    """A valid address in a project that does not exist -> "Project not found: <name>. Use list_projects"."""
     bad = "NoSuchProject_ZZZ_e2e"
-    r = call("set_breakpoint", {
-        "projectName": bad, "modulePath": CALC_MODULE, "lineNumber": 2,
-    })
+    r = call("set_breakpoint", {"projectName": bad, "fqn": CALC_FQN, "lineNumber": 2})
     e = assert_error(r, "non-existent project")
-    # The downstream not-found branch names BOTH the module and the bad project.
-    # suggests=[] — the list_projects discovery tail is a separate change.
-    assert_error_quality(e, names=[CALC_MODULE, bad], suggests=[],
-                         ctx="non-existent project falls through to module-not-found, naming the project")
+    assert_error_quality(e, names=[bad], suggests=["list_projects"],
+                         ctx="a missing project is named with the discovery tool")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
 @e2e_test(tool="set_breakpoint", kind="read")
-def test_nonexistent_module_in_real_project_errors_and_names_value():
-    """A valid, existing project but a module path that does not resolve to any
-    file -> after the readiness check passes, file resolution returns null ->
-    "Module file not found: <module> in project <projectName>". The bad module
-    path AND the project are both named -> a clear, value-naming error."""
-    bad_module = "CommonModules/NoSuchModule_e2e/Module.bsl"
-    r = call("set_breakpoint", {
-        "projectName": PROJECT, "modulePath": bad_module, "lineNumber": 2,
-    })
-    e = assert_error(r, "non-existent module in a real project")
-    assert_error_quality(e, names=[bad_module, PROJECT], suggests=["list_modules"],
-                         ctx="module-not-found names the bad module and the project")
+def test_nonexistent_module_owner_in_real_project_errors_and_names_value():
+    """A valid, existing project but an owner that does not exist -> the shared refusal
+    "No metadata object '<fqn>' in this project ... get_metadata_objects lists the objects"."""
+    bad_fqn = "CommonModule.NoSuchModule_e2e"
+    r = call("set_breakpoint", {"projectName": PROJECT, "fqn": bad_fqn, "lineNumber": 2})
+    e = assert_error(r, "non-existent module owner in a real project")
+    assert_error_quality(e, names=[bad_fqn], suggests=["get_metadata_objects"],
+                         ctx="an unknown owner is named with the listing tool")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
 @e2e_test(tool="set_breakpoint", kind="read")
-def test_absolute_and_network_module_paths_are_refused_by_spelling():
-    """An absolute module path - a drive path, one with a leading slash, a network
-    share, a device path - is refused before any filesystem or workspace call,
-    with or without projectName, naming the value and list_modules."""
-    real_module = str((Path(PROJECT_DIR) / "src" / CALC_MODULE).resolve())
+def test_a_kind_the_owner_lacks_is_refused_with_its_kinds():
+    """A common module has only Module: ObjectModule (here in Russian) is refused with the owner's real kinds."""
+    r = call("set_breakpoint", {"projectName": PROJECT, "fqn": CALC_FQN, "moduleType": "МодульОбъекта",
+                                "lineNumber": 2})
+    e = assert_error(r, "a foreign module kind")
+    assert_error_quality(e, names=["'CommonModule.Calc' has no ObjectModule"], suggests=["its modules: Module"],
+                         ctx="a foreign kind names the owner's kinds")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="set_breakpoint", kind="read")
+def test_old_path_arguments_and_paths_as_fqn_are_refused():
+    """modulePath / module are no longer parameters: dispatch refuses them as unknown arguments and names the
+    accepted ones. A path passed as fqn (the old spelling, an absolute path, a share) is no metadata address.
+    Nothing is created either way."""
+    real_module = str((Path(PROJECT_DIR) / "src" / "CommonModules" / "Calc" / "Module.bsl").resolve())
     before = _breakpoint_ids()
-    forms = [
-        real_module,                              # the fixture's own file, absolute
-        "C:/no/such/dir/NoSuchModule_e2e.bsl",
-        "/CommonModules/Calc/Module.bsl",
-        r"\\192.0.2.1\share\Module.bsl",
-        "//192.0.2.1/share/Module.bsl",
-        r"\\?\C:\no\such\Module.bsl",
-        r"\\.\pipe\e2e.bsl",
-    ]
-    for module in forms:
-        for args in ({"projectName": PROJECT, "modulePath": module, "lineNumber": CALC_LINE},
-                     {"modulePath": module, "lineNumber": CALC_LINE}):
-            r = call("set_breakpoint", args)
-            e = assert_error(r, "absolute module path %r" % module)
-            assert_error_quality(e, names=[module, "modulePath", "relative"], suggests=["list_modules"],
-                                 ctx="an absolute module path is refused by its spelling")
+    for key in ("modulePath", "module"):
+        r = call("set_breakpoint", {"projectName": PROJECT, key: "CommonModules/Calc/Module.bsl",
+                                    "lineNumber": CALC_LINE})
+        e = assert_error(r, "old %s argument" % key)
+        assert_error_quality(e, names=["Unknown argument '%s'" % key], suggests=["fqn", "moduleType"],
+                             ctx="an old path argument is refused as unknown")
+    for path in ("CommonModules/Calc/Module.bsl", real_module, r"\\192.0.2.1\share\Module.bsl"):
+        r = call("set_breakpoint", {"projectName": PROJECT, "fqn": path, "lineNumber": CALC_LINE})
+        e = assert_error(r, "a path as fqn %r" % path)
+        assert_error_quality(e, names=["fqn"], suggests=[], ctx="a path is no metadata object address")
     after = _breakpoint_ids()
     if after != before:
         raise AssertionError("a refused set_breakpoint must create no breakpoint: before %r, after %r"
                              % (sorted(before), sorted(after)))
-    assert_no_diff("refused absolute module paths must not touch the project")
+    assert_no_diff("refused calls must not touch the project")

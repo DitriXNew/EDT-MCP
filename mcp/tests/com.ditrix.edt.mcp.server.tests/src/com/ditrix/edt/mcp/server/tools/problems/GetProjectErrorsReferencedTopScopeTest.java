@@ -5,6 +5,7 @@
  */
 package com.ditrix.edt.mcp.server.tools.problems;
 
+import com.ditrix.edt.mcp.server.utils.ObjectScopeFilter;
 import static com.ditrix.edt.mcp.server.utils.ExternalDataSourceFixtures.*;
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -24,7 +25,6 @@ import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.utils.ExternalDataSourceFixtures;
-import com.ditrix.edt.mcp.server.utils.MarkerRows;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 
@@ -197,12 +197,12 @@ public class GetProjectErrorsReferencedTopScopeTest
     private static void assertMarkerIncluded(Set<String> scope, String presentation)
     {
         assertFalse("expected marker in scope: " + presentation, //$NON-NLS-1$
-            MarkerRows.excludedByObjectsFilter(scanVariants(scope), true, presentation, new int[1], true));
+            ObjectScopeFilter.excludes(scanVariants(scope), true, presentation, new int[1], true));
     }
 
     private static void assertMarkerExcluded(Set<String> scope, String presentation)
     {
         assertTrue("unexpected marker in scope: " + presentation, //$NON-NLS-1$
-            MarkerRows.excludedByObjectsFilter(scanVariants(scope), true, presentation, new int[1], true));
+            ObjectScopeFilter.excludes(scanVariants(scope), true, presentation, new int[1], true));
     }
 }

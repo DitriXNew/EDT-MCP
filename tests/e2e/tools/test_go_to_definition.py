@@ -15,10 +15,10 @@ coordinates:
   - projectName  (required)
   - symbol       (required) — three accepted forms:
         * "ModuleName.MethodName"  (qualified method, e.g. "Calc.Add")
-        * "MethodName"             (unqualified — REQUIRES modulePath)
+        * "MethodName"             (unqualified — REQUIRES fqn [+ moduleType])
         * "Type.Object"            (metadata FQN, e.g. "Catalog.Catalog";
                                     Russian type token supported)
-  - modulePath   (optional) — needed only for an unqualified method name
+  - fqn + moduleType (optional) — the declaring module, needed only for an unqualified method name
   - includeSource(optional bool, default true) — emit the ```bsl block or not
 
 Code fixture (committed): CommonModule.Calc at
@@ -32,7 +32,7 @@ TestConfiguration/src/CommonModules/Calc/Module.bsl, no BOM, LF, tab-indented:
   7: КонецПроцедуры
 So go_to_definition("Calc.Add") -> the Function Add definition (line 1 body),
 go_to_definition("Calc.Test") -> the Procedure Test definition, and the
-unqualified form go_to_definition("Add", modulePath=".../Calc/Module.bsl")
+unqualified form go_to_definition("Add", fqn="CommonModule.Calc")
 resolves the same Add. Metadata-FQN fixture: Catalog.Catalog (a Catalog with NO
 .bsl modules, only a form).
 
@@ -40,11 +40,11 @@ Missing methods and unresolved symbols return isError with actionable hints.
 
 Outcomes that ARE real ToolResult.error (is_error == true):
   - missing required projectName / symbol      -> "<name> is required"
-  - unqualified symbol w/o modulePath          -> "modulePath is required for an
+  - unqualified symbol w/o fqn                 -> "fqn is required for an
                                                    unqualified method name like '<symbol>'…"
   - project not found                          -> "Project not found: <name>"
-  - bad module path for an unqualified method  -> EMF load fails -> text fallback ->
-                                                   "Module not found: src/<modulePath>"
+  - unknown owner for an unqualified method    -> refused by name, pointing at get_metadata_objects
+  - a retired modulePath                       -> refused, naming fqn + moduleType
 """
 
 from harness import (
@@ -59,7 +59,11 @@ from harness import (
     PROJECT,
 )
 
-CALC_MODULE_PATH = "CommonModules/Calc/Module.bsl"
+CALC_MODULE_PATH = "CommonModules/Calc/Module.bsl"  # for the file-addressed read/write helpers
+CALC = "CommonModule.Calc"
+CALC_RU = "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.Calc"
+CALC_LABEL = "CommonModule.Calc Module"
+CALC_ANSWER = "fqn: CommonModule.Calc\nmoduleType: Module\n"
 
 @e2e_test(tool="go_to_definition", kind="write-metadata")
 def test_adopted_calc_resolves_a_private_base_method_by_bare_and_qualified_name():
@@ -73,14 +77,14 @@ def test_adopted_calc_resolves_a_private_base_method_by_bare_and_qualified_name(
 
     # The adopted Calc module's tests_Test already calls Add.
     with temporary_module_source(CALC_MODULE_PATH, original, private_source):
-        local = call("go_to_definition", {**extension, "symbol": "tests_Test", "modulePath": CALC_MODULE_PATH})
+        local = call("go_to_definition", {**extension, "symbol": "tests_Test", "fqn": CALC})
         assert_ok(local, "local extension method still resolves from the extension")
         assert_contains(local.text, "projectName: " + PROJECT + ".tests\n")
         assert_contains(local.text, "Результат = Add(1, 2);")
 
-        bare = call("go_to_definition", {**extension, "symbol": "aDd", "modulePath": CALC_MODULE_PATH})
+        bare = call("go_to_definition", {**extension, "symbol": "aDd", "fqn": CALC_RU})
         assert_ok(bare, "bare reference to non-exported base Calc.Add")
-        for field in ("projectName: " + PROJECT + "\n", "module: " + CALC_MODULE_PATH, "method: Add",
+        for field in ("projectName: " + PROJECT + "\n", CALC_ANSWER + "method: Add",
                       "export: false", "startLine: 1", "endLine: 3", "Declared in the base configuration."):
             assert_contains(bare.text, field)
         assert_contains(bare.text, "Функция Add(A, B)\n\tВозврат A + B;\nКонецФункции")
@@ -95,7 +99,7 @@ def test_adopted_calc_resolves_a_private_base_method_by_bare_and_qualified_name(
 
         missing = call("go_to_definition", {**extension, "symbol": "Calc.Missing960"})
         message = assert_error(missing, "missing from adopted module and base")
-        assert_error_quality(message, names=["Missing960", CALC_MODULE_PATH], suggests=["Available methods"])
+        assert_error_quality(message, names=["Missing960", CALC_LABEL], suggests=["Available methods"])
         assert_contains(message, "- tests_Test")
         assert_contains(message, "Base configuration")
         assert_contains(message, "- Add")
@@ -111,9 +115,9 @@ def test_a_dropped_method_the_text_cannot_delimit_is_refused_without_borrowed_bo
 
     original = read_disk("src/" + CALC_MODULE_PATH).removeprefix("\ufeff")
     with temporary_module_source(CALC_MODULE_PATH, original, UNDELIMITED_SOURCE, skip_syntax_check=True):
-        result = call("go_to_definition", {"projectName": PROJECT, "symbol": "Цель", "modulePath": CALC_MODULE_PATH})
+        result = call("go_to_definition", {"projectName": PROJECT, "symbol": "Цель", "fqn": CALC})
         message = assert_error(result, "a dropped method whose terminator shares a line")
-        assert_error_quality(message, names=["Цель", CALC_MODULE_PATH], suggests=["To read it"])
+        assert_error_quality(message, names=["Цель", CALC_LABEL], suggests=["To read it"])
         assert_contains(message, "is declared in saved source at line 5, but its bounds cannot be read")
         assert_not_contains(message, "endLine")
         assert_not_contains(message, "СекретныйЛитерал42")
@@ -142,8 +146,9 @@ def test_qualified_function_add_resolves_definition_with_source():
         "go_to_definition is a MARKDOWN tool; structuredContent must be None"
 
     # FrontMatter proves WHERE it resolved and WHAT it resolved to.
-    assert_contains(r.text, "module: " + CALC_MODULE_PATH,
-                    "must report the Calc module path it resolved into")
+    assert_contains(r.text, "projectName: " + PROJECT + "\n" + CALC_ANSWER + "method: Add\n",
+                    "must report the Calc module address it resolved into")
+    assert_not_contains(r.text, ".bsl", "a module is named by its address, never by a path")
     assert_contains(r.text, "method: Add",
                     "must report the resolved method name Add")
     assert_contains(r.text, "type: Function",
@@ -213,19 +218,23 @@ def test_intercepted_method_ends_with_the_read_method_source_footer():
 
 @e2e_test(tool="go_to_definition", kind="read")
 def test_unqualified_method_with_modulepath_resolves_same_definition():
-    """Unqualified "Add" + modulePath resolves the SAME Function Add as the
+    """Unqualified "Add" + fqn resolves the SAME Function Add as the
     qualified form. With no module prefix, qualifiedPrefix is null -> no
     qualifiedName line is emitted (the distinguishing difference vs the qualified
-    happy path). A resolver that ignored modulePath could not find Add and would
+    happy path). A resolver that ignored fqn could not find Add and would
     fall into the symbol-not-found branch instead."""
     r = call("go_to_definition", {
         "projectName": PROJECT,
         "symbol": "Add",
-        "modulePath": CALC_MODULE_PATH,
+        "fqn": CALC,
     })
-    assert_ok(r, "go_to_definition unqualified Add + modulePath")
-    assert_contains(r.text, "method: Add",
-                    "unqualified Add must resolve via modulePath context")
+    assert_ok(r, "go_to_definition unqualified Add + fqn")
+    assert_contains(r.text, CALC_ANSWER + "method: Add",
+                    "unqualified Add must resolve via the fqn context")
+    russian = call("go_to_definition", {"projectName": PROJECT, "symbol": "Add", "fqn": CALC_RU,
+                                        "moduleType": "\u041c\u043e\u0434\u0443\u043b\u044c"})
+    assert_ok(russian, "go_to_definition unqualified Add + Russian type and kind tokens")
+    assert russian.text == r.text, "the Russian tokens must address the same module:\n%s\n%s" % (russian.text, r.text)
     assert_contains(r.text, "type: Function",
                     "the resolved Add is a Function")
     assert_contains(r.text, "Возврат A + B;",
@@ -338,18 +347,24 @@ def test_missing_projectname_errors_clearly():
 
 
 @e2e_test(tool="go_to_definition", kind="read")
-def test_unqualified_symbol_without_modulepath_errors_actionably():
-    """XOR/conditional guard: an unqualified method name (no dot) with NO modulePath
-    cannot be located. execute() short-circuits with
-    "modulePath is required for an unqualified method name like 'Add'. Or pass a
-    qualified 'ModuleName.MethodName' or a metadata FQN like 'Catalog.Products'."
-    This IS an actionable error: it names the offending symbol AND tells you both
-    fixes (add modulePath OR qualify the name)."""
+def test_unqualified_symbol_without_fqn_errors_actionably():
+    """XOR/conditional guard: an unqualified method name (no dot) with NO fqn
+    cannot be located. execute() short-circuits with "fqn is required for an unqualified
+    method name like 'Add'..." naming the offending symbol and the module address to pass."""
     r = call("go_to_definition", {"projectName": PROJECT, "symbol": "Add"})
-    e = assert_error(r, "unqualified symbol without modulePath")
-    # Names the bad value (Add) and is actionable (mentions modulePath as the fix).
-    assert_error_quality(e, names=["Add"], suggests=["modulePath"],
-                         ctx="unqualified-no-modulePath names value and the fix")
+    e = assert_error(r, "unqualified symbol without fqn")
+    assert_error_quality(e, names=["Add", "fqn is required"], suggests=["CommonModule.Calc", "moduleType"],
+                         ctx="unqualified-no-fqn names value and the fix")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="go_to_definition", kind="read")
+def test_retired_module_path_is_refused():
+    """The retired path parameter is refused, not silently ignored, and names the module address."""
+    r = call("go_to_definition", {"projectName": PROJECT, "symbol": "Add", "modulePath": CALC_MODULE_PATH})
+    e = assert_error(r, "retired modulePath")
+    assert_error_quality(e, names=["modulePath"], suggests=["fqn", "moduleType"],
+                         ctx="the retired path names the module address")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
@@ -370,21 +385,17 @@ def test_nonexistent_project_errors_and_names_value():
 
 
 @e2e_test(tool="go_to_definition", kind="read")
-def test_unqualified_method_with_bad_modulepath_errors():
-    """Unqualified method + a non-existent modulePath: EMF loadModule returns null,
-    so resolution falls to the text fallback, whose file.exists() check fails ->
-    ToolResult.error "Module not found: src/<modulePath>". This is a real
-    machine-detectable error; a missing method in a real module also returns isError."""
-    bad_path = "CommonModules/NoSuchModule_e2e/Module.bsl"
+def test_unqualified_method_with_unknown_owner_errors():
+    """Unqualified method + an fqn whose object does not exist: the address is refused by
+    name before any module is read, pointing at the tool that lists the objects."""
     r = call("go_to_definition", {
         "projectName": PROJECT,
         "symbol": "Add",
-        "modulePath": bad_path,
+        "fqn": "CommonModule.NoSuchModule_e2e",
     })
-    e = assert_error(r, "unqualified method + non-existent modulePath")
-    # Names the bad path; "src/" hints where the lookup root is.
-    assert_error_quality(e, names=[bad_path], suggests=["src/"],
-                         ctx="bad modulePath names the missing path")
+    e = assert_error(r, "unqualified method + non-existent owner")
+    assert_error_quality(e, names=["NoSuchModule_e2e"], suggests=["get_metadata_objects"],
+                         ctx="unknown owner names the missing object")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
@@ -404,8 +415,9 @@ def test_method_not_found_in_real_module_is_error_with_hint():
                     "diagnostic must name the missing method")
     assert_contains(message, "not found in",
                     "diagnostic must say the method was not found")
-    assert_contains(message, CALC_MODULE_PATH,
+    assert_contains(message, CALC_LABEL,
                     "diagnostic must name the module it searched")
+    assert_not_contains(message, ".bsl", "the module is named by its address, never by a path")
     # Actionable list of the REAL siblings present in the module.
     assert_contains(message, "Available methods",
                     "diagnostic must list the available methods")
@@ -428,7 +440,7 @@ def test_unknown_two_part_symbol_is_error_with_not_found_hint():
     assert_contains(message, bad,
                     "body must name the unresolved symbol")
     # The body is at least actionable for a human: it lists supported metadata types
-    # and a modulePath usage tip (the resolver's helpful fallback).
-    assert_contains(message, "modulePath",
-                    "the not-found body must include the actionable modulePath tip")
+    # and a module-address usage tip (the resolver's helpful fallback).
+    assert_contains(message, "fqn='Document.SalesOrder', moduleType='ObjectModule'",
+                    "the not-found body must include the actionable fqn + moduleType tip")
     assert_no_diff("a failed lookup must not touch the project on disk")

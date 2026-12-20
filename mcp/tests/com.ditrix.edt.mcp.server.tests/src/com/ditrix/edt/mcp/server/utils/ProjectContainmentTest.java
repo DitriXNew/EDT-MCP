@@ -176,10 +176,10 @@ public class ProjectContainmentTest
         {
             String text = SearchResultFormatter.forCode().format(mode, OUTSIDE_TEXT, search, 100, 0);
             assertTrue(text, text.contains("**Warning:** 2 folder(s) or file(s) were not searched and are not in " //$NON-NLS-1$
-                + "the matching-line counts (`CommonModules/")); //$NON-NLS-1$
-            // Both are named src-relative, in walk order; no location is printed.
-            assertTrue(text, text.contains("`CommonModules/Junction`")); //$NON-NLS-1$
-            assertTrue(text, text.contains("`CommonModules/Linked`")); //$NON-NLS-1$
+                + "the matching-line counts (`src/CommonModules/")); //$NON-NLS-1$
+            // Both folders are named project-relative, in walk order; no location is printed.
+            assertTrue(text, text.contains("`src/CommonModules/Junction`")); //$NON-NLS-1$
+            assertTrue(text, text.contains("`src/CommonModules/Linked`")); //$NON-NLS-1$
             assertTrue(text, text.contains("`): they lead outside the project through a linked resource, a symbolic " //$NON-NLS-1$
                 + "link or a junction.")); //$NON-NLS-1$
             assertFalse(text, text.contains(outside.toString())); //$NON-NLS-1$

@@ -113,7 +113,7 @@ def test_edt_marks_the_duplicate_the_forced_write_left():
     deadline = time.time() + MARKER_POLL_TIMEOUT
     last = ""
     while time.time() < deadline:
-        r = call("get_project_errors", {"projectName": PROJECT, "modulePaths": [CALC]})
+        r = call("get_project_errors", {"projectName": PROJECT, "modules": [{"fqn": CALC_OWNER}]})
         assert_ok(r, "poll the module's problems")
         last = r.text or ""
         if "method-already-defined" in last or "уже определена" in last \

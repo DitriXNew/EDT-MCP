@@ -1,14 +1,14 @@
 # remove_breakpoint
 
-Stop pausing execution at a BSL source breakpoint. Address it EITHER by breakpointId OR by modulePath together with lineNumber - every field is optional on its own, and a call carrying neither pair is rejected. Parameters and examples: get_tool_guide('remove_breakpoint').
+Stop pausing execution at a BSL source breakpoint. Address it EITHER by breakpointId OR by fqn (with moduleType) together with lineNumber - every field is optional on its own, and a call carrying neither pair is rejected. Parameters and examples: get_tool_guide('remove_breakpoint').
 
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | breakpointId | — | integer | Marker id returned by set_breakpoint |
 | projectName | — | string | EDT project name (when looking up by coordinates) |
-| modulePath | — | string | Module path from src/ (when looking up by coordinates) |
-| module | — | string | Deprecated alias of modulePath; pass modulePath instead |
+| fqn | — | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
+| moduleType | — | string (one of: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule) | Omit when the object has only one module. |
 | lineNumber | — | integer | 1-based line number (when looking up by coordinates) |
 
 ## Guide
@@ -21,7 +21,7 @@ Removes a BSL line breakpoint you set earlier - the cleanup counterpart of `set_
 ## Parameter details
 Two ways to identify the breakpoint - provide ONE:
 - `breakpointId` - the marker id returned by `set_breakpoint` (most reliable), OR
-- `projectName` + `modulePath` + `lineNumber` - the same coordinates you used to set it (`module` is a deprecated alias for `modulePath`).
+- `projectName` + `fqn` (+ `moduleType`) + `lineNumber` - the same coordinates you used to set it.
 
 ## What you get
 JSON: `removed` - `true` if a matching breakpoint was found and deleted, `false` if there was nothing to remove.

@@ -20,9 +20,12 @@ import org.eclipse.debug.core.model.ILineBreakpoint;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BreakpointUtils;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 
 /**
  * Lists registered line and workspace-wide exception breakpoints.
@@ -57,7 +60,9 @@ public class ListBreakpointsTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .objectArrayProperty("breakpoints", "Configured line and workspace-wide exception breakpoints") //$NON-NLS-1$ //$NON-NLS-2$
+            .property("breakpoints", //$NON-NLS-1$
+                "Configured line and workspace-wide exception breakpoints; a line breakpoint names its module", //$NON-NLS-1$
+                Map.of("type", "array", "items", ModuleAddressSchema.answerItemSchema())) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             .integerProperty("count", "Number of breakpoints returned") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
@@ -135,7 +140,7 @@ public class ListBreakpointsTool implements IMcpTool
         Map<String, Object> dto = baseDto(marker);
         dto.put("kind", "line"); //$NON-NLS-1$ //$NON-NLS-2$
         dto.put("project", project.getName()); //$NON-NLS-1$
-        dto.put("file", marker.getResource().getFullPath().toString()); //$NON-NLS-1$
+        dto.putAll(moduleOf(marker.getResource().getProjectRelativePath().toString()));
         try
         {
             if (bp instanceof ILineBreakpoint)
@@ -154,6 +159,19 @@ public class ListBreakpointsTool implements IMcpTool
                                     : ex.getClass().getSimpleName());
         }
         return dto;
+    }
+
+    /**
+     * The module a line breakpoint is on, as the pair set_breakpoint and remove_breakpoint take; a file outside the
+     * metadata tree (a base-form module, a stray file) by its project-relative name. Never a filesystem path.
+     */
+    static Map<String, Object> moduleOf(String projectRelativePath)
+    {
+        if (projectRelativePath.isEmpty())
+        {
+            return Map.of(McpKeys.OUTSIDE_METADATA, Boolean.TRUE);
+        }
+        return ModuleAddressAnswer.ofPath(projectRelativePath).toMap();
     }
 
     static Map<String, Object> createExceptionBreakpointDto(IBreakpoint bp, IMarker marker)

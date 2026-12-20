@@ -54,13 +54,14 @@ ProjectStateChecker):
   - objects + objectFqns    -> refused (the two filters have different semantics)
 """
 
+import json
 import re
 import time
 
 from harness import (
     call, assert_ok, assert_contains, assert_not_contains, assert_error,
     assert_error_quality, assert_no_diff, e2e_test, PROJECT, _fail,
-    wait_for_project_ready, diff,
+    wait_for_project_ready, diff, problem_table_rows,
 )
 
 # A checkId that cannot match any real check id or short UID, so EVERY marker is
@@ -233,7 +234,7 @@ def _seed_bsl_error_and_wait():
         # rows[0] is the header, rows[1] the separator; the first data row is rows[2].
         if "# Configuration Problems" in last and len(rows) > 2:
             cells = [c.strip() for c in rows[2].strip("|").split("|")]
-            # Description | Location | Module path | Line | Check code
+            # Description | Location | fqn | moduleType | Line | Check code
             if len(cells) > 1 and cells[1]:
                 return cells[1]
         time.sleep(2)
@@ -262,7 +263,9 @@ def test_saved_text_ranges_in_structured_rows_and_detailed_table():
         _fail("the seeded marker must appear in structured problems with an accurate count: %r" % payload)
     if any(p.get("project") != PROJECT for p in problems):
         _fail("every problem must retain its project: %r" % problems)
-    text_rows = [p for p in problems if p.get("modulePath") == SEEDED_MODULE_PATH
+    if any("modulePath" in p or "src/" in json.dumps(p, ensure_ascii=False) for p in problems):
+        _fail("a problem row names its module by fqn + moduleType, never by a path: %r" % problems)
+    text_rows = [p for p in problems if p.get("fqn") == EN_MODULE_OWNER and p.get("moduleType") == "Module"
                  and type(p.get("offset")) is int and type(p.get("length")) is int]
     if not text_rows:
         _fail("the seeded BSL text marker must expose its saved range: %r" % problems)
@@ -375,7 +378,7 @@ def test_concise_is_default_and_leaner_than_detailed():
 def test_fix_column_present_in_both_modes():
     """The quick-fix enrichment: BOTH modes carry a 'Fix registered' column (flags rows whose
     CHECK TYPE has a registered EDT auto-fix — not a promise this exact marker will produce an
-    applicable fix; apply_quick_fix is then addressed by that row's Check code + Module path +
+    applicable fix; apply_quick_fix is then addressed by that row's Check code + fqn + moduleType +
     Line — there is no opaque marker id). Asserted only when a real problems table is rendered,
     so it is robust to an empty live marker set."""
     concise = call("get_project_errors", {"projectName": PROJECT})
@@ -833,62 +836,74 @@ def test_exact_address_scopes_to_problems_inside_the_node():
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# modulePaths - EXACT (normalised) module filter
+# modules - {fqn, moduleType} items resolved against the model
 # ──────────────────────────────────────────────────────────────────────────────
 
-# A module path that cannot exist in the fixture, so the not-found note is deterministic.
-NO_SUCH_MODULE_PATH = "CommonModules/NoSuchModule_e2e_xyz/Module.bsl"
+# An owner that cannot exist in the fixture, so the refusal is deterministic.
+NO_SUCH_MODULE_OWNER = "CommonModule.NoSuchModule_e2e_xyz"
 
 
 @e2e_test(tool="get_project_errors", kind="write-metadata")
-def test_module_paths_keeps_only_the_seeded_module():
-    """modulePaths keeps ONLY the rows of the named module: every data row carries that
-    Module path. The marker is seeded, so an empty table cannot pass vacuously."""
+def test_modules_keeps_only_the_seeded_module_in_both_languages():
+    """modules keeps ONLY the rows of the named module, named by its pair; the Russian and the English
+    type token select the same rows. The marker is seeded, so an empty table cannot pass vacuously."""
     _seed_bsl_error_and_wait()
-    # The src/ prefix and backslashes are normalised away: the key is the Module path column.
-    requested = "src\\" + SEEDED_MODULE_PATH.replace("/", "\\")
-    r = call("get_project_errors", {"projectName": PROJECT, "modulePaths": [requested]})
-    assert_ok(r, "modulePaths on the seeded module")
+    r = call("get_project_errors", {"projectName": PROJECT, "modules": [{"fqn": RU_MODULE_OWNER}]})
+    assert_ok(r, "modules on the seeded module, Russian token, kind omitted")
     text = _report(r)
     assert_contains(text, "# Configuration Problems", "the seeded marker must be listed")
-    data = _rows(text)[2:]
-    if not data:
-        _fail("modulePaths returned no rows for the seeded module:\n%s" % text[:600])
-    for row in data:
-        cells = [c.strip() for c in row.strip("|").split("|")]
-        # Description | Location | Module path | Line | Check code | Fix registered
-        if len(cells) < 3 or cells[2] != SEEDED_MODULE_PATH:
-            _fail("a row of another module leaked through modulePaths: %r" % row)
-    assert_not_contains(text, "modulePaths not found",
-                        "an existing module must not be reported as missing")
+    rows = problem_table_rows(text)
+    if not rows:
+        _fail("modules returned no rows for the seeded module:\n%s" % text[:600])
+    for row in rows:
+        if row.get("fqn") != EN_MODULE_OWNER or row.get("moduleType") != "Module":
+            _fail("a row of another module leaked through modules: %r" % row)
+    assert_not_contains(text, ".bsl", "a module is named by its pair, never by a path")
+    english = call("get_project_errors", {"projectName": PROJECT,
+                                          "modules": [{"fqn": EN_MODULE_OWNER, "moduleType": "Module"}]})
+    assert_ok(english, "modules on the seeded module, English token")
+    if problem_table_rows(_report(english)) != rows:
+        _fail("the English and the Russian address must select the same rows")
 
 
 @e2e_test(tool="get_project_errors", kind="read")
-def test_module_paths_unknown_path_is_reported_not_silently_clean():
-    """A path that names no module must not read like a clean module: with projectName the
-    report says the path was not found."""
-    r = call("get_project_errors", {"projectName": PROJECT, "modulePaths": [NO_SUCH_MODULE_PATH]})
-    assert_ok(r, "modulePaths with an unknown path")
-    assert_contains(r.text, "# No Errors Found", "nothing can match an unknown module")
-    assert_contains(r.text, "Module paths filter: " + NO_SUCH_MODULE_PATH,
-                    "the banner echoes the filter")
-    assert_contains(r.text, "modulePaths not found in %s: %s" % (PROJECT, NO_SUCH_MODULE_PATH),
-                    "the unknown path is named, not silently clean")
+def test_modules_refuses_an_unknown_owner_and_a_foreign_kind():
+    """An owner that does not exist, or a kind it lacks, is refused naming it - never a clean report."""
+    e = assert_error(call("get_project_errors", {"projectName": PROJECT,
+                                                 "modules": [{"fqn": NO_SUCH_MODULE_OWNER}]}),
+                     "modules with an unknown owner")
+    assert_error_quality(e, names=[NO_SUCH_MODULE_OWNER], suggests=["get_metadata_objects"],
+                         ctx="unknown owner")
+    e = assert_error(call("get_project_errors", {"projectName": PROJECT,
+                                                 "modules": [{"fqn": EN_MODULE_OWNER, "moduleType": "ObjectModule"}]}),
+                     "modules with a kind the owner lacks")
+    assert_contains(e, "ObjectModule", "the refusal names the kind")
+    assert_contains(e, EN_MODULE_OWNER, "the refusal names the owner")
+    e = assert_error(call("get_project_errors", {"modules": [{"fqn": EN_MODULE_OWNER}]}),
+                     "modules without a project")
+    assert_contains(e, "projectName", "a module is resolved in one project")
     assert_no_diff("reading project errors must not touch the project on disk")
 
 
 @e2e_test(tool="get_project_errors", kind="read")
-def test_module_paths_combines_with_check_id():
-    """modulePaths is AND-ed with the other filters: an existing module plus a checkId that
-    matches nothing gives the empty report, and the existing module is NOT called missing."""
+def test_the_old_module_paths_parameter_is_ignored_and_named():
+    """modulePaths is gone: a read-only call computes without it and says so."""
     r = call("get_project_errors", {"projectName": PROJECT, "checkId": NO_MATCH_CHECK,
                                     "modulePaths": [SEEDED_MODULE_PATH]})
-    assert_ok(r, "modulePaths + no-match checkId")
+    assert_ok(r, "the retired modulePaths parameter")
+    assert_contains(r.text, "Ignored argument 'modulePaths'", "the ignored parameter is named")
+
+
+@e2e_test(tool="get_project_errors", kind="read")
+def test_modules_combines_with_check_id():
+    """modules is AND-ed with the other filters: an existing module plus a checkId that matches
+    nothing gives the empty report, with the module echoed by its pair."""
+    r = call("get_project_errors", {"projectName": PROJECT, "checkId": NO_MATCH_CHECK,
+                                    "modules": [{"fqn": EN_MODULE_OWNER}]})
+    assert_ok(r, "modules + no-match checkId")
     assert_contains(r.text, "# No Errors Found", "the checkId filter still applies")
-    assert_contains(r.text, "Module paths filter: " + SEEDED_MODULE_PATH,
-                    "the banner echoes the module filter")
-    assert_not_contains(r.text, "modulePaths not found",
-                        "an existing module must not be reported as missing")
+    assert_contains(r.text, "modules filter: %s Module" % EN_MODULE_OWNER, "the banner echoes the module filter")
+    assert_not_contains(r.text, "without a source file", "an existing module must not be reported as missing")
     assert_no_diff("reading project errors must not touch the project on disk")
 
 
@@ -968,11 +983,11 @@ def test_severity_that_leaves_nothing_names_the_other_levels():
     hold at the other levels, and that omitting severity lists them.
     """
     _seed_bsl_error_and_wait()
-    unfiltered = call("get_project_errors", {"projectName": PROJECT, "modulePaths": [SEEDED_MODULE_PATH]})
+    unfiltered = call("get_project_errors", {"projectName": PROJECT, "modules": [{"fqn": EN_MODULE_OWNER}]})
     assert_ok(unfiltered, "the seeded module without a severity filter")
     count = _found_total(unfiltered.text)
 
-    r = call("get_project_errors", {"projectName": PROJECT, "modulePaths": [SEEDED_MODULE_PATH],
+    r = call("get_project_errors", {"projectName": PROJECT, "modules": [{"fqn": EN_MODULE_OWNER}],
                                     "severity": "NONE"})
     assert_ok(r, "the seeded module at severity NONE")
     assert_contains(r.text, "Nothing has severity NONE, but %d problem(s)" % count,

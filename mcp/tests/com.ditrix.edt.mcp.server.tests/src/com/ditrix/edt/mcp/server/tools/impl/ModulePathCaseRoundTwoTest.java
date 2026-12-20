@@ -64,7 +64,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.tools.symbol.SymbolInfoService;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MethodReferenceValidator;
@@ -83,7 +82,6 @@ public class ModulePathCaseRoundTwoTest
     private Tree tree;
     private final List<Runnable> restores = new ArrayList<>();
     private final List<IStatus> statuses = new ArrayList<>();
-    private int reads;
 
     @Before
     public void setUp() throws Exception
@@ -135,10 +133,8 @@ public class ModulePathCaseRoundTwoTest
         var model = mock(com._1c.g5.v8.bm.integration.IBmModel.class);
         when(activator.getBmModelManager()).thenReturn(models);
         when(models.getModel(tree.project)).thenReturn(model);
-        when(model.executeReadonlyTask(any())).thenAnswer(call -> {
-            reads++;
-            return ((com._1c.g5.v8.bm.integration.IBmTask<?>)call.getArgument(0)).execute(null, null);
-        });
+        when(model.executeReadonlyTask(any())).thenAnswer(call ->
+            ((com._1c.g5.v8.bm.integration.IBmTask<?>)call.getArgument(0)).execute(null, null));
         replace(null, Activator.class.getDeclaredField("plugin"), activator);
         IModelEditingSupport support = mock(IModelEditingSupport.class);
         when(support.canEdit(any(), any())).thenReturn(true);
@@ -158,68 +154,18 @@ public class ModulePathCaseRoundTwoTest
     }
 
     @Test
-    public void setBreakpointRefusesClosedProjectAsJson() throws Exception
+    public void quickFixVendorGuardReadsTheMarkersOwnModuleOnly() throws Exception
     {
-        closedTree();
-        assertResolutionError(new SetBreakpointTool(), Map.of("lineNumber", "1"));
-    }
-
-    @Test
-    public void contentAssistRefusesAmbiguousModuleAsJson() throws Exception
-    {
-        ambiguousTree();
-        assertResolutionError(new GetContentAssistTool(), Map.of("line", "1", "column", "1"));
-    }
-
-    @Test
-    public void symbolInfoRefusesAmbiguousModuleAsJson() throws Exception
-    {
-        ambiguousTree();
-        assertResolutionError(new GetSymbolInfoTool(), Map.of("line", "1", "column", "1"));
-    }
-
-    @Test
-    public void symbolInfoEmfFallbackPreservesResolutionRefusal() throws Exception
-    {
-        ambiguousTree();
-        Method fallback = SymbolInfoService.class.getDeclaredMethod("getSymbolInfoViaEmf",
-            IProject.class, String.class, int.class, int.class);
-        fallback.setAccessible(true);
-        SymbolInfoService.Outcome result = (SymbolInfoService.Outcome)
-            fallback.invoke(new SymbolInfoService(), tree.project, REQUEST, 1, 1);
-        assertNotNull("the fallback must preserve the refusal", result);
-        assertNull(result.text());
-        assertFalse("A resolution refusal must stop fallback", result.canFallback());
-        assertTrue(result.error(), result.error().startsWith("Ambiguous modulePath"));
-        assertTrue(result.error(), result.error().contains(REQUEST));
-        assertTrue(result.error(), result.error().contains("list_modules"));
-    }
-
-    @Test
-    public void quickFixVendorGuardPreservesResolutionRefusal() throws Exception
-    {
+        // The marker names its module exactly, so a differently cased sibling is never guessed at.
         ambiguousTree();
         ApplyQuickFixTool.MarkerMatch marker = new ApplyQuickFixTool.MarkerMatch(null, "case550", REQUEST, 1, "case550");
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
-        assertResolutionError(ApplyQuickFixTool.vendorSupportRefusal(tree.project,
-            MetadataScope.ofConfiguration(config), marker));
-    }
-
-    @Test
-    public void removeBreakpointLogsResolutionRefusalAtInfo() throws Exception
-    {
-        ambiguousTree();
-        assertResolutionError(new RemoveBreakpointTool(), Map.of("lineNumber", "1"));
-        assertInfoRefusal();
-    }
-
-    @Test
-    public void goToDefinitionLogsResolutionRefusalAtInfo() throws Exception
-    {
-        ambiguousTree();
-        assertResolutionError(new GoToDefinitionTool(), Map.of("symbol", "DoWork"));
-        assertInfoRefusal();
-        assertEquals("Module resolution must run inside a BM read task", 1, reads);
+        String refusal = ApplyQuickFixTool.vendorSupportRefusal(tree.project,
+            MetadataScope.ofConfiguration(config), marker);
+        assertNotNull(refusal);
+        assertTrue(refusal, refusal.contains("the module file was not found"));
+        assertTrue(refusal, refusal.contains("CommonModule.CALCULATION Module:1"));
+        assertFalse(refusal, refusal.contains(REQUEST));
     }
 
     @Test
@@ -267,46 +213,6 @@ public class ModulePathCaseRoundTwoTest
         config.getCommonModules().add(module);
         assertResolutionError(MethodReferenceValidator.validate(tree.project, config, "CALCULATION.DoWork",
             "methodName", "Module.Method", "CALCULATION.DoWork"));
-    }
-
-    @Test
-    public void outgoingStructuresLogsResolutionRefusalAtInfo() throws Exception
-    {
-        ambiguousTree();
-        assertResolutionError(new GetOutgoingStructuresTool(), Map.of());
-        assertInfoRefusal();
-    }
-
-    @Test
-    public void callHierarchyLogsResolutionRefusalAtInfo() throws Exception
-    {
-        ambiguousTree();
-        assertResolutionError(new GetMethodCallHierarchyTool(), Map.of("methodName", "DoWork"));
-        assertInfoRefusal();
-    }
-
-    @Test
-    public void transitiveCallHierarchyLogsResolutionRefusalAtInfo() throws Exception
-    {
-        ambiguousTree();
-        assertResolutionError(new GetMethodCallHierarchyTool(), Map.of("methodName", "DoWork", "depth", "2"));
-        assertInfoRefusal();
-    }
-
-    @Test
-    public void calleesCallHierarchyLogsResolutionRefusalAtInfo() throws Exception
-    {
-        ambiguousTree();
-        assertResolutionError(new GetMethodCallHierarchyTool(), Map.of("methodName", "DoWork", "direction", "callees"));
-        assertInfoRefusal();
-    }
-
-    @Test
-    public void outgoingCallHierarchyLogsResolutionRefusalAtInfo() throws Exception
-    {
-        ambiguousTree();
-        assertResolutionError(new GetMethodCallHierarchyTool(), Map.of("direction", "outgoing"));
-        assertInfoRefusal();
     }
 
     @Test

@@ -22,6 +22,18 @@ import org.junit.Test;
 public class MetadataReferenceServiceTest
 {
     @Test
+    public void bslRowsNameTheModuleByItsAddressAndForeignProjectsInParentheses()
+    {
+        assertEquals("CommonModule.Calc Module", //$NON-NLS-1$
+            MetadataReferenceService.bslModuleLabel("CommonModules/Calc/Module.bsl")); //$NON-NLS-1$
+        assertEquals("Document.\u0417\u0430\u043a\u0430\u0437 ObjectModule", MetadataReferenceService.bslModuleLabel( //$NON-NLS-1$
+            "Documents/\u0417\u0430\u043a\u0430\u0437/ObjectModule.bsl")); //$NON-NLS-1$
+        assertEquals("CommonModule.Calc Module (project Base.tests)", //$NON-NLS-1$
+            MetadataReferenceService.bslModuleLabel("Base.tests/CommonModules/Calc/Module.bsl")); //$NON-NLS-1$
+        assertEquals("Configuration", MetadataReferenceService.bslModuleLabel("Configuration")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
     public void projectNameIsTakenFromAPlatformResourcePath()
     {
         assertEquals("Base.tests", MetadataReferenceService.extractProjectName( //$NON-NLS-1$

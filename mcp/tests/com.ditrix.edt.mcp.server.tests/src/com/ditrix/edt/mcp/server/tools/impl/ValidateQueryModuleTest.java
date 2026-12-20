@@ -35,7 +35,7 @@ public class ValidateQueryModuleTest
         String source = "Procedure Queries()\n Q = \"SELECT\n |Missing AS Value\";\n"
             + " D = \"SELECT 1\" + Condition;\n Q2 = \"SELECT\n |Missing AS Value\";\nEndProcedure\n";
         var result = JsonParser.parseString(new ValidateQueryTool(service)
-            .validateModuleText(project, "Module.bsl", source, "QUERIES", true, CancelIndicator.NullImpl)).getAsJsonObject();
+            .validateModuleText(project, com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer.ofPath("src/CommonModules/Queries/Module.bsl"), source, "QUERIES", true, CancelIndicator.NullImpl)).getAsJsonObject();
         assertTrue(result.get("success").getAsBoolean());
         assertEquals(2, result.get("foundCount").getAsInt());
         assertEquals(1, result.get("skippedCount").getAsInt());
@@ -68,7 +68,7 @@ public class ValidateQueryModuleTest
         for (Boolean flag : new Boolean[] {null, Boolean.FALSE, Boolean.TRUE})
         {
             var queries = JsonParser.parseString(tool.validateModuleText(project, source, "Q", false,
-                CancelIndicator.NullImpl, new ValidateQueryTool.ModuleProgress("Module.bsl", false), flag))
+                CancelIndicator.NullImpl, new ValidateQueryTool.ModuleProgress(com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer.ofPath("src/CommonModules/Queries/Module.bsl"), false), flag))
                 .getAsJsonObject().getAsJsonArray("queries");
             assertEquals(2, queries.size());
             assertEquals(String.valueOf(flag), flag == Boolean.TRUE, hasFields(queries.get(0).getAsJsonObject()));
@@ -86,14 +86,19 @@ public class ValidateQueryModuleTest
         when(project.getFile(any(org.eclipse.core.runtime.IPath.class))).thenReturn(file);
         when(file.exists()).thenReturn(true);
         when(file.getCharset()).thenReturn("UTF-8");
+        when(file.getProjectRelativePath()).thenReturn(new org.eclipse.core.runtime.Path("src/CommonModules/Saved/Module.bsl"));
+        when(file.getProject()).thenReturn(project);
         when(file.getContents()).thenReturn(new java.io.ByteArrayInputStream(
             "Procedure Saved()\nQ = \"SELECT 1\";\nEndProcedure\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         QueryValidationService service = mock(QueryValidationService.class);
         var verdict = QueryValidationFixture.result(false);
         when(service.validate(project, "SELECT 1", false, CancelIndicator.NullImpl)).thenReturn(verdict);
         var result = JsonParser.parseString(new ValidateQueryTool(service)
-            .doValidateModule(project, "CommonModules/Saved/Module.bsl", "sAVED", false, CancelIndicator.NullImpl)).getAsJsonObject();
+            .doValidateModule(project, file, "sAVED", false, CancelIndicator.NullImpl)).getAsJsonObject();
         assertEquals(1, result.get("foundCount").getAsInt());
+        assertEquals("CommonModule.Saved", result.get("fqn").getAsString());
+        assertEquals("Module", result.get("moduleType").getAsString());
+        assertFalse(result.toString(), result.toString().contains(".bsl"));
         verify(file).getContents();
         verify(service).validate(project, "SELECT 1", false, CancelIndicator.NullImpl);
     }
@@ -103,7 +108,7 @@ public class ValidateQueryModuleTest
     {
         QueryValidationService service = mock(QueryValidationService.class);
         var result = JsonParser.parseString(new ValidateQueryTool(service).validateModuleText(mock(IProject.class),
-            "Module.bsl", "Procedure Empty()\nEndProcedure", null, false, CancelIndicator.NullImpl)).getAsJsonObject();
+            com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer.ofPath("src/CommonModules/Queries/Module.bsl"), "Procedure Empty()\nEndProcedure", null, false, CancelIndicator.NullImpl)).getAsJsonObject();
         assertEquals(0, result.get("foundCount").getAsInt());
         assertEquals(0, result.get("skippedCount").getAsInt());
         assertTrue(result.get("message").getAsString().contains("no query literal found"));
@@ -131,7 +136,7 @@ public class ValidateQueryModuleTest
         QueryValidationService service = mock(QueryValidationService.class);
         when(service.validate(project, "SELECT 1", false, CancelIndicator.NullImpl)).thenReturn(QueryValidationFixture.unavailable(false));
         var result = JsonParser.parseString(new ValidateQueryTool(service).validateModuleText(project,
-            "Module.bsl", "Procedure Queries()\nQ = \"SELECT 1\";\nEndProcedure", null, false, CancelIndicator.NullImpl)).getAsJsonObject();
+            com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer.ofPath("src/CommonModules/Queries/Module.bsl"), "Procedure Queries()\nQ = \"SELECT 1\";\nEndProcedure", null, false, CancelIndicator.NullImpl)).getAsJsonObject();
         assertFalse(result.get("success").getAsBoolean());
         assertTrue(result.get("error").getAsString().contains("retry"));
         var query = result.getAsJsonArray("queries").get(0).getAsJsonObject();

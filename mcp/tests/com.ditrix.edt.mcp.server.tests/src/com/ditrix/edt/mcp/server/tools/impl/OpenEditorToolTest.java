@@ -16,6 +16,7 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.ToolPreferences;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.utils.EditorNavigation.Opened;
 import com.ditrix.edt.mcp.server.utils.EditorNavigation.Request;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -24,7 +25,7 @@ public class OpenEditorToolTest
 {
     private static Map<String, String> module()
     {
-        return new HashMap<>(Map.of("projectName", "Project", "modulePath", "CommonModules/OK/Module.bsl"));
+        return new HashMap<>(Map.of("projectName", "Project", "fqn", "CommonModule.OK", "moduleType", "Module"));
     }
 
     private static void errorContains(String result, String... fragments)
@@ -37,9 +38,14 @@ public class OpenEditorToolTest
         }
     }
 
+    private static Opened openedModule(Request request)
+    {
+        return new Opened("CommonModule.OK", "Module");
+    }
+
     private static OpenEditorTool accepting()
     {
-        return new OpenEditorTool(() -> true, request -> { });
+        return new OpenEditorTool(() -> true, OpenEditorToolTest::openedModule);
     }
 
     @Test
@@ -51,8 +57,12 @@ public class OpenEditorToolTest
         assertNull(tool.getOutputSchema());
         assertTrue(tool.getDescription().contains("get_tool_guide('open_editor')"));
         JsonObject schema = JsonParser.parseString(tool.getInputSchema()).getAsJsonObject();
-        assertEquals(5, schema.getAsJsonObject("properties").size());
-        assertEquals("[\"projectName\"]", schema.getAsJsonArray("required").toString());
+        JsonObject properties = schema.getAsJsonObject("properties");
+        assertEquals(5, properties.size());
+        assertTrue(properties.has("fqn"));
+        assertTrue(properties.has("moduleType"));
+        assertFalse(properties.has("modulePath"));
+        assertEquals("[\"projectName\",\"fqn\"]", schema.getAsJsonArray("required").toString());
         assertFalse(ToolPreferences.DEFAULT_ALLOW_UI_NAVIGATION);
         assertEquals(Boolean.FALSE, tool.getAnnotations().getDestructiveHint());
     }
@@ -60,7 +70,7 @@ public class OpenEditorToolTest
     @Test
     public void disabledNeverCallsUi()
     {
-        OpenEditorTool tool = new OpenEditorTool(() -> false, request -> fail("Must not dispatch"));
+        OpenEditorTool tool = new OpenEditorTool(() -> false, request -> { fail("Must not dispatch"); return null; });
         errorContains(tool.execute(module()), "disabled", "Allow UI navigation", "Preferences");
     }
 
@@ -77,26 +87,33 @@ public class OpenEditorToolTest
     }
 
     @Test
-    public void targetXor()
+    public void missingFqn()
     {
-        errorContains(accepting().execute(Map.of("projectName", "P")), "exactly one", "fqn", "modulePath");
-        Map<String, String> params = module();
-        params.put("fqn", "Catalog.Products");
-        errorContains(accepting().execute(params), "exactly one", "fqn", "modulePath");
+        errorContains(accepting().execute(Map.of("projectName", "P")), "fqn is required", "CommonModule.Calc");
+        errorContains(accepting().execute(Map.of("projectName", "P", "line", "2")), "fqn is required");
     }
 
     @Test
-    public void lineRequiresModule()
+    public void retiredModulePathIsRefusedWithTheAddressAdvice()
     {
-        errorContains(accepting().execute(Map.of("projectName", "P", "fqn", "Catalog.Products", "line", "2")),
-            "line", "require modulePath");
+        errorContains(accepting().execute(Map.of("projectName", "P", "modulePath", "CommonModules/OK/Module.bsl")),
+            "modulePath", "fqn", "moduleType");
     }
 
     @Test
-    public void methodRequiresModule()
+    public void lineOrMethodAsksForTheModuleEditor()
     {
-        errorContains(accepting().execute(Map.of("projectName", "P", "fqn", "Catalog.Products", "methodName", "M")),
-            "methodName", "require modulePath");
+        AtomicReference<Request> received = new AtomicReference<>();
+        OpenEditorTool tool = new OpenEditorTool(() -> true, request -> {
+            received.set(request);
+            return openedModule(request);
+        });
+        tool.execute(Map.of("projectName", "P", "fqn", "Catalog.Products", "line", "2"));
+        assertTrue(received.get().moduleEditor());
+        tool.execute(Map.of("projectName", "P", "fqn", "Catalog.Products", "methodName", "M"));
+        assertTrue(received.get().moduleEditor());
+        tool.execute(Map.of("projectName", "P", "fqn", "Catalog.Products"));
+        assertFalse(received.get().moduleEditor());
     }
 
     @Test
@@ -120,41 +137,53 @@ public class OpenEditorToolTest
     }
 
     @Test
-    public void blankMethodAndTarget()
+    public void blankMethodAndModuleType()
     {
         Map<String, String> params = module();
         params.put("methodName", " ");
         errorContains(accepting().execute(params), "methodName", "get_module_structure");
         params.remove("methodName");
-        params.put("modulePath", " ");
-        errorContains(accepting().execute(params), "blank", "valid target");
+        params.put("moduleType", " ");
+        errorContains(accepting().execute(params), "moduleType is blank");
     }
 
     @Test
-    public void moduleAndLineReachNavigator()
+    public void moduleAndLineReachNavigatorAndAnswerTheAddress()
     {
         AtomicReference<Request> received = new AtomicReference<>();
-        OpenEditorTool tool = new OpenEditorTool(() -> true, received::set);
+        OpenEditorTool tool = new OpenEditorTool(() -> true, request -> {
+            received.set(request);
+            return new Opened("CommonModule.OK", "Module");
+        });
         Map<String, String> params = module();
+        params.put("fqn", "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.OK");
         params.put("line", "17");
         String result = tool.execute(params);
         assertTrue(result, result.contains("status: opened"));
-        assertEquals(new Request("Project", null, "CommonModules/OK/Module.bsl", 17, null), received.get());
+        assertTrue(result, result.contains("fqn: CommonModule.OK\nmoduleType: Module\n"));
+        assertFalse(result, result.contains(".bsl"));
+        assertEquals(new Request("Project", "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.OK",
+            "Module", 17, null), received.get());
     }
 
     @Test
     public void methodAndMetadataReachNavigator()
     {
         AtomicReference<Request> received = new AtomicReference<>();
-        OpenEditorTool tool = new OpenEditorTool(() -> true, received::set);
+        OpenEditorTool tool = new OpenEditorTool(() -> true, request -> {
+            received.set(request);
+            return request.moduleEditor() ? openedModule(request) : new Opened(request.fqn(), null);
+        });
         Map<String, String> params = module();
         params.put("methodName", "Calculate");
         assertTrue(tool.execute(params).contains("status: opened"));
         assertEquals("Calculate", received.get().methodName());
-        assertTrue(tool.execute(Map.of("projectName", "P", "fqn", "Catalog.Products.Attribute.Price"))
-            .contains("status: opened"));
+        String metadata = tool.execute(Map.of("projectName", "P", "fqn", "Catalog.Products.Attribute.Price"));
+        assertTrue(metadata, metadata.contains("status: opened"));
+        assertTrue(metadata, metadata.contains("fqn: Catalog.Products.Attribute.Price"));
+        assertFalse(metadata, metadata.contains("moduleType"));
         assertEquals("Catalog.Products.Attribute.Price", received.get().fqn());
-        assertNull(received.get().modulePath());
+        assertNull(received.get().moduleType());
     }
 
     @Test

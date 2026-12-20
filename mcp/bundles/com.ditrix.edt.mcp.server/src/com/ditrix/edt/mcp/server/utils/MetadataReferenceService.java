@@ -536,8 +536,8 @@ public class MetadataReferenceService
         {
             return "**Adopted object:** " + objectFqn + " in " + projectName //$NON-NLS-1$ //$NON-NLS-2$
                 + " is an adopted copy of the object in base project " + baseProject //$NON-NLS-1$
-                + ". BSL references were searched from the base project: rows prefixed " + baseProject //$NON-NLS-1$
-                + "/ are callers in the base, rows of another extension carry its project, and the metadata " //$NON-NLS-1$
+                + ". BSL references were searched from the base project: rows marked (project " + baseProject //$NON-NLS-1$
+                + ") are callers in the base, rows of another extension carry its project, and the metadata " //$NON-NLS-1$
                 + "references are this project's."; //$NON-NLS-1$
         }
         if (adopters.isEmpty())
@@ -545,7 +545,7 @@ public class MetadataReferenceService
             return null;
         }
         return "**Adopted copies:** " + objectFqn + " is adopted by " + String.join(", ", adopters) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + "; BSL references to the copies are listed with the project prefix."; //$NON-NLS-1$
+            + "; BSL references to the copies are marked with their project."; //$NON-NLS-1$
     }
 
     /** The note for an EDT started with project checks disabled: deep analysis never indexes those references. */
@@ -718,12 +718,43 @@ public class MetadataReferenceService
                 modulePath = modulePath.substring(1);
             }
 
-            sb.append("- ").append(modulePath); //$NON-NLS-1$
+            sb.append("- ").append(bslModuleLabel(modulePath)); //$NON-NLS-1$
 
             // Format lines as [Line X; Line Y; ...]
             appendBslLines(sb, lines);
             sb.append("\n"); //$NON-NLS-1$
         }
+    }
+
+    /**
+     * How a BSL reference row names its module: the {@code fqn} + {@code moduleType} pair, with
+     * {@code (project P)} for a module of another project than the one searched (its row key carries that
+     * project as a {@code P/} prefix, see {@link #qualifyWithProject}).
+     *
+     * @param modulePath the row key: a {@code src}-relative module path, optionally project-prefixed
+     * @return the label, e.g. {@code CommonModule.Calc Module (project Base)}
+     */
+    static String bslModuleLabel(String modulePath)
+    {
+        if (modulePath.indexOf('/') < 0)
+        {
+            return modulePath;
+        }
+        if (BslModuleAddress.ofPath(modulePath) == null)
+        {
+            int slash = modulePath.indexOf('/');
+            String rest = slash > 0 ? modulePath.substring(slash + 1) : null;
+            if (rest != null && BslModuleAddress.ofPath(rest) != null)
+            {
+                return srcLabel(rest) + " (project " + modulePath.substring(0, slash) + ')'; //$NON-NLS-1$
+            }
+        }
+        return srcLabel(modulePath);
+    }
+
+    private static String srcLabel(String sourcePath)
+    {
+        return ModuleAddressAnswer.ofPath(BslModuleUtils.SOURCE_FOLDER + '/' + sourcePath).label();
     }
 
     /**

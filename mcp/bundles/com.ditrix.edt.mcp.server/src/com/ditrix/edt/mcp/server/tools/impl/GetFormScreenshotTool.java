@@ -13,17 +13,20 @@ import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.form.FormToolArguments;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper.CaptureResult;
+import com.ditrix.edt.mcp.server.utils.FormEditorAddress;
 import com.ditrix.edt.mcp.server.utils.FormPageSwitch;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe.NativeRenderMode;
 
 /**
  * Tool to capture a screenshot of a form WYSIWYG editor as PNG.
- * Can automatically open and activate a form by its metadata FQN path.
+ * Can automatically open and activate a form by its metadata FQN.
  */
 public class GetFormScreenshotTool implements IMcpTool
 {
@@ -31,9 +34,6 @@ public class GetFormScreenshotTool implements IMcpTool
 
     /** What this tool returns, named in the wrong-form errors. */
     private static final String PRODUCT = "screenshot"; //$NON-NLS-1$
-
-    /** Input param: form FQN to open and capture. */
-    private static final String KEY_FORM_PATH = "formPath"; //$NON-NLS-1$
 
     /** Input param: form element whose page must be shown before the capture. */
     private static final String KEY_SHOW_ELEMENT = "showElement"; //$NON-NLS-1$
@@ -58,10 +58,8 @@ public class GetFormScreenshotTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .stringProperty("projectName", //$NON-NLS-1$
-                "EDT project name. Required when formPath is specified.") //$NON-NLS-1$
-            .stringProperty(KEY_FORM_PATH,
-                "Form FQN (e.g. 'Catalog.Products.Forms.ItemForm' or 'CommonForm.MyForm'); " + //$NON-NLS-1$
-                "if omitted, captures the active form editor.") //$NON-NLS-1$
+                "EDT project name. Required when fqn is specified.") //$NON-NLS-1$
+            .stringProperty(McpKeys.FQN, FormToolArguments.EDITOR_FORM_FQN)
             .stringProperty(KEY_SHOW_ELEMENT,
                 "Name of a form element (e.g. a page) to bring into view before capture: every " + //$NON-NLS-1$
                 "enclosing Pages group switches to the page holding it.") //$NON-NLS-1$
@@ -80,10 +78,10 @@ public class GetFormScreenshotTool implements IMcpTool
     @Override
     public String getResultFileName(Map<String, String> params)
     {
-        String formPath = params.get(KEY_FORM_PATH);
-        if (formPath != null && !formPath.isEmpty())
+        String fqn = params.get(McpKeys.FQN);
+        if (fqn != null && !fqn.isEmpty())
         {
-            String[] parts = formPath.split("\\."); //$NON-NLS-1$
+            String[] parts = fqn.split("\\."); //$NON-NLS-1$
             if (parts.length > 0)
             {
                 return parts[parts.length - 1] + ".png"; //$NON-NLS-1$
@@ -96,18 +94,28 @@ public class GetFormScreenshotTool implements IMcpTool
     public String execute(Map<String, String> params)
     {
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
-        String formPath = JsonUtils.extractStringArgument(params, KEY_FORM_PATH);
+        String fqn = JsonUtils.extractStringArgument(params, McpKeys.FQN);
         String showElement = JsonUtils.extractStringArgument(params, KEY_SHOW_ELEMENT);
         boolean refresh = JsonUtils.extractBooleanArgument(params, "refresh", false); //$NON-NLS-1$
 
-        if (formPath != null && !formPath.isEmpty()
-            && (projectName == null || projectName.isEmpty()))
+        boolean formRequested = fqn != null && !fqn.isEmpty();
+        if (formRequested && (projectName == null || projectName.isEmpty()))
         {
-            return ToolResult.error("projectName is required when formPath is specified").toJson(); //$NON-NLS-1$
+            return ToolResult.error("projectName is required when fqn is specified").toJson(); //$NON-NLS-1$
+        }
+        String unknown = FormToolArguments.activeEditorRefusal(NAME, getInputSchema(), formRequested, params);
+        if (unknown != null)
+        {
+            return ToolResult.error(unknown).toJson();
+        }
+        FormEditorAddress target = formRequested ? FormEditorAddress.resolve(projectName, fqn, PRODUCT) : null;
+        if (target != null && !target.ok())
+        {
+            return target.errorJson();
         }
 
         AtomicReference<CaptureResult> resultRef = new AtomicReference<>();
-        if (!ReadToolExecution.dispatchRendering(() -> resultRef.set(captureScreenshot(projectName, formPath, showElement, refresh))))
+        if (!ReadToolExecution.dispatchRendering(() -> resultRef.set(captureScreenshot(target, showElement, refresh))))
         {
             return ToolResult.error("Display is not available").toJson(); //$NON-NLS-1$
         }
@@ -124,18 +132,18 @@ public class GetFormScreenshotTool implements IMcpTool
     /**
      * Main capture logic. Runs on the UI thread.
      */
-    private CaptureResult captureScreenshot(String projectName, String formPath, String showElement,
-        boolean refresh)
+    private CaptureResult captureScreenshot(FormEditorAddress requested, String showElement, boolean refresh)
     {
         try
         {
-            boolean formRequested = formPath != null && !formPath.isEmpty();
+            boolean formRequested = requested != null;
+            String requestedFqn = formRequested ? requested.fqn() : null;
 
             // Opens the requested form (or takes the active editor) and runs both identity guards: the
             // image is rendered from the representation's own form model into an offscreen buffer every
             // form shares, so only that model proves whose pixels these are.
             EditorScreenshotHelper.FormEditorTarget editor =
-                EditorScreenshotHelper.resolveFormEditor(projectName, formPath, PRODUCT);
+                EditorScreenshotHelper.resolveFormEditor(requested, PRODUCT);
             if (editor.getError() != null)
             {
                 return CaptureResult.error(ToolResult.error(editor.getError()).toJson());
@@ -181,7 +189,7 @@ public class GetFormScreenshotTool implements IMcpTool
             // render ran during this call; otherwise we fail explicitly below — consistent with the
             // identity-guard philosophy: never a stale/wrong image silently.
             boolean rendered = EditorScreenshotHelper.ensureRenderedFormImage(representation, refresh);
-            CaptureResult renderGate = checkRenderGate(rendered, refresh, formRequested, formPath);
+            CaptureResult renderGate = checkRenderGate(rendered, refresh, formRequested, requestedFqn);
             if (renderGate != null)
             {
                 return renderGate;
@@ -191,7 +199,7 @@ public class GetFormScreenshotTool implements IMcpTool
             {
                 return captureImage(representation, wysiwygViewer, rendered, formRequested);
             }
-            return captureShowingElement(representation, wysiwygViewer, rendered, formPath, showTarget);
+            return captureShowingElement(representation, wysiwygViewer, rendered, requestedFqn, showTarget);
         }
         catch (Exception e)
         {
@@ -226,9 +234,9 @@ public class GetFormScreenshotTool implements IMcpTool
      * editor and later captures would keep the switched page.
      */
     static CaptureResult captureShowingElement(Object representation, Object wysiwygViewer,
-        boolean rendered, String formPath, EditorScreenshotHelper.ShowElementTarget target)
+        boolean rendered, String requestedFqn, EditorScreenshotHelper.ShowElementTarget target)
     {
-        boolean formRequested = formPath != null && !formPath.isEmpty();
+        boolean formRequested = requestedFqn != null && !requestedFqn.isEmpty();
         FormPageSwitch pageSwitch = FormPageSwitch.prepare(representation, target);
         String failure = null;
         String png = null;
@@ -238,7 +246,7 @@ public class GetFormScreenshotTool implements IMcpTool
             failure = pageSwitch.show();
             if (failure == null)
             {
-                failure = EditorScreenshotHelper.representationGuardError(representation, formPath, PRODUCT);
+                failure = EditorScreenshotHelper.representationGuardError(representation, requestedFqn, PRODUCT);
             }
             if (failure == null)
             {
@@ -274,7 +282,7 @@ public class GetFormScreenshotTool implements IMcpTool
      * first, then the requested-form case), or {@code null} when capture may proceed.
      */
     private static CaptureResult checkRenderGate(boolean rendered, boolean refresh, boolean formRequested,
-        String formPath)
+        String requestedFqn)
     {
         if (refresh && !rendered)
         {
@@ -290,7 +298,7 @@ public class GetFormScreenshotTool implements IMcpTool
             // CONTIGUOUS — callers (and the upstream e2e suite) match it as a substring; the
             // wait-budget context is carried around it, not inside it.
             return CaptureResult.error(ToolResult.error(
-                "Could not render the requested form '" + formPath //$NON-NLS-1$
+                "Could not render the requested form '" + requestedFqn //$NON-NLS-1$
                 + "' in time, so no screenshot was taken. Form image data is not available: its " //$NON-NLS-1$
                 + "WYSIWYG representation produced no image within the wait budget. " //$NON-NLS-1$
                 + renderFailureAdvice()).toJson());
@@ -315,7 +323,7 @@ public class GetFormScreenshotTool implements IMcpTool
         ImageData imageData = EditorScreenshotHelper.readFormImageData(representation);
 
         // Fallback: capture control via print (only used for the active-editor case with no
-        // explicit formPath; for a requested form the image above is already the correct one).
+        // explicit fqn; for a requested form the image above is already the correct one).
         if (imageData == null && !formRequested)
         {
             imageData = EditorScreenshotHelper.captureControlImageData(wysiwygViewer);

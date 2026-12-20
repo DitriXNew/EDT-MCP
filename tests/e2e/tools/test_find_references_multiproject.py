@@ -19,6 +19,11 @@ COMMON = "CommonModules/E2E1095Refs/Module.bsl"
 FORM = "Catalogs/Catalog/Forms/ItemForm/Module.bsl"
 EXT_COMMON = "CommonModules/tests_E2E1095Refs/Module.bsl"
 DOCUMENT = "Documents/tests_E2E1095Doc/ObjectModule.bsl"
+# How find_references names each module row: its fqn + moduleType, another project in parentheses.
+COMMON_ROW = "CommonModule.E2E1095Refs Module"
+FORM_ROW = "Catalog.Catalog.Form.ItemForm Module"
+EXT_COMMON_ROW = "CommonModule.tests_E2E1095Refs Module (project " + TESTS_PROJECT + ")"
+DOCUMENT_ROW = "Document.tests_E2E1095Doc ObjectModule"
 REGISTER = "AccumulationRegister.tests_E2E1095Stock"
 REGISTER_RU_NAME = "tests_\u041e\u0441\u0442\u0430\u0442\u043a\u04381095"
 REGISTER_RU = "AccumulationRegister." + REGISTER_RU_NAME
@@ -77,6 +82,7 @@ def _find(project, fqn, expected):
     print("#1095 REPORT %s/%s\n%s" % (project, fqn, result.text), flush=True)
     assert_not_contains(result.text, "**Scan incomplete:**", "a warning cannot replace seeded references")
     assert_not_contains(result.text, "**Search stopped early:**", "the tiny fixture must fit the budget")
+    assert_not_contains(result.text, ".bsl [", "BSL rows name the module address, never a file path")
     for module, lines in expected.items():
         rows = [row for row in result.text.splitlines() if row.startswith("- " + module + " [")]
         assert len(rows) == 1, "expected one exact module row for %s, got %r\n%s" % (module, rows, result.text)
@@ -111,9 +117,9 @@ def test_find_references_multiproject_manager_and_metadata_lines():
         _write(TESTS_PROJECT, EXT_COMMON, ext_source)
         _settle()
         base_before, ext_before = tree_snapshot(), tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
-        register_sites = {COMMON: _lines(common, "QueryPrices"), FORM: _lines(form, "QueryPrices")}
-        catalog_sites = {COMMON: _lines(common, ".Catalog."), FORM: _lines(form, ".Catalog."),
-                         TESTS_PROJECT + "/" + EXT_COMMON: {2}}
+        register_sites = {COMMON_ROW: _lines(common, "QueryPrices"), FORM_ROW: _lines(form, "QueryPrices")}
+        catalog_sites = {COMMON_ROW: _lines(common, ".Catalog."), FORM_ROW: _lines(form, ".Catalog."),
+                         EXT_COMMON_ROW: {2}}
         # First scans precede any BSL/model reads; later bilingual scans also provide warm controls.
         _find(PROJECT, "InformationRegister.QueryPrices", register_sites)
         _find(PROJECT, "Catalog.Catalog", catalog_sites)
@@ -157,8 +163,8 @@ def test_find_references_multiproject_extension_register_records_lines():
         _write(TESTS_PROJECT, DOCUMENT, source)
         _settle()
         before = tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
-        _find(TESTS_PROJECT, REGISTER, {DOCUMENT: {2, 3}})
-        _find(TESTS_PROJECT, REGISTER_RU, {DOCUMENT: {4, 5}})
+        _find(TESTS_PROJECT, REGISTER, {DOCUMENT_ROW: {2, 3}})
+        _find(TESTS_PROJECT, REGISTER_RU, {DOCUMENT_ROW: {4, 5}})
         _readback(TESTS_PROJECT, DOCUMENT, source)
         details = call("get_metadata_details", {
             "projectName": TESTS_PROJECT, "objectFqns": ["Document.tests_E2E1095Doc"], "full": True,

@@ -316,13 +316,13 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 
 ### get_form_layout_snapshot
 - **Type:** read (opens form WYSIWYG) · **Runnable on IRP:** form‑level only (needs render config)
-- **Cases:** `{projectName:"IRP", formPath:"Catalog.Agreements.Forms.ItemForm", mode:"compact"}`; `mode:"full"`; active‑form (no formPath).
+- **Cases:** `{projectName:"IRP", fqn:"Catalog.Agreements.Form.ItemForm", mode:"compact"}`; `mode:"full"`; active‑form (no fqn).
 - **Assert:** `success:true`, `formSize` populated. **Per‑element bounds (`elements`, `elementCount`) are only populated in non‑native render mode** — in the default native render they're empty with a "not fully rendered" warning. Not a bug (form‑render flag dependency).
 - **Validated 2026‑06‑01:** PARTIAL — formSize 978×731, elementCount 0 (native render; warning present). Needs render config for element bounds.
 
 ### get_form_screenshot
 - **Type:** read (opens form WYSIWYG) · **Runnable on IRP:** needs JVM flag
-- **Cases:** `{projectName:"IRP", formPath:"Catalog.Agreements.Forms.ItemForm", refresh:true}` → PNG.
+- **Cases:** `{projectName:"IRP", fqn:"Catalog.Agreements.Form.ItemForm", refresh:true}` → PNG.
 - **Assert:** PNG with real content **only if EDT launched with `-DnativeFormBufferedLayoutRender=true`** in `1cedt.ini -vmargs`; otherwise a blank/gray rectangle. Not a code bug (offscreen buffer not constructed). The test EDT (`D:\Soft` copy) had the flag added; re‑test after restart.
 - **Validated 2026‑06‑01:** blank PNG (flag was absent). Flag added to test EDT; re‑validate after next restart.
 

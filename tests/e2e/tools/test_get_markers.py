@@ -4,13 +4,14 @@ e2e tests for get_markers (kind: read).
 Consolidation of the former get_bookmarks + get_tasks tools. Scans Eclipse
 workspace markers and renders them as a MARKDOWN report: a "## Markers" header, a
 "**Found:** N markers" banner, then either "*No markers found.*" or a table of
-Kind | Type | Priority | Message | Path | Line. ResponseType is the default
+Kind | Type | Priority | Message | Project | fqn | moduleType | Line. ResponseType is the default
 MARKDOWN, so the happy payload is in r.text (NOT r.structured); a
 ToolResult.error payload is diverted to a structured JSON error (isError:true).
 
 Params (ALL optional — GetMarkersTool.getInputSchema):
   - projectName : restrict to one project (else all open projects)
-  - filePath    : case-insensitive substring match on the resource path
+  - objects     : case-insensitive substrings of the marker's object or module
+  - objectFqns  : exact addresses resolved against the model (exclusive with objects)
   - markerKind  : enum {bookmark, task}; omit to list BOTH families
   - priority    : enum {high, normal, low}; sub-filters TASK markers only and may
                   NOT be combined with markerKind=bookmark (a bookmark has no
@@ -20,7 +21,7 @@ Params (ALL optional — GetMarkersTool.getInputSchema):
 Deterministic vs non-deterministic state:
   - The committed TestConfiguration fixture has NO human-placed bookmarks
     (bookmarks are workspace markers set in the IDE, not files in the tree), so
-    markerKind=bookmark and an unmatchable filePath are DETERMINISTIC empty
+    markerKind=bookmark and an unmatchable objects entry are DETERMINISTIC empty
     states ("**Found:** 0 markers" + "*No markers found.*") — strong mutation
     signals: a tool that ignored the filter would surface non-zero rows.
   - Task markers (TODO/FIXME) are produced by EDT's live Xtext indexing at
@@ -84,7 +85,7 @@ def test_markerkind_bookmark_yields_empty_report():
                     "empty fixture must report exactly zero bookmark markers")
     assert_contains(r.text, "*No markers found.*",
                     "empty result must render the explicit no-markers notice")
-    assert_not_contains(r.text, "| Kind | Type | Priority | Message | Path | Line |",
+    assert_not_contains(r.text, "| Kind | Type | Priority | Message | Project | fqn | moduleType | Line |",
                         "empty result must NOT render the marker table header")
     assert_no_diff("a read tool must not touch the project on disk")
 
@@ -102,17 +103,44 @@ def test_markerkind_task_returns_well_formed_report():
 
 
 @e2e_test(tool="get_markers", kind="read")
-def test_nonmatching_filepath_yields_empty_report():
-    # A filePath substring that cannot match any resource path is a VALID call (not
+def test_nonmatching_objects_yields_empty_report():
+    # An objects fragment that cannot match any object or module is a VALID call (not
     # an error) and must return the empty report. Discriminating mutation signal: a
-    # tool that IGNORED filePath would surface whatever real rows exist and report a
+    # tool that IGNORED objects would surface whatever real rows exist and report a
     # non-zero count, failing the "0 markers" / "No markers found" assertion.
-    r = call("get_markers", {"filePath": "zzz_no_such_path_substring_e2e"})
-    assert_ok(r, "get_markers non-matching filePath")
+    r = call("get_markers", {"objects": ["zzz_no_such_object_fragment_e2e"]})
+    assert_ok(r, "get_markers non-matching objects")
     assert_contains(r.text, "**Found:** 0 markers",
-                    "an unmatchable filePath must filter every marker out")
+                    "an unmatchable objects entry must filter every marker out")
     assert_contains(r.text, "No markers found",
                     "the empty-state banner must be emitted when nothing matches")
+    assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="get_markers", kind="read")
+def test_unknown_exact_address_is_refused_by_name():
+    # objectFqns resolves every address against the model: one that names nothing is refused
+    # naming it, never answered as a clean scope.
+    e = assert_error(call("get_markers", {"projectName": PROJECT,
+                                          "objectFqns": ["CommonModule.NoSuchModule_e2e_xyz"]}),
+                     "get_markers with an unknown exact address")
+    assert_error_quality(e, names=["CommonModule.NoSuchModule_e2e_xyz"], suggests=["get_metadata_objects"],
+                         ctx="unknown objectFqns entry")
+    assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="get_markers", kind="read")
+def test_objects_and_object_fqns_are_exclusive():
+    e = assert_error(call("get_markers", {"objects": ["Calc"], "objectFqns": ["CommonModule.Calc"]}),
+                     "get_markers with both filters")
+    assert_error_quality(e, names=["objects", "objectFqns"], suggests=["not both"], ctx="both filters")
+
+
+@e2e_test(tool="get_markers", kind="read")
+def test_the_old_file_path_parameter_is_ignored_and_named():
+    r = call("get_markers", {"filePath": "zzz_no_such_path_substring_e2e"})
+    assert_ok(r, "the retired filePath parameter")
+    assert_contains(r.text, "Ignored argument 'filePath'", "the ignored parameter is named")
     assert_no_diff("a read tool must not touch the project on disk")
 
 

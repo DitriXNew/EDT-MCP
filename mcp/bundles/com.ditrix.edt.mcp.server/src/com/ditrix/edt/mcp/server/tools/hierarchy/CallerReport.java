@@ -9,7 +9,7 @@ package com.ditrix.edt.mcp.server.tools.hierarchy;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IFile;
 
 import com._1c.g5.v8.dt.bsl.model.Module;
 
@@ -17,9 +17,13 @@ import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.CallerNode;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerLocations.CallerInfo;
 import com.ditrix.edt.mcp.server.tools.hierarchy.HierarchyRequest.RequestArgs;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
+import com.ditrix.edt.mcp.server.utils.BslModuleAddress;
+import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 
 /** Renders direct and transitive caller diagnostics and results. */
@@ -77,10 +81,11 @@ public final class CallerReport
      * The missing-method refusal of the hierarchy tools: on a project that declares a base configuration, it adds
      * that the module there is a copy holding only the extension's own methods, and where to ask instead.
      */
-    static String missingMethod(Module module, IProject project, String modulePath, String methodName)
+    static String missingMethod(Module module, IFile moduleFile, String methodName)
     {
-        String refusal = BslMethodRecovery.missingMethodForAnalysis(module, project, modulePath, methodName);
-        String base = ExtensionOriginUtils.declaredBaseProjectName(project);
+        String refusal = BslMethodRecovery.missingMethodForAnalysis(module, moduleFile, moduleLabel(moduleFile),
+            methodName);
+        String base = ExtensionOriginUtils.declaredBaseProjectName(moduleFile.getProject());
         return base == null ? refusal : refusal + "\n" + baseModuleHint(base, methodName) + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -95,10 +100,43 @@ public final class CallerReport
     /** The name a string call uses: {@code Module.Method} for a common module, else a placeholder. */
     private static String stringCallName(String modulePath, String methodName)
     {
-        String[] segments = modulePath == null ? new String[0] : modulePath.split("/"); //$NON-NLS-1$
-        String module = segments.length == 3 && "CommonModules".equals(segments[0]) //$NON-NLS-1$
-            ? segments[1] : "Module"; //$NON-NLS-1$
+        BslModuleAddress address = BslModuleAddress.ofPath(modulePath);
+        List<String> owner = address == null ? List.of() : address.ownerSegments();
+        String module = owner.size() == 2
+            && MetadataTypeUtils.MetadataTypeInfo.COMMON_MODULE.getEnglishSingular().equals(owner.get(0))
+            ? owner.get(1) : BslModuleAddress.Kind.MODULE.token();
         return module + "." + methodName; //$NON-NLS-1$
+    }
+
+    /**
+     * How an answer names a module: its {@code fqn} + {@code moduleType} pair.
+     *
+     * @param sourcePath the module's path relative to the project's {@code src} folder
+     * @return the module's answer
+     */
+    public static ModuleAddressAnswer moduleAnswer(String sourcePath)
+    {
+        return ModuleAddressAnswer.ofPath(BslModuleUtils.SOURCE_FOLDER + '/' + sourcePath);
+    }
+
+    /**
+     * @param moduleFile a module file
+     * @return its label, e.g. {@code CommonModule.Calc Module}
+     */
+    static String moduleLabel(IFile moduleFile)
+    {
+        return ModuleAddressAnswer.ofFile(moduleFile).label();
+    }
+
+    /** The {@code fqn} and {@code moduleType} cells of a caller row, escaped; {@code - | -} when unknown. */
+    private static String moduleCells(String sourcePath)
+    {
+        if (sourcePath == null)
+        {
+            return "- | -"; //$NON-NLS-1$
+        }
+        String[] cells = moduleAnswer(sourcePath).markdownCells();
+        return MarkdownUtils.escapeForTable(cells[0]) + " | " + MarkdownUtils.escapeForTable(cells[1]); //$NON-NLS-1$
     }
 
     /**
@@ -123,7 +161,7 @@ public final class CallerReport
         List<CallGraphTraversal.Node> nodes = result.getNodes();
 
         StringBuilder sb = new StringBuilder();
-        sb.append("## Call Hierarchy (transitive): ").append(modulePath) //$NON-NLS-1$
+        sb.append("## Call Hierarchy (transitive): ").append(moduleAnswer(modulePath).label()) //$NON-NLS-1$
             .append(" :: ").append(methodName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append("**Direction:** Callers (who calls this method), transitive\n"); //$NON-NLS-1$
         sb.append("**Depth:** ").append(request.depth); //$NON-NLS-1$
@@ -149,8 +187,8 @@ public final class CallerReport
             return sb.toString();
         }
 
-        sb.append("| # | Level | Module | Method | Line | Via # | Flags |\n"); //$NON-NLS-1$
-        sb.append("|---|-------|--------|--------|------|-------|-------|\n"); //$NON-NLS-1$
+        sb.append("| # | Level | fqn | moduleType | Method | Line | Via # | Flags |\n"); //$NON-NLS-1$
+        sb.append("|---|-------|-----|------------|--------|------|-------|-------|\n"); //$NON-NLS-1$
         return appendTransitiveCallers(nodes, sb);
     }
 
@@ -181,8 +219,7 @@ public final class CallerReport
             CallerNode payload = (CallerNode)node.getPayload();
             sb.append("| ").append(node.getIndex() + 1); //$NON-NLS-1$
             sb.append(" | ").append(node.getLevel()); //$NON-NLS-1$
-            sb.append(" | ").append(MarkdownUtils.escapeForTable( //$NON-NLS-1$
-                payload.modulePath != null ? payload.modulePath : "-")); //$NON-NLS-1$
+            sb.append(" | ").append(moduleCells(payload.modulePath)); //$NON-NLS-1$
             sb.append(" | ").append(MarkdownUtils.escapeForTable( //$NON-NLS-1$
                 payload.methodName != null ? payload.methodName : "(module level)")); //$NON-NLS-1$
             sb.append(" | ").append(payload.line > 0 ? String.valueOf(payload.line) : "-"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -315,7 +352,7 @@ public final class CallerReport
                                         boolean stoppedAtLimit)
     {
         StringBuilder sb = new StringBuilder();
-        sb.append("## Call Hierarchy: ").append(modulePath).append(" :: ").append(methodName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        sb.append("## Call Hierarchy: ").append(moduleAnswer(modulePath).label()).append(" :: ").append(methodName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         sb.append("**Direction:** Callers (who calls this method)\n"); //$NON-NLS-1$
         sb.append("**Total references found:** "); //$NON-NLS-1$
         if (stoppedAtLimit)
@@ -343,15 +380,14 @@ public final class CallerReport
             return sb.toString();
         }
 
-        sb.append("| # | Module | Method | Line | Call Code |\n"); //$NON-NLS-1$
-        sb.append("|---|--------|--------|------|-----------|\n"); //$NON-NLS-1$
+        sb.append("| # | fqn | moduleType | Method | Line | Call Code |\n"); //$NON-NLS-1$
+        sb.append("|---|-----|------------|--------|------|-----------|\n"); //$NON-NLS-1$
 
         int idx = 1;
         for (CallerInfo caller : callers)
         {
             sb.append("| ").append(idx++); //$NON-NLS-1$
-            sb.append(" | ").append(MarkdownUtils.escapeForTable( //$NON-NLS-1$
-                caller.modulePath != null ? caller.modulePath : "-")); //$NON-NLS-1$
+            sb.append(" | ").append(moduleCells(caller.modulePath)); //$NON-NLS-1$
             sb.append(" | ").append(MarkdownUtils.escapeForTable( //$NON-NLS-1$
                 caller.callerMethodName != null ? caller.callerMethodName : "-")); //$NON-NLS-1$
             sb.append(" | ").append(caller.line > 0 ? String.valueOf(caller.line) : "-"); //$NON-NLS-1$ //$NON-NLS-2$

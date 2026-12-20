@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 
@@ -126,14 +127,14 @@ public final class OutgoingCalls
      * smallest start line across those sites.
      *
      * @param projectName the EDT project
-     * @param modulePath the source-relative module path
+     * @param moduleFile the resolved module file
      * @param methodName the scoping method name, or {@code null}/blank for the whole module
      * @param extApiPrefix the literal external-API qualifier prefix (case-insensitive)
      * @param limit the maximum number of distinct rows to render
      * @return the rendered Markdown, or a {@link ToolResult#error} JSON string on failure
      */
     static String findOutgoing(java.util.function.BiFunction<IProject, String, Module> moduleLoader,
-        String projectName, String modulePath, String methodName,
+        String projectName, IFile moduleFile, String methodName,
         String extApiPrefix, int limit)
     {
         ProjectContext ctx = ProjectContext.of(projectName);
@@ -143,10 +144,10 @@ public final class OutgoingCalls
         }
         IProject project = ctx.project();
 
-        Module module = moduleLoader.apply(project, modulePath);
+        Module module = moduleLoader.apply(project, CallHierarchyService.sourcePathOf(moduleFile));
         if (module == null)
         {
-            return CandidateModules.moduleLoadFailure(modulePath);
+            return CandidateModules.moduleLoadFailure(moduleFile);
         }
 
         boolean scoped = methodName != null && !methodName.trim().isEmpty();
@@ -156,7 +157,7 @@ public final class OutgoingCalls
             Method method = BslMethodDescription.findMethod(module, methodName);
             if (method == null)
             {
-                return ToolResult.error(CallerReport.missingMethod(module, project, modulePath, methodName)).toJson();
+                return ToolResult.error(CallerReport.missingMethod(module, moduleFile, methodName)).toJson();
             }
             scope = method;
         }
@@ -165,9 +166,10 @@ public final class OutgoingCalls
             scope = module;
         }
 
-        Map<String, OutgoingTarget> targets = aggregateOutgoing(scope, extApiPrefix, modulePath, projectName);
+        String moduleLabel = CallerReport.moduleLabel(moduleFile);
+        Map<String, OutgoingTarget> targets = aggregateOutgoing(scope, extApiPrefix, moduleLabel, projectName);
 
-        return formatOutgoingOutput(modulePath, scoped ? methodName : null,
+        return formatOutgoingOutput(moduleLabel, scoped ? methodName : null,
             new ArrayList<>(targets.values()), limit);
     }
 
@@ -180,12 +182,12 @@ public final class OutgoingCalls
      *
      * @param scope the AST root to walk (a single method or the whole module)
      * @param extApiPrefix the literal external-API qualifier prefix (case-insensitive)
-     * @param modulePath the module path, used only for the failure log message
+     * @param moduleLabel the module's address, used only for the failure log message
      * @param projectName the project whose restart evidence protects the partial-result catch
      * @return the first-seen-ordered map of aggregated targets (possibly empty, never {@code null})
      */
     private static Map<String, OutgoingTarget> aggregateOutgoing(EObject scope, String extApiPrefix,
-        String modulePath, String projectName)
+        String moduleLabel, String projectName)
     {
         // First-seen-ordered aggregation keyed by qualifier + "." + method.
         Map<String, OutgoingTarget> targets = new LinkedHashMap<>();
@@ -205,7 +207,7 @@ public final class OutgoingCalls
             CandidateModules.rethrowIfContextRestart(e, projectName);
             // Per-file parse failure must never abort the aggregation; log and continue with what
             // was collected so far (mirrors the candidate-scan resilience of findCallers).
-            Log.warning("Failed to walk module for outgoing calls " + modulePath //$NON-NLS-1$
+            Log.warning("Failed to walk module for outgoing calls " + moduleLabel //$NON-NLS-1$
                 + ": " + e.getMessage()); //$NON-NLS-1$
         }
         return targets;
@@ -262,20 +264,20 @@ public final class OutgoingCalls
      * clamped to {@code limit}; the total-distinct count and truncation notice are computed against
      * the full set before clamping.
      *
-     * @param modulePath the analyzed module path
+     * @param moduleLabel the analyzed module's address
      * @param methodName the scoping method name, or {@code null} for a module-wide scope
      * @param targets the aggregated distinct targets in first-seen order
      * @param limit the maximum number of rows to render
      * @return the rendered Markdown
      */
-    private static String formatOutgoingOutput(String modulePath, String methodName,
+    private static String formatOutgoingOutput(String moduleLabel, String methodName,
         List<OutgoingTarget> targets, int limit)
     {
         int totalDistinct = targets.size();
         int shown = Math.min(totalDistinct, limit);
 
         StringBuilder sb = new StringBuilder();
-        sb.append("## Outgoing Calls: ").append(modulePath); //$NON-NLS-1$
+        sb.append("## Outgoing Calls: ").append(moduleLabel); //$NON-NLS-1$
         if (methodName != null && !methodName.isEmpty())
         {
             sb.append(" :: ").append(methodName); //$NON-NLS-1$

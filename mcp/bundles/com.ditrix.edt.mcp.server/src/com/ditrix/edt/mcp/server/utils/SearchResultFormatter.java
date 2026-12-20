@@ -9,38 +9,38 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.function.UnaryOperator;
 
 import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 
 /**
  * Renders a {@link ResourceTextSearch} result as Markdown in the four output modes the full-text
  * search tools share: {@code full} (matches with context, capped), {@code lines} (one
- * {@code path:line: text} row per match, capped like {@code full}, no context), {@code count}
+ * {@code <name>:line: text} row per match, capped like {@code full}, no context), {@code count}
  * (exact totals only) and {@code files} (a page of matched files with their exact counts).
  * <p>
- * {@link #forCode()} uses a {@code bsl} code fence, no per-file address, and the plain
- * no-match sentinel. A tool may add:
- * <ul>
- * <li>a per-file <b>address</b> (e.g. the DCS template FQN a {@code .dcs} file belongs to),
- * printed under the file heading in {@code full} mode, after the path in {@code lines} mode and
- * as an extra column in {@code files} mode; a file without one prints none;</li>
- * <li>a <b>fail-closed empty result</b>: when nothing matched but the scan was incomplete, the
- * {@code "No matches found."} sentinel is replaced by a line that says the scan is incomplete,
- * so an absence is never claimed on files that were never read.</li>
- * </ul>
- * Every rendering, {@code search_in_code} included, adds a warning line when the {@code fileMask}
- * rejected every file ({@link ResourceTextSearch#fileMaskMatchedNoFile()}): then nothing was
- * searched, and a bare zero would read as "the text is absent".
+ * Every file is named by its {@link SearchHit} - a module by its ({@code fqn}, {@code moduleType})
+ * pair, a template by its FQN - never by a path, so a hit pastes into the next tool's address.
+ * {@link #forCode()} uses a {@code bsl} code fence, the pair as two {@code files} columns and the
+ * plain no-match sentinel. {@link #forTemplates(String)} names each file by one {@code fqn} column
+ * and has a <b>fail-closed empty result</b>: when nothing matched but the scan was incomplete, the
+ * {@code "No matches found."} sentinel is replaced by a line that says the scan is incomplete, so
+ * an absence is never claimed on files that were never read.
+ * <p>
+ * Every rendering adds a warning line when the scope rejected every file
+ * ({@link ResourceTextSearch#scopeMatchedNoFile()}): then nothing was searched, and a bare zero
+ * would read as "the text is absent".
  */
 public final class SearchResultFormatter
 {
     private static final String MATCHES = "Matching lines"; //$NON-NLS-1$
 
+    /** The source kind of a text-template hit. */
+    private static final String TEXT_TEMPLATE = "text template"; //$NON-NLS-1$
+
     /** Output mode: matches with context. */
     public static final String MODE_FULL = "full"; //$NON-NLS-1$
 
-    /** Output mode: one {@code path:line: text} row per match in a single fence, no context. */
+    /** Output mode: one {@code <name>:line: text} row per match in a single fence, no context. */
     public static final String MODE_LINES = "lines"; //$NON-NLS-1$
 
     /** Output mode: totals only. */
@@ -65,43 +65,45 @@ public final class SearchResultFormatter
     private static final int FILES_PAGE_BUDGET = OutputSizeGuard.MAX_CONTENT_CHARS - 1_000;
     private static final int MAX_FILES_TITLE_QUERY_CHARS = 1_000;
 
-    private final String fenceLanguage;
-    private final String addressLabel;
-    private final UnaryOperator<String> addressOf;
-    private final boolean failClosedWhenIncomplete;
+    /** The filters a caller narrows a search_in_code call with. */
+    private static final String CODE_FILTERS = "'objects', 'objectFqns', 'moduleTypes' or 'metadataType'"; //$NON-NLS-1$
 
-    private SearchResultFormatter(String fenceLanguage, String addressLabel,
-        UnaryOperator<String> addressOf, boolean failClosedWhenIncomplete)
+    /** The filters a caller narrows a template search with. */
+    private static final String TEMPLATE_FILTERS = "'objects' or 'objectFqns'"; //$NON-NLS-1$
+
+    /** Names the readers of a text-template hit, which read_module_source cannot open. */
+    private static final String TEMPLATE_READER_NOTE = "\nRead a text template hit with get_metadata_details " //$NON-NLS-1$
+        + "(objectFqns: [<its fqn>]); edit it with template_content.\n"; //$NON-NLS-1$
+
+    private final String fenceLanguage;
+    private final boolean modules;
+
+    private SearchResultFormatter(String fenceLanguage, boolean modules)
     {
         this.fenceLanguage = fenceLanguage;
-        this.addressLabel = addressLabel;
-        this.addressOf = addressOf;
-        this.failClosedWhenIncomplete = failClosedWhenIncomplete;
+        this.modules = modules;
     }
 
     /**
-     * The {@code search_in_code} rendering: {@code bsl} fences, no per-file address, and the plain
-     * sentinel whatever the completeness.
+     * The {@code search_in_code} rendering: {@code bsl} fences, the module pair as two {@code files}
+     * columns, and the plain sentinel whatever the completeness (text templates fail closed).
      *
      * @return the formatter
      */
     public static SearchResultFormatter forCode()
     {
-        return new SearchResultFormatter("bsl", null, null, false); //$NON-NLS-1$
+        return new SearchResultFormatter("bsl", true); //$NON-NLS-1$
     }
 
     /**
-     * A rendering with a per-file address and a fail-closed empty result.
+     * The rendering of a search over template bodies: one {@code fqn} column and a fail-closed empty result.
      *
      * @param fenceLanguage the code-fence language of the context blocks (e.g. {@code xml})
-     * @param addressLabel the label of the per-file address (e.g. {@code Template})
-     * @param addressOf maps a display path to its address, or to {@code null} when it has none
      * @return the formatter
      */
-    public static SearchResultFormatter withAddress(String fenceLanguage, String addressLabel,
-        UnaryOperator<String> addressOf)
+    public static SearchResultFormatter forTemplates(String fenceLanguage)
     {
-        return new SearchResultFormatter(fenceLanguage, addressLabel, addressOf, true);
+        return new SearchResultFormatter(fenceLanguage, false);
     }
 
     /**
@@ -119,7 +121,7 @@ public final class SearchResultFormatter
     {
         // Keep template-limit warnings visible even when the literal itself exceeds the output cap.
         String titleQuery = search.getTextTemplates() == null ? query : filesTitleQuery(query);
-        String filters = addressOf == null ? "'fileMask' or 'metadataType'" : "'fileMask'"; //$NON-NLS-1$ //$NON-NLS-2$
+        String filters = filters();
         String text;
         String advice;
         if (MODE_FILES.equals(outputMode))
@@ -139,9 +141,24 @@ public final class SearchResultFormatter
             advice = "use 'outputMode=count' for totals, 'outputMode=files' for file pages, " //$NON-NLS-1$
                 + "a smaller 'limit', or narrow the search with " + filters + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
+        if (modules && !MODE_COUNT.equals(outputMode) && hasTemplateHit(search))
+        {
+            text += TEMPLATE_READER_NOTE;
+        }
         // File pages already fit at row boundaries. This also handles unusual inputs such as a huge
         // rejected mask echoed by a warning, and keeps truncation advice specific to this mode.
         return OutputSizeGuard.cap(text, OutputSizeGuard.MAX_CONTENT_CHARS, advice);
+    }
+
+    private static boolean hasTemplateHit(ResourceTextSearch search)
+    {
+        return search.getTextTemplates() != null
+            && search.getMatchCountByFile().keySet().stream().anyMatch(path -> SearchHit.ofPath(path).isTemplate());
+    }
+
+    private String filters()
+    {
+        return modules ? CODE_FILTERS : TEMPLATE_FILTERS;
     }
 
     private String formatCount(String query, ResourceTextSearch search)
@@ -151,7 +168,7 @@ public final class SearchResultFormatter
         sb.append("**Total matching lines:** ").append(search.getTotalMatches()); //$NON-NLS-1$
         sb.append(" in **").append(search.getTotalMatchedFiles()).append("** files\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        appendFileMaskWarning(sb, search, "\n"); //$NON-NLS-1$
+        appendScopeWarning(sb, search, "\n"); //$NON-NLS-1$
         appendOutsideProjectWarning(sb, search, "\n"); //$NON-NLS-1$
         if (search.getSkippedFiles() > 0)
         {
@@ -175,7 +192,7 @@ public final class SearchResultFormatter
         int noticeStart = sb.length();
         sb.append("\n\n"); //$NON-NLS-1$
 
-        appendFileMaskWarning(sb, search, "\n\n"); //$NON-NLS-1$
+        appendScopeWarning(sb, search, "\n\n"); //$NON-NLS-1$
         appendOutsideProjectWarning(sb, search, "\n\n"); //$NON-NLS-1$
         if (search.getSkippedFiles() > 0)
         {
@@ -199,20 +216,21 @@ public final class SearchResultFormatter
                 .append("). Use a smaller offset.\n").toString(); //$NON-NLS-1$
         }
 
-        if (addressOf == null)
+        if (modules)
         {
+            String[] pair = SearchHit.headers();
             sb.append(search.getTextTemplates() == null
-                ? MarkdownUtils.tableHeader("File", MATCHES) //$NON-NLS-1$
-                : MarkdownUtils.tableHeader("File", MATCHES, "Source")); //$NON-NLS-1$ //$NON-NLS-2$
+                ? MarkdownUtils.tableHeader(pair[0], pair[1], MATCHES)
+                : MarkdownUtils.tableHeader(pair[0], pair[1], MATCHES, "Source")); //$NON-NLS-1$
         }
         else
         {
-            sb.append(MarkdownUtils.tableHeader("File", addressLabel, MATCHES)); //$NON-NLS-1$
+            sb.append(MarkdownUtils.tableHeader(SearchHit.headers()[0], MATCHES));
         }
 
         int shown = 0;
         int index = 0;
-        // A resource walk need not produce the same order across calls. Page by display path.
+        // A resource walk need not produce the same order across calls. Page by project-relative path.
         for (Map.Entry<String, Integer> entry : new TreeMap<>(search.getMatchCountByFile()).entrySet())
         {
             if (index++ >= offset)
@@ -232,8 +250,8 @@ public final class SearchResultFormatter
         }
         if (shown == 0)
         {
-            return sb.append("\nA file row exceeds the output budget. Narrow the search with 'fileMask'.\n") //$NON-NLS-1$
-                .toString();
+            return sb.append("\nA file row exceeds the output budget. Narrow the search with ").append(filters()) //$NON-NLS-1$
+                .append(".\n").toString(); //$NON-NLS-1$
         }
 
         sb.insert(noticeStart, Pagination.pageNotice(offset, shown, totalFiles));
@@ -257,18 +275,18 @@ public final class SearchResultFormatter
     private String fileRow(Map.Entry<String, Integer> entry, ResourceTextSearch search)
     {
         String count = String.valueOf(entry.getValue());
-        if (addressOf == null)
+        SearchHit hit = SearchHit.ofPath(entry.getKey());
+        if (!modules)
         {
-            String path = entry.getKey();
-            if (search.getTextTemplates() != null)
-            {
-                return MarkdownUtils.tableRow(path, count,
-                    TextTemplateSearch.isTemplate(path) ? "text template" : "BSL module"); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            return MarkdownUtils.tableRow(path, count);
+            return MarkdownUtils.tableRow(hit.label(), count);
         }
-        String address = addressOf.apply(entry.getKey());
-        return MarkdownUtils.tableRow(entry.getKey(), address == null ? "-" : address, count); //$NON-NLS-1$
+        String[] cells = hit.cells();
+        if (search.getTextTemplates() != null)
+        {
+            return MarkdownUtils.tableRow(cells[0], cells[1], count,
+                hit.isTemplate() ? TEXT_TEMPLATE : "BSL module"); //$NON-NLS-1$
+        }
+        return MarkdownUtils.tableRow(cells[0], cells[1], count);
     }
 
     private String formatFull(String query, ResourceTextSearch search)
@@ -285,13 +303,7 @@ public final class SearchResultFormatter
 
         for (Map.Entry<String, List<ResourceTextSearch.Match>> entry : search.getMatchesByFile().entrySet())
         {
-            sb.append("### ").append(entry.getKey()).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-            String address = addressOf == null ? null : addressOf.apply(entry.getKey());
-            if (address != null)
-            {
-                sb.append("**").append(addressLabel).append(":** ") //$NON-NLS-1$ //$NON-NLS-2$
-                    .append(MarkdownUtils.inlineCode(address)).append("\n\n"); //$NON-NLS-1$
-            }
+            sb.append("### ").append(SearchHit.ofPath(entry.getKey()).label()).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
             for (ResourceTextSearch.Match match : entry.getValue())
             {
@@ -319,7 +331,7 @@ public final class SearchResultFormatter
 
     /**
      * The compact rendering: the {@code full} totals and warnings, then ONE fence holding a
-     * {@code <path>[ [<label>: <address>]]:<line>: <matched line>} row per detailed match. The line
+     * {@code <name>:<line>: <matched line>} row per detailed match ({@link SearchHit#label()}). The line
      * is the file's own text ({@link ResourceTextSearch.Match#getLineText()}), never cut back out
      * of the numbered context; the context window is not printed. The fence is the {@code text}
      * language and is lengthened past the longest backtick run of the rows, so no source line can
@@ -340,15 +352,13 @@ public final class SearchResultFormatter
         StringBuilder rows = new StringBuilder();
         for (Map.Entry<String, List<ResourceTextSearch.Match>> entry : search.getMatchesByFile().entrySet())
         {
-            String address = addressOf == null ? null : addressOf.apply(entry.getKey());
-            String location = address == null ? entry.getKey()
-                : entry.getKey() + " [" + addressLabel + ": " + address + "]"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String location = SearchHit.ofPath(entry.getKey()).label();
             for (ResourceTextSearch.Match match : entry.getValue())
             {
                 rows.append(location).append(':').append(match.getLineNumber());
                 if (match.getColumn() > 0)
                 {
-                    rows.append(':').append(match.getColumn()).append(" [text template]"); //$NON-NLS-1$
+                    rows.append(':').append(match.getColumn()).append(" [").append(TEXT_TEMPLATE).append(']'); //$NON-NLS-1$
                 }
                 rows.append(": ").append(match.getLineText()).append('\n'); //$NON-NLS-1$
             }
@@ -362,7 +372,7 @@ public final class SearchResultFormatter
      * The totals line, its truncation notice, the warnings and the blank line that {@code full}
      * and {@code lines} share.
      */
-    private static void appendDetailTotals(StringBuilder sb, ResourceTextSearch search)
+    private void appendDetailTotals(StringBuilder sb, ResourceTextSearch search)
     {
         int totalMatches = search.getTotalMatches();
         sb.append("**Total:** ").append(totalMatches); //$NON-NLS-1$
@@ -370,7 +380,7 @@ public final class SearchResultFormatter
         sb.append(Pagination.truncationNotice(search.getShownMatches(), totalMatches));
         sb.append("\n"); //$NON-NLS-1$
 
-        appendFileMaskWarning(sb, search, "\n"); //$NON-NLS-1$
+        appendScopeWarning(sb, search, "\n"); //$NON-NLS-1$
         appendOutsideProjectWarning(sb, search, "\n"); //$NON-NLS-1$
         if (search.getSkippedFiles() > 0)
         {
@@ -384,11 +394,7 @@ public final class SearchResultFormatter
         sb.append("\n"); //$NON-NLS-1$
     }
 
-    /**
-     * The warning that the {@code fileMask} rejected every file, so nothing was searched; names one
-     * real path so the caller sees the shape the mask is matched against. Nothing when the mask
-     * selected a file or none was given.
-     */
+    /** The warning that linked entries were not entered, naming the first few by their project-relative names. */
     private static void appendOutsideProjectWarning(StringBuilder sb, ResourceTextSearch search, String terminator)
     {
         if (search.getOutsideProjectEntries() > 0)
@@ -401,7 +407,7 @@ public final class SearchResultFormatter
         }
     }
 
-    /** The named src-relative paths, then how many more were counted but not named. */
+    /** The named entries, then how many more were counted but not named. */
     static String namedWithRest(List<String> named, int total)
     {
         StringBuilder sb = new StringBuilder();
@@ -416,7 +422,11 @@ public final class SearchResultFormatter
         return sb.toString();
     }
 
-    private static void appendFileMaskWarning(StringBuilder sb, ResourceTextSearch search, String terminator)
+    /**
+     * The text-template incompleteness warning, and the warning that the scope rejected every file, so
+     * nothing was searched; that one names the first file met so the caller sees how files are named.
+     */
+    private void appendScopeWarning(StringBuilder sb, ResourceTextSearch search, String terminator)
     {
         TextTemplateSearch templates = search.getTextTemplates();
         if (templates != null && !search.isComplete())
@@ -432,18 +442,18 @@ public final class SearchResultFormatter
             {
                 sb.append("The search was interrupted. "); //$NON-NLS-1$
             }
-            sb.append("Counts cover only files read; narrow fileMask/metadataType ") //$NON-NLS-1$
-                .append("or use read_module_source.") //$NON-NLS-1$
+            sb.append("Counts cover only files read; narrow ").append(filters()) //$NON-NLS-1$
+                .append(", or read a text template with get_metadata_details.") //$NON-NLS-1$
                 .append(terminator);
         }
-        if (!search.fileMaskMatchedNoFile())
+        if (!search.scopeMatchedNoFile())
         {
             return;
         }
-        sb.append(WARNING_PREFIX).append("fileMask ").append(MarkdownUtils.inlineCode(search.getFileMask())) //$NON-NLS-1$
-            .append(" matched none of the ").append(search.getFilesOfExtension()) //$NON-NLS-1$
-            .append(" file paths, so nothing was searched (paths look like ") //$NON-NLS-1$
-            .append(MarkdownUtils.inlineCode(search.getFirstPathOfExtension())).append(')').append(terminator);
+        sb.append(WARNING_PREFIX).append("the scope (").append(filters()) //$NON-NLS-1$
+            .append(") selected none of the ").append(search.getFilesOfExtension()) //$NON-NLS-1$
+            .append(" files, so nothing was searched (files are named like ") //$NON-NLS-1$
+            .append(MarkdownUtils.inlineCode(search.getFirstLabelOfExtension())).append(')').append(terminator);
     }
 
     /**
@@ -452,7 +462,7 @@ public final class SearchResultFormatter
      */
     private String emptyResult(ResourceTextSearch search)
     {
-        if ((!failClosedWhenIncomplete && search.getTextTemplates() == null) || search.isComplete())
+        if ((modules && search.getTextTemplates() == null) || search.isComplete())
         {
             return NO_MATCHES;
         }

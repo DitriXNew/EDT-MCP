@@ -48,15 +48,23 @@ public class ResourceTextSearchTest
         fixture.close();
     }
 
-    private ResourceTextSearch scan(Pattern pattern, String extension, String fileMask, String folderPrefix,
+    private ResourceTextSearch scan(Pattern pattern, String extension, String objects, String folderPrefix,
         int limit, int contextLines, boolean details, ResourceTextSearch.LineReader reader) throws CoreException
     {
+        SearchScope scope = scope(objects);
         ResourceTextSearch search = reader == null
-            ? new ResourceTextSearch(pattern, extension, fileMask, folderPrefix, limit, contextLines, details)
-            : new ResourceTextSearch(pattern, extension, fileMask, folderPrefix, limit, contextLines, details,
+            ? new ResourceTextSearch(pattern, extension, scope, folderPrefix, limit, contextLines, details)
+            : new ResourceTextSearch(pattern, extension, scope, folderPrefix, limit, contextLines, details,
                 reader);
         search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
         return search;
+    }
+
+    /** The loose {@code objects} scope of one entry, or no scope for {@code null}. */
+    private static SearchScope scope(String objects)
+    {
+        return objects == null ? null
+            : SearchScope.of(ObjectScopeFilter.variants(List.of(objects), false), false, java.util.Set.of());
     }
 
     private static Pattern literal(String text, boolean caseSensitive)
@@ -75,7 +83,7 @@ public class ResourceTextSearchTest
         ResourceTextSearch search = scan(literal("needle", false), ".dcs", null, null, 100, 0, true, null); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("only the two .dcs files - not the .bsl module and not the .dcss settings", //$NON-NLS-1$
-            Arrays.asList("CommonTemplates/Analytics/Template.dcs", "Reports/Stock/Templates/Main/Template.dcs"), //$NON-NLS-1$ //$NON-NLS-2$
+            Arrays.asList("src/CommonTemplates/Analytics/Template.dcs", "src/Reports/Stock/Templates/Main/Template.dcs"), //$NON-NLS-1$ //$NON-NLS-2$
             List.copyOf(search.getMatchCountByFile().keySet()));
         assertEquals(3, search.getTotalMatches());
         assertTrue(search.isComplete());
@@ -86,21 +94,22 @@ public class ResourceTextSearchTest
     {
         ResourceTextSearch search = scan(literal("needle", false), ".bsl", null, null, 100, 0, true, null); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertEquals(Arrays.asList("CommonModules/Alpha/Module.bsl"), //$NON-NLS-1$
+        assertEquals(Arrays.asList("src/CommonModules/Alpha/Module.bsl"), //$NON-NLS-1$
             List.copyOf(search.getMatchCountByFile().keySet()));
         assertEquals(1, search.getTotalMatches());
     }
 
     @Test
-    public void testDisplayPathsAndTheFileMaskDropTheSrcPrefix() throws CoreException
+    public void testKeysAreProjectRelativeAndTheScopeMatchesTheTemplateFqn() throws CoreException
     {
-        ResourceTextSearch masked = scan(literal("needle", false), ".dcs", "reports/STOCK", null, 100, 0, true, null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals("the mask is a case-insensitive substring of the path without src/", //$NON-NLS-1$
-            Arrays.asList("Reports/Stock/Templates/Main/Template.dcs"), //$NON-NLS-1$
+        ResourceTextSearch masked = scan(literal("needle", false), ".dcs", "report.STOCK", null, 100, 0, true, null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("the scope is a case-insensitive substring of the template FQN", //$NON-NLS-1$
+            Arrays.asList("src/Reports/Stock/Templates/Main/Template.dcs"), //$NON-NLS-1$
             List.copyOf(masked.getMatchCountByFile().keySet()));
 
-        ResourceTextSearch withSrc = scan(literal("needle", false), ".dcs", "src/Reports", null, 100, 0, true, null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals("the mask never sees the src/ prefix", 0, withSrc.getTotalMatchedFiles()); //$NON-NLS-1$
+        ResourceTextSearch byPath = scan(literal("needle", false), ".dcs", "Reports/Stock", null, 100, 0, true, null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("the scope never sees a path", 0, byPath.getTotalMatchedFiles()); //$NON-NLS-1$
+        assertTrue(byPath.scopeMatchedNoFile());
     }
 
     @Test
@@ -109,7 +118,7 @@ public class ResourceTextSearchTest
         ResourceTextSearch search = scan(literal("needle", false), ".dcs", null, "CommonTemplates/", 100, 0, true, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             null);
 
-        assertEquals(Arrays.asList("CommonTemplates/Analytics/Template.dcs"), //$NON-NLS-1$
+        assertEquals(Arrays.asList("src/CommonTemplates/Analytics/Template.dcs"), //$NON-NLS-1$
             List.copyOf(search.getMatchCountByFile().keySet()));
     }
 
@@ -135,7 +144,7 @@ public class ResourceTextSearchTest
         ResourceTextSearch search = scan(literal("needle", true), ".dcs", "CommonTemplates", null, 100, 0, true, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             null);
 
-        assertEquals(Integer.valueOf(2), search.getMatchCountByFile().get("CommonTemplates/Analytics/Template.dcs")); //$NON-NLS-1$
+        assertEquals(Integer.valueOf(2), search.getMatchCountByFile().get("src/CommonTemplates/Analytics/Template.dcs")); //$NON-NLS-1$
     }
 
     @Test
@@ -143,7 +152,7 @@ public class ResourceTextSearchTest
     {
         ResourceTextSearch search = scan(literal("e", false), ".bsl", null, null, 100, 5, true, null); //$NON-NLS-1$ //$NON-NLS-2$
 
-        List<ResourceTextSearch.Match> matches = search.getMatchesByFile().get("CommonModules/Alpha/Module.bsl"); //$NON-NLS-1$
+        List<ResourceTextSearch.Match> matches = search.getMatchesByFile().get("src/CommonModules/Alpha/Module.bsl"); //$NON-NLS-1$
         assertEquals("line 1 'first' has no 'e'; lines 2 and 3 do", 2, matches.size()); //$NON-NLS-1$
         List<String> window = Arrays.asList("1: first", "2: NEEDLE in bsl", "3: the end"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals(2, matches.get(0).getLineNumber());
@@ -161,7 +170,7 @@ public class ResourceTextSearchTest
         fixture.file("src/CommonModules/Gamma/Module.bsl", "a\n\t7: x: NEEDLE ok \nb\n"); //$NON-NLS-1$ //$NON-NLS-2$
         ResourceTextSearch search = scan(literal("needle", false), ".bsl", "Gamma", null, 100, 1, true, null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        ResourceTextSearch.Match match = search.getMatchesByFile().get("CommonModules/Gamma/Module.bsl").get(0); //$NON-NLS-1$
+        ResourceTextSearch.Match match = search.getMatchesByFile().get("src/CommonModules/Gamma/Module.bsl").get(0); //$NON-NLS-1$
         assertEquals(2, match.getLineNumber());
         assertEquals("\t7: x: NEEDLE ok ", match.getLineText()); //$NON-NLS-1$
         assertEquals(Arrays.asList("1: a", "2: \t7: x: NEEDLE ok ", "3: b"), match.getContextLines()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -170,11 +179,11 @@ public class ResourceTextSearchTest
     @Test
     public void testTheMatchedLineTextIsTheSourceLineNotTheMatchingTransform() throws CoreException
     {
-        ResourceTextSearch search = new ResourceTextSearch(literal("SELECT NEEDLE", false), ".dcs", "Stock", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        ResourceTextSearch search = new ResourceTextSearch(literal("SELECT NEEDLE", false), ".dcs", scope("Stock"), null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             100, 0, true, BslModuleText::readFileLines, line -> line.replace("<query>", "")); //$NON-NLS-1$ //$NON-NLS-2$
         search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
 
-        ResourceTextSearch.Match match = search.getMatchesByFile().get("Reports/Stock/Templates/Main/Template.dcs").get(0); //$NON-NLS-1$
+        ResourceTextSearch.Match match = search.getMatchesByFile().get("src/Reports/Stock/Templates/Main/Template.dcs").get(0); //$NON-NLS-1$
         assertEquals("<query>SELECT NEEDLE</query>", match.getLineText()); //$NON-NLS-1$
     }
 
@@ -188,8 +197,8 @@ public class ResourceTextSearchTest
         assertEquals(1, search.getShownMatches());
         int detailed = search.getMatchesByFile().values().stream().mapToInt(List::size).sum();
         assertEquals(1, detailed);
-        assertEquals(Integer.valueOf(1), search.getMatchCountByFile().get("Reports/Stock/Templates/Main/Template.dcs")); //$NON-NLS-1$
-        assertEquals(Integer.valueOf(2), search.getMatchCountByFile().get("CommonTemplates/Analytics/Template.dcs")); //$NON-NLS-1$
+        assertEquals(Integer.valueOf(1), search.getMatchCountByFile().get("src/Reports/Stock/Templates/Main/Template.dcs")); //$NON-NLS-1$
+        assertEquals(Integer.valueOf(2), search.getMatchCountByFile().get("src/CommonTemplates/Analytics/Template.dcs")); //$NON-NLS-1$
     }
 
     @Test
@@ -220,7 +229,7 @@ public class ResourceTextSearchTest
         assertFalse(search.wasInterrupted());
         Map<String, Integer> counts = search.getMatchCountByFile();
         assertEquals("the other file is still scanned", //$NON-NLS-1$
-            Arrays.asList("Reports/Stock/Templates/Main/Template.dcs"), List.copyOf(counts.keySet())); //$NON-NLS-1$
+            Arrays.asList("src/Reports/Stock/Templates/Main/Template.dcs"), List.copyOf(counts.keySet())); //$NON-NLS-1$
     }
 
     @Test
@@ -253,7 +262,7 @@ public class ResourceTextSearchTest
     }
 
     @Test
-    public void testFileMaskIgnoresCaseIndependentlyOfTheDefaultLocale() throws CoreException
+    public void testTheScopeIgnoresCaseIndependentlyOfTheDefaultLocale() throws CoreException
     {
         // Turkish lower-cases 'I' to a dotless i: a default-locale comparison would drop this file.
         fixture.file("src/InformationRegisters/Prices/Templates/Main/Template.dcs", "needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -261,7 +270,7 @@ public class ResourceTextSearchTest
         java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR")); //$NON-NLS-1$
         try
         {
-            ResourceTextSearch search = scan(literal("needle", false), ".dcs", "informationregisters", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            ResourceTextSearch search = scan(literal("needle", false), ".dcs", "informationregister.prices", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 100, 0, true, null);
             assertEquals(1, search.getTotalMatchedFiles());
         }
@@ -296,7 +305,7 @@ public class ResourceTextSearchTest
         search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
 
         assertEquals(2, search.getTotalMatches());
-        assertEquals(Arrays.asList("CommonModules/Alpha/Module.bsl", "CommonModules/Beta/Module.bsl"), //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(Arrays.asList("src/CommonModules/Alpha/Module.bsl", "src/CommonModules/Beta/Module.bsl"), //$NON-NLS-1$ //$NON-NLS-2$
             List.copyOf(search.getMatchCountByFile().keySet()));
         assertTrue(search.isComplete());
     }

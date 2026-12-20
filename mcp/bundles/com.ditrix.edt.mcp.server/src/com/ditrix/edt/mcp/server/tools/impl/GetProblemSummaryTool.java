@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -34,13 +35,15 @@ import com.e1c.g5.v8.dt.check.qfix.IFixRepository;
 import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
-import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.ConfigurationRoot;
+import com.ditrix.edt.mcp.server.tools.problems.ProblemModules;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.Pagination;
@@ -49,7 +52,7 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 
 /**
  * Tool to get problem summary (counts by project and severity), optionally narrowed by severity,
- * check id and module paths, or aggregated into one table of groups (by check, module or object).
+ * check id and modules, or aggregated into one table of groups (by check, module or object).
  * Uses EDT IMarkerManager for accessing configuration problems.
  *
  * <p>Two paths, chosen by {@link #hasAggregationArguments(Map)}. Without any of the aggregation
@@ -75,7 +78,6 @@ public class GetProblemSummaryTool implements IMcpTool
     private static final String PARAM_TOP = "top"; //$NON-NLS-1$
     private static final String PARAM_SEVERITY = "severity"; //$NON-NLS-1$
     private static final String PARAM_CHECK_ID = "checkId"; //$NON-NLS-1$
-    private static final String PARAM_MODULE_PATHS = "modulePaths"; //$NON-NLS-1$
 
     /** The key of a group whose key is absent: no BSL module (module grouping), no check id, no location. */
     static final String NO_KEY = "-"; //$NON-NLS-1$
@@ -89,14 +91,9 @@ public class GetProblemSummaryTool implements IMcpTool
     /** What one aggregated table groups by. */
     enum GroupBy
     {
-        CHECK("check"), MODULE("module"), OBJECT("object"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        CHECK, MODULE, OBJECT;
 
-        final String wire;
-
-        GroupBy(String wire)
-        {
-            this.wire = wire;
-        }
+        final String wire = name().toLowerCase(Locale.ROOT);
 
         /** The value for a wire string (case-insensitive), or {@code null} when it names none. */
         static GroupBy of(String value)
@@ -137,7 +134,7 @@ public class GetProblemSummaryTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        JsonSchemaBuilder schema = JsonSchemaBuilder.object()
             .stringProperty("projectName", "Name of the project (optional, all projects if not specified)") //$NON-NLS-1$ //$NON-NLS-2$
             .enumProperty(PARAM_GROUP_BY, "Aggregate into one table of groups by this key (optional)", //$NON-NLS-1$
                 GroupBy.CHECK.wire, GroupBy.MODULE.wire, GroupBy.OBJECT.wire)
@@ -145,9 +142,8 @@ public class GetProblemSummaryTool implements IMcpTool
             .enumProperty(PARAM_SEVERITY, "Count only this exact severity (optional); NONE is the level of a marker " //$NON-NLS-1$
                 + "EDT stores without a severity, not 'all levels'", //$NON-NLS-1$
                 ProblemFields.SEVERITY_VALUES.toArray(new String[0]))
-            .stringProperty(PARAM_CHECK_ID, "Count only checks whose symbolic id or short UID contains this (optional)") //$NON-NLS-1$
-            .stringArrayProperty(PARAM_MODULE_PATHS, "Count only these module paths (optional)") //$NON-NLS-1$
-            .build();
+            .stringProperty(PARAM_CHECK_ID, "Count only checks whose symbolic id or short UID contains this (optional)"); //$NON-NLS-1$
+        return ModuleAddressSchema.addModuleList(schema, false).build();
     }
 
     @Override
@@ -158,20 +154,12 @@ public class GetProblemSummaryTool implements IMcpTool
         String topValue = trimmedOrNull(JsonUtils.extractStringArgument(params, PARAM_TOP));
         String severity = trimmedOrNull(JsonUtils.extractStringArgument(params, PARAM_SEVERITY));
         String checkId = trimmedOrNull(JsonUtils.extractStringArgument(params, PARAM_CHECK_ID));
-        List<String> modulePaths = modulePathsOf(params);
 
         // Reject an out-of-set severity instead of silently widening the filter to "all".
         if (severity != null && !ProblemFields.SEVERITY_VALUES.contains(severity.toUpperCase(Locale.ROOT)))
         {
             return ToolResult.error("Invalid severity: '" + severity + "'. Must be one of: " //$NON-NLS-1$ //$NON-NLS-2$
                 + String.join(", ", ProblemFields.SEVERITY_VALUES)).toJson(); //$NON-NLS-1$
-        }
-        // A non-blank entry that normalises to nothing would silently widen the scope to every module.
-        String unusablePaths = MarkerRows.unusableModulePathsError(
-            JsonArrayArguments.extractArrayArgument(params, PARAM_MODULE_PATHS));
-        if (unusablePaths != null)
-        {
-            return ToolResult.error(unusablePaths).toJson();
         }
         GroupBy groupBy = groupByValue != null ? GroupBy.of(groupByValue) : null;
         if (groupByValue != null && groupBy == null)
@@ -190,12 +178,12 @@ public class GetProblemSummaryTool implements IMcpTool
             return getProblemSummary(projectName);
         }
         int top = Pagination.clampLimit(JsonUtils.extractIntArgument(params, PARAM_TOP, DEFAULT_TOP), MAX_TOP);
-        return getAggregatedSummary(projectName, groupBy, top, severity, checkId, modulePaths);
+        return getAggregatedSummary(params, projectName, groupBy, top, severity, checkId);
     }
 
     /**
      * Whether the call uses any argument beyond {@code projectName}. Without one the legacy report is
-     * returned byte for byte; blank values and an empty {@code modulePaths} count as absent.
+     * returned byte for byte; blank values and an empty {@code modules} count as absent.
      */
     static boolean hasAggregationArguments(Map<String, String> params)
     {
@@ -203,26 +191,7 @@ public class GetProblemSummaryTool implements IMcpTool
             || trimmedOrNull(JsonUtils.extractStringArgument(params, PARAM_TOP)) != null
             || trimmedOrNull(JsonUtils.extractStringArgument(params, PARAM_SEVERITY)) != null
             || trimmedOrNull(JsonUtils.extractStringArgument(params, PARAM_CHECK_ID)) != null
-            || !modulePathsOf(params).isEmpty();
-    }
-
-    /** The normalised, non-blank {@code modulePaths} of a call, in request order (never {@code null}). */
-    private static List<String> modulePathsOf(Map<String, String> params)
-    {
-        List<String> paths = new ArrayList<>();
-        List<String> raw = JsonArrayArguments.extractArrayArgument(params, PARAM_MODULE_PATHS);
-        if (raw != null)
-        {
-            for (String entry : raw)
-            {
-                String normalized = MarkerRows.normalizeModulePath(entry);
-                if (normalized != null)
-                {
-                    paths.add(normalized);
-                }
-            }
-        }
-        return paths;
+            || ProblemModules.isNamed(params);
     }
 
     private static String trimmedOrNull(String value)
@@ -231,11 +200,11 @@ public class GetProblemSummaryTool implements IMcpTool
     }
 
     /**
-     * The aggregating path: narrows by severity / check id / module paths and renders either the
+     * The aggregating path: narrows by severity / check id / modules and renders either the
      * legacy totals tables over the narrowed rows ({@code groupBy == null}) or one table of groups.
      */
-    private static String getAggregatedSummary(String projectName, GroupBy groupBy, int top, String severity,
-        String checkId, List<String> modulePaths)
+    private static String getAggregatedSummary(Map<String, String> params, String projectName, GroupBy groupBy,
+        int top, String severity, String checkId)
     {
         try
         {
@@ -259,18 +228,24 @@ public class GetProblemSummaryTool implements IMcpTool
                 }
                 project = ctx.project();
             }
+            ProblemModules.Outcome named = ProblemModules.read(params, projectName);
+            if (named.errorJson() != null)
+            {
+                return named.errorJson();
+            }
+            ProblemModules modules = named.modules();
 
             MarkerSeverity severityFilter = severity != null
                 ? MarkerSeverity.valueOf(severity.toUpperCase(Locale.ROOT)) : null;
-            Set<String> moduleIds = MarkerRows.moduleObjectIds(project, modulePaths);
+            Set<String> moduleIds = modules.objectIds();
             Map<IProject, List<Marker>> markersByProject =
                 MarkerRows.groupMarkersByProject(markerManager, projectName, project, severityFilter, moduleIds);
             List<SummaryRow> rows = collectRows(markersByProject,
                 EdtAccess.projects().getBmModelManager(), severityFilter, checkId,
-                MarkerRows.modulePathKeys(modulePaths), EdtAccess.validation().getCheckRepository(),
+                MarkerRows.modulePathKeys(modules.paths()), EdtAccess.validation().getCheckRepository(),
                 EdtAccess.validation().getFixRepository(), groupBy == GroupBy.OBJECT);
 
-            String filters = filterLine(projectName, severity, checkId, modulePaths);
+            String filters = filterLine(projectName, severity, checkId, modules.labels());
             StringBuilder md = new StringBuilder(groupBy == null ? renderTotals(rows, filters)
                 : renderGroups(rows, groupBy, top, filters));
             if (severityFilter != null && rows.isEmpty())
@@ -280,15 +255,11 @@ public class GetProblemSummaryTool implements IMcpTool
                 List<SummaryRow> unfiltered = collectRows(MarkerRows.otherSeveritiesScope(markerManager, projectName,
                     project, severityFilter, markersByProject, moduleIds), EdtAccess.projects().getBmModelManager(),
                     null, checkId,
-                    MarkerRows.modulePathKeys(modulePaths), EdtAccess.validation().getCheckRepository(),
+                    MarkerRows.modulePathKeys(modules.paths()), EdtAccess.validation().getCheckRepository(),
                     null, false);
                 MarkerRows.appendOtherSeveritiesNote(md, severityFilter, severityCounts(unfiltered, severityFilter));
             }
-            if (project != null)
-            {
-                MarkerRows.appendModulePathsNotFoundWarning(md, projectName,
-                    MarkerRows.missingModulePaths(project, modulePaths));
-            }
+            modules.appendWithoutFileNote(md);
             return md.toString();
         }
         catch (Exception e)
@@ -403,7 +374,7 @@ public class GetProblemSummaryTool implements IMcpTool
      * The one line that echoes the active filters ({@code Project: P · Severity filter: MAJOR · ...}),
      * or an empty string when there is none.
      */
-    static String filterLine(String projectName, String severity, String checkId, List<String> modulePaths)
+    static String filterLine(String projectName, String severity, String checkId, List<String> moduleLabels)
     {
         List<String> parts = new ArrayList<>();
         if (projectName != null && !projectName.isEmpty())
@@ -418,9 +389,9 @@ public class GetProblemSummaryTool implements IMcpTool
         {
             parts.add("checkId filter: " + checkId); //$NON-NLS-1$
         }
-        if (modulePaths != null && !modulePaths.isEmpty())
+        if (moduleLabels != null && !moduleLabels.isEmpty())
         {
-            parts.add("Module paths filter: " + Pagination.boundedListing(modulePaths, 5)); //$NON-NLS-1$
+            parts.add("modules filter: " + Pagination.boundedListing(moduleLabels, 5)); //$NON-NLS-1$
         }
         return String.join(FILTER_SEPARATOR, parts);
     }
@@ -453,15 +424,18 @@ public class GetProblemSummaryTool implements IMcpTool
     private static final class Group
     {
         final String key;
+        /** The group's key cells: one, or the module pair. */
+        final String[] keyCells;
         int count;
         MarkerSeverity severity;
         boolean fixRegistered;
         final Set<String> modules = new HashSet<>();
         final Map<String, Integer> checks = new HashMap<>();
 
-        Group(String key)
+        Group(String key, String[] keyCells)
         {
             this.key = key;
+            this.keyCells = keyCells;
         }
     }
 
@@ -482,7 +456,7 @@ public class GetProblemSummaryTool implements IMcpTool
         Map<String, Group> groups = new LinkedHashMap<>();
         for (SummaryRow row : rows)
         {
-            Group group = groups.computeIfAbsent(groupKey(row, groupBy), Group::new);
+            Group group = groups.computeIfAbsent(groupKey(row, groupBy), key -> new Group(key, keyCells(row, groupBy, key)));
             group.count++;
             MarkerSeverity severity = row.severity != null ? row.severity : MarkerSeverity.NONE;
             group.severity = group.severity == null ? severity : MarkerSeverity.moreSevere(group.severity, severity);
@@ -518,7 +492,9 @@ public class GetProblemSummaryTool implements IMcpTool
         }
         else
         {
-            md.append(MarkdownUtils.tableHeader(groupBy == GroupBy.MODULE ? "Module path" : "Object", "Count", "Checks")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            md.append(groupBy == GroupBy.MODULE
+                ? MarkdownUtils.tableHeader(McpKeys.FQN, McpKeys.MODULE_TYPE, "Count", "Checks") //$NON-NLS-1$ //$NON-NLS-2$
+                : MarkdownUtils.tableHeader("Object", "Count", "Checks")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         for (Group group : sorted.subList(0, shown))
         {
@@ -527,7 +503,7 @@ public class GetProblemSummaryTool implements IMcpTool
             md.append(groupBy == GroupBy.CHECK
                 ? MarkdownUtils.tableRow("`" + group.key + "`", group.severity.name(), count, //$NON-NLS-1$ //$NON-NLS-2$
                     fixRegistered, String.valueOf(group.modules.size()))
-                : MarkdownUtils.tableRow(group.key, count, checksCell(group)));
+                : MarkdownUtils.tableRow(groupCells(group, count, checksCell(group))));
         }
         int foldedGroups = sorted.size() - shown;
         if (foldedGroups > 0)
@@ -540,9 +516,30 @@ public class GetProblemSummaryTool implements IMcpTool
             String label = "*(" + foldedGroups + " other groups)*"; //$NON-NLS-1$ //$NON-NLS-2$
             md.append(groupBy == GroupBy.CHECK
                 ? MarkdownUtils.tableRow(label, "", String.valueOf(foldedCount), "", "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                : MarkdownUtils.tableRow(label, String.valueOf(foldedCount), "")); //$NON-NLS-1$
+                : MarkdownUtils.tableRow(groupBy == GroupBy.MODULE
+                    ? new String[] { label, "", String.valueOf(foldedCount), "" } //$NON-NLS-1$ //$NON-NLS-2$
+                    : new String[] { label, String.valueOf(foldedCount), "" })); //$NON-NLS-1$
         }
         return md.toString();
+    }
+
+    /** The key cells of a row's group: the module pair (file + outsideMetadata outside the tree), else the key. */
+    private static String[] keyCells(SummaryRow row, GroupBy groupBy, String key)
+    {
+        if (groupBy != GroupBy.MODULE)
+        {
+            return new String[] { key };
+        }
+        return NO_KEY.equals(key) ? new String[] { NO_KEY, "" } : row.addressCells(); //$NON-NLS-1$
+    }
+
+    /** A group's cells: its key cells, then {@code tail}. */
+    private static String[] groupCells(Group group, String... tail)
+    {
+        String[] cells = new String[group.keyCells.length + tail.length];
+        System.arraycopy(group.keyCells, 0, cells, 0, group.keyCells.length);
+        System.arraycopy(tail, 0, cells, group.keyCells.length, tail.length);
+        return cells;
     }
 
     /** The check ids of a group, count descending then id ascending, bounded at {@link #CHECKS_PER_GROUP}. */
@@ -567,7 +564,7 @@ public class GetProblemSummaryTool implements IMcpTool
             case CHECK:
                 return checkKey(row);
             case MODULE:
-                return row.modulePath != null && !row.modulePath.isEmpty() ? row.modulePath : NO_KEY;
+                return Objects.requireNonNullElse(row.addressLabel(), NO_KEY);
             default:
                 return objectKey(row);
         }

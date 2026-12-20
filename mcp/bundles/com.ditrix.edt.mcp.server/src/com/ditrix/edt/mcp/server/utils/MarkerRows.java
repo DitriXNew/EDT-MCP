@@ -19,7 +19,6 @@ import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
-import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.common.util.URI;
 
@@ -29,10 +28,12 @@ import com._1c.g5.v8.dt.validation.marker.Marker;
 import com._1c.g5.v8.dt.validation.marker.MarkerFilter;
 import com._1c.g5.v8.dt.validation.marker.MarkerIndex;
 import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
+import com._1c.g5.v8.dt.validation.marker.PlainEObjectMarker;
 import com._1c.g5.v8.dt.validation.marker.StandardExtraInfo;
 import com.e1c.g5.v8.dt.check.qfix.IFixRepository;
 import com.e1c.g5.v8.dt.check.settings.CheckUid;
 import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 
 /**
  * Builds report rows from EDT validation markers: the symbolic check id, the quick-fix flag, the
@@ -66,8 +67,16 @@ public final class MarkerRows
         public String objectPresentation;
         /** Whether documentation exists for this check. */
         public boolean hasDocumentation;
-        /** Source-folder-relative BSL module path, or {@code null}. */
-        public String modulePath;
+        /** Source-folder-relative BSL module path, or {@code null}; internal, never on the wire. */
+        public transient String modulePath; // NOSONAR transient is how Gson leaves a field out; never Java-serialized
+        /** The module's owner FQN, or {@code null} for a marker that is not in a module of the metadata tree. */
+        public String fqn;
+        /** The module kind of {@link #fqn}, or {@code null}. */
+        public String moduleType;
+        /** The project-relative file name of a resource outside the metadata tree, or {@code null}. */
+        public String file;
+        /** {@code true} for a resource outside the metadata tree; {@code null} otherwise. */
+        public Boolean outsideMetadata;
         /** 1-based line inside the module, or {@code null}. */
         public Integer line;
         /** Stored 0-based UTF-16 text offset, or {@code null}; never inferred from the line. */
@@ -76,6 +85,32 @@ public final class MarkerRows
         public Integer length;
         /** Whether this check has an EDT auto-fix (apply via apply_quick_fix). */
         public boolean hasQuickFix;
+
+        /**
+         * The two cells under {@link ModuleAddressAnswer#markdownHeaders()}: the module's pair, the file name and
+         * {@code outsideMetadata}, or two empty cells for a marker of a metadata object.
+         *
+         * @return the cells, raw
+         */
+        public String[] addressCells()
+        {
+            if (fqn != null)
+            {
+                return new String[] { fqn, moduleType == null ? "" : moduleType }; //$NON-NLS-1$
+            }
+            return Boolean.TRUE.equals(outsideMetadata) ? new String[] { file, McpKeys.OUTSIDE_METADATA }
+                : new String[] { "", "" }; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        /** @return the module or file in one line ({@code Catalog.Goods ObjectModule}), or {@code null} for an object */
+        public String addressLabel()
+        {
+            if (fqn != null)
+            {
+                return moduleType == null ? fqn : fqn + ' ' + moduleType;
+            }
+            return Boolean.TRUE.equals(outsideMetadata) ? file + " (" + McpKeys.OUTSIDE_METADATA + ')' : null; //$NON-NLS-1$
+        }
     }
 
     /**
@@ -88,7 +123,7 @@ public final class MarkerRows
      * second {@link ICheckRepository#getUidForShortUid} call. The filter order
      * (severity -> checkId -> objects) is preserved so the {@code unresolvedFilteredOut} counter
      * keeps the same semantics. {@code exactScope} selects segment-boundary vs substring matching -
-     * see {@link #excludedByObjectsFilter(Set, boolean, String, int[], boolean)}.</p>
+     * see {@link ObjectScopeFilter#excludes}.</p>
      *
      * @param <R> the row type
      * @param newRow creates the row to fill
@@ -104,7 +139,7 @@ public final class MarkerRows
 
     /**
      * As {@link #buildIfMatches(Marker, MarkerSeverity, String, Set, ICheckRepository, IFixRepository, int[],
-     * int[], boolean, Supplier)}, plus the {@code modulePaths} filter: with non-empty
+     * int[], boolean, Supplier)}, plus the module filter: with non-empty
      * {@code modulePathKeys} (see {@link #modulePathKeys(Collection)}) only a marker whose BSL module
      * path is one of them is kept, and a marker without a module is excluded. The module path is a map
      * read on the marker, so the filter runs BEFORE the object presentation is resolved - an excluded
@@ -356,7 +391,7 @@ public final class MarkerRows
             return null;
         }
 
-        // modulePaths filter: a map read on the marker, decided before any repository or model read.
+        // Module filter: a map read on the marker, decided before any repository or model read.
         if (modulePathKeys != null && !modulePathKeys.isEmpty()
             && !moduleLocationMatches(marker, modulePathKeys))
         {
@@ -392,62 +427,12 @@ public final class MarkerRows
         }
 
         // Objects filter (FQN matching against the resolved object presentation)
-        if (excludedByObjectsFilter(objects != null ? objects : Collections.<String> emptySet(),
-            match.presentationResolved, match.objectPresentation, unresolvedFilteredOut, exactScope))
+        if (ObjectScopeFilter.excludes(objects, match.presentationResolved, match.objectPresentation,
+            unresolvedFilteredOut, exactScope))
         {
             return null;
         }
         return match;
-    }
-
-    /**
-     * Decides whether the marker is excluded by an explicit objects filter, matching the resolved
-     * object presentation against the FQN variants. Returns {@code false} when no objects filter
-     * is active. As a side effect, increments {@code unresolvedFilteredOut} for a marker whose
-     * presentation could not be resolved while a filter is active (the marker is excluded but
-     * counted separately so the caller can warn about it).
-     * <p>
-     * When {@code exactScope} is {@code false} (the default get_project_errors behavior) a variant
-     * matches by SUBSTRING ({@code contains}) - loose on purpose, so a caller filtering by
-     * {@code Catalog.Order} also sees markers on its members. When {@code true} a variant matches
-     * only at a SEGMENT BOUNDARY: the presentation must EQUAL the variant or start with
-     * {@code variant + "."} (the object itself or a member strictly under it) - so
-     * {@code XDTOPackage.P} no longer matches {@code XDTOPackage.P2}'s markers. Used by
-     * validate_xdto_package, which needs exact per-package scoping (a substring match across
-     * prefix-sharing package names is a false failure).
-     */
-    public static boolean excludedByObjectsFilter(Set<String> objects, boolean presentationResolved,
-        String objectPresentation, int[] unresolvedFilteredOut, boolean exactScope)
-    {
-        if (objects.isEmpty())
-        {
-            return false;
-        }
-        if (!presentationResolved)
-        {
-            // Cannot resolve the location, so we cannot decide membership for an
-            // explicit object filter. The marker is excluded from the result; count it
-            // separately so the caller is warned that it was filtered out, not shown.
-            unresolvedFilteredOut[0]++;
-            return true;
-        }
-        if (objectPresentation.isEmpty())
-        {
-            return true;
-        }
-
-        String presentationLower = objectPresentation.toLowerCase(Locale.ROOT);
-        for (String fqnVariant : objects)
-        {
-            boolean matches = exactScope
-                ? presentationLower.equals(fqnVariant) || presentationLower.startsWith(fqnVariant + ".") //$NON-NLS-1$
-                : presentationLower.contains(fqnVariant);
-            if (matches)
-            {
-                return false;
-            }
-        }
-        return true;
     }
 
     /**
@@ -507,16 +492,18 @@ public final class MarkerRows
      * Coordinates are independent optional values; no source read, normalization or bounds
      * correction is performed. Missing, malformed or negative values remain {@code null}.</p>
      *
-     * <p>The module path is only set when the URI genuinely resolves to a {@code .bsl} module
-     * under the source folder, so it matches the {@code modulePath} shape accepted by
-     * {@code read_module_source} / {@code set_breakpoint}. The line is only set when the path
-     * is set, so a caller never gets a line without a module to apply it to.</p>
+     * <p>The module is only set when the URI genuinely resolves to a {@code .bsl} file under the source
+     * folder; it is named by its ({@code fqn}, {@code moduleType}) pair read off the path by spelling alone, or
+     * by its file name with {@code outsideMetadata} when no pair addresses it. The line is only set with the
+     * module, so a caller never gets a line without a module to apply it to. A marker raised on a file outside
+     * the metadata tree is named by that file.</p>
      */
     public static void populateModuleLocation(Marker marker, Row error)
     {
         IExtraInfoMap extraInfo = marker.getExtraInfo();
         if (extraInfo == null)
         {
+            nameOutsideResource(marker, error);
             return;
         }
 
@@ -527,16 +514,146 @@ public final class MarkerRows
         String modulePath = resolveBslModulePath(uriToProblem);
         if (modulePath == null)
         {
-            // No BSL module location: leave both null rather than inventing a path.
+            // No BSL module location: an object's marker, or a resource outside the metadata tree.
+            nameOutsideResource(marker, error);
             return;
         }
         error.modulePath = modulePath;
+        nameModule(BslModuleUtils.SOURCE_FOLDER + '/' + modulePath, error);
 
         Integer line = extraInfo.get(StandardExtraInfo.TEXT_LINE);
         if (line != null && line.intValue() >= 1)
         {
             error.line = line;
         }
+    }
+
+    /** Names a module file by its pair, or by its file name when no pair addresses it (a base form's module). */
+    private static void nameModule(String projectRelativePath, Row row)
+    {
+        ModuleAddressAnswer answer = ModuleAddressAnswer.ofPath(projectRelativePath);
+        if (answer.outsideMetadata())
+        {
+            row.file = answer.file();
+            row.outsideMetadata = Boolean.TRUE;
+        }
+        else
+        {
+            row.fqn = answer.fqn();
+            row.moduleType = answer.moduleType();
+        }
+    }
+
+    /**
+     * Names a workspace file by its spelling alone: a module by its pair, another file of the metadata tree
+     * ({@code .mdo}, {@code .form}) by the FQN of the object it belongs to, anything else by its project-relative
+     * name with {@code outsideMetadata}.
+     *
+     * @param projectRelativePath the file's path relative to its project, either separator
+     * @param row the row to fill
+     */
+    public static void nameResource(String projectRelativePath, Row row)
+    {
+        String outside = outsideMetadataPath(projectRelativePath);
+        if (outside != null)
+        {
+            row.file = outside;
+            row.outsideMetadata = Boolean.TRUE;
+        }
+        else if (projectRelativePath != null && projectRelativePath.endsWith(BslModuleAddress.BSL_EXTENSION)
+            && BslModuleAddress.ofPath(projectRelativePath) != null)
+        {
+            nameModule(projectRelativePath, row);
+        }
+        else if (projectRelativePath != null && !projectRelativePath.isEmpty())
+        {
+            row.fqn = VendorSupportGuard.moduleOwnerFqn(projectRelativePath);
+        }
+    }
+
+    /**
+     * The location a row is matched by in the {@code objects} / {@code objectFqns} filters of a file marker:
+     * {@code <fqn>.<moduleType>} for a module, the object's FQN for another file of the tree, {@code null}
+     * outside the tree.
+     *
+     * @param row a row filled by {@link #nameResource}
+     * @return the location, or {@code null}
+     */
+    public static String resourceLocation(Row row)
+    {
+        if (row.fqn == null)
+        {
+            return null;
+        }
+        return row.moduleType == null ? row.fqn : row.fqn + '.' + row.moduleType;
+    }
+
+    /**
+     * Names the resource of a marker raised on a file outside the metadata tree ({@code .project},
+     * {@code DT-INF/PROJECT.PMF}, a stray file under {@code src}) by its project-relative name. A marker of a
+     * metadata object is left alone: its location names it. Pure: the marker's own URI, no model read.
+     */
+    private static void nameOutsideResource(Marker marker, Row row)
+    {
+        String path = outsideResourcePath(marker);
+        if (path != null)
+        {
+            row.file = path;
+            row.outsideMetadata = Boolean.TRUE;
+        }
+    }
+
+    /**
+     * The project-relative path of the file a resource marker is raised on, when that file lies outside the
+     * metadata tree; {@code null} for a metadata object's marker or any file of the tree.
+     *
+     * @param marker the marker
+     * @return the path, or {@code null}
+     */
+    static String outsideResourcePath(Marker marker)
+    {
+        if (!(marker instanceof PlainEObjectMarker plain) || plain.getURI() == null || marker.getProject() == null)
+        {
+            return null;
+        }
+        try
+        {
+            URI uri = plain.getURI().trimFragment();
+            String platform = uri.isPlatformResource() ? uri.toPlatformString(true) : null;
+            String prefix = '/' + marker.getProject().getName() + '/';
+            if (platform == null || !platform.startsWith(prefix))
+            {
+                return null;
+            }
+            return outsideMetadataPath(platform.substring(prefix.length()));
+        }
+        catch (RuntimeException e)
+        {
+            return null;
+        }
+    }
+
+    /**
+     * Whether a project-relative file lies outside the metadata tree, by its spelling: a module file of the tree
+     * has an address, any other file of the tree lies under {@code src/} in a metadata folder.
+     *
+     * @param projectRelativePath the path, either separator
+     * @return the normalised path when it lies outside, else {@code null}
+     */
+    static String outsideMetadataPath(String projectRelativePath)
+    {
+        if (projectRelativePath == null || projectRelativePath.isEmpty())
+        {
+            return null;
+        }
+        String path = projectRelativePath.replace('\\', '/');
+        if (BslModuleAddress.ofPath(path) != null)
+        {
+            return null;
+        }
+        boolean inTree = path.startsWith(BslModuleUtils.SOURCE_FOLDER + '/')
+            && !BslModuleAddress.isBaseFormModule(path) && VendorSupportGuard.moduleOwnerFqn(path) != null;
+        return inTree ? null : path;
     }
 
     private static Integer nonNegativeTextCoordinate(IExtraInfoMap extraInfo, StandardExtraInfo key)
@@ -606,7 +723,7 @@ public final class MarkerRows
 
     /**
      * Whether a marker's BSL module, read from its extra info exactly as
-     * {@link #populateModuleLocation(Marker, Row)} does, passes the {@code modulePaths} filter. The
+     * {@link #populateModuleLocation(Marker, Row)} does, passes the module filter. The
      * raw problem URI is compared with the keys first ({@link #rawUriMayHoldModule}), and only a URI
      * that may hold one of them is parsed.
      *
@@ -657,7 +774,7 @@ public final class MarkerRows
     }
 
     /**
-     * Normalises a caller's module path to the shape of the {@code Module path} column: trimmed,
+     * Normalises a source-folder-relative module path to the key shape: trimmed,
      * {@code \} turned into {@code /}, a leading {@code /} and a leading {@code src/} (any case)
      * dropped. The case of the programmatic names is kept; matching is case-insensitive through
      * {@link #modulePathKeys(Collection)}. No other rewriting - in particular no ё/е fallback: a module
@@ -686,37 +803,6 @@ public final class MarkerRows
     }
 
     /**
-     * The refusal for {@code modulePaths} entries that are not blank but normalise to nothing
-     * ({@code "src/"}, {@code "/"}, {@code "\\"}): such an entry names no module, and dropping it silently
-     * would turn a list made only of them into "no filter" - the whole project instead of the asked scope.
-     * Blank entries are not reported: they stay ignored, as an empty array means no filter.
-     *
-     * @param modulePaths the caller's raw entries, may be {@code null}
-     * @return the error text naming each such entry and the expected form, or {@code null} when there is none
-     */
-    public static String unusableModulePathsError(Collection<String> modulePaths)
-    {
-        List<String> unusable = new ArrayList<>();
-        if (modulePaths != null)
-        {
-            for (String path : modulePaths)
-            {
-                if (path != null && !path.trim().isEmpty() && normalizeModulePath(path) == null)
-                {
-                    unusable.add("'" + path + "'"); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-            }
-        }
-        if (unusable.isEmpty())
-        {
-            return null;
-        }
-        return "modulePaths entries name no module: " + String.join(", ", unusable) //$NON-NLS-1$ //$NON-NLS-2$
-            + ". Give a module path under the source folder, e.g. 'CommonModules/X/Module.bsl' (copy it from " //$NON-NLS-1$
-            + "the Module path column of get_project_errors), or omit modulePaths for every module."; //$NON-NLS-1$
-    }
-
-    /**
      * The match keys of the requested module paths: each normalised ({@link #normalizeModulePath})
      * and lower-cased with {@link Locale#ROOT}; blank entries are dropped.
      *
@@ -741,7 +827,7 @@ public final class MarkerRows
     }
 
     /**
-     * Whether a row's module path passes the {@code modulePaths} filter. Empty keys keep everything;
+     * Whether a row's module path passes the module filter. Empty keys keep everything;
      * with keys, a row without a module never matches.
      *
      * @param modulePath the row's module path, may be {@code null}
@@ -756,52 +842,6 @@ public final class MarkerRows
         }
         String normalized = normalizeModulePath(modulePath);
         return normalized != null && modulePathKeys.contains(normalized.toLowerCase(Locale.ROOT));
-    }
-
-    /**
-     * The {@link MarkerIndex#OBJECT_ID} values of the requested modules' markers, so that EDT reads only
-     * those. EDT keys the problems of a BSL module by the module file's workspace path
-     * ({@code /<project>/src/<modulePath>}), the file their {@link StandardExtraInfo#TEXT_URI_TO_PROBLEM}
-     * points into - which is what {@link #moduleLocationMatches} compares. Every path must name an existing
-     * module of the project's source folder that this check would match; otherwise nothing is returned and
-     * the walk is not narrowed by module, so a path the index cannot express loses no marker.
-     *
-     * @param project the project the paths are about, or {@code null} (no narrowing)
-     * @param modulePaths the requested paths, may be {@code null}
-     * @return the index values, or an empty set for no narrowing
-     */
-    public static Set<String> moduleObjectIds(IProject project, Collection<String> modulePaths)
-    {
-        Set<String> ids = new LinkedHashSet<>();
-        if (project == null || modulePaths == null)
-        {
-            return ids;
-        }
-        for (String path : modulePaths)
-        {
-            String normalized = normalizeModulePath(path);
-            if (normalized == null)
-            {
-                continue;
-            }
-            IFile file;
-            try
-            {
-                file = BslModuleFiles.resolveModuleFile(project, normalized);
-            }
-            catch (IllegalArgumentException | IllegalStateException e)
-            {
-                return new LinkedHashSet<>();
-            }
-            if (file == null || !file.exists()
-                || !BslModuleUtils.SOURCE_FOLDER.equals(file.getProjectRelativePath().segment(0))
-                || !modulePathMatches(BslModuleFiles.sourceRelativePath(file), modulePathKeys(List.of(normalized))))
-            {
-                return new LinkedHashSet<>();
-            }
-            ids.add(file.getFullPath().toString());
-        }
-        return ids;
     }
 
     /**
@@ -823,7 +863,7 @@ public final class MarkerRows
 
     /**
      * {@link #indexedMarkers(IMarkerManager, IProject, MarkerSeverity)} also narrowed to the markers whose
-     * {@link MarkerIndex#OBJECT_ID} is one of {@code objectIds} - the module files of {@link #moduleObjectIds}.
+     * {@link MarkerIndex#OBJECT_ID} is one of {@code objectIds} - the module files of {@code ProblemModules#objectIds}.
      * Used only with a project, whose files the values name.
      *
      * @param objectIds the index values to keep; empty for no such narrowing
@@ -909,7 +949,7 @@ public final class MarkerRows
 
     /**
      * {@link #groupMarkersByProject(IMarkerManager, String, IProject, MarkerSeverity)} also narrowed by EDT's
-     * index to the markers of {@code objectIds} ({@link #moduleObjectIds}).
+     * index to the markers of {@code objectIds} ({@code ProblemModules#objectIds}).
      *
      * @param objectIds the {@link MarkerIndex#OBJECT_ID} values to keep; empty for no such narrowing
      * @return markers grouped by project, in encounter order
@@ -973,7 +1013,7 @@ public final class MarkerRows
 
     /**
      * {@link #otherSeveritiesScope(IMarkerManager, String, IProject, MarkerSeverity, Map)} for a grouping also
-     * narrowed to the markers of {@code objectIds} ({@link #moduleObjectIds}): the regrouping keeps that
+     * narrowed to the markers of {@code objectIds} ({@code ProblemModules#objectIds}): the regrouping keeps that
      * narrowing, as the note counts only the markers the module filter keeps.
      *
      * @param objectIds the {@link MarkerIndex#OBJECT_ID} values the grouping was narrowed to; empty for none
@@ -996,61 +1036,5 @@ public final class MarkerRows
     public static IProject indexProject(String projectName)
     {
         return projectName == null || projectName.isEmpty() ? null : ProjectContext.of(projectName).project();
-    }
-
-    /**
-     * The requested module paths that name no module file in {@code project}, resolved with the shared
-     * {@link BslModuleFiles#resolveModuleFile(IProject, String)}. A path whose lookup cannot be decided
-     * (an ambiguous case-insensitive match, an unreadable resource tree) is NOT reported: only a proven
-     * miss is.
-     *
-     * @param project the project the paths are about
-     * @param modulePaths the normalised requested paths ({@link #normalizeModulePath})
-     * @return the paths with no module file, in request order (never {@code null})
-     */
-    public static List<String> missingModulePaths(IProject project, List<String> modulePaths)
-    {
-        List<String> missing = new ArrayList<>();
-        if (project == null || modulePaths == null)
-        {
-            return missing;
-        }
-        for (String path : modulePaths)
-        {
-            try
-            {
-                IFile file = BslModuleFiles.resolveModuleFile(project, path);
-                if (file == null || !file.exists())
-                {
-                    missing.add(path);
-                }
-            }
-            catch (IllegalArgumentException | IllegalStateException e)
-            {
-                // Ambiguous or unreadable: not proven missing, so say nothing.
-            }
-        }
-        return missing;
-    }
-
-    /**
-     * Appends the note that some requested module paths name no module in the project, so they matched
-     * nothing - without it an unknown path reads exactly like a clean module. Nothing is appended for an
-     * empty list.
-     *
-     * @param md the Markdown builder
-     * @param projectName the project the paths were looked up in
-     * @param missing the paths with no module file
-     */
-    public static void appendModulePathsNotFoundWarning(StringBuilder md, String projectName, List<String> missing)
-    {
-        if (missing == null || missing.isEmpty())
-        {
-            return;
-        }
-        md.append("\n> ⚠️ modulePaths not found in ").append(projectName).append(": ") //$NON-NLS-1$ //$NON-NLS-2$
-            .append(String.join(", ", missing)) //$NON-NLS-1$
-            .append(" - no such module file, so they matched nothing. Copy the path from the Module path ") //$NON-NLS-1$
-            .append("column of get_project_errors, or list modules with list_modules."); //$NON-NLS-1$
     }
 }

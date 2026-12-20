@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 import org.eclipse.core.resources.IMarker;
 import org.eclipse.core.resources.IProject;
@@ -22,12 +23,17 @@ import org.eclipse.core.runtime.IPath;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.problems.ExactObjectScope;
+import com.ditrix.edt.mcp.server.tools.problems.ProblemFields;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
+import com.ditrix.edt.mcp.server.utils.MarkerRows;
+import com.ditrix.edt.mcp.server.utils.ObjectScopeFilter;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 
@@ -35,11 +41,13 @@ import com.ditrix.edt.mcp.server.utils.ProjectContext;
  * Tool to list workspace markers - bookmarks and/or task markers - in a single report.
  *
  * <p>Consolidates the former {@code get_bookmarks} and {@code get_tasks} tools,
- * which were mirror scans of the same Eclipse workspace markers (identical
- * {@code projectName}/{@code filePath}/{@code limit} filters over
- * {@link IProject#findMarkers}). The {@code markerKind} selector chooses which
+ * which were mirror scans of the same Eclipse workspace markers over
+ * {@link IProject#findMarkers}. The {@code markerKind} selector chooses which
  * marker families to scan (bookmark, task, or both); {@code priority} sub-filters
- * the task family only (a bookmark has no priority).</p>
+ * the task family only (a bookmark has no priority). A marker's file is named by its
+ * module address ({@code fqn} + {@code moduleType}), by its object's FQN, or outside the
+ * metadata tree by its project-relative name; {@code objects} / {@code objectFqns} filter
+ * on that address with get_project_errors' own matcher ({@link ObjectScopeFilter}).</p>
  */
 public class GetMarkersTool implements IMcpTool
 {
@@ -79,7 +87,6 @@ public class GetMarkersTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .stringProperty("projectName", "Filter by project name (optional)") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("filePath", "Filter by file path substring (optional)") //$NON-NLS-1$ //$NON-NLS-2$
             .enumProperty("markerKind", //$NON-NLS-1$
                 "'bookmark' = manual navigation bookmarks; 'task' = TODO/FIXME/XXX/HACK code markers. " //$NON-NLS-1$
                 + "Omit for both.", //$NON-NLS-1$
@@ -89,6 +96,12 @@ public class GetMarkersTool implements IMcpTool
                 + "bookmarks have no priority and are unaffected. Cannot be combined with " //$NON-NLS-1$
                 + "markerKind=bookmark.", //$NON-NLS-1$
                 "high", KEY_NORMAL, "low") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringArrayProperty(ProblemFields.PARAM_OBJECTS, "Loose case-insensitive SUBSTRING match against the " //$NON-NLS-1$
+                + "marker's object or module ('Catalog.Goods', 'CommonModule.Calc.Module'); mutually exclusive with " //$NON-NLS-1$
+                + "objectFqns.") //$NON-NLS-1$
+            .stringArrayProperty(ProblemFields.PARAM_OBJECT_FQNS, "EXACT model addresses; a marker matches when " //$NON-NLS-1$
+                + "its object or module is the address or under it. Mutually exclusive with objects; unknown " //$NON-NLS-1$
+                + "addresses are reported as objectsNotFound.") //$NON-NLS-1$
             .integerProperty(McpKeys.LIMIT, "Maximum number of results (default: 100, max: 1000)") //$NON-NLS-1$
             .build();
     }
@@ -97,7 +110,6 @@ public class GetMarkersTool implements IMcpTool
     public String execute(Map<String, String> params)
     {
         String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
-        String filePath = JsonUtils.extractStringArgument(params, "filePath"); //$NON-NLS-1$
         String markerKind = JsonUtils.extractStringArgument(params, "markerKind"); //$NON-NLS-1$
         String priority = JsonUtils.extractStringArgument(params, "priority"); //$NON-NLS-1$
 
@@ -126,6 +138,17 @@ public class GetMarkersTool implements IMcpTool
                 + "(or omit markerKind to list both).").toJson(); //$NON-NLS-1$
         }
 
+        List<String> objects = cleaned(JsonArrayArguments.extractArrayArgument(params, ProblemFields.PARAM_OBJECTS));
+        List<String> objectFqns =
+            cleaned(JsonArrayArguments.extractArrayArgument(params, ProblemFields.PARAM_OBJECT_FQNS));
+        if (!objects.isEmpty() && !objectFqns.isEmpty())
+        {
+            return ToolResult.error("Use either '" + ProblemFields.PARAM_OBJECTS + "' or '" //$NON-NLS-1$ //$NON-NLS-2$
+                + ProblemFields.PARAM_OBJECT_FQNS + "', not both: '" + ProblemFields.PARAM_OBJECTS //$NON-NLS-1$
+                + "' is a loose substring filter, '" + ProblemFields.PARAM_OBJECT_FQNS //$NON-NLS-1$
+                + "' resolves each entry as an exact model address.").toJson(); //$NON-NLS-1$
+        }
+
         boolean includeBookmarks = !hasKind || KEY_BOOKMARK.equalsIgnoreCase(markerKind);
         boolean includeTasks = !hasKind || "task".equalsIgnoreCase(markerKind); //$NON-NLS-1$
 
@@ -135,7 +158,24 @@ public class GetMarkersTool implements IMcpTool
         int limit = JsonUtils.extractIntArgument(params, McpKeys.LIMIT, defaultLimit);
         limit = Pagination.clampLimit(limit, 1000);
 
-        return getMarkers(projectName, filePath, includeBookmarks, includeTasks, priority, limit);
+        return getMarkers(projectName, objects, objectFqns, includeBookmarks, includeTasks, priority, limit);
+    }
+
+    /** The non-blank entries, trimmed, in request order. */
+    private static List<String> cleaned(List<String> raw)
+    {
+        List<String> entries = new ArrayList<>();
+        if (raw != null)
+        {
+            for (String entry : raw)
+            {
+                if (entry != null && !entry.isBlank())
+                {
+                    entries.add(entry.trim());
+                }
+            }
+        }
+        return entries;
     }
 
     /**
@@ -143,15 +183,16 @@ public class GetMarkersTool implements IMcpTool
      * as a markdown report.
      *
      * @param projectName filter by project name (null/empty for all open projects)
-     * @param filePath case-insensitive path-substring filter (null/empty = no filter)
+     * @param objects loose object fragments (empty = no filter)
+     * @param objectFqns exact addresses (empty = no filter); exclusive with {@code objects}
      * @param includeBookmarks whether to scan bookmark markers
      * @param includeTasks whether to scan task markers
      * @param priority task priority filter (null/empty = no filter); ignored for bookmarks
      * @param limit maximum number of results (already clamped)
      * @return Markdown string, or a {@link ToolResult#error} JSON on a bad project
      */
-    public static String getMarkers(String projectName, String filePath, boolean includeBookmarks,
-        boolean includeTasks, String priority, int limit)
+    public static String getMarkers(String projectName, List<String> objects, List<String> objectFqns,
+        boolean includeBookmarks, boolean includeTasks, String priority, int limit)
     {
         StringBuilder md = new StringBuilder();
 
@@ -180,11 +221,22 @@ public class GetMarkersTool implements IMcpTool
                 projects = ProjectContext.allProjects();
             }
 
-            MarkerScan scan = new MarkerScan(includeBookmarks, includeTasks, filePath,
+            ExactObjectScope exact = objectFqns.isEmpty() ? null : ExactObjectScope.resolve(projectName, objectFqns);
+            if (exact != null && exact.errorJson() != null)
+            {
+                return exact.errorJson();
+            }
+            Set<String> loose = ObjectScopeFilter.variants(objects, false);
+            MarkerScan scan = new MarkerScan(includeBookmarks, includeTasks,
+                project -> exact != null ? exact.variantsFor(project.getName()) : loose, exact != null,
                 priorityFilter, limit);
             collectMarkerRows(projects, scan, rows, seenTasks);
 
             appendMarkersTable(md, rows, limit);
+            if (exact != null)
+            {
+                exact.appendWarnings(md);
+            }
         }
         catch (Exception e)
         {
@@ -210,21 +262,23 @@ public class GetMarkersTool implements IMcpTool
     {
         for (IProject project : projects) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
         {
-            if (!project.isOpen())
+            Set<String> variants = project.isOpen() ? scan.variantsOf.apply(project) : null;
+            if (variants == null)
             {
                 continue;
             }
+            ResourceFilter filter = new ResourceFilter(variants, scan.exact);
 
             if (scan.includeBookmarks && rows.size() < scan.limit)
             {
-                collectBookmarks(project, rows, scan.filePath, scan.limit);
+                collectBookmarks(project, rows, filter, scan.limit);
             }
             if (scan.includeTasks && rows.size() < scan.limit)
             {
-                collectTasks(project, TASK_MARKER_TYPE, rows, seenTasks, scan.filePath, scan.priorityFilter, scan.limit);
+                collectTasks(project, TASK_MARKER_TYPE, rows, seenTasks, filter, scan.priorityFilter, scan.limit);
                 if (rows.size() < scan.limit)
                 {
-                    collectTasks(project, XTEXT_TASK_MARKER_TYPE, rows, seenTasks, scan.filePath, scan.priorityFilter, scan.limit);
+                    collectTasks(project, XTEXT_TASK_MARKER_TYPE, rows, seenTasks, filter, scan.priorityFilter, scan.limit);
                 }
             }
 
@@ -237,26 +291,38 @@ public class GetMarkersTool implements IMcpTool
 
     /**
      * Immutable holder for the marker-scan criteria threaded through
-     * {@link #collectMarkerRows}: which marker families to scan, the path/priority
-     * filters and the (already clamped) row limit. Bundles the parameters without
-     * changing any value or scan behaviour.
+     * {@link #collectMarkerRows}: which marker families to scan, the object filter of each
+     * project ({@code null}: the project contributes nothing), the priority filter and the
+     * (already clamped) row limit.
      */
     private static final class MarkerScan
     {
         final boolean includeBookmarks;
         final boolean includeTasks;
-        final String filePath;
+        final Function<IProject, Set<String>> variantsOf;
+        final boolean exact;
         final Integer priorityFilter;
         final int limit;
 
-        MarkerScan(boolean includeBookmarks, boolean includeTasks, String filePath,
-            Integer priorityFilter, int limit)
+        MarkerScan(boolean includeBookmarks, boolean includeTasks, Function<IProject, Set<String>> variantsOf,
+            boolean exact, Integer priorityFilter, int limit)
         {
             this.includeBookmarks = includeBookmarks;
             this.includeTasks = includeTasks;
-            this.filePath = filePath;
+            this.variantsOf = variantsOf;
+            this.exact = exact;
             this.priorityFilter = priorityFilter;
             this.limit = limit;
+        }
+    }
+
+    /** One project's object filter over a marker's file. */
+    record ResourceFilter(Set<String> variants, boolean exact)
+    {
+        /** Whether the named file passes; a file outside the metadata tree passes only an empty filter. */
+        boolean keeps(MarkerRow row)
+        {
+            return variants.isEmpty() || ObjectScopeFilter.matches(variants, MarkerRows.resourceLocation(row), exact);
         }
     }
 
@@ -285,20 +351,22 @@ public class GetMarkersTool implements IMcpTool
         }
         else
         {
-            // Table header (cells escaped by MarkdownUtils.tableRow). The Path
-            // already carries the project name as its first segment, so there
-            // is no separate Project column.
-            md.append(MarkdownUtils.tableHeader("Kind", "Type", "Priority", "Message", "Path", "Line")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            // Table header (cells escaped by MarkdownUtils.tableRow). The file is named by its address.
+            md.append(MarkdownUtils.tableHeader("Kind", "Type", "Priority", "Message", "Project", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+                McpKeys.FQN, McpKeys.MODULE_TYPE, "Line")); //$NON-NLS-1$
 
             for (MarkerRow row : rows)
             {
+                String[] address = row.addressCells();
                 md.append(MarkdownUtils.tableRow(
                     row.kind,
                     row.type,
                     row.priority,
                     row.message,
-                    row.path,
-                    String.valueOf(row.line)));
+                    row.project,
+                    address[0],
+                    address[1],
+                    String.valueOf(row.markerLine)));
             }
         }
     }
@@ -306,7 +374,7 @@ public class GetMarkersTool implements IMcpTool
     /**
      * Collects bookmark markers from a project into {@code rows}.
      */
-    private static void collectBookmarks(IProject project, List<MarkerRow> rows, String filePath, int limit)
+    private static void collectBookmarks(IProject project, List<MarkerRow> rows, ResourceFilter filter, int limit)
     {
         try
         {
@@ -319,20 +387,17 @@ public class GetMarkersTool implements IMcpTool
                     break;
                 }
 
-                String resourcePathStr = resourcePath(marker);
-                if (!matchesFilePath(resourcePathStr, filePath))
+                MarkerRow row = MarkerRow.of(project, marker);
+                if (!filter.keeps(row))
                 {
                     continue;
                 }
-
-                MarkerRow row = new MarkerRow();
                 row.kind = KEY_BOOKMARK;
                 row.type = "BOOKMARK"; //$NON-NLS-1$
                 // A bookmark has no priority; render a placeholder so the column reads clearly.
                 row.priority = "-"; //$NON-NLS-1$
                 row.message = marker.getAttribute(IMarker.MESSAGE, ""); //$NON-NLS-1$
-                row.path = resourcePathStr;
-                row.line = marker.getAttribute(IMarker.LINE_NUMBER, -1);
+                row.markerLine = marker.getAttribute(IMarker.LINE_NUMBER, -1);
                 rows.add(row);
             }
         }
@@ -351,7 +416,7 @@ public class GetMarkersTool implements IMcpTool
      * added once, while any task unique to either type is preserved.
      */
     private static void collectTasks(IProject project, String markerType, List<MarkerRow> rows,
-        Set<String> seen, String filePath, Integer priorityFilter, int limit)
+        Set<String> seen, ResourceFilter filter, Integer priorityFilter, int limit)
     {
         try
         {
@@ -370,22 +435,19 @@ public class GetMarkersTool implements IMcpTool
                     continue;
                 }
 
-                String resourcePathStr = resourcePath(marker);
-                if (!matchesFilePath(resourcePathStr, filePath))
+                MarkerRow row = MarkerRow.of(project, marker);
+                if (!filter.keeps(row))
                 {
                     continue;
                 }
-
-                MarkerRow row = new MarkerRow();
                 row.kind = "task"; //$NON-NLS-1$
                 row.message = marker.getAttribute(IMarker.MESSAGE, ""); //$NON-NLS-1$
-                row.path = resourcePathStr;
-                row.line = marker.getAttribute(IMarker.LINE_NUMBER, -1);
+                row.markerLine = marker.getAttribute(IMarker.LINE_NUMBER, -1);
                 row.priority = getPriorityString(markerPriority);
                 row.type = getTaskType(row.message);
 
                 // Skip duplicates across the two task marker types.
-                if (!seen.add(taskKey(row.path, row.line, row.message, row.priority)))
+                if (!seen.add(taskKey(row.path, row.markerLine, row.message, row.priority)))
                 {
                     continue;
                 }
@@ -397,24 +459,6 @@ public class GetMarkersTool implements IMcpTool
         {
             Log.error("Failed to get tasks for: " + project.getName(), e); //$NON-NLS-1$
         }
-    }
-
-    /** Returns the marker resource's full path as a string, never null. */
-    private static String resourcePath(IMarker marker)
-    {
-        IResource resource = marker.getResource();
-        IPath resourcePath = resource.getFullPath();
-        return resourcePath != null ? resourcePath.toString() : ""; //$NON-NLS-1$
-    }
-
-    /** Case-insensitive path-substring filter; an empty/null filter matches everything. */
-    private static boolean matchesFilePath(String resourcePathStr, String filePath)
-    {
-        if (filePath == null || filePath.isEmpty())
-        {
-            return true;
-        }
-        return resourcePathStr.toLowerCase(Locale.ROOT).contains(filePath.toLowerCase(Locale.ROOT));
     }
 
     /** Maps a priority filter string to the {@link IMarker} priority constant, or null. */
@@ -503,14 +547,28 @@ public class GetMarkersTool implements IMcpTool
         return "TASK"; //$NON-NLS-1$
     }
 
-    /** Helper class to store one marker row. */
-    private static class MarkerRow
+    /** One marker row; the file is named by the shared row fields. */
+    static final class MarkerRow extends MarkerRows.Row
     {
         String kind;
         String type;
         String priority;
-        String message;
+        /** The workspace path, for de-duplication only; never printed. */
         String path;
-        int line;
+        int markerLine;
+
+        static MarkerRow of(IProject project, IMarker marker)
+        {
+            MarkerRow row = new MarkerRow();
+            row.project = project.getName();
+            IResource resource = marker.getResource();
+            IPath full = resource.getFullPath();
+            row.path = full != null ? full.toString() : ""; //$NON-NLS-1$
+            if (resource.getType() == IResource.FILE)
+            {
+                MarkerRows.nameResource(resource.getProjectRelativePath().toString(), row);
+            }
+            return row;
+        }
     }
 }

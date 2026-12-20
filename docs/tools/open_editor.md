@@ -1,15 +1,15 @@
 # open_editor
 
-Open an EDT editor for metadata, a managed form, or BSL source. Requires Allow UI navigation in MCP Server preferences (off by default). Parameters and examples: get_tool_guide('open_editor').
+Open an EDT editor for metadata, a managed form, or BSL source: the object's own editor by fqn, or its BSL module when moduleType, line or methodName is given. Requires Allow UI navigation in MCP Server preferences (off by default). Parameters and examples: get_tool_guide('open_editor').
 
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name |
-| fqn | — | string | Metadata FQN, e.g. Catalog.Products.Attribute.Price; only TYPE/KIND tokens may be English or Russian, Names are identifiers, not synonyms. Pass exactly one of fqn or modulePath. |
-| modulePath | — | string | Path from src/, e.g. CommonModules/MyModule/Module.bsl; pass exactly one of modulePath or fqn. |
-| line | — | integer | 1-based BSL line; requires modulePath; mutually exclusive with methodName. |
-| methodName | — | string | BSL procedure/function name; requires modulePath; mutually exclusive with line. |
+| fqn | yes | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
+| moduleType | — | string (one of: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule) | Omit when the object has only one module. |
+| line | — | integer | 1-based BSL line to open the module at; mutually exclusive with methodName. |
+| methodName | — | string | BSL procedure/function to open the module at; mutually exclusive with line. |
 
 ## Guide
 Open an existing object in the EDT workbench for human inspection. This changes editor focus,
@@ -24,17 +24,18 @@ to the `code` toolset. Enabling a toolset does not grant UI navigation permissio
 
 ### Select a target
 
-Pass `projectName` and exactly one of:
+Pass `projectName` and `fqn`:
 
-- `fqn`: metadata object/member, e.g. `Catalog.Products`, `Catalog.Products.Attribute.Price`,
+- `fqn` alone opens the object's own editor: a metadata object/member, e.g. `Catalog.Products`, `Catalog.Products.Attribute.Price`,
   `Catalog.Products.Form.Item`, or `CommonForm.Main`. EDT chooses its native editor and
   handles selection of a member inside its owner. Only type/kind tokens are bilingual;
   names are programmatic identifiers, not synonyms. Managed forms are supported; ordinary
   forms are refused. Use `get_metadata_objects` / `get_metadata_details` to discover names.
-- `modulePath`: a BSL path relative to `src/`, e.g. `CommonModules/Utilities/Module.bsl`.
-  Absolute paths are accepted only for BSL files belonging to the named project.
-  Use `list_modules` to discover paths. Optionally pass either `line` (positive, 1-based)
-  or `methodName` (procedure/function name, case-insensitive). Without either, select line 1.
+- `fqn` with `moduleType`, `line` or `methodName` opens the owner's BSL module instead,
+  e.g. `CommonModule.Utilities`, or `Catalog.Products` + `moduleType: "ManagerModule"`
+  (omit `moduleType` when the owner has one module). Use `list_modules` to discover modules.
+  Optionally pass either `line` (positive, 1-based) or `methodName` (procedure/function name,
+  case-insensitive). Without either, select line 1.
   Method lookup uses the shared BSL text parser and selects the declaration line.
 
 Examples:
@@ -42,8 +43,8 @@ Examples:
 ```json
 {"projectName":"TestConfiguration","fqn":"Catalog.Catalog"}
 {"projectName":"TestConfiguration","fqn":"CommonForm.Form"}
-{"projectName":"TestConfiguration","modulePath":"CommonModules/OK/Module.bsl","line":1}
-{"projectName":"TestConfiguration","modulePath":"CommonModules/Calc/Module.bsl","methodName":"Add"}
+{"projectName":"TestConfiguration","fqn":"CommonModule.OK","line":1}
+{"projectName":"TestConfiguration","fqn":"CommonModule.Calc","methodName":"Add"}
 ```
 
 ### Availability and timeouts

@@ -10,7 +10,7 @@ Reports a BSL method's call hierarchy in ONE direction:
     (when methodName is given) OR of the WHOLE module (methodName is OPTIONAL for
     outgoing). Rows are keyed by qualifier+method; an unqualified local call buckets
     under the '(local)' qualifier (always ExtAPI '-').
-It addresses the *containing* method by (projectName, modulePath, methodName) —
+It addresses the *containing* method by (projectName, fqn [+ moduleType], methodName) —
 there is NO line/column parameter; resolution is by method NAME (case-insensitive,
 BslMethodDescription.findMethod). ResponseType is MARKDOWN, so the payload is in r.text
 and r.structured is None. Callers are found EDT-style: text-prefilter every .bsl
@@ -19,11 +19,11 @@ by its resolved AST feature entry (URI match), with a call-qualifier fallback.
 Callees are collected by walking the target method's own AST.
 
 Output contract (from formatCallersOutput / formatCalleesOutput):
-  Heading:    "## Call Hierarchy: <modulePath> :: <methodName>"
+  Heading:    "## Call Hierarchy: <fqn> <moduleType> :: <methodName>"
   callers ->  "**Direction:** Callers (who calls this method)"
               "**Total references found:** <n>", or "at least <n> (...)" when the walk
               stopped at `limit` with candidate modules unread (exactTotal=true reads all)
-              then a table: "| # | Module | Method | Line | Call Code |"
+              then a table: "| # | fqn | moduleType | Method | Line | Call Code |"
               or "No static callers found. ..." (the static-only scope) when n == 0.
   callees ->  "**Direction:** Callees (what this method calls)"
               "**Total calls found:** <n>"
@@ -39,25 +39,26 @@ TestConfiguration/src/CommonModules/Calc/Module.bsl (tab-indented, 7 lines):
   6:     Результат = Add(1, 2);       <- the ONE call to Add (the incoming reference)
   7: КонецПроцедуры
 So the ground truth used for the asserts:
-  - callers(Add)  -> exactly 1 reference: in module CommonModules/Calc/Module.bsl,
+  - callers(Add)  -> exactly 1 reference: in module CommonModule.Calc Module,
                      caller method "Test", line 6 (the "Результат = Add(1, 2);" call).
   - callers(Test) -> 0 references ("No static callers found. ...")  (nothing calls Test)
   - callees(Test) -> 1 call: "Add" at line 6.
   - callees(Add)  -> 0 calls ("No calls found in this method.")
 Other modules: CommonModule.Error (body is the literal token "Error" — NO methods),
-CommonModule.OK (empty). Catalog.Catalog exists (used for a non-module-path negative).
-modulePath is the src/-relative path "CommonModules/Calc/Module.bsl".
+CommonModule.OK (empty). Catalog.Catalog has several modules (used for the moduleType negative).
+The module is addressed by fqn "CommonModule.Calc" (one module, so moduleType is omitted).
 
 Error contract (the REAL split — verified against the Java + McpProtocolHandler)
 -------------------------------------------------------------------------------
 A MARKDOWN tool's response is flagged isError:true ONLY when the returned string is a
 ToolResult.error(...).toJson() payload ({"success":false,...}) — McpProtocolHandler
 .isJsonErrorPayload diverts those to a structured JSON error. These paths set isError:
-  - missing projectName / modulePath                -> "<name> is required"
+  - missing projectName / fqn                       -> "<name> is required"
+  - retired modulePath                              -> refused, naming fqn + moduleType
   - missing methodName (callers/callees only)       -> "methodName is required for callers/callees"
   - direction not in {callers,callees,outgoing}     -> "direction must be 'callers', 'callees' or 'outgoing'"
   - project does not exist                          -> "Project not found: <name>"
-  - module can't be loaded as a BSL Module          -> "Could not load EMF model for <modulePath>. ..."
+  - unknown owner / several modules without moduleType -> refused by the shared module resolver
 Missing methods return isError with the real available-method list.
 """
 
@@ -79,8 +80,34 @@ from harness import (
     PROJECT,
 )
 
-# src/-relative module path of the fixture CommonModule.Calc.
-CALC = "CommonModules/Calc/Module.bsl"
+# The fixture CommonModule.Calc: its address and how answers name it.
+CALC = "CommonModule.Calc"
+CALC_LABEL = "CommonModule.Calc Module"
+
+# Fixture module files (write_module_source / get_module_structure / read_disk address them by path)
+# and the fqn + moduleType each one is answered as.
+MODULE_ADDRESSES = {
+    "CommonModules/Calc/Module.bsl": ("CommonModule.Calc", "Module"),
+    "CommonModules/OK/Module.bsl": ("CommonModule.OK", "Module"),
+    "CommonModules/CascadeEn/Module.bsl": ("CommonModule.CascadeEn", "Module"),
+    "Documents/QueryOrder/ManagerModule.bsl": ("Document.QueryOrder", "ManagerModule"),
+    "Documents/QueryOrder/ObjectModule.bsl": ("Document.QueryOrder", "ObjectModule"),
+    "Catalogs/Catalog/ManagerModule.bsl": ("Catalog.Catalog", "ManagerModule"),
+    "InformationRegisters/QueryPrices/ManagerModule.bsl": ("InformationRegister.QueryPrices", "ManagerModule"),
+}
+_PATH_OF_LABEL = {fqn + " " + kind: path for path, (fqn, kind) in MODULE_ADDRESSES.items()}
+
+
+def _module_args(path):
+    """The fqn (+ moduleType for an owner with several modules) addressing a fixture module file."""
+    fqn, kind = MODULE_ADDRESSES[path]
+    return {"fqn": fqn} if fqn.startswith("CommonModule.") else {"fqn": fqn, "moduleType": kind}
+
+
+def _row_module(fqn, kind):
+    """The fixture path a row's fqn + moduleType cells name; the raw label when it names none."""
+    label = fqn + " " + kind
+    return _PATH_OF_LABEL.get(label, label)
 
 
 def _assert_local_add_row(text):
@@ -116,7 +143,7 @@ def test_callers_of_add_finds_the_line6_call_in_test():
     fabricated count) fails at least one of these fixture-specific asserts."""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": CALC,
+        "fqn": CALC,
         "methodName": "Add",
         "direction": "callers",
     })
@@ -124,7 +151,7 @@ def test_callers_of_add_finds_the_line6_call_in_test():
     assert r.structured is None, \
         "get_method_call_hierarchy is a MARKDOWN tool; structuredContent must be None"
 
-    assert_contains(r.text, "## Call Hierarchy: " + CALC + " :: Add",
+    assert_contains(r.text, "## Call Hierarchy: " + CALC_LABEL + " :: Add",
                     "heading must echo the module path and the resolved method name")
     assert_contains(r.text, "**Direction:** Callers (who calls this method)",
                     "callers direction banner must be present")
@@ -141,6 +168,9 @@ def test_callers_of_add_finds_the_line6_call_in_test():
     # The call snippet must name Add (the actual invocation text), not the definition.
     assert_contains(r.text, "Add(1, 2)",
                     "the rendered call code must be the real Add(1, 2) invocation")
+    assert_contains(r.text, "| " + CALC + " | Module | Test | 6 |",
+                    "the caller row names its module by fqn + moduleType")
+    assert_not_contains(r.text, ".bsl", "a module is named by its address, never by a path")
     # The extension project's call (tests_SampleTests) is outside the search, and the answer says so.
     assert "tests_SampleTests" not in r.text, "the search covers only the named project: %s" % r.text[:600]
     assert_contains(r.text, "**Not searched:** other projects.",
@@ -158,7 +188,7 @@ def test_callers_default_direction_is_callers():
     render "**Direction:** Callees ..." and fail this."""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": CALC,
+        "fqn": CALC,
         "methodName": "Add",
     })
     assert_ok(r, "default-direction callers of Calc.Add")
@@ -180,7 +210,7 @@ def test_method_name_is_case_insensitive():
     by returning a method-not-found body instead."""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": CALC,
+        "fqn": CALC,
         "methodName": "add",
         "direction": "callers",
     })
@@ -196,6 +226,25 @@ def test_method_name_is_case_insensitive():
 
 
 @e2e_test(tool="get_method_call_hierarchy", kind="read")
+def test_russian_type_tokens_answer_the_canonical_english_address():
+    """The owner type and the module kind are bilingual: ОбщийМодуль.Calc + Модуль address the same
+    module as CommonModule.Calc, and the answer names it in canonical English."""
+    english = call("get_method_call_hierarchy", {
+        "projectName": PROJECT, "fqn": CALC, "methodName": "Add", "direction": "callers"})
+    assert_ok(english, "callers of Calc.Add by the English address")
+    russian = call("get_method_call_hierarchy", {
+        "projectName": PROJECT, "fqn": "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.Calc",
+        "moduleType": "\u041c\u043e\u0434\u0443\u043b\u044c", "methodName": "Add", "direction": "callers"})
+    assert_ok(russian, "callers of Calc.Add by the Russian type tokens")
+    assert_contains(russian.text, "## Call Hierarchy: " + CALC_LABEL + " :: Add",
+                    "the Russian tokens are answered as the canonical English address")
+    if russian.text != english.text:
+        _fail("both dialects must give the same answer.\n--- en ---\n%s\n--- ru ---\n%s"
+              % ((english.text or "")[:900], (russian.text or "")[:900]))
+    assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="read")
 def test_callees_of_test_lists_add_at_line6():
     """callees(Test): Test's body makes exactly ONE call — Add, on line 6. Asserting
     the Callees banner, the exact total (1), the "Called Method" Add, and line 6 proves
@@ -203,12 +252,12 @@ def test_callees_of_test_lists_add_at_line6():
     callers/callees, or walked the wrong method, would not produce "Add" + line 6 here."""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": CALC,
+        "fqn": CALC,
         "methodName": "Test",
         "direction": "callees",
     })
     assert_ok(r, "callees of Calc.Test")
-    assert_contains(r.text, "## Call Hierarchy: " + CALC + " :: Test",
+    assert_contains(r.text, "## Call Hierarchy: " + CALC_LABEL + " :: Test",
                     "heading must echo the module path and Test")
     assert_contains(r.text, "**Direction:** Callees (what this method calls)",
                     "callees direction banner must be present")
@@ -231,7 +280,7 @@ def test_callers_of_uncalled_test_reports_none():
     print 0 / the no-callers sentinel."""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": CALC,
+        "fqn": CALC,
         "methodName": "Test",
         "direction": "callers",
     })
@@ -247,7 +296,7 @@ def test_callers_of_uncalled_test_reports_none():
     assert_not_contains(r.text, "| # |", "an empty answer has no table")
     transitive = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": CALC,
+        "fqn": CALC,
         "methodName": "Test",
         "direction": "callers",
         "depth": 2,
@@ -284,7 +333,7 @@ def test_base_method_asked_on_the_extension_points_at_the_base_project():
     by search_in_code."""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT + ".tests",
-        "modulePath": CALC,
+        "fqn": CALC,
         "methodName": "Add",
         "direction": "callers",
     })
@@ -304,7 +353,7 @@ def test_callees_of_leaf_add_reports_none():
     finder that leaks A/B or "+" as calls would NOT print 0)."""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": CALC,
+        "fqn": CALC,
         "methodName": "Add",
         "direction": "callees",
     })
@@ -347,7 +396,7 @@ def test_outgoing_scoped():
     callers/callees branch, would fail these asserts."""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": CALC,
+        "fqn": CALC,
         "methodName": "Test",
         "direction": "outgoing",
     })
@@ -356,7 +405,7 @@ def test_outgoing_scoped():
         "get_method_call_hierarchy is a MARKDOWN tool; structuredContent must be None"
 
     # Scoped heading echoes the module path AND the resolved method (the ' :: Test' tail).
-    assert_contains(r.text, "## Outgoing Calls: " + CALC + " :: Test",
+    assert_contains(r.text, "## Outgoing Calls: " + CALC_LABEL + " :: Test",
                     "scoped outgoing heading must echo the module path and the method")
     assert_contains(r.text, "**Direction:** Outgoing calls (aggregated targets)",
                     "outgoing direction banner must be present")
@@ -385,14 +434,15 @@ def test_outgoing_module_wide():
     A tool that still required methodName for outgoing would error here."""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": CALC,
+        "fqn": CALC,
         "direction": "outgoing",
     })
     assert_ok(r, "module-wide outgoing of Calc")
     # Module-wide heading has NO ' :: <method>' scope tail.
-    assert_contains(r.text, "## Outgoing Calls: " + CALC,
-                    "module-wide outgoing heading must echo the module path")
-    assert_not_contains(r.text, "## Outgoing Calls: " + CALC + " ::",
+    assert_contains(r.text, "## Outgoing Calls: " + CALC_LABEL,
+                    "module-wide outgoing heading must echo the module address")
+    assert_not_contains(r.text, ".bsl", "a module is named by its address, never by a path")
+    assert_not_contains(r.text, "## Outgoing Calls: " + CALC_LABEL + " ::",
                         "module-wide outgoing (no methodName) must NOT carry a ' :: <method>' scope tail")
     assert_contains(r.text, "**Direction:** Outgoing calls (aggregated targets)",
                     "outgoing direction banner must be present module-wide")
@@ -415,7 +465,7 @@ def test_missing_projectname_errors():
     ToolResult.error payload, so it surfaces as a structured isError even for a MARKDOWN
     tool (McpProtocolHandler.isJsonErrorPayload diversion)."""
     r = call("get_method_call_hierarchy", {
-        "modulePath": CALC,
+        "fqn": CALC,
         "methodName": "Add",
     })
     e = assert_error(r, "missing projectName")
@@ -425,30 +475,44 @@ def test_missing_projectname_errors():
 
 
 @e2e_test(tool="get_method_call_hierarchy", kind="read")
-def test_missing_modulepath_errors():
-    """projectName present but modulePath omitted -> the second requireArguments check
-    fires -> "modulePath is required". (projectName must be present, else its guard wins
-    first — this isolates the modulePath branch.)"""
+def test_missing_fqn_errors():
+    """projectName present but fqn omitted -> the second requireArguments check fires ->
+    "fqn is required". (projectName must be present, else its guard wins first.)"""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
         "methodName": "Add",
     })
-    e = assert_error(r, "missing modulePath")
-    assert_error_quality(e, names=["modulePath"], suggests=["list_modules"],
-                         ctx="missing modulePath names the param")
+    e = assert_error(r, "missing fqn")
+    assert_error_quality(e, names=["fqn is required"], suggests=["get_metadata_objects"],
+                         ctx="missing fqn names the param")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
 @e2e_test(tool="get_method_call_hierarchy", kind="read")
+def test_retired_module_path_is_refused():
+    """The retired modulePath is refused, not silently ignored; the refusal names it and the
+    module address to pass instead."""
+    r = call("get_method_call_hierarchy", {
+        "projectName": PROJECT,
+        "modulePath": "CommonModules/Calc/Module.bsl",
+        "methodName": "Add",
+    })
+    e = assert_error(r, "retired modulePath")
+    assert_error_quality(e, names=["modulePath"], suggests=["fqn", "moduleType"],
+                         ctx="the retired path names the module address")
+    assert_no_diff("a refused call must not touch the project on disk")
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="read")
 def test_missing_methodname_errors():
-    """projectName + modulePath present but methodName omitted (direction omitted ->
+    """projectName + fqn present but methodName omitted (direction omitted ->
     defaults to callers, where methodName IS required) -> the methodName guard fires ->
     "methodName is required for callers/callees". (methodName is OPTIONAL only for
     direction="outgoing" — see test_outgoing_module_wide; here the default callers
     direction still requires it.)"""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": CALC,
+        "fqn": CALC,
     })
     e = assert_error(r, "missing methodName")
     # Actionable: names the missing param AND points at get_module_structure (the sibling
@@ -467,7 +531,7 @@ def test_invalid_direction_enum_errors_and_names_valid_values():
     would NOT error here -> this guards the enum validation."""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": CALC,
+        "fqn": CALC,
         "methodName": "Add",
         "direction": "sideways",
     })
@@ -488,7 +552,7 @@ def test_nonexistent_project_errors_and_names_value():
     bad = "NoSuchProject_ZZZ_e2e"
     r = call("get_method_call_hierarchy", {
         "projectName": bad,
-        "modulePath": CALC,
+        "fqn": CALC,
         "methodName": "Add",
     })
     e = assert_error(r, "non-existent project")
@@ -500,38 +564,32 @@ def test_nonexistent_project_errors_and_names_value():
 
 
 @e2e_test(tool="get_method_call_hierarchy", kind="read")
-def test_nonexistent_module_path_errors_and_names_value():
-    """A well-formed but non-existent modulePath cannot be loaded as a BSL Module ->
-    loadModule returns null -> ToolResult.error("Could not load EMF model for
-    <modulePath>. ..."). Names the offending path. This is the isError path (distinct
-    from method-not-found below, which includes the available-method list)."""
-    bad = "CommonModules/NoSuchModule_e2e/Module.bsl"
+def test_nonexistent_owner_errors_and_names_value():
+    """A well-formed fqn whose object does not exist is refused by name, pointing at the tool
+    that lists the objects (distinct from method-not-found below)."""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": bad,
+        "fqn": "CommonModule.NoSuchModule_e2e",
         "methodName": "Add",
     })
-    e = assert_error(r, "non-existent module path")
-    assert_error_quality(e, names=[bad], suggests=["EDT Error Log"],
-                         ctx="non-existent module path names the bad value")
+    e = assert_error(r, "non-existent owner")
+    assert_error_quality(e, names=["NoSuchModule_e2e"], suggests=["get_metadata_objects"],
+                         ctx="non-existent owner names the bad value")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
 @e2e_test(tool="get_method_call_hierarchy", kind="read")
-def test_non_module_path_errors_and_names_value():
-    """A path that exists in src/ but is NOT a BSL module ("Catalogs/Catalog/Catalog.mdo")
-    also fails to load as a Module (loadModule returns null) -> "Could not load EMF model
-    for <path>. ...". Uses a REAL metadata file so the rejection is about it not being a
-    BSL Module, not about it being missing."""
-    bad = "Catalogs/Catalog/Catalog.mdo"
+def test_owner_with_several_modules_requires_module_type():
+    """Catalog.Catalog has an object and a manager module: without moduleType the module is
+    ambiguous, and the refusal names the owner and its module kinds instead of guessing one."""
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": bad,
+        "fqn": "Catalog.Catalog",
         "methodName": "Add",
     })
-    e = assert_error(r, "path is not a BSL module")
-    assert_error_quality(e, names=[bad], suggests=[],
-                         ctx="non-module path named in the load error")
+    e = assert_error(r, "owner with several modules, no moduleType")
+    assert_error_quality(e, names=["Catalog.Catalog"], suggests=["moduleType", "ObjectModule", "ManagerModule"],
+                         ctx="the refusal names the owner and its module kinds")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
@@ -544,7 +602,7 @@ def test_nonexistent_method_returns_error_listing_available_methods():
     bad_method = "NoSuchMethod_e2e"
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": CALC,
+        "fqn": CALC,
         "methodName": bad_method,
         "direction": "callers",
     })
@@ -561,6 +619,8 @@ def test_nonexistent_method_returns_error_listing_available_methods():
                     "available-methods list must include the real method Add")
     assert_contains(message, "Test",
                     "available-methods list must include the real method Test")
+    assert_contains(message, CALC_LABEL, "the refusal names the module by its address")
+    assert_not_contains(message, ".bsl", "a module is named by its address, never by a path")
     assert_no_diff("a read tool must not touch the project on disk")
 
 
@@ -574,7 +634,7 @@ def test_method_not_found_in_empty_module_lists_zero_methods():
     bad_method = "Whatever_e2e"
     r = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
-        "modulePath": "CommonModules/Error/Module.bsl",
+        "fqn": "CommonModule.Error",
         "methodName": bad_method,
         "direction": "callers",
     })
@@ -595,7 +655,7 @@ def test_method_not_found_in_empty_module_lists_zero_methods():
 # so the runner reverts both the disk fixture and the in-memory model afterwards.
 #
 # Output contract asserted here (from formatTransitiveCallersOutput):
-#   "## Call Hierarchy (transitive): <modulePath> :: <method>"
+#   "## Call Hierarchy (transitive): <fqn> <moduleType> :: <method>"
 #   "**Direction:** Callers (who calls this method), transitive"
 #   "**Depth:** <n>"                       (+ " (requested N, clamped to max 5)" when clamped)
 #   "**Unique callers:** <n>"        (a module BODY is a caller too, hence not "methods")
@@ -604,7 +664,7 @@ def test_method_not_found_in_empty_module_lists_zero_methods():
 #   "**Repeat edges collapsed:** <n> ..."               (only when > 0)
 #   "**Not covered:** static invocations only - ..."
 #   "**Not searched:** other projects - ..."  (also on the flat answer)
-#   table: "| # | Level | Module | Method | Line | Via # | Flags |"
+#   table: "| # | Level | fqn | moduleType | Method | Line | Via # | Flags |"
 # ──────────────────────────────────────────────────────────────────────────────
 
 # The empty fixture module used to seed extra links in the chain.
@@ -656,19 +716,20 @@ def _transitive_rows(text):
 
     Parsing the real cells (rather than substring-matching the whole document) is what lets a
     test say "method X is at level 2 via row 1 with no flag" instead of "the text contains a 2
-    somewhere" - the difference between pinning the contract and pinning a coincidence."""
+    somewhere" - the difference between pinning the contract and pinning a coincidence.
+    "module" is the fixture path the row's fqn + moduleType cells name (_row_module)."""
     rows = []
     for line in (text or "").splitlines():
         if not line.startswith("|"):
             continue
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) != 7 or cells[0] == "#":
+        if len(cells) != 8 or cells[0] == "#":
             continue
         if set(cells[0]) <= set("-"):
             continue
         rows.append({
-            "num": cells[0], "level": cells[1], "module": cells[2],
-            "method": cells[3], "line": cells[4], "via": cells[5], "flags": cells[6],
+            "num": cells[0], "level": cells[1], "module": _row_module(cells[2], cells[3]),
+            "method": cells[4], "line": cells[5], "via": cells[6], "flags": cells[7],
         })
     return rows
 
@@ -693,11 +754,11 @@ LIMIT_SOURCE = """
 
 
 def _single_hop_rows(text):
-    """Data rows of the single-hop table (# | Module | Method | Line | Call Code)."""
+    """Data rows of the single-hop table (# | fqn | moduleType | Method | Line | Call Code)."""
     rows = []
     for line in (text or "").splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.startswith("|") else []
-        if len(cells) == 5 and cells[0].isdigit():
+        if len(cells) == 6 and cells[0].isdigit():
             rows.append(cells)
     return rows
 
@@ -711,7 +772,7 @@ def test_depth_one_stops_at_the_limit_and_exact_total_walks_every_candidate():
     ("at least"), never "showing 1 of N" - the tool does not know N. exactTotal=true reads both
     modules and reports the exact 3; without a limit to reach, the default call is exact too."""
     _seed(OK_MODULE, LIMIT_SOURCE, "Probe1224")
-    args = {"projectName": PROJECT, "modulePath": CALC, "methodName": "Add", "direction": "callers"}
+    args = {"projectName": PROJECT, "fqn": CALC, "methodName": "Add", "direction": "callers"}
 
     stopped = call("get_method_call_hierarchy", dict(args, limit=1))
     assert_ok(stopped, "callers of Calc.Add with limit=1")
@@ -743,7 +804,7 @@ def test_depth_one_stops_at_the_limit_and_exact_total_walks_every_candidate():
 def test_exact_total_with_depth_above_one_is_refused():
     """exactTotal has nothing to make exact once depth>1: there `limit` bounds the walk itself."""
     r = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": CALC, "methodName": "Add",
+        "projectName": PROJECT, "fqn": CALC, "methodName": "Add",
         "direction": "callers", "depth": 2, "exactTotal": True,
     })
     message = assert_error(r, "exactTotal with depth 2")
@@ -767,11 +828,11 @@ def test_depth_omitted_matches_an_explicit_depth_of_one_byte_for_byte():
     return the same document for a different reason. It is a FORWARD regression guard: it fails
     the day someone lets depth=1 drift away from the single-hop path."""
     base = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": CALC, "methodName": "Add", "direction": "callers",
+        "projectName": PROJECT, "fqn": CALC, "methodName": "Add", "direction": "callers",
     })
     assert_ok(base, "callers of Calc.Add without depth")
     explicit = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": CALC, "methodName": "Add",
+        "projectName": PROJECT, "fqn": CALC, "methodName": "Add",
         "direction": "callers", "depth": 1,
     })
     assert_ok(explicit, "callers of Calc.Add with depth=1")
@@ -780,7 +841,7 @@ def test_depth_omitted_matches_an_explicit_depth_of_one_byte_for_byte():
         _fail("depth=1 must be byte-identical to omitting depth.\n--- omitted ---\n%s\n--- depth=1 ---\n%s"
               % ((base.text or "")[:900], (explicit.text or "")[:900]))
     # And it must still be the SINGLE-HOP shape, not the transitive one.
-    assert_contains(base.text, "## Call Hierarchy: " + CALC + " :: Add",
+    assert_contains(base.text, "## Call Hierarchy: " + CALC_LABEL + " :: Add",
                     "depth=1 keeps the original heading")
     assert_not_contains(base.text, "(transitive)",
                         "depth=1 must not switch to the transitive renderer")
@@ -800,11 +861,11 @@ def test_transitive_walk_climbs_three_levels_and_records_the_witness_chain():
     _seed(OK_MODULE, CHAIN_SOURCE, "Level3")
 
     r = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": CALC, "methodName": "Add",
+        "projectName": PROJECT, "fqn": CALC, "methodName": "Add",
         "direction": "callers", "depth": 3,
     })
     assert_ok(r, "transitive callers of Calc.Add at depth 3")
-    assert_contains(r.text, "## Call Hierarchy (transitive): " + CALC + " :: Add",
+    assert_contains(r.text, "## Call Hierarchy (transitive): " + CALC_LABEL + " :: Add",
                     "the transitive renderer must announce itself")
     assert_contains(r.text, "**Direction:** Callers (who calls this method), transitive",
                     "transitive direction banner")
@@ -849,7 +910,7 @@ def test_the_depth_bound_marks_the_boundary_instead_of_hiding_it():
     _seed(OK_MODULE, CHAIN_SOURCE, "Level3")
 
     r = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": CALC, "methodName": "Add",
+        "projectName": PROJECT, "fqn": CALC, "methodName": "Add",
         "direction": "callers", "depth": 2,
     })
     assert_ok(r, "transitive callers of Calc.Add at depth 2")
@@ -889,7 +950,7 @@ def test_a_cycle_terminates_and_lists_each_method_once():
 """, "Ping")
 
     r = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": CALC, "methodName": "Add",
+        "projectName": PROJECT, "fqn": CALC, "methodName": "Add",
         "direction": "callers", "depth": 5,
     })
     assert_ok(r, "transitive callers across a cycle must return, not hang")
@@ -918,7 +979,7 @@ def test_a_self_recursive_method_is_listed_once_and_flagged_recursive():
 """, "Loop")
 
     r = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": OK_MODULE, "methodName": "Loop",
+        "projectName": PROJECT, **_module_args(OK_MODULE), "methodName": "Loop",
         "direction": "callers", "depth": 4,
     })
     assert_ok(r, "transitive callers of a self-recursive method")
@@ -938,7 +999,7 @@ def test_the_node_budget_cuts_the_walk_and_says_the_total_is_unknown():
     _seed(OK_MODULE, CHAIN_SOURCE, "Level3")
 
     r = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": CALC, "methodName": "Add",
+        "projectName": PROJECT, "fqn": CALC, "methodName": "Add",
         "direction": "callers", "depth": 3, "limit": 1,
     })
     assert_ok(r, "transitive callers with a budget of one node")
@@ -958,7 +1019,7 @@ def test_depth_above_the_ceiling_is_clamped_and_the_header_admits_it():
     silently answering a shallower question than the one asked is how an agent concludes
     "nothing else calls this" from a walk that never went that far."""
     r = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": CALC, "methodName": "Add",
+        "projectName": PROJECT, "fqn": CALC, "methodName": "Add",
         "direction": "callers", "depth": 99,
     })
     assert_ok(r, "an over-large depth is clamped, not rejected")
@@ -986,7 +1047,7 @@ def test_same_method_name_in_two_modules_does_not_merge_their_callers():
 """, "ВызовМаркераOK")
 
     r = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": CASCADE_EN, "methodName": "Marker",
+        "projectName": PROJECT, **_module_args(CASCADE_EN), "methodName": "Marker",
         "direction": "callers", "depth": 3,
     })
     assert_ok(r, "transitive callers of CascadeEn.Marker")
@@ -1008,7 +1069,7 @@ def test_depth_above_one_with_callees_is_refused_and_points_at_callers():
     graph. Refusing loudly beats answering confidently and wrongly - and the refusal must name
     the direction that does work."""
     r = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": CALC, "methodName": "Test",
+        "projectName": PROJECT, "fqn": CALC, "methodName": "Test",
         "direction": "callees", "depth": 3,
     })
     err = assert_error(r, "depth>1 with callees must be refused")
@@ -1021,7 +1082,7 @@ def test_depth_above_one_with_callees_is_refused_and_points_at_callers():
 def test_depth_above_one_with_outgoing_is_refused():
     """Same rule for the aggregated outgoing view, which also does not resolve its targets."""
     r = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": CALC, "direction": "outgoing", "depth": 2,
+        "projectName": PROJECT, "fqn": CALC, "direction": "outgoing", "depth": 2,
     })
     err = assert_error(r, "depth>1 with outgoing must be refused")
     assert_error_quality(err, names=["outgoing", "depth"], suggests=["callers"],
@@ -1039,7 +1100,7 @@ def test_depth_clamped_back_to_one_is_accepted_for_every_direction():
     build (which has no guard at all to fire), so it proves the guard's SHAPE going forward rather
     than proving this change."""
     r = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": CALC, "methodName": "Test",
+        "projectName": PROJECT, "fqn": CALC, "methodName": "Test",
         "direction": "callees", "depth": 0,
     })
     assert_ok(r, "depth=0 with callees is just the single hop")
@@ -1105,7 +1166,7 @@ def _replace1094(module_path, source, method):
 
 def _hierarchy1094(path, name="Probe1094", depth=1):
     response = call("get_method_call_hierarchy", {
-        "projectName": PROJECT, "modulePath": path, "methodName": name,
+        "projectName": PROJECT, **_module_args(path), "methodName": name,
         "direction": "callers", "depth": depth,
     })
     assert_ok(response, "hierarchy " + path)
@@ -1124,8 +1185,8 @@ def _sites1094(text):
         if not line.startswith("| "):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) == 5 and cells[0].isdigit():
-            rows.append(tuple(cells[1:4]))
+        if len(cells) == 6 and cells[0].isdigit():
+            rows.append((_row_module(cells[1], cells[2]), cells[3], cells[4]))
     return set(rows)
 
 

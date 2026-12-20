@@ -59,12 +59,12 @@ public final class CandidateModules
      * Builds the identical "could not load the BSL AST for this module" error JSON shared by every
      * direction. Names the failing module path and points at the EDT Error Log.
      *
-     * @param modulePath the source-relative module path that failed to load
+     * @param moduleFile the module file that failed to load
      * @return the {@link ToolResult#error} JSON string
      */
-    static String moduleLoadFailure(String modulePath)
+    static String moduleLoadFailure(IFile moduleFile)
     {
-        return ToolResult.error("Could not load EMF model for " + modulePath //$NON-NLS-1$
+        return ToolResult.error("Could not load EMF model for " + CallerReport.moduleLabel(moduleFile) //$NON-NLS-1$
             + MODULE_LOAD_FAILURE_SUFFIX).toJson();
     }
 

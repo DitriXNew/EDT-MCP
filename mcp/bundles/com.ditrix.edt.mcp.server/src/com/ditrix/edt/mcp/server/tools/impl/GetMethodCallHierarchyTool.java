@@ -15,11 +15,14 @@ import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallHierarchyService;
 import com.ditrix.edt.mcp.server.tools.hierarchy.HierarchyRequest;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 
 /**
  * Tool to find method call hierarchy - who calls this method (callers)
@@ -74,11 +77,9 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return ModuleAddressSchema.addModule(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
-                "EDT project name (required)", true) //$NON-NLS-1$
-            .stringProperty(McpKeys.MODULE_PATH,
-                "Path from src/ folder, e.g. 'CommonModules/MyModule/Module.bsl' (required)", true) //$NON-NLS-1$
+                "EDT project name (required)", true), true) //$NON-NLS-1$
             .stringProperty(HierarchyRequest.KEY_METHOD_NAME,
                 "Name of the procedure/function (case-insensitive). " //$NON-NLS-1$
                 + "Required for direction 'callers'/'callees'; optional for 'outgoing' " //$NON-NLS-1$
@@ -138,6 +139,7 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        return service.execute(params);
+        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
+        return retired != null ? ToolResult.error(retired).toJson() : service.execute(params);
     }
 }

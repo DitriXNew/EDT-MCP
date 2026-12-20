@@ -18,6 +18,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 
@@ -34,17 +35,20 @@ import com._1c.g5.v8.dt.bsl.model.SimpleStatement;
 import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.StringLiteral;
 import com._1c.g5.v8.dt.bsl.model.util.BslUtil;
-import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
 import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
@@ -144,11 +148,9 @@ public class GetOutgoingStructuresTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return ModuleAddressSchema.addModule(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
-                "EDT project name (required)", true) //$NON-NLS-1$
-            .stringProperty(McpKeys.MODULE_PATH,
-                "Path from src/ folder, e.g. 'CommonModules/MyModule/Module.bsl' (required)", true) //$NON-NLS-1$
+                "EDT project name (required)", true), true) //$NON-NLS-1$
             .stringProperty(KEY_METHOD,
                 "Optional method name (case-insensitive) to scope to one method; " //$NON-NLS-1$
                     + "omit to scan the whole module") //$NON-NLS-1$
@@ -183,23 +185,28 @@ public class GetOutgoingStructuresTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
+        if (retired != null)
+        {
+            return ToolResult.error(retired).toJson();
+        }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
-        String modulePath = JsonUtils.extractStringArgument(params, McpKeys.MODULE_PATH);
         String method = JsonUtils.extractStringArgument(params, KEY_METHOD);
         String qualifier = JsonUtils.extractStringArgument(params, KEY_QUALIFIER);
         int limit = JsonUtils.extractIntArgument(params, McpKeys.LIMIT, 100);
 
-        String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, McpKeys.MODULE_PATH);
+        String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, McpKeys.FQN);
         if (err != null)
         {
             return err;
         }
-
-        String addressProblem = BslModuleFiles.modulePathProblem(modulePath, McpKeys.MODULE_PATH);
-        if (addressProblem != null)
+        ModuleAddressArguments.Outcome target = ModuleAddressArguments.read(params, ProjectContext.of(projectName),
+            ModuleAddressArguments.Need.EXISTING_FILE);
+        if (!target.ok())
         {
-            return ToolResult.error(addressProblem).toJson();
+            return target.errorJson();
         }
+        IFile moduleFile = target.module().file();
 
         final int maxResults = Pagination.clampLimit(limit, MAX_RECORDS);
         final String methodFilter = (method != null && !method.isEmpty()) ? method : null;
@@ -207,7 +214,7 @@ public class GetOutgoingStructuresTool implements IMcpTool
 
         return ReadToolExecution.dispatchReadToolOnCaller(projectName, "Error collecting outgoing structures", //$NON-NLS-1$
             () -> SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME,
-                () -> analyze(projectName, modulePath, methodFilter, qualifierFilter, maxResults))),
+                () -> analyze(projectName, moduleFile, methodFilter, qualifierFilter, maxResults))),
             e -> ToolResult.error(e.getMessage()).toJson());
     }
 
@@ -215,7 +222,7 @@ public class GetOutgoingStructuresTool implements IMcpTool
      * Resolves the project/module (and, when requested, the single method), then walks the
      * selected method(s) collecting one record per outgoing qualified call.
      */
-    private String analyze(String projectName, String modulePath, String methodFilter,
+    private String analyze(String projectName, IFile moduleFile, String methodFilter,
         String qualifierFilter, int limit)
     {
         ProjectContext ctx = ProjectContext.of(projectName);
@@ -225,10 +232,12 @@ public class GetOutgoingStructuresTool implements IMcpTool
         }
         IProject project = ctx.project();
 
-        Module module = BslModuleModels.loadModuleOrThrowOnRestart(project, modulePath);
+        String label = ModuleAddressAnswer.ofFile(moduleFile).label();
+        Module module = BslModuleModels.loadModuleOrThrowOnRestart(project,
+            moduleFile.getProjectRelativePath().removeFirstSegments(1).toString());
         if (module == null)
         {
-            return ToolResult.error("Could not load EMF model for " + modulePath + //$NON-NLS-1$
+            return ToolResult.error("Could not load EMF model for " + label + //$NON-NLS-1$
                    ". Outgoing structures require BSL AST (EMF). Check EDT Error Log for details.").toJson(); //$NON-NLS-1$
         }
 
@@ -243,7 +252,7 @@ public class GetOutgoingStructuresTool implements IMcpTool
                 // make the JSON delivery path (JsonParser.parseString) throw and surface a
                 // protocol-level error instead of a clean isError result.
                 return ToolResult.error(
-                    BslMethodRecovery.missingMethodForAnalysis(module, project, modulePath, methodFilter)).toJson();
+                    BslMethodRecovery.missingMethodForAnalysis(module, moduleFile, label, methodFilter)).toJson();
             }
             methods.add(one);
         }

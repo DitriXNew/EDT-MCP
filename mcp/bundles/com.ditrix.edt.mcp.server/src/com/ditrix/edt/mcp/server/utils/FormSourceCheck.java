@@ -61,7 +61,7 @@ public final class FormSourceCheck
      * One problem in the source file.
      *
      * @param kind what the parser reported
-     * @param location {@code <project-relative file>:<line>:<column>}, or the file alone
+     * @param location {@code <form content FQN>:<line>:<column>}, or the content FQN alone; never a file path
      * @param message one sentence naming the value and the consequence
      */
     public record Problem(Kind kind, String location, String message)
@@ -70,6 +70,18 @@ public final class FormSourceCheck
 
     private FormSourceCheck()
     {
+    }
+
+    /**
+     * The label that locates a problem in a form's content: {@code <form FQN>.Form}, the address EDT gives
+     * the content, so a finding never names the file it was read from.
+     *
+     * @param formFqn the form's canonical FQN
+     * @return the label
+     */
+    public static String contentLabel(String formFqn)
+    {
+        return formFqn + ".Form"; //$NON-NLS-1$
     }
 
     /**
@@ -104,26 +116,30 @@ public final class FormSourceCheck
      * @param model the project's BM model; the load runs in a read of it, as the importer's does
      * @param relativePath the project-relative path from {@link #sourcePathOf}, or {@code null}
      * @param version the project's platform version, or {@code null} when unknown
+     * @param label what locations and messages name instead of the file ({@link #contentLabel})
      * @return the problems, empty when the file loads cleanly
      */
-    public static List<Problem> check(IProject project, IBmModel model, String relativePath, Version version)
+    public static List<Problem> check(IProject project, IBmModel model, String relativePath, Version version,
+        String label)
     {
         if (relativePath == null)
         {
-            return List.of(notChecked("(form)", "EDT names no source file for this form")); //$NON-NLS-1$ //$NON-NLS-2$
+            return List.of(notChecked(label, "EDT names no source file for this form")); //$NON-NLS-1$
         }
         IPath location = project.getLocation();
         File file = location == null ? null : location.append(relativePath).toFile();
         if (file == null || !file.isFile())
         {
-            return List.of(notChecked(relativePath, "the file does not exist on disk")); //$NON-NLS-1$
+            return List.of(notChecked(label, "the file does not exist on disk")); //$NON-NLS-1$
         }
-        Resource resource = new ResourceSetImpl().createResource(
-            URI.createPlatformResourceURI("/" + project.getName() + "/" + relativePath, true)); //$NON-NLS-1$ //$NON-NLS-2$
+        URI uri = URI.createPlatformResourceURI("/" + project.getName() + "/" + relativePath, true); //$NON-NLS-1$ //$NON-NLS-2$
+        Resource resource = new ResourceSetImpl().createResource(uri);
         if (resource == null)
         {
-            return List.of(notChecked(relativePath, "no .form parser is registered")); //$NON-NLS-1$
+            return List.of(notChecked(label, "no .form parser is registered")); //$NON-NLS-1$
         }
+        Scrub scrub = new Scrub(label, List.of(uri.toString(), uri.toPlatformString(true), file.getPath(),
+            file.getPath().replace('\\', '/'), relativePath));
         // EDT's resource clears getErrors() once the parse ends, so the diagnostics are caught as added.
         List<Resource.Diagnostic> errors = new ArrayList<>();
         List<Resource.Diagnostic> warnings = new ArrayList<>();
@@ -132,13 +148,13 @@ public final class FormSourceCheck
         try (InputStream in = new FileInputStream(file))
         {
             String failure = FormSourceLoader.load(project, model, resource, in, version);
-            return recorder.problems(relativePath, failure);
+            return recorder.problems(scrub, failure);
         }
         catch (IOException | RuntimeException e)
         {
             Log.error("Could not re-read the form source " + relativePath, e); //$NON-NLS-1$
-            return List.of(notChecked(relativePath, "it could not be read: " //$NON-NLS-1$
-                + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
+            return List.of(notChecked(label, "it could not be read: " //$NON-NLS-1$
+                + scrub.apply(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
         }
         finally
         {
@@ -202,22 +218,62 @@ public final class FormSourceCheck
             }
         }
 
-        List<Problem> problems(String relativePath, String failure)
+        List<Problem> problems(Scrub scrub, String failure)
         {
             List<Problem> problems = new ArrayList<>();
             for (Resource.Diagnostic diagnostic : errors)
             {
-                problems.add(problemOf(diagnostic, true, relativePath));
+                problems.add(problemOf(diagnostic, true, scrub));
             }
             for (Resource.Diagnostic diagnostic : warnings)
             {
-                problems.add(problemOf(diagnostic, false, relativePath));
+                problems.add(problemOf(diagnostic, false, scrub));
             }
             if (problems.isEmpty() && failure != null)
             {
-                problems.add(notChecked(relativePath, "the parser failed: " + failure)); //$NON-NLS-1$
+                problems.add(notChecked(scrub.label(), "the parser failed: " + scrub.apply(failure))); //$NON-NLS-1$
             }
             return problems;
+        }
+    }
+
+    /**
+     * Replaces every spelling of the source file in a text with the content label, longest first, so a parser
+     * message that quotes its resource names the form instead.
+     *
+     * @param label the content label
+     * @param paths the spellings of the file (URI, platform path, absolute path, project-relative path)
+     */
+    record Scrub(String label, List<String> paths)
+    {
+        Scrub with(String path)
+        {
+            List<String> all = new ArrayList<>(paths);
+            all.add(path);
+            return new Scrub(label, all);
+        }
+
+        String apply(String text)
+        {
+            if (text == null)
+            {
+                return null;
+            }
+            List<String> longestFirst = new ArrayList<>();
+            for (String path : paths)
+            {
+                if (path != null && !path.isEmpty())
+                {
+                    longestFirst.add(path);
+                }
+            }
+            longestFirst.sort((a, b) -> Integer.compare(b.length(), a.length()));
+            String result = text;
+            for (String path : longestFirst)
+            {
+                result = result.replace(path, label);
+            }
+            return result;
         }
     }
 
@@ -226,10 +282,10 @@ public final class FormSourceCheck
      *
      * @param diagnostic the diagnostic, usually EDT's wrapper around the parser's exception
      * @param error whether it came from {@code getErrors()}
-     * @param relativePath the file, for the location
+     * @param scrub the content label and the file spellings it replaces
      * @return the problem
      */
-    static Problem problemOf(Resource.Diagnostic diagnostic, boolean error, String relativePath)
+    static Problem problemOf(Resource.Diagnostic diagnostic, boolean error, Scrub scrub)
     {
         Object cause = diagnostic instanceof Throwable thrown && thrown.getCause() != null
             ? thrown.getCause() : diagnostic;
@@ -240,17 +296,18 @@ public final class FormSourceCheck
             line = located.getLine();
             column = located.getColumn();
         }
-        String location = line > 0 ? relativePath + ":" + line + ":" + column : relativePath; //$NON-NLS-1$ //$NON-NLS-2$
+        String location = line > 0 ? scrub.label() + ":" + line + ":" + column : scrub.label(); //$NON-NLS-1$ //$NON-NLS-2$
+        Scrub withOwn = scrub.with(diagnostic.getLocation());
         if (!error)
         {
-            return new Problem(Kind.WARNING, location, messageOf(diagnostic, cause) + "."); //$NON-NLS-1$
+            return new Problem(Kind.WARNING, location, withOwn.apply(messageOf(diagnostic, cause)) + "."); //$NON-NLS-1$
         }
         if (cause instanceof IllegalValueException illegal && illegal.getFeature() != null)
         {
-            return new Problem(Kind.INVALID_VALUE, location, invalidValueMessage(illegal.getObject(),
-                illegal.getFeature(), illegal.getValue()));
+            return new Problem(Kind.INVALID_VALUE, location, withOwn.apply(invalidValueMessage(illegal.getObject(),
+                illegal.getFeature(), illegal.getValue())));
         }
-        return new Problem(Kind.UNREADABLE, location, messageOf(diagnostic, cause)
+        return new Problem(Kind.UNREADABLE, location, withOwn.apply(messageOf(diagnostic, cause))
             + ". EDT could not load this part of the file, so it is not in the model and a re-save of the " //$NON-NLS-1$
             + "form drops it."); //$NON-NLS-1$
     }

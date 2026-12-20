@@ -13,7 +13,7 @@ r.is_error is set and r.error_text() reads structured["error"].
 
 Success payload shape (GetContentAssistTool.formatProposals):
   {"success":true,
-   "file":"/TestConfiguration/src/<modulePath>",   # workspace-absolute, leading /, with src/
+   "fqn":"<owner>", "moduleType":"<kind>",          # the module, canonical English
    "line":<echo>, "column":<echo>,
    "totalProposals":N,        # all proposals BEFORE contains-filter/offset/limit
    "filteredOut":F,           # dropped by the `contains` filter
@@ -55,14 +55,15 @@ inside the call resolves that local var + platform globals (proves a parsed file
 
 Real execute()/executeOnUiThread error paths exercised by the negative matrix:
   - projectName missing  -> "projectName is required"
-  - modulePath missing   -> "modulePath is required (or the deprecated alias filePath)"
+  - fqn missing          -> "fqn is required"
+  - retired modulePath / filePath -> refused, naming fqn + moduleType
   - line/column missing or non-numeric -> "Invalid line or column number"
   - line/column < 1      -> "Line and column must be >= 1"
   - project not found    -> "Project not found: <name>"
-  - module not found     -> "File not found: <path>. Pass a src/-relative module path ... Project: <name>."
+  - owner not found      -> refused by name, pointing at get_metadata_objects
   - line out of range    -> "Invalid line number: <N>"
   - column past line end -> "Position is outside document bounds"
-  - non-BSL file         -> "modulePath accepts only .bsl module files"
+  - a kind the owner lacks -> "'<fqn>' has no <kind>; its modules: ..."
 """
 
 from harness import (
@@ -76,17 +77,16 @@ from harness import (
     PROJECT,
 )
 
-# Canonical src-relative module path for the code fixture.
-CALC_MODULE = "CommonModules/Calc/Module.bsl"
+# The code fixture module's owner (one module, so moduleType is omitted).
+CALC_MODULE = "CommonModule.Calc"
 # The Add CALL on line 6: tab(1) + "Результат "(2..10) + "= "(11..13) -> "Add" at 14..16, '(' at 17.
 ADD_CALL_LINE = 6
 ADD_CALL_COL_AFTER = 17  # caret right after "Add", before '('
 
-# The managed-app module: local var Greeting declared line 7, used line 10.
-APP_MODULE = "Configuration/ManagedApplicationModule.bsl"
-
-# Workspace-absolute file echo the tool returns (file.getFullPath().toString()).
-CALC_FILE_ECHO = "/TestConfiguration/src/CommonModules/Calc/Module.bsl"
+# The managed-app module: local var Greeting declared line 7, used line 10. Addressed with the
+# Russian kind token: the configuration has several modules, so moduleType is required.
+APP_MODULE = "Configuration"
+APP_MODULE_TYPE = "\u041c\u043e\u0434\u0443\u043b\u044c\u0423\u043f\u0440\u0430\u0432\u043b\u044f\u0435\u043c\u043e\u0433\u043e\u041f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\u0438\u044f"  # МодульУправляемогоПриложения
 
 
 def _warm_for_proposals(args, ctx, tries=6):
@@ -112,12 +112,12 @@ def _warm_for_proposals(args, ctx, tries=6):
 def test_success_shape_echoes_position_and_file():
     """Deterministic-on-every-success contract (the echo fields do NOT depend on the
     cold-index race). A successful call must carry success:true, the workspace-
-    absolute `file` echo (with project + src/), the line/column we sent back
+    module address echo (fqn + moduleType, never a file path), the line/column we sent back
     verbatim, and the four count fields. A broken tool that mis-resolved the file or
     dropped the position would FAIL the file/line/column echo here."""
     r = call("get_content_assist", {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_MODULE,
         "line": ADD_CALL_LINE,
         "column": ADD_CALL_COL_AFTER,
     })
@@ -129,9 +129,10 @@ def test_success_shape_echoes_position_and_file():
     s = r.structured
 
     assert s.get("success") is True, "successful call must carry success:true"
-    # file echo is workspace-absolute and includes the project + src/ prefix.
-    assert s.get("file") == CALC_FILE_ECHO, \
-        "file echo must be the workspace-absolute path of the resolved module: %r" % s.get("file")
+    # The module is echoed as its canonical address; no file path is answered.
+    assert s.get("fqn") == "CommonModule.Calc" and s.get("moduleType") == "Module", \
+        "the module address of the resolved module must be echoed: %r" % s
+    assert "file" not in s and ".bsl" not in str(s), "a module is named by its address, never by a path: %r" % s
     # line/column round-trip exactly (proves the position reached the formatter).
     assert int(s.get("line")) == ADD_CALL_LINE, \
         "line must be echoed verbatim, got %r" % s.get("line")
@@ -157,7 +158,7 @@ def test_resolves_module_own_method_add():
     empty proposal list and FAILS. (Warmed to defeat the documented cold-index race.)"""
     args = {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_MODULE,
         "line": ADD_CALL_LINE,
         "column": ADD_CALL_COL_AFTER,
         "contains": "Add",
@@ -194,13 +195,16 @@ def test_resolves_local_variable_in_managed_app_module():
     # (tab=1, "Message"=2..8, '('=9, "Greeting"=10..17, ' '=18); col 16 is inside the name.
     args = {
         "projectName": PROJECT,
-        "modulePath": APP_MODULE,
+        "fqn": APP_MODULE,
+        "moduleType": APP_MODULE_TYPE,
         "line": 10,
         "column": 16,
         "contains": "Greeting",
     }
     r = _warm_for_proposals(args, "resolve local var Greeting (warmed)")
     s = r.structured
+    assert s.get("fqn") == "Configuration" and s.get("moduleType") == "ManagedApplicationModule", \
+        "the Russian kind token is echoed as the canonical English address: %r" % s
 
     assert int(s.get("totalProposals", 0)) > 0, \
         "content assist returned zero proposals even after warming (cold index or broken tool)"
@@ -223,7 +227,7 @@ def test_offset_pages_the_sorted_list_deterministically():
     shift the page."""
     base = {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_MODULE,
         "line": ADD_CALL_LINE,
         "column": ADD_CALL_COL_AFTER,
         "limit": 50,
@@ -273,7 +277,7 @@ def test_limit_caps_returned_proposals():
     return more than 1. (Warmed so totalProposals reflects a parsed index.)"""
     args = {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_MODULE,
         "line": ADD_CALL_LINE,
         "column": ADD_CALL_COL_AFTER,
         "limit": 1,
@@ -302,7 +306,7 @@ def test_extended_documentation_adds_documentation_field():
     disagree, proving the flag is honoured. (Warmed against the cold-index race.)"""
     base_args = {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_MODULE,
         "line": ADD_CALL_LINE,
         "column": ADD_CALL_COL_AFTER,
         "contains": "Add",
@@ -328,23 +332,20 @@ def test_extended_documentation_adds_documentation_field():
 
 
 @e2e_test(tool="get_content_assist", kind="read")
-def test_deprecated_filepath_alias_is_accepted():
-    """Back-compat: the deprecated `filePath` alias must resolve the SAME module as the
-    canonical `modulePath` (execute() falls back to filePath when modulePath is blank).
-    A regression that dropped the alias would error with 'modulePath is required'. We
-    assert the file echo proves the alias path resolved to the real Calc module."""
-    r = call("get_content_assist", {
-        "projectName": PROJECT,
-        "filePath": CALC_MODULE,  # deprecated alias, no modulePath
-        "line": ADD_CALL_LINE,
-        "column": ADD_CALL_COL_AFTER,
-    })
-    assert_ok(r, "content assist via deprecated filePath alias")
-    assert r.structured is not None, "JSON tool must return structuredContent"
-    # The alias must resolve to the same workspace-absolute file as modulePath would.
-    assert r.structured.get("file") == CALC_FILE_ECHO, \
-        "filePath alias must resolve the same module file as modulePath: %r" % r.structured.get("file")
-    assert_no_diff("a read tool must not touch the project on disk")
+def test_retired_path_arguments_are_refused():
+    """The retired `modulePath` and its old alias `filePath` are refused, not silently
+    ignored; the refusal names the parameter and the module address to pass instead."""
+    for retired in ("modulePath", "filePath"):
+        r = call("get_content_assist", {
+            "projectName": PROJECT,
+            retired: "CommonModules/Calc/Module.bsl",
+            "line": ADD_CALL_LINE,
+            "column": ADD_CALL_COL_AFTER,
+        })
+        e = assert_error(r, "retired " + retired)
+        assert_error_quality(e, names=[retired], suggests=["fqn", "moduleType"],
+                             ctx="the retired path names the module address")
+    assert_no_diff("a refused call must not touch the project on disk")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -353,9 +354,9 @@ def test_deprecated_filepath_alias_is_accepted():
 @e2e_test(tool="get_content_assist", kind="read")
 def test_missing_project_name_errors_clearly():
     """Required projectName omitted -> JsonUtils.requireArgument -> "projectName is
-    required" (the FIRST guard, before the modulePath guard)."""
+    required" (the FIRST guard, before the fqn guard)."""
     r = call("get_content_assist", {
-        "modulePath": CALC_MODULE, "line": ADD_CALL_LINE, "column": ADD_CALL_COL_AFTER})
+        "fqn": CALC_MODULE, "line": ADD_CALL_LINE, "column": ADD_CALL_COL_AFTER})
     e = assert_error(r, "missing projectName")
     # Names the missing param.
     # AUDIT: "projectName is required" names the param but offers no next step (no
@@ -366,16 +367,13 @@ def test_missing_project_name_errors_clearly():
 
 
 @e2e_test(tool="get_content_assist", kind="read")
-def test_missing_module_path_errors_actionably():
-    """Both modulePath AND the filePath alias omitted -> the dedicated guard fires:
-    "modulePath is required (or the deprecated alias filePath)". This error IS
-    actionable: it names the canonical param and points at the alias."""
+def test_missing_fqn_errors_actionably():
+    """The module address omitted -> "fqn is required"."""
     r = call("get_content_assist", {
         "projectName": PROJECT, "line": ADD_CALL_LINE, "column": ADD_CALL_COL_AFTER})
-    e = assert_error(r, "missing modulePath")
-    # Names the param AND tells you about the accepted alias -> a usable next step.
-    assert_error_quality(e, names=["modulePath"], suggests=["filePath"],
-                         ctx="missing modulePath names the param and the alias")
+    e = assert_error(r, "missing fqn")
+    assert_error_quality(e, names=["fqn is required"], suggests=[],
+                         ctx="missing fqn names the param")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
@@ -385,7 +383,7 @@ def test_missing_line_errors_on_invalid_number():
     NPE -> caught -> "Invalid line or column number". (column is supplied, so line is
     the missing one.)"""
     r = call("get_content_assist", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE, "column": ADD_CALL_COL_AFTER})
+        "projectName": PROJECT, "fqn": CALC_MODULE, "column": ADD_CALL_COL_AFTER})
     e = assert_error(r, "missing line")
     # AUDIT: the message says "Invalid line or column number" but does NOT say WHICH of
     # the two was missing/bad, nor that they are 1-based required ints. It names the
@@ -401,7 +399,7 @@ def test_non_numeric_column_errors_on_invalid_number():
     """A non-numeric `column` ("abc") -> Double.parseDouble throws NumberFormatException
     -> "Invalid line or column number". Distinguishes the parse guard from the <1 guard."""
     r = call("get_content_assist", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE,
+        "projectName": PROJECT, "fqn": CALC_MODULE,
         "line": ADD_CALL_LINE, "column": "abc"})
     e = assert_error(r, "non-numeric column")
     # AUDIT: same vague message — it does not echo the offending value 'abc' nor say
@@ -417,7 +415,7 @@ def test_zero_line_errors_must_be_ge_1():
     must be >= 1". This is a DIFFERENT branch from the parse error above; it proves the
     1-based contract is enforced, not silently clamped."""
     r = call("get_content_assist", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE,
+        "projectName": PROJECT, "fqn": CALC_MODULE,
         "line": 0, "column": ADD_CALL_COL_AFTER})
     e = assert_error(r, "line=0 below minimum")
     # Actionable: states the >= 1 requirement explicitly (the 1-based rule).
@@ -432,7 +430,7 @@ def test_nonexistent_project_errors_and_names_value():
     false -> "Project not found: <name>"."""
     bad = "NoSuchProject_ZZZ_e2e"
     r = call("get_content_assist", {
-        "projectName": bad, "modulePath": CALC_MODULE,
+        "projectName": bad, "fqn": CALC_MODULE,
         "line": ADD_CALL_LINE, "column": ADD_CALL_COL_AFTER})
     e = assert_error(r, "non-existent project")
     # Names the bad project value.
@@ -446,19 +444,14 @@ def test_nonexistent_project_errors_and_names_value():
 
 @e2e_test(tool="get_content_assist", kind="read")
 def test_nonexistent_module_errors_and_names_path():
-    """A well-formed but non-existent modulePath -> resolveModuleFile -> !file.exists()
-    -> "File not found: <path>. ... Project: <name>.". The message echoes
-    the caller's src-relative path (CommonModules/...) and the project name."""
-    bad = "CommonModules/NoSuchModule_e2e/Module.bsl"
+    """A well-formed fqn whose object does not exist is refused by name, pointing at the
+    tool that lists the objects."""
     r = call("get_content_assist", {
-        "projectName": PROJECT, "modulePath": bad,
+        "projectName": PROJECT, "fqn": "CommonModule.NoSuchModule_e2e",
         "line": 1, "column": 1})
     e = assert_error(r, "non-existent module")
-    # Names the bad module path AND the project it was looked up in.
-    # AUDIT: it names the bad path + project but does not point at list_modules /
-    # read_module_source to discover a valid module -> suggests=[]. Fix-card.
-    assert_error_quality(e, names=["NoSuchModule_e2e", PROJECT], suggests=[],
-                         ctx="non-existent module names the path and project")
+    assert_error_quality(e, names=["NoSuchModule_e2e"], suggests=["get_metadata_objects"],
+                         ctx="non-existent module names the owner")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
@@ -470,7 +463,7 @@ def test_line_out_of_range_errors_with_line_number():
     Note: this physically opens the editor, so a transient cold-index could theoretically
     intervene; the line is grossly out of range so the BadLocationException is robust."""
     r = call("get_content_assist", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE,
+        "projectName": PROJECT, "fqn": CALC_MODULE,
         "line": 9999, "column": 1})
     e = assert_error(r, "line out of range")
     # The message echoes the offending line number -> names the bad value.
@@ -485,7 +478,7 @@ def test_column_past_line_end_errors_out_of_bounds():
     document.getLength() -> "Position is outside document bounds". Distinct from the
     invalid-line branch (the line resolves; the COLUMN is what overshoots)."""
     r = call("get_content_assist", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE,
+        "projectName": PROJECT, "fqn": CALC_MODULE,
         "line": ADD_CALL_LINE, "column": 9999})
     e = assert_error(r, "column past document end")
     # AUDIT: "Position is outside document bounds" describes the failure but does NOT
@@ -498,13 +491,10 @@ def test_column_past_line_end_errors_out_of_bounds():
 
 
 @e2e_test(tool="get_content_assist", kind="read")
-def test_non_bsl_file_is_rejected_by_module_resolver():
-    """Both the canonical selector and its alias reject metadata before the editor is opened."""
-    path = "Configuration/Configuration.mdo"
-    for selector in ("modulePath", "filePath"):
-        result = call("get_content_assist", {
-            "projectName": PROJECT, selector: path, "line": 1, "column": 1})
-        error = assert_error(result, "non-BSL file via " + selector)
-        assert_error_quality(error, names=["modulePath accepts only .bsl module files", path],
-                             suggests=["list_modules"])
+def test_a_kind_the_owner_lacks_is_rejected_by_the_module_resolver():
+    """A module kind the owner does not have is refused before the editor is opened, naming the real kinds."""
+    result = call("get_content_assist", {
+        "projectName": PROJECT, "fqn": "Configuration", "moduleType": "ObjectModule", "line": 1, "column": 1})
+    error = assert_error(result, "a kind the configuration lacks")
+    assert_error_quality(error, names=["ObjectModule"], suggests=["ManagedApplicationModule"])
     assert_no_diff("an invalid call must not touch the project on disk")

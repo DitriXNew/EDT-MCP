@@ -6,8 +6,8 @@ Pause BSL execution at a selected source line during debugging, optionally only 
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name |
-| modulePath | — | string | Module path from src/, e.g. CommonModules/Foo/Module.bsl (required) |
-| module | — | string | Deprecated alias of modulePath; pass modulePath instead |
+| fqn | yes | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
+| moduleType | — | string (one of: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule) | Omit when the object has only one module. |
 | lineNumber | yes | integer | 1-based line number (required) |
 | condition | — | string | BSL boolean expression evaluated at the line; omit or pass an empty string to clear it |
 | hitCount | — | integer | Positive hit count; omit or pass 0 to clear it. EDT transmits hit counts only to 1C:Enterprise 8.3.24 or newer |
@@ -21,7 +21,7 @@ Creates or updates a line breakpoint on a BSL module so the 1C application suspe
 - Setting up a debug session before `launch` (or before attaching to a running infobase).
 
 ## Parameter details
-- `modulePath` (required) - the `.bsl` path relative to the project's `src/` folder, e.g. `CommonModules/Foo/Module.bsl` (from `list_modules`); an absolute path, a network share or a `..` segment is refused. (`module` is a deprecated alias.)
+- `fqn` (required) + `moduleType` - the module's owner, e.g. `CommonModule.Foo` or `Catalog.Goods`, and its kind (omit it when the owner has one module). A stack frame or `list_breakpoints` entry gives the pair.
 - `projectName` (required) - the project the module belongs to.
 - `lineNumber` (required) - 1-based line to break on.
 - `condition` - BSL boolean expression evaluated at the line; omit or pass an empty string to clear it.
@@ -29,7 +29,7 @@ Creates or updates a line breakpoint on a BSL module so the 1C application suspe
 - `hitCondition` - Hit-count comparison; requires a positive hitCount and defaults to EQUALS. Exact values: `EQUALS`, `EQUAL_OR_LESS`, `EQUAL_OR_HIGHER`, `MULTIPLIER`.
 
 ## What you get
-JSON: `action` (`created` or `updated`), `breakpointId` (the Eclipse marker id - keep it to remove the breakpoint later), the echoed `modulePath` / `resolvedFile`, and `lineNumber`. Configured condition/hit-count fields are included when set. If native setter methods are absent, `configurationFallback` says which verified EDT marker attributes were written - including when the set as a whole reports NOT applied, because one member may have written attributes while another took nothing at all.
+JSON: `action` (`created` or `updated`), `breakpointId` (the Eclipse marker id - keep it to remove the breakpoint later), the module's canonical `fqn` + `moduleType`, and `lineNumber`. Configured condition/hit-count fields are included when set. If native setter methods are absent, `configurationFallback` says which verified EDT marker attributes were written - including when the set as a whole reports NOT applied, because one member may have written attributes while another took nothing at all.
 
 ## Notes & gotchas
 - **`degraded: true` means the breakpoint may NOT actually suspend execution** (the EDT BSL breakpoint class wasn't available, so it fell back to a plain marker). Verify it appears in EDT's Breakpoints view.

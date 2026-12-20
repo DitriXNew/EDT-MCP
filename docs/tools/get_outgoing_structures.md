@@ -6,7 +6,8 @@ Discover the fields passed to outgoing or qualified BSL method calls. BEST-EFFOR
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name (required) |
-| modulePath | yes | string | Path from src/ folder, e.g. 'CommonModules/MyModule/Module.bsl' (required) |
+| fqn | yes | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
+| moduleType | — | string (one of: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule) | Omit when the object has only one module. |
 | method | — | string | Optional method name (case-insensitive) to scope to one method; omit to scan the whole module |
 | qualifier | — | string | Optional call-qualifier filter: keep only calls whose <var> in <var>.Method(...) matches this by prefix or equality (case-insensitive) |
 | limit | — | integer | Max records. Default: 100, max: 500 |
@@ -23,7 +24,7 @@ This is a HEURISTIC, best-effort tool. It is flow-insensitive and reports LITERA
 
 ## Parameters
 - `projectName` (required) - EDT project name.
-- `modulePath` (required) - path from the project's `src/` folder to the BSL module to scan, e.g. `CommonModules/MyModule/Module.bsl` or `Documents/SalesOrder/ObjectModule.bsl`. Addressing is by module path only (there is no fqn / moduleType parameter — this matches `get_method_call_hierarchy`).
+- `fqn` (required) + `moduleType` - the BSL module to scan: its owner, e.g. `CommonModule.MyModule` or `Document.SalesOrder`, and its kind (e.g. `ObjectModule`; omit it when the owner has one module).
 - `method` (optional) - restrict the scan to a single procedure/function (resolved case-insensitively by programmatic Name via the same finder as `get_method_call_hierarchy`). Omit it to scan the whole module. An unknown method name returns a not-found response listing the module's methods.
 - `qualifier` (optional) - keep only calls whose qualifier (the variable/module name before the dot, e.g. `Модуль` in `Модуль.Метод(...)`) matches this value (prefix or exact). Use it to narrow to one target module.
 - `limit` (optional) - max structure records returned; default 100, max 500 (clamped). When the record cap is hit, `truncated` is `true`.

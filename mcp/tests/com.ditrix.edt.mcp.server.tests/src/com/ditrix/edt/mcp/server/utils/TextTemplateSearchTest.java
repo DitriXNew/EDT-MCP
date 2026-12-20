@@ -39,6 +39,8 @@ public class TextTemplateSearchTest
 {
     private static final String REPORT = "Reports/Отчет/Templates/Запрос/Template.txt"; //$NON-NLS-1$
     private static final String COMMON = "CommonTemplates/Query/Template.txt"; //$NON-NLS-1$
+    private static final String REPORT_KEY = "src/" + REPORT; //$NON-NLS-1$
+    private static final String REPORT_FQN = "Report.Отчет.Template.Запрос"; //$NON-NLS-1$
 
     @Rule
     public TemporaryFolder temporary = new TemporaryFolder();
@@ -82,13 +84,13 @@ public class TextTemplateSearchTest
             });
     }
 
-    private ResourceTextSearch scan(String query, boolean sensitive, String mask, String prefix,
+    private ResourceTextSearch scan(String query, boolean sensitive, SearchScope scope, String prefix,
         int limit, boolean details, IFile... files) throws Exception
     {
         Pattern pattern = Pattern.compile(Pattern.quote(query), sensitive ? 0
             : Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS);
         // Reader/rendering tests supply known eligibility; separate metadata tests use the real resolver.
-        ResourceTextSearch search = ResourceTextSearch.withTextTemplates(pattern, mask, prefix,
+        ResourceTextSearch search = ResourceTextSearch.withTextTemplates(pattern, scope, prefix,
             limit, 5, details, path -> true);
         for (IFile file : files)
         {
@@ -96,6 +98,11 @@ public class TextTemplateSearchTest
         }
         search.finish();
         return search;
+    }
+
+    private static SearchScope objects(String entry)
+    {
+        return SearchScope.of(ObjectScopeFilter.variants(List.of(entry), false), false, java.util.Set.of());
     }
 
     private String render(String mode, ResourceTextSearch search)
@@ -180,7 +187,7 @@ public class TextTemplateSearchTest
         search.visit(file("Arbitrary/Отчет/Templates/Запрос/Template.txt", "needle"));
         search.visit(file(REPORT, "needle"));
         search.finish();
-        assertEquals(List.of(REPORT), List.copyOf(search.getMatchCountByFile().keySet()));
+        assertEquals(List.of(REPORT_KEY), List.copyOf(search.getMatchCountByFile().keySet()));
         assertEquals(6, search.getTextTemplates().getBytesRead());
         assertEquals(0, search.getTextTemplates().getOversizedFiles());
         assertEquals(0, search.getTextTemplates().getBudgetSkippedFiles());
@@ -265,9 +272,9 @@ public class TextTemplateSearchTest
     {
         int[] checked = {0};
         ResourceTextSearch search = ResourceTextSearch.withTextTemplates(Pattern.compile("needle"),
-            "**/Template.txt", "Reports/", 10, 0, true, path -> {
+            objects(".Template."), "Reports/", 10, 0, true, path -> {
                 checked[0]++;
-                if (path.equals(REPORT))
+                if (path.equals(REPORT_KEY))
                 {
                     throw new IllegalStateException("Metadata read failed");
                 }
@@ -326,7 +333,7 @@ public class TextTemplateSearchTest
                 file(REPORT, bytes, "ISO-8859-1"));
             assertTrue(encoding, search.isComplete());
             assertEquals(encoding, 1, search.getTotalMatches());
-            assertEquals(encoding, 1, search.getMatchesByFile().get(REPORT).get(0).getColumn());
+            assertEquals(encoding, 1, search.getMatchesByFile().get(REPORT_KEY).get(0).getColumn());
             assertEquals(encoding, bytes.length, search.getTextTemplates().getBytesRead());
         }
         byte[] bytes = "needle ВЫБРАТЬ".getBytes(Charset.forName("windows-1251"));
@@ -379,20 +386,20 @@ public class TextTemplateSearchTest
         search.visit(file("CommonModules/A/Module.bsl", "needle\n")); //$NON-NLS-1$ //$NON-NLS-2$
         search.finish();
         assertEquals(1, search.getTotalMatches());
-        assertEquals(List.of("CommonModules/A/Module.bsl"), //$NON-NLS-1$
+        assertEquals(List.of("src/CommonModules/A/Module.bsl"), //$NON-NLS-1$
             List.copyOf(search.getMatchCountByFile().keySet()));
         assertNull(search.getTextTemplates());
         assertEquals(0, search.getMatchesByFile().values().iterator().next().get(0).getColumn());
         assertEquals("## Search Results for \"needle\"\n\n**Total:** 1 matching lines in 1 files\n\n" //$NON-NLS-1$
-            + "### CommonModules/A/Module.bsl\n\n**Line 1:**\n```bsl\n1: needle\n```\n\n", //$NON-NLS-1$
+            + "### CommonModule.A Module\n\n**Line 1:**\n```bsl\n1: needle\n```\n\n", //$NON-NLS-1$
             render("full", search)); //$NON-NLS-1$
         assertEquals("## Search Lines for \"needle\"\n\n**Total:** 1 matching lines in 1 files\n\n" //$NON-NLS-1$
-            + "```text\nCommonModules/A/Module.bsl:1: needle\n```\n", render("lines", search)); //$NON-NLS-1$
+            + "```text\nCommonModule.A Module:1: needle\n```\n", render("lines", search)); //$NON-NLS-1$
         assertEquals("## Search Count for \"needle\"\n\n**Total matching lines:** 1 in **1** files\n", //$NON-NLS-1$
             render("count", search)); //$NON-NLS-1$
         assertEquals("## Search Files for \"needle\"\n\n**Total matching lines:** 1 in **1** files\n\n" //$NON-NLS-1$
-            + MarkdownUtils.tableHeader("File", "Matching lines") //$NON-NLS-1$
-            + MarkdownUtils.tableRow("CommonModules/A/Module.bsl", "1"), render("files", search)); //$NON-NLS-1$
+            + MarkdownUtils.tableHeader("fqn", "moduleType", "Matching lines") //$NON-NLS-1$
+            + MarkdownUtils.tableRow("CommonModule.A", "Module", "1"), render("files", search)); //$NON-NLS-1$
     }
 
     @Test
@@ -401,9 +408,9 @@ public class TextTemplateSearchTest
         IFile file = file(REPORT, "\ufeffSELECT\r\n  ВЫБРАТЬ ВТ.Поле\r\nSELECT ВТ.Поле\n"); //$NON-NLS-1$
         ResourceTextSearch search = scan("вт.поле", false, null, null, 10, true, file); //$NON-NLS-1$
         assertEquals(2, search.getTotalMatches());
-        assertEquals(2, search.getMatchesByFile().get(REPORT).get(0).getLineNumber());
-        assertEquals(11, search.getMatchesByFile().get(REPORT).get(0).getColumn());
-        assertEquals(8, search.getMatchesByFile().get(REPORT).get(1).getColumn());
+        assertEquals(2, search.getMatchesByFile().get(REPORT_KEY).get(0).getLineNumber());
+        assertEquals(11, search.getMatchesByFile().get(REPORT_KEY).get(0).getColumn());
+        assertEquals(8, search.getMatchesByFile().get(REPORT_KEY).get(1).getColumn());
         assertEquals(0, scan("вт.поле", true, null, null, 10, true, file).getTotalMatches()); //$NON-NLS-1$
         assertEquals(1, scan("SELECT", true, null, null, 10, true, //$NON-NLS-1$
             file(COMMON, "SELECT\nВЫБРАТЬ\n")).getTotalMatches()); //$NON-NLS-1$
@@ -415,15 +422,20 @@ public class TextTemplateSearchTest
     {
         String source = "<html>" + "x".repeat(200_000) + "needle</html>"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         ResourceTextSearch search = scan("needle", true, null, null, 10, true, file(REPORT, source)); //$NON-NLS-1$
-        ResourceTextSearch.Match match = search.getMatchesByFile().get(REPORT).get(0);
+        ResourceTextSearch.Match match = search.getMatchesByFile().get(REPORT_KEY).get(0);
         assertEquals(200_007, match.getColumn());
         assertEquals(300, match.getLineText().length());
         assertTrue(match.getLineText().endsWith("needle</html>")); //$NON-NLS-1$
         assertEquals(List.of(match.getLineText()), match.getContextLines());
         assertTrue(render("full", search).contains("Text template; Line 1, Column 200007")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(render("lines", search) //$NON-NLS-1$
-            .contains(REPORT + ":1:200007 [text template]: ")); //$NON-NLS-1$
-        assertTrue(render("files", search).contains("| 1 | text template |")); //$NON-NLS-1$ //$NON-NLS-2$
+            .contains(REPORT_FQN + ":1:200007 [text template]: ")); //$NON-NLS-1$
+        assertTrue(render("files", search).contains("| " + REPORT_FQN + " |  | 1 | text template |")); //$NON-NLS-1$ //$NON-NLS-2$
+        for (String mode : List.of("full", "lines", "files")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            assertTrue(mode, render(mode, search).contains("Read a text template hit with get_metadata_details")); //$NON-NLS-1$
+        }
+        assertFalse(render("count", search).contains("get_metadata_details")); //$NON-NLS-1$ //$NON-NLS-2$
         for (String mode : List.of("full", "lines", "files", "count")) //$NON-NLS-1$
         {
             assertTrue(mode, render(mode, search).length() < 1000);
@@ -447,16 +459,17 @@ public class TextTemplateSearchTest
         IFile report = file(REPORT, "needle"); //$NON-NLS-1$
         IFile common = file(COMMON, "needle"); //$NON-NLS-1$
         IFile huge = file("DataProcessors/P/Templates/T/Template.txt", "x".repeat(300_000)); //$NON-NLS-1$
-        ResourceTextSearch search = scan("needle", true, "**/Template.txt", "Reports/", 10, true, //$NON-NLS-1$
+        ResourceTextSearch search = scan("needle", true, objects(".Template."), "Reports/", 10, true, //$NON-NLS-1$
             report, common, huge);
-        assertEquals(List.of(REPORT), List.copyOf(search.getMatchCountByFile().keySet()));
+        assertEquals(List.of(REPORT_KEY), List.copyOf(search.getMatchCountByFile().keySet()));
         assertEquals(6, search.getTextTemplates().getBytesRead());
         assertTrue(search.isComplete());
-        assertEquals(1, scan("needle", true, "*запрос*", //$NON-NLS-1$
+        assertEquals(1, scan("needle", true, objects("запрос"), //$NON-NLS-1$
             null, 10, true, report, common).getTotalMatches());
-        assertEquals(1, scan("needle", true, "Templates", null, 10, true, report).getTotalMatches()); //$NON-NLS-1$
-        ResourceTextSearch rejected = scan("needle", true, "*.bsl", null, 10, true, report); //$NON-NLS-1$
-        assertTrue(rejected.fileMaskMatchedNoFile());
+        assertEquals(1, scan("needle", true, objects("Report."), null, 10, true, report).getTotalMatches()); //$NON-NLS-1$
+        ResourceTextSearch rejected = scan("needle", true,
+            SearchScope.of(java.util.Set.of(), false, java.util.Set.of(BslModuleAddress.Kind.MODULE)), null, 10, true, report); //$NON-NLS-1$
+        assertTrue(rejected.scopeMatchedNoFile());
         assertEquals(0, rejected.getTextTemplates().getBytesRead());
         assertEquals(1, scan("needle", true, null, "CommonTemplates/", //$NON-NLS-1$
             10, true, report, common).getTotalMatches());
@@ -470,7 +483,7 @@ public class TextTemplateSearchTest
         assertEquals(3, search.getTotalMatches());
         assertEquals(2, search.getTotalMatchedFiles());
         assertEquals(1, search.getShownMatches());
-        assertEquals(Integer.valueOf(2), search.getMatchCountByFile().get(REPORT));
+        assertEquals(Integer.valueOf(2), search.getMatchCountByFile().get(REPORT_KEY));
         assertEquals(27, search.getTextTemplates().getBytesRead());
         assertEquals(0, scan("needle", true, null, null, 10, false, //$NON-NLS-1$
             file(COMMON, "needle")).getShownMatches()); //$NON-NLS-1$

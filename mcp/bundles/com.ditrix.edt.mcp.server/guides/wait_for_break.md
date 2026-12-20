@@ -9,10 +9,10 @@ Blocks until the running 1C application hits a breakpoint (or otherwise suspends
 - `timeout` - how long to wait, in seconds (default 60, maximum 498; higher values are refused before execution). Target/request/settle and stack/result work share a further 10s allowance around the explicit wait; the complete call is bounded.
 
 ## What you get
-On a hit: JSON with `hit: true`, `threadId`, `threadName`, and `frames` - each frame carrying `frameIndex`, a stable `frameRef`, `name`, `line`, and (for BSL frames) `modulePath` + `project`. `topFrameRef` points at the top frame. On timeout: `hit: false`, `reason: "timeout"` - **the launch is NOT terminated**, so just call again to keep waiting.
+On a hit: JSON with `hit: true`, `threadId`, `threadName`, and `frames` - each frame carrying `frameIndex`, a stable `frameRef`, `name`, `line`, and for BSL frames `project` + `fqn` + `moduleType` (or `outsideMetadata`). `topFrameRef` points at the top frame. On timeout: `hit: false`, `reason: "timeout"` - **the launch is NOT terminated**, so just call again to keep waiting.
 
 ## Notes & gotchas
 - Keep the `frameRef` / `topFrameRef` values - feed them to `get_variables` and `evaluate_expression`; use `threadId` for `step` and `resume`.
 - It catches a suspend that already happened before the call too (e.g. a manual breakpoint hit in EDT), so you won't miss an early break.
-- The `modulePath` + `project` on a frame let you chain straight into `read_module_source` / `set_breakpoint` at the current location.
+- A frame's `project` + `fqn` + `moduleType` chain straight into `read_module_source` / `set_breakpoint` at the current location.
 - A timeout is normal if the code path wasn't exercised - trigger the action in 1C, then wait again.
