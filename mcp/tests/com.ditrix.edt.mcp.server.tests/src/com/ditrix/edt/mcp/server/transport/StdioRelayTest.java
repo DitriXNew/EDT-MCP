@@ -54,7 +54,7 @@ public class StdioRelayTest extends StdioTestSupport
         assertEquals("2099-07-28", error.getAsJsonObject("data").get("requested").getAsString());
         assertEquals("2026-07-28", error.getAsJsonObject("data").getAsJsonArray("supported").get(0).getAsString());
         assertEquals("complete", messages.get(1).getAsJsonObject("result").get("resultType").getAsString());
-        assertEquals(5, messages.get(2).getAsJsonObject("result").getAsJsonArray("skills").size());
+        assertEquals(6, messages.get(2).getAsJsonObject("result").getAsJsonArray("skills").size());
         assertEquals(-32602, messages.get(3).getAsJsonObject("error").get("code").getAsInt());
     }
 

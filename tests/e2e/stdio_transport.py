@@ -35,7 +35,7 @@ def check_modern(command, workspace):
         assert discovery["capabilities"]["extensions"]["io.modelcontextprotocol/skills"] == {}
         assert discovery["supportedVersions"] == H.modern_rpc("server/discover")["supportedVersions"]
         expected = H.modern_rpc("skills/list")["skills"]
-        assert len(expected) == 5
+        assert len(expected) == 6
         for attached in (False, True):
             if attached:
                 projects = invoke("tools/call", name="list_projects", arguments={"format": "json"})
