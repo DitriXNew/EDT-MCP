@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.metadata.write;
 
 import static com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService.Props;
 
+import java.util.Map;
 import java.util.UUID;
 
 import org.eclipse.emf.ecore.EClass;
@@ -42,7 +43,8 @@ public final class MemberInitialization
         public final Version version;
         public final String name;
         public final Props props;
-        public final String synonymLanguage;
+        /** The resolved synonyms, code to text; {@code null} or empty when none. */
+        public final Map<String, String> synonyms;
         public final EStructuralFeature feature;
         /** The platform type provider a member left without its mandatory type is defaulted with. */
         public final IEObjectProvider typeProvider;
@@ -53,16 +55,16 @@ public final class MemberInitialization
          * ({@link MemberTypeDefaults#typeProviderFor}).
          */
         public MemberChildSpec(IModelObjectFactory factory, EClass elementType, EObject owner, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
-            Version version, String name, Props props, String synonymLanguage,
+            Version version, String name, Props props, Map<String, String> synonyms,
             EStructuralFeature feature)
         {
-            this(factory, elementType, owner, version, name, props, synonymLanguage, feature,
+            this(factory, elementType, owner, version, name, props, synonyms, feature,
                 MemberTypeDefaults.typeProviderFor(elementType, version));
         }
 
         /** A spec with an explicit type provider (the headless tests pass a mocked one). */
         public MemberChildSpec(IModelObjectFactory factory, EClass elementType, EObject owner, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
-            Version version, String name, Props props, String synonymLanguage,
+            Version version, String name, Props props, Map<String, String> synonyms,
             EStructuralFeature feature, IEObjectProvider typeProvider)
         {
             this.factory = factory;
@@ -71,7 +73,7 @@ public final class MemberInitialization
             this.version = version;
             this.name = name;
             this.props = props;
-            this.synonymLanguage = synonymLanguage;
+            this.synonyms = synonyms;
             this.feature = feature;
             this.typeProvider = typeProvider;
         }
@@ -127,7 +129,7 @@ public final class MemberInitialization
             ((BasicTemplate)child).setTemplateType(TemplateType.SPREADSHEET_DOCUMENT);
         }
         MemberTypeDefaults.ensureMandatoryType(child, spec.typeProvider);
-        CreationFeatures.applyScalarProps(child, spec.props, spec.synonymLanguage);
+        CreationFeatures.applyScalarProps(child, spec.props, spec.synonyms);
         CreationFeatures.addToFeature(spec.owner, spec.feature, child);
         // setAsDefault was validated by prepareMainSchema (issue #919): the report now points at its new DCS.
         if (spec.props.setAsDefault && child instanceof BasicTemplate)
@@ -150,7 +152,7 @@ public final class MemberInitialization
         MdObject child = (MdObject)EcoreUtil.create(spec.elementType);
         child.setName(spec.name);
         child.setUuid(UUID.randomUUID());
-        CreationFeatures.applyScalarProps(child, spec.props, spec.synonymLanguage);
+        CreationFeatures.applyScalarProps(child, spec.props, spec.synonyms);
         CreationFeatures.addToFeature(spec.owner, spec.feature, child);
         return child;
     }

@@ -61,6 +61,10 @@ public final class ToolInvocation
         IMcpTool tool = toolRegistry.getTool(toolName);
         if (tool == null)
         {
+            if (request.stateless())
+            {
+                return JsonRpcErrors.unknownTool(requestId);
+            }
             return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_METHOD_NOT_FOUND,
                 String.format(Locale.ROOT, McpConstants.REFUSAL_TOOL_NOT_FOUND, toolName));
         }
@@ -99,9 +103,10 @@ public final class ToolInvocation
         }
 
         // A top-level argument the schema does not declare is a typo the tool's reader would never see: a tool that
-        // can change anything is refused before it runs, a read-only one runs and says what it ignored.
+        // can change anything, a retired path or an active-editor fallback is refused before it runs; any other
+        // read-only call runs and says what it ignored.
         List<String> unknown = UnknownArguments.find(tool.getName(), tool.getInputSchema(), request.getArguments());
-        if (!unknown.isEmpty() && !UnknownArguments.isReadOnly(tool))
+        if (UnknownArguments.refuses(tool, unknown, request.getArguments()))
         {
             Log.info("Refused tools/call " + tool.getName() + ": unknown arguments"); //$NON-NLS-1$ //$NON-NLS-2$
             return ToolResponses.buildToolCallResponse(tool,

@@ -772,6 +772,8 @@ def test_extobj_go_to_definition_never_reaches_the_base_common_modules():
     message = assert_error(r, "a base common module name asked of an external-objects project")
     assert_not_contains(message, "CommonModules/Calc/Module.bsl",
                         "the answer must not blame a path in the project the caller named")
+    assert_not_contains(message, "CommonModule.Calc Module",
+                        "the answer must not blame the base module's address in the project the caller named")
     assert_contains(message, "Symbol not found", "the symbol is not in this project")
     # A dead end would be truthful but useless: the refusal names where common modules live.
     assert_contains(message, PROJECT,

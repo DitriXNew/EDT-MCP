@@ -100,7 +100,7 @@ public class WaitForBreakTool implements IMcpTool
             .booleanProperty(KEY_SERVER_TARGET, "True if resolved via the 1C debug-server target bridge") //$NON-NLS-1$
             .integerProperty("threadId", "Id of the suspended thread") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("threadName", "Name of the suspended thread") //$NON-NLS-1$ //$NON-NLS-2$
-            .objectArrayProperty("frames", "Stack frames of the suspended thread (frameIndex, frameRef, name, line, modulePath, project)") //$NON-NLS-1$ //$NON-NLS-2$
+            .objectArrayProperty("frames", "Stack frames of the suspended thread (frameIndex, frameRef, name, line, project, fqn, moduleType)") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("topFrameRef", "Stable frame reference of the top stack frame") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }

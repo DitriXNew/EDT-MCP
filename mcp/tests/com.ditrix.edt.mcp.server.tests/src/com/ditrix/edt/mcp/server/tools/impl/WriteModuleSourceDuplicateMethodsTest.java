@@ -53,6 +53,7 @@ import org.junit.Test;
 
 import com._1c.g5.v8.dt.core.model.IModelEditingSupport;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
+import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.Activator;
@@ -74,6 +75,7 @@ public class WriteModuleSourceDuplicateMethodsTest
 {
     private static final String PROJECT = "DuplicateFixture"; //$NON-NLS-1$
     private static final String MODULE = "CommonModules/Calc/Module.bsl"; //$NON-NLS-1$
+    private static final String OWNER = "CommonModule.Calc"; //$NON-NLS-1$
 
     private Tree tree;
     private com._1c.g5.v8.dt.core.platform.IBmModelManager models;
@@ -130,6 +132,10 @@ public class WriteModuleSourceDuplicateMethodsTest
         IConfigurationProvider provider = mock(IConfigurationProvider.class);
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
         config.setName(PROJECT);
+        // The module's owner, so fqn=CommonModule.Calc resolves.
+        CommonModule calc = MdClassFactory.eINSTANCE.createCommonModule();
+        calc.setName("Calc"); //$NON-NLS-1$
+        config.getCommonModules().add(calc);
         when(provider.getConfiguration(tree.project)).thenReturn(config);
         when(activator.getConfigurationProvider()).thenReturn(provider);
         models = mock(com._1c.g5.v8.dt.core.platform.IBmModelManager.class);
@@ -317,7 +323,7 @@ public class WriteModuleSourceDuplicateMethodsTest
     {
         Map<String, String> params = new HashMap<>(extra);
         params.put("projectName", PROJECT); //$NON-NLS-1$
-        params.put("modulePath", MODULE); //$NON-NLS-1$
+        params.putIfAbsent("fqn", OWNER); //$NON-NLS-1$
         return new WriteModuleSourceTool().execute(params);
     }
 
@@ -325,7 +331,7 @@ public class WriteModuleSourceDuplicateMethodsTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", PROJECT); //$NON-NLS-1$
-        params.put("modulePath", MODULE); //$NON-NLS-1$
+        params.put("fqn", OWNER); //$NON-NLS-1$
         return field(new ReadModuleSourceTool().execute(params), "contentHash"); //$NON-NLS-1$
     }
 

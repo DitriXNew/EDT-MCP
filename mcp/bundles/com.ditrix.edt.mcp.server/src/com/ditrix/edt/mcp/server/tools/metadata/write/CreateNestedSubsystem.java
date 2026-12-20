@@ -10,8 +10,8 @@ import static com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataServi
 import static com.ditrix.edt.mcp.server.tools.metadata.write.CreationModel.BmContext;
 
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
@@ -141,11 +141,11 @@ final class CreateNestedSubsystem
     private Supplier<String> planSubsystemWrite(NestedSubsystemRequest req, String name,
         Subsystem parent)
     {
-        final String synonymLanguage;
+        final Map<String, String> synonyms;
         try
         {
-            synonymLanguage = MetadataLanguageUtils.resolveSynonymLanguage(req.config, req.props.synonym,
-                req.props.language, "the synonym"); //$NON-NLS-1$
+            synonyms = req.props.synonyms.resolve((value, language, subject) ->
+                MetadataLanguageUtils.resolveSynonymLanguage(req.config, value, language, subject));
         }
         catch (IllegalArgumentException e)
         {
@@ -162,7 +162,17 @@ final class CreateNestedSubsystem
             return () -> ToolResult.error("Parent subsystem is not a BM object").toJson(); //$NON-NLS-1$
         }
 
-        return writeSubsystem(req, name, parent, synonymLanguage, bm);
+        return writeSubsystem(req, name, parent, synonyms, bm);
+    }
+
+    private static List<String> missingLocales(Configuration config, Map<String, String> synonyms)
+    {
+        return CreationSynonyms.localesMissing(synonyms, present -> MetadataLanguageUtils.localesMissing(config, present));
+    }
+
+    private static boolean unusedLocale(Configuration config, Map<String, String> synonyms)
+    {
+        return CreationSynonyms.localeUnused(synonyms, code -> MetadataLanguageUtils.isDeclaredButUnused(config, code));
     }
 
     private static void linkSubsystem(Subsystem owner, Subsystem newObject, Integer insertPosition)
@@ -200,7 +210,7 @@ final class CreateNestedSubsystem
     }
 
     private Supplier<String> writeSubsystem(NestedSubsystemRequest req, String name,
-        Subsystem parent, String synonymLanguage, BmContext bm)
+        Subsystem parent, Map<String, String> synonyms, BmContext bm)
     {
         final long parentBmId = ((IBmObject)parent).bmGetId();
         final IModelObjectFactory factory = bm.factory;
@@ -214,9 +224,8 @@ final class CreateNestedSubsystem
         final String[] createdFqnHolder = { null };
         final String[] parentFqnHolder = { null };
         final boolean headless = HostKind.current() == HostKind.HEADLESS;
-        final List<String> missingSnapshot = !headless || synonymLanguage == null ? null
-            : MetadataLanguageUtils.localesMissing(req.config, Collections.singletonList(synonymLanguage));
-        final boolean unusedSnapshot = headless && MetadataLanguageUtils.isDeclaredButUnused(req.config, synonymLanguage);
+        final List<String> missingSnapshot = headless ? missingLocales(req.config, synonyms) : null;
+        final boolean unusedSnapshot = headless && unusedLocale(req.config, synonyms);
         return () -> {
             try
             {
@@ -228,7 +237,7 @@ final class CreateNestedSubsystem
                     Object created = CreationModel.newTopObject(factory, eClass, v8Project, name,
                         MemberTypeDefaults.typeProviderFor(eClass, version));
                     Subsystem newObject = requireSubsystem(created, eClass);
-                    CreationFeatures.applyScalarProps(newObject, props, synonymLanguage);
+                    CreationFeatures.applyScalarProps(newObject, props, synonyms);
                     String childFqn = ownerFqn + "." + eClass.getName() + "." + name; //$NON-NLS-1$ //$NON-NLS-2$
                     tx.attachTopObject((IBmObject)newObject, childFqn);
                     linkSubsystem(owner, newObject, props.insertPosition);
@@ -251,20 +260,10 @@ final class CreateNestedSubsystem
             // No Configuration.mdo here - a nested subsystem is not listed at configuration level.
             boolean persisted = BmTransactions.forceExportToDisk(req.project,
                 Arrays.asList(createdFqnHolder[0], parentFqnHolder[0]));
-            List<String> localesMissing;
-            if (headless)
-            {
-                localesMissing = missingSnapshot;
-            }
-            else
-            {
-                localesMissing = synonymLanguage == null ? null
-                    : MetadataLanguageUtils.localesMissing(req.config, Collections.singletonList(synonymLanguage));
-            }
-            boolean localeUnused = headless ? unusedSnapshot
-                : MetadataLanguageUtils.isDeclaredButUnused(req.config, synonymLanguage);
+            List<String> localesMissing = headless ? missingSnapshot : missingLocales(req.config, synonyms);
+            boolean localeUnused = headless ? unusedSnapshot : unusedLocale(req.config, synonyms);
             return session.created(new SuccessInfo(createdFqnHolder[0], eClass, name, persisted, props,
-                synonymLanguage, localesMissing,
+                synonyms, localesMissing,
                 localeUnused, null, req.normReport));
         };
     }

@@ -825,14 +825,14 @@ public class CreateMetadataToolTest
 
     /** Creates {@link #MEMBER} in {@code owner}'s {@code featureName} collection, as the write transaction does. */
     private static MdObject createMember(MdObject owner, String featureName, IModelObjectFactory factory,
-        IEObjectProvider provider, CreateMetadataTool.Props props, String synonymLanguage)
+        IEObjectProvider provider, CreateMetadataTool.Props props, Map<String, String> synonyms)
     {
         // Exactly the target MetadataNodeResolver.resolveForCreate builds: the owner's containment
         // feature and its declared element type.
         EReference feature = (EReference)owner.eClass().getEStructuralFeature(featureName);
         assertNotNull(owner.eClass().getName() + " must have a '" + featureName + "' collection", feature); //$NON-NLS-1$ //$NON-NLS-2$
         MemberInitialization.MemberChildSpec spec = new MemberInitialization.MemberChildSpec(factory,
-            feature.getEReferenceType(), owner, Version.LATEST, MEMBER, props, synonymLanguage, feature,
+            feature.getEReferenceType(), owner, Version.LATEST, MEMBER, props, synonyms, feature,
             provider);
         return MemberInitialization.createMemberChild(spec);
     }
@@ -1039,10 +1039,10 @@ public class CreateMetadataToolTest
         doReturn(byFactory).when(factory).create(MdClassPackage.Literals.CATALOG_ATTRIBUTE, catalog,
             Version.LATEST);
         CreateMetadataTool.Props props = new CreateMetadataTool.Props();
-        props.synonym = "Weight in kg"; //$NON-NLS-1$
         props.comment = "Explicit comment"; //$NON-NLS-1$
 
-        MdObject created = createMember(catalog, "attributes", factory, platform.provider, props, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        MdObject created = createMember(catalog, "attributes", factory, platform.provider, props, //$NON-NLS-1$
+            Map.of("en", "Weight in kg")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertSame("the attribute must come from the factory", byFactory, created); //$NON-NLS-1$
         assertEquals("Weight in kg", created.getSynonym().get("en")); //$NON-NLS-1$ //$NON-NLS-2$

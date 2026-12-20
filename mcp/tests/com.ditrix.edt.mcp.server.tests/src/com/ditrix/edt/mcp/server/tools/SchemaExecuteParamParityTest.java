@@ -34,12 +34,16 @@ import com.ditrix.edt.mcp.server.tools.impl.DeleteInfobaseTool;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.ExportConfigurationToFileTool;
 import com.ditrix.edt.mcp.server.tools.impl.ExportConfigurationToXmlTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetMarkersTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetMethodCallHierarchyTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetProblemSummaryTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetProjectErrorsTool;
 import com.ditrix.edt.mcp.server.tools.launch.LaunchTool;
 import com.ditrix.edt.mcp.server.tools.impl.ModifyMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.RenameMetadataObjectTool;
 import com.ditrix.edt.mcp.server.tools.impl.ResyncToDiskTool;
+import com.ditrix.edt.mcp.server.tools.impl.SearchInCodeTool;
+import com.ditrix.edt.mcp.server.tools.impl.SearchInDcsTool;
 import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
@@ -91,6 +95,15 @@ public class SchemaExecuteParamParityTest
 
     private static final Pattern QUOTED = Pattern.compile("\"([a-zA-Z][a-zA-Z0-9]*)\""); //$NON-NLS-1$
 
+    /** The shared module-address reader: each entry point reads a fixed pair of keys from {@code params}. */
+    private static final Pattern MODULE_ADDRESS_READER = Pattern.compile(
+        "ModuleAddressArguments\\s*\\.\\s*(read|readCopySource|readList)\\s*\\(\\s*params\\b"); //$NON-NLS-1$
+
+    private static final Map<String, List<String>> MODULE_ADDRESS_KEYS = Map.of(
+        "read", List.of("fqn", "moduleType"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "readCopySource", List.of("fromFqn", "fromModuleType"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "readList", List.of("modules")); //$NON-NLS-1$ //$NON-NLS-2$
+
     /** A {@code [modifier] static final String NAME = "value"} constant definition. */
     private static final Pattern STRING_CONSTANT = Pattern.compile(
         "static\\s+final\\s+String\\s+(\\w+)\\s*=\\s*\"((?:[^\"\\\\]|\\\\.)*+)\""); //$NON-NLS-1$
@@ -115,6 +128,15 @@ public class SchemaExecuteParamParityTest
         Matcher match = SINGLE_KEY.matcher("JsonNumbers.extractStrictInt(params, \"depth\", 1, 1, 10)");
         org.junit.Assert.assertTrue(match.find());
         org.junit.Assert.assertEquals("depth", match.group(1));
+    }
+
+    @Test
+    public void theModuleAddressReaderReadsItsKeys()
+    {
+        String source = "ModuleAddressArguments.read(params, ctx, Need.EXISTING_FILE); " //$NON-NLS-1$
+            + "ModuleAddressArguments.readCopySource(params, source); ModuleAddressArguments.readList(params, ctx, n);"; //$NON-NLS-1$
+        org.junit.Assert.assertEquals(Set.of("fqn", "moduleType", "fromFqn", "fromModuleType", "modules"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            readKeys(source, Map.of()));
     }
 
     @After
@@ -247,6 +269,11 @@ public class SchemaExecuteParamParityTest
         {
             keys.add(m.group(1));
         }
+        m = MODULE_ADDRESS_READER.matcher(source);
+        while (m.find())
+        {
+            keys.addAll(MODULE_ADDRESS_KEYS.get(m.group(1)));
+        }
         m = MULTI_KEY.matcher(source);
         while (m.find())
         {
@@ -317,10 +344,14 @@ public class SchemaExecuteParamParityTest
         Map.entry(ExportConfigurationToFileTool.class, List.of("fileexport/FileExport")),
         Map.entry(ExportConfigurationToXmlTool.class, List.of("exportxml/XmlExport")),
         Map.entry(GetMethodCallHierarchyTool.class, List.of("hierarchy/CallHierarchyService", "hierarchy/HierarchyRequest")),
-        Map.entry(GetProjectErrorsTool.class, List.of("problems/ProblemFields")),
+        Map.entry(GetMarkersTool.class, List.of("problems/ProblemFields")),
+        Map.entry(GetProblemSummaryTool.class, List.of("problems/ProblemModules")),
+        Map.entry(GetProjectErrorsTool.class, List.of("problems/ProblemFields", "problems/ProblemModules")),
         Map.entry(LaunchTool.class, List.of("launch/LaunchRequest")),
         Map.entry(ModifyMetadataTool.class, List.of("metadata/write/ModificationRequest")),
         Map.entry(RenameMetadataObjectTool.class, List.of("rename/RenameOperation", "rename/RenameOptions")),
+        Map.entry(SearchInCodeTool.class, List.of("search/SearchScopeArguments", "problems/ProblemFields")),
+        Map.entry(SearchInDcsTool.class, List.of("search/SearchScopeArguments", "problems/ProblemFields")),
         Map.entry(ResyncToDiskTool.class, List.of("resync/ResyncFields",
             "resync/ResyncGuards",
             "resync/ResyncRefresh",

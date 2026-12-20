@@ -39,6 +39,8 @@ public class ModuleMarkersTest
 {
     private static final String PROJECT = "TestConfiguration"; //$NON-NLS-1$
     private static final String MODULE = "CommonModules/OK/Module.bsl"; //$NON-NLS-1$
+    private static final String RECHECK =
+        "get_project_errors modules=[{\"fqn\":\"CommonModule.OK\",\"moduleType\":\"Module\"}]"; //$NON-NLS-1$
     private static final long BUDGET_MS = 10_000L;
 
     private static Entry entry(String checkId, String message, int line)
@@ -247,6 +249,18 @@ public class ModuleMarkersTest
     }
 
     @Test
+    public void theRecheckCallAddressesTheModuleByItsPair()
+    {
+        assertEquals(RECHECK, ModuleMarkers.recheckCall(MODULE));
+        assertEquals("get_project_errors modules=[{\"fqn\":\"Catalog.\u0422\u043e\u0432\u0430\u0440\u044b\"," //$NON-NLS-1$
+            + "\"moduleType\":\"ObjectModule\"}]", //$NON-NLS-1$
+            ModuleMarkers.recheckCall("Catalogs/\u0422\u043e\u0432\u0430\u0440\u044b/ObjectModule.bsl")); //$NON-NLS-1$
+        // A base form's module has no pair: the re-check narrows to its form.
+        assertEquals("get_project_errors objectFqns=[\"Catalog.Goods.Form.Item\"]", //$NON-NLS-1$
+            ModuleMarkers.recheckCall("Catalogs/Goods/Forms/Item/BaseForm/Module.bsl")); //$NON-NLS-1$
+    }
+
+    @Test
     public void aValidationThatDoesNotFinishIsIncompleteNotEmpty()
     {
         Scripted env = new Scripted();
@@ -254,7 +268,7 @@ public class ModuleMarkersTest
         Report report = collect(env, Collections.<Entry> emptyList());
         assertEquals(Reason.VALIDATION_PENDING, report.reason());
         assertTrue(ModuleMarkers.sentence(report).contains("do not treat it as clean")); //$NON-NLS-1$
-        assertTrue(ModuleMarkers.sentence(report).contains("modulePaths=[\"" + MODULE + "\"]")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(ModuleMarkers.sentence(report).contains(RECHECK)); //$NON-NLS-1$
     }
 
     @Test
@@ -1301,7 +1315,7 @@ public class ModuleMarkersTest
         assertFalse(front.contains("markersIncomplete")); //$NON-NLS-1$
         String md = ModuleMarkers.markdown(report);
         assertTrue(md.contains("awaitMarkers=false")); //$NON-NLS-1$
-        assertTrue(md.contains("modulePaths=[\"" + MODULE + "\"]")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(md.contains(RECHECK)); //$NON-NLS-1$
     }
 
     @Test

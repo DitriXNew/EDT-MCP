@@ -10,6 +10,7 @@ re-implement them. See SKILL.md for the full guide.
 Python stdlib only. No third-party dependencies.
 """
 
+import base64
 import collections
 import contextlib
 import fnmatch
@@ -1774,14 +1775,15 @@ def _notify(method, params):
 
 def assert_server_instructions(text, where):
     """The `instructions` of an initialize result state the working rules: tools only, no direct file edits, stop
-    and offer an issue when the tools cannot do it, and where a tool's guide is. Kept small: every session pays."""
+    and offer an issue when the tools cannot do it, where a tool's guide is, and where the skills are. Kept small: every session pays."""
     if not isinstance(text, str):
         _fail("%s must carry an instructions string, got %r" % (where, text))
     for rule in ("only through this server's tools",
                  "Do not read or edit the project's files on disk unless the user explicitly says so",
                  "stop and tell the user",
                  "https://github.com/DitriXNew/EDT-MCP/issues/new/choose",
-                 'get_tool_guide("<tool>")'):
+                 'get_tool_guide("<tool>")',
+                 "skill://"):
         if rule not in text:
             _fail("%s: the instructions must say %r, got %r" % (where, rule, text))
     if len(text) > 700:
@@ -1834,11 +1836,58 @@ def raw_request(message=None, session=None, origin=None, http_method="POST", url
     An HTTP error status is a result here, not an exception: the status is what such a test asserts.
     `message` is sent as the JSON body (see rpc_message); None sends no body, as a DELETE does."""
     req = _http_request(message, session=session, origin=origin, http_method=http_method, url=url)
+    return _raw_response(req, timeout)
+
+
+def _raw_response(req, timeout):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return RawResponse(resp.status, resp.headers, resp.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         return RawResponse(e.code, e.headers, e.read().decode("utf-8", "replace"))
+
+
+MODERN_VERSION = "2026-07-28"
+
+
+def modern_request(method, params=None, *, version=MODERN_VERSION, capabilities=None, headers=None, request_id=None):
+    """Build a sessionless POST. Callers may close an open response to cancel it."""
+    fields = dict(params or {})
+    fields["_meta"] = {"io.modelcontextprotocol/protocolVersion": version,
+                       "io.modelcontextprotocol/clientCapabilities": capabilities or {},
+                       "io.modelcontextprotocol/clientInfo": {"name": "edt-e2e", "version": "1"}}
+    req = _http_request(rpc_message(method, fields, uuid.uuid4().hex if request_id is None else request_id))
+    mirrors = {PROTOCOL_VERSION_HEADER: version, "Mcp-Method": method}
+    if method in ("tools/call", "prompts/get", "resources/read"):
+        name = fields["uri" if method == "resources/read" else "name"]
+        if (not name.isascii() or not name.isprintable() or name.strip() != name
+                or (name.startswith("=?base64?") and name.endswith("?="))):
+            name = "=?base64?" + base64.b64encode(name.encode()).decode("ascii") + "?="
+        mirrors["Mcp-Name"] = name
+    mirrors.update(headers or {})
+    for key, value in mirrors.items():
+        req.add_header(key, value)
+    return req
+
+
+def modern_rpc(method, params=None, *, status=200, **options):
+    req = modern_request(method, params, **options)
+    response = _raw_response(req, CALL_TIMEOUT)
+    if response.status != status or response.headers.get(SESSION_HEADER):
+        _fail("%s expected sessionless HTTP %s, got %s" % (method, status, response.status))
+    answer = _parse_response(response.text)
+    if answer.get("jsonrpc") != "2.0" or answer.get("id") != json.loads(req.data)["id"]:
+        _fail("%s returned the wrong envelope" % method)
+    if status != 200:
+        return answer["error"]
+    result = answer["result"]
+    if result.get("resultType") != "complete":
+        _fail("%s must return a complete result" % method)
+    cacheable = method.endswith("/list") or method in ("server/discover", "skills/get", "resources/read")
+    if cacheable and (type(result.get("ttlMs")) is not int or result["ttlMs"] < 0
+                      or result.get("cacheScope") not in ("private", "public")):
+        _fail("%s returned invalid cache hints" % method)
+    return result
 
 
 def open_raw_session(client_name, url=None, opened=None):
@@ -2534,6 +2583,34 @@ def diff():
 def read_disk(relpath):
     with open(os.path.join(PROJECT_DIR, relpath), encoding="utf-8") as f:
         return f.read()
+
+
+class ModuleFile(str):
+    """A module a test names twice, both stated by the test: the src-relative path its disk checks read (the string
+    itself) and the {fqn, moduleType} pair its tool calls take. Nothing derives one from the other - the server owns
+    the path grammar."""
+
+    def __new__(cls, path, fqn, module_type):
+        value = super().__new__(cls, path)
+        value.fqn = fqn
+        value.module_type = module_type
+        return value
+
+
+def module_file(path, fqn, module_type):
+    """A ModuleFile: ``path`` for the disk, ``fqn`` + ``module_type`` for the call (``module_type`` None omits it)."""
+    return ModuleFile(path, fqn, module_type)
+
+
+def module_address(module, copy_source=False):
+    """The tool-call address of a ModuleFile: {"fqn", "moduleType"}, or write_module_source's copy-source keys
+    (fromFqn, fromModuleType) with copy_source=True. A bare path string is refused: the test states the pair."""
+    assert isinstance(module, ModuleFile), "state the module's fqn and moduleType with module_file(): %r" % (module,)
+    keys = ("fromFqn", "fromModuleType") if copy_source else ("fqn", "moduleType")
+    address = {keys[0]: module.fqn}
+    if module.module_type is not None:
+        address[keys[1]] = module.module_type
+    return address
 
 
 def metadata_collection_state(project_name, fqn):
@@ -4183,31 +4260,47 @@ def project_error_rows(fqn, project=PROJECT, include_modules=False, loose=False)
     loose=True sends `objects` (a case-insensitive substring of the reported location) instead of the
     exact `objectFqns`: the project's root has no addressable FQN for the exact filter.
 
-    BSL-module rows (a non-empty Module path cell) are left out unless asked for: they are keyed
-    by module URI and are outside the write tools' per-object slice."""
+    BSL-module rows (a module in the fqn / moduleType cells) are left out unless asked for: they are
+    keyed by module URI and are outside the write tools' per-object slice."""
     r = call("get_project_errors", {"projectName": project, "objects" if loose else "objectFqns": [fqn],
                                     "limit": 1000})
     assert_ok(r, "get_project_errors %s=[%s]" % ("objects" if loose else "objectFqns", fqn))
     structured = r.structured if isinstance(r.structured, dict) else {}
     report = structured.get("report") if isinstance(structured.get("report"), str) else (r.text or "")
     rows = []
-    header_seen = False
-    for line in report.splitlines():
+    for row in problem_table_rows(report):
+        if is_module_problem_row(row) and not include_modules:
+            continue
+        rows.append((row["Check code"].strip("`"), row["Description"], row["Location"]))
+    return rows
+
+
+def problem_table_rows(report):
+    """The rows of a get_project_errors problem table as {header: cell} dicts, read by header name."""
+    rows = []
+    headers = None
+    for line in (report or "").splitlines():
         cells = split_markdown_row(line)
         if not cells:
             continue
-        if not header_seen:
-            header_seen = cells[0] == "Description"
+        if headers is None:
+            if cells[0] == "Description":
+                headers = cells
             continue
         if set("".join(cells)) <= set("-: "):
             continue  # the separator row
-        if len(cells) < 5:
+        if len(cells) != len(headers):
             continue
-        message, location, module_path, check = cells[0], cells[1], cells[2], cells[4]
-        if module_path and not include_modules:
-            continue
-        rows.append((check.strip("`"), message, location))
+        rows.append(dict(zip(headers, cells)))
     return rows
+
+
+def is_module_problem_row(row):
+    """Whether a problem row is in a BSL module: a module pair, or a base form's module outside metadata."""
+    module_type = row.get("moduleType", "")
+    if module_type == "outsideMetadata":
+        return row.get("fqn", "").endswith(".bsl")
+    return bool(module_type)
 
 
 def poll_project_error_check(fqn, check_id, timeout=60, project=PROJECT):

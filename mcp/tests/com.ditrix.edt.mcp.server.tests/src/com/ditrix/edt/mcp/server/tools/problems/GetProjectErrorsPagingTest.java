@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.problems;
 
+import com.ditrix.edt.mcp.server.utils.ObjectScopeFilter;
 import com.ditrix.edt.mcp.server.ActivatorSwap;
 import com.ditrix.edt.mcp.server.tools.impl.GetProjectErrorsTool;
 
@@ -285,7 +286,7 @@ public class GetProjectErrorsPagingTest
         {
             // The page is read narrowed to MAJOR by the index; the note must count the other levels anyway.
             String md = ProjectProblems.getProjectErrors(null, "major", null, Collections.<String> emptyList(), //$NON-NLS-1$
-                100, false, false, Collections.<String> emptyList(), 0);
+                100, false, false, ProblemModules.NONE, 0);
             assertTrue(md, md.contains("Nothing has severity MAJOR, but 2 problem(s)")); //$NON-NLS-1$
         }
     }
@@ -371,7 +372,7 @@ public class GetProjectErrorsPagingTest
             .thenThrow(new IllegalStateException("model gone")); //$NON-NLS-1$
         Marker steady = marker(MarkerSeverity.MAJOR, "SU2"); //$NON-NLS-1$
         ProblemMarkers.CollectContext context = new ProblemMarkers.CollectContext(null, null,
-            ProjectProblems.scanFilterVariants(Collections.singletonList("CommonModule.X"), false), null, null, //$NON-NLS-1$
+            ObjectScopeFilter.variants(Collections.singletonList("CommonModule.X"), false), null, null, //$NON-NLS-1$
             1, new int[1], new int[1], false, null, Collections.<String> emptySet(), 0);
 
         List<ErrorInfo> rows = ProblemMarkers.collectErrors(byProject(Arrays.asList(flaky, steady)), null,

@@ -123,6 +123,7 @@ record CrossClone(IProject source, IProject target, String projectName, String t
         // The name is passed explicitly: it is the one checked above, so EDT never picks another.
         NativeMetadataClone copier = NativeMetadataClone.create(tx, model, config, object, name,
             attached -> write.actualFqn.set(attached.eClass().getName() + "." + attached.getName()));
+        write.rollback.copiers.add(copier);
         MdObject clone = (MdObject)copier.copy(object, config, MetadataClonePlan.collection(config, object));
         if (!(clone instanceof IBmObject) || model.getEngine().getCurrentTransaction() != tx)
         {

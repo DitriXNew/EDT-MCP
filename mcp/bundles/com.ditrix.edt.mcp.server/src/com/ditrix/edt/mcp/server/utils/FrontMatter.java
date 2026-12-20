@@ -121,6 +121,21 @@ public final class FrontMatter
     }
 
     /**
+     * Adds a module's answer fields: {@code fqn} + {@code moduleType}, or {@code file} + {@code outsideMetadata}.
+     *
+     * @param module the module's answer
+     * @return this builder for chaining
+     */
+    public FrontMatter putModule(ModuleAddressAnswer module)
+    {
+        module.toMap().forEach((key, value) -> {
+            validateKey(key);
+            fields.put(key, value);
+        });
+        return this;
+    }
+
+    /**
      * Adds a list of strings, rendered as a YAML flow sequence of double-quoted scalars
      * ({@code ["a", "b"]}). Every element is quoted, whatever it looks like: a plain scalar
      * inside a flow sequence can be read as another type ({@code ~}, {@code null}, {@code true},

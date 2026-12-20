@@ -4,7 +4,7 @@
 element tree (`layoutType`/`formEntityType`/`name`/`title`), calculated `bounds`
 (left/top/width/height/right/bottom in form WYSIWYG pixels), the `boundsSource`
 (`layoutProjection` or `viewProjection`), and display-affecting `properties`/`formProperties`.
-It can **open and activate a form automatically** when `formPath` is given, otherwise it reads
+It can **open and activate a form automatically** when `fqn` is given, otherwise it reads
 the currently active form editor. Implemented by `GetFormLayoutSnapshotTool`
 (`ResponseType.TEXT`, output serialized with SnakeYAML block style — NOT JSON).
 
@@ -19,9 +19,8 @@ git revert is needed.
   The script may **exit 1** yet print `MCP server UP on 8765` — that *is* success; confirm with
   `get_edt_version`, not the exit code.
 - Target project **indexed and `ready`** (check `list_projects` → `State: ready`, not `building`).
-  Test base: **`TestConfiguration`**, which ships a form at
-  `tests/TestConfiguration/src/Catalogs/Catalog/Forms/ItemForm/Form.form` → FQN
-  `Catalog.Catalog.Forms.ItemForm`.
+  Test base: **`TestConfiguration`**, which ships the form
+  `Catalog.Catalog.Form.ItemForm`.
 - Runs on the **SWT UI thread** (`display.syncExec`). It opens/activates an editor and pumps the
   event loop with sleeps (it waits up to ~15 retries × 500ms for the WYSIWYG page, plus refresh
   pauses), so a cold first call can take several seconds. Do not fire it concurrently with other
@@ -43,27 +42,25 @@ git revert is needed.
 - Does NOT mutate — no `git checkout`/`git clean` revert needed.
 
 **Call (documented from source — NOT live-called; UI-thread / heavy / render-mode-dependent).**
-Open a known form explicitly (`projectName` is **required** whenever `formPath` is set):
+Open a known form explicitly (`projectName` is **required** whenever `fqn` is set):
 ```
 get_form_layout_snapshot(
   projectName="TestConfiguration",
-  formPath="Catalog.Catalog.Forms.ItemForm",
+  fqn="Catalog.Catalog.Form.ItemForm",
   mode="compact",
   refresh=true
 )
 ```
-Read whatever form is already active (omit `projectName`/`formPath`):
+Read whatever form is already active (omit `projectName`/`fqn`):
 ```
 get_form_layout_snapshot(mode="full")
 ```
 Parameters (every one below is declared in `getInputSchema()` and read in `execute()`):
-- `projectName` — EDT project name. **Required when `formPath` is specified** (else
-  `"projectName is required when formPath is specified"`).
-- `formPath` — metadata FQN to the form. `MetadataType.ObjectName.Forms.FormName`
-  (e.g. `Catalog.Products.Forms.ItemForm`, `Document.SalesOrder.Forms.DocumentForm`) or
-  `CommonForm.FormName`. Omit to snapshot the active form editor. Resolved to a file by
-  `MetadataPathResolver.resolveFormFilePath` (4-part → `src/<Dir>/<Object>/Forms/<Form>/Form.form`;
-  2-part only when the type resolves to `CommonForms`).
+- `projectName` — EDT project name. **Required when `fqn` is specified** (else
+  `"projectName is required when fqn is specified"`).
+- `fqn` — the form's metadata FQN, resolved through the model: `Type.Object.Form.FormName`
+  (e.g. `Catalog.Products.Form.ItemForm`, `Document.SalesOrder.Form.DocumentForm`) or
+  `CommonForm.FormName`. Omit to snapshot the active form editor.
 - `mode` — `"compact"` (default) returns **only** visual elements that have **positive bounds**
   plus the selected `DISPLAY_PROPERTY_NAMES` (visible/enabled/grid*/width/height/colors/etc.).
   `"full"` returns **all** layout nodes (even without bounds) and all non-containment properties
@@ -79,7 +76,7 @@ per-element `bounds`, so a realistic compact result looks like:
 ```yaml
 success: true
 projectName: TestConfiguration
-formPath: Catalog.Catalog.Forms.ItemForm
+fqn: Catalog.Catalog.Form.ItemForm
 mode: compact
 formSize:
   left: 0
@@ -131,7 +128,7 @@ e.g.:
       enabled: true
       width: 384
 ```
-Top-level keys are always, in order: `success`, `projectName`, `formPath`, `mode`, `formSize`,
+Top-level keys are always, in order: `success`, `projectName`, `fqn`, `mode`, `formSize`,
 `elementCount` (total nodes in the tree), `elementsWithBounds`, `boundsCoordinateSpace`
 (`"form WYSIWYG pixels"`), `warnings` (list), `elements` (the recursive tree; children under a
 `children` key only when non-empty). `compact` mode prunes any element without positive `bounds`
@@ -155,15 +152,13 @@ tree or essentially just the form root.
   `isJsonErrorPayload` check (which `JsonParser.parseString`s the body) does **not** match — so
   these failures are delivered as a **normal text result whose YAML says `success: false`, and
   `isError:true` is NOT set**. Assert on the YAML `success:`/`error:` fields, not on a JSON
-  `isError` flag. Error messages you can hit: `"projectName is required when formPath is
+  `isError` flag. Error messages you can hit: `"projectName is required when fqn is
   specified"`, `"Invalid mode: <x>. Expected 'compact' or 'full'."`, `"Display is not available"`,
-  `"No active form editor page found. Specify formPath to open a form automatically."`,
+  `"No active form editor page found. Specify fqn to open a form automatically."`,
   `"Form editor opened but WYSIWYG page is not available…"`, `"WYSIWYG viewer is not available"`,
   `"WYSIWYG representation is not available"`, `"WYSIWYG layout model is not available"`, plus the
-  open-form errors surfaced from `EditorScreenshotHelper.openForm` (e.g. `"Project not
-  found: <name>"`, `"Form file not found: <path> in project <name>"`, `"Cannot resolve form path:
-  <formPath>…"`) — these are extracted from the open helper's JSON via `extractToolErrorMessage`
-  and re-wrapped as YAML `error`.
+  form-address refusals (e.g. `"Project not found: <name>"`, `"'<fqn>' is not a form FQN…"`,
+  `"Could not resolve form '<fqn>'…"`), re-wrapped as YAML `error`.
 - **Readiness race.** On a cold project or right after a `-clean` relaunch the WYSIWYG page may not
   be built yet → you get `"…WYSIWYG page is not available. The form may still be loading…"` or a
   success with `elementsWithBounds: 0`. Confirm `list_projects` → `ready`, give the index/editor
@@ -173,12 +168,12 @@ tree or essentially just the form root.
   instead of the YAML). Do not retry-spam. Re-verify independently via the EDT log
   `D:\WS\EDT\.metadata\.log` (full request/response is logged there); a single re-issue is fine.
   The tool is read-only, so `git status` on `TestConfiguration` should stay clean regardless.
-- **Form FQN addressing is programmatic + bilingual TYPE token only.** `formPath` uses the object's
-  programmatic `Name` (`Catalog.**Catalog**.Forms.**ItemForm**`), **never** the synonym. Only the
-  metadata TYPE token may be bilingual: `Справочник.Catalog.Forms.ItemForm` resolves the same as
-  `Catalog.Catalog.Forms.ItemForm` (via `MetadataTypeUtils.getDirectoryName`). The `Forms` keyword
-  is matched case-insensitively. A wrong slash/case/name or a non-existent form yields a "Cannot
-  resolve form path" / "Form file not found" error, not an empty snapshot.
+- **Form FQN addressing is programmatic + bilingual TYPE token only.** `fqn` uses the object's
+  programmatic `Name` (`Catalog.**Catalog**.Form.**ItemForm**`), **never** the synonym. Only the
+  metadata TYPE token may be bilingual: `Справочник.Catalog.Form.ItemForm` resolves the same as
+  `Catalog.Catalog.Form.ItemForm`. The `Form` kind token
+  is bilingual too. A wrong name or a non-existent form yields a "not a form FQN" /
+  "Could not resolve form" error, not an empty snapshot.
 - **`refresh=false` changes only `formSize` sourcing**, not whether per-element bounds exist: with
   `refresh=true` `formSize` comes from `getFormImageData()` (rebuilt), otherwise from the control
   image; either way bounds population is governed by render mode.

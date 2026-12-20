@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import com.ditrix.edt.mcp.server.protocol.McpVersions;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.sun.net.httpserver.HttpExchange;
@@ -545,6 +546,155 @@ public final class McpProxyHandler implements HttpHandler
         }
     }
 
+    private static boolean stateless(HttpExchange exchange, JsonObject request)
+    {
+        var versions = exchange.getRequestHeaders().getOrDefault(Backend.HEADER_PROTOCOL_VERSION, List.of());
+        JsonObject meta = Json.obj(Json.obj(request, McpWire.KEY_PARAMS), "_meta");
+        return McpVersions.stateless(versions.size() == 1 ? versions.get(0) : null,
+            versions.contains(McpVersions.MODERN),
+            meta != null && (meta.has(McpVersions.PROTOCOL) || meta.has(McpVersions.CAPABILITIES)),
+            Json.str(meta, McpVersions.PROTOCOL));
+    }
+
+    private void closeHandedExchange(HttpExchange exchange)
+    {
+        try { uninterrupted(exchange::close); }
+        catch (IOException e) { logUnanswered(exchange, e); }
+    }
+
+    private boolean serveStateless(HttpExchange exchange, String raw, JsonRpc.Message message, DeliveryMode mode)
+        throws IOException
+    {
+        var selectors = exchange.getRequestHeaders().get("Edt-Workspace");
+        if (selectors != null && (selectors.size() != 1 || selectors.get(0).isBlank()))
+        {
+            sendPlain(exchange, 400, JsonRpc.error(-32602, "Supply one Edt-Workspace.", message.id()));
+            return false;
+        }
+        if (overloaded() || !workerWaits.tryAcquire())
+        {
+            sendPlain(exchange, 503, JsonRpc.error(McpWire.ERROR_TOO_MANY_REQUESTS, "Proxy busy.", message.id()));
+            return false;
+        }
+        try
+        {
+            var route = router.stateless(message.json(), selectors == null ? null : selectors.get(0));
+            boolean tool = McpWire.METHOD_TOOLS_CALL.equals(message.method());
+            if (route.backend == null || tool && route.workspace == null)
+            {
+                sendPlain(exchange, 400, JsonRpc.error(-32602, route.backend == null ? route.message(tool)
+                    : "Cannot verify the EDT workspace. Update the plugin or refresh the project listing.", message.id()));
+                return false;
+            }
+            String body = tool ? WorkspaceRouting.backendRequest(raw, message.json()) : raw;
+            int size = body.getBytes(StandardCharsets.UTF_8).length;
+            if (size > MAX_BODY_BYTES)
+            {
+                sendPlain(exchange, 413, JsonRpc.error(McpWire.ERROR_INVALID_REQUEST,
+                    String.format(Locale.ROOT, McpWire.REFUSAL_BODY_TOO_LARGE, MAX_BODY_BYTES), message.id()));
+                return false;
+            }
+            if (heldBytes.tryAcquire(size))
+            {
+                var call = new StatelessCall(exchange, message.id(), route.backend, mode, body, size, tool,
+                    tool ? route.workspace : null, tool ? ProjectRouter.extractProjectArg(message.json()) : null);
+                if (route.backend.hand(call)) { return true; }
+                heldBytes.release(size);
+            }
+            sendPlain(exchange, 503, JsonRpc.error(McpWire.ERROR_TOO_MANY_REQUESTS,
+                McpWire.notSent("Proxy busy", true, tool), message.id()));
+            return false;
+        }
+        finally
+        {
+            workerWaits.release();
+        }
+    }
+
+    private final class StatelessCall implements Backend.HandedCall
+    {
+        private final HttpExchange exchange;
+        private final Object id;
+        private final Backend backend;
+        private final DeliveryMode mode;
+        private final String body;
+        private final int size;
+        private final boolean tool;
+        private final String workspace;
+        private final String project;
+
+        StatelessCall(HttpExchange exchange, Object id, Backend backend, DeliveryMode mode, String body,
+            int size, boolean tool, String workspace, String project)
+        {
+            this.exchange = exchange;
+            this.id = id;
+            this.backend = backend;
+            this.mode = mode;
+            this.body = body;
+            this.size = size;
+            this.tool = tool;
+            this.workspace = workspace;
+            this.project = project;
+        }
+
+        @Override public void run()
+        {
+            try
+            {
+                var response = backend.stateless(body, exchange.getRequestHeaders(), mode, workspace, project);
+                try
+                {
+                    if (response.statusCode() == 202) { sendEmpty202(exchange); return; }
+                    copyContentType(exchange, response);
+                    exchange.sendResponseHeaders(response.statusCode(),
+                        response.headers().firstValueAsLong(McpWire.HEADER_CONTENT_LENGTH).orElse(0));
+                    var out = exchange.getResponseBody();
+                    byte[] buffer = new byte[RELAY_BUFFER_BYTES];
+                    for (int n; (n = response.body().read(buffer)) >= 0;)
+                    {
+                        out.write(buffer, 0, n);
+                        out.flush();
+                    }
+                }
+                finally
+                {
+                    backend.closeRelayed(response.body());
+                }
+            }
+            catch (IOException | InterruptedException | RuntimeException e)
+            {
+                if (e instanceof InterruptedException) { Thread.currentThread().interrupt(); }
+                if (exchange.getResponseCode() == -1)
+                {
+                    fail(e instanceof Backend.OutcomeUnknownException || e instanceof RuntimeException
+                        ? McpWire.outcomeUnknown(tool) : McpWire.notSent("Verify EDT credentials and workspace", false, tool));
+                }
+            }
+            finally
+            {
+                finish();
+            }
+        }
+
+        @Override public void notRun(String why)
+        {
+            try { fail(McpWire.notSent(why, true, tool)); }
+            finally { finish(); }
+        }
+
+        private void fail(String why)
+        {
+            try { sendPlain(exchange, 502, JsonRpc.error(McpWire.ERROR_BACKEND_UNREACHABLE, why, id)); }
+            catch (IOException e) { logUnanswered(exchange, e); }
+        }
+
+        private void finish()
+        {
+            heldBytes.release(size);
+            closeHandedExchange(exchange);
+        }
+    }
+
     /**
      * {@link #handlePost} for a message it has read. A request of an open session is counted in flight until its
      * exchange is closed, here or by the EDT's threads it is handed to ({@link EdtCall#end}).
@@ -581,6 +731,10 @@ public final class McpProxyHandler implements HttpHandler
             return false;
         }
         JsonObject requestJson = message.json();
+        if (stateless(exchange, requestJson))
+        {
+            return serveStateless(exchange, rawBody, message, mode);
+        }
         String jsonRpcMethod = message.method();
         boolean notification = message.notification();
         // Admission control after classification: a notification - a cancellation above all - and a ping
@@ -834,7 +988,7 @@ public final class McpProxyHandler implements HttpHandler
     /**
      * Answers {@code initialize} itself: echoes the client's {@code protocolVersion} (falling
      * back to the version the proxy speaks to its backends when absent), advertises
-     * {@code capabilities: {"tools":{}}}, identifies as {@value #SERVER_NAME}, sends the plugin's
+     * {@code capabilities: {"tools":{}, "resources":{"listChanged":false}}}, identifies as {@value #SERVER_NAME}, sends the plugin's
      * {@code instructions}, and issues a
      * fresh {@code Mcp-Session-Id} - unless the proxy's {@link SessionManager} is at its session
      * cap, in which case {@link SessionManager#create()} returns {@code null} and this answers
@@ -848,6 +1002,10 @@ public final class McpProxyHandler implements HttpHandler
 
         JsonObject capabilities = new JsonObject();
         capabilities.add(McpWire.KEY_TOOLS, new JsonObject());
+        // resources/* go to a backend like any unscoped method: its guide:// and skill:// documents.
+        JsonObject resources = new JsonObject();
+        resources.addProperty("listChanged", false); //$NON-NLS-1$
+        capabilities.add(McpWire.KEY_RESOURCES, resources);
 
         JsonObject serverInfo = new JsonObject();
         serverInfo.addProperty(McpWire.KEY_NAME, SERVER_NAME);
@@ -1172,14 +1330,7 @@ public final class McpProxyHandler implements HttpHandler
             {
                 forwarded.close(proxySession, id, local);
             }
-            try
-            {
-                uninterrupted(exchange::close);
-            }
-            catch (IOException e)
-            {
-                logUnanswered(exchange, e);
-            }
+            closeHandedExchange(exchange);
         }
     }
 

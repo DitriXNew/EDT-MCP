@@ -2,6 +2,8 @@
 
 Cancel a background job by jobId. DESTRUCTIVE. Two-phase: call once WITHOUT confirm to see the owning tool, state and progress, then again with confirm=true to cancel. Cancellation is not guaranteed - a committed job whose owner declares no destructive stop stays in flight. Parameters and examples: get_tool_guide('cancel_job').
 
+Skill: `edt-long-operations`: load it by name, or resources/read `skill://edt-long-operations/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
@@ -96,9 +98,9 @@ destructive result from a cancellation handler that was already in flight.
 
 ## Unknown and expired jobs
 
-The registry may evict old completed jobs. For an unknown or expired id, start a
-new job with the tool that originally created it and use the new id. There is no
-safe cancellation target to infer from the old call arguments.
+The registry may evict old completed jobs. An unknown or expired id gives no
+cancellation target, and none can be inferred from the old call arguments. Do not
+start a tool that writes again before checking the project's state.
 
 For Multi-EDT proxy calls, supply the optional `projectName` of the job owner; it is ignored locally.
 

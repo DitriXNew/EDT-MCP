@@ -42,11 +42,12 @@ column case below).
 
 Real execute()/getSymbolInfo() error paths exercised in the negative matrix:
   - missing projectName            -> "projectName is required" (requireArgument)
-  - missing modulePath & filePath  -> "modulePath is required (or the deprecated alias filePath)"
+  - missing fqn                    -> "fqn is required"
+  - retired modulePath / filePath  -> refused, naming fqn + moduleType
   - line/column not a number       -> "Invalid line or column number"
   - line < 1 or column < 1         -> "Line and column must be >= 1"
   - project not found              -> "Project not found: <name>"
-  - module file not found          -> "File not found: <path>. Pass a src/-relative module path ... Project: <name>."
+  - unknown module owner           -> refused by name, pointing at get_metadata_objects
   - out-of-range line              -> "Invalid line number: <line>" (BadLocationException)
   - out-of-range column            -> "Position is outside document bounds"
                                       (editor path) — see AUDIT in that test
@@ -68,8 +69,9 @@ from harness import (
     PROJECT,
 )
 
-# The Calc fixture module (canonical modulePath, src/-relative).
-CALC_MODULE = "CommonModules/Calc/Module.bsl"
+# The Calc fixture module, addressed by its owner (it has one module, so moduleType is omitted).
+CALC_MODULE = "CommonModule.Calc"
+CALC_ANSWER = "fqn: CommonModule.Calc\nmoduleType: Module\n"
 
 
 @e2e_test(tool="get_symbol_info", kind="read")
@@ -77,11 +79,13 @@ def test_annotation_hover_at_marker_declaration_returns_real_text():
     """Regression: EDT 2026.2.2 returned BslAnnotationInfo@hash at L1 C9."""
     r = call("get_symbol_info", {
         "projectName": PROJECT,
-        "modulePath": "CommonModules/Вычисление/Module.bsl",
+        "fqn": "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.Вычисление",
         "line": 1,
         "column": 9,
     })
     assert_ok(r, "annotation hover at the Маркер declaration (L1 C9)")
+    assert_contains(r.text, "fqn: CommonModule.Вычисление\nmoduleType: Module\n",
+                    "the Russian type token is answered as the canonical English address")
     assert_not_contains(r.text, "BslAnnotationInfo", "Java hover class must not escape")
     assert not re.search(r"@[0-9a-fA-F]+", r.text), r.text
     body = r.text.split("---", 2)[-1].strip()
@@ -110,7 +114,7 @@ def test_resolves_add_call_site_and_does_not_mutate():
     """
     r = call("get_symbol_info", {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_MODULE,
         "line": 6,
         "column": 14,
     })
@@ -121,8 +125,9 @@ def test_resolves_add_call_site_and_does_not_mutate():
         "get_symbol_info is a MARKDOWN tool; structuredContent must be None"
 
     # Frontmatter echoes the exact request (proves position-specific resolution).
-    assert_contains(r.text, "module: " + CALC_MODULE,
-                    "frontmatter must echo the module that was resolved")
+    assert_contains(r.text, "projectName: " + PROJECT + "\n" + CALC_ANSWER + "line: 6\n",
+                    "frontmatter must echo the module that was resolved, as its address")
+    assert_not_contains(r.text, ".bsl", "a module is named by its address, never by a path")
     assert_contains(r.text, "line: 6", "frontmatter must echo the requested line")
     assert_contains(r.text, "column: 14", "frontmatter must echo the requested column")
 
@@ -157,7 +162,7 @@ def test_resolves_parameter_read_inside_body():
     """
     r = call("get_symbol_info", {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_MODULE,
         "line": 2,
         "column": 10,
     })
@@ -173,26 +178,25 @@ def test_resolves_parameter_read_inside_body():
 
 
 @e2e_test(tool="get_symbol_info", kind="read")
-def test_filepath_alias_resolves_same_as_modulepath():
-    """Back-compat: the deprecated `filePath` alias must work like `modulePath`.
-    execute() reads modulePath first, then falls back to filePath. Addressing the
-    Add call site via filePath must resolve the SAME 'Add' symbol.
+def test_retired_path_arguments_are_refused():
+    """The retired `modulePath` and its old alias `filePath` are refused, not silently
+    ignored, and the refusal names the module address to pass instead.
 
-    Mutation thinking: if the alias were silently ignored, filePath-only would hit
-    the 'modulePath is required' error and assert_ok would FAIL.
+    Mutation thinking: a tool that still read the path would answer the Add symbol and
+    assert_error would FAIL; one that ignored it would fail on "fqn is required" without
+    naming the retired parameter.
     """
-    r = call("get_symbol_info", {
-        "projectName": PROJECT,
-        "filePath": CALC_MODULE,
-        "line": 6,
-        "column": 14,
-    })
-    assert_ok(r, "get_symbol_info via deprecated filePath alias")
-    assert_contains(r.text, "Add",
-                    "the filePath alias must resolve the same 'Add' symbol")
-    assert_not_contains(r.text, "No symbol at this position.",
-                        "alias addressing must resolve a real token")
-    assert_no_diff("a read tool must not touch the project on disk")
+    for retired in ("modulePath", "filePath"):
+        r = call("get_symbol_info", {
+            "projectName": PROJECT,
+            retired: "CommonModules/Calc/Module.bsl",
+            "line": 6,
+            "column": 14,
+        })
+        e = assert_error(r, "retired " + retired)
+        assert_error_quality(e, names=[retired], suggests=["fqn", "moduleType"],
+                             ctx="the retired path names the module address")
+    assert_no_diff("a refused call must not touch the project on disk")
 
 
 @e2e_test(tool="get_symbol_info", kind="read")
@@ -206,7 +210,7 @@ def test_double_formatted_line_column_accepted():
     """
     r = call("get_symbol_info", {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_MODULE,
         "line": 6.0,
         "column": 14.0,
     })
@@ -232,7 +236,7 @@ def test_whitespace_position_returns_no_symbol_success():
     """
     r = call("get_symbol_info", {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_MODULE,
         "line": 2,
         "column": 1,
     })
@@ -254,7 +258,7 @@ def test_blank_line_returns_no_symbol_success():
     """
     r = call("get_symbol_info", {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_MODULE,
         "line": 4,
         "column": 1,
     })
@@ -276,7 +280,7 @@ def test_missing_projectname_errors_clearly():
     hint to discover a valid project). suggests=[] is intentional -> fix-card.
     """
     r = call("get_symbol_info", {
-        "modulePath": CALC_MODULE, "line": 6, "column": 14,
+        "fqn": CALC_MODULE, "line": 6, "column": 14,
     })
     e = assert_error(r, "missing projectName")
     assert_error_quality(e, names=["projectName is required"], suggests=[],
@@ -285,17 +289,14 @@ def test_missing_projectname_errors_clearly():
 
 
 @e2e_test(tool="get_symbol_info", kind="read")
-def test_missing_modulepath_errors_and_names_alias():
-    """Neither modulePath nor the filePath alias supplied -> the tool returns
-    "modulePath is required (or the deprecated alias filePath)". This IS actionable:
-    it names the canonical param AND tells you the accepted alias.
-    """
+def test_missing_fqn_errors_and_names_the_param():
+    """No module address supplied -> "fqn is required"."""
     r = call("get_symbol_info", {
         "projectName": PROJECT, "line": 6, "column": 14,
     })
-    e = assert_error(r, "missing modulePath and filePath")
-    assert_error_quality(e, names=["modulePath is required"], suggests=["filePath"],
-                         ctx="missing path names the param and the accepted alias")
+    e = assert_error(r, "missing fqn")
+    assert_error_quality(e, names=["fqn is required"], suggests=[],
+                         ctx="missing address names the param")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
@@ -304,7 +305,7 @@ def test_nonnumeric_line_errors():
     """line is present but not a number -> refused by the argument check, which names the
     parameter and the value. A bad-type guard distinct from out-of-range."""
     r = call("get_symbol_info", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE,
+        "projectName": PROJECT, "fqn": CALC_MODULE,
         "line": "notanumber", "column": 14,
     })
     e = assert_error(r, "non-numeric line")
@@ -319,7 +320,7 @@ def test_zero_line_below_one_errors():
     Distinct from a non-numeric value and from an out-of-range (too-large) line.
     """
     r = call("get_symbol_info", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE,
+        "projectName": PROJECT, "fqn": CALC_MODULE,
         "line": 0, "column": 14,
     })
     e = assert_error(r, "line below 1")
@@ -334,7 +335,7 @@ def test_zero_column_below_one_errors():
     the other branch of `line < 1 || column < 1`. Covers the column side too.
     """
     r = call("get_symbol_info", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE,
+        "projectName": PROJECT, "fqn": CALC_MODULE,
         "line": 6, "column": 0,
     })
     e = assert_error(r, "column below 1")
@@ -350,7 +351,7 @@ def test_out_of_range_line_errors_and_names_value():
     bad value, so we can assert it is named.
     """
     r = call("get_symbol_info", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE,
+        "projectName": PROJECT, "fqn": CALC_MODULE,
         "line": 9999, "column": 1,
     })
     e = assert_error(r, "out-of-range line")
@@ -374,7 +375,7 @@ def test_out_of_range_column_errors():
     that mentions the document bounds.
     """
     r = call("get_symbol_info", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE,
+        "projectName": PROJECT, "fqn": CALC_MODULE,
         "line": 7, "column": 9999,
     })
     e = assert_error(r, "out-of-range column")
@@ -394,7 +395,7 @@ def test_nonexistent_project_errors_and_names_value():
     """
     bad = "NoSuchProject_ZZZ_e2e"
     r = call("get_symbol_info", {
-        "projectName": bad, "modulePath": CALC_MODULE, "line": 6, "column": 14,
+        "projectName": bad, "fqn": CALC_MODULE, "line": 6, "column": 14,
     })
     e = assert_error(r, "non-existent project")
     assert_error_quality(e, names=[bad, "Project not found"], suggests=["list_projects"],
@@ -403,25 +404,21 @@ def test_nonexistent_project_errors_and_names_value():
 
 
 @e2e_test(tool="get_symbol_info", kind="read")
-def test_nonexistent_module_errors_and_names_path():
-    """A well-formed but non-existent modulePath -> file.exists() is false ->
-    "File not found: <path>. Pass a src/-relative module path ... Project: <name>.". The bad path and the project
-    are both named; '/' is NOT Gson-HTML-escaped so the path survives intact.
+def test_nonexistent_module_errors_and_names_owner():
+    """A well-formed fqn whose object does not exist is refused by name, pointing at the
+    tool that lists the objects.
 
     Mutation thinking: a tool that silently returned empty/nothing for a missing
-    file (instead of erroring) would fail assert_error; one that omitted the bad
-    path would fail assert_error_quality.
-
-    AUDIT: names the bad path + project but points to no sibling discovery tool
-    (e.g. list_modules) to find a valid module path. suggests=[] -> fix-card.
+    module (instead of erroring) would fail assert_error; one that omitted the bad
+    name would fail assert_error_quality.
     """
-    bad = "CommonModules/NoSuchModule_e2e/Module.bsl"
+    bad = "NoSuchModule_e2e"
     r = call("get_symbol_info", {
-        "projectName": PROJECT, "modulePath": bad, "line": 1, "column": 1,
+        "projectName": PROJECT, "fqn": "CommonModule." + bad, "line": 1, "column": 1,
     })
-    e = assert_error(r, "non-existent module file")
-    assert_error_quality(e, names=[bad, "File not found", PROJECT], suggests=[],
-                         ctx="non-existent module names the bad path and project")
+    e = assert_error(r, "non-existent module owner")
+    assert_error_quality(e, names=[bad], suggests=["get_metadata_objects"],
+                         ctx="non-existent module names the bad owner")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 

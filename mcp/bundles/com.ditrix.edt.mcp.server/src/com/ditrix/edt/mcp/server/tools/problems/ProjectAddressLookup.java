@@ -66,6 +66,22 @@ final class ProjectAddressLookup
     static ProjectResolution resolveInProject(IProject project, IBmModel bmModel,
         MetadataScope metadataScope, List<String> candidates)
     {
+        return resolveInProject(project, bmModel, metadataScope, candidates, AddressLookup.Scoping.MARKER_OWNER);
+    }
+
+    /**
+     * {@link #resolveInProject(IProject, IBmModel, MetadataScope, List)} with the given scoping.
+     *
+     * @param project the project being inspected
+     * @param bmModel its BM model
+     * @param metadataScope its metadata resolution root
+     * @param candidates the addresses to decide
+     * @param scoping what a resolved address scopes the scan to
+     * @return what this project decided
+     */
+    static ProjectResolution resolveInProject(IProject project, IBmModel bmModel,
+        MetadataScope metadataScope, List<String> candidates, AddressLookup.Scoping scoping)
+    {
         ProjectResolution decided = new ProjectResolution(project.getName());
         List<String> ownedCandidates = new ArrayList<>();
         for (String candidate : candidates)
@@ -90,7 +106,7 @@ final class ProjectAddressLookup
             BmTransactions.<Void>read(bmModel, "ResolveErrorObjectAddresses", (tx, pm) -> { //$NON-NLS-1$
                 for (String fqn : ownedCandidates)
                 {
-                    resolveCandidate(metadataScope, fqn, decided.resolved, deferred);
+                    resolveCandidate(metadataScope, fqn, scoping, decided.resolved, deferred);
                 }
                 return null;
             });
@@ -221,10 +237,11 @@ final class ProjectAddressLookup
      *
      * @param metadataScope the metadata root to resolve against
      * @param fqn the requested address, as the caller wrote it
+     * @param scoping what a resolved address scopes the scan to
      * @param found this project's accumulator: requested address -&gt; the spellings that resolved
      * @param deferred the accumulator of form-member probes to decide after the transaction
      */
-    private static void resolveCandidate(MetadataScope metadataScope, String fqn,
+    private static void resolveCandidate(MetadataScope metadataScope, String fqn, AddressLookup.Scoping scoping,
         Map<String, Set<String>> found, List<DeferredMember> deferred)
     {
         if (found.containsKey(fqn))
@@ -250,7 +267,7 @@ final class ProjectAddressLookup
             FormElementWriter.FormMemberRef memberRef = ProblemObjectScope.formMemberRefOf(probe);
             if (memberRef != null)
             {
-                deferred.add(new DeferredMember(fqn, probe, memberRef, asTyped));
+                deferred.add(new DeferredMember(fqn, probe, memberRef, asTyped, scoping));
             }
             else
             {
@@ -264,7 +281,7 @@ final class ProjectAddressLookup
                         // TYPED resolves, that IS the answer and no yo reading is considered.
                         // Widening here scoped an unambiguous 'Catalog.M[yo]d' onto a sibling
                         // 'Catalog.M[ye]d' the caller never asked about.
-                        found.put(fqn, scopeSpellingsOf(storedSet));
+                        found.put(fqn, scopeSpellingsOf(storedSet, scoping));
                         return;
                     }
                     // As typed it resolved to NOTHING, so the yo readings are all that is left - and
@@ -275,7 +292,7 @@ final class ProjectAddressLookup
                     // clean decided by probe order. Where the input is genuinely ambiguous, every
                     // reading counts.
                     found.computeIfAbsent(fqn, k -> new LinkedHashSet<>())
-                        .addAll(scopeSpellingsOf(storedSet));
+                        .addAll(scopeSpellingsOf(storedSet, scoping));
                 }
             }
         }
@@ -286,16 +303,17 @@ final class ProjectAddressLookup
      * resolved, plus the node EDT actually reports its problems on when the address names a MEMBER
      * (see {@link #markerOwnerFqn}).
      *
-     * @param resolvedFqn the spelling that resolved
+     * @param resolvedFqns the spellings that resolved
+     * @param scoping whether the owner node is added
      * @return the spellings, in order, without duplicates
      */
-    private static Set<String> scopeSpellingsOf(Set<String> resolvedFqns)
+    private static Set<String> scopeSpellingsOf(Set<String> resolvedFqns, AddressLookup.Scoping scoping)
     {
         Set<String> spellings = new LinkedHashSet<>();
         for (String resolvedFqn : resolvedFqns)
         {
             spellings.add(resolvedFqn);
-            String owner = markerOwnerFqn(resolvedFqn);
+            String owner = scoping == AddressLookup.Scoping.MARKER_OWNER ? markerOwnerFqn(resolvedFqn) : null;
             if (owner != null)
             {
                 spellings.add(owner);

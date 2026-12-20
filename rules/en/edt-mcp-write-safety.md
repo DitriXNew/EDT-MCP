@@ -17,7 +17,7 @@ Server-enforced guarantees:
 - `append` and `searchReplace` require the file to already exist. A new `.bsl` file can be created **only** via `replace`.
 - Before writing, `\r\n` is normalized to `\n`. UTF-8 BOM is preserved (and added for new files).
 - `source` size limit: 500,000 characters.
-- `modulePath` may not contain `..`; only `.bsl` paths are accepted.
+- The module is addressed by owner `fqn` + `moduleType`, never by a file path; the owner resolves by its programmatic Name.
 
 ## Rule #1: NEVER use `replace` for a single method
 
@@ -39,23 +39,18 @@ For a single method — use `searchReplace`: put the existing method text into `
 - The module is empty or fewer than ~50 lines, and you are passing its complete content.
 - A full rewrite of the module **after explicit agreement with the user**.
 
-## Selecting the module: `modulePath` vs `objectName + moduleType`
+## Selecting the module: `fqn` + `moduleType`
 
-You can specify either `modulePath` (path relative to `src/`, e.g. `Documents/MyDoc/ObjectModule.bsl`) or the pair `objectName + moduleType`. If `modulePath` is given, it takes precedence.
+`fqn` names the module's owner: `CommonModule.Calc`, `Document.MyDoc`, `Catalog.Products.Form.ItemForm`, `Catalog.Products.Command.Fill`, `CommonForm.F`, `Configuration`. `list_modules` prints both values for every module.
 
-`moduleType` values (used with `objectName`):
+`moduleType` values:
 - `ObjectModule` (default for most types: catalogs, documents, etc.)
 - `ManagerModule`
 - `RecordSetModule` (for registers)
-- `FormModule` — `formName` is **required** (e.g. `ItemForm`); for `CommonForm` `formName` is not needed.
-- `CommandModule` — `commandName` is **required**; for `CommonCommand` `commandName` is not needed.
+- `FormModule` — with a form `fqn` (`Type.Object.Form.Name`).
+- `CommandModule` — with a command `fqn` (`Type.Object.Command.Name`).
 
-Special `moduleType` defaults (when not specified explicitly):
-- `CommonModule`, `CommonForm`, `WebService`, `HTTPService` → internally resolve to `Module.bsl`.
-- `CommonCommand` → `CommandModule.bsl`.
-- Everything else → `ObjectModule.bsl`.
-
-When editing a common module, it is simpler to pass `modulePath: CommonModules/<Name>/Module.bsl` directly, rather than rely on the default resolution logic.
+Omit `moduleType` when the owner has exactly one module (common module, common form, common command, form, command, web/HTTP service); an owner with several modules refuses an omitted `moduleType` and lists the ones it has.
 
 ## What the built-in syntax check verifies
 

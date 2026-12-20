@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -93,21 +94,19 @@ public class NetworkPathRefusalTest
         }
     }
 
-    /** The spelling is judged first: a missing project or projectName would otherwise be the answer. */
+    /** A path in the module address is no address: refused by its spelling before the project is looked up. */
     @Test
-    public void breakpointToolsRefuseANetworkModulePathBeforeTheProject()
+    public void breakpointToolsRefuseANetworkPathAsTheModuleBeforeTheProject()
     {
-        String module = SHARE + "\\Module.bsl"; //$NON-NLS-1$
-        for (Map<String, String> args : List.of(Map.of("modulePath", module, "lineNumber", "2"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            Map.of("projectName", NO_SUCH_PROJECT, "modulePath", module, "lineNumber", "2"))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String fqn = SHARE + "\\Module.bsl"; //$NON-NLS-1$
+        String refusal = assertThrows(IllegalArgumentException.class, () -> BslModuleAddress.parse(fqn, null))
+            .getMessage();
+        Map<String, String> args = Map.of("projectName", NO_SUCH_PROJECT, "fqn", fqn, "lineNumber", "2"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        for (String answer : new String[] { new SetBreakpointTool().execute(new HashMap<>(args)),
+            new RemoveBreakpointTool().execute(new HashMap<>(args)) })
         {
-            for (String answer : new String[] { new SetBreakpointTool().execute(new HashMap<>(args)),
-                new RemoveBreakpointTool().execute(new HashMap<>(args)) })
-            {
-                assertTrue(answer, answer.contains("must be relative")); //$NON-NLS-1$
-                assertFalse(answer, answer.contains("projectName is required")); //$NON-NLS-1$
-                assertFalse(answer, answer.contains("not found")); //$NON-NLS-1$
-            }
+            assertEquals(answer, refusal,
+                com.google.gson.JsonParser.parseString(answer).getAsJsonObject().get("error").getAsString()); //$NON-NLS-1$
         }
     }
 

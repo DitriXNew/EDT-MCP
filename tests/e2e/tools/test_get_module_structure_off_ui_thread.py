@@ -13,6 +13,8 @@ import uuid
 from contextlib import contextmanager
 
 from harness import (
+    module_address,
+    module_file,
     PROJECT,
     assert_contains,
     assert_ok,
@@ -30,7 +32,7 @@ from harness import (
 
 
 _BIG = "E2E1225BigModule"
-_BIG_PATH = "CommonModules/%s/Module.bsl" % _BIG
+_BIG_PATH = module_file("CommonModules/%s/Module.bsl" % _BIG, "CommonModule." + _BIG, "Module")
 # Few procedures with long bodies: parsing them is heavy while EDT's derived data stays small (a module of
 # 100k+ short procedures kept the project building for over 30 minutes). write_module_source takes at most
 # 500,000 characters per call, so the ~3.4 MB module is written in _PARTS parts.
@@ -41,7 +43,7 @@ _LINES_PER_PROCEDURE = 4000
 _MIN_BIG_PARSE_SECONDS = 0.8
 # Session B keeps this many parses in flight, so before #1225 a short read always queued behind one.
 _PARSERS = 2
-_SHORT_PATH = "CommonModules/Calc/Module.bsl"
+_SHORT_PATH = module_file("CommonModules/Calc/Module.bsl", "CommonModule.Calc", "Module")
 _SHORT_METHOD = "Add"
 _PROBES = 10
 # A floor under 2x the solo time: sub-second timings on a loaded stand are noisy.
@@ -69,7 +71,7 @@ def _seed_big_module():
         }), "create the disposable large module")
         settle_or_fail("write the disposable large module")
         for index in range(_PARTS):
-            write = {"projectName": PROJECT, "modulePath": _BIG_PATH, "source": _part(index)}
+            write = {"projectName": PROJECT, **module_address(_BIG_PATH), "source": _part(index)}
             write.update({"mode": "replace", "overwrite": True} if index == 0 else {"mode": "append"})
             assert_ok(call("write_module_source", write), "seed part %d of the large module" % index)
         last = "P%04d" % (_PARTS * _PROCEDURES_PER_PART - 1)
@@ -84,12 +86,12 @@ def _seed_big_module():
 def _short_reads():
     """One short get_module_structure and one short read_method_source; their total seconds."""
     started = time.monotonic()
-    structure = call("get_module_structure", {"projectName": PROJECT, "modulePath": _SHORT_PATH})
-    method = call("read_method_source", {"projectName": PROJECT, "modulePath": _SHORT_PATH,
+    structure = call("get_module_structure", {"projectName": PROJECT, **module_address(_SHORT_PATH)})
+    method = call("read_method_source", {"projectName": PROJECT, **module_address(_SHORT_PATH),
                                          "methodName": _SHORT_METHOD})
     seconds = time.monotonic() - started
     assert_ok(structure, "short get_module_structure")
-    assert_contains(structure.text, "## Module Structure: " + _SHORT_PATH, "short get_module_structure header")
+    assert_contains(structure.text, "## Module Structure: CommonModule.Calc Module", "short get_module_structure header")
     assert_contains(structure.text, "### Methods", "short get_module_structure methods table")
     for name in (_SHORT_METHOD, "Test"):
         assert_contains(structure.text, name, "short get_module_structure must list %s" % name)
@@ -127,7 +129,7 @@ def _parsing_in_another_session():
                 in_flight[0] += 1
             try:
                 answer = raw_tool_call("e2e-1225-big-" + uuid.uuid4().hex, "get_module_structure",
-                                       {"projectName": PROJECT, "modulePath": _BIG_PATH}, session=session)
+                                       {"projectName": PROJECT, **module_address(_BIG_PATH)}, session=session)
             finally:
                 with lock:
                     in_flight[0] -= 1
@@ -169,7 +171,7 @@ def _overlapped(probe, busy, count, seconds):
 def test_short_reads_and_the_ui_thread_answer_while_another_session_parses_a_large_module():
     with _seed_big_module():
         started = time.monotonic()
-        assert_ok(call("get_module_structure", {"projectName": PROJECT, "modulePath": _BIG_PATH}),
+        assert_ok(call("get_module_structure", {"projectName": PROJECT, **module_address(_BIG_PATH)}),
                   "parse the large module alone")
         big = time.monotonic() - started
         assert big >= _MIN_BIG_PARSE_SECONDS, (

@@ -247,8 +247,8 @@ class HeadlessDriverTest(unittest.TestCase):
                     elif name == "open_editor":
                         result = {"isError": True, "content": [{"text": "Remove -headless"}]}
                     elif name == "list_modules" and arguments == {"projectName": "TestConfiguration"}:
-                        result = {"content": [{"text": "CommonModules/Calc/Module.bsl\n"
-                                  "CommonModules/Вычисление/Module.bsl\nConfiguration/ManagedApplicationModule.bsl"}]}
+                        result = {"content": [{"text": "| CommonModule.Calc | Module |\n"
+                                  "| CommonModule.Вычисление | Module |\n| Configuration | ManagedApplicationModule |"}]}
                     else:
                         matches = [case for case in cases.values() if case["tool"] == name and case["arguments"] == arguments]
                         if len(matches) != 1:

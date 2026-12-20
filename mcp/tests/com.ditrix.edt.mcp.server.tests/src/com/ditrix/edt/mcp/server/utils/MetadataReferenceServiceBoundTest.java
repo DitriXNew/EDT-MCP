@@ -225,8 +225,8 @@ public class MetadataReferenceServiceBoundTest
         assertFalse(report, report.contains("**Total references found:**")); //$NON-NLS-1$
         assertFalse(report, report.contains("**Scan incomplete:**")); //$NON-NLS-1$
         // Two module rows, the third (the proof of "more") is not printed.
-        assertTrue(report, report.contains("- CommonModules/M0/Module.bsl [Line 7]\n")); //$NON-NLS-1$
-        assertTrue(report, report.contains("- CommonModules/M1/Module.bsl [Line 7]\n")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.M0 Module [Line 7]\n")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.M1 Module [Line 7]\n")); //$NON-NLS-1$
         assertFalse(report, report.contains("CommonModules/M2/")); //$NON-NLS-1$
     }
 

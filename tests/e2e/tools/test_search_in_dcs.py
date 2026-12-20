@@ -5,13 +5,12 @@ Read tool: literal/regex full-text search over every *.dcs file under the projec
 (the Template.dcs of report / object-owned templates and of common templates). It shares the
 scanner and the renderer with search_in_code, so the output modes have the same shape:
   - "full"  (default): "## Search Results for \"<q>\"" + "**Total:** N matching lines in M files"
-            + per-file "### <path>" sections, a "**Template:** `<FQN>`" line for a recognised
-            template layout, and "**Line K:**" + ```xml``` context blocks.
+            + per-file "### <template FQN>" sections and "**Line K:**" + ```xml``` context blocks.
   - "count":           "## Search Count for \"<q>\"" + "**Total matching lines:** N in **M** files".
-  - "files":           "## Search Files for \"<q>\"" + a "| File | Template | Matching lines |" table.
+  - "files":           "## Search Files for \"<q>\"" + a "| fqn | Matching lines |" table.
   - "lines":           "## Search Lines for \"<q>\"" + one ```text``` fence of
-            "<path> [Template: <FQN>]:<line>: <source line>" rows (no context).
-Paths are shown WITHOUT the leading src/, and that same string is what fileMask matches.
+            "<template FQN>:<line>: <source line>" rows (no context).
+Every hit is named by the template FQN dcs opens; objects / objectFqns scope the search by it.
 A complete scan without hits renders "No matches found."; an incomplete one never does.
 
 TestConfiguration ships NO DCS at all, so every positive scenario seeds its own reports and common
@@ -26,6 +25,8 @@ import re
 import time
 
 from harness import (
+    module_address,
+    module_file,
     PROJECT,
     PROJECT_DIR,
     assert_contains,
@@ -45,7 +46,7 @@ from tools.test_dcs import _with_read_hash
 
 MARKER = "E2EDCS541_MARKER_"
 BSL_MARKER = "E2EBSL541_ONLY_IN_BSL"
-BSL_MODULE = "CommonModules/OK/Module.bsl"
+BSL_MODULE = module_file("CommonModules/OK/Module.bsl", "CommonModule.OK", "Module")
 
 
 def _seed_report(name, marker, query=None):
@@ -125,6 +126,15 @@ def _poll_dcs_with(owner_rel, marker, timeout=30):
         time.sleep(0.5)
 
 
+def _fqn_of(path):
+    """The template FQN of a display path: Reports/R/Templates/T/... or CommonTemplates/N/..."""
+    parts = path.split("/")
+    if parts[0] == "CommonTemplates":
+        return "CommonTemplate." + parts[1]
+    assert parts[0] == "Reports" and parts[2] == "Templates", path
+    return "Report.%s.Template.%s" % (parts[1], parts[3])
+
+
 def _search(query, **extra):
     args = {"projectName": PROJECT, "query": query}
     args.update(extra)
@@ -132,15 +142,15 @@ def _search(query, **extra):
 
 
 def _files_rows(text):
-    """{path: (template, count)} from the files-mode table."""
+    """{fqn: count} from the files-mode table."""
     rows = {}
     for line in text.splitlines():
-        if not line.startswith("|") or line.startswith("|---") or line.startswith("| File"):
+        if not line.startswith("|") or line.startswith("|---") or line.startswith("| fqn"):
             continue
         cells = split_markdown_row(line)
-        if len(cells) == 3 and cells[2].strip().isdigit():
+        if len(cells) == 2 and cells[1].strip().isdigit():
             assert cells[0] not in rows, "files mode must list each file once: %s" % cells[0]
-            rows[cells[0].strip()] = (cells[1].strip(), int(cells[2]))
+            rows[cells[0].strip()] = int(cells[1])
     return rows
 
 
@@ -171,42 +181,40 @@ def test_query_fragments_match_after_xml_entity_decoding():
     assert_contains(model.text, query, "the DCS model carries the exact query written to disk")
 
     fragment = "&" + marker + " > 0"
-    full = _search(fragment, fileMask=path)
+    full = _search(fragment, objects=[_fqn_of(path)])
     assert_ok(full, "literal search for a decoded query fragment")
     assert_contains(full.text, "**Total:** 1 matching lines in 1 files", "the query source line matches once")
     assert_contains(full.text, "&amp;" + marker, "context keeps the source XML escaping")
     assert_not_contains(full.text, "No matches found.", "escaped query text must not produce false absence")
     for mode in ("count", "files"):
-        result = _search(fragment, outputMode=mode, fileMask=path, limit=1)
+        result = _search(fragment, outputMode=mode, objects=[_fqn_of(path)], limit=1)
         assert_ok(result, "decoded search in " + mode + " mode")
         assert _count_totals(result.text) == (1, 1), result.text
     regex = _search(re.escape("&" + marker) + r"\s+>\s+0", isRegex=True,
-                    outputMode="count", fileMask=path)
+                    outputMode="count", objects=[_fqn_of(path)])
     assert_ok(regex, "regex search for a decoded query fragment")
     assert _count_totals(regex.text) == (1, 1), regex.text
-    less_than = _search("&" + marker + " < 10", outputMode="count", fileMask=path)
+    less_than = _search("&" + marker + " < 10", outputMode="count", objects=[_fqn_of(path)])
     assert_ok(less_than, "less-than comparison search")
     assert _count_totals(less_than.text) == (1, 1), less_than.text
     assert diff() == before, "reading the seeded schema must not change its files"
 
 
 @e2e_test(tool="search_in_dcs", kind="write-metadata")
-def test_full_mode_reports_the_display_path_and_a_template_fqn_dcs_can_open():
-    """The marker lives only in the seeded report's query. full mode must show the file by its
-    path WITHOUT src/, name the template FQN under it, and that FQN must open in dcs."""
+def test_full_mode_names_the_template_fqn_dcs_can_open():
+    """The marker lives only in the seeded report's query. full mode must name the file by its
+    template FQN, print no path, and that FQN must open in dcs."""
     marker = MARKER + "1"
     path = _seed_report("E2EDcsSearch1", marker)
     assert path.startswith("Reports/E2EDcsSearch1/Templates/") and path.endswith("/Template.dcs"), path
-    template = path.split("/")[3]
-    fqn = "Report.E2EDcsSearch1.Template." + template
+    fqn = _fqn_of(path)
 
     r = _search(marker)
     assert_ok(r, "full-mode search for the seeded marker")
     assert_contains(r.text, 'Search Results for "%s"' % marker, "the heading echoes the query")
     assert_contains(r.text, "**Total:** 1 matching lines in 1 files", "exactly the seeded query line")
-    assert_contains(r.text, "### " + path + "\n\n**Template:** `" + fqn + "`",
-                    "the file is shown without src/ and with its template FQN")
-    assert_not_contains(r.text, "src/Reports", "paths never carry the src/ prefix")
+    assert_contains(r.text, "### " + fqn + "\n\n", "the file is named by its template FQN")
+    assert_not_contains(r.text, "Template.dcs", "no file path is printed")
     assert_contains(r.text, "```xml", "DCS context is fenced as xml")
     assert_contains(r.text, marker, "the matched line is in the context block")
     assert_not_contains(r.text, "No matches found.", "a real hit must not render the sentinel")
@@ -217,23 +225,24 @@ def test_full_mode_reports_the_display_path_and_a_template_fqn_dcs_can_open():
 
 
 @e2e_test(tool="search_in_dcs", kind="write-metadata")
-def test_modes_mask_limit_regex_and_case_over_several_templates():
+def test_modes_scope_limit_regex_and_case_over_several_templates():
     """Two reports and one common template carry MARKER_1/2/3. The modes must agree with each
-    other, fileMask scopes paths without src/, and limit caps both detail and file rows, not totals."""
-    p1 = _seed_report("E2EDcsSearch1", MARKER + "1")
-    p2 = _seed_report("E2EDcsSearch2", MARKER + "2")
-    p3 = _seed_common_template("E2EDcsSearchCommon", MARKER + "3")
-    assert p3 == "CommonTemplates/E2EDcsSearchCommon/Template.dcs", p3
+    other, objects / objectFqns scope by the template FQN, and limit caps both detail and file
+    rows, not totals."""
+    p1 = _fqn_of(_seed_report("E2EDcsSearch1", MARKER + "1"))
+    p2 = _fqn_of(_seed_report("E2EDcsSearch2", MARKER + "2"))
+    path3 = _seed_common_template("E2EDcsSearchCommon", MARKER + "3")
+    assert path3 == "CommonTemplates/E2EDcsSearchCommon/Template.dcs", path3
+    p3 = _fqn_of(path3)
 
     files = _search(MARKER, outputMode="files")
     assert_ok(files, "files mode")
-    assert_contains(files.text, "| File | Template | Matching lines |", "files mode carries the template column")
+    assert_contains(files.text, "| fqn | Matching lines |", "files mode names templates by FQN")
     rows = _files_rows(files.text)
     assert set(rows) == {p1, p2, p3}, "exactly the three seeded schemas: %s" % rows
-    assert rows[p3][0] == "CommonTemplate.E2EDcsSearchCommon", rows[p3]
-    assert rows[p1][0].startswith("Report.E2EDcsSearch1.Template."), rows[p1]
+    assert p3 == "CommonTemplate.E2EDcsSearchCommon", p3
     total, matched_files = _count_totals(files.text)
-    assert matched_files == 3 and total == sum(count for _t, count in rows.values()), files.text
+    assert matched_files == 3 and total == sum(rows.values()), files.text
 
     page1 = _search(MARKER, outputMode="files", limit=1)
     page2 = _search(MARKER, outputMode="files", limit=2, offset=1)
@@ -256,11 +265,16 @@ def test_modes_mask_limit_regex_and_case_over_several_templates():
     assert_contains(capped.text, "(showing 1 of %d)" % total, "the truncation notice names the total")
     assert capped.text.count("**Line ") == 1, "limit=1 renders exactly one match:\n" + capped.text
 
-    masked = _search(MARKER, outputMode="files", fileMask="Reports/E2EDcsSearch2")
-    assert_ok(masked, "fileMask on the display path")
-    assert set(_files_rows(masked.text)) == {p2}, "the mask keeps only the second report:\n" + masked.text
-    with_src = _search(MARKER, outputMode="count", fileMask="src/Reports")
-    assert _count_totals(with_src.text) == (0, 0), "the mask never sees src/:\n" + with_src.text
+    masked = _search(MARKER, outputMode="files", objects=["report.e2edcssearch2"])
+    assert_ok(masked, "objects on the template FQN")
+    assert set(_files_rows(masked.text)) == {p2}, "the scope keeps only the second report:\n" + masked.text
+    for owner in ("Report.E2EDcsSearch2", "Отчет.E2EDcsSearch2"):
+        exact = _search(MARKER, outputMode="files", objectFqns=[owner])
+        assert_ok(exact, "objectFqns " + owner)
+        assert set(_files_rows(exact.text)) == {p2}, "the owner FQN selects its template:\n" + exact.text
+    none = _search(MARKER, outputMode="count", objects=["Reports/E2EDcsSearch2"])
+    assert _count_totals(none.text) == (0, 0), "a path is not an FQN:\n" + none.text
+    assert_contains(none.text, "selected none of the", "the empty scope is reported")
 
     regex = _search(MARKER + r"\d+", isRegex=True, outputMode="files")
     assert_ok(regex, "regex search")
@@ -273,13 +287,13 @@ def test_modes_mask_limit_regex_and_case_over_several_templates():
 
 
 @e2e_test(tool="search_in_dcs", kind="write-metadata")
-def test_lines_mode_prints_path_template_and_the_source_line():
-    """lines mode: ONE ```text fence of "<path> [Template: <FQN>]:<line>: <source line>" rows.
+def test_lines_mode_prints_the_template_fqn_and_the_source_line():
+    """lines mode: ONE ```text fence of "<template FQN>:<line>: <source line>" rows.
     The row's text is the exported XML line as written on disk (entities stay escaped), its number
     is that line's number in the file, and contextLines is ignored."""
     marker = MARKER + "LINES"
     path = _seed_report("E2EDcsSearchLines", marker)
-    fqn = "Report.E2EDcsSearchLines.Template." + path.split("/")[3]
+    fqn = _fqn_of(path)
     with open(os.path.join(PROJECT_DIR, "src", *path.split("/")), encoding="utf-8-sig") as handle:
         disk_lines = handle.read().splitlines()
     hits = [(i + 1, line) for i, line in enumerate(disk_lines) if marker in line]
@@ -289,9 +303,9 @@ def test_lines_mode_prints_path_template_and_the_source_line():
     assert_ok(r, "lines-mode search for the seeded marker")
     assert_contains(r.text, 'Search Lines for "%s"' % marker, "the lines heading echoes the query")
     assert_contains(r.text, "**Total:** 1 matching lines in 1 files", "exactly the seeded query line")
-    expected = "%s [Template: %s]:%d: %s" % (path, fqn, hits[0][0], hits[0][1])
+    expected = "%s:%d: %s" % (fqn, hits[0][0], hits[0][1])
     assert_contains(r.text, "```text\n" + expected + "\n```\n",
-                    "one fenced row: path, template FQN, line number, verbatim source line")
+                    "one fenced row: template FQN, line number, verbatim source line")
     assert_not_contains(r.text, "**Line", "lines mode has no per-match blocks")
     assert_not_contains(r.text, "```xml", "lines mode is one text fence, not xml context blocks")
 
@@ -303,7 +317,7 @@ def test_scope_dcs_is_not_bsl_and_bsl_is_not_dcs():
     dcs_marker = MARKER + "SCOPE"
     _seed_report("E2EDcsSearchScope", dcs_marker)
     assert_ok(call("write_module_source", {
-        "projectName": PROJECT, "modulePath": BSL_MODULE,
+        "projectName": PROJECT, **module_address(BSL_MODULE),
         "mode": "append", "source": "// %s\n" % BSL_MARKER,
     }), "write the BSL-only marker")
 
@@ -361,8 +375,69 @@ def test_missing_query_and_bad_output_mode_are_rejected():
 
 
 @e2e_test(tool="search_in_dcs", kind="read")
+def test_objects_with_object_fqns_is_an_actionable_error():
+    err = assert_error(_search("x", objects=["Stock"], objectFqns=["Report.Stock"]), "both object filters")
+    assert_error_quality(err, names=["objects", "objectFqns"], suggests=["Use either"])
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="search_in_dcs", kind="read")
 def test_oversized_regex_is_rejected_before_scanning():
     result = call("search_in_dcs", {"projectName": PROJECT, "query": "a" * 2001, "isRegex": True})
     error = assert_error(result, "regex length")
     assert_error_quality(error, names=["2000"], suggests=["isRegex=false"])
     assert_no_diff("oversized regex must not touch the fixture")
+
+
+@e2e_test(tool="search_in_dcs", kind="read")
+def test_the_old_file_mask_parameter_is_refused():
+    """fileMask is gone: ignoring it would search every schema as the answer for the mask."""
+    e = assert_error(call("search_in_dcs", {"projectName": PROJECT, "query": "Ref",
+                                            "fileMask": "Reports/*"}),
+                     "the retired fileMask parameter")
+    assert_error_quality(e, names=["fileMask"], suggests=["objectFqns"], ctx="retired fileMask")
+    assert_no_diff("a refused call must not touch the project on disk")
+
+
+def _seed_owned_template(owner, name, marker):
+    """A second DCS template of ``owner``, retyped to a schema, its query carrying ``marker``."""
+    fqn = owner + ".Template." + name
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), "seed " + fqn)
+    wait_for_project_ready()
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": fqn,
+              "properties": [{"name": "templateType", "value": "DataCompositionSchema"}]}), "declare " + fqn + " a DCS")
+    wait_for_project_ready()
+    assert_ok(call("dcs", _with_read_hash({
+        "projectName": PROJECT,
+        "fqn": fqn,
+        "action": "upsert",
+        "type": "schema",
+        "body": {"dataSets": [{
+            "name": "DataSet1",
+            "type": "query",
+            "query": 'SELECT "%s" AS Amount' % marker,
+            "autoFillFields": False,
+            "fields": [{"dataPath": "Amount"}],
+        }]},
+    })), "author the DCS of " + fqn)
+    wait_for_project_ready()
+    return fqn
+
+
+@e2e_test(tool="search_in_dcs", kind="write-metadata")
+def test_object_fqns_naming_one_template_excludes_its_sibling():
+    """objectFqns is the address and its descendants: one of a report's two templates selects that template
+    only - never its sibling, as the problems tools' owner widening would."""
+    owner = "Report.E2EDcsTwoTemplates"
+    main = _fqn_of(_seed_report("E2EDcsTwoTemplates", MARKER + "MAIN"))
+    extra = _seed_owned_template(owner, "Extra", MARKER + "EXTRA")
+    _poll_dcs_with(os.path.join("src", "Reports", "E2EDcsTwoTemplates", "Templates", "Extra"), MARKER + "EXTRA")
+    assert main != extra, main
+    both = _search(MARKER, outputMode="files", objectFqns=[owner])
+    assert_ok(both, "objectFqns on the owner")
+    assert set(_files_rows(both.text)) == {main, extra}, "the owner selects both templates:\n" + both.text
+    for selected, sibling in ((main, extra), (extra, main)):
+        one = _search(MARKER, outputMode="files", objectFqns=[selected])
+        assert_ok(one, "objectFqns " + selected)
+        assert set(_files_rows(one.text)) == {selected}, \
+            "%s selects itself, not %s:\n%s" % (selected, sibling, one.text)

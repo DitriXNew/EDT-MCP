@@ -44,7 +44,7 @@
       "nextSteps": [
         "get_tech_log mode=events path=<capture> event=CALL limit=10; retain the occurrenceId and original properties.",
         "get_tech_log mode=chain path=<same-capture> occurrenceId=<from-events>; check identity and coverage limits.",
-        "For a reproduced slow BSL call, get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after stop_profiling; read_method_source projectName=<project> modulePath=<resolved-module.bsl> methodName=<Context-method>."
+        "For a reproduced slow BSL call, get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after stop_profiling; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<Context-method>."
       ],
       "related": [
         "property:Context",
@@ -83,7 +83,7 @@
       "nextSteps": [
         "get_tech_log mode=events path=<capture> event=SCALL limit=10; retain the occurrenceId and original properties.",
         "get_tech_log mode=chain path=<same-capture> occurrenceId=<from-events>; check identity and coverage limits.",
-        "For a reproduced slow BSL call, get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after stop_profiling; read_method_source projectName=<project> modulePath=<resolved-module.bsl> methodName=<Context-method>."
+        "For a reproduced slow BSL call, get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after stop_profiling; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<Context-method>."
       ],
       "related": [
         "event:CALL",
@@ -1607,7 +1607,7 @@
         "event:SCALL"
       ],
       "nextSteps": [
-        "search_in_code projectName=<project> query=<distinctive-frame-expression> fileMask=<metadata-folder>; then read_method_source projectName=<project> modulePath=<matched-path.bsl> methodName=<frame-method>."
+        "search_in_code projectName=<project> query=<distinctive-frame-expression> objects=<metadata-object>; then read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<frame-method>."
       ]
     },
     "Descr": {
@@ -6583,7 +6583,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "query-errors": {
@@ -6606,7 +6606,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "process-crashes": {
@@ -6633,7 +6633,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "lock-timeouts": {
@@ -6660,7 +6660,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "managed-deadlocks": {
@@ -6695,7 +6695,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "lock-waits": {
@@ -6722,7 +6722,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "dbms-locks": {
@@ -6749,7 +6749,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "slow-db": {
@@ -6788,7 +6788,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ],
       "thresholds": [
         {
@@ -6829,7 +6829,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after a completed profiling session; read_method_source projectName=<project> modulePath=<resolved-path> methodName=<Context-method>."
+        "get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after a completed profiling session; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<Context-method>."
       ]
     },
     "memory-peaks": {
@@ -6856,7 +6856,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ],
       "thresholds": [
         {
@@ -6889,7 +6889,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after a completed profiling session; read_method_source projectName=<project> modulePath=<resolved-path> methodName=<Context-method>."
+        "get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after a completed profiling session; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<Context-method>."
       ],
       "causes": [
         "Per-row remote procedures or implicit server access repeat an exchange.",
@@ -6926,7 +6926,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after a completed profiling session; read_method_source projectName=<project> modulePath=<resolved-path> methodName=<Context-method>."
+        "get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after a completed profiling session; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<Context-method>."
       ]
     },
     "slow-posting": {
@@ -6961,7 +6961,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "background-jobs": {
@@ -6996,7 +6996,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after a completed profiling session; read_method_source projectName=<project> modulePath=<resolved-path> methodName=<Context-method>."
+        "get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after a completed profiling session; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<Context-method>."
       ]
     },
     "index-scan": {
@@ -7023,7 +7023,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "seq-scan-not-proof": {
@@ -7046,7 +7046,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "temp-table-index": {
@@ -7065,7 +7065,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ],
       "fixExample": "// Before: a reused temporary table has no index on its join key.\nSELECT S.Ref AS Ref INTO Keys FROM Catalog.Items AS S;\n// After: build the index as part of materialization.\nSELECT S.Ref AS Ref INTO Keys FROM Catalog.Items AS S INDEX BY Ref;\n// Illustrative batch fragments; compare creation plus all consumers.",
       "causes": [
@@ -7088,7 +7088,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ],
       "fixExample": "// Before: restriction after virtual-table expansion.\nSELECT B.Item, B.QuantityBalance\nFROM AccumulationRegister.Stock.Balance(&At) AS B\nWHERE B.Item = &Item\n// After: pass the valid dimension restriction into the virtual table.\nSELECT B.Item, B.QuantityBalance\nFROM AccumulationRegister.Stock.Balance(&At, Item = &Item) AS B\n// Illustrative metadata names; validate identical balance semantics.",
       "causes": [
@@ -7111,7 +7111,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "query-predicates": {
@@ -7130,7 +7130,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "n-plus-one-sql": {
@@ -7153,7 +7153,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "long-transaction": {
@@ -7176,7 +7176,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "wide-managed-lock": {
@@ -7199,7 +7199,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "lock-escalation": {
@@ -7222,7 +7222,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "dbms-deadlock": {
@@ -7241,7 +7241,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "dynamic-list": {
@@ -7268,7 +7268,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "large-report-result": {
@@ -7291,7 +7291,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "session-data-growth": {
@@ -7343,7 +7343,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "unexplained-gap": {
@@ -7366,7 +7366,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after a completed profiling session; read_method_source projectName=<project> modulePath=<resolved-path> methodName=<Context-method>."
+        "get_profiling_results responseFormat=detailed moduleFilter=<Context-module> after a completed profiling session; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<Context-method>."
       ]
     },
     "bottleneck-moved": {
@@ -7385,7 +7385,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "unindexed-register-access": {
@@ -7418,7 +7418,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "rows-read-vs-returned": {
@@ -7454,7 +7454,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "temp-table-bloat": {
@@ -7487,7 +7487,7 @@
       "nextSteps": [
         "get_tech_log mode=summary path=<capture>; use a matching groupId if this finding has an automatic summary group, otherwise inspect the named events.",
         "get_tech_log mode=details path=<same-capture> groupId=<from-summary>; then mode=chain path=<same-capture> occurrenceId=<from-details-or-events>.",
-        "search_in_code projectName=<project> query=<distinctive-Context-expression> fileMask=<resolved-metadata-folder>; read_method_source projectName=<project> modulePath=<matched-module.bsl> methodName=<method>."
+        "search_in_code projectName=<project> query=<distinctive-Context-expression> objects=<resolved-metadata-object>; read_method_source projectName=<project> fqn=<owner-fqn> moduleType=<module-type> methodName=<method>."
       ]
     },
     "licence-errors": {

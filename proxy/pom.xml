@@ -64,6 +64,7 @@
                 <resource>
                   <directory>../mcp/bundles/com.ditrix.edt.mcp.server/src</directory>
                   <includes>
+                    <include>**/protocol/McpVersions.java</include>
                     <include>**/protocol/McpOriginValidator.java</include>
                     <include>**/protocol/EndpointProof.java</include>
                     <include>**/ipc/PrivatePaths.java</include>

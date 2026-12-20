@@ -238,4 +238,22 @@ public class GuideRendererTest
         assertTrue(view, view.endsWith("Nothing below.\n\n")); //$NON-NLS-1$
         assertFalse(view, view.contains("| Topic |")); //$NON-NLS-1$
     }
+
+    @Test
+    public void testACoveredToolsGuideNamesItsSkillsAboveTheFirstSection()
+    {
+        String schema = "{\"type\":\"object\",\"properties\":{}}"; //$NON-NLS-1$
+        String covered = GuideRenderer.render(tool("list_modules", "Lists modules.", schema, //$NON-NLS-1$ //$NON-NLS-2$
+            "## Topics on request\n\n## Last\nText.\n")); //$NON-NLS-1$
+        assertTrue(covered, covered.startsWith("# list_modules\n\nLists modules.\n\nSkill: `edt-module-address`: " //$NON-NLS-1$
+            + "load it by name, or resources/read `skill://edt-module-address/SKILL.md`.\n\n## Parameters\n")); //$NON-NLS-1$
+        String shared = GuideRenderer.render(tool("read_module_source", "Reads.", schema, "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(shared, shared.contains("\nSkills: `edt-bsl-code`, `edt-module-address`: load one by name, " //$NON-NLS-1$
+            + "or resources/read `skill://<name>/SKILL.md`.\n\n## Parameters\n")); //$NON-NLS-1$
+        String uncovered = GuideRenderer.render(tool("get_edt_version", "Version.", schema, "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("# get_edt_version\n\nVersion.\n\n## Parameters\nNo parameters.\n", uncovered); //$NON-NLS-1$
+        assertTrue("the default view of a guide with topics keeps the pointer", //$NON-NLS-1$
+            GuideRenderer.renderDefault(tool("list_modules", "Lists modules.", schema, //$NON-NLS-1$ //$NON-NLS-2$
+                "## Topics on request\n\n## Last\nText.\n")).contains("Skill: `edt-module-address`")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
 }

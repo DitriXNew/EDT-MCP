@@ -18,6 +18,7 @@ import java.util.function.Function;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.Path;
 import org.eclipse.emf.ecore.EObject;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
@@ -33,17 +34,21 @@ import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com._1c.g5.v8.dt.validation.marker.Marker;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.MarkerCheckIds;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
-import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.e1c.g5.v8.dt.check.qfix.FixProcessHandle;
 import com.e1c.g5.v8.dt.check.qfix.FixVariantDescriptor;
 import com.e1c.g5.v8.dt.check.qfix.IFixManager;
@@ -84,9 +89,9 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
 
     private static final String KEY_PROJECT = "projectName"; //$NON-NLS-1$
     private static final String KEY_CHECK_ID = "checkId"; //$NON-NLS-1$
-    private static final String KEY_MODULE_PATH = "modulePath"; //$NON-NLS-1$
     private static final String FIXED = "fixed"; //$NON-NLS-1$
     private static final String KEY_LINE = "line"; //$NON-NLS-1$
+    private static final String KEY_OBJECT = "object"; //$NON-NLS-1$
     private static final String KEY_INDEX = "index"; //$NON-NLS-1$
     private static final String KEY_VARIANT = "variant"; //$NON-NLS-1$
 
@@ -106,17 +111,15 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        JsonSchemaBuilder schema = JsonSchemaBuilder.object()
             .stringProperty(KEY_PROJECT, "EDT project name the marker belongs to (required).", true) //$NON-NLS-1$
             .stringProperty(KEY_CHECK_ID,
                 "Check id of the marker to fix (required): the 'Check code' from get_project_errors " //$NON-NLS-1$
                 + "(symbolic id like 'doc-comment-parameter-section', or the short UID). Matched by " //$NON-NLS-1$
                 + "EXACT case-insensitive equality against either - not a substring, since this " //$NON-NLS-1$
-                + "mutates the model and a loose match could silently pick the wrong check.", true) //$NON-NLS-1$
-            .stringProperty(KEY_MODULE_PATH,
-                "Narrow to a BSL module: the 'Module path' from get_project_errors " //$NON-NLS-1$
-                + "(e.g. 'CommonModules/MyModule/Module.bsl'). Optional but recommended when the same " //$NON-NLS-1$
-                + "check fires in several modules.") //$NON-NLS-1$
+                + "mutates the model and a loose match could silently pick the wrong check.", true); //$NON-NLS-1$
+        // Optional module narrowing: the fqn + moduleType columns of get_project_errors.
+        return ModuleAddressSchema.addModule(schema, false)
             .integerProperty(KEY_LINE,
                 "Narrow to the 1-based 'Line' from get_project_errors. Optional; if supplied it must " //$NON-NLS-1$
                 + "be >= 1 - 0 or negative is rejected rather than treated as 'omitted'.") //$NON-NLS-1$
@@ -140,14 +143,13 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
+        // The module the fixed marker WAS positioned in, as fqn + moduleType (or file + outsideMetadata):
+        // where the problem was, not a statement about everything the fix touched.
+        return ModuleAddressSchema.addAnswerFields(JsonSchemaBuilder.object()
             .booleanProperty("success", "True when the fix was applied.", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty(KEY_CHECK_ID, "The marker's check id.") //$NON-NLS-1$
-            .stringProperty("location", "Where the fix was applied (module:line or object).") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty(KEY_MODULE_PATH, "The module the fixed MARKER was positioned in; empty " //$NON-NLS-1$
-                + "when the marker carried no module position (typically an object-level marker " //$NON-NLS-1$
-                + "raised on the model, but also any marker whose locator did not resolve). This " //$NON-NLS-1$
-                + "is where the problem WAS, not a statement about everything the fix touched.") //$NON-NLS-1$
+            .stringProperty(KEY_CHECK_ID, "The marker's check id.")) //$NON-NLS-1$
+            .stringProperty(KEY_OBJECT, "The fixed marker's target object, when it had no module position.") //$NON-NLS-1$
+            .integerProperty(KEY_LINE, "The fixed marker's 1-based line in its module, when it had one.") //$NON-NLS-1$
             .stringProperty("appliedVariant", "Description of the fix variant that was applied.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("message", "Human-readable summary.") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
@@ -185,8 +187,6 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         }
         String projectName = JsonUtils.extractStringArgument(params, KEY_PROJECT);
         String checkId = JsonUtils.extractStringArgument(params, KEY_CHECK_ID);
-        String modulePath = JsonUtils.extractStringArgument(params, KEY_MODULE_PATH);
-
         SelectorArgument lineArg = extractSelectorArgument(params, KEY_LINE);
         if (lineArg.isRejected())
         {
@@ -212,6 +212,18 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
             return ctx.error;
         }
         IProject project = ctx.project;
+        String modulePath = null;
+        if (given(params, McpKeys.FQN) || given(params, McpKeys.MODULE_TYPE))
+        {
+            ModuleAddressArguments.Outcome module = ModuleAddressArguments.read(params,
+                com.ditrix.edt.mcp.server.utils.ProjectContext.of(projectName),
+                ModuleAddressArguments.Need.EXISTING_FILE);
+            if (!module.ok())
+            {
+                return module.errorJson();
+            }
+            modulePath = BslModuleFiles.sourceRelativePath(module.module().file());
+        }
 
         IMarkerManager markerManager = EdtAccess.validation().getMarkerManager();
         IFixManager fixManager = EdtAccess.validation().getFixManager();
@@ -298,17 +310,9 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         String refusal;
         if (chosen.modulePath != null && !chosen.modulePath.isEmpty())
         {
-            IFile file;
-            try
-            {
-                file = BslModuleFiles.resolveModuleFile(project, chosen.modulePath);
-            }
-            catch (RuntimeException e)
-            {
-                Refusals.log("Failed to resolve quick-fix module", e); //$NON-NLS-1$
-                return ToolResult.error(e.getMessage()).toJson();
-            }
-            refusal = file == null
+            // The marker's own module, always under the source folder (MarkerRows#resolveBslModulePath).
+            IFile file = project.getFile(new Path(BslModuleUtils.SOURCE_FOLDER).append(chosen.modulePath));
+            refusal = !file.exists()
                 ? VendorSupportGuard.uncheckedRefusal(chosen.location(), FIXED, "the module file was not found") //$NON-NLS-1$
                 : VendorSupportGuard.refusalForModuleFile(project, scope, file);
         }
@@ -618,14 +622,25 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
             // project reach remains undeterminable for the export barrier.
             WriteScope.recordMutationCommitted();
 
-            return ToolResult.success()
+            ToolResult result = ToolResult.success()
                 .put("success", true) //$NON-NLS-1$
-                .put(KEY_CHECK_ID, chosen.checkId)
-                .put("location", chosen.location()) //$NON-NLS-1$
-                // Reported, not inferred: `location` collapses a module position and an object
-                // presentation into one string, so reading it back could only guess which kind of
-                // marker was fixed. The barrier's scope decision below turns on exactly that.
-                .put(KEY_MODULE_PATH, chosen.modulePath == null ? "" : chosen.modulePath) //$NON-NLS-1$
+                .put(KEY_CHECK_ID, chosen.checkId);
+            // Reported, not inferred: a module marker answers its pair (and line), an object-level
+            // one its target object, so a caller never has to guess which kind was fixed.
+            ModuleAddressAnswer module = chosen.module();
+            if (module != null)
+            {
+                module.toMap().forEach(result::put);
+                if (chosen.line != null)
+                {
+                    result.put(KEY_LINE, chosen.line);
+                }
+            }
+            else if (chosen.objectPresentation != null && !chosen.objectPresentation.isEmpty())
+            {
+                result.put(KEY_OBJECT, chosen.objectPresentation);
+            }
+            return result
                 .put("appliedVariant", describeForListing(chosenVariant)) //$NON-NLS-1$
                 .put("message", "Applied quick-fix '" + describeForListing(chosenVariant) + "' at " + chosen.location()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 .toJson();
@@ -778,6 +793,12 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         }
     }
 
+    private static boolean given(Map<String, String> params, String key)
+    {
+        String value = JsonUtils.extractStringArgument(params, key);
+        return value != null && !value.isBlank();
+    }
+
     /** Actionable "no quick-fix for this marker" error - either no fix process, or no variants. */
     private static String noFixAvailableError(MarkerMatch chosen)
     {
@@ -841,7 +862,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
             labels.add(m.location() + " — " + m.message); //$NON-NLS-1$
         }
         return ambiguousChoiceError(matches.size() + " markers match check '" + checkId + "'", //$NON-NLS-1$ //$NON-NLS-2$
-            KEY_INDEX, " (or narrow with modulePath/line)", labels); //$NON-NLS-1$
+            KEY_INDEX, " (or narrow with fqn/moduleType/line)", labels); //$NON-NLS-1$
     }
 
     /** Actionable "this fix has several variants — pick one" error. */
@@ -864,7 +885,14 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         {
             return ""; //$NON-NLS-1$
         }
-        return line >= 1 ? " at " + modulePath + ":" + line : " at " + modulePath; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String module = moduleLabel(modulePath);
+        return line >= 1 ? " at " + module + ":" + line : " at " + module; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /** A source-relative module path named as {@code <fqn> <moduleType>} (or its file outside metadata). */
+    static String moduleLabel(String modulePath)
+    {
+        return ModuleAddressAnswer.ofPath(BslModuleUtils.SOURCE_FOLDER + '/' + modulePath).label();
     }
 
     /**
@@ -1014,11 +1042,19 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
          * only if neither resolves, the check id - which alone identifies nothing when several
          * markers share the check, hence the presentation fallback in between.
          */
+        /** @return the marker's module by pair (or outside-metadata file), or {@code null} without one */
+        ModuleAddressAnswer module()
+        {
+            return modulePath == null || modulePath.isEmpty() ? null
+                : ModuleAddressAnswer.ofPath(BslModuleUtils.SOURCE_FOLDER + '/' + modulePath);
+        }
+
         String location()
         {
             if (modulePath != null && !modulePath.isEmpty())
             {
-                return line != null ? modulePath + ":" + line : modulePath; //$NON-NLS-1$
+                String module = moduleLabel(modulePath);
+                return line != null ? module + ":" + line : module; //$NON-NLS-1$
             }
             if (objectPresentation != null && !objectPresentation.isEmpty())
             {

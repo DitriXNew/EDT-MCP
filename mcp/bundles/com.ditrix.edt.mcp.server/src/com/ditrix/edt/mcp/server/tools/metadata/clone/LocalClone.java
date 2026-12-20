@@ -108,6 +108,7 @@ record LocalClone(IProject project, String projectName, String fqn, String newNa
         evidence.plan(source.eClass().getName() + "." + name);
         NativeMetadataClone copier = NativeMetadataClone.create(tx, model, config, source, name,
             attached -> write.actualFqn.set(attached.eClass().getName() + "." + attached.getName()));
+        write.rollback.copiers.add(copier);
         MdObject clone = (MdObject)copier.copy(source, config, MetadataClonePlan.collection(config, source));
         if (!(clone instanceof IBmObject) || model.getEngine().getCurrentTransaction() != tx)
         {

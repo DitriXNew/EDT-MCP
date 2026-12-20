@@ -26,7 +26,9 @@ import org.eclipse.core.resources.IProject;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.tools.UnknownArguments;
 import com.ditrix.edt.mcp.server.utils.BreakpointUtils;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 
 /**
  * Tests for {@link SetBreakpointTool}.
@@ -39,7 +41,7 @@ import com.ditrix.edt.mcp.server.utils.BreakpointUtils;
 public class SetBreakpointToolTest
 {
     @Test
-    public void testTheWireSchemaNamesModuleAsTheDeprecatedAliasOfModulePath()
+    public void theWireSchemaKeepsTheAddressAndProjectTextsAndNoPathParameter()
     {
         for (com.ditrix.edt.mcp.server.tools.IMcpTool tool : new com.ditrix.edt.mcp.server.tools.IMcpTool[] {
             new SetBreakpointTool(), new RemoveBreakpointTool() })
@@ -47,9 +49,86 @@ public class SetBreakpointToolTest
             com.google.gson.JsonObject properties = com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor.compact(
                 tool.getName(), com.google.gson.JsonParser.parseString(tool.getInputSchema()))
                 .getAsJsonObject().getAsJsonObject("properties"); //$NON-NLS-1$
-            assertEquals(tool.getName(), "Deprecated alias of modulePath; pass modulePath instead", //$NON-NLS-1$
-                properties.getAsJsonObject("module").get("description").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(tool.getName(), ModuleAddressSchema.FQN_DESCRIPTION,
+                properties.getAsJsonObject("fqn").get("description").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(tool.getName(), ModuleAddressSchema.MODULE_TYPE_DESCRIPTION,
+                properties.getAsJsonObject("moduleType").get("description").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(tool.getName(), properties.getAsJsonObject("projectName").has("description")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(tool.getName(), properties.has("modulePath")); //$NON-NLS-1$
+            assertFalse(tool.getName(), properties.has("module")); //$NON-NLS-1$
         }
+    }
+
+    /** An old path argument is not read any more: dispatch refuses it as unknown before the tool runs. */
+    @Test
+    public void anOldModulePathIsRefusedAsAnUnknownArgument()
+    {
+        for (com.ditrix.edt.mcp.server.tools.IMcpTool tool : new com.ditrix.edt.mcp.server.tools.IMcpTool[] {
+            new SetBreakpointTool(), new RemoveBreakpointTool() })
+        {
+            Map<String, Object> arguments = new java.util.LinkedHashMap<>();
+            arguments.put("projectName", "P"); //$NON-NLS-1$ //$NON-NLS-2$
+            arguments.put("modulePath", "CommonModules/Calc/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+            arguments.put("module", "CommonModules/Calc/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+            arguments.put("lineNumber", 3); //$NON-NLS-1$
+            assertEquals(tool.getName(), java.util.List.of("modulePath", "module"), //$NON-NLS-1$ //$NON-NLS-2$
+                UnknownArguments.find(tool.getName(), tool.getInputSchema(), arguments));
+            assertFalse(tool.getName() + " is refused, not run", UnknownArguments.isReadOnly(tool)); //$NON-NLS-1$
+        }
+    }
+
+    // ==================== the module address, before any model access ====================
+
+    @Test
+    public void englishAndRussianTokensPassTheAddressCheck()
+    {
+        for (String[] pair : new String[][] { { "Catalog.Goods", "ObjectModule" }, //$NON-NLS-1$ //$NON-NLS-2$
+            { "Справочник.Товары", "МодульОбъекта" }, { "ОбщийМодуль.Расчет", null }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            { "CommonModule.Calc", "Модуль" } }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String result = setAt(pair[0], pair[1]);
+            assertTrue(result, result.contains(com.ditrix.edt.mcp.server.utils.ProjectContext.notFoundMessage(NO_PROJECT)));
+        }
+    }
+
+    @Test
+    public void theKindMayBeOmittedOnlyForAnOwnerWithOne()
+    {
+        String result = setAt("Справочник.Товары", null); //$NON-NLS-1$
+        assertTrue(result, result.contains("'Catalog.Товары' has several modules: ObjectModule, ManagerModule. Pass moduleType.")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aKindTheOwnerLacksIsRefusedWithItsKinds()
+    {
+        String result = setAt("ОбщийМодуль.Calc", "МодульОбъекта"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result, result.contains("'CommonModule.Calc' has no ObjectModule; its modules: Module.")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anUnknownOwnerTypeAndAPathAreRefused()
+    {
+        String unknown = setAt("Catalogg.Goods", "ObjectModule"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(unknown, unknown.contains("Catalogg")); //$NON-NLS-1$
+        assertFalse(unknown, unknown.contains(com.ditrix.edt.mcp.server.utils.ProjectContext.notFoundMessage(NO_PROJECT)));
+        String path = setAt("CommonModules/Calc/Module.bsl", null); //$NON-NLS-1$
+        assertTrue(path, path.contains("\"success\":false")); //$NON-NLS-1$
+        assertFalse(path, path.contains(com.ditrix.edt.mcp.server.utils.ProjectContext.notFoundMessage(NO_PROJECT)));
+    }
+
+    private static final String NO_PROJECT = "ZzNoSuchBreakpointProject"; //$NON-NLS-1$
+
+    private static String setAt(String fqn, String moduleType)
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("projectName", NO_PROJECT); //$NON-NLS-1$
+        params.put("fqn", fqn); //$NON-NLS-1$
+        if (moduleType != null)
+        {
+            params.put("moduleType", moduleType); //$NON-NLS-1$
+        }
+        params.put("lineNumber", "3"); //$NON-NLS-1$ //$NON-NLS-2$
+        return new SetBreakpointTool().execute(params);
     }
 
     @Test
@@ -218,8 +297,10 @@ public class SetBreakpointToolTest
         String schema = new SetBreakpointTool().getInputSchema();
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"modulePath\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"module\"")); // legacy alias //$NON-NLS-1$
+        assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"moduleType\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"modulePath\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"module\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"lineNumber\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"condition\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"hitCount\"")); //$NON-NLS-1$
@@ -229,6 +310,7 @@ public class SetBreakpointToolTest
         com.google.gson.JsonArray required = com.google.gson.JsonParser.parseString(schema).getAsJsonObject()
             .getAsJsonArray("required"); //$NON-NLS-1$
         assertTrue(String.valueOf(required), required.contains(new com.google.gson.JsonPrimitive("projectName"))); //$NON-NLS-1$
+        assertTrue(String.valueOf(required), required.contains(new com.google.gson.JsonPrimitive("fqn"))); //$NON-NLS-1$
         assertTrue(schema.contains("EQUAL_OR_HIGHER")); //$NON-NLS-1$
         assertTrue(schema.contains("MULTIPLIER")); //$NON-NLS-1$
         assertTrue(schema.contains("8.3.24")); //$NON-NLS-1$
@@ -240,16 +322,17 @@ public class SetBreakpointToolTest
     public void testMissingModule()
     {
         Map<String, String> params = new HashMap<>();
+        params.put("projectName", NO_PROJECT); //$NON-NLS-1$
         params.put("lineNumber", "10"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new SetBreakpointTool().execute(params);
-        assertTrue(result.contains("modulePath is required")); //$NON-NLS-1$
+        assertTrue(result, result.contains("fqn is required")); //$NON-NLS-1$
     }
 
     @Test
     public void testMissingLineNumber()
     {
         Map<String, String> params = new HashMap<>();
-        params.put("module", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         // lineNumber omitted -> defaults to -1 -> "lineNumber must be >= 1".
         // Assert on a prefix without '>': Gson escapes '>' as \u003e in the
         // serialized JSON, so matching the literal ">=" would never hit.
@@ -258,26 +341,13 @@ public class SetBreakpointToolTest
     }
 
     @Test
-    public void testModuleRelativePathRequiresProjectName()
+    public void testTheModuleRequiresProjectName()
     {
         Map<String, String> params = new HashMap<>();
-        // a module-relative (non-absolute) path with no projectName, via the legacy 'module' alias
-        params.put("module", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("lineNumber", "10"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new SetBreakpointTool().execute(params);
-        assertTrue(result.contains("projectName is required: modulePath is relative to the project's src folder")); //$NON-NLS-1$
-    }
-
-    @Test
-    public void testModulePathPrimaryIsRead()
-    {
-        Map<String, String> params = new HashMap<>();
-        // canonical 'modulePath' (module-relative) with no projectName reaches the same
-        // projectName-required guard, proving modulePath is read as the primary param.
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("lineNumber", "10"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = new SetBreakpointTool().execute(params);
-        assertTrue(result.contains("projectName is required: modulePath is relative to the project's src folder")); //$NON-NLS-1$
+        assertTrue(result, result.contains("projectName is required: the module is resolved in that project.")); //$NON-NLS-1$
     }
 
     @Test
@@ -340,9 +410,9 @@ public class SetBreakpointToolTest
         Map<String, String> params = new HashMap<>();
         params.put("condition", ""); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new SetBreakpointTool().execute(params);
-        assertFalse("an empty condition clears it; only the module is missing here: " + result,
+        assertFalse("an empty condition clears it; only the line is missing here: " + result,
             result.contains("Invalid")); //$NON-NLS-1$
-        assertTrue(result, result.contains("modulePath is required")); //$NON-NLS-1$
+        assertTrue(result, result.contains("lineNumber must be")); //$NON-NLS-1$
     }
 
     @Test

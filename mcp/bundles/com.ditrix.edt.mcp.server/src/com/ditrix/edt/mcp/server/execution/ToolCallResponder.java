@@ -67,6 +67,18 @@ public interface ToolCallResponder extends AutoCloseable
         }
 
         /** The headers of an SSE response: an event stream, never cached, kept open. */
+        public static final String HEARTBEAT = ": keep-alive\n\n";
+
+        public static void openStream(HttpExchange exchange, boolean stateless) throws IOException
+        {
+            streamHeaders(exchange);
+            if (stateless)
+            {
+                exchange.getResponseHeaders().set("X-Accel-Buffering", "no");
+            }
+            exchange.sendResponseHeaders(200, 0);
+        }
+
         public static void streamHeaders(HttpExchange exchange)
         {
             exchange.getResponseHeaders().add(CONTENT_TYPE, TEXT_EVENT_STREAM);
@@ -105,6 +117,11 @@ public interface ToolCallResponder extends AutoCloseable
         @Override public void close() { exchange.close(); }
 
         /** One SSE {@code message} event carrying a JSON-RPC message, with its event id. */
+        public static String sseEvent(String response)
+        {
+            return "event: message\ndata: " + response + "\n\n";
+        }
+
         public static String sseEvent(long eventId, String response)
         {
             return "event: message\nid: " + eventId + "\ndata: " + response + "\n\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

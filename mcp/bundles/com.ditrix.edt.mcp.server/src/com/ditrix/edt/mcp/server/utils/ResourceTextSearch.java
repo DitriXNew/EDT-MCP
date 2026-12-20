@@ -35,11 +35,9 @@ import com.ditrix.edt.mcp.server.host.Log;
  * the walk picks the files, then they are read and matched on a bounded pool ({@link InOrderPool}) and
  * merged in walk order, so the result is the one a serial walk gives.
  * <p>
- * <b>Display path.</b> Every file is identified by its project-relative path with the leading
- * {@code src/} removed (e.g. {@code Reports/Stock/Templates/Main/Template.dcs}). The same string
- * is what {@code fileMask} is matched against, what {@code folderPrefix} must start with, and
- * what the result maps are keyed by - so a caller never sees one path in a filter and another
- * in the output.
+ * <b>Keys and names.</b> The result maps are keyed by each file's project-relative path
+ * ({@code src/...}); an answer never prints it, but names the file by its {@link SearchHit}. The
+ * {@link SearchScope} decides which files are read by that same name.
  * <p>
  * <b>Counting.</b> Every file is scanned to the end, so {@link #getTotalMatches()} and the
  * per-file counts are exact; only the detailed matches (line plus context) stop at
@@ -50,13 +48,13 @@ import com.ditrix.edt.mcp.server.host.Log;
  * ({@link #getSkippedFiles()}); an interrupted thread stops the walk ({@link #wasInterrupted()}).
  * Either makes {@link #isComplete()} false: the absence of a match then proves nothing.
  * <p>
- * <b>A mask that selects nothing.</b> When the {@code fileMask} ({@link PathMask}) rejects every
- * file of the extension, nothing was searched at all, and {@link #fileMaskMatchedNoFile()} says so
- * - a bare "0 matches" would read as "the text is absent".
+ * <b>A scope that selects nothing.</b> When the {@link SearchScope} rejects every file of the
+ * extension, nothing was searched at all, and {@link #scopeMatchedNoFile()} says so - a bare
+ * "0 matches" would read as "the text is absent".
  */
 public final class ResourceTextSearch implements IResourceVisitor
 {
-    /** The leading project folder stripped from every display path. */
+    /** The project folder a {@code folderPrefix} is read under. */
     private static final String SRC_PREFIX = "src/"; //$NON-NLS-1$
 
     /** Reads a file's lines; a seam so a test can make a file unreadable. */
@@ -126,7 +124,7 @@ public final class ResourceTextSearch implements IResourceVisitor
     /** The files the walk picked, in walk order; read and matched by {@link #scan(IResource)}. */
     private final List<Candidate> candidates = new ArrayList<>();
     private final String extension;
-    private final PathMask fileMask;
+    private final SearchScope scope;
     private final String folderPrefix;
     private final int maxResults;
     private final int contextLines;
@@ -140,13 +138,13 @@ public final class ResourceTextSearch implements IResourceVisitor
     private int totalMatchedFiles;
     private int skippedFiles;
     private int outsideProject;
-    /** The src-relative paths of the first entries not entered because they lead outside the project. */
+    /** The names of the first entries not entered because they lead outside the project. */
     private final List<String> outsideProjectPaths = new ArrayList<>();
     private int collectedMatches;
     private boolean interrupted;
     private int filesOfExtension;
-    private int filesSelectedByMask;
-    private String firstPathOfExtension;
+    private int filesInScope;
+    private String firstLabelOfExtension;
     private TextTemplateSearch textTemplates;
     private Predicate<String> templateValidator;
 
@@ -154,11 +152,11 @@ public final class ResourceTextSearch implements IResourceVisitor
      * Creates the opt-in BSL + literal text-template scan. The validator checks project metadata
      * inside a read boundary, after filters and before disk reads. A failed check makes the scan incomplete.
      */
-    public static ResourceTextSearch withTextTemplates(Pattern pattern, String fileMask,
+    public static ResourceTextSearch withTextTemplates(Pattern pattern, SearchScope scope,
         String folderPrefix, int maxResults, int contextLines, boolean collectDetails,
         Predicate<String> templateValidator)
     {
-        ResourceTextSearch search = new ResourceTextSearch(pattern, ".bsl", fileMask, folderPrefix, //$NON-NLS-1$
+        ResourceTextSearch search = new ResourceTextSearch(pattern, ".bsl", scope, folderPrefix, //$NON-NLS-1$
             maxResults, contextLines, collectDetails);
         search.textTemplates = new TextTemplateSearch();
         search.templateValidator = Objects.requireNonNull(templateValidator);
@@ -170,19 +168,17 @@ public final class ResourceTextSearch implements IResourceVisitor
      *
      * @param pattern the compiled pattern each line is matched against ({@code find()})
      * @param extension the file-name suffix to scan, e.g. {@code ".bsl"}; other files are skipped
-     * @param fileMask the display-path filter read by {@link PathMask#of(String)} (a
-     *     case-insensitive substring, or a glob when it holds {@code *} or {@code ?}), or
-     *     {@code null}/empty for no mask
-     * @param folderPrefix a prefix the display path must start with (e.g. {@code "Documents/"}),
+     * @param scope the files to read, or {@code null} for every file
+     * @param folderPrefix a prefix the {@code src}-relative path must start with (e.g. {@code "Documents/"}),
      *     or {@code null} for none
      * @param maxResults how many detailed matches to keep
      * @param contextLines lines of context kept before and after each detailed match
      * @param collectDetails whether to keep detailed matches at all (counts are always kept)
      */
-    public ResourceTextSearch(Pattern pattern, String extension, String fileMask, String folderPrefix,
+    public ResourceTextSearch(Pattern pattern, String extension, SearchScope scope, String folderPrefix,
         int maxResults, int contextLines, boolean collectDetails)
     {
-        this(pattern, extension, fileMask, folderPrefix, maxResults, contextLines, collectDetails,
+        this(pattern, extension, scope, folderPrefix, maxResults, contextLines, collectDetails,
             BslModuleText::readFileLines);
     }
 
@@ -190,12 +186,12 @@ public final class ResourceTextSearch implements IResourceVisitor
      * Creates a scanner with an explicit line reader (the test seam).
      *
      * @param lineReader reads one file's lines
-     * @see #ResourceTextSearch(Pattern, String, String, String, int, int, boolean)
+     * @see #ResourceTextSearch(Pattern, String, SearchScope, String, int, int, boolean)
      */
-    public ResourceTextSearch(Pattern pattern, String extension, String fileMask, String folderPrefix,
+    public ResourceTextSearch(Pattern pattern, String extension, SearchScope scope, String folderPrefix,
         int maxResults, int contextLines, boolean collectDetails, LineReader lineReader)
     {
-        this(pattern, extension, fileMask, folderPrefix, maxResults, contextLines, collectDetails,
+        this(pattern, extension, scope, folderPrefix, maxResults, contextLines, collectDetails,
             lineReader, UnaryOperator.identity());
     }
 
@@ -205,15 +201,15 @@ public final class ResourceTextSearch implements IResourceVisitor
      *
      * @param lineReader reads one file's lines
      * @param matchLineTransform transforms one source line before matching, without splitting lines
-     * @see #ResourceTextSearch(Pattern, String, String, String, int, int, boolean)
+     * @see #ResourceTextSearch(Pattern, String, SearchScope, String, int, int, boolean)
      */
-    public ResourceTextSearch(Pattern pattern, String extension, String fileMask, String folderPrefix,
+    public ResourceTextSearch(Pattern pattern, String extension, SearchScope scope, String folderPrefix,
         int maxResults, int contextLines, boolean collectDetails, LineReader lineReader,
         UnaryOperator<String> matchLineTransform)
     {
         this.pattern = pattern;
         this.extension = extension;
-        this.fileMask = PathMask.of(fileMask);
+        this.scope = scope == null ? SearchScope.ALL : scope;
         this.folderPrefix = folderPrefix;
         this.maxResults = maxResults;
         this.contextLines = contextLines;
@@ -223,20 +219,21 @@ public final class ResourceTextSearch implements IResourceVisitor
     }
 
     /**
-     * The display path of a resource: its project-relative path without the leading
-     * {@code src/}.
+     * The key of a resource in the result maps: its project-relative path.
      *
      * @param resource the resource
-     * @return the display path
+     * @return the project-relative path, {@code src/...}
      */
-    public static String displayPath(IResource resource)
+    public static String pathOf(IResource resource)
     {
-        String relativePath = resource.getProjectRelativePath().toString();
-        if (relativePath.startsWith(SRC_PREFIX))
-        {
-            return relativePath.substring(SRC_PREFIX.length());
-        }
-        return relativePath;
+        return resource.getProjectRelativePath().toString();
+    }
+
+    /** How the answer names an entry: a file by its {@link SearchHit}, a folder by its project-relative path. */
+    private static String nameOf(IResource resource)
+    {
+        String path = pathOf(resource);
+        return resource.getType() == IResource.FILE && !path.isEmpty() ? SearchHit.ofPath(path).label() : path;
     }
 
     /** Test seam: the monotonic clock of the per-line regex deadline. */
@@ -254,7 +251,7 @@ public final class ResourceTextSearch implements IResourceVisitor
     }
 
     /** A file the walk picked. */
-    private record Candidate(IFile file, String displayPath, boolean template)
+    private record Candidate(IFile file, String path, boolean template)
     {
     }
 
@@ -347,60 +344,60 @@ public final class ResourceTextSearch implements IResourceVisitor
         {
             if (WorkspacePaths.leavesProject(resource))
             {
-                skipOutside(displayPath(resource));
+                skipOutside(nameOf(resource));
                 return false;
             }
             return true; // Continue visiting children
         }
 
-        boolean template = textTemplates != null && TextTemplateSearch.isTemplate(displayPath(resource));
+        String path = pathOf(resource);
+        boolean template = textTemplates != null && TextTemplateSearch.isTemplate(path);
         if (!resource.getName().endsWith(extension) && !template)
         {
             return false;
         }
 
-        String displayPath = displayPath(resource);
-
+        SearchHit hit = SearchHit.ofPath(path);
         filesOfExtension++;
-        if (firstPathOfExtension == null)
+        if (firstLabelOfExtension == null)
         {
-            firstPathOfExtension = displayPath;
+            firstLabelOfExtension = hit.label();
         }
-        if (!fileMask.matches(displayPath))
+        if (!scope.keeps(hit))
         {
             return false;
         }
-        filesSelectedByMask++;
+        filesInScope++;
 
-        if (folderPrefix != null && !displayPath.startsWith(folderPrefix))
+        if (folderPrefix != null && !path.startsWith(SRC_PREFIX + folderPrefix))
         {
             return false;
         }
 
         try
         {
-            if (template && !templateValidator.test(displayPath))
+            if (template && !templateValidator.test(path))
             {
                 return false; // Not a TextDocument in this owner's metadata: consume no read budget.
             }
-            candidates.add(new Candidate((IFile)resource, displayPath, template));
+            candidates.add(new Candidate((IFile)resource, path, template));
         }
         catch (Exception e) // NOSONAR a failed template check skips the file and is reported, never thrown
         {
-            skip(displayPath, e);
+            skip(path, e);
         }
 
         return false;
     }
 
     /** A folder or file that leads outside the project is not searched, and is counted apart from read failures. */
-    private void skipOutside(String displayPath)
+    private void skipOutside(String name)
     {
-        Log.warning("Search did not enter " + displayPath + ": " + WorkspacePaths.LEAVES_PROJECT); //$NON-NLS-1$ //$NON-NLS-2$
+        Log.warning("Search did not enter " + name + ": " + WorkspacePaths.LEAVES_PROJECT); //$NON-NLS-1$ //$NON-NLS-2$
         outsideProject++;
         if (outsideProjectPaths.size() < OUTSIDE_PATHS_SHOWN)
         {
-            outsideProjectPaths.add(displayPath);
+            outsideProjectPaths.add(name);
         }
     }
 
@@ -419,14 +416,15 @@ public final class ResourceTextSearch implements IResourceVisitor
         }
     }
 
-    private void skip(String displayPath, Exception e)
+    private void skip(String path, Exception e)
     {
+        String name = SearchHit.ofPath(path).label();
         if (e instanceof OutsideProject)
         {
-            skipOutside(displayPath);
+            skipOutside(name);
             return;
         }
-        Log.warning("Failed to search in file: " + displayPath + " - " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+        Log.warning("Failed to search in file: " + name + " - " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
         skippedFiles++;
     }
 
@@ -488,7 +486,7 @@ public final class ResourceTextSearch implements IResourceVisitor
         {
             try
             {
-                searchTemplate(candidate.file(), candidate.displayPath());
+                searchTemplate(candidate.file(), candidate.path());
             }
             catch (RegexBudget.Stopped stopped)
             {
@@ -496,13 +494,13 @@ public final class ResourceTextSearch implements IResourceVisitor
             }
             catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
             {
-                skip(candidate.displayPath(), e);
+                skip(candidate.path(), e);
             }
             return;
         }
         if (scanned.failure() != null)
         {
-            skip(candidate.displayPath(), scanned.failure());
+            skip(candidate.path(), scanned.failure());
             return;
         }
         int[] matched = scanned.matchedLines();
@@ -519,7 +517,7 @@ public final class ResourceTextSearch implements IResourceVisitor
                 {
                     context.add((j + 1) + ": " + lines.get(j)); //$NON-NLS-1$
                 }
-                matchesByFile.computeIfAbsent(candidate.displayPath(), k -> new ArrayList<>())
+                matchesByFile.computeIfAbsent(candidate.path(), k -> new ArrayList<>())
                     .add(new Match(i + 1, lines.get(i), context));
                 collectedMatches++;
             }
@@ -527,11 +525,11 @@ public final class ResourceTextSearch implements IResourceVisitor
         if (matched.length > 0)
         {
             totalMatchedFiles++;
-            matchCountByFile.put(candidate.displayPath(), matched.length);
+            matchCountByFile.put(candidate.path(), matched.length);
         }
     }
 
-    private void searchTemplate(IFile file, String displayPath) throws IOException
+    private void searchTemplate(IFile file, String path) throws IOException
     {
         if (WorkspacePaths.leavesProject(file))
         {
@@ -556,7 +554,7 @@ public final class ResourceTextSearch implements IResourceVisitor
             if (collectDetails && collectedMatches < maxResults)
             {
                 String snippet = TextTemplateSearch.snippet(lines.get(i), matcher.start());
-                matchesByFile.computeIfAbsent(displayPath, k -> new ArrayList<>())
+                matchesByFile.computeIfAbsent(path, k -> new ArrayList<>())
                     .add(new Match(i + 1, snippet, List.of(snippet), matcher.start() + 1));
                 collectedMatches++;
             }
@@ -564,17 +562,17 @@ public final class ResourceTextSearch implements IResourceVisitor
         if (fileMatches > 0)
         {
             totalMatchedFiles++;
-            matchCountByFile.put(displayPath, fileMatches);
+            matchCountByFile.put(path, fileMatches);
         }
     }
 
-    /** @return detailed matches by display path, in walk order (empty unless details are collected) */
+    /** @return detailed matches by project-relative path, in walk order (empty unless details are collected) */
     public Map<String, List<Match>> getMatchesByFile()
     {
         return Collections.unmodifiableMap(matchesByFile);
     }
 
-    /** @return the exact match count of every matched file by display path, in walk order */
+    /** @return the exact match count of every matched file by project-relative path, in walk order */
     public Map<String, Integer> getMatchCountByFile()
     {
         return Collections.unmodifiableMap(matchCountByFile);
@@ -610,7 +608,10 @@ public final class ResourceTextSearch implements IResourceVisitor
         return outsideProject;
     }
 
-    /** @return the src-relative paths of the first {@link #OUTSIDE_PATHS_SHOWN} entries not searched */
+    /**
+     * @return the names of the first {@link #OUTSIDE_PATHS_SHOWN} entries not searched: a file by its
+     *     {@link SearchHit#label()}, a folder by its project-relative path
+     */
     public List<String> getOutsideProjectPaths()
     {
         return Collections.unmodifiableList(outsideProjectPaths);
@@ -635,29 +636,23 @@ public final class ResourceTextSearch implements IResourceVisitor
     }
 
     /**
-     * @return {@code true} when a {@code fileMask} was given, the walk finished, and the mask
-     *     rejected every one of the (at least one) files of the extension - nothing was searched
+     * @return {@code true} when a scope was given, the walk finished, and the scope rejected every one of
+     *     the (at least one) files of the extension - nothing was searched
      */
-    public boolean fileMaskMatchedNoFile()
+    public boolean scopeMatchedNoFile()
     {
-        return !fileMask.isEmpty() && !interrupted && filesOfExtension > 0 && filesSelectedByMask == 0;
+        return !scope.isEmpty() && !interrupted && filesOfExtension > 0 && filesInScope == 0;
     }
 
-    /** @return the {@code fileMask} as the caller sent it ({@code ""} when none) */
-    public String getFileMask()
-    {
-        return fileMask.text();
-    }
-
-    /** @return how many files of the extension the walk met, before any mask */
+    /** @return how many files of the extension the walk met, before any scope */
     public int getFilesOfExtension()
     {
         return filesOfExtension;
     }
 
-    /** @return the display path of the first file of the extension met, or {@code null} for none */
-    public String getFirstPathOfExtension()
+    /** @return the {@link SearchHit#label()} of the first file of the extension met, or {@code null} for none */
+    public String getFirstLabelOfExtension()
     {
-        return firstPathOfExtension;
+        return firstLabelOfExtension;
     }
 }
