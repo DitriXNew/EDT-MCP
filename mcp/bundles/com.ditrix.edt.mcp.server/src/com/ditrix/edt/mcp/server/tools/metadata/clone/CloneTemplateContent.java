@@ -94,26 +94,45 @@ final class CloneTemplateContent
         Set<String> missing = new TreeSet<>();
         for (EObject node : inside)
         {
-            for (EReference reference : node.eClass().getEAllReferences())
+            addMissing(node, inside, sourceNamespace, targetNamespace, resolve, missing);
+        }
+        return new ArrayList<>(missing);
+    }
+
+    /** Adds the addresses {@code node} references outside {@code inside} that are missing in the target. */
+    private static void addMissing(EObject node, Set<EObject> inside, String sourceNamespace, String targetNamespace,
+        Function<URI, EObject> resolve, Set<String> missing)
+    {
+        for (EReference reference : node.eClass().getEAllReferences())
+        {
+            if (!copiedReference(reference) || !node.eIsSet(reference))
             {
-                if (!copiedReference(reference) || !node.eIsSet(reference))
+                continue;
+            }
+            for (Object value : values(node.eGet(reference, false)))
+            {
+                String address = missingAddress(value, inside, sourceNamespace, targetNamespace, resolve);
+                if (address != null)
                 {
-                    continue;
-                }
-                for (Object value : values(node.eGet(reference, false)))
-                {
-                    URI uri = value instanceof EObject object && !inside.contains(object) ? uriOf(object) : null;
-                    URI moved = uri == null ? null : moved(uri, sourceNamespace, targetNamespace);
-                    if (moved != null && resolve.apply(moved) == null)
-                    {
-                        String top = BmUriUtil.extractTopObjectFqn(uri);
-                        missing.add(BmUriUtil.isTopObjectUri(uri) ? top
-                            : top + "#" + BmUriUtil.extractContainmentPath(uri));
-                    }
+                    missing.add(address);
                 }
             }
         }
-        return new ArrayList<>(missing);
+    }
+
+    /** The address of a referenced value outside {@code inside} that is missing in the target, or {@code null}. */
+    private static String missingAddress(Object value, Set<EObject> inside, String sourceNamespace,
+        String targetNamespace, Function<URI, EObject> resolve)
+    {
+        URI uri = value instanceof EObject object && !inside.contains(object) ? uriOf(object) : null;
+        URI moved = uri == null ? null : moved(uri, sourceNamespace, targetNamespace);
+        if (moved != null && resolve.apply(moved) == null)
+        {
+            String top = BmUriUtil.extractTopObjectFqn(uri);
+            return BmUriUtil.isTopObjectUri(uri) ? top
+                : top + "#" + BmUriUtil.extractContainmentPath(uri);
+        }
+        return null;
     }
 
     /**
@@ -146,25 +165,39 @@ final class CloneTemplateContent
             }
             if (reference.isMany())
             {
-                @SuppressWarnings("unchecked")
-                EList<EObject> list = (EList<EObject>)copy.eGet(reference, false);
-                for (int index = 0; index < list.size(); index++)
-                {
-                    EObject value = list.get(index);
-                    if (!copies.contains(value))
-                    {
-                        list.set(index, outside.apply(value));
-                    }
-                }
+                retargetMany(copy, reference, copies, outside);
             }
             else
             {
-                EObject value = (EObject)copy.eGet(reference, false);
-                if (value != null && !copies.contains(value))
-                {
-                    copy.eSet(reference, outside.apply(value));
-                }
+                retargetOne(copy, reference, copies, outside);
             }
+        }
+    }
+
+    /** Maps each value of a many-valued reference that points outside the copies. */
+    private static void retargetMany(EObject copy, EReference reference, Set<EObject> copies,
+        UnaryOperator<EObject> outside)
+    {
+        @SuppressWarnings("unchecked")
+        EList<EObject> list = (EList<EObject>)copy.eGet(reference, false);
+        for (int index = 0; index < list.size(); index++)
+        {
+            EObject value = list.get(index);
+            if (!copies.contains(value))
+            {
+                list.set(index, outside.apply(value));
+            }
+        }
+    }
+
+    /** Maps the value of a single-valued reference when it points outside the copies. */
+    private static void retargetOne(EObject copy, EReference reference, Set<EObject> copies,
+        UnaryOperator<EObject> outside)
+    {
+        EObject value = (EObject)copy.eGet(reference, false);
+        if (value != null && !copies.contains(value))
+        {
+            copy.eSet(reference, outside.apply(value));
         }
     }
 

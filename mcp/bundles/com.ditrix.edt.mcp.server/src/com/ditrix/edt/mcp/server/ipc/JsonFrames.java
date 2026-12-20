@@ -104,24 +104,37 @@ public final class JsonFrames
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             while (true)
             {
-                if (!buffer.hasRemaining())
+                if (!buffer.hasRemaining() && !refill(bytes.size()))
                 {
-                    buffer.clear();
-                    if (channel.read(buffer) < 0)
-                    {
-                        if (bytes.size() != 0) { throw new EOFException("Truncated IPC frame"); }
-                        return null;
-                    }
-                    buffer.flip();
+                    return null;
                 }
-                while (buffer.hasRemaining())
-                {
-                    byte next = buffer.get();
-                    if (next == '\n') { return decode(bytes.toByteArray()); }
-                    if (bytes.size() >= McpConstants.FRAME_LIMIT_BYTES) { throw new IOException(McpConstants.FRAME_EXCEEDS_FRAME_LIMIT); }
-                    bytes.write(next);
-                }
+                String frame = drain(bytes);
+                if (frame != null) { return frame; }
             }
+        }
+        /** Refills the empty buffer; false at a clean end of stream, which a partial frame turns into an error. */
+        private boolean refill(int pendingBytes) throws IOException
+        {
+            buffer.clear();
+            if (channel.read(buffer) < 0)
+            {
+                if (pendingBytes != 0) { throw new EOFException("Truncated IPC frame"); }
+                return false;
+            }
+            buffer.flip();
+            return true;
+        }
+        /** Moves buffered bytes into the frame; the decoded frame once its newline arrives, else null. */
+        private String drain(ByteArrayOutputStream bytes) throws IOException
+        {
+            while (buffer.hasRemaining())
+            {
+                byte next = buffer.get();
+                if (next == '\n') { return decode(bytes.toByteArray()); }
+                if (bytes.size() >= McpConstants.FRAME_LIMIT_BYTES) { throw new IOException(McpConstants.FRAME_EXCEEDS_FRAME_LIMIT); }
+                bytes.write(next);
+            }
+            return null;
         }
         public void write(String json) throws IOException
         {

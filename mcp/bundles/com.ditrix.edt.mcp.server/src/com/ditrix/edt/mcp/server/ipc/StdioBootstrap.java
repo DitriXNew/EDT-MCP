@@ -365,23 +365,43 @@ public final class StdioBootstrap implements AutoCloseable
         String method = head.getMethod();
         if (head.isSessionHandshake())
         {
-            initialize = request.deepCopy();
-            JsonObject result = catalog.getAsJsonObject("initialize").deepCopy();
-            String version = head.getStringParam(McpKeys.PROTOCOL_VERSION);
-            for (JsonElement supported : catalog.getAsJsonArray("versions"))
-            { if (supported.getAsString().equals(version)) { result.addProperty(McpKeys.PROTOCOL_VERSION, version); } }
-            answerHere(id, JsonRpcResponse.resultEnvelope(id, result)); return;
+            answerSessionHandshake(head, request, id);
+            return;
         }
         if (head.isNotification())
         {
-            if (method.equals(McpConstants.METHOD_CANCELLED)) { relayCancellation(request); return; }
-            JsonFrames.Socket current = connection.get();
-            if (current != null) { relay(current, request.toString()); }
+            relayNotification(request, method);
             return;
         }
         if (!head.stateless() && method.equals(McpConstants.METHOD_PING)) { answerHere(id, JsonRpcResponse.resultEnvelope(id, new JsonObject())); return; }
         JsonFrames.Socket current = connection.get();
         if (current != null) { forwardInOrder(request, id, current); return; }
+        answerDetached(head, request, id, method);
+    }
+
+    /** Answers {@code initialize} from the catalog, in the client's version when the catalog supports it. */
+    private void answerSessionHandshake(JsonRpcRequest head, JsonObject request, JsonElement id) throws IOException
+    {
+        initialize = request.deepCopy();
+        JsonObject result = catalog.getAsJsonObject("initialize").deepCopy();
+        String version = head.getStringParam(McpKeys.PROTOCOL_VERSION);
+        for (JsonElement supported : catalog.getAsJsonArray("versions"))
+        { if (supported.getAsString().equals(version)) { result.addProperty(McpKeys.PROTOCOL_VERSION, version); } }
+        answerHere(id, JsonRpcResponse.resultEnvelope(id, result));
+    }
+
+    /** Passes a notification on: a cancellation to its request, any other to the attached EDT, if any. */
+    private void relayNotification(JsonObject request, String method)
+    {
+        if (method.equals(McpConstants.METHOD_CANCELLED)) { relayCancellation(request); return; }
+        JsonFrames.Socket current = connection.get();
+        if (current != null) { relay(current, request.toString()); }
+    }
+
+    /** Answers a request while no EDT is attached: from the catalog, by parking a known tool call, or refused. */
+    private void answerDetached(JsonRpcRequest head, JsonObject request, JsonElement id, String method)
+        throws IOException
+    {
         if (head.stateless() && !method.equals(McpConstants.METHOD_TOOLS_LIST)
             && !method.equals(McpConstants.METHOD_TOOLS_CALL))
         {
@@ -390,19 +410,7 @@ public final class StdioBootstrap implements AutoCloseable
         }
         if (method.equals(McpConstants.METHOD_TOOLS_LIST))
         {
-            JsonObject result = catalog.getAsJsonObject("tools").deepCopy();
-            if (headless) {
-                JsonArray allowed = new JsonArray();
-                for (JsonElement tool : result.getAsJsonArray(McpKeys.TOOLS)) {
-                    String name = tool.getAsJsonObject().get("name").getAsString();
-                    JsonObject hosts = catalog.getAsJsonObject("hostCapabilities");
-                    if (hosts != null && hosts.has(name) && !"WINDOWED_ONLY".equals(hosts.get(name).getAsString())) { allowed.add(tool); }
-                }
-                result.add(McpKeys.TOOLS, allowed);
-            }
-            if (structuredOptOut(head, request))
-            { for (JsonElement tool : result.getAsJsonArray(McpKeys.TOOLS)) { tool.getAsJsonObject().remove("outputSchema"); } }
-            if (head.stateless()) { complete(result, method); }
+            JsonObject result = detachedToolsList(head, request, method);
             answerHere(id, JsonRpcResponse.resultEnvelope(id, result)); return;
         }
         if (!method.equals(McpConstants.METHOD_TOOLS_CALL))
@@ -411,13 +419,10 @@ public final class StdioBootstrap implements AutoCloseable
         String name = head.getParams() != null && head.getParams().get(McpKeys.NAME) instanceof String ? head.getToolName() : null;
         if (name == null || name.isBlank())
         { answerHere(id, JsonRpcErrors.noToolName(id)); return; }
-        for (var tool : catalog.getAsJsonObject("tools").getAsJsonArray(McpKeys.TOOLS))
+        if (catalogNames(name))
         {
-            if (name.equals(tool.getAsJsonObject().get("name").getAsString()))
-            {
-                awaitAttach(request, id);
-                return;
-            }
+            awaitAttach(request, id);
+            return;
         }
         if (head.stateless())
         {
@@ -426,6 +431,46 @@ public final class StdioBootstrap implements AutoCloseable
         }
         answerHere(id, JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_METHOD_NOT_FOUND,
             String.format(Locale.ROOT, McpConstants.REFUSAL_TOOL_NOT_FOUND, name)));
+    }
+
+    /** The catalog's {@code tools/list} result for this client: a headless host's tools only, opt-outs applied. */
+    private JsonObject detachedToolsList(JsonRpcRequest head, JsonObject request, String method)
+    {
+        JsonObject result = catalog.getAsJsonObject("tools").deepCopy();
+        if (headless)
+        {
+            result.add(McpKeys.TOOLS, headlessTools(result));
+        }
+        if (structuredOptOut(head, request))
+        { for (JsonElement tool : result.getAsJsonArray(McpKeys.TOOLS)) { tool.getAsJsonObject().remove("outputSchema"); } }
+        if (head.stateless()) { complete(result, method); }
+        return result;
+    }
+
+    /** The tools of a result that a headless host serves: those the catalog does not mark windowed-only. */
+    private JsonArray headlessTools(JsonObject result)
+    {
+        JsonArray allowed = new JsonArray();
+        for (JsonElement tool : result.getAsJsonArray(McpKeys.TOOLS))
+        {
+            String name = tool.getAsJsonObject().get("name").getAsString();
+            JsonObject hosts = catalog.getAsJsonObject("hostCapabilities");
+            if (hosts != null && hosts.has(name) && !"WINDOWED_ONLY".equals(hosts.get(name).getAsString())) { allowed.add(tool); }
+        }
+        return allowed;
+    }
+
+    /** Whether the catalog lists a tool of this name. */
+    private boolean catalogNames(String name)
+    {
+        for (var tool : catalog.getAsJsonObject("tools").getAsJsonArray(McpKeys.TOOLS))
+        {
+            if (name.equals(tool.getAsJsonObject().get("name").getAsString()))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -951,21 +996,13 @@ public final class StdioBootstrap implements AutoCloseable
         boolean released = false;
         try // NOSONAR the finally settles the attach state; the socket is closed per path
         {
-            LaunchFailure previous = launchFailure.get();
-            if (previous != null && nanoTime.getAsLong() - previous.recordedAt()
-                >= TimeUnit.SECONDS.toNanos(StartupCoordinator.START_RETRY_SECONDS))
-            {
-                // Retry the coordinator, which still owns the claim and duplicate-start checks.
-                launchFailure.set(null);
-            }
+            expireLaunchFailure();
             var registry = registries.open();
             var endpoint = registry.read();
             if (endpoint == null || !EndpointRegistry.live(endpoint))
             {
-                LaunchFailure failure = launchFailure.get();
-                if (failure != null) { status = failure.message(); return; }
-                if (!starter.supportsStartup())
-                { status = StartupCoordinator.OPEN_WORKSPACE; return; }
+                String refusal = startRefusal();
+                if (refusal != null) { status = refusal; return; }
                 status = new StartupCoordinator(registry, starter).ensureStarted(() -> {
                     launching.set(true);
                     status = StartupCoordinator.STARTING;
@@ -981,17 +1018,7 @@ public final class StdioBootstrap implements AutoCloseable
             ScheduledFuture<?> timeout = scheduleAttachTimeout(socket, ready);
             try // NOSONAR the failure path must see the released flag this block sets; extracting needs a mutable holder
             {
-                // Connect on the channel before constructing any stream wrapper.
-                connect(socket, endpoint);
-                socket.write(attachRequest());
-                var response = JsonParser.parseString(socket.read()).getAsJsonObject();
-                if (!response.has(McpKeys.RESULT))
-                {
-                    throw new IOException(handshake.modern() ? "EDT rejected server/discover" : "EDT rejected initialize");
-                }
-                if (!handshake.modern()) { socket.write(JsonRpcResponse.notification(McpConstants.METHOD_INITIALIZED, null)); }
-                if (!ready.compareAndSet(false, true))
-                { throw new IOException("EDT did not complete the attach within " + ATTACH_WAIT_MS + " ms"); }
+                handshakeAttach(socket, endpoint, ready);
                 timeout.cancel(false);
                 // Publishing the socket and closing the bridge are decided under one monitor: a bridge that was
                 // closed never gets a connection, and one that gets it is closed with it. A connection another
@@ -1013,11 +1040,7 @@ public final class StdioBootstrap implements AutoCloseable
                 // notification below.
                 prepared.complete(status);
                 attaching.set(false); released = true;
-                if (!handshake.modern() && announcing.compareAndSet(false, true))
-                {
-                    try { send(JsonRpcResponse.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED, null)); }
-                    finally { announcing.set(false); }
-                }
+                announceToolsChanged();
             }
             catch (Exception e) { timeout.cancel(false); socket.close(); throw e; }
         }
@@ -1030,6 +1053,55 @@ public final class StdioBootstrap implements AutoCloseable
         {
             prepared.complete(status);
             if (!released) { attaching.set(false); }
+        }
+    }
+
+    /** Clears a recorded launch failure once its retry interval has passed. */
+    private void expireLaunchFailure()
+    {
+        LaunchFailure previous = launchFailure.get();
+        if (previous != null && nanoTime.getAsLong() - previous.recordedAt()
+            >= TimeUnit.SECONDS.toNanos(StartupCoordinator.START_RETRY_SECONDS))
+        {
+            // Retry the coordinator, which still owns the claim and duplicate-start checks.
+            launchFailure.set(null);
+        }
+    }
+
+    /** @return why EDT is not started now (a recent launch failure, or no startup here), or null to start it */
+    private String startRefusal()
+    {
+        LaunchFailure failure = launchFailure.get();
+        if (failure != null) { return failure.message(); }
+        if (!starter.supportsStartup())
+        { return StartupCoordinator.OPEN_WORKSPACE; }
+        return null;
+    }
+
+    /** Connects and completes the MCP handshake with EDT, then claims the socket from the attach timeout. */
+    private void handshakeAttach(JsonFrames.Socket socket, EndpointRegistry.Endpoint endpoint, AtomicBoolean ready)
+        throws IOException
+    {
+        // Connect on the channel before constructing any stream wrapper.
+        connect(socket, endpoint);
+        socket.write(attachRequest());
+        var response = JsonParser.parseString(socket.read()).getAsJsonObject();
+        if (!response.has(McpKeys.RESULT))
+        {
+            throw new IOException(handshake.modern() ? "EDT rejected server/discover" : "EDT rejected initialize");
+        }
+        if (!handshake.modern()) { socket.write(JsonRpcResponse.notification(McpConstants.METHOD_INITIALIZED, null)); }
+        if (!ready.compareAndSet(false, true))
+        { throw new IOException("EDT did not complete the attach within " + ATTACH_WAIT_MS + " ms"); }
+    }
+
+    /** Tells a legacy client once, after an attach, that the tool list changed. */
+    private void announceToolsChanged() throws IOException
+    {
+        if (!handshake.modern() && announcing.compareAndSet(false, true))
+        {
+            try { send(JsonRpcResponse.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED, null)); }
+            finally { announcing.set(false); }
         }
     }
 

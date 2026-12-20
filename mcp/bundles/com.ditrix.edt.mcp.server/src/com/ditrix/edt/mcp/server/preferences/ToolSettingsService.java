@@ -9,8 +9,10 @@ package com.ditrix.edt.mcp.server.preferences;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
@@ -280,6 +282,75 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
         "step", //$NON-NLS-1$
         WAIT_FOR_BREAK);
 
+    /** One stored-preference migration step: it runs once, on a store recorded below its version. */
+    private record MigrationStep(int version, BiPredicate<IPreferenceStore, Set<String>> apply) { }
+
+    /**
+     * The migration steps of {@link #ensureMigrated}, in the order they run. Each step is gated by its OWN version
+     * threshold and returns whether it changed the disabled set.
+     */
+    private static final List<MigrationStep> MIGRATION_STEPS = List.of(
+        new MigrationStep(1, (store, disabled) -> disabled.addAll(STORED_PROFILE_V1_ADDITIONS)),
+        new MigrationStep(2, (store, disabled) -> migrateApplyQuickFixIntoReadOnlyPreset(disabled)),
+        // ask_workmate ships OFF: it hands the question to an external plugin that
+        // reaches a cloud service and may then change the configuration with its
+        // own tools. That is a decision to opt into, not to inherit on upgrade.
+        new MigrationStep(3, (store, disabled) -> disabled.addAll(STORED_PROFILE_V3_ADDITIONS)),
+        // The v4 shapes intentionally omit apply_quick_fix, so this step recognizes a store
+        // whose user deliberately re-enabled it after version 2 without adding it back.
+        new MigrationStep(4, (store, disabled) -> migrateRegroupedToolsIntoPresets(disabled)),
+        // set_error_breakpoint is new, so a preset saved before it existed cannot name it.
+        // Without this step an upgraded store that chose a NO-DEBUG preset would silently
+        // gain a debugging tool - the same hazard version 2 and version 4 exist for.
+        new MigrationStep(6, (store, disabled) -> migrateErrorBreakpointIntoNoDebugPresets(disabled)),
+        // Its own version rather than sharing 6: a store that already ran the step above
+        // records 6, and reusing that number would skip this one on exactly those stores.
+        // Order against it does not matter - every step here only ADDS to the disabled
+        // list, and the recognition below is a containment test, which more disabled
+        // entries can never break.
+        new MigrationStep(7, (store, disabled) -> migrateDestructiveToolsIntoReadOnlyPresets(disabled)),
+        // infobase_sessions is new and destructive, so a stored read-only profile must
+        // not gain it merely because the Applications group now contains it.
+        new MigrationStep(8, (store, disabled) -> migrateInfobaseSessionsIntoReadOnlyPresets(disabled)),
+        // These older tools declare themselves destructive but missed read-only migrations.
+        new MigrationStep(9, (store, disabled) -> migrateLegacyDestructiveToolsIntoReadOnlyPresets(disabled)),
+        // debug_pause is new: a stored no-debug preset cannot name it, and a denylist
+        // would otherwise hand it a tool that suspends a running session.
+        new MigrationStep(10, (store, disabled) -> migrateDebugPauseIntoNoDebugPresets(disabled)),
+        // import_project_from_file is new and creates a project from a file.
+        new MigrationStep(11, (store, disabled) -> migrateProjectFileImportIntoReadOnlyPresets(disabled)),
+        // export_configuration_to_file is new and drives the Designer against an infobase.
+        new MigrationStep(12, (store, disabled) -> migrateConfigurationFileExportIntoReadOnlyPresets(disabled)),
+        new MigrationStep(13, ToolSettingsService::recordRecognizedPreset),
+        new MigrationStep(14, ToolSettingsService::migrateMutatingToolsIntoReadOnlyPresets),
+        new MigrationStep(15, (store, disabled) -> disabled.addAll(STORED_PROFILE_V15_ADDITIONS)),
+        readOnlyStep(16, READ_ONLY_V16_ADDITIONS),
+        readOnlyStep(17, READ_ONLY_V17_ADDITIONS),
+        readOnlyStep(18, READ_ONLY_V18_ADDITIONS),
+        new MigrationStep(19, (store, disabled) -> storedPreset(store) == ToolPreset.ANALYSIS_ONLY
+            && disabled.addAll(ANALYSIS_ONLY_V19_ADDITIONS)),
+        readOnlyStep(20, READ_ONLY_V20_ADDITIONS),
+        readOnlyStep(21, READ_ONLY_V21_ADDITIONS),
+        readOnlyStep(22, READ_ONLY_V22_ADDITIONS),
+        readOnlyStep(23, READ_ONLY_V23_ADDITIONS),
+        readOnlyStep(24, READ_ONLY_V24_ADDITIONS),
+        // Moving a model-writing surface must not bypass either a read-only preset or
+        // a deliberate disable of the writer that previously owned it.
+        new MigrationStep(25, (store, disabled) -> (storedPreset(store).isReadOnly() || disabled.contains("modify_metadata")) //$NON-NLS-1$
+            && disabled.addAll(READ_ONLY_V25_ADDITIONS)),
+        // import_existing_project registers a folder as a workspace project.
+        readOnlyStep(26, READ_ONLY_V26_ADDITIONS),
+        // set_extension_base_project rewrites an extension's manifest and restarts the project.
+        readOnlyStep(27, READ_ONLY_V27_ADDITIONS),
+        // The batch writer inherits read-only promises and an explicit disable of its single-object sibling.
+        new MigrationStep(28, (store, disabled) -> (storedPreset(store).isReadOnly() || disabled.contains("modify_metadata")) //$NON-NLS-1$
+            && disabled.addAll(READ_ONLY_V28_ADDITIONS)),
+        // clone_metadata_set writes a set of objects into another project.
+        readOnlyStep(29, READ_ONLY_V29_ADDITIONS),
+        // apply_metadata_changes runs create/modify/delete steps: a read-only profile must not gain it.
+        readOnlyStep(30, READ_ONLY_V30_ADDITIONS),
+        new MigrationStep(31, (store, disabled) -> migrateSemanticToolsIntoPresets(storedPreset(store), disabled)));
+
     private static final ToolSettingsService INSTANCE = new ToolSettingsService();
 
     static final String ENV_TOOL_PRESET = "EDT_MCP_TOOL_PRESET"; //$NON-NLS-1$
@@ -503,160 +574,12 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
             // re-run an EARLIER one an installation already passed through.
             // The tool names are used as literals here on purpose: the preferences layer must not
             // depend on tools/impl (see the architecture rules).
-            if (storedVersion < 1)
+            for (MigrationStep step : MIGRATION_STEPS)
             {
-                changed |= disabled.addAll(STORED_PROFILE_V1_ADDITIONS);
-            }
-            if (storedVersion < 2)
-            {
-                changed |= migrateApplyQuickFixIntoReadOnlyPreset(disabled);
-            }
-            if (storedVersion < 3)
-            {
-                // ask_workmate ships OFF: it hands the question to an external plugin that
-                // reaches a cloud service and may then change the configuration with its
-                // own tools. That is a decision to opt into, not to inherit on upgrade.
-                changed |= disabled.addAll(STORED_PROFILE_V3_ADDITIONS);
-            }
-            if (storedVersion < 4)
-            {
-                // The v4 shapes intentionally omit apply_quick_fix, so this step recognizes a store
-                // whose user deliberately re-enabled it after version 2 without adding it back.
-                changed |= migrateRegroupedToolsIntoPresets(disabled);
-            }
-            if (storedVersion < 6)
-            {
-                // set_error_breakpoint is new, so a preset saved before it existed cannot name it.
-                // Without this step an upgraded store that chose a NO-DEBUG preset would silently
-                // gain a debugging tool - the same hazard version 2 and version 4 exist for.
-                changed |= migrateErrorBreakpointIntoNoDebugPresets(disabled);
-            }
-            if (storedVersion < 7)
-            {
-                // Its own version rather than sharing 6: a store that already ran the step above
-                // records 6, and reusing that number would skip this one on exactly those stores.
-                // Order against it does not matter - every step here only ADDS to the disabled
-                // list, and the recognition below is a containment test, which more disabled
-                // entries can never break.
-                changed |= migrateDestructiveToolsIntoReadOnlyPresets(disabled);
-            }
-            if (storedVersion < 8)
-            {
-                // infobase_sessions is new and destructive, so a stored read-only profile must
-                // not gain it merely because the Applications group now contains it.
-                changed |= migrateInfobaseSessionsIntoReadOnlyPresets(disabled);
-            }
-            if (storedVersion < 9)
-            {
-                // These older tools declare themselves destructive but missed read-only migrations.
-                changed |= migrateLegacyDestructiveToolsIntoReadOnlyPresets(disabled);
-            }
-            if (storedVersion < 10)
-            {
-                // debug_pause is new: a stored no-debug preset cannot name it, and a denylist
-                // would otherwise hand it a tool that suspends a running session.
-                changed |= migrateDebugPauseIntoNoDebugPresets(disabled);
-            }
-            if (storedVersion < 11)
-            {
-                // import_project_from_file is new and creates a project from a file.
-                changed |= migrateProjectFileImportIntoReadOnlyPresets(disabled);
-            }
-            if (storedVersion < 12)
-            {
-                // export_configuration_to_file is new and drives the Designer against an infobase.
-                changed |= migrateConfigurationFileExportIntoReadOnlyPresets(disabled);
-            }
-            if (storedVersion < 13 && !store.contains(PreferenceConstants.PREF_TOOL_PRESET_ID))
-            {
-                // Resolve once toward the historical preset's promise.
-                // Stale names and missing later additions cannot defeat the frozen shapes.
-                store.setValue(PreferenceConstants.PREF_TOOL_PRESET_ID,
-                    recognizeStoredPreset(disabled).getId());
-            }
-            if (storedVersion < 14)
-            {
-                changed |= migrateMutatingToolsIntoReadOnlyPresets(store, disabled);
-            }
-            if (storedVersion < 15)
-            {
-                changed |= disabled.addAll(STORED_PROFILE_V15_ADDITIONS);
-            }
-            if (storedVersion < 16)
-            {
-                changed |= storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V16_ADDITIONS);
-            }
-            if (storedVersion < 17)
-            {
-                changed |= storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V17_ADDITIONS);
-            }
-            if (storedVersion < 18)
-            {
-                changed |= storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V18_ADDITIONS);
-            }
-            if (storedVersion < 19)
-            {
-                changed |= storedPreset(store) == ToolPreset.ANALYSIS_ONLY
-                    && disabled.addAll(ANALYSIS_ONLY_V19_ADDITIONS);
-            }
-            if (storedVersion < 20)
-            {
-                changed |= storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V20_ADDITIONS);
-            }
-            if (storedVersion < 21)
-            {
-                changed |= storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V21_ADDITIONS);
-            }
-            if (storedVersion < 22)
-            {
-                changed |= storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V22_ADDITIONS);
-            }
-            if (storedVersion < 23)
-            {
-                changed |= storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V23_ADDITIONS);
-            }
-            if (storedVersion < 24)
-            {
-                changed |= storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V24_ADDITIONS);
-            }
-            if (storedVersion < 25)
-            {
-                // Moving a model-writing surface must not bypass either a read-only preset or
-                // a deliberate disable of the writer that previously owned it.
-                changed |= (storedPreset(store).isReadOnly() || disabled.contains("modify_metadata")) //$NON-NLS-1$
-                    && disabled.addAll(READ_ONLY_V25_ADDITIONS);
-            }
-            if (storedVersion < 26)
-            {
-                // import_existing_project registers a folder as a workspace project.
-                changed |= storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V26_ADDITIONS);
-            }
-            if (storedVersion < 27)
-            {
-                // set_extension_base_project rewrites an extension's manifest and restarts the project.
-                changed |= storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V27_ADDITIONS);
-            }
-            if (storedVersion < 28)
-            {
-                // The batch writer inherits read-only promises and an explicit disable of its single-object sibling.
-                changed |= (storedPreset(store).isReadOnly() || disabled.contains("modify_metadata")) //$NON-NLS-1$
-                    && disabled.addAll(READ_ONLY_V28_ADDITIONS);
-            }
-            if (storedVersion < 29)
-            {
-                // clone_metadata_set writes a set of objects into another project.
-                changed |= storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V29_ADDITIONS);
-            }
-            if (storedVersion < 30)
-            {
-                // apply_metadata_changes runs create/modify/delete steps: a read-only profile must not gain it.
-                changed |= storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V30_ADDITIONS);
-            }
-            if (storedVersion < 31)
-            {
-                ToolPreset preset = storedPreset(store);
-                if (preset == ToolPreset.ANALYSIS_ONLY) { changed |= disabled.addAll(ANALYSIS_V31); }
-                else if (preset == ToolPreset.CODE_REVIEW) { changed |= disabled.addAll(REVIEW_V31); }
+                if (storedVersion < step.version())
+                {
+                    changed |= step.apply().test(store, disabled);
+                }
             }
             if (changed)
             {
@@ -672,6 +595,37 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
         Set<String> disabled)
     {
         return storedPreset(store).isReadOnly() && disabled.addAll(READ_ONLY_V14_ADDITIONS);
+    }
+
+    /** A step that adds tools only for a recorded read-only preset, irrespective of owner edits. */
+    private static MigrationStep readOnlyStep(int version, Set<String> additions)
+    {
+        return new MigrationStep(version,
+            (store, disabled) -> storedPreset(store).isReadOnly() && disabled.addAll(additions));
+    }
+
+    /**
+     * The v13 step: records the recognized historical preset once, unless an ID is already stored.
+     * Changes only the preset ID, never the disabled set.
+     */
+    private static boolean recordRecognizedPreset(IPreferenceStore store, Set<String> disabled)
+    {
+        if (!store.contains(PreferenceConstants.PREF_TOOL_PRESET_ID))
+        {
+            // Resolve once toward the historical preset's promise.
+            // Stale names and missing later additions cannot defeat the frozen shapes.
+            store.setValue(PreferenceConstants.PREF_TOOL_PRESET_ID,
+                recognizeStoredPreset(disabled).getId());
+        }
+        return false;
+    }
+
+    /** The v31 step: adds the semantic tools a recorded Analysis Only or Code Review preset keeps off. */
+    private static boolean migrateSemanticToolsIntoPresets(ToolPreset preset, Set<String> disabled)
+    {
+        if (preset == ToolPreset.ANALYSIS_ONLY) { return disabled.addAll(ANALYSIS_V31); }
+        if (preset == ToolPreset.CODE_REVIEW) { return disabled.addAll(REVIEW_V31); }
+        return false;
     }
 
     /** One-shot v13 backfill; later preset migrations must use recorded provenance instead. */

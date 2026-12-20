@@ -22,6 +22,7 @@ import org.eclipse.core.resources.IFile;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -166,36 +167,10 @@ final class CloneTemplateWrite
                 // The adopted owner's own model settles after the commit, so its hash is no check; the bytes and
                 // the exported registrations are.
                 resources.add(CloneAdoptedTemplate.resource(s, member, adopted.getTemplate()));
-                registrations.add(CloneVerification.registration(
-                    s.targetFs().getFile(adopted.eContainer()).getProjectRelativePath().toPortableString(),
-                    member.ownerFqn, member.fqn));
-                if (member.owner == null)
-                {
-                    registrations.add(CloneVerification.registration(s.targetFs().getFile(current.destination)
-                        .getProjectRelativePath().toPortableString(), CONFIGURATION, member.ownerFqn));
-                }
+                addAdoptedRegistrations(registrations, adopted, member, current.destination);
                 continue;
             }
-            NativeMetadataClone copier = NativeMetadataClone.create(tx, s.model(), current.destination,
-                member.source, member.source.getName(), attached -> { });
-            rollback.copiers.add(copier);
-            MdObject clone = (MdObject)copier.copy(member.source, member.owner, member.feature);
-            if (!(clone instanceof IBmObject) || s.model().getEngine().getCurrentTransaction() != tx
-                || clone.eContainer() != member.owner || !member.source.getName().equals(clone.getName()))
-            {
-                throw new IllegalStateException("EDT's native copy did not add " + member.fqn + " to its owner in "
-                    + "this transaction.");
-            }
-            created.add(member.fqn);
-            NativeMetadataClone.restoreSynonyms(member.source, clone);
-            addContent(resources, member, clone);
-            owners.add(member.ownerFqn);
-            exports.add(member.ownerFqn);
-            exports.addAll(copier.attachedTopFqns());
-            for (String attached : copier.attachedTopFqns())
-            {
-                CloneResources.addModelResource(resources, tx.getTopObjectByFqn(attached), s.targetFs());
-            }
+            cloneNative(tx, member, current.destination, resources, owners, exports);
         }
         for (Member member : current.members)
         {
@@ -220,6 +195,46 @@ final class CloneTemplateWrite
             answer.put(CloneVerification.REGISTRATIONS, registrations);
         }
         return answer.toJson();
+    }
+
+    /** Copies a non-adopted member with EDT's native copy and records its content, owner and exports. */
+    private void cloneNative(IBmTransaction tx, Member member, Configuration destination, JsonArray resources,
+        Set<String> owners, Set<String> exports)
+    {
+        NativeMetadataClone copier = NativeMetadataClone.create(tx, s.model(), destination,
+            member.source, member.source.getName(), attached -> { });
+        rollback.copiers.add(copier);
+        MdObject clone = (MdObject)copier.copy(member.source, member.owner, member.feature);
+        if (!(clone instanceof IBmObject) || s.model().getEngine().getCurrentTransaction() != tx
+            || clone.eContainer() != member.owner || !member.source.getName().equals(clone.getName()))
+        {
+            throw new IllegalStateException("EDT's native copy did not add " + member.fqn + " to its owner in "
+                + "this transaction.");
+        }
+        created.add(member.fqn);
+        NativeMetadataClone.restoreSynonyms(member.source, clone);
+        addContent(resources, member, clone);
+        owners.add(member.ownerFqn);
+        exports.add(member.ownerFqn);
+        exports.addAll(copier.attachedTopFqns());
+        for (String attached : copier.attachedTopFqns())
+        {
+            CloneResources.addModelResource(resources, tx.getTopObjectByFqn(attached), s.targetFs());
+        }
+    }
+
+    /** Registers an adopted template in its owner and, for an owner adopted with it, the owner in the configuration. */
+    private void addAdoptedRegistrations(JsonArray registrations, BasicTemplate adopted, Member member,
+        Configuration destination)
+    {
+        registrations.add(CloneVerification.registration(
+            s.targetFs().getFile(adopted.eContainer()).getProjectRelativePath().toPortableString(),
+            member.ownerFqn, member.fqn));
+        if (member.owner == null)
+        {
+            registrations.add(CloneVerification.registration(s.targetFs().getFile(destination)
+                .getProjectRelativePath().toPortableString(), CONFIGURATION, member.ownerFqn));
+        }
     }
 
     /** Each planned content file must land at the same path under the destination owner, byte-verified later. */
