@@ -38,5 +38,3 @@ server:
   # Four checks need the suite's diagnostic tools (test_missing_capability, test_streaming_elicitation,
   # test_logging_tool), which the production registry does not have; the other 24 checks pass.
   - server-stateless
-  # All three checks pass; the suite counts a SHOULD warning: the -32602 error carries no data.uri.
-  - sep-2164-resource-not-found

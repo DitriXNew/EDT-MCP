@@ -203,22 +203,14 @@ public final class McpRequestRouter
      */
     private String buildInitializeResponse(Object requestId, boolean discoveryRequest, String version)
     {
-        InitializeResult result = new InitializeResult(version, McpRevision.identity());
+        InitializeResult result = new InitializeResult(version, InitializeResult.identity());
         if (guidedWorkflows != null)
         {
             result.getCapabilities().enableGuidedWorkflows(version);
         }
         if (discoveryRequest)
         {
-            var discovery = new JsonObject();
-            discovery.add("supportedVersions", GsonProvider.get().toJsonTree(McpRevision.supported()));
-            var capabilities = GsonProvider.get().toJsonTree(result.getCapabilities()).getAsJsonObject();
-            var extensions = new JsonObject();
-            extensions.add(McpRevision.NS + "skills", new JsonObject());
-            capabilities.add("extensions", extensions);
-            discovery.add("capabilities", capabilities);
-            discovery.addProperty("instructions", result.getInstructions());
-            return JsonRpcResponse.resultEnvelope(requestId, discovery);
+            return JsonRpcResponse.resultEnvelope(requestId, result.discovery());
         }
         return GsonProvider.toJson(JsonRpcResponse.success(requestId, result));
     }
@@ -294,7 +286,7 @@ public final class McpRequestRouter
         {
             if (request.stateless() && e.code() == GuidedWorkflows.RESOURCE_NOT_FOUND)
             {
-                return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
+                return JsonRpcErrors.unknownResource(requestId, request.getStringParam("uri"),
                     "Unknown resource. Check resources/templates/list and the project name.");
             }
             return JsonRpcResponse.errorEnvelope(requestId, e.code(), e.getMessage());

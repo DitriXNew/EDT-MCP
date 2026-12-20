@@ -3,9 +3,6 @@
  */
 package com.ditrix.edt.mcp.server.protocol;
 
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.Set;
 
 import org.osgi.framework.FrameworkUtil;
@@ -52,13 +49,7 @@ public final class McpConstants
      * ({@link #PROTOCOL_VERSION}, the first entry). The ordering reflects
      * newest-to-oldest. Backed by an insertion-ordered, unmodifiable set.
      */
-    public static final Set<String> SUPPORTED_VERSIONS = Collections.unmodifiableSet(
-        new LinkedHashSet<>(Arrays.<String> asList(
-            PROTOCOL_VERSION, // 2025-11-25
-            "2025-06-18", //$NON-NLS-1$
-            "2025-03-26", //$NON-NLS-1$
-            "2024-11-05" //$NON-NLS-1$
-        )));
+    public static final Set<String> SUPPORTED_VERSIONS = McpVersions.LEGACY;
 
     /**
      * Returns {@code true} when {@code version} is a protocol version this server

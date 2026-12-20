@@ -95,14 +95,12 @@ Sources: [Claude Code MCP](https://code.claude.com/docs/en/mcp),
 [Cursor MCP](https://cursor.com/docs/mcp).
 Do not infer Copilot CLI, Cursor CLI, or Claude connector support from IDE support.
 
-The wire surface uses fields common to every currently negotiated server version
-(`2024-11-05` through `2025-11-25`). The `completions` capability is advertised only
-from `2025-03-26`, when that capability was introduced. Older clients can still call
-completion without context; dependent guide completion requires the later contextual
-request shape. A request for `2026-07-28` still negotiates down to `2025-11-25`.
-No subscription or change notification API is added, and no dependency on legacy
-`resources/subscribe` or `resources/unsubscribe` is introduced. Future notifications
-must use `2026-07-28` `subscriptions/listen` after that protocol is supported.
+Legacy sessions negotiate versions from `2024-11-05` through `2025-11-25`.
+The `completions` capability is advertised from `2025-03-26`. Older clients can still
+call completion without context. Dependent guide completion requires the later
+contextual request shape. On `2026-07-28`, use per-request metadata and check
+`server/discover` on the selected EDT after attachment. Guided workflows do not
+publish change notifications.
 
 Protocol references: [prompts](https://modelcontextprotocol.io/specification/2025-11-25/server/prompts),
 [resources](https://modelcontextprotocol.io/specification/2025-11-25/server/resources),

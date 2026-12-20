@@ -197,7 +197,7 @@ public class ModernHttpTest
         }
         var encoded = post("resources/read", "{\"uri\":\"\u00e9\"}");
         encoded.exchange.getRequestHeaders().set("Mcp-Name", "=?base64?w6k=?=");
-        error(encoded, 200, -32602);
+        assertEquals("\u00e9", error(encoded, 200, -32602).getAsJsonObject("data").get("uri").getAsString());
         var invalid = post("resources/read", "{\"uri\":\"\u00e9\"}");
         invalid.exchange.getRequestHeaders().set("Mcp-Name", "=?base64?!!!?=");
         error(invalid, 400, -32020);

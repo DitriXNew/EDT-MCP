@@ -16,7 +16,21 @@ The single configuration button outside the group chooses stdio when the checkbo
 
 On Windows the command uses EDT's stock `1cedtc.exe` launcher with `-startup`, an explicit `-vm`, and the EDT configuration area. Java comes from the running EDT installation and must be version 17 or newer. A read-only Program Files installation is supported: all extracted files are per-user. On Linux the copied command uses the running EDT's Java with `-jar`; EDT must already be open. Do not replace the selected Java with a `PATH` lookup.
 
-`initialize` and `tools/list` return immediately from the bundled catalog without opening EDT. The catalog is generated from the same tool schemas as the plugin. Once attached, workspace enablement and disclosure become authoritative; `notifications/tools/list_changed` tells the client to fetch the live catalog.
+On 2026-07-28, send one JSON-RPC message per line. Start with `server/discover` or
+send a request directly. Include both fields below on every request.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"skills/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+```
+
+Discovery, tool listing, `skills/list`, `skills/get`, `resources/list` and reading
+bundled skill files work before attachment. The offline resource list contains
+only skills. A known tool call starts attachment. Once connected, repeat discovery
+and listing to see the live workspace's capabilities, tools and guides. Stdio
+advertises no modern tool-change subscription. Cancel an outstanding call with
+`notifications/cancelled` and its request id.
+
+On legacy revisions, `initialize` and `tools/list` return immediately from the bundled catalog without opening EDT. The catalog is generated from the same tool schemas as the plugin. Once attached, workspace enablement and disclosure become authoritative; `notifications/tools/list_changed` tells the client to fetch the live catalog.
 
 ## Optional host without a window
 

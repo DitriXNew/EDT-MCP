@@ -10,6 +10,8 @@ import com.ditrix.edt.mcp.server.execution.ServerRuntime;
 import com.ditrix.edt.mcp.server.execution.ToolCallResponder;
 import com.ditrix.edt.mcp.server.host.DaemonThreads;
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.InitializeResult;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
@@ -84,7 +86,8 @@ final class StatelessResponse implements ToolCallResponder
         int status = 200;
         if (message.has(McpKeys.RESULT))
         {
-            McpRevision.complete(message.getAsJsonObject(McpKeys.RESULT), request.getMethod());
+            McpRevision.complete(message.getAsJsonObject(McpKeys.RESULT), request.getMethod(),
+                GsonProvider.get().toJsonTree(InitializeResult.identity()));
         }
         else if (message.getAsJsonObject(McpKeys.ERROR).get(McpKeys.CODE).getAsInt()
             == McpConstants.ERROR_METHOD_NOT_FOUND)
