@@ -359,7 +359,7 @@ public final class SkillCatalogue
             return List.of();
         }
         LinkedHashSet<String> tools = new LinkedHashSet<>();
-        for (String tool : ((String)listed).strip().split(" +")) //$NON-NLS-1$
+        for (String tool : ((String)listed).strip().split("\\s+")) //$NON-NLS-1$
         {
             if (!tools.add(tool))
             {
