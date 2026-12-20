@@ -63,8 +63,7 @@ public final class ToolInvocation
         {
             if (request.stateless())
             {
-                return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
-                    "Unknown tool. Select a name from tools/list.");
+                return JsonRpcErrors.unknownTool(requestId);
             }
             return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_METHOD_NOT_FOUND,
                 String.format(Locale.ROOT, McpConstants.REFUSAL_TOOL_NOT_FOUND, toolName));

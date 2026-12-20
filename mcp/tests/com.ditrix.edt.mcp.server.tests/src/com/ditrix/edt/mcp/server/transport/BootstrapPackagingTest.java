@@ -24,6 +24,8 @@ import com.google.gson.*;
 
 public class BootstrapPackagingTest extends StdioTestSupport
 {
+    // Avoid reserving a host-sized initial heap for each nested launcher and debugger JVM.
+    private static final String INITIAL_HEAP = "-Xms16m";
     private static final String MAIN = "com.ditrix.edt.mcp.server.ipc.StdioEntry";
     private static final String STDIO_ENTRY = "com/ditrix/edt/mcp/server/ipc/StdioEntry.class";
     private static final String PRIVATE_PATHS = "com/ditrix/edt/mcp/server/ipc/PrivatePaths.class";
@@ -42,7 +44,7 @@ public class BootstrapPackagingTest extends StdioTestSupport
     private Execution runBootstrapInput(String input, String... args) throws Exception
     {
         Path directory = temporary.newFolder().toPath(), runtime = runtimeJar(directory);
-        var command = new ArrayList<>(List.of(jdkBinary("java").toString(), "-cp", runtime.toString(),
+        var command = new ArrayList<>(List.of(jdkBinary("java").toString(), INITIAL_HEAP, "-cp", runtime.toString(),
             "com.ditrix.edt.mcp.server.ipc.StdioBootstrap"));
         command.addAll(List.of(args)); return executeInput(directory, input, command.toArray(String[]::new));
     }
@@ -141,6 +143,62 @@ public class BootstrapPackagingTest extends StdioTestSupport
         assertEquals(McpConstants.SERVER_INSTRUCTIONS, init.get("instructions").getAsString());
     }
 
+    @Test public void packagedRuntimeDiscoversWithoutEdt() throws Exception
+    {
+        Path install = temporary.newFolder().toPath();
+        Files.writeString(install.resolve("1cedt.ini"), "");
+        String meta = """
+            "io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}
+            """.strip();
+        String input = """
+            {"jsonrpc":"2.0","id":9,"method":"server/discover","params":{"_meta":{%s}}}
+            {"jsonrpc":"2.0","id":10,"method":"skills/list","params":{"_meta":{%s}}}
+            {"jsonrpc":"2.0","id":11,"method":"skills/get","params":{"uri":"skill://edt-bsl-code/SKILL.md","_meta":{%s}}}
+            {"jsonrpc":"2.0","id":12,"method":"resources/read","params":{"uri":"skill://edt-bsl-code/SKILL.md","_meta":{%s}}}
+            {"jsonrpc":"2.0","id":13,"method":"tools/list","params":{"_meta":{%s}}}
+            {"jsonrpc":"2.0","id":14,"method":"resources/list","params":{"_meta":{%s}}}
+            {"jsonrpc":"2.0","id":15,"method":"resources/read","params":{"uri":"skill://missing","_meta":{%s}}}
+            """.formatted(meta, meta, meta, meta, meta, meta, meta);
+        var result = runBootstrapInput(input, "-install", install.toString(), "-data", temporary.getRoot().toString());
+        assertEquals(result.stderr(), 0, result.exit());
+        var lines = result.stdout().lines().map(line -> JsonParser.parseString(line).getAsJsonObject()).toList();
+        assertEquals(7, lines.size());
+        var response = lines.get(0);
+        assertEquals("9", response.get("id").toString());
+        assertFalse(response.toString(), response.has("error"));
+        var discovery = response.getAsJsonObject("result");
+        assertEquals("complete", discovery.get("resultType").getAsString());
+        assertEquals("2026-07-28", discovery.getAsJsonArray("supportedVersions").get(0).getAsString());
+        assertEquals(new JsonObject(), discovery.getAsJsonObject("capabilities").getAsJsonObject("extensions")
+            .get("io.modelcontextprotocol/skills"));
+        assertFalse(discovery.getAsJsonObject("capabilities").getAsJsonObject("tools")
+            .get("listChanged").getAsBoolean());
+        for (var line : lines.subList(0, 6))
+        {
+            var value = line.getAsJsonObject("result");
+            assertEquals("complete", value.get("resultType").getAsString());
+            assertEquals("private", value.get("cacheScope").getAsString());
+            assertEquals(0, value.get("ttlMs").getAsInt());
+        }
+        var skills = lines.get(1).getAsJsonObject("result").getAsJsonArray("skills");
+        assertEquals(5, skills.size());
+        var skill = lines.get(2).getAsJsonObject("result").getAsJsonObject("skill");
+        assertTrue(skills.contains(skill));
+        var file = lines.get(3).getAsJsonObject("result").getAsJsonArray("contents").get(0).getAsJsonObject();
+        assertEquals("skill://edt-bsl-code/SKILL.md", file.get("uri").getAsString());
+        assertTrue(file.get("text").getAsString().startsWith("---\nname: edt-bsl-code"));
+        assertTrue(lines.get(4).getAsJsonObject("result").getAsJsonArray("tools").size() > 0);
+        var resources = lines.get(5).getAsJsonObject("result").getAsJsonArray("resources");
+        assertEquals(skills.size(), resources.size());
+        for (int i = 0; i < skills.size(); i++)
+        {
+            assertEquals(skills.get(i).getAsJsonObject().get("uri"), resources.get(i).getAsJsonObject().get("uri"));
+        }
+        var error = lines.get(6).getAsJsonObject("error");
+        assertEquals(-32602, error.get("code").getAsInt());
+        assertEquals("skill://missing", error.getAsJsonObject("data").get("uri").getAsString());
+    }
+
     @Test public void truncatedStdioFrameNamesClientConnectionAndFrameFix() throws Exception
     {
         Path install = temporary.newFolder().toPath(); Files.writeString(install.resolve("1cedt.ini"), "");
@@ -196,7 +254,7 @@ public class BootstrapPackagingTest extends StdioTestSupport
             }
             """);
         Files.writeString(source, Files.readString(source).replace("runtime executed", message));
-        var compiled = execute(directory, jdkBinary("javac").toString(), "--release", "17", "-d", directory.toString(), source.toString());
+        var compiled = execute(directory, jdkBinary("javac").toString(), "-J" + INITIAL_HEAP, "--release", "17", "-d", directory.toString(), source.toString());
         assertEquals(compiled.stderr(), 0, compiled.exit());
         var bytes = new ByteArrayOutputStream();
         try (var jar = new JarOutputStream(bytes))
@@ -230,7 +288,7 @@ public class BootstrapPackagingTest extends StdioTestSupport
 
     private Execution runEntry(EntryFiles files) throws Exception
     {
-        return execute(files.directory(), jdkBinary("java").toString(), "-Dentry.marker=" + files.marker(),
+        return execute(files.directory(), jdkBinary("java").toString(), INITIAL_HEAP, "-Dentry.marker=" + files.marker(),
             "-cp", files.entry().toString(), MAIN);
     }
 
@@ -358,7 +416,7 @@ public class BootstrapPackagingTest extends StdioTestSupport
                         var connector = Bootstrap.virtualMachineManager().defaultConnector();
                         var options = connector.defaultArguments();
                         options.get("main").setValue("com.ditrix.edt.mcp.server.ipc.StdioEntry");
-                        options.get("options").setValue("-cp \\\"" + args[0] + "\\\" -Dentry.marker=\\\"" + args[1] + "\\\"");
+                        options.get("options").setValue(args[3] + " -cp \\\"" + args[0] + "\\\" -Dentry.marker=\\\"" + args[1] + "\\\"");
                         options.get("home").setValue(System.getProperty("java.home"));
                         var vm = connector.launch(options); var child = vm.process();
                         try {
@@ -388,8 +446,8 @@ public class BootstrapPackagingTest extends StdioTestSupport
                     }
                 }
                 """);
-            var builder = new ProcessBuilder(jdkBinary("java").toString(), "--add-modules", "jdk.jdi",
-                source.toString(), files.entry().toString(), files.marker().toString(), control.toString())
+            var builder = new ProcessBuilder(jdkBinary("java").toString(), INITIAL_HEAP, "--add-modules", "jdk.jdi",
+                source.toString(), files.entry().toString(), files.marker().toString(), control.toString(), INITIAL_HEAP)
                 .redirectOutput(control.resolve("probe.stdout").toFile()).redirectError(control.resolve("probe.stderr").toFile());
             for (String variable : List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"))
             { builder.environment().remove(variable); }

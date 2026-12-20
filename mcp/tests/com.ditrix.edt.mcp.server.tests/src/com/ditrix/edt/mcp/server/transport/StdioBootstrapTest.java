@@ -324,6 +324,69 @@ public class StdioBootstrapTest extends StdioTestSupport
         assertEquals(catalog().getAsJsonObject("initialize").get("protocolVersion"), result.get("protocolVersion"));
     }
 
+    @Test public void offlineToolSchemasFollowOnlyTheCurrentRequestsCapabilities() throws Exception
+    {
+        var output = new ByteArrayOutputStream();
+        var snapshot = catalog();
+        var schema = JsonParser.parseString("{\"type\":\"object\"}");
+        snapshot.getAsJsonObject("tools").getAsJsonArray("tools").get(0).getAsJsonObject().add("outputSchema", schema);
+        try (var bridge = new StdioBootstrap(registry(), () -> { fail("Unexpected launch"); return null; },
+            output, snapshot))
+        {
+            String params = """
+                {"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities":%s}}
+                """.replace("\n", "");
+            bridge.accept(TestFrames.request("1", "tools/list",
+                params.formatted("{\"experimental\":{\"structuredContent\":false}}")));
+            bridge.accept(TestFrames.request("2", "tools/list", params.formatted("{}")));
+        }
+        var toolsByRequest = frames(output).stream().map(line -> JsonParser.parseString(line).getAsJsonObject()
+            .getAsJsonObject("result").getAsJsonArray("tools").get(0).getAsJsonObject()).toList();
+        assertEquals(2, toolsByRequest.size());
+        assertEquals("read", toolsByRequest.get(0).get("name").getAsString());
+        assertFalse(toolsByRequest.get(0).has("outputSchema"));
+        assertEquals(schema, toolsByRequest.get(1).get("outputSchema"));
+    }
+
+    @Test public void legacySessionsNeverAcquireModernMethods() throws Exception
+    {
+        for (String version : McpConstants.SUPPORTED_VERSIONS)
+        {
+            var output = new ByteArrayOutputStream();
+            var ipc = new ArrayList<String>();
+            var snapshot = catalog();
+            snapshot.add("versions", new Gson().toJsonTree(McpConstants.SUPPORTED_VERSIONS));
+            try (var connection = new IpcConnection(new McpServer(), new McpProtocolHandler(), ipc::add);
+                 var bootstrap = new StdioBootstrap(registry(), () -> { fail("Unexpected launch"); return null; },
+                     output, snapshot))
+            {
+                for (String frame : List.of(TestFrames.initialize("1").replace(McpConstants.PROTOCOL_VERSION, version),
+                    TestFrames.initialized(), TestFrames.request("2", "skills/list"),
+                    TestFrames.request("3", "server/discover"), TestFrames.request("4", "skills/get"),
+                    TestFrames.ping("5")))
+                {
+                    bootstrap.accept(frame);
+                    connection.accept(frame);
+                }
+            }
+            for (var answers : List.of(ipc, frames(output)))
+            {
+                var init = JsonParser.parseString(answers.get(0)).getAsJsonObject().getAsJsonObject("result");
+                assertEquals(version, init.get("protocolVersion").getAsString());
+                assertFalse(init.getAsJsonObject("capabilities").has("extensions"));
+                for (int i = 1; i <= 3; i++)
+                {
+                    String expected = answers == ipc
+                        ? com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcErrors.methodNotFound(i + 1)
+                        : com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcErrors.notAttached(i + 1);
+                    assertEquals(expected, answers.get(i));
+                }
+                assertEquals(TestFrames.result("5", "{}"), answers.get(4));
+            }
+        }
+    }
+
     @Test public void theHandshakeGateIsTheSameOverIpcAndStdio() throws Exception
     {
         // Before notifications/initialized nothing of the connection is outstanding: a notification names nothing

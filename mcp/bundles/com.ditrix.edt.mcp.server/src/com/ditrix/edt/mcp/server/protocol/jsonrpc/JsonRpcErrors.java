@@ -7,10 +7,37 @@
 package com.ditrix.edt.mcp.server.protocol.jsonrpc;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.google.gson.JsonObject;
 
 /** Standard JSON-RPC failures shared by dispatch and the transports. */
 public final class JsonRpcErrors
 {
+    public static String unknownResource(Object requestId, String uri, String message)
+    {
+        JsonObject data = new JsonObject();
+        data.addProperty("uri", uri);
+        return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS, message,
+            uri == null ? null : data);
+    }
+
+    public static String unknownResource(Object requestId, String uri)
+    {
+        return unknownResource(requestId, uri,
+            "Unknown resource. Use a uri from resources/list.");
+    }
+
+    public static String unknownTool(Object requestId)
+    {
+        return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
+            "Unknown tool. Select a name from tools/list.");
+    }
+
+    public static String unknownSkill(Object id)
+    {
+        return JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INVALID_PARAMS,
+            "Unknown skill. Use a uri from skills/list.");
+    }
+
     private JsonRpcErrors()
     {
     }

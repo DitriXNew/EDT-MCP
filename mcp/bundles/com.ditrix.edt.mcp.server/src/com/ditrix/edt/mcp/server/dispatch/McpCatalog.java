@@ -12,6 +12,7 @@ import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.OutputSchemaCompactor;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcErrors;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolsListResult;
@@ -127,26 +128,37 @@ public final class McpCatalog
         return GsonProvider.toJson(JsonRpcResponse.success(requestId, result));
     }
 
-    static String unknownResource(Object requestId, String uri, String message)
+    /** Freeze exactly the public skill results for the standalone runtime. */
+    public static JsonObject bootstrapSkills(java.util.function.Function<String, byte[]> files)
     {
-        JsonObject data = new JsonObject();
-        data.addProperty("uri", uri);
-        return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS, message,
-            uri == null ? null : data);
-    }
-
-    private static String unknownResource(Object requestId, String uri)
-    {
-        return unknownResource(requestId, uri,
-            "Unknown resource. Use a uri from resources/list.");
+        SkillCatalogue bundled = new SkillCatalogue(files);
+        if (bundled.skills().size() != SkillCatalogue.NAMES.size())
+        {
+            throw new IllegalStateException("Bootstrap requires all bundled skills");
+        }
+        JsonObject snapshot = new JsonObject();
+        snapshot.add("skills/list", bundled.listResult());
+        JsonObject resources = new JsonObject();
+        resources.add("resources", bundled.resourceEntries());
+        snapshot.add("resources/list", resources);
+        JsonObject reads = new JsonObject();
+        JsonObject gets = new JsonObject();
+        for (var skill : bundled.skills())
+        {
+            reads.add(skill.uri(), bundled.read(skill.uri()));
+            gets.add(skill.uri(), bundled.getResult(skill.uri()));
+        }
+        snapshot.add("resources/read", reads);
+        snapshot.add("skills/get", gets);
+        return snapshot;
     }
 
     String skillsResponse(JsonRpcRequest request)
     {
         JsonObject result = "skills/list".equals(request.getMethod())
             ? skills.listResult() : skills.getResult(request.getStringParam("uri"));
-        return result == null ? JsonRpcResponse.errorEnvelope(request.idToken(), McpConstants.ERROR_INVALID_PARAMS,
-            "Unknown skill. Use a uri from skills/list.") : JsonRpcResponse.resultEnvelope(request.idToken(), result);
+        return result == null ? JsonRpcErrors.unknownSkill(request.idToken())
+            : JsonRpcResponse.resultEnvelope(request.idToken(), result);
     }
 
     /**
@@ -169,7 +181,7 @@ public final class McpCatalog
             JsonObject skill = skills.read(uri);
             if (skill == null && request.stateless())
             {
-                return unknownResource(requestId, uri);
+                return JsonRpcErrors.unknownResource(requestId, uri);
             }
             return skill != null ? GsonProvider.toJson(JsonRpcResponse.success(requestId, skill))
                 : JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
@@ -180,7 +192,7 @@ public final class McpCatalog
         {
             if (request.stateless())
             {
-                return unknownResource(requestId, uri);
+                return JsonRpcErrors.unknownResource(requestId, uri);
             }
             return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
                 "Unsupported resource uri: " + uri //$NON-NLS-1$
@@ -193,7 +205,7 @@ public final class McpCatalog
         {
             if (request.stateless())
             {
-                return unknownResource(requestId, uri);
+                return JsonRpcErrors.unknownResource(requestId, uri);
             }
             return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
                 "Unknown guide resource: " + uri //$NON-NLS-1$

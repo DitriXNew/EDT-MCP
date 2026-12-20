@@ -166,8 +166,9 @@ Codex and Claude Code already load MCP tools on demand, so it saves them nothing
 
 The server ships short workflow skills in the [Agent Skills](https://agentskills.io/specification) format. Each is an
 MCP resource `skill://<name>/SKILL.md`, listed by `resources/list` and read with `resources/read`; the `initialize`
-instructions point the model at them. The Multi-EDT proxy serves them from an attached EDT. The stdio bridge
-does not declare resources, so stdio clients do not see them yet.
+instructions point the model at them. The [Multi-EDT proxy](proxy/README.md#stateless-posts-2026-07-28)
+serves them from the selected EDT. The [stdio bridge](docs/stdio.md) also serves bundled skills before
+EDT attaches on MCP 2026-07-28.
 
 | Skill | Load it for |
 |---|---|
@@ -177,10 +178,9 @@ does not declare resources, so stdio clients do not see them yet.
 | `edt-long-operations` | Job mode: `jobId`, polling, cancelling, an unknown outcome and safe retries |
 | `edt-run-and-debug` | Launching, updating an infobase, breakpoints and YAXUnit runs |
 
-Connect directly to the plugin over Streamable HTTP for MCP 2026-07-28. The plugin declares
-`io.modelcontextprotocol/skills` in `server/discover`. Clients can list the skills with `skills/list`,
-load a manifest with `skills/get` and read each file with `resources/read`. Earlier clients can still
-use `initialize` and read the resources. The proxy and stdio bridge still require the handshake.
+On MCP 2026-07-28 all three transports declare `io.modelcontextprotocol/skills` in `server/discover`.
+Clients can list the skills with `skills/list`, load a manifest with `skills/get` and read each file
+with `resources/read`. Earlier clients still use `initialize`. Legacy stdio does not advertise resources.
 
 ## Security in brief
 

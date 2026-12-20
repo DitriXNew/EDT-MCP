@@ -30,6 +30,34 @@ public class StdioRelayTest extends StdioTestSupport
     /** How long the listener's side may take over the first call of a JVM: a bound against a hang only. */
     private static final long FIRST_CALL_MS = 6 * com.ditrix.edt.mcp.server.Poller.PATIENCE_MS;
 
+    @Test public void inlineModernCallAttachesWithoutLegacyHandshakeAndReadsLiveSkills() throws Exception
+    {
+        var registry = registry();
+        var output = new ByteArrayOutputStream();
+        tools.replaceAll(List.of(tool("read", NO_PROPERTIES, IMcpTool.ResponseType.MARKDOWN, args -> "inline-ok")));
+        String meta = "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\","
+            + "\"io.modelcontextprotocol/clientCapabilities\":{}}";
+        try (var listener = TestIpcListeners.open(registry);
+             var bridge = new StdioBootstrap(registry, () -> { fail("Unexpected launch"); return null; }, output, catalog()))
+        {
+            bridge.accept(TestFrames.request("1", "server/discover", "{" + meta.replace("2026", "2099") + "}"));
+            bridge.accept(TestFrames.request("2", "tools/call", "{\"name\":\"read\",\"arguments\":{}," + meta + "}"));
+            awaitOutput(output, "inline-ok");
+            bridge.accept(TestFrames.request("3", "skills/list", "{" + meta + "}"));
+            awaitOutput(output, "edt-bsl-code");
+            bridge.accept(TestFrames.request("4", "skills/list"));
+        }
+        var messages = frames(output).stream().map(line -> JsonParser.parseString(line).getAsJsonObject()).toList();
+        assertEquals(messages.toString(), 4, messages.size());
+        var error = messages.get(0).getAsJsonObject("error");
+        assertEquals(-32022, error.get("code").getAsInt());
+        assertEquals("2099-07-28", error.getAsJsonObject("data").get("requested").getAsString());
+        assertEquals("2026-07-28", error.getAsJsonObject("data").getAsJsonArray("supported").get(0).getAsString());
+        assertEquals("complete", messages.get(1).getAsJsonObject("result").get("resultType").getAsString());
+        assertEquals(5, messages.get(2).getAsJsonObject("result").getAsJsonArray("skills").size());
+        assertEquals(-32602, messages.get(3).getAsJsonObject("error").get("code").getAsInt());
+    }
+
     /**
      * Sends one call through a bridge and a listener before the first test of the class bounds its waits. The first
      * call of a JVM loads and initialises what every later one finds ready - the listener's dispatch, the plugin's
